@@ -82,6 +82,7 @@ import {
   type SidecarSupervisor,
 } from './tts/sidecar-supervisor.js';
 import { enforceSingleSidecarOwner, releaseSidecarOwnership } from './tts/sidecar-owner.js';
+import { killLiveInstallChildren } from './tts/install-bootstrap-shared.js';
 import { ensureCoquiTextSplitPackages } from './tts/coqui-extras-autoinstall.js';
 import { runAutoRevert } from './gpu/auto-revert.js';
 import { detectQwenInstallStateOnDisk } from './tts/qwen-install-detect.js';
@@ -715,6 +716,10 @@ export interface ShutdownDeps {
   sidecarSupervisor: Pick<SidecarSupervisor, 'stop'> | null;
   mdnsResponderHandle: Pick<MdnsResponderHandle, 'kill'> | null;
   portForwarderHandle: Pick<PortForwarderHandle, 'close'> | null;
+  /** Kills the install/probe children `runChild` still has running (#4961 N1):
+      on POSIX they lead their own process group, so no signal aimed at the
+      server's group reaches them. */
+  killInstallChildren: () => Promise<void>;
 }
 
 /* #1366 — pure teardown sequence, extracted out of shutdown() so it can be
@@ -744,7 +749,8 @@ export async function runShutdownSequence(deps: ShutdownDeps): Promise<void> {
   const reap = deps.sidecarSupervisor?.stop() ?? Promise.resolve();
   const mdnsKilled = deps.mdnsResponderHandle?.kill() ?? Promise.resolve();
   const forwarderClosed = deps.portForwarderHandle?.close() ?? Promise.resolve();
-  await Promise.all([reap, mdnsKilled, forwarderClosed]);
+  const installKilled = deps.killInstallChildren();
+  await Promise.all([reap, mdnsKilled, forwarderClosed, installKilled]);
 }
 
 let shuttingDown = false;
@@ -762,6 +768,7 @@ function shutdown(signal: NodeJS.Signals): void {
     sidecarSupervisor,
     mdnsResponderHandle,
     portForwarderHandle,
+    killInstallChildren: () => killLiveInstallChildren(),
   }).finally(() => process.exit(0));
 }
 

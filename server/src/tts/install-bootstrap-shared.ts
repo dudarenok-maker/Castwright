@@ -4,7 +4,7 @@
  * active-generation refusal were missing from the three siblings).
  */
 
-import { type ChildProcess, type spawn } from 'node:child_process';
+import { type ChildProcess, spawn as realSpawn, type spawn } from 'node:child_process';
 import { killTree } from './kill-tree.js';
 import { getActiveSupervisor } from './sidecar-supervisor.js';
 
@@ -43,6 +43,28 @@ export interface RunChildOpts {
 /** 30 minutes of complete silence. Far past healthy steps, far short of forever. */
 export const DEFAULT_CHILD_IDLE_TIMEOUT_MS = 30 * 60_000;
 
+/** Pids of every `runChild` child still running. On POSIX each child leads its
+    own process group (detached, for the idle kill), so neither the terminal's
+    Ctrl+C nor stop-app's `kill(-serverPid)` reaches it: shutdown reaps them
+    from here instead (#4961 N1). A pid leaves on exit, error or idle-kill. */
+const liveChildPids = new Set<number>();
+
+/** Snapshot of the live `runChild` pids (for tests and shutdown). */
+export function liveInstallChildPids(): number[] {
+  return [...liveChildPids];
+}
+
+/** Kill (tree / group) every `runChild` child still running. Never rejects. */
+export async function killLiveInstallChildren(spawnFn: typeof spawn = realSpawn): Promise<void> {
+  const ownGroup = process.platform !== 'win32';
+  await Promise.all(
+    liveInstallChildPids().map((pid) => {
+      liveChildPids.delete(pid);
+      return killTree(pid, spawnFn, ownGroup).catch(() => undefined);
+    }),
+  );
+}
+
 /** Spawn + await one child through spawnFn. Never blocks the event loop.
     The installer and pip steps run for minutes. Resolves on exit 0;
     rejects with `failure(code, stderrDetail)` otherwise.
@@ -75,6 +97,11 @@ export function runChild(
       reject(err instanceof Error ? err : new Error(String(err)));
       return;
     }
+    const childPid = proc.pid;
+    if (childPid !== undefined) liveChildPids.add(childPid);
+    const forget = (): void => {
+      if (childPid !== undefined) liveChildPids.delete(childPid);
+    };
     let stderrTail = '';
     /* Idle watchdog (#3043 M2). Rearmed on every byte either stream emits,
        so a slow-but-live download is never touched; a child that has gone
@@ -91,6 +118,7 @@ export function runChild(
       idleTimer = setTimeout(() => {
         if (settled) return;
         settled = true;
+        forget();
         const stalled = new Error(
           `${opts.engineLabel} produced no output for ${Math.round(timeout / 60_000)} minutes ` +
             'and was stopped as stalled. The voice engine has been released. Retry the install (downloads resume).',
@@ -136,12 +164,14 @@ export function runChild(
     });
     proc.on('error', (err) => {
       clearIdle();
+      forget();
       if (settled) return;
       settled = true;
       reject(err);
     });
     proc.on('close', (code) => {
       clearIdle();
+      forget();
       if (settled) return; // the idle watchdog already reported this child
       settled = true;
       if (code === 0) resolve();

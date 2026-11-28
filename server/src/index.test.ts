@@ -84,6 +84,7 @@ function makeDeps(overrides: Partial<ShutdownDeps> = {}): {
         calls.push('portForwarderHandle.close');
       }),
     },
+    killInstallChildren: vi.fn(async () => {}),
     ...overrides,
   };
   return { deps, calls };
@@ -100,6 +101,12 @@ describe('runShutdownSequence (#1366)', () => {
     expect(deps.sidecarSupervisor!.stop).toHaveBeenCalledTimes(1);
     expect(deps.mdnsResponderHandle!.kill).toHaveBeenCalledTimes(1);
     expect(deps.portForwarderHandle!.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('reaps the install/probe children runChild still has running (#4961 N1)', async () => {
+    const { deps } = makeDeps();
+    await runShutdownSequence(deps);
+    expect(deps.killInstallChildren).toHaveBeenCalledTimes(1);
   });
 
   it('passes runDir through to releaseSidecarOwnership', async () => {
@@ -531,5 +538,14 @@ describe('bootStartSidecarSupervisor (#3174 G4)', () => {
     } finally {
       errorSpy.mockRestore();
     }
+  });
+});
+
+describe('shutdown() wiring of the install-children reaper (#4961 N1)', () => {
+  /* shutdown() builds its deps inline and cannot run here, so pin that it hands
+     runShutdownSequence the real reaper, not a stub. */
+  it('passes killLiveInstallChildren as killInstallChildren', () => {
+    const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+    expect(source).toMatch(/killInstallChildren:\s*\(\)\s*=>\s*killLiveInstallChildren\(\)/);
   });
 });

@@ -5,7 +5,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChildProcess } from 'node:child_process';
-import { runChild } from './install-bootstrap-shared.js';
+import { killLiveInstallChildren, liveInstallChildPids, runChild } from './install-bootstrap-shared.js';
 
 function fakeProc(...args: [pid?: number]): ChildProcess {
   const pid = args.length ? args[0] : 4242;
@@ -82,5 +82,50 @@ describe('runChild idle timeout kills the process tree (#4961 S3)', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(await p).toBeInstanceOf(Error);
     expect(child.kill).toHaveBeenCalled();
+  });
+});
+
+describe('runChild live-child registry (#4961 N1)', () => {
+  it('lists the pid while the child runs and drops it on exit', async () => {
+    setPlatform('linux');
+    const child = fakeProc(5151);
+    const p = runChild(vi.fn(() => child), '/repo', 'node', ['x'], hooks, opts);
+    expect(liveInstallChildPids()).toContain(5151);
+    (child as unknown as EventEmitter).emit('close', 0);
+    await p;
+    expect(liveInstallChildPids()).not.toContain(5151);
+  });
+
+  it('drops the pid when the child fails or the idle watchdog kills it', async () => {
+    setPlatform('linux');
+    vi.spyOn(process, 'kill').mockImplementation(() => true);
+    const failing = fakeProc(5252);
+    const p1 = runChild(vi.fn(() => failing), '/repo', 'node', ['x'], hooks, opts).catch(() => undefined);
+    (failing as unknown as EventEmitter).emit('close', 1);
+    await p1;
+    expect(liveInstallChildPids()).not.toContain(5252);
+
+    const stalled = fakeProc(5353);
+    const p2 = runChild(vi.fn(() => stalled), '/repo', 'node', ['x'], hooks, opts).catch(() => undefined);
+    expect(liveInstallChildPids()).toContain(5353);
+    await vi.advanceTimersByTimeAsync(1000);
+    await p2;
+    expect(liveInstallChildPids()).not.toContain(5353);
+  });
+
+  it('killLiveInstallChildren group-kills every running child on POSIX', async () => {
+    setPlatform('linux');
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    const a = fakeProc(6161);
+    const b = fakeProc(6262);
+    const pa = runChild(vi.fn(() => a), '/repo', 'node', ['x'], hooks, opts).catch(() => undefined);
+    const pb = runChild(vi.fn(() => b), '/repo', 'node', ['x'], hooks, opts).catch(() => undefined);
+    await killLiveInstallChildren(vi.fn() as never);
+    expect(kill).toHaveBeenCalledWith(-6161, 'SIGTERM');
+    expect(kill).toHaveBeenCalledWith(-6262, 'SIGTERM');
+    expect(liveInstallChildPids()).toEqual([]);
+    (a as unknown as EventEmitter).emit('close', 1);
+    (b as unknown as EventEmitter).emit('close', 1);
+    await Promise.all([pa, pb]);
   });
 });
