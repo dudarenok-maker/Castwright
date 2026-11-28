@@ -10,7 +10,10 @@ import {
 } from './coqui-extras-autoinstall.js';
 
 function makeDeps(over: Partial<CoquiExtrasDeps> = {}) {
-  const probeFn = vi.fn(async () => false); // false = packages missing
+  // false = packages missing at boot; true = the post-install re-probe finds them.
+  const probeFn = vi.fn<(verifyImport?: boolean) => Promise<boolean>>()
+    .mockResolvedValueOnce(false)
+    .mockResolvedValue(true);
   const installFn = vi.fn(async () => {});
   const deps: CoquiExtrasDeps = {
     repoRoot: '/repo',
@@ -88,6 +91,39 @@ describe('ensureCoquiTextSplitPackages (#4961)', () => {
     });
     await expect(ensureCoquiTextSplitPackages(deps)).resolves.toBe('failed');
     expect(installFn).not.toHaveBeenCalled();
+  });
+
+  it('re-probes with a real import after the install, and the boot probe is the cheap one (#4961 S2/M1)', async () => {
+    const { deps, probeFn } = makeDeps();
+    await ensureCoquiTextSplitPackages(deps);
+    expect(probeFn).toHaveBeenCalledTimes(2);
+    expect(probeFn.mock.calls[0][0]).toBeFalsy(); // boot gate: presence only
+    expect(probeFn.mock.calls[1][0]).toBe(true); // post-install: full import
+  });
+
+  it('reports failed, not installed, when pip exits 0 but the packages still cannot be imported (#4961 S2)', async () => {
+    const warn = vi.fn();
+    const { deps, installFn } = makeDeps({
+      probeFn: vi.fn(async () => false), // missing before AND after the install
+      warn,
+    });
+    await expect(ensureCoquiTextSplitPackages(deps)).resolves.toBe('failed');
+    expect(installFn).toHaveBeenCalledTimes(1);
+    const n = getCoquiExtrasNotice();
+    expect(n?.status).toBe('failed');
+    expect(n?.message).not.toMatch(/installed\.$/);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('still'));
+  });
+
+  it('a post-install probe that throws or times out is failed too, never installed (#4961 S2)', async () => {
+    const { deps } = makeDeps({
+      probeFn: vi
+        .fn<(verifyImport?: boolean) => Promise<boolean>>()
+        .mockResolvedValueOnce(false)
+        .mockRejectedValueOnce(new Error('probe timed out')),
+    });
+    await expect(ensureCoquiTextSplitPackages(deps)).resolves.toBe('failed');
+    expect(getCoquiExtrasNotice()?.status).toBe('failed');
   });
 
   it('shows an installing notice while the install runs', async () => {
