@@ -394,9 +394,9 @@ export function TopBar({
           with hiding the redundant VersionPill below 2xl (below) so the clip is
           pure insurance and, from 412 px up, never cuts a visible control (Admin,
           Help, Theme and Account live in the phone drawer, not inline, below `sm`);
-          below ~390 px mid-render it can still cut one, see #4879. clip (not hidden)
-          leaves the y-axis visible so the portaled status/account popovers are
-          unaffected. Caught by e2e/responsive/baseline.spec.ts at Pixel-7. */}
+          below 412 px the queue chip moves into the drawer too (#4879). clip (not
+          hidden) leaves the y-axis visible so the portaled status/account popovers
+          are unaffected. Caught by e2e/responsive/baseline.spec.ts at Pixel-7. */}
       <div className="max-w-[1500px] mx-auto px-3 md:px-6 h-16 flex items-center gap-2 sm:gap-1 md:gap-2 lg:gap-3 xl:gap-4 2xl:gap-8 overflow-x-clip">
         <NavDrawer
           stage={stage}
@@ -408,6 +408,8 @@ export function TopBar({
           adminActive={stage === 'admin'}
           onOpenAccount={onOpenAccount}
           userDisplayName={userDisplayName}
+          queueCount={queueCount}
+          onOpenQueue={onOpenQueue}
         />
         <button
           onClick={onHome}
@@ -491,6 +493,8 @@ export function TopBar({
           <span className="hidden sm:inline-flex">
             <AdminPill onClick={onOpenAdmin} active={stage === 'admin'} />
           </span>
+          {/* #4879 (owner decision 2026-11-28) — hidden below 412 px, where the
+              drawer's "Generation queue" row takes over. */}
           {(queueCount ?? 0) > 0 && onOpenQueue && (
             <button
               type="button"
@@ -498,7 +502,7 @@ export function TopBar({
               aria-label={`Generation queue — ${queueCount} pending`}
               title="Generation queue"
               data-testid="topbar-queue-chip"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-peach/15 hover:bg-peach/25 text-magenta text-xs font-semibold min-h-[44px] fine-pointer:min-h-0"
+              className="hidden min-[412px]:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-peach/15 hover:bg-peach/25 text-magenta text-xs font-semibold min-h-[44px] fine-pointer:min-h-0"
             >
               <IconLayers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               {queueCount}
@@ -544,7 +548,9 @@ export function TopBar({
    selectors). #4567: the trigger now exists on EVERY stage — `xl:hidden` on
    nav stages (unchanged), `sm:hidden` on no-nav stages (upload / analysing /
    confirm), where the drawer hosts the phone-only Help / Theme / Account
-   rows in place of inline controls the 412px viewport clips. */
+   rows in place of inline controls the 412px viewport clips. #4879: below
+   412 px it also hosts the "Generation queue" row that replaces the inline
+   queue chip, on every stage, while something is queued. */
 function NavDrawer({
   stage,
   view,
@@ -555,6 +561,8 @@ function NavDrawer({
   adminActive,
   onOpenAccount,
   userDisplayName,
+  queueCount,
+  onOpenQueue,
 }: {
   stage: Stage['kind'];
   view: View | null;
@@ -565,6 +573,8 @@ function NavDrawer({
   adminActive: boolean;
   onOpenAccount: () => void;
   userDisplayName: string;
+  queueCount?: number;
+  onOpenQueue?: () => void;
 }) {
   const dispatch = useAppDispatch();
   const [open, setOpen] = useState(false);
@@ -697,6 +707,22 @@ function NavDrawer({
                 <span>Admin</span>
                 {adminActive && <IconCheck className="w-4 h-4 shrink-0" />}
               </button>
+              {/* #4879 — the queue chip's stand-in below 412 px, shown on the
+                  same condition as the chip and hidden exactly where the chip
+                  appears. No divider: the Admin row is always above it here. */}
+              {(queueCount ?? 0) > 0 && onOpenQueue && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="nav-drawer-link-queue"
+                  aria-label={`Generation queue — ${queueCount} pending`}
+                  onClick={() => select(onOpenQueue)}
+                  className="min-[412px]:hidden w-full min-h-[44px] flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl text-sm font-medium text-left transition-colors text-ink/70 hover:bg-ink/5"
+                >
+                  <span>Generation queue</span>
+                  <span>{queueCount}</span>
+                </button>
+              )}
               {/* #4567 — phone-only replacement cluster for the three controls
                   overflow-x-clip hides below `sm` on every stage: Help (same
                   rows as HelpMenu), Theme (plan 41 logic imported from
