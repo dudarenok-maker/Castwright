@@ -32,6 +32,7 @@ import {
 import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
+import { selectHeldBookId } from '../store/loaded-book-slice';
 import { uiActions } from '../store/ui-slice';
 import { castActions } from '../store/cast-slice';
 import { voicesActions } from '../store/voices-slice';
@@ -233,9 +234,14 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
      cast-source picker — characters from the open book read from redux,
      all others read from the foreign-cast cache (hydrated on demand by
      `hydrateForeignCast` below). Plan 96 lifted the gate that
-     constrained Compare to same-book pairs. */
+     constrained Compare to same-book pairs.
+     #3519 — redux is that book's cast only while the slices hold it: the
+     stage names its book before the read lands, and until then every book,
+     the stage's included, reads from the cache. */
   const currentBookId = useAppSelector((s) =>
-    s.ui.stage.kind === 'ready' ? s.ui.stage.bookId : null,
+    s.ui.stage.kind === 'ready' && selectHeldBookId(s) === s.ui.stage.bookId
+      ? s.ui.stage.bookId
+      : null,
   );
   /* The rebaseline modal's target book (open book for the book-scoped tab,
      the series' representative book for the per-series global-view buttons). */

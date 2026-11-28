@@ -2576,6 +2576,32 @@ describe('fe-34 — variant filter toggle', () => {
     expect(within(variantGroup).getByRole('button', { name: 'All' })).toBeInTheDocument();
   });
 
+  it("reads the redux cast only for the book the slices hold, not the stage's (#3519)", async () => {
+    /* The stage names b1 while the slices still hold b2, whose cast has a
+       `calm` of its own: b1's Calm card must not show b2's Calm variants. */
+    const store = configureStore({
+      reducer: {
+        loadedBook: heldBook('b2'),
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        manuscript: manuscriptSlice.reducer,
+        voices: voicesSlice.reducer,
+        notifications: notificationsSlice.reducer,
+      },
+    });
+    store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'cast_pending' }));
+    store.dispatch(uiSlice.actions.confirmCast());
+    store.dispatch(castSlice.actions.setCharacters([designedHas]));
+    render(
+      <Provider store={store}>
+        <LibraryView library={[qwenLib[1]]} />
+      </Provider>,
+    );
+    await act(async () => {}); // flush the getBaseVoices mount effect
+    expect(screen.getByText('Calm')).toBeInTheDocument();
+    expect(screen.queryByTestId('variants-badge')).toBeNull();
+  });
+
   it('shows a per-card "Needs" badge on a designed voice missing a variant', async () => {
     renderToggleView();
     await act(async () => {}); // flush the getBaseVoices mount effect

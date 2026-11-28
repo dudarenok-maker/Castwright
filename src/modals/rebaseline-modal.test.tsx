@@ -330,6 +330,25 @@ describe('RebaselineModal — cast sourcing', () => {
     /* The fetched cast's rows render in the setup step. */
     expect(screen.getByLabelText('Rebaseline Brann')).toBeInTheDocument();
   });
+
+  it("fetches the stage book's cast while the slices still hold another book (#3519)", async () => {
+    /* The stage names book-1, the slices hold book-2: redux is book-2's cast. */
+    getBookState.mockResolvedValue({
+      cast: { characters: [char('narrator', 'Narrator', 400), char('brann', 'Brann', 90)] },
+    });
+    const store = makeStore(CHARACTERS, VOICES, { openBookId: 'book-1', loadedBookId: 'book-2' });
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitFor(() => expect(getBookState).toHaveBeenCalledWith('book-1', expect.any(AbortSignal)));
+    await waitFor(() => {
+      const sel = store.getState().rebaseline.selectedCharacterIds;
+      expect(sel).toContain('brann');
+      expect(sel).not.toContain('maerin');
+    });
+  });
 });
 
 describe('RebaselineModal — whole-series aggregation', () => {
@@ -448,8 +467,12 @@ describe('RebaselineModal — stale emotion variants (#4040)', () => {
       ],
       VOICES,
     );
+    /* The slices hold book-1 with this manuscript, as a read of it leaves them. */
     store.dispatch(
-      manuscriptSlice.actions.uploadComplete({ manuscriptId: 'mns_b1', title: 't', format: 'md', wordCount: 1, sourceText: '' } as never),
+      manuscriptSlice.actions.hydrateFromBookState({
+        state: { bookId: 'book-1', manuscriptId: 'mns_b1', title: 't' } as never,
+        sentences: [],
+      }),
     );
     /* The server's /state dropped the now-stale variants from both rows. */
     getBookState.mockResolvedValue({

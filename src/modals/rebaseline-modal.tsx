@@ -45,7 +45,7 @@ import { designWillGeneratePersona } from '../lib/design-persona';
 import { uiActions } from '../store/ui-slice';
 import { castActions } from '../store/cast-slice';
 import { refreshEmotionVariants } from '../store/emotion-variants-refresh';
-import { selectLoadedBook } from '../store/loaded-book-slice';
+import { selectHeldBookId, selectLoadedBook } from '../store/loaded-book-slice';
 import { notificationsActions } from '../store/notifications-slice';
 import { rebaselineActions, includedProposals, type Proposal } from '../store/rebaseline-slice';
 import { selectPrincipalCast } from '../lib/principal-cast';
@@ -90,9 +90,14 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   const reduxCharacters = useAppSelector((s) => s.cast.characters);
   /* The open book (redux cast is its cast). When the modal targets the open
      book we use redux directly; for a foreign book (the per-series global-
-     view buttons), we fetch that book's cast on open. */
+     view buttons), we fetch that book's cast on open.
+     #3519 — redux is the open book's cast only while the slices hold it: the
+     stage names its book before the read lands, and until then it is read
+     like a foreign one. */
   const currentBookId = useAppSelector((s) =>
-    s.ui.stage.kind === 'ready' ? s.ui.stage.bookId : null,
+    s.ui.stage.kind === 'ready' && selectHeldBookId(s) === s.ui.stage.bookId
+      ? s.ui.stage.bookId
+      : null,
   );
   const voices = useAppSelector((s) => s.voices.voices);
   const ttsModelKey = useAppSelector((s) => s.ui.ttsModelKey);
