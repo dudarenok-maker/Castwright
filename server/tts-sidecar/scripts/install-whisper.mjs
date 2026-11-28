@@ -75,16 +75,16 @@ function step(msg) {
    release folder has no .venv of its own. When it is set it is authoritative:
    no fallback to <sidecar>/.venv. Mirrors resolveSidecarVenvDir in
    server/src/diagnostics/venv.ts. */
-export function venvDir(env = process.env) {
-  return env.SIDECAR_VENV_DIR ?? join(SIDECAR_DIR, '.venv');
+export function venvDir(env = process.env, sidecarDir = SIDECAR_DIR) {
+  return env.SIDECAR_VENV_DIR ?? join(sidecarDir, '.venv');
 }
 
-export function findVenvPython(env = process.env) {
+export function findVenvPython(env = process.env, sidecarDir = SIDECAR_DIR) {
   const candidates =
     process.platform === 'win32'
       ? ['Scripts/python.exe', 'Scripts/python']
       : ['bin/python', 'bin/python3'];
-  const base = venvDir(env);
+  const base = venvDir(env, sidecarDir);
   for (const rel of candidates) {
     const abs = join(base, ...rel.split('/'));
     if (existsSync(abs)) return abs;

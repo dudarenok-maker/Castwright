@@ -89,7 +89,17 @@ describe.each(installers)('%s findVenvPython / venvDir', (_name, mod) => {
   });
 
   it('has no fallback to <sidecar>/.venv when SIDECAR_VENV_DIR is set but empty of python', () => {
-    expect(mod.findVenvPython({ SIDECAR_VENV_DIR: join(mk(), 'no-venv') })).toBeNull();
+    // A REAL python under the sidecar root's .venv, so a fallback mutant finds it
+    // (the real <sidecar>/.venv is absent on most CI legs and would hide one).
+    const sidecarDir = mk();
+    seedPython(join(sidecarDir, '.venv'));
+    expect(mod.findVenvPython({ SIDECAR_VENV_DIR: join(mk(), 'no-venv') }, sidecarDir)).toBeNull();
+  });
+
+  it('finds <sidecar>/.venv python when SIDECAR_VENV_DIR is unset', () => {
+    const sidecarDir = mk();
+    const py = seedPython(join(sidecarDir, '.venv'));
+    expect(mod.findVenvPython({}, sidecarDir)).toBe(py);
   });
 
   it('defaults to <sidecar>/.venv when SIDECAR_VENV_DIR is unset', () => {
