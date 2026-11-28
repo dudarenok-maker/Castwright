@@ -271,3 +271,69 @@ describe('restructure keeps a no-text chapter no-text (#3507)', () => {
     expect(state.body.analysis.noTextChapterIds).toEqual([]);
   });
 });
+
+/* A book whose every included chapter is no-text has zero sentences in
+   manuscript-edits.json. `rebuildCacheFromEdits` used to clear the whole cache
+   on zero sentences in replace mode, before the carry could apply: the `[]`
+   keys and `stage1` were lost on a rename. */
+describe('restructure of an all-no-text book (#3507)', () => {
+  beforeEach(async () => {
+    const orn = '* * *';
+    writeFileSync(
+      join(bookDir, 'manuscript.md'),
+      `# Chapter One\n\n${orn}\n\n# Chapter Two\n\n${orn}\n`,
+    );
+    const state = JSON.parse(readFileSync(join(bookDir, '.audiobook', 'state.json'), 'utf8'));
+    state.chapters = state.chapters.slice(0, 2);
+    writeFileSync(join(bookDir, '.audiobook', 'state.json'), JSON.stringify(state));
+    writeFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), JSON.stringify({ sentences: [] }));
+    writeFileSync(
+      join(bookDir, '.audiobook', 'manuscript-hints.json'),
+      JSON.stringify({
+        schema: 1,
+        entries: [
+          {
+            manuscriptId: MANUSCRIPT_ID,
+            manuscriptFile: 'manuscript.md',
+            sourceSha256: createHash('sha256')
+              .update(readFileSync(join(bookDir, 'manuscript.md')))
+              .digest('hex'),
+            writtenAt: new Date().toISOString(),
+            chapters: [
+              { id: 1, uuid: UUIDS[0], body: orn },
+              { id: 2, uuid: UUIDS[1], body: orn },
+            ],
+          },
+        ],
+      }),
+    );
+    rmSync(cachePath, { force: true });
+    const { saveAnalysisCache } = await import('../store/analysis-cache.js');
+    await saveAnalysisCache(MANUSCRIPT_ID, {
+      stage1: {
+        characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }],
+        chapters: [
+          { id: 1, title: 'Chapter One' },
+          { id: 2, title: 'Chapter Two' },
+        ],
+      },
+      chapters: { 1: [], 2: [] },
+    } as never);
+  });
+
+  it('rename keeps every [] key and stage1', async () => {
+    const res = await request(app)
+      .post(`/api/books/${bookId}/chapters/1/rename`)
+      .send({ title: 'Prologue' });
+    expect(res.status).toBe(200);
+    const { loadAnalysisCache, isNoTextChapter } = await import('../store/analysis-cache.js');
+    const cache = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(isNoTextChapter(cache, 1)).toBe(true);
+    expect(isNoTextChapter(cache, 2)).toBe(true);
+    expect(cache.stage1?.characters).toHaveLength(1);
+    const state = await request(app).get(`/api/books/${bookId}/state`);
+    expect(state.status).toBe(200);
+    expect(state.body.analysis.noTextChapterIds).toEqual([1, 2]);
+    expect(state.body.analysis.unattributedChapterIds).toEqual([]);
+  });
+});

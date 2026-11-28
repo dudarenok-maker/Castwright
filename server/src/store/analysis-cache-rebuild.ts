@@ -37,6 +37,8 @@ import { readJson } from '../workspace/state-io.js';
 import {
   ANALYSIS_CACHE_VERSION,
   clearAnalysisCache,
+  isNoTextChapter,
+  loadAnalysisCache,
   mutateAnalysisCache,
 } from './analysis-cache.js';
 
@@ -66,9 +68,18 @@ export async function rebuildCacheFromEdits(
   if (sentences.length === 0 && mode === 'replace') {
     // Genuinely no analysis-derived sentences on disk — there is nothing
     // to rebuild. Drop any prior cache so the next access starts clean
-    // rather than serving stale data.
-    await clearAnalysisCache(manuscriptId);
-    return;
+    // rather than serving stale data — unless a no-text chapter's `[]` take
+    // is to be carried (a book whose included chapters are all no-text has no
+    // sentences at all): then the rebuild goes on, keeping stage1 as it does
+    // whenever the edits carry sentences (#3507).
+    const prior = await loadAnalysisCache(manuscriptId);
+    const carries = Object.keys(opts.carryNoText ?? {}).some((id) =>
+      isNoTextChapter(prior, Number(id)),
+    );
+    if (!carries) {
+      await clearAnalysisCache(manuscriptId);
+      return;
+    }
   }
   const chapters: Record<number, SentenceOutput[]> = {};
   for (const s of sentences) {
