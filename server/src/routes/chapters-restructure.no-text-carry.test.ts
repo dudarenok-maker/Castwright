@@ -259,6 +259,26 @@ describe('restructure keeps a no-text chapter no-text (#3507)', () => {
     await expectChapterThreeStillNoText();
   });
 
+  it("a stale failure record at the no-text chapter's new id does not shadow it", async () => {
+    /* Chapter Two has a failure record; merging [1, 2] renumbers Chapter Three
+       to id 2, where that record is keyed by the pre-restructure id. */
+    const { mutateAnalysisCache } = await import('../store/analysis-cache.js');
+    await mutateAnalysisCache(MANUSCRIPT_ID, {
+      fields: {
+        failedChapterIds: [2],
+        failedChapterErrors: {
+          '2': { code: 'unknown', message: 'boom', remediation: '', phase: 'attribution' },
+        },
+      },
+    });
+    const res = await request(app)
+      .post(`/api/books/${bookId}/chapters/merge`)
+      .send({ chapterIds: [1, 2] });
+    expect(res.status).toBe(200);
+    expect(chapterIdByTitle('Chapter Three')).toBe(2);
+    await expectChapterThreeStillNoText();
+  });
+
   it('merge of the no-text chapter into a chapter with text does not leave a [] key', async () => {
     const res = await request(app)
       .post(`/api/books/${bookId}/chapters/merge`)

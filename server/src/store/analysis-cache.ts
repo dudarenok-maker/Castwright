@@ -385,8 +385,17 @@ export async function mutateAnalysisCache(
         patch.chaptersMode === 'replace'
           ? { ...patch.chapters }
           : { ...cache.chapters, ...patch.chapters };
+      const carried = new Set<number>();
       for (const id of carriedNoText) {
-        if (!Object.hasOwn(cache.chapters, id)) cache.chapters[id] = [];
+        if (Object.hasOwn(cache.chapters, id)) continue;
+        cache.chapters[id] = [];
+        carried.add(id);
+      }
+      /* The failure maps are keyed by pre-restructure ids, so a record at a carried
+         chapter's new id belongs to some other chapter and would shadow it. */
+      if (carried.size > 0 && cache.failedChapterIds) {
+        cache.failedChapterIds = cache.failedChapterIds.filter((id) => !carried.has(id));
+        for (const id of carried) delete cache.failedChapterErrors?.[String(id)];
       }
     }
     if (patch.castDurations)
