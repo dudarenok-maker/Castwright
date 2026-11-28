@@ -223,6 +223,102 @@ describe('CloneCapturePanel', () => {
     );
   });
 
+  /* #4874 — the native file input is hidden behind a styled button, so the
+     button has to forward the click or the picker can never open. */
+  it('opens the hidden file input from the Choose file button, and a pick still ingests', async () => {
+    const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
+      const input = screen.getByLabelText('Upload audio');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Choose file' }));
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(click.mock.contexts[0]).toBe(input);
+
+      const file = new File([new Uint8Array([1, 2, 3])], 's.wav', { type: 'audio/wav' });
+      fireEvent.change(input, { target: { files: [file] } });
+      await waitFor(() => expect(screen.getByLabelText('transcript')).toHaveValue('hi there'));
+      expect(cloneVoiceSample).toHaveBeenCalledTimes(1);
+    } finally {
+      click.mockRestore();
+    }
+  });
+
+  /* #4874 — without the reset, picking the same file again fires no change
+     event, so a failed upload could not be retried with that file. */
+  it('resets the file input after a pick so the same file can be picked again', async () => {
+    render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
+    const input = screen.getByLabelText('Upload audio');
+    const setValue = vi.fn();
+    Object.defineProperty(input, 'value', { configurable: true, get: () => '', set: setValue });
+
+    const file = new File([new Uint8Array([1, 2, 3])], 's.wav', { type: 'audio/wav' });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    expect(setValue).toHaveBeenCalledWith('');
+    await waitFor(() => expect(screen.getByLabelText('transcript')).toBeInTheDocument());
+  });
+
+  it('disables Choose file while the sample is processing', async () => {
+    let finish!: (v: unknown) => void;
+    cloneVoiceSample.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
+    const choose = () => screen.getByRole('button', { name: 'Choose file' });
+    expect(choose()).toBeEnabled();
+
+    const file = new File([new Uint8Array([1, 2, 3])], 's.wav', { type: 'audio/wav' });
+    fireEvent.change(screen.getByLabelText('Upload audio'), { target: { files: [file] } });
+    await waitFor(() => expect(choose()).toBeDisabled());
+
+    finish({ candidateId: 'cand-1', transcript: 'hi there', durationSeconds: 9, sampleRate: 24_000, qualityWarnings: [] });
+    await waitFor(() => expect(choose()).toBeEnabled());
+  });
+
+  it('switches the selected tab and the capture panel between Record and Upload', () => {
+    render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
+    expect(screen.getByRole('tablist', { name: 'Sample source' })).toBeInTheDocument();
+    const record = () => screen.getByRole('tab', { name: 'Record' });
+    const upload = () => screen.getByRole('tab', { name: 'Upload' });
+
+    expect(upload()).toHaveAttribute('aria-selected', 'true');
+    expect(record()).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('button', { name: 'Choose file' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Record' })).not.toBeInTheDocument();
+
+    fireEvent.click(record());
+    expect(record()).toHaveAttribute('aria-selected', 'true');
+    expect(upload()).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('button', { name: 'Record' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Choose file' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Upload audio')).not.toBeInTheDocument();
+
+    fireEvent.click(upload());
+    expect(upload()).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'Choose file' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Record' })).not.toBeInTheDocument();
+  });
+
+  /* #4874 — each field has a visible label tied to the same control that the
+     existing accessible name finds. */
+  it('associates every visible field label with its control', async () => {
+    render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
+    fireEvent.change(screen.getByLabelText('relationship'), { target: { value: 'guardian-of-minor' } });
+    const file = new File([new Uint8Array([1, 2, 3])], 's.wav', { type: 'audio/wav' });
+    fireEvent.change(screen.getByLabelText('Upload audio'), { target: { files: [file] } });
+    await waitFor(() => expect(screen.getByLabelText('transcript')).toBeInTheDocument());
+
+    for (const [visible, accessible] of [
+      ['Upload a clip', 'Upload audio'],
+      ['Transcript', 'transcript'],
+      ['Person’s name', 'person name'],
+      ['Relationship', 'relationship'],
+      ['Your name (the attester)', 'attester name'],
+    ]) {
+      const label = screen.getByText(visible, { selector: 'label' }) as HTMLLabelElement;
+      expect(label.control).toBe(screen.getByLabelText(accessible));
+    }
+  });
+
   it('shows the guardian-specific attestation sentence for guardian-of-minor', () => {
     render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
     fireEvent.change(screen.getByLabelText(/relationship/i), { target: { value: 'guardian-of-minor' } });
