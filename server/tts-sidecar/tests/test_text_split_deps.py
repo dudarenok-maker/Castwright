@@ -1,5 +1,7 @@
-"""#4961 — the real-import probe the server runs before spawning the sidecar to
-decide whether a pre-1.15 Coqui install needs the text-splitting packages."""
+"""#4961 — the probe the server runs before spawning the sidecar to decide
+whether a pre-1.15 Coqui install needs the text-splitting packages. Default mode
+is a cheap presence check (it gates EVERY boot); `--import` is the full real-import
+verification the server runs once, after an install."""
 from __future__ import annotations
 
 import subprocess
@@ -18,6 +20,13 @@ def _importer(broken: set):
         if name in broken:
             raise ImportError(f"No module named {name!r}")
         return object()
+
+    return _fn
+
+
+def _finder(absent: set):
+    def _fn(name: str):
+        return None if name in absent else object()
 
     return _fn
 
@@ -51,14 +60,69 @@ def test_required_set_covers_spacy_and_sudachi():
     }
 
 
-def test_script_exit_code_and_stdout_when_a_module_is_missing():
-    # Run the real script with spacy blocked from importing: exit 1, names on stdout.
+def test_presence_check_reports_absent_modules_without_importing():
+    got = text_split_deps.absent_text_split_modules(_finder({"sudachipy"}))
+    assert got == ["sudachipy"]
+    assert text_split_deps.absent_text_split_modules(_finder(set())) == []
+
+
+def test_presence_check_contains_a_finder_that_raises():
+    def _fn(name: str):
+        raise ValueError("spacy.__spec__ is None")
+
+    assert text_split_deps.absent_text_split_modules(_fn) == list(
+        text_split_deps.REQUIRED_TEXT_SPLIT_MODULES
+    )
+
+
+def test_default_mode_never_imports_the_packages(monkeypatch):
+    # The boot gate must be cheap: default mode uses find_spec only, never an import.
+    def _boom(name: str):
+        raise AssertionError(f"default mode imported {name}")
+
+    monkeypatch.setattr(text_split_deps.importlib, "import_module", _boom)
+    monkeypatch.setattr(text_split_deps, "absent_text_split_modules", lambda: [])
+    assert text_split_deps.main([]) == 0
+
+
+def test_main_exit_zero_and_silent_when_nothing_is_missing(monkeypatch, capsys):
+    monkeypatch.setattr(text_split_deps, "absent_text_split_modules", lambda: [])
+    monkeypatch.setattr(text_split_deps, "missing_text_split_modules", lambda: [])
+    assert text_split_deps.main([]) == 0
+    assert text_split_deps.main(["--import"]) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_main_exit_one_and_names_on_stdout_when_something_is_missing(monkeypatch, capsys):
+    monkeypatch.setattr(text_split_deps, "absent_text_split_modules", lambda: ["spacy"])
+    assert text_split_deps.main([]) == 1
+    assert capsys.readouterr().out.split() == ["spacy"]
+
+
+def test_import_flag_selects_the_real_import_check(monkeypatch, capsys):
+    # present (find_spec passes) but unimportable: only --import catches it.
+    monkeypatch.setattr(text_split_deps, "absent_text_split_modules", lambda: [])
+    monkeypatch.setattr(text_split_deps, "missing_text_split_modules", lambda: ["sudachipy"])
+    assert text_split_deps.main([]) == 0
+    assert text_split_deps.main(["--import"]) == 1
+    assert capsys.readouterr().out.split() == ["sudachipy"]
+
+
+def _run_script(block: str, *argv: str):
+    path = str(SIDECAR_ROOT / "text_split_deps.py")
     code = (
         "import sys, runpy\n"
-        "sys.modules['spacy'] = None\n"  # None in sys.modules => ImportError on import
-        f"sys.argv = [{str(SIDECAR_ROOT / 'text_split_deps.py')!r}]\n"
-        f"runpy.run_path({str(SIDECAR_ROOT / 'text_split_deps.py')!r}, run_name='__main__')\n"
+        f"{block}\n"
+        f"sys.argv = [{path!r}, *{list(argv)!r}]\n"
+        f"runpy.run_path({path!r}, run_name='__main__')\n"
     )
-    res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-    assert res.returncode == 1
-    assert "spacy" in res.stdout.split()
+    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+
+
+def test_script_exit_code_and_stdout_when_a_module_is_missing():
+    # Run the real script with spacy blocked (None in sys.modules => find_spec/import
+    # both report it absent): exit 1, name on stdout, in both modes.
+    for argv in ((), ("--import",)):
+        res = _run_script("sys.modules['spacy'] = None", *argv)
+        assert res.returncode == 1, argv
+        assert "spacy" in res.stdout.split(), argv
