@@ -18,6 +18,8 @@ import { Provider } from 'react-redux';
 import { configureStore, type Middleware } from '@reduxjs/toolkit';
 import { MemoryRouter, Routes, Route, useOutletContext } from 'react-router';
 import { useEffect } from 'react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { uiSlice } from '../store/ui-slice';
 import { castSlice } from '../store/cast-slice';
@@ -6516,5 +6518,20 @@ describe('Layout -- a manual prior-book link settling after a book switch (revie
     const row = store.getState().cast.characters.find((c) => c.id === 'eliza');
     expect(row?.matchedFrom).toBeUndefined();
     expect(row?.voiceId).not.toBe('linked-voice');
+  });
+});
+
+/* #4961 M2 — the Coqui text-splitting notice rides /health into TtsNoticeBanner,
+   which Layout must mount with `coquiExtras` wired from the sidecar health. The
+   banner's own tests render it directly, so deleting the mount (or the prop) would
+   leave them green; pin it in the source. */
+describe('Layout mounts the Coqui extras notice (#4961)', () => {
+  const source = readFileSync(join(process.cwd(), 'src', 'components', 'layout.tsx'), 'utf8');
+
+  it('renders <TtsNoticeBanner> with coquiExtras from the sidecar health', () => {
+    const mount = source.indexOf('<TtsNoticeBanner');
+    expect(mount, 'Layout must mount TtsNoticeBanner').toBeGreaterThan(-1);
+    const props = source.slice(mount, source.indexOf('/>', mount));
+    expect(props).toContain('coquiExtras={ttsLifecycle.sidecarHealth?.coquiExtras ?? null}');
   });
 });

@@ -76,6 +76,9 @@ export interface CoquiExtrasDeps {
   probeFn?: (verifyImport?: boolean) => Promise<boolean>;
   /** Runs `install-coqui.mjs --extras-only`; rejects on failure. */
   installFn?: () => Promise<void>;
+  /** Spawn used by the DEFAULT probe/install only — injectable so a test can pin
+      the command lines (`--extras-only`, the probe argv) without a real venv. */
+  spawnFn?: SpawnFn;
   log?: (msg: string) => void;
   warn?: (msg: string) => void;
 }
@@ -92,10 +95,10 @@ const defaultSpawn: SpawnFn = refuseUnderVitest(
   'coqui-extras-autoinstall: real spawn refused under vitest (#3712); inject probeFn/installFn',
 );
 
-function defaultProbe(repoRoot: string, verifyImport = false): Promise<boolean> {
+function defaultProbe(repoRoot: string, spawnFn: SpawnFn, verifyImport = false): Promise<boolean> {
   const script = join(repoRoot, 'server', 'tts-sidecar', 'text_split_deps.py');
   return runChild(
-    defaultSpawn,
+    spawnFn,
     repoRoot,
     venvPython(repoRoot),
     verifyImport ? [script, '--import'] : [script],
@@ -107,10 +110,10 @@ function defaultProbe(repoRoot: string, verifyImport = false): Promise<boolean> 
   );
 }
 
-function defaultInstall(repoRoot: string): Promise<void> {
+function defaultInstall(repoRoot: string, spawnFn: SpawnFn): Promise<void> {
   const script = join(repoRoot, 'server', 'tts-sidecar', 'scripts', 'install-coqui.mjs');
   return runChild(
-    defaultSpawn,
+    spawnFn,
     repoRoot,
     'node',
     [script, '--extras-only'],
@@ -141,7 +144,7 @@ export async function ensureCoquiTextSplitPackages(
       log('[coqui-extras] a sidecar is already listening; not touching its venv (next server start retries).');
       return 'skipped-sidecar-running';
     }
-    const probe = deps.probeFn ?? ((verifyImport) => defaultProbe(deps.repoRoot, verifyImport));
+    const probe = deps.probeFn ?? ((verifyImport) => defaultProbe(deps.repoRoot, deps.spawnFn ?? defaultSpawn, verifyImport));
     if (await probe()) return 'present';
 
     log('[coqui-extras] Coqui is installed but its text-splitting packages (spacy, SudachiPy) are missing; installing before the sidecar starts.');
@@ -151,7 +154,7 @@ export async function ensureCoquiTextSplitPackages(
         'Adding the Coqui text-splitting packages (spacy, SudachiPy) before the voice engine starts. This takes about a minute, once.',
     };
     try {
-      await (deps.installFn ?? (() => defaultInstall(deps.repoRoot)))();
+      await (deps.installFn ?? (() => defaultInstall(deps.repoRoot, deps.spawnFn ?? defaultSpawn)))();
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       warn(`[coqui-extras] install failed: ${reason}`);

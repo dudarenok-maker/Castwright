@@ -1,7 +1,10 @@
 /* #4961 — the boot-time Coqui text-splitting auto-install trigger. Offline:
    probe / install / listening / installed-state are all injected. */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { join } from 'node:path';
+import type { ChildProcess } from 'node:child_process';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   ensureCoquiTextSplitPackages,
   getCoquiExtrasNotice,
@@ -135,5 +138,78 @@ describe('ensureCoquiTextSplitPackages (#4961)', () => {
     });
     await ensureCoquiTextSplitPackages(deps);
     expect(during).toBe('installing');
+  });
+});
+
+/* #4961 M2 — the DEFAULT probe/install command lines. Everything above injects
+   probeFn/installFn, so dropping `--extras-only` (which would run the FULL installer
+   at boot), a wrong script path or a wrong python would otherwise go unnoticed. */
+describe('default probe and install command lines (#4961 M2)', () => {
+  const savedVenv = process.env.SIDECAR_VENV_DIR;
+  beforeEach(() => {
+    process.env.SIDECAR_VENV_DIR = join('/', 'versioned', 'venv');
+  });
+  afterEach(() => {
+    if (savedVenv === undefined) delete process.env.SIDECAR_VENV_DIR;
+    else process.env.SIDECAR_VENV_DIR = savedVenv;
+  });
+
+  function recordingSpawn(exitCode: number | ((n: number) => number)) {
+    const calls: { cmd: string; args: readonly string[]; opts: unknown }[] = [];
+    const spawnFn = vi.fn((cmd: string, args: readonly string[], opts?: unknown) => {
+      const n = calls.push({ cmd, args, opts });
+      const proc = new EventEmitter() as unknown as ChildProcess & EventEmitter;
+      (proc as unknown as { stdout: EventEmitter }).stdout = new EventEmitter();
+      (proc as unknown as { stderr: EventEmitter }).stderr = new EventEmitter();
+      setImmediate(() => proc.emit('close', typeof exitCode === 'function' ? exitCode(n) : exitCode));
+      return proc;
+    });
+    return { spawnFn, calls };
+  }
+
+  const py = () =>
+    process.platform === 'win32'
+      ? join('/', 'versioned', 'venv', 'Scripts', 'python.exe')
+      : join('/', 'versioned', 'venv', 'bin', 'python');
+
+  it('probes with the resolved venv python on text_split_deps.py, presence-only at boot', async () => {
+    const { spawnFn, calls } = recordingSpawn(0);
+    const out = await ensureCoquiTextSplitPackages({
+      repoRoot: '/repo',
+      autoStart: true,
+      coquiInstalledFn: () => true,
+      sidecarListeningFn: async () => false,
+      spawnFn,
+      log: () => {},
+      warn: () => {},
+    });
+    expect(out).toBe('present');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].cmd).toBe(py());
+    expect(calls[0].args).toEqual([join('/repo', 'server', 'tts-sidecar', 'text_split_deps.py')]);
+    expect(calls[0].opts).toMatchObject({ cwd: '/repo' });
+  });
+
+  it('missing -> installs with `node install-coqui.mjs --extras-only`, then verifies with --import', async () => {
+    // probe (exit 1: missing), install (0), post-install verify (0)
+    const { spawnFn, calls } = recordingSpawn((n) => (n === 1 ? 1 : 0));
+    const out = await ensureCoquiTextSplitPackages({
+      repoRoot: '/repo',
+      autoStart: true,
+      coquiInstalledFn: () => true,
+      sidecarListeningFn: async () => false,
+      spawnFn,
+      log: () => {},
+      warn: () => {},
+    });
+    expect(out).toBe('installed');
+    expect(calls).toHaveLength(3);
+    expect(calls[1].cmd).toBe('node');
+    expect(calls[1].args).toEqual([
+      join('/repo', 'server', 'tts-sidecar', 'scripts', 'install-coqui.mjs'),
+      '--extras-only',
+    ]);
+    expect(calls[2].cmd).toBe(py());
+    expect(calls[2].args).toEqual([join('/repo', 'server', 'tts-sidecar', 'text_split_deps.py'), '--import']);
   });
 });

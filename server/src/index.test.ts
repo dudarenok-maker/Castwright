@@ -447,6 +447,28 @@ describe('main() boot order (#3713, PR #4004)', () => {
   });
 });
 
+describe('main() starts the sidecar through the Coqui extras check (#4961 M2)', () => {
+  /* main() cannot run here, so pin the wiring in its source: the tests below call
+     bootStartSidecarAfterCoquiExtras directly, so reverting main() to the bare
+     supervisor start would otherwise leave every one of them green. */
+  const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+
+  it('starts the supervisor via bootStartSidecarAfterCoquiExtras, never the bare start', () => {
+    const wired = source.indexOf('void bootStartSidecarAfterCoquiExtras(sidecarSupervisor');
+    expect(wired, 'main() must call bootStartSidecarAfterCoquiExtras').toBeGreaterThan(-1);
+    expect(source).not.toContain('void bootStartSidecarSupervisor(');
+    expect(wired).toBeLessThan(source.indexOf('registerActiveSupervisor(sidecarSupervisor)'));
+  });
+
+  it('hands the check the repo root and the resolved autoStart preference', () => {
+    const wired = source.indexOf('void bootStartSidecarAfterCoquiExtras(sidecarSupervisor');
+    const block = source.slice(wired, source.indexOf('registerActiveSupervisor(sidecarSupervisor)'));
+    expect(block).toContain('ensureCoquiTextSplitPackages(');
+    expect(block).toContain('repoRoot: bootRepoRoot');
+    expect(block).toContain('autoStart: getResolvedAutoStartSidecar()');
+  });
+});
+
 describe('bootStartSidecarAfterCoquiExtras (#4961)', () => {
   it('runs the extras check BEFORE the sidecar supervisor starts', async () => {
     const order: string[] = [];
