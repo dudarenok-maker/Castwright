@@ -1113,6 +1113,7 @@ describe('Layout — an unfinished book is re-run when it is next opened (#3435)
     renderAnyPath(store);
 
     await waitFor(() => expect(watermarkPuts('b1')).toHaveLength(1), { timeout: 3000 });
+    await settle(700); // let the batch saves still pending finish before the next test
     expect(detectEmotionsMock).toHaveBeenCalledTimes(1);
     expect(emotionOf(store, 1)).toBe('angry');
     expect(emotionOf(store, 2)).toBe('sad');
