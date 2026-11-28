@@ -224,7 +224,9 @@ describe('active-generation selectors', () => {
       generationStartedAt: null,
       lastTickAt: null,
       currentBookId: opts.currentBookId,
-      activeStreams: opts.activeStream ? { [opts.activeStream.bookId]: opts.activeStream } : {},
+      activeStreams: opts.activeStream
+        ? { [`${opts.activeStream.bookId}::1`]: opts.activeStream }
+        : {},
     }) as ChaptersState;
 
   const emptyQueue: QueueState = { entries: [], paused: false, recycling: false, loaded: true };
@@ -288,15 +290,46 @@ describe('active-generation selectors', () => {
       chapters: {
         ...base,
         activeStreams: {
-          'book-C': stream({ bookId: 'book-C' }),
-          'book-A': stream({ bookId: 'book-A' }),
-          'book-B': stream({ bookId: 'book-B' }),
+          'book-C::1': stream({ bookId: 'book-C' }),
+          'book-A::1': stream({ bookId: 'book-A' }),
+          'book-B::1': stream({ bookId: 'book-B' }),
         },
       },
     };
     const view = selectActiveGenerationView(s);
     expect(view!.bookId).toBe('book-C');
     expect(view!.chapters).toBeNull();
+  });
+
+  it('#3519 — prefers the held book stream (keyed bookId::chapterId) even when another book opened first', () => {
+    const base = chaptersState({
+      activeStream: null,
+      currentBookId: 'book-B',
+      chapters: [
+        { id: 1, state: 'in_progress' },
+        { id: 2, state: 'queued' },
+      ],
+    });
+    const s = {
+      queue: emptyQueue,
+      loadedBook: { loadedBookId: 'book-B' },
+      chapters: {
+        ...base,
+        activeStreams: {
+          'book-A::3': stream({ bookId: 'book-A', done: 7, total: 10 }),
+          'book-B::1': stream({ bookId: 'book-B', done: 0, total: 2 }),
+        },
+      },
+    };
+    const view = selectActiveGenerationView(s);
+    expect(view!.bookId).toBe('book-B');
+    expect(view!.done).toBe(0);
+    expect(view!.total).toBe(2);
+    expect(view!.chapters).toEqual([
+      { id: 1, state: 'in_progress' },
+      { id: 2, state: 'queued' },
+    ]);
+    expect(selectGenerationActivityCount(s)).toBe(2);
   });
 
   it('cross-book stream: no per-chapter rows, count derived from the summary', () => {

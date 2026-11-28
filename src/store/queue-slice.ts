@@ -212,12 +212,16 @@ export const selectActiveGenerationView = createSelector(
   (entries, activeStreams, rowsBookId, chapterRows): ActiveGenerationView | null => {
     if (entries.length > 0) return null;
     if (!activeStreams || !chapterRows) return null;
-    /* Prefer the stream for the currently-viewed book (so the overlay lists
-       its rows); else any open stream. With one stream this is exactly the
-       prior single-snapshot behaviour. */
+    /* Prefer a stream for the currently-viewed book (so the overlay lists
+       its rows); else any open stream. The map is keyed by `streamKey`
+       (`${bookId}::${chapterId}`), never the bare book id, so match on the
+       snapshot's own bookId. With one stream this is exactly the prior
+       single-snapshot behaviour. */
     const streams = Object.values(activeStreams);
     const active =
-      (rowsBookId ? activeStreams[rowsBookId] : undefined) ?? streams[0] ?? null;
+      (rowsBookId ? streams.find((st) => st.bookId === rowsBookId) : undefined) ??
+      streams[0] ??
+      null;
     if (!active) return null;
     const sameBook = rowsBookId === active.bookId;
     /* Excluded chapters never queue or synthesise — mirror the filter in the
