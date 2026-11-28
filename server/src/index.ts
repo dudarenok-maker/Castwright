@@ -214,16 +214,21 @@ export async function bootStartSidecarSupervisor(
 /** #4961 — run the Coqui text-splitting auto-install, THEN start the sidecar
     supervisor. `ensure` is contained here too (it never rejects by contract), so
     nothing it does can keep the sidecar from starting: a failed install still
-    starts Coqui exactly as before. */
+    starts Coqui exactly as before. Once shutdown has begun (the reaper kills the
+    install, so `ensure` returns), the supervisor is NOT started: `stop()` has
+    already run, and `start()` would clear its stopped flag and spawn a sidecar
+    that nothing is left to stop (#4961 N6). */
 export async function bootStartSidecarAfterCoquiExtras(
   supervisor: Pick<SidecarSupervisor, 'start'>,
   ensure: () => Promise<unknown>,
+  isShuttingDown: () => boolean = () => false,
 ): Promise<void> {
   try {
     await ensure();
   } catch (err) {
     console.warn('[coqui-extras] auto-install check failed; starting the sidecar anyway', err);
   }
+  if (isShuttingDown()) return;
   await bootStartSidecarSupervisor(supervisor);
 }
 
@@ -509,7 +514,9 @@ async function main(): Promise<void> {
       ensureCoquiTextSplitPackages({
         repoRoot: bootRepoRoot,
         autoStart: getResolvedAutoStartSidecar(),
+        isShuttingDown: () => shuttingDown,
       }),
+      () => shuttingDown,
     );
     registerActiveSupervisor(sidecarSupervisor);
 

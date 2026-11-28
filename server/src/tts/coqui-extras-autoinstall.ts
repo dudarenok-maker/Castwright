@@ -98,6 +98,10 @@ export interface CoquiExtrasDeps {
       text-split packages in place, `--ignore-installed --no-deps`, #4961 N5);
       rejects on failure. */
   installFn?: (opts: { forceReinstall: boolean }) => Promise<void>;
+  /** True once the server's shutdown has begun. The shutdown reaper kills a running
+      install, which would otherwise read as an "install failed" (log line, failed
+      notice); a kill by shutdown is neither, so it is reported quietly (#4961 N6). */
+  isShuttingDown?: () => boolean;
   /** Spawn used by the DEFAULT probe/install only — injectable so a test can pin
       the command lines (`--extras-only`, the probe argv) without a real venv. */
   spawnFn?: SpawnFn;
@@ -169,7 +173,9 @@ function defaultInstall(repoRoot: string, spawnFn: SpawnFn, forceReinstall: bool
  */
 export async function ensureCoquiTextSplitPackages(
   deps: CoquiExtrasDeps,
-): Promise<'skipped-no-autostart' | 'skipped-no-coqui' | 'skipped-sidecar-running' | 'present' | 'installed' | 'failed'> {
+): Promise<
+  'skipped-no-autostart' | 'skipped-no-coqui' | 'skipped-sidecar-running' | 'skipped-shutdown' | 'present' | 'installed' | 'failed'
+> {
   const log = deps.log ?? ((m) => console.log(m));
   const warn = deps.warn ?? ((m) => console.warn(m));
   try {
@@ -221,6 +227,7 @@ export async function ensureCoquiTextSplitPackages(
         forceReinstall,
       });
     } catch (err) {
+      if (deps.isShuttingDown?.()) return 'skipped-shutdown';
       const reason = err instanceof Error ? err.message : String(err);
       warn(`[coqui-extras] install failed: ${reason}`);
       notice = {

@@ -500,6 +500,35 @@ describe('bootStartSidecarAfterCoquiExtras (#4961)', () => {
   });
 });
 
+describe('bootStartSidecarAfterCoquiExtras during shutdown (#4961 N6)', () => {
+  it('does not start the supervisor when shutdown began while the install ran', async () => {
+    let down = false;
+    const supervisor = { start: vi.fn(async () => {}) };
+    await bootStartSidecarAfterCoquiExtras(
+      supervisor,
+      async () => {
+        down = true; // the reaper killed the install; ensure resolved 'failed'
+      },
+      () => down,
+    );
+    expect(supervisor.start).not.toHaveBeenCalled();
+  });
+
+  it('still starts the supervisor when no shutdown has begun', async () => {
+    const supervisor = { start: vi.fn(async () => {}) };
+    await bootStartSidecarAfterCoquiExtras(supervisor, async () => {}, () => false);
+    expect(supervisor.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('main() hands it the shuttingDown latch that shutdown() sets', () => {
+    const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+    const wired = source.indexOf('void bootStartSidecarAfterCoquiExtras(sidecarSupervisor');
+    const block = source.slice(wired, source.indexOf('registerActiveSupervisor(sidecarSupervisor)'));
+    expect(block).toContain('isShuttingDown: () => shuttingDown');
+    expect(block).toMatch(/\),\s*\(\) => shuttingDown,?\s*\);/);
+  });
+});
+
 describe('bootStartSidecarSupervisor (#3174 G4)', () => {
   it('a supervisor.start() rejection is contained: no unhandled rejection, logged loudly, resolves', async () => {
     const supervisor = {

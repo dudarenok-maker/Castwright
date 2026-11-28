@@ -192,6 +192,31 @@ describe('ensureCoquiTextSplitPackages (#4961)', () => {
     expect(retry.installFn).toHaveBeenCalledWith({ forceReinstall: true });
   });
 
+  it('an install killed by shutdown logs no "install failed", sets no failed notice and writes no marker (#4961 N6)', async () => {
+    const warn = vi.fn();
+    let down = false;
+    const installFn = vi.fn(async () => {
+      down = true; // shutdown began while the install ran; the reaper then killed it
+      throw new Error('install-coqui --extras-only exited with code 1.');
+    });
+    const { deps } = makeDeps({ installFn, warn, isShuttingDown: () => down });
+    await expect(ensureCoquiTextSplitPackages(deps)).resolves.toBe('skipped-shutdown');
+    expect(warn).not.toHaveBeenCalled();
+    expect(getCoquiExtrasNotice()?.status).not.toBe('failed');
+    expect(existsSync(markerFile)).toBe(false);
+  });
+
+  it('an install that fails while the server is NOT shutting down still logs and reports failed (#4961 N6)', async () => {
+    const warn = vi.fn();
+    const installFn = vi.fn(async () => {
+      throw new Error('pip failed');
+    });
+    const { deps } = makeDeps({ installFn, warn, isShuttingDown: () => false });
+    await expect(ensureCoquiTextSplitPackages(deps)).resolves.toBe('failed');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('install failed: pip failed'));
+    expect(getCoquiExtrasNotice()?.status).toBe('failed');
+  });
+
   it('with the marker present and the real probe now passing, clears the marker without installing (#4961 N2)', async () => {
     writeFileSync(markerFile, '{}');
     const probeFn = vi.fn(async () => true);
