@@ -37,9 +37,9 @@ import { readJson } from '../workspace/state-io.js';
 import {
   ANALYSIS_CACHE_VERSION,
   clearAnalysisCache,
-  isNoTextChapter,
   loadAnalysisCache,
   mutateAnalysisCache,
+  noTextCarryTargets,
 } from './analysis-cache.js';
 
 interface EditsFile {
@@ -73,9 +73,7 @@ export async function rebuildCacheFromEdits(
     // sentences at all): then the rebuild goes on, keeping stage1 as it does
     // whenever the edits carry sentences (#3507).
     const prior = await loadAnalysisCache(manuscriptId);
-    const carries = Object.keys(opts.carryNoText ?? {}).some((id) =>
-      isNoTextChapter(prior, Number(id)),
-    );
+    const carries = noTextCarryTargets(prior, opts.carryNoText ?? {}).length > 0;
     if (!carries) {
       await clearAnalysisCache(manuscriptId);
       return;

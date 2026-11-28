@@ -235,6 +235,19 @@ export function noTextChapterIds(cache: AnalysisCache, chapterIds: readonly numb
   return chapterIds.filter((id) => isNoTextChapter(cache, id));
 }
 
+/** #3507 — the new chapter ids a restructure's old->new id map carries a `[]` take to: those whose
+    every source chapter is no-text. A merge maps all its members to the survivor, so a no-text
+    survivor that absorbed a chapter with text (or none analysed yet) is not carried. */
+export function noTextCarryTargets(cache: AnalysisCache, carry: Record<number, number>): number[] {
+  const sources = new Map<number, number[]>();
+  for (const [oldId, newId] of Object.entries(carry)) {
+    sources.set(newId, [...(sources.get(newId) ?? []), Number(oldId)]);
+  }
+  return [...sources]
+    .filter(([, oldIds]) => oldIds.every((id) => isNoTextChapter(cache, id)))
+    .map(([newId]) => newId);
+}
+
 /** plan 287 decision F — the book has reached Confirm: its cast was confirmed,
     or an authoritative persist has run since the cache was last cleared. */
 export function reachedConfirm(
@@ -317,7 +330,8 @@ export interface CachePatch {
   chaptersMode?: 'merge' | 'replace';
   /** `chapters` only: old chapter id -> new chapter id (a restructure's id map). A chapter that is
       no-text (`isNoTextChapter`) in the cache as read gets `[]` under its new id, unless `chapters`
-      carries a take there: the edits carry no `[]`, so a replace would delete it (#3507). */
+      carries a take there: the edits carry no `[]`, so a replace would delete it (#3507). A new id
+      several old ids map to (a merge) gets it only when every one of them is no-text. */
   carryNoText?: Record<number, number>;
   castDurations?: Record<number, number>;
   stage2Durations?: Record<number, number>;
@@ -377,9 +391,7 @@ export async function mutateAnalysisCache(
     if (!existing) cache.version = patch.versionIfCreated ?? ANALYSIS_CACHE_VERSION;
     if (patch.version !== undefined) cache.version = patch.version;
     if (patch.stage1) cache.stage1 = patch.stage1;
-    const carriedNoText = Object.entries(patch.carryNoText ?? {})
-      .filter(([oldId]) => isNoTextChapter(cache, Number(oldId)))
-      .map(([, newId]) => newId);
+    const carriedNoText = noTextCarryTargets(cache, patch.carryNoText ?? {});
     if (patch.chapters) {
       cache.chapters =
         patch.chaptersMode === 'replace'

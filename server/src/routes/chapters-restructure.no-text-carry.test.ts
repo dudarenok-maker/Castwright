@@ -290,6 +290,62 @@ describe('restructure keeps a no-text chapter no-text (#3507)', () => {
     const state = await request(app).get(`/api/books/${bookId}/state`);
     expect(state.body.analysis.noTextChapterIds).toEqual([]);
   });
+
+  /* Chapter 3 is the survivor of merge [3, 4] (a merge keeps its first member's
+     uuid). The map by uuid alone cannot tell "still only the ornament" from "now also
+     holds chapter 4's text": the carry needs every source chapter to be no-text. */
+  describe('merge of the no-text chapter with the chapter after it', () => {
+    async function leaveChapterFourUnanalysed(withFailure: boolean): Promise<void> {
+      const edits = JSON.parse(readFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), 'utf8')) as {
+        sentences: Array<{ chapterId: number }>;
+      };
+      edits.sentences = edits.sentences.filter((s) => s.chapterId !== 4);
+      writeFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), JSON.stringify(edits));
+      const { mutateAnalysisCache } = await import('../store/analysis-cache.js');
+      await mutateAnalysisCache(MANUSCRIPT_ID, {
+        transform: (cache) => {
+          delete cache.chapters[4];
+          if (withFailure) {
+            cache.failedChapterIds = [4];
+            cache.failedChapterErrors = {
+              '4': { code: 'unknown', message: 'boom', remediation: '', phase: 'attribution' },
+            };
+          }
+          return cache;
+        },
+      });
+    }
+
+    for (const withFailure of [false, true]) {
+      it(`4 unanalysed${withFailure ? ' with a failure record' : ''}: the merged chapter is not no-text`, async () => {
+        await leaveChapterFourUnanalysed(withFailure);
+        const res = await request(app)
+          .post(`/api/books/${bookId}/chapters/merge`)
+          .send({ chapterIds: [3, 4] });
+        expect(res.status).toBe(200);
+        const { loadAnalysisCache, isNoTextChapter } = await import('../store/analysis-cache.js');
+        const cache = await loadAnalysisCache(MANUSCRIPT_ID);
+        expect(isNoTextChapter(cache, 3)).toBe(false);
+        const state = await request(app).get(`/api/books/${bookId}/state`);
+        expect(state.body.analysis.noTextChapterIds).toEqual([]);
+        expect(state.body.analysis.unattributedChapterIds).toContain(3);
+      });
+    }
+
+    it('4 analysed: the merged chapter holds 4 text and is not no-text', async () => {
+      const res = await request(app)
+        .post(`/api/books/${bookId}/chapters/merge`)
+        .send({ chapterIds: [3, 4] });
+      expect(res.status).toBe(200);
+      const { loadAnalysisCache, isNoTextChapter } = await import('../store/analysis-cache.js');
+      const cache = await loadAnalysisCache(MANUSCRIPT_ID);
+      expect(isNoTextChapter(cache, 3)).toBe(false);
+      expect(cache.chapters[3].length).toBeGreaterThan(0);
+      const state = await request(app).get(`/api/books/${bookId}/state`);
+      expect(state.body.analysis.noTextChapterIds).toEqual([]);
+      expect(state.body.analysis.unattributedChapterIds).toEqual([]);
+    });
+  });
 });
 
 /* A book whose every included chapter is no-text has zero sentences in
@@ -354,6 +410,19 @@ describe('restructure of an all-no-text book (#3507)', () => {
     const state = await request(app).get(`/api/books/${bookId}/state`);
     expect(state.status).toBe(200);
     expect(state.body.analysis.noTextChapterIds).toEqual([1, 2]);
+    expect(state.body.analysis.unattributedChapterIds).toEqual([]);
+  });
+
+  it('merge of two no-text chapters stays no-text', async () => {
+    const res = await request(app)
+      .post(`/api/books/${bookId}/chapters/merge`)
+      .send({ chapterIds: [1, 2] });
+    expect(res.status).toBe(200);
+    const { loadAnalysisCache, isNoTextChapter } = await import('../store/analysis-cache.js');
+    const cache = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(isNoTextChapter(cache, 1)).toBe(true);
+    const state = await request(app).get(`/api/books/${bookId}/state`);
+    expect(state.body.analysis.noTextChapterIds).toEqual([1]);
     expect(state.body.analysis.unattributedChapterIds).toEqual([]);
   });
 });
