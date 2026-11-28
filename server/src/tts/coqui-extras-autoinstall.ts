@@ -16,7 +16,10 @@
  * Reuses the Repair/install flow's installer: `install-coqui.mjs --extras-only`
  * runs the SAME third pip step the full installer runs (one source in that
  * script). Detection is `text_split_deps.py`, run with the venv python: a
- * presence check at boot, a real import once after the install (#4961 S2).
+ * presence check at boot, a real import once after the install (#4961 S2). A
+ * failed post-install check leaves a marker file in the venv; while it exists the
+ * boot gate is the real import probe too, so a present-but-broken install is
+ * retried on the next start (#4961 N2).
  *
  * Never runs when the server will not spawn the sidecar (autoStartSidecar off:
  * nothing retries until the preference is on and the server restarts) or when
@@ -30,6 +33,7 @@
  */
 
 import { spawn as realSpawn, type ChildProcess } from 'node:child_process';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
@@ -66,6 +70,12 @@ export const PROBE_IDLE_TIMEOUT_MS = 60_000;
 /** Silence budget for the install (pip prints continuously while it works). */
 export const INSTALL_IDLE_TIMEOUT_MS = 10 * 60_000;
 
+/** A probe verdict plus the reason (the missing modules and the error), for the log. */
+export interface ProbeResult {
+  ok: boolean;
+  detail?: string;
+}
+
 export interface CoquiExtrasDeps {
   repoRoot: string;
   /** The server will spawn the sidecar itself (autoStartSidecar resolved on). */
@@ -77,7 +87,11 @@ export interface CoquiExtrasDeps {
   /** Probe in the venv: resolves true iff nothing is missing. Default is a cheap
       presence check (it gates every boot); `verifyImport` asks for a real import,
       which the post-install re-check uses (#4961 S2). */
-  probeFn?: (verifyImport?: boolean) => Promise<boolean>;
+  probeFn?: (verifyImport?: boolean) => Promise<boolean | ProbeResult>;
+  /** Marker left by a failed post-install check (#4961 N2). While it exists the
+      boot gate is the real `--import` probe instead of the cheap one, so a
+      broken-but-present install is retried. Default: inside the sidecar venv. */
+  markerFile?: string;
   /** Runs `install-coqui.mjs --extras-only`; rejects on failure. */
   installFn?: () => Promise<void>;
   /** Spawn used by the DEFAULT probe/install only — injectable so a test can pin
@@ -99,19 +113,36 @@ const defaultSpawn: SpawnFn = refuseUnderVitest(
   'coqui-extras-autoinstall: real spawn refused under vitest (#3712); inject probeFn/installFn',
 );
 
-function defaultProbe(repoRoot: string, spawnFn: SpawnFn, verifyImport = false): Promise<boolean> {
+function defaultProbe(repoRoot: string, spawnFn: SpawnFn, verifyImport = false): Promise<ProbeResult> {
   const script = join(repoRoot, 'server', 'tts-sidecar', 'text_split_deps.py');
+  const names: string[] = [];
   return runChild(
     spawnFn,
     repoRoot,
     venvPython(repoRoot),
     verifyImport ? [script, '--import'] : [script],
-    { failure: (code) => `text_split_deps.py exited with code ${code}.` },
+    {
+      onStdoutLine: (line) => {
+        if (line.trim()) names.push(line.trim());
+      },
+      failure: (code, detail) => `text_split_deps.py exited with code ${code}.${detail ? ` ${detail}` : ''}`,
+    },
     { engineLabel: 'text_split_deps', childIdleTimeoutMs: PROBE_IDLE_TIMEOUT_MS },
   ).then(
-    () => true,
-    () => false,
+    () => ({ ok: true }),
+    (err: unknown) => ({
+      ok: false,
+      detail: `${names.length ? `missing or unimportable: ${names.join(', ')}. ` : ''}${err instanceof Error ? err.message : String(err)}`,
+    }),
   );
+}
+
+function defaultMarkerFile(repoRoot: string): string {
+  return join(resolveSidecarVenvDir(repoRoot), '.coqui-extras-check-failed.json');
+}
+
+function normaliseProbe(r: boolean | ProbeResult): ProbeResult {
+  return typeof r === 'boolean' ? { ok: r } : r;
 }
 
 function defaultInstall(repoRoot: string, spawnFn: SpawnFn): Promise<void> {
@@ -148,8 +179,29 @@ export async function ensureCoquiTextSplitPackages(
       log('[coqui-extras] a sidecar is already listening; not touching its venv (the next start with no sidecar up retries).');
       return 'skipped-sidecar-running';
     }
-    const probe = deps.probeFn ?? ((verifyImport) => defaultProbe(deps.repoRoot, deps.spawnFn ?? defaultSpawn, verifyImport));
-    if (await probe()) return 'present';
+    const probe = async (verifyImport?: boolean): Promise<ProbeResult> =>
+      normaliseProbe(
+        await (deps.probeFn ?? ((v) => defaultProbe(deps.repoRoot, deps.spawnFn ?? defaultSpawn, v)))(verifyImport),
+      );
+    const markerFile = deps.markerFile ?? defaultMarkerFile(deps.repoRoot);
+    /* A previous boot's post-install check failed (#4961 N2): the packages may be
+       on disk yet broken, which the cheap presence gate cannot see. Use the real
+       import probe until one succeeds, so the retry the notice promises happens. */
+    const checkFailedBefore = existsSync(markerFile);
+    const clearMarker = (): void => {
+      try {
+        rmSync(markerFile, { force: true });
+      } catch {
+        /* best-effort: a stale marker only costs one real-import probe at boot */
+      }
+    };
+    if ((await probe(checkFailedBefore || undefined)).ok) {
+      if (checkFailedBefore) {
+        log('[coqui-extras] the packages now import cleanly; clearing the earlier failed-check marker.');
+        clearMarker();
+      }
+      return 'present';
+    }
 
     log('[coqui-extras] Coqui is installed but its text-splitting packages (spacy, SudachiPy) are missing; installing before the sidecar starts.');
     notice = {
@@ -172,8 +224,19 @@ export async function ensureCoquiTextSplitPackages(
     /* pip exits 0 for a package that is present but unimportable ("Requirement
        already satisfied"), and a probe that times out reads as false too — so
        "installed" is only claimed once a real import succeeds (#4961 S2). */
-    if (!(await probe(true).catch(() => false))) {
-      warn('[coqui-extras] install finished but the text-splitting packages still cannot be imported.');
+    const verified: ProbeResult = await probe(true).catch((err: unknown) => ({
+      ok: false,
+      detail: err instanceof Error ? err.message : String(err),
+    }));
+    if (!verified.ok) {
+      warn(
+        `[coqui-extras] install finished but the text-splitting packages still cannot be imported: ${verified.detail || 'no detail from the probe'}`,
+      );
+      try {
+        writeFileSync(markerFile, JSON.stringify({ at: new Date().toISOString(), detail: verified.detail ?? null }));
+      } catch {
+        /* best-effort: without the marker the next boot's cheap gate decides */
+      }
       notice = {
         status: 'failed',
         message:
@@ -181,6 +244,7 @@ export async function ensureCoquiTextSplitPackages(
       };
       return 'failed';
     }
+    clearMarker();
     log('[coqui-extras] text-splitting packages installed.');
     notice = {
       status: 'installed',

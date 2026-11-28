@@ -2,6 +2,8 @@
    probe / install / listening / installed-state are all injected. */
 
 import { EventEmitter } from 'node:events';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -10,7 +12,11 @@ import {
   getCoquiExtrasNotice,
   _resetCoquiExtrasNotice,
   type CoquiExtrasDeps,
+  type ProbeResult,
 } from './coqui-extras-autoinstall.js';
+
+let markerDir = '';
+let markerFile = '';
 
 function makeDeps(over: Partial<CoquiExtrasDeps> = {}) {
   // false = packages missing at boot; true = the post-install re-probe finds them.
@@ -25,6 +31,7 @@ function makeDeps(over: Partial<CoquiExtrasDeps> = {}) {
     sidecarListeningFn: async () => false,
     probeFn,
     installFn,
+    markerFile,
     log: () => {},
     warn: () => {},
     ...over,
@@ -32,7 +39,12 @@ function makeDeps(over: Partial<CoquiExtrasDeps> = {}) {
   return { deps, probeFn, installFn };
 }
 
-beforeEach(() => _resetCoquiExtrasNotice());
+beforeEach(() => {
+  _resetCoquiExtrasNotice();
+  markerDir = mkdtempSync(join(tmpdir(), 'coqui-extras-'));
+  markerFile = join(markerDir, '.coqui-extras-check-failed.json');
+});
+afterEach(() => rmSync(markerDir, { recursive: true, force: true }));
 
 describe('ensureCoquiTextSplitPackages (#4961)', () => {
   it('installs once when Coqui is installed, the sidecar is down and the packages are missing', async () => {
@@ -129,6 +141,62 @@ describe('ensureCoquiTextSplitPackages (#4961)', () => {
     expect(getCoquiExtrasNotice()?.status).toBe('failed');
   });
 
+  it('names the unimportable modules and the error in the check-failure warning (#4961 N2)', async () => {
+    const warn = vi.fn();
+    const { deps } = makeDeps({
+      probeFn: vi
+        .fn<(verifyImport?: boolean) => Promise<boolean | ProbeResult>>()
+        .mockResolvedValueOnce(false)
+        .mockResolvedValue({ ok: false, detail: 'missing or unimportable: sudachidict_core. exited with code 1. sudachidict_core: ImportError: boom' }),
+      warn,
+    });
+    await ensureCoquiTextSplitPackages(deps);
+    const line = warn.mock.calls.map((c) => String(c[0])).find((m) => m.includes('still cannot be imported'));
+    expect(line).toContain('sudachidict_core');
+    expect(line).toContain('ImportError: boom');
+  });
+
+  it('a failed post-install check leaves a marker; a clean one leaves none (#4961 N2)', async () => {
+    const failing = makeDeps({ probeFn: vi.fn(async () => false) });
+    await ensureCoquiTextSplitPackages(failing.deps);
+    expect(existsSync(markerFile)).toBe(true);
+
+    rmSync(markerFile);
+    const ok = makeDeps();
+    await expect(ensureCoquiTextSplitPackages(ok.deps)).resolves.toBe('installed');
+    expect(existsSync(markerFile)).toBe(false);
+  });
+
+  it('with the marker present the next boot uses the real import probe, retries, and clears it on success (#4961 N2)', async () => {
+    writeFileSync(markerFile, '{}');
+    const probeFn = vi
+      .fn<(verifyImport?: boolean) => Promise<boolean>>()
+      .mockResolvedValueOnce(false) // boot: real probe still fails
+      .mockResolvedValue(true); // post-install verify succeeds
+    const { deps, installFn } = makeDeps({ probeFn });
+    await expect(ensureCoquiTextSplitPackages(deps)).resolves.toBe('installed');
+    expect(probeFn.mock.calls[0][0]).toBe(true); // NOT the cheap presence gate
+    expect(installFn).toHaveBeenCalledTimes(1);
+    expect(existsSync(markerFile)).toBe(false);
+  });
+
+  it('with the marker present and the real probe now passing, clears the marker without installing (#4961 N2)', async () => {
+    writeFileSync(markerFile, '{}');
+    const probeFn = vi.fn(async () => true);
+    const { deps, installFn } = makeDeps({ probeFn });
+    await expect(ensureCoquiTextSplitPackages(deps)).resolves.toBe('present');
+    expect(probeFn).toHaveBeenCalledWith(true);
+    expect(installFn).not.toHaveBeenCalled();
+    expect(existsSync(markerFile)).toBe(false);
+  });
+
+  it('with the marker present and the install still unverifiable, the marker stays (#4961 N2)', async () => {
+    writeFileSync(markerFile, '{}');
+    const { deps } = makeDeps({ probeFn: vi.fn(async () => false) });
+    await expect(ensureCoquiTextSplitPackages(deps)).resolves.toBe('failed');
+    expect(existsSync(markerFile)).toBe(true);
+  });
+
   it('shows an installing notice while the install runs', async () => {
     let during: string | undefined;
     const { deps } = makeDeps({
@@ -211,5 +279,39 @@ describe('default probe and install command lines (#4961 M2)', () => {
     ]);
     expect(calls[2].cmd).toBe(py());
     expect(calls[2].args).toEqual([join('/repo', 'server', 'tts-sidecar', 'text_split_deps.py'), '--import']);
+  });
+  it('the default --import probe carries the module names and the error into the warning (#4961 N2)', async () => {
+    const spawnFn = vi.fn((_cmd: string, args: readonly string[]) => {
+      const proc = new EventEmitter() as unknown as ChildProcess & EventEmitter;
+      const stdout = new EventEmitter();
+      const stderr = new EventEmitter();
+      (proc as unknown as { stdout: EventEmitter }).stdout = stdout;
+      (proc as unknown as { stderr: EventEmitter }).stderr = stderr;
+      const verify = args.includes('--import');
+      const isInstall = args.includes('--extras-only');
+      setImmediate(() => {
+        if (verify) {
+          stdout.emit('data', Buffer.from('sudachidict_core\n'));
+          stderr.emit('data', Buffer.from('sudachidict_core: ImportError: boom\n'));
+        }
+        proc.emit('close', isInstall ? 0 : 1);
+      });
+      return proc;
+    });
+    const warn = vi.fn();
+    const out = await ensureCoquiTextSplitPackages({
+      repoRoot: '/repo',
+      autoStart: true,
+      coquiInstalledFn: () => true,
+      sidecarListeningFn: async () => false,
+      spawnFn,
+      markerFile,
+      log: () => {},
+      warn,
+    });
+    expect(out).toBe('failed');
+    const line = warn.mock.calls.map((c) => String(c[0])).find((m) => m.includes('still cannot be imported'));
+    expect(line).toContain('missing or unimportable: sudachidict_core');
+    expect(line).toContain('ImportError: boom');
   });
 });
