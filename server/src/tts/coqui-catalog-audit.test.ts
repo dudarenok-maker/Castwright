@@ -2,8 +2,8 @@
    us — at server boot, not mid-chapter — when COQUI_PROFILE_VOICES has
    drifted ahead of the model's actual speaker manifest. */
 
-import { describe, it, expect } from 'vitest';
-import { diffCatalogAgainstModel } from './coqui-catalog-audit.js';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { diffCatalogAgainstModel, runCatalogAudit } from './coqui-catalog-audit.js';
 import { COQUI_PROFILE_VOICES } from './voice-mapping.js';
 
 /** Flatten all catalog speakers into a single set for test setup. */
@@ -62,5 +62,74 @@ describe('diffCatalogAgainstModel', () => {
     const audit = diffCatalogAgainstModel(['x'], 'http://my-sidecar:9000');
     expect(audit.sidecarUrl).toBe('http://my-sidecar:9000');
     expect(audit.ranAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+});
+
+describe('runCatalogAudit reachability reporting (#4976)', () => {
+  const opts = { sidecarUrl: 'http://test', maxAttempts: 3, attemptDelayMs: 0, probeTimeoutMs: 50 };
+  const okEmpty = () =>
+    new Response(JSON.stringify({ coqui: [], kokoro: ['af_heart'] }), { status: 200 });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function spies() {
+    return {
+      warn: vi.spyOn(console, 'warn').mockImplementation(() => {}),
+      log: vi.spyOn(console, 'log').mockImplementation(() => {}),
+    };
+  }
+
+  it('does not claim the sidecar is unreachable when it answers with an empty coqui list', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => okEmpty()),
+    );
+    const { warn, log } = spies();
+    expect(await runCatalogAudit(opts)).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+    const lines = log.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes('[tts:catalog-audit]') && l.includes('not loaded'))).toBe(
+      true,
+    );
+    expect(lines.some((l) => l.includes('Could not reach'))).toBe(false);
+  });
+
+  it('warns "Could not reach" when every attempt fails to connect', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('ECONNREFUSED');
+      }),
+    );
+    const { warn } = spies();
+    expect(await runCatalogAudit(opts)).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not reach'));
+  });
+
+  it('warns "Could not reach" when every attempt gets a non-OK response', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('x', { status: 503 })),
+    );
+    const { warn } = spies();
+    expect(await runCatalogAudit(opts)).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not reach'));
+  });
+
+  it('warns when the sidecar answered early but is unreachable on the final attempt', async () => {
+    let n = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        if (++n < opts.maxAttempts) return okEmpty();
+        throw new Error('ECONNREFUSED');
+      }),
+    );
+    const { warn } = spies();
+    expect(await runCatalogAudit(opts)).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not reach'));
   });
 });
