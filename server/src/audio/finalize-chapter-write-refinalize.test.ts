@@ -1001,9 +1001,11 @@ describe('finalizeChapterAudioWrite re-embeds re-recorded lines (#3362 pass-7 ðŸ
       segments: rendered.segments,
       resynthesizedIndices: 'all',
     });
-    const after = await readEmbeddings(join(audioRoot, `${SLUG}.embeddings.json`));
-    expect(after).not.toBeNull();
-    expect(after!.rows.length).toBe(0);
+    /* No stale row survives under the new audio: the old rows left with the old
+       take, which the commit made the previous one. */
+    expect(await readEmbeddings(join(audioRoot, `${SLUG}.embeddings.json`))).toBeNull();
+    const previous = await readEmbeddings(join(audioRoot, `${SLUG}.previous.embeddings.json`));
+    expect(previous!.rows.length).toBeGreaterThan(0);
   });
 
   it('ignores a fresh row for a segment that was NOT resynthesized (an untouched segment keeps its render-time row)', async () => {

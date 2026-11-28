@@ -40,8 +40,14 @@ import {
 import { computeQwenKokoroFallbackSet, type QwenFallbackChar } from '../tts/qwen-fallback-set.js';
 import { preventSleep, allowSleep } from '../system/prevent-sleep.js';
 import { readJson } from '../workspace/state-io.js';
-import { LOCK_CONTENTION_REQUEST_ERROR, isLockAcquisitionTimeout, withStateJsonLock } from '../workspace/file-lock.js';
-import { BOOK_GONE } from '../workspace/book-op-lock.js';
+import {
+  FS_FAILURE_REQUEST_ERROR,
+  LOCK_CONTENTION_REQUEST_ERROR,
+  isLockAcquisitionTimeout,
+  requestFailureMessageFs,
+  withStateJsonLock,
+} from '../workspace/file-lock.js';
+import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import { busySentence } from './book-state.js';
 import { runBookJob } from '../workspace/book-jobs.js';
 import { readStateJsonWithRecovery, writeStateJsonAtomic } from '../workspace/state-migrate.js';
@@ -52,7 +58,16 @@ import {
 } from '../workspace/scan.js';
 import { isNonEnglish, sidecarLanguageName, resolveEligibleEngines } from '../tts/language.js';
 import { ALL_TTS_ENGINES } from '../tts/model-keys.js';
-import { chapterAudioExists } from '../workspace/chapter-take.js';
+import {
+  TAKE_REPAIR_PENDING_ERROR,
+  chapterAudioExists,
+  commitTake,
+  discardStaged,
+  releaseStaging,
+  type CommitTakeOptions,
+  type CommitTakeResult,
+  type StagedTake,
+} from '../workspace/chapter-take.js';
 import { loadAnalysisCache } from '../store/analysis-cache.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import {
@@ -66,7 +81,7 @@ import {
 } from '../tts/index.js';
 import { resolveCharacterEngine, computeUsedQwenTiers } from '../tts/per-character-engine.js';
 import { resolveClonedRetargetEngine } from '../tts/clone-engines.js';
-import { finalizeChapterAudioWrite } from '../audio/finalize-chapter-write.js';
+import { finalizeResultOf, prepareChapterAudio } from '../audio/finalize-chapter-write.js';
 import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-language.js';
 import {
   getCachedUserSettings,
@@ -119,6 +134,82 @@ import { writeAttempted, attemptedPath } from '../audio/render-integrity/verdict
 import { parseReviewRequest, INVALID_REVIEW, type ReviewRequest } from './review-request.js';
 
 export const generationRouter = Router();
+
+/** The phase a no-progress stall names. */
+type StallPhase = 'synthesis' | 'assembly' | 'commit';
+
+/* A render's take that was not committed. The message is the curated, path-free
+   sentence the chapter fails with, passed through as written (#4320). */
+class TakeNotCommittedError extends Error {
+  override readonly name = 'TakeNotCommittedError';
+}
+
+/* Remove a staged take this render will not commit, in a short span of its own.
+   Best-effort: a part that stays behind is the take sweep's to remove once the
+   id is released. */
+async function sweepStagedTake(bookId: string, bookDir: string, staged: StagedTake): Promise<void> {
+  try {
+    await withBookOp(bookId, () => discardStaged(staged), { backfill: false, hintDir: bookDir });
+  } catch (err) {
+    console.warn(`[generation] failed to remove the staged take for ${staged.slug}:`, err);
+  } finally {
+    releaseStaging(staged.takeId);
+  }
+}
+
+/* The render's commit site: the only book-op span the chapter's take is written
+   in (#4320). `onSpan` tells the caller's watchdog when the span is open.
+   Answers `null`, committing nothing, when `abandoned` says the watchdog gave the
+   chapter up while this waited for the span. Every exit that leaves the staged
+   set with this render removes it. */
+async function commitRenderedTake(input: {
+  bookId: string;
+  bookDir: string;
+  staged: StagedTake;
+  opts: CommitTakeOptions;
+  abandoned: () => boolean;
+  onSpan: (open: boolean) => void;
+}): Promise<Extract<CommitTakeResult, { outcome: 'committed' }> | null> {
+  const { bookId, bookDir, staged, opts } = input;
+  /* False once `commitTake` has taken the staged set over: it removes or
+     installs it, or leaves it named by a journal. */
+  let ownsStaged = true;
+  try {
+    const result = await withBookOp(
+      bookId,
+      async (book) => {
+        input.onSpan(true);
+        try {
+          if (input.abandoned()) return null;
+          ownsStaged = false;
+          const committed = await commitTake(book, staged, opts);
+          /* These two keep the staged set for a retry. */
+          if (committed.outcome === 'retry' || committed.outcome === 'record-step-failed') {
+            ownsStaged = true;
+          }
+          return committed;
+        } finally {
+          input.onSpan(false);
+        }
+      },
+      { backfill: false, hintDir: bookDir },
+    );
+    if (result === null) return null;
+    if (result === BOOK_GONE) throw new TakeNotCommittedError('Book not found.');
+    if (result.outcome === 'committed') return result;
+    /* Interim until #4320 step 10 adds the retries: every other outcome fails the
+       chapter. */
+    if (result.outcome === 'record-step-failed') {
+      console.warn(`[generation] a record step failed before ${staged.slug} could commit:`, result.err);
+      throw new TakeNotCommittedError(
+        requestFailureMessageFs(result.err, FS_FAILURE_REQUEST_ERROR),
+      );
+    }
+    throw new TakeNotCommittedError(TAKE_REPAIR_PENDING_ERROR);
+  } finally {
+    if (ownsStaged) await sweepStagedTake(bookId, bookDir, staged);
+  }
+}
 
 /* srv-36 — render-integrity score pass, wired to every chapter-done seam.
    Re-scores the WHOLE book on each chapter completion so centroids incorporate
@@ -418,11 +509,11 @@ export async function afterChapterFinalized(ctx: {
   bookId: string;
   bookDir: string;
   chapters: { id: number; slug: string }[];
-  /** GH #1436 fix — the chapter whose OWN finalize-chapter-write just
-      completed and triggered THIS call. This caller is invoked exactly
-      once per chapter completion, synchronously after that chapter's
-      `finalizeChapterAudioWrite` has fully returned (segments.json AND,
-      if applicable, embeddings.json already landed — or genuinely failed).
+  /** GH #1436 fix — the chapter whose OWN take was just committed and
+      triggered THIS call. This caller is invoked exactly once per chapter
+      completion, synchronously after that chapter's commit span has been
+      released (segments.json AND, if applicable, embeddings.json already
+      landed).
       That makes it the one place with unambiguous, first-hand knowledge of
       THIS chapter's own attempt outcome, independent of whether the
       book-wide scoreBook re-score below actually runs for this call (it
@@ -1823,7 +1914,11 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     if (controller.signal.aborted) chapterCtrl.abort();
     else controller.signal.addEventListener('abort', onParentAbort, { once: true });
     let lastProgressAt = Date.now();
-    let stallPhase: 'synthesis' | 'assembly' = 'synthesis';
+    let stallPhase: StallPhase = 'synthesis';
+    /* True while the commit's book-op span is open: the watchdog defers its abort
+       until the span exits, so a fully staged take is never abandoned for being
+       slow (#4320, E2). Only the span's own work bounds that wait. */
+    let committing = false;
     const bumpProgress = () => {
       lastProgressAt = Date.now();
     };
@@ -2177,69 +2272,90 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          written before the field landed. */
       const audioFormat = bookStateAudioFormat(state);
 
-      /* srv-29 — converged encode + persist tail. finalizeChapterAudioWrite
-         owns the loudnorm encode + sidecars, the advisory QA verdict, the
-         per-character drift snapshots, the `.previous.*` preservation + atomic
-         write + peaks sibling, and the state.json duration/model/QA stamp —
-         byte-identical to what this route inlined, and shared with the fs-26
-         splice path so a re-record persists the same way. `onEncoded` fires the
-         no-progress watchdog bump right after the long encode step, exactly
-         where the inlined `bumpProgress()` used to sit. expectedSec carries the
-         same char-derived QA estimate as before (srv-27). */
+      /* srv-29 — converged encode + persist tail, split in two (#4320).
+         prepareChapterAudio owns the loudnorm encode + sidecars, the advisory QA
+         verdict and the per-character drift snapshots, and STAGES the new take
+         under no lock; it is shared with the fs-26 splice path so a re-record
+         persists the same way. `onEncoded` fires the no-progress watchdog bump
+         right after the long encode step. The staging stops at its next part once
+         the chapter's signal aborts. expectedSec carries the same char-derived QA
+         estimate as before (srv-27). */
+      const { staged, audioQa: preparedQa } = await prepareChapterAudio(
+        {
+          bookId,
+          bookDir,
+          chapter: { id: chapter.id, slug: chapter.slug, title: chapter.title },
+          pcm: result.pcm,
+          sampleRate: result.sampleRate,
+          durationSec: result.durationSec,
+          segments: result.segments,
+          cast: cast.characters,
+          /* #3362 finding 3 — the same `castIdHistory` loaded above and threaded
+             into `synthesiseChapter` (this render's own resolver input), not a
+             fresh re-read — see FinalizeChapterAudioInput.castIdHistory's doc
+             comment. */
+          castIdHistory,
+          defaultEngine: engine,
+          modelKey,
+          audioFormat,
+          expectedSec: expectedSec ?? undefined,
+          onEncoded: bumpProgress,
+          embeddings: result.embeddings,
+          /* #3362 pass-6 (🟡1) — this write's `segments` IS the full render:
+             every segment here was actually re-synthesised by this call, so
+             the field is the literal 'all', never omitted (see
+             `FinalizeChapterAudioInput.resynthesizedIndices`'s own doc
+             comment for why the field is required rather than defaulting). */
+          resynthesizedIndices: 'all',
+          /* #2128 — the seq this chapter actually RESOLVED against: the same
+             `castIdHistory` object loaded at the top of this render and threaded
+             into `synthesiseChapter`, whose `buildCastResolver` call is the only
+             one in that file. Stamping the state the render read (rather than
+             re-reading the file here) is what closes the mid-render window: a
+             long chapter whose alias is recorded while it renders still records
+             the state its own bytes were produced from.
+
+             `?? 0` fires only when `loadCastIdHistory` returned its `absent`/
+             `degraded` empty default (no `seq` field at all) — a book that has
+             never been through the retirement lane, or whose history file is
+             unreadable this run. `0` compares as OLDER than every real marker
+             (the first `bumpSeqAndStamp` stamps `seq = 1`), so that reads as
+             damage until a later render resolves against a real history —
+             fail-closed, the same direction `isAudioCurrent` takes everywhere
+             else. */
+          castHistorySeq: castIdHistory.seq ?? 0,
+        },
+        chapterSignal,
+      );
+
+      /* The commit phase: named once, so a stall while waiting for the span says
+         so. */
+      stallPhase = 'commit';
+      bumpProgress();
+      const committed = await commitRenderedTake({
+        bookId,
+        bookDir,
+        staged,
+        opts: {
+          base: undefined,
+          /* TODO(step 11): pass the live take id read when this chapter started (#4836). */
+          startTakeId: null,
+          signal: chapterSignal,
+          // Plan 286 — null when absent; a reviewed job renders exactly one chapter.
+          review: job.review,
+        },
+        abandoned: () => watchdogFired,
+        onSpan: (open) => {
+          committing = open;
+        },
+      });
+      if (!committed) return;
       const {
         audioQa,
         audioModelKey: renderedModelKey,
         audioEngines,
         reviewOutcome,
-      } = await finalizeChapterAudioWrite({
-        bookId,
-        bookDir,
-        chapter: { id: chapter.id, slug: chapter.slug, title: chapter.title },
-        pcm: result.pcm,
-        sampleRate: result.sampleRate,
-        durationSec: result.durationSec,
-        segments: result.segments,
-        cast: cast.characters,
-        /* #3362 finding 3 — the same `castIdHistory` loaded above and threaded
-           into `synthesiseChapter` (this render's own resolver input), not a
-           fresh re-read — see FinalizeChapterAudioInput.castIdHistory's doc
-           comment. */
-        castIdHistory,
-        defaultEngine: engine,
-        modelKey,
-        audioFormat,
-        expectedSec: expectedSec ?? undefined,
-        onEncoded: bumpProgress,
-        embeddings: result.embeddings,
-        /* #3362 pass-6 (🟡1) — this write's `segments` IS the full render:
-           every segment here was actually re-synthesised by this call, so
-           the field is the literal 'all', never omitted (see
-           `FinalizeChapterAudioInput.resynthesizedIndices`'s own doc
-           comment for why the field is required rather than defaulting). */
-        resynthesizedIndices: 'all',
-        /* #2128 — the seq this chapter actually RESOLVED against: the same
-           `castIdHistory` object loaded at the top of this render and threaded
-           into `synthesiseChapter`, whose `buildCastResolver` call is the only
-           one in that file. Stamping the state the render read (rather than
-           re-reading the file here) is what closes the mid-render window: a
-           long chapter whose alias is recorded while it renders still records
-           the state its own bytes were produced from.
-
-           `?? 0` fires only when `loadCastIdHistory` returned its `absent`/
-           `degraded` empty default (no `seq` field at all) — a book that has
-           never been through the retirement lane, or whose history file is
-           unreadable this run. `0` compares as OLDER than every real marker
-           (the first `bumpSeqAndStamp` stamps `seq = 1`), so that reads as
-           damage until a later render resolves against a real history —
-           fail-closed, the same direction `isAudioCurrent` takes everywhere
-           else. */
-        castHistorySeq: castIdHistory.seq ?? 0,
-        // Plan 286 — null when absent; a reviewed job renders exactly one chapter.
-        review: job.review,
-      });
-      /* #3711 — abandoned DURING the finalize write (which cannot be cancelled): that write
-         has landed, but nothing after it may run (no scoring child, no queue-done mark). */
-      if (watchdogFired) return;
+      } = finalizeResultOf(committed, preparedQa);
       if (audioQa.status === 'suspect') {
         console.warn(
           `[generation] chapter ${chapter.id} (${chapter.slug}) flagged SUSPECT by audio QA: ` +
@@ -2440,10 +2556,17 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
       if (stallGuard) {
         stallTimer = setInterval(
           () => {
-            if (Date.now() - lastProgressAt >= noProgressMs) {
+            if (!committing && Date.now() - lastProgressAt >= noProgressMs) {
               watchdogFired = true;
               chapterCtrl.abort(); // best-effort cancel of any abort-aware in-flight synth
-              rejectStall?.(new ChapterStallError(noProgressMs, stallPhase));
+              /* The error's own phase type predates `commit`; its message names
+                 whichever phase it is given. */
+              rejectStall?.(
+                new ChapterStallError(
+                  noProgressMs,
+                  stallPhase as ConstructorParameters<typeof ChapterStallError>[1],
+                ),
+              );
             }
           },
           Math.min(noProgressMs, 15_000),
@@ -2495,6 +2618,9 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          reason-neutral copy. The taxonomy entry (failure-taxonomy.ts) still
          owns the code/remediation classification for any other caller. */
       const isClonedVoiceBroken = (e as { name?: string })?.name === 'UnresolvableClonedVoiceError';
+      /* #4320 — the commit's own sentence is already curated; the signature scan
+         could reclassify its words ("free disk space"), so it rides through. */
+      const isNotCommitted = e instanceof TakeNotCommittedError;
       const initial = isStall
         ? {
             errorReason: (e as Error).message,
@@ -2521,7 +2647,14 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
                 code: 'cloned-voice-broken' as FailureCode,
                 remediation: FAILURE_REMEDIATIONS['cloned-voice-broken'].remediation,
               }
-            : describeSynthesisError(e, engine);
+            : isNotCommitted
+              ? {
+                  errorReason: (e as Error).message,
+                  fatal: false,
+                  code: 'unknown' as FailureCode,
+                  remediation: FAILURE_REMEDIATIONS.unknown.remediation,
+                }
+              : describeSynthesisError(e, engine);
       let { errorReason, fatal } = initial;
       /* fs-19 — the structured code + remediation ride alongside the legacy
          reason on both the broadcast and the persisted state. Const (not part of
@@ -2578,8 +2711,8 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          synthesis failure the user needs to see. */
       try {
         const statePath = stateJsonPath(bookDir);
-        /* #3700 — same per-book state.json lock as finalizeChapterAudioWrite's
-           success-path stamp: a failing chapter must not clobber (or be
+        /* #3700 — same per-book state.json lock as the commit's success-path
+           stamp: a failing chapter must not clobber (or be
            clobbered by) a sibling's concurrent state.json write. */
         await withStateJsonLock(statePath, async () => {
           const prev = await readStateJsonWithRecovery(statePath);

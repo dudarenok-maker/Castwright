@@ -826,7 +826,9 @@ describe('finalizeChapterAudioWrite review tri-state (plan 285)', () => {
       origin: 'server',
       segments: [],
     });
-    expect(pending[0].id).toMatch(/^revision:1:\d+$/);
+    /* The id is derived from the new take's, so recording it twice is a no-op. */
+    const { takeId } = JSON.parse(readFileSync(join(audioRoot, `${SLUG}.segments.json`), 'utf8'));
+    expect(pending[0].id).toBe(`revision:1:${takeId}`);
   });
 
   it('object + preserved: stamps the entry with the chapter uuid and the render stamp state.json carries (#3400)', async () => {

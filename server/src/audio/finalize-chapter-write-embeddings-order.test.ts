@@ -1,12 +1,10 @@
-/* #3362 pass-7 🟡2 — the embeddings rewrite in finalizeChapterAudioWrite must
-   run BEFORE `preserveExistingAsPrevious` moves the live audio aside. A row
-   dropped/replaced ahead of its audio only under-scores; a failure AFTER the
-   move (and before the new audio is renamed in) left `<slug>.mp3` missing —
-   an unplayable chapter. This file injects a failing `writeEmbeddings` and
-   asserts the live pair is untouched. */
+/* #3362 pass-7 🟡2 — a failing embeddings write in finalizeChapterAudioWrite
+   must never leave the chapter without its live audio. The commit protocol
+   (#4320) stages the embeddings before anything live moves; this file fails that
+   staged write and asserts the live pair is untouched. */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -14,13 +12,15 @@ import type { EmbeddingRow } from './render-integrity/embeddings-io.js';
 
 const failEmbeddingsWrite = { on: false };
 
-vi.mock('./render-integrity/embeddings-io.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('./render-integrity/embeddings-io.js')>();
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...real,
-    writeEmbeddings: vi.fn(async (...args: Parameters<typeof real.writeEmbeddings>) => {
-      if (failEmbeddingsWrite.on) throw new Error('EPERM: injected embeddings write failure');
-      return real.writeEmbeddings(...args);
+    open: vi.fn(async (...args: Parameters<typeof real.open>) => {
+      if (failEmbeddingsWrite.on && /\.next-[a-z2-7]+\.embeddings\.json$/.test(String(args[0]))) {
+        throw new Error('EPERM: injected embeddings write failure');
+      }
+      return real.open(...args);
     }),
   };
 });
@@ -85,10 +85,9 @@ afterEach(() => {
   rmSync(workspaceRoot, { recursive: true, force: true });
 });
 
-describe('finalizeChapterAudioWrite embeddings rewrite is ordered before the live-audio move (#3362 pass-7 🟡2)', () => {
+describe('finalizeChapterAudioWrite embeddings write is ordered before the live-audio move (#3362 pass-7 🟡2)', () => {
   it('a failing embeddings write leaves the live audio + segments untouched (no .previous move, chapter still playable)', async () => {
     const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
-    const { writeEmbeddings, EMBEDDINGS_VERSION } = await import('./render-integrity/embeddings-io.js');
 
     const segs = Array.from({ length: 3 }, (_, i) => ({
       groupIndex: i,
@@ -121,8 +120,6 @@ describe('finalizeChapterAudioWrite embeddings rewrite is ordered before the liv
     const segBefore = readFileSync(segPath, 'utf8');
     const embPath = join(audioRoot, `${SLUG}.embeddings.json`);
     const embBefore = readFileSync(embPath, 'utf8');
-    expect(writeEmbeddings).toBeDefined();
-    expect(EMBEDDINGS_VERSION).toBeTruthy();
 
     // Re-record line 1 with a DIFFERENT tone; the embeddings rewrite fails.
     failEmbeddingsWrite.on = true;
@@ -147,5 +144,6 @@ describe('finalizeChapterAudioWrite embeddings rewrite is ordered before the liv
     expect(existsSync(join(audioRoot, `${SLUG}.previous.mp3`))).toBe(false);
     expect(existsSync(join(audioRoot, `${SLUG}.previous.segments.json`))).toBe(false);
     expect(readFileSync(embPath, 'utf8')).toBe(embBefore);
+    expect(readdirSync(audioRoot).filter((f) => f.includes('.next-'))).toEqual([]);
   });
 });

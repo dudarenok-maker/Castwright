@@ -118,11 +118,11 @@ vi.mock('../tts/language.js', async (importOriginal) => {
 });
 
 /* Plan 285 — passthrough spy so a test can (1) assert generation passes NO
-   review request (`review: null`) to finalize and (2) force `reviewOutcome:'failed'` to prove
-   it reaches chapter_complete. Every other test still runs the real write. */
-vi.mock('../audio/finalize-chapter-write.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../audio/finalize-chapter-write.js')>();
-  return { ...real, finalizeChapterAudioWrite: vi.fn(real.finalizeChapterAudioWrite) };
+   review request (`review: null`) to the commit and (2) force `reviewOutcome:'failed'` to prove
+   it reaches chapter_complete. Every other test still runs the real commit. */
+vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../workspace/chapter-take.js')>();
+  return { ...real, commitTake: vi.fn(real.commitTake) };
 });
 
 const AUTHOR = 'Test Author';
@@ -801,9 +801,10 @@ describe('POST /api/books/:bookId/generation', () => {
       'PRIOR-mp3-bytes',
     );
     expect(fs.existsSync(join(audioRoot, '01-chapter-one.previous.segments.json'))).toBe(true);
+    /* The prior content, plus the take id the commit mints for an id-less take. */
     expect(
       JSON.parse(fs.readFileSync(join(audioRoot, '01-chapter-one.previous.segments.json'), 'utf8')),
-    ).toEqual({ prior: true });
+    ).toEqual({ prior: true, takeId: expect.any(String) });
   });
 
   it('catch-up replay skips in-scope chapters so a force-regen does not snap back to "Done"', async () => {
@@ -2683,7 +2684,7 @@ describe('POST /api/books/:bookId/generation — language-unset guard (#2515)', 
   });
 });
 
-describe('plan 285/286 — finalize review plumbing', () => {
+describe('plan 285/286 — commit review plumbing', () => {
   afterEach(async () => {
     const fs = await import('node:fs');
     const audioRoot = join(bookDir, 'audio');
@@ -2696,14 +2697,17 @@ describe('plan 285/286 — finalize review plumbing', () => {
       .split('\n')
       .find((l) => l.startsWith('data: ') && l.includes(`"type":"chapter_complete","chapterId":${chapterId},`));
 
-  it('plan 286 — passes review:null to finalize without review', async () => {
-    const fin = await import('../audio/finalize-chapter-write.js');
+  it('plan 286 — passes review:null to the commit without review', async () => {
+    const take = await import('../workspace/chapter-take.js');
     const real = (
-      await vi.importActual<typeof import('../audio/finalize-chapter-write.js')>('../audio/finalize-chapter-write.js')
-    ).finalizeChapterAudioWrite;
-    const spy = vi.mocked(fin.finalizeChapterAudioWrite);
+      await vi.importActual<typeof import('../workspace/chapter-take.js')>('../workspace/chapter-take.js')
+    ).commitTake;
+    const spy = vi.mocked(take.commitTake);
     spy.mockClear();
-    spy.mockImplementationOnce(async (input) => ({ ...(await real(input)), reviewOutcome: 'failed' as const }));
+    spy.mockImplementationOnce(async (...args) => {
+      const result = await real(...args);
+      return result.outcome === 'committed' ? { ...result, reviewOutcome: 'failed' as const } : result;
+    });
 
     const res = await request(app)
       .post(`/api/books/${bookId}/generation`)
@@ -2711,7 +2715,7 @@ describe('plan 285/286 — finalize review plumbing', () => {
     expect(res.status).toBe(200);
 
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy.mock.calls[0][0].review).toBeNull();
+    expect(spy.mock.calls[0][2].review).toBeNull();
     const done = parseTicks(res.text).find((t) => t.type === 'chapter_complete' && t.chapterId === 1);
     expect(done, `expected chapter_complete ch1, got ${res.text}`).toBeTruthy();
     expect(done!.reviewOutcome).toBe('failed');
@@ -2742,13 +2746,13 @@ describe('plan 285/286 — finalize review plumbing', () => {
     }
   });
 
-  it('reviewChapter:true only on the chapter rendered with review — never a replay — and finalize gets the job review', async () => {
+  it('reviewChapter:true only on the chapter rendered with review — never a replay — and the commit gets the job review', async () => {
     const fs = await import('node:fs');
     const audioRoot = join(bookDir, 'audio');
     fs.mkdirSync(audioRoot, { recursive: true });
     fs.writeFileSync(join(audioRoot, '02-chapter-two.mp3'), 'DONE-CH2'); // replayed as done
-    const fin = await import('../audio/finalize-chapter-write.js');
-    const spy = vi.mocked(fin.finalizeChapterAudioWrite);
+    const take = await import('../workspace/chapter-take.js');
+    const spy = vi.mocked(take.commitTake);
     spy.mockClear();
 
     const res = await request(app)
@@ -2762,7 +2766,7 @@ describe('plan 285/286 — finalize review plumbing', () => {
     expect(ch2, `expected replayed chapter_complete ch2, got ${res.text}`).toBeTruthy();
     expect(ch1!.reviewChapter).toBe(true);
     expect(ch2).not.toHaveProperty('reviewChapter');
-    expect(spy.mock.calls[0][0].review).toEqual(REVIEW);
+    expect(spy.mock.calls[0][2].review).toEqual(REVIEW);
   });
 
   it('the chapter_complete line carries no reviewChapter without review', async () => {
