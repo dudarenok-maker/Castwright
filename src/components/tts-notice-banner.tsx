@@ -3,6 +3,29 @@ import { IconClose } from '../lib/icons';
 import { ModelControlPill } from './ModelControlPill';
 import type { EngineLifecycle } from '../lib/use-tts-lifecycle';
 
+/* #4961 — the server keeps reporting the "installed" line until it restarts, so a
+   plain component-state dismissal brought it back on every reload and new tab.
+   Persist it (installed only: a failure must show again whenever a later boot
+   reports it, and "installing" is not dismissable). Storage may throw (private
+   window, blocked site data) — then the dismissal lasts for this mount only. */
+const EXTRAS_INSTALLED_DISMISS_KEY = 'castwright:dismissedCoquiExtrasInstalled';
+
+function readInstalledDismissed(): boolean {
+  try {
+    return localStorage.getItem(EXTRAS_INSTALLED_DISMISS_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeInstalledDismissed(): void {
+  try {
+    localStorage.setItem(EXTRAS_INSTALLED_DISMISS_KEY, '1');
+  } catch {
+    /* storage unavailable — the in-memory dismissal still applies */
+  }
+}
+
 interface TtsNoticeBannerProps {
   /** "Analyzer unloaded to free VRAM for TTS." — emerald info line. */
   evictionNotice: string | null;
@@ -17,7 +40,7 @@ interface TtsNoticeBannerProps {
   tripNotice: string | null;
   /** #4961 — the server's boot-time Coqui text-splitting auto-install (spacy,
       SudachiPy): amber while it runs or if it failed, emerald when done. The
-      done/failed lines dismiss locally (the server keeps reporting them). */
+      done/failed lines dismiss locally (the server keeps reporting them); the done line's dismissal persists. */
   coquiExtras?: { status: 'installing' | 'installed' | 'failed'; message: string } | null;
   /** Clears all three notices (shared dismiss from useTtsLifecycle). */
   onDismiss: () => void;
@@ -76,8 +99,13 @@ export function TtsNoticeBanner({
   coqui,
 }: TtsNoticeBannerProps) {
   const [dismissedExtras, setDismissedExtras] = useState<string | null>(null);
+  const [installedDismissed, setInstalledDismissed] = useState(readInstalledDismissed);
   const extras =
-    coquiExtras && coquiExtras.message !== dismissedExtras ? coquiExtras : null;
+    coquiExtras &&
+    coquiExtras.message !== dismissedExtras &&
+    !(coquiExtras.status === 'installed' && installedDismissed)
+      ? coquiExtras
+      : null;
   const resident: Array<{ label: string; lifecycle: EngineLifecycle }> = [];
   if (kokoro?.state === 'ready') resident.push({ label: 'Kokoro', lifecycle: kokoro });
   if (coqui?.state === 'ready') resident.push({ label: 'Coqui XTTS', lifecycle: coqui });
@@ -103,9 +131,16 @@ export function TtsNoticeBanner({
           {extras.status !== 'installing' && (
             <button
               type="button"
-              onClick={() => setDismissedExtras(extras.message)}
+              onClick={() => {
+                if (extras.status === 'installed') {
+                  writeInstalledDismissed();
+                  setInstalledDismissed(true);
+                } else {
+                  setDismissedExtras(extras.message);
+                }
+              }}
               aria-label="Dismiss Coqui text-splitting notice"
-              className="ml-1 opacity-60 hover:opacity-100"
+              className="ml-1 opacity-60 hover:opacity-100 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 inline-flex items-center justify-center"
             >
               <IconClose className="w-3 h-3" />
             </button>
@@ -129,7 +164,7 @@ export function TtsNoticeBanner({
             type="button"
             onClick={onDismiss}
             aria-label="Dismiss GPU auto-revert notice"
-            className="ml-1 text-amber-600/70 hover:text-amber-800"
+            className="ml-1 text-amber-600/70 hover:text-amber-800 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 inline-flex items-center justify-center"
           >
             <IconClose className="w-3 h-3" />
           </button>
@@ -146,7 +181,7 @@ export function TtsNoticeBanner({
             type="button"
             onClick={onDismiss}
             aria-label="Dismiss error"
-            className="ml-1 text-rose-600/70 hover:text-rose-800"
+            className="ml-1 text-rose-600/70 hover:text-rose-800 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 inline-flex items-center justify-center"
           >
             <IconClose className="w-3 h-3" />
           </button>
