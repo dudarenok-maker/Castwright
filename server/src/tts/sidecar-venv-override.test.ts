@@ -102,6 +102,18 @@ describe.each(installers)('%s findVenvPython / venvDir', (_name, mod) => {
     expect(mod.findVenvPython({}, sidecarDir)).toBe(py);
   });
 
+  it('the failure hint on a versioned install points at the launcher, not a hand-built .venv', () => {
+    const hint = mod.venvMissingHint({ SIDECAR_VENV_DIR: join(mk(), 'venv') }).join('\n');
+    expect(hint).toMatch(/launcher/);
+    expect(hint).not.toMatch(/python -m venv/);
+  });
+
+  it('the failure hint on a dev checkout keeps the python -m venv .venv advice', () => {
+    const hint = mod.venvMissingHint({}).join('\n');
+    expect(hint).toMatch(/python -m venv \.venv/);
+    expect(hint).toMatch(/pip install -r requirements\.txt/);
+  });
+
   it('defaults to <sidecar>/.venv when SIDECAR_VENV_DIR is unset', () => {
     const dir = mod.venvDir({});
     expect(dir.replace(/\\/g, '/')).toMatch(/server\/tts-sidecar\/\.venv$/);
