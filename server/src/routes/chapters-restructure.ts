@@ -720,7 +720,14 @@ async function applyRestructureClaimed(
   // Plan 287 — 'replace': ids are renumbered, so prior keys cannot be kept.
   // Plan 290 — called with the result state, which carries the stale-evidence
   // marker forward: while it is set the cache is cleared instead of rebuilt.
-  await refreshCacheFromEdits(result.state, editsPath, { mode: 'replace' }).catch((e) => {
+  // #3507 — the edits carry no `[]` take, so a no-text chapter's key follows its chapter (by uuid).
+  const newIdByUuid = new Map(result.state.chapters.map((c) => [c.uuid, c.id]));
+  const carryNoText: Record<number, number> = {};
+  for (const c of oldChapters) {
+    const newId = c.uuid ? newIdByUuid.get(c.uuid) : undefined;
+    if (newId !== undefined) carryNoText[c.id] = newId;
+  }
+  await refreshCacheFromEdits(result.state, editsPath, { mode: 'replace', carryNoText }).catch((e) => {
     console.error('[chapters-restructure] cache rebuild failed', e);
   });
 

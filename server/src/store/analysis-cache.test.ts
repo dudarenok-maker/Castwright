@@ -309,6 +309,29 @@ describe('versioned analysis cache (#4031)', () => {
       );
     });
 
+    it('carryNoText re-keys a no-text chapter through a replace, never over a take or a failure (#3507)', async () => {
+      await withCache(
+        {
+          version: 2,
+          chapters: { 1: take, 2: [], 3: [], 4: [] },
+          failedChapterIds: [4],
+        },
+        async (id) => {
+          /* 2 -> 5 (no-text), 3 -> 6 (no-text, but the edits carry a take at 6), 4 -> 7
+             (a `[]` with a failure record is not no-text), 1 -> 8 (has a take). */
+          await mutateAnalysisCache(id, {
+            chapters: { 6: take },
+            chaptersMode: 'replace',
+            carryNoText: { 2: 5, 3: 6, 4: 7, 1: 8 },
+          });
+          const c = await loadAnalysisCache(id);
+          expect(Object.keys(c.chapters).sort()).toEqual(['5', '6']);
+          expect(c.chapters[5]).toEqual([]);
+          expect(c.chapters[6]).toEqual(take);
+        },
+      );
+    });
+
     it('clearLedger drops runAddedPairs and run-owned entries but keeps added-once (R4)', async () => {
       await withCache(
         {

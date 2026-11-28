@@ -50,6 +50,9 @@ export interface RebuildCacheOptions {
   /** Overlay only: the chapters excluded in state.json, whose prior take is
       kept although the edits do not carry it. */
   excludedChapterIds?: readonly number[];
+  /** Replace only: a restructure's old chapter id -> new chapter id map. A no-text chapter keeps
+      its `[]` take under its new id (#3507); the edits never carry one. */
+  carryNoText?: Record<number, number>;
 }
 
 export async function rebuildCacheFromEdits(
@@ -81,6 +84,7 @@ export async function rebuildCacheFromEdits(
   await mutateAnalysisCache(manuscriptId, {
     chapters,
     chaptersMode: mode === 'overlay' ? 'merge' : 'replace',
+    ...(mode === 'replace' && opts.carryNoText ? { carryNoText: opts.carryNoText } : {}),
     createIfAbsent: true,
     versionIfCreated: ANALYSIS_CACHE_VERSION,
     transform:

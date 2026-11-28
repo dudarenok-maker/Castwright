@@ -315,6 +315,10 @@ export interface CachePatch {
   chapters?: Record<number, SentenceOutput[]>;
   /** Default `'merge'` (per chapter key); `'replace'` swaps the whole map. */
   chaptersMode?: 'merge' | 'replace';
+  /** `chapters` only: old chapter id -> new chapter id (a restructure's id map). A chapter that is
+      no-text (`isNoTextChapter`) in the cache as read gets `[]` under its new id, unless `chapters`
+      carries a take there: the edits carry no `[]`, so a replace would delete it (#3507). */
+  carryNoText?: Record<number, number>;
   castDurations?: Record<number, number>;
   stage2Durations?: Record<number, number>;
   /** Merged per key into `matchPlan.decisions`. Needs a plan on disk or `matchPlan` in this patch. */
@@ -373,11 +377,17 @@ export async function mutateAnalysisCache(
     if (!existing) cache.version = patch.versionIfCreated ?? ANALYSIS_CACHE_VERSION;
     if (patch.version !== undefined) cache.version = patch.version;
     if (patch.stage1) cache.stage1 = patch.stage1;
+    const carriedNoText = Object.entries(patch.carryNoText ?? {})
+      .filter(([oldId]) => isNoTextChapter(cache, Number(oldId)))
+      .map(([, newId]) => newId);
     if (patch.chapters) {
       cache.chapters =
         patch.chaptersMode === 'replace'
           ? { ...patch.chapters }
           : { ...cache.chapters, ...patch.chapters };
+      for (const id of carriedNoText) {
+        if (!Object.hasOwn(cache.chapters, id)) cache.chapters[id] = [];
+      }
     }
     if (patch.castDurations)
       cache.castDurations = { ...cache.castDurations, ...patch.castDurations };

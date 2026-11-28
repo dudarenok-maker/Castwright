@@ -1,0 +1,273 @@
+/* #3507 — a restructure must not turn a no-text chapter back into a failure.
+ *
+ * A no-text chapter is a finished analysis whose own cache key is `[]`
+ * (`isNoTextChapter`). Every restructure route rebuilds the cache in 'replace'
+ * mode from manuscript-edits.json, which never carries a `[]` chapter, so the
+ * key was deleted for every no-text chapter in the book, touched or not. The
+ * book then listed the chapter under `unattributedChapterIds` again, generation
+ * took the no-own-key branch (chapter_failed) and export refused it.
+ *
+ * Pins, per route (rename, exclude, refresh-titles, reorder, merge, split):
+ * the no-text chapter's `[]` take follows its chapter (by uuid) to its new id,
+ * `GET /state` still lists it in `noTextChapterIds` and not in
+ * `unattributedChapterIds`, and `isNoTextChapter` (the condition generation and
+ * export skip on) holds at the new id.
+ *
+ * Pattern mirrors chapters-restructure.test.ts. */
+
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import express, { type Express } from 'express';
+import request from 'supertest';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const SERVER_ROOT = resolve(__dirname, '..', '..');
+const CACHE_DIR = join(SERVER_ROOT, 'handoff', 'cache');
+
+const AUTHOR = 'NoText Carry Test';
+const SERIES = 'Standalones';
+const TITLE = 'NoText Carry Test Book';
+const MANUSCRIPT_ID = 'm_notext_carry_test';
+
+let workspaceRoot: string;
+let bookDir: string;
+let app: Express;
+let bookId: string;
+let cachePath: string;
+
+/* Chapter Three is an ornament-only body: `isBodyEmpty` does not prune it, so it
+   survives every restructure as a chapter with no sentences. The markdown parser
+   drops such a chapter, so the book's four chapters are carried by a persisted
+   manuscript-hints.json (seedHints) instead of a fresh parse. */
+const MANUSCRIPT_BODY =
+  '# Chapter One\n\nAlpha first.\nAlpha second.\n\n# Chapter Two\n\nBeta first.\nBeta second.\n\n# Chapter Three\n\n* * *\n\n# Chapter Four\n\nDelta first.\nDelta second.\n';
+
+const UUIDS = [
+  '11111111-1111-4111-8111-111111111111',
+  '22222222-2222-4222-8222-222222222222',
+  '33333333-3333-4333-8333-333333333333',
+  '44444444-4444-4444-8444-444444444444',
+];
+const BODIES = [
+  'Alpha first. Alpha second.',
+  'Beta first. Beta second.',
+  '* * *',
+  'Delta first. Delta second.',
+];
+
+function seedHints(): void {
+  writeFileSync(
+    join(bookDir, '.audiobook', 'manuscript-hints.json'),
+    JSON.stringify({
+      schema: 1,
+      entries: [
+        {
+          manuscriptId: MANUSCRIPT_ID,
+          manuscriptFile: 'manuscript.md',
+          sourceSha256: createHash('sha256').update(readFileSync(join(bookDir, 'manuscript.md'))).digest('hex'),
+          writtenAt: new Date().toISOString(),
+          chapters: BODIES.map((body, i) => ({ id: i + 1, uuid: UUIDS[i], body })),
+        },
+      ],
+    }),
+  );
+}
+
+const sentence = (chapterId: number, id: number, text: string) => ({
+  id,
+  chapterId,
+  characterId: 'narrator',
+  confidence: 0.9,
+  text,
+});
+
+function seedState(): void {
+  writeFileSync(
+    join(bookDir, '.audiobook', 'state.json'),
+    JSON.stringify({
+      bookId,
+      manuscriptId: MANUSCRIPT_ID,
+      title: TITLE,
+      author: AUTHOR,
+      series: SERIES,
+      seriesPosition: null,
+      isStandalone: true,
+      manuscriptFile: 'manuscript.md',
+      castConfirmed: true,
+      chapters: [
+        { id: 1, uuid: UUIDS[0], title: 'Chapter One', slug: '01-chapter-one' },
+        { id: 2, uuid: UUIDS[1], title: 'Chapter Two', slug: '02-chapter-two' },
+        { id: 3, uuid: UUIDS[2], title: 'Chapter Three', slug: '03-chapter-three' },
+        { id: 4, uuid: UUIDS[3], title: 'Chapter Four', slug: '04-chapter-four' },
+      ],
+      coverGradient: ['#000', '#fff'],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }),
+  );
+}
+
+function seedManuscriptEdits(): void {
+  writeFileSync(
+    join(bookDir, '.audiobook', 'manuscript-edits.json'),
+    JSON.stringify({
+      sentences: [
+        sentence(1, 1, 'Alpha first.'),
+        sentence(1, 2, 'Alpha second.'),
+        sentence(2, 1, 'Beta first.'),
+        sentence(2, 2, 'Beta second.'),
+        sentence(4, 1, 'Delta first.'),
+        sentence(4, 2, 'Delta second.'),
+      ],
+    }),
+  );
+}
+
+async function seedCache(): Promise<void> {
+  const { saveAnalysisCache } = await import('../store/analysis-cache.js');
+  await saveAnalysisCache(MANUSCRIPT_ID, {
+    stage1: {
+      characters: [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }],
+      chapters: [
+        { id: 1, title: 'Chapter One' },
+        { id: 2, title: 'Chapter Two' },
+        { id: 3, title: 'Chapter Three' },
+        { id: 4, title: 'Chapter Four' },
+      ],
+    },
+    chapters: {
+      1: [sentence(1, 1, 'Alpha first.'), sentence(1, 2, 'Alpha second.')],
+      2: [sentence(2, 1, 'Beta first.'), sentence(2, 2, 'Beta second.')],
+      3: [],
+      4: [sentence(4, 1, 'Delta first.'), sentence(4, 2, 'Delta second.')],
+    },
+  } as never);
+}
+
+beforeAll(async () => {
+  workspaceRoot = await mkdtemp(join(tmpdir(), 'audiobook-notext-carry-test-'));
+  process.env.WORKSPACE_DIR = workspaceRoot;
+
+  const { chaptersRestructureRouter } = await import('./chapters-restructure.js');
+  const { bookStateRouter } = await import('./book-state.js');
+  const { makeBookId } = await import('../workspace/paths.js');
+  bookId = makeBookId(AUTHOR, SERIES, TITLE);
+  cachePath = join(CACHE_DIR, `${MANUSCRIPT_ID}.json`);
+
+  bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);
+  mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
+
+  app = express();
+  app.use(express.json());
+  app.use('/api/books', bookStateRouter);
+  app.use('/api/books', chaptersRestructureRouter);
+});
+
+afterAll(() => {
+  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true });
+  if (cachePath && existsSync(cachePath)) rmSync(cachePath, { force: true });
+  delete process.env.WORKSPACE_DIR;
+});
+
+beforeEach(async () => {
+  writeFileSync(join(bookDir, 'manuscript.md'), MANUSCRIPT_BODY);
+  seedState();
+  seedManuscriptEdits();
+  seedHints();
+  if (existsSync(cachePath)) rmSync(cachePath, { force: true });
+  await seedCache();
+  const { removeManuscript } = await import('../store/manuscripts.js');
+  removeManuscript(MANUSCRIPT_ID);
+});
+
+function chapterIdByTitle(title: string): number {
+  const state = JSON.parse(readFileSync(join(bookDir, '.audiobook', 'state.json'), 'utf8')) as {
+    chapters: Array<{ id: number; title: string }>;
+  };
+  const found = state.chapters.find((c) => c.title === title);
+  if (!found) throw new Error(`no chapter titled ${title}`);
+  return found.id;
+}
+
+async function expectChapterThreeStillNoText(): Promise<void> {
+  const { loadAnalysisCache, isNoTextChapter } = await import('../store/analysis-cache.js');
+  const newId = chapterIdByTitle('Chapter Three');
+  const cache = await loadAnalysisCache(MANUSCRIPT_ID);
+  expect(isNoTextChapter(cache, newId)).toBe(true);
+  const res = await request(app).get(`/api/books/${bookId}/state`);
+  expect(res.status).toBe(200);
+  expect(res.body.analysis.noTextChapterIds).toEqual([newId]);
+  expect(res.body.analysis.unattributedChapterIds).toEqual([]);
+}
+
+describe('restructure keeps a no-text chapter no-text (#3507)', () => {
+  it('baseline: the seeded book lists chapter 3 as no-text', async () => {
+    await expectChapterThreeStillNoText();
+  });
+
+  it('rename of an unrelated chapter', async () => {
+    const res = await request(app)
+      .post(`/api/books/${bookId}/chapters/1/rename`)
+      .send({ title: 'Prologue' });
+    expect(res.status).toBe(200);
+    await expectChapterThreeStillNoText();
+  });
+
+  it('exclude of an unrelated chapter', async () => {
+    const res = await request(app)
+      .post(`/api/books/${bookId}/chapters/exclude`)
+      .send({ chapterIds: [1], excluded: true });
+    expect(res.status).toBe(200);
+    await expectChapterThreeStillNoText();
+  });
+
+  it('refresh-titles', async () => {
+    const res = await request(app).post(`/api/books/${bookId}/chapters/refresh-titles`).send({});
+    expect(res.status).toBe(200);
+    await expectChapterThreeStillNoText();
+  });
+
+  it('reorder moves the no-text chapter to its new id', async () => {
+    const res = await request(app)
+      .post(`/api/books/${bookId}/chapters/reorder`)
+      .send({ order: [3, 1, 2, 4] });
+    expect(res.status).toBe(200);
+    expect(chapterIdByTitle('Chapter Three')).toBe(1);
+    await expectChapterThreeStillNoText();
+  });
+
+  it('merge of two other chapters renumbers the no-text chapter', async () => {
+    const res = await request(app)
+      .post(`/api/books/${bookId}/chapters/merge`)
+      .send({ chapterIds: [1, 2] });
+    expect(res.status).toBe(200);
+    expect(chapterIdByTitle('Chapter Three')).toBe(2);
+    await expectChapterThreeStillNoText();
+  });
+
+  it('split of another chapter renumbers the no-text chapter', async () => {
+    const res = await request(app)
+      .post(`/api/books/${bookId}/chapters/split`)
+      .send({ chapterId: 1, afterSentenceId: 1 });
+    expect(res.status).toBe(200);
+    expect(chapterIdByTitle('Chapter Three')).toBe(4);
+    await expectChapterThreeStillNoText();
+  });
+
+  it('merge of the no-text chapter into a chapter with text does not leave a [] key', async () => {
+    const res = await request(app)
+      .post(`/api/books/${bookId}/chapters/merge`)
+      .send({ chapterIds: [2, 3] });
+    expect(res.status).toBe(200);
+    const { loadAnalysisCache } = await import('../store/analysis-cache.js');
+    const cache = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(cache.chapters[2].length).toBeGreaterThan(0);
+    const state = await request(app).get(`/api/books/${bookId}/state`);
+    expect(state.body.analysis.noTextChapterIds).toEqual([]);
+  });
+});
