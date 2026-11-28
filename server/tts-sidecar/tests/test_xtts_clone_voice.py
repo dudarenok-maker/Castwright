@@ -856,8 +856,9 @@ def test_synthesize_cloned_voice_japanese_import_failure_names_sudachi(
 ) -> None:
     """A Japanese line hitting the same `ImportError` fallback must name
     SudachiPy (the `spacy[ja]` extra, #2038) as well as spacy, and point at the
-    real fixes — a server restart (the boot-time auto-install, #4961) or Repair —
-    rather than at "reinstall the sidecar requirements" (spacy is not in them).
+    real fix — restarting Castwright, which retries the boot-time auto-install
+    (#4961); Repair is NOT offered (a rendering Coqui is `ready`, which shows only
+    Re-check) — rather than at "reinstall the sidecar requirements" (spacy is not in them).
     The old message claimed SudachiPy was deliberately not installed; the
     installer's third pip step installs it."""
     config = _FakeXttsConfig(languages=["en", "ja"])
@@ -883,8 +884,13 @@ def test_synthesize_cloned_voice_japanese_import_failure_names_sudachi(
     error_records = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert any("Sudachi" in r.getMessage() for r in error_records), \
         "the ja fallback must name SudachiPy/sudachidict-core, not blame a generic spacy install"
-    assert any("Repair" in r.getMessage() for r in error_records), \
-        "the fallback must point at the real fix (server restart / Repair)"
+    assert any(
+        "Restart Castwright to retry the automatic install of the text-splitting packages."
+        in r.getMessage()
+        for r in error_records
+    ), "the fallback must point at the real fix: a restart retries the auto-install"
+    assert not any("Repair" in r.getMessage() for r in error_records), \
+        "Repair is not offered for a ready Coqui (Re-check only), so it must not be advised"
     assert not any("deliberately not" in r.getMessage() for r in error_records), \
         "SudachiPy IS installed by the Coqui installer (#2038); the old claim is false"
     assert not any("reinstall" in r.getMessage().lower() for r in error_records), \

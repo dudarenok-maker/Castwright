@@ -3019,9 +3019,8 @@ class CoquiEngine(Engine):
             log.error(
                 "Coqui text-splitting import failed (%s) — spacy%s missing or "
                 "broken in the sidecar venv; retrying WITHOUT sentence "
-                "splitting (enable_text_splitting=False). Restart the server "
-                "(with the sidecar auto-start on) to add them, or run Repair "
-                "on Coqui in Admin -> Model Manager.",
+                "splitting (enable_text_splitting=False). Restart Castwright to "
+                "retry the automatic install of the text-splitting packages.",
                 e,
                 " / SudachiPy (the `spacy[ja]` extra)" if language == "ja" else "",
             )
