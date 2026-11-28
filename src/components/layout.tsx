@@ -1881,8 +1881,34 @@ export function Layout() {
      pass through. The Resume / Pause toggle in generation.tsx has its
      own instance of this hook so the Generate view's button is
      gated symmetrically. */
-  const { guard: reverseAnalyzerGuard, modal: reverseAnalyzerGuardModal } =
-    useReverseLocalAnalyzerGuard();
+  const {
+    guard: reverseAnalyzerGuard,
+    dismiss: dismissReverseAnalyzerGuard,
+    modal: reverseAnalyzerGuardModal,
+  } = useReverseLocalAnalyzerGuard();
+
+  /* #3519 — a book-scoped surface left open when the stage moves to another
+     book is closed there. Its ids (character, chapter, revision) are the old
+     book's: the edit gate only hides it while the slices catch up, so without
+     this it would show again over the new book once they do. The first run is
+     the mount, which closes nothing: a reload keeps the stage's own open
+     surfaces (the profile drawer's id rides the URL). */
+  const lastStageBookId = useRef(bookId);
+  useEffect(() => {
+    if (lastStageBookId.current === bookId) return;
+    lastStageBookId.current = bookId;
+    dispatch(uiActions.setMatchDetailFor(null));
+    dispatch(uiActions.closeStartGenPrompt());
+    dispatch(uiActions.setRegenChapter(null));
+    dispatch(uiActions.setRegenCharacterCtx(null));
+    dispatch(uiActions.setShowDriftReport(false));
+    dispatch(uiActions.setOpenRevision(null));
+    setDuplicateReviewOpen(false);
+    setReassignSource(null);
+    setFixAudioFor(null);
+    setFixAudioPreScoped(null);
+    dismissReverseAnalyzerGuard();
+  }, [bookId, dispatch, dismissReverseAnalyzerGuard]);
   /* Task 9 (#2246) — the global language-guard host. The four 409 sites in
      src/lib/api.ts route a language-unset failure here (via the shared bus)
      instead of surfacing a generic error toast; this hook owns the one modal

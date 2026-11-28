@@ -1122,7 +1122,7 @@ describe('Layout — editing surfaces outside the view are gated with it (#3519)
   });
 
   /* Surfaces whose open state is in the store, which a book switch leaves set. */
-  it.each<[string, (store: Store) => void, () => HTMLElement | null]>([
+  const storeSurfaces: [string, (store: Store) => void, () => HTMLElement | null][] = [
     [
       'the match detail drawer',
       (s) => s.dispatch(uiActions.setMatchDetailFor('eliza')),
@@ -1190,7 +1190,8 @@ describe('Layout — editing surfaces outside the view are gated with it (#3519)
       (s) => s.dispatch(uiActions.setCurrentTrack(1)),
       () => screen.queryByTestId('mini-player-volume-toggle'),
     ],
-  ])('holds back %s until the read lands', async (_name, openSurface, find) => {
+  ];
+  it.each(storeSurfaces)('holds back %s until the read lands', async (_name, openSurface, find) => {
     const store = makeStore();
     hold(store, 'b2');
     open(store, 'b1');
@@ -1202,6 +1203,28 @@ describe('Layout — editing surfaces outside the view are gated with it (#3519)
     /* The same open state shows the surface once the slices hold the book. */
     hold(store, 'b1');
     await waitFor(() => expect(find()).not.toBeNull());
+  });
+
+  /* A surface that was open on book A is closed by the switch to B: its ids
+     (character, chapter, revision) are A's, so it must not show again over B
+     once B's read lands and the gate clears. The two readiness gates name
+     their own book and the mini player belongs to no gate-held book; they stay. */
+  it.each(
+    storeSurfaces.filter(([name]) => !/readiness gate|mini player/.test(name)),
+  )('does not bring back %s over the next book once its read lands', async (_name, openSurface, find) => {
+    const store = makeStore();
+    hold(store, 'b1');
+    open(store, 'b1');
+    await renderApp(store);
+    act(() => { openSurface(store); });
+    await waitFor(() => expect(find()).not.toBeNull());
+
+    open(store, 'b2');
+    expect(screen.getByTestId('book-loading')).toBeInTheDocument();
+    hold(store, 'b2');
+    await waitFor(() => expect(screen.queryByTestId('book-loading')).toBeNull());
+
+    expect(find()).toBeNull();
   });
 
   /* Surfaces opened from inside a loaded book (Layout's own state, or slice
@@ -1277,6 +1300,11 @@ describe('Layout — editing surfaces outside the view are gated with it (#3519)
     act(() => { afterMove(store); });
 
     expect(screen.getByTestId('book-loading')).toBeInTheDocument();
+    expect(find()).toBeNull();
+
+    /* ...and the next book's read landing does not bring it back. */
+    hold(store, 'b2');
+    await waitFor(() => expect(screen.queryByTestId('book-loading')).toBeNull());
     expect(find()).toBeNull();
   });
 });
