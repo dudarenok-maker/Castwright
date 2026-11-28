@@ -114,6 +114,14 @@ describe.each(installers)('%s findVenvPython / venvDir', (_name, mod) => {
     expect(hint).toMatch(/pip install -r requirements\.txt/);
   });
 
+  it('treats an empty SIDECAR_VENV_DIR as unset', () => {
+    const sidecarDir = mk();
+    const py = seedPython(join(sidecarDir, '.venv'));
+    expect(mod.venvDir({ SIDECAR_VENV_DIR: '' }, sidecarDir)).toBe(join(sidecarDir, '.venv'));
+    expect(mod.findVenvPython({ SIDECAR_VENV_DIR: '' }, sidecarDir)).toBe(py);
+    expect(mod.venvMissingHint({ SIDECAR_VENV_DIR: '' }).join('\n')).toMatch(/python -m venv \.venv/);
+  });
+
   it('defaults to <sidecar>/.venv when SIDECAR_VENV_DIR is unset', () => {
     const dir = mod.venvDir({});
     expect(dir.replace(/\\/g, '/')).toMatch(/server\/tts-sidecar\/\.venv$/);

@@ -77,7 +77,7 @@ function step(msg) {
    no fallback to <sidecar>/.venv. Mirrors resolveSidecarVenvDir in
    server/src/diagnostics/venv.ts. */
 export function venvDir(env = process.env, sidecarDir = SIDECAR_DIR) {
-  return env.SIDECAR_VENV_DIR ?? join(sidecarDir, '.venv');
+  return env.SIDECAR_VENV_DIR || join(sidecarDir, '.venv');
 }
 
 export function findVenvPython(env = process.env, sidecarDir = SIDECAR_DIR) {
