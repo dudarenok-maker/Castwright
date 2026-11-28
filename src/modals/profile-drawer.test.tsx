@@ -11,7 +11,7 @@ import { castSlice, castActions } from '../store/cast-slice';
 import { analysisSlice, analysisActions } from '../store/analysis-slice';
 import { castDesignSlice, castDesignActions } from '../store/cast-design-slice';
 import { librarySlice } from '../store/library-slice';
-import { manuscriptSlice } from '../store/manuscript-slice';
+import { manuscriptSlice, manuscriptActions } from '../store/manuscript-slice';
 import { loadedBookSlice } from '../store/loaded-book-slice';
 import { voiceLibrarySlice, type VoiceLibraryEntry } from '../store/voice-library-slice';
 import { chaptersSlice } from '../store/chapters-slice';
@@ -1485,6 +1485,35 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
         'A relatable teen girl, clear and earnest',
       );
     });
+  });
+
+  it('seeds neither the textarea nor redux while the slices hold another book, then both once they hold it (#3519)', async () => {
+    /* The textarea and the cast row must agree: a seed shown only in the
+       textarea would never reach the cast, so a Save / re-design from it
+       would disagree with what redux holds. */
+    fetchDesignedPersona.mockClear();
+    fetchDesignedPersona.mockResolvedValue({ instruct: 'A relatable teen girl, clear and earnest' });
+    const seededChar: Character = {
+      ...baseChar,
+      ttsEngine: 'qwen',
+      voiceId: 'halloran',
+      overrideTtsVoices: { qwen: { name: 'qwen-halloran' } },
+    };
+    const { store } = renderDrawer(seededChar, { live: true, bookId: 'book-1' });
+    act(() => { store.dispatch(manuscriptActions.resetForBook('book-2')); });
+    await waitFor(() => expect(fetchDesignedPersona).toHaveBeenCalledWith('book-1', 'halloran'));
+    await act(async () => { await Promise.resolve(); });
+    expect((screen.getByTestId('qwen-persona-text') as HTMLTextAreaElement).value).toBe('');
+    expect(store.getState().cast.characters[0].voiceStyle).toBeUndefined();
+
+    act(() => { store.dispatch(manuscriptActions.resetForBook('book-1')); });
+    await waitFor(() => {
+      expect((screen.getByTestId('qwen-persona-text') as HTMLTextAreaElement).value).toBe(
+        'A relatable teen girl, clear and earnest',
+      );
+    });
+    expect(store.getState().cast.characters[0].voiceStyle).toBe('A relatable teen girl, clear and earnest');
+    fetchDesignedPersona.mockResolvedValue({ instruct: '' });
   });
 
   it('does NOT look up the sidecar persona when the character already has a voiceStyle (plan 149)', async () => {

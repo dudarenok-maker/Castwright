@@ -389,6 +389,8 @@ export function ProfileDrawer({
     character.ttsModelKey === 'qwen3-tts-1.7b' ? 'qwen3-tts-1.7b' : null,
   );
   const [persona, setPersona] = useState<string>(character.voiceStyle ?? '');
+  const personaRef = useRef(persona);
+  personaRef.current = persona;
   const [personaBusy, setPersonaBusy] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   /* Designed voiceId staged this session — set by Design & preview, read
@@ -1057,24 +1059,29 @@ export function ProfileDrawer({
      copies the override but not the persona — so reused/origin characters
      showed a blank textarea and couldn't re-design (the design route 400s on
      an empty persona). Fetches lazily, mirrors into redux like generatePersona,
-     and never clobbers a persona the user has started typing. */
+     and never clobbers a persona the user has started typing.
+     #3519 — only while the slices hold the book, so the textarea and redux
+     agree: a persona shown in the textarea alone would never reach the cast.
+     `holdsBook` re-runs the lookup once they do. */
+  const holdsBook = useAppSelector(
+    // Same answer as selectHoldsBook; a store built without the slice (a test's) holds nothing.
+    (s) => (bookId ? s.loadedBook?.loadedBookId === bookId : false),
+  );
   useEffect(() => {
-    if (!bookId || !designedVoiceId) return;
+    if (!bookId || !designedVoiceId || !holdsBook) return;
     if ((character.voiceStyle ?? '').trim()) return;
     let cancelled = false;
     void (async () => {
       try {
         const { instruct } = await api.fetchDesignedPersona(bookId, character.id);
         if (cancelled || !instruct.trim()) return;
-        let seeded = false;
-        setPersona((prev) => {
-          if (prev.trim()) return prev;
-          seeded = true;
-          return instruct;
-        });
-        if (seeded && selectHoldsBook(store.getState(), bookId)) { // #3519
-          dispatch(castActions.setVoiceStyle({ characterId: character.id, voiceStyle: instruct }));
-        }
+        if (!selectHoldsBook(store.getState(), bookId)) return;
+        /* Read the typed persona now, not from a setState updater: an updater
+           runs when React renders, after this point, so a flag set in one is
+           still false here and redux was never told. */
+        if (personaRef.current.trim()) return;
+        setPersona(instruct);
+        dispatch(castActions.setVoiceStyle({ characterId: character.id, voiceStyle: instruct }));
       } catch {
         /* benign — leave the textarea empty exactly as before */
       }
@@ -1082,7 +1089,7 @@ export function ProfileDrawer({
     return () => {
       cancelled = true;
     };
-  }, [bookId, character.id, character.voiceStyle, designedVoiceId, dispatch, store]);
+  }, [bookId, character.id, character.voiceStyle, designedVoiceId, holdsBook, dispatch, store]);
 
   /* First-design completion while the drawer is open: the middleware persisted
      the override + mirrored it into the cast slice. Reflect the designed
