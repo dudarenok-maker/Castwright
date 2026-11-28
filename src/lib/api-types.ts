@@ -11802,7 +11802,9 @@ export interface operations {
                          *     never absolute — the absolute paths are logged server-side only.
                          *     A failed sidecar cache evict is the synthetic
                          *     `sidecar:<qwen|xtts>:<voiceId>` marker; an unscannable voices
-                         *     directory is `sweep:<relative dir>`.
+                         *     directory is `sweep:<relative dir>`; a linked copy of a cloned voice
+                         *     that could not be revoked or erased (or a failure to list the copies)
+                         *     is `cascade:<voiceUuid>`.
                          */
                         artifactPurgeFailedPaths?: string[];
                     };
@@ -11827,6 +11829,15 @@ export interface operations {
                             bookTitle: string;
                             characterId: string;
                             characterName: string;
+                            /**
+                             * @description Present when the book uses a saved copy of this (cloned) voice rather
+                             *     than the voice itself. Deleting the clone also revokes and erases its
+                             *     linked copies (#4952), so these books are named here too.
+                             */
+                            viaCopy?: {
+                                voiceUuid: string;
+                                name: string;
+                            };
                         }[];
                     };
                 };
@@ -14598,7 +14609,9 @@ export interface operations {
              *     sidecar). File entries are paths relative to the workspace root
              *     using `/` (e.g. `voices/xtts/xtts-abc.pt`), never absolute (#3720;
              *     the absolute paths are logged server-side only); an unscannable
-             *     voices directory is `sweep:<relative dir>`.
+             *     voices directory is `sweep:<relative dir>`; a linked copy of the
+             *     cloned voice that could not be revoked or erased (or a failure to
+             *     list the copies) is `cascade:<voiceUuid>`.
              */
             200: {
                 headers: {

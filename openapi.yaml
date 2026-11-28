@@ -3351,7 +3351,9 @@ paths:
                       never absolute — the absolute paths are logged server-side only.
                       A failed sidecar cache evict is the synthetic
                       `sidecar:<qwen|xtts>:<voiceId>` marker; an unscannable voices
-                      directory is `sweep:<relative dir>`.
+                      directory is `sweep:<relative dir>`; a linked copy of a cloned voice
+                      that could not be revoked or erased (or a failure to list the copies)
+                      is `cascade:<voiceUuid>`.
         '404':
           description: No library entry with that voiceUuid
         '409':
@@ -3372,6 +3374,16 @@ paths:
                         bookTitle: { type: string }
                         characterId: { type: string }
                         characterName: { type: string }
+                        viaCopy:
+                          type: object
+                          required: [voiceUuid, name]
+                          description: |
+                            Present when the book uses a saved copy of this (cloned) voice rather
+                            than the voice itself. Deleting the clone also revokes and erases its
+                            linked copies (#4952), so these books are named here too.
+                          properties:
+                            voiceUuid: { type: string }
+                            name: { type: string }
 
   /api/voice-library/{voiceUuid}/engines/{engine}/retry:
     post:
@@ -5683,7 +5695,9 @@ paths:
             sidecar). File entries are paths relative to the workspace root
             using `/` (e.g. `voices/xtts/xtts-abc.pt`), never absolute (#3720;
             the absolute paths are logged server-side only); an unscannable
-            voices directory is `sweep:<relative dir>`.
+            voices directory is `sweep:<relative dir>`; a linked copy of the
+            cloned voice that could not be revoked or erased (or a failure to
+            list the copies) is `cascade:<voiceUuid>`.
           content:
             application/json:
               schema:
