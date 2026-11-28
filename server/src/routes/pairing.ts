@@ -76,7 +76,7 @@ pairSessionRouter.post('/session', (req: Request, res: Response) => {
   // label at redeem time. Absent → falls back to the phone's label, then 'Device'.
   const rawLabel = (req.body as { label?: unknown } | undefined)?.label;
   const label = typeof rawLabel === 'string' ? rawLabel : undefined;
-  const { code, expiresAt } = createPairingSession(label);
+  const { code, expiresAt } = createPairingSession('companion', label);
   const q = new URLSearchParams({ h: host, c: code, f: fpTag });
   const qrPayload = `https://www.castwright.ai/pair?${q.toString()}`;
   res.json({ qrPayload, hostPort: host, port, code, fpTag, expiresAt });
@@ -108,7 +108,7 @@ pairRedeemRouter.post('/redeem', redeemLimiter, express.json({ limit: '1kb' }), 
   }
   const body = (req.body ?? {}) as { code?: unknown; label?: unknown };
   const code = typeof body.code === 'string' ? body.code : '';
-  const result = redeemPairingSession(code);
+  const result = redeemPairingSession(code, 'companion');
   if (!result.ok) {
     const status = result.reason === 'unknown' ? 401 : 410;
     res.status(status).json({ error: result.reason });
@@ -157,7 +157,7 @@ pairRedeemRouter.post(
     }
     const code = typeof (req.body as { code?: unknown })?.code === 'string'
       ? (req.body as { code: string }).code : '';
-    const result = redeemPairingSession(code);
+    const result = redeemPairingSession(code, 'browser');
     if (!result.ok) {
       res.status(result.reason === 'unknown' ? 401 : 410).json({ error: result.reason });
       return;
