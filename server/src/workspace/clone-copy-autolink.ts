@@ -38,10 +38,11 @@
 
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { castJsonPath, qwenVoicePtPath, qwenVoiceSidecarPath } from './paths.js';
 import { BOOK_GONE, withBookOp } from './book-op-lock.js';
 import { readJson } from './state-io.js';
-import { listEntries, readEntry, updateEntry, type VoiceLibraryEntry } from './voice-library.js';
+import { entryDir, listEntries, readEntry, updateEntry, type VoiceLibraryEntry } from './voice-library.js';
 import { purgeCloneArtifacts } from './purge-clone-artifacts.js';
 
 async function sha256File(path: string): Promise<string | null> {
@@ -133,6 +134,17 @@ export async function autolinkCloneCopies(): Promise<{ linked: string[]; unmatch
   for (const e of entries) {
     if (!e.clonedFrom) continue;
     const src = byUuid.get(e.clonedFrom);
+    /* "Gone" means the clone's voice.json DOES NOT EXIST. `listEntries` also skips a
+       manifest it cannot read (held open, truncated), and treating that as deleted
+       would irreversibly revoke and erase the copies of a live, consented clone.
+       An unreadable clone leaves its copies alone until a later start can read it. */
+    if (!src && existsSync(join(entryDir(e.clonedFrom), 'voice.json'))) {
+      console.warn(
+        `[clone-copy-autolink] clone "${e.clonedFrom}" of linked copy "${e.voiceUuid}" could not be ` +
+          'read; leaving the copy as it is until the next start.',
+      );
+      continue;
+    }
     const sourceRevoked = !src || Boolean(src.consent?.revokedAt);
     if (!sourceRevoked) continue;
     try {

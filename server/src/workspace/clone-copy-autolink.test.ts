@@ -395,6 +395,32 @@ describe('purgeCloneArtifacts cascade and boot retry', () => {
     expect(existsSync(pt(COPY))).toBe(false);
   });
 
+  /* An UNREADABLE clone manifest (held open by an indexer, truncated by an interrupted
+     write) is not a deleted clone: listEntries skips it, and treating it as gone would
+     irreversibly revoke and erase the copies of a live, consented voice. */
+  const corruptions: Array<[string, (file: string) => void]> = [
+    ['truncated', (f) => writeFileSync(f, '{"voiceUuid": "clone-1", "na')],
+    ['structurally invalid (an interrupted rewrite)', (f) => writeFileSync(f, '{}')],
+  ];
+  it.each(corruptions)('boot leaves the copies of a clone whose manifest is %s untouched', async (_l, corrupt) => {
+    await linkedPair();
+    corrupt(join(vl.entryDir(CLONE), 'voice.json'));
+    await mig.autolinkCloneCopies();
+    const copy = await vl.readEntry(COPY);
+    expect(copy?.consent?.revokedAt).toBeUndefined();
+    expect(existsSync(pt(COPY))).toBe(true);
+  });
+
+  it.each(corruptions)('purge cascade skips the copies of a clone whose manifest is %s', async (_l, corrupt) => {
+    await linkedPair();
+    corrupt(join(vl.entryDir(CLONE), 'voice.json'));
+    const { failed } = await purge.purgeCloneArtifacts(CLONE, {});
+    expect(failed).toEqual([]);
+    expect(existsSync(pt(CLONE))).toBe(false); // the clone's own artifacts are still erased
+    expect((await vl.readEntry(COPY))?.consent?.revokedAt).toBeUndefined();
+    expect(existsSync(pt(COPY))).toBe(true);
+  });
+
   it('boot also finishes a copy whose clone was deleted outright', async () => {
     await linkedPair();
     await vl.removeEntryDir(CLONE);
