@@ -121,7 +121,7 @@ export function deriveClonedVoiceState(entry: VoiceLibraryEntry): ClonedVoiceSta
   return rank(qwenState) >= rank(coquiState) ? qwenState : coquiState;
 }
 
-const CLONED_EDIT_HINT = "A cloned voice can't be redesigned. To change it, record a new clip.";
+const CLONED_EDIT_HINT = "A cloned voice can't be redesigned. To use a different recording, clone a new voice.";
 
 export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
   const dispatch = useAppDispatch();

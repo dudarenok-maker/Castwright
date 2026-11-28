@@ -121,7 +121,7 @@ describe('VoiceLibraryCard — cloned provenance', () => {
 /* #4957 — the server always refuses a redesign of a clone, so its Edit stays in
    place but disabled, with a visible reason wired by aria-describedby. */
 describe('VoiceLibraryCard — Edit on a cloned voice', () => {
-  const HINT = "A cloned voice can't be redesigned. To change it, record a new clip.";
+  const HINT = "A cloned voice can't be redesigned. To use a different recording, clone a new voice.";
 
   it('disables Edit on a cloned card, describes it by the hint, and never calls onEdit', async () => {
     const user = userEvent.setup();
