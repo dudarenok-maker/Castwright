@@ -62,6 +62,9 @@ export interface RestructureEditsJournal {
   editsSha256: string;
   chapters: Array<{ id: number; uuid: string }>;
   remap: SentenceRemap[];
+  /** Old chapter id -> new chapter id, by uuid (#3507): re-keys a no-text chapter's `[]` cache
+      take on replay. Absent in a journal written before it existed; such a replay carries none. */
+  carryNoText?: Record<number, number>;
 }
 
 /** Persist the journal. Throws on failure, so the caller never reaches the
@@ -114,6 +117,17 @@ function parseJournal(text: string): RestructureEditsJournal | null {
       typeof (c as { uuid?: unknown }).uuid === 'string',
   );
   if (!chaptersOk || !j.remap.every(isRemapEntry)) return null;
+  if (j.carryNoText !== undefined) {
+    const c = j.carryNoText;
+    if (
+      typeof c !== 'object' ||
+      c === null ||
+      Array.isArray(c) ||
+      !Object.values(c).every((v) => typeof v === 'number')
+    ) {
+      return null;
+    }
+  }
   return raw as RestructureEditsJournal;
 }
 
@@ -124,6 +138,7 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
 
   return withBookLock(bookId, async () => {
     let landedState: BookStateJson | null = null;
+    let carryNoText: Record<number, number> | undefined;
 
     const discard = async (reason: string): Promise<Outcome> => {
       console.warn(`[restructure-edits-journal] discarding the journal for ${bookDir}: ${reason}`);
@@ -167,12 +182,16 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
       });
       await clearRestructureEditsJournal(bookDir);
       landedState = state;
+      carryNoText = journal.carryNoText;
       return 'replayed';
     });
 
     // 3. the interrupted restructure never rebuilt the cache; best-effort like the route
     if (outcome === 'replayed' && landedState) {
-      await refreshCacheFromEdits(landedState, manuscriptEditsJsonPath(bookDir), { mode: 'replace' }).catch((e) => {
+      await refreshCacheFromEdits(landedState, manuscriptEditsJsonPath(bookDir), {
+        mode: 'replace',
+        ...(carryNoText ? { carryNoText } : {}),
+      }).catch((e) => {
         console.error('[restructure-edits-journal] cache rebuild failed', e);
       });
     }

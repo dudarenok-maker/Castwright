@@ -1582,3 +1582,19 @@ export function applyReorder(
     warnings,
   });
 }
+
+/** A restructure's old chapter id -> new chapter id, by chapter uuid. A chapter with no uuid, or
+    whose uuid is gone from the new list, has no entry. The analysis cache is keyed by chapter id,
+    so this is what re-keys a no-text chapter's `[]` take (#3507). */
+export function restructureIdMapByUuid(
+  oldChapters: BookStateJson['chapters'],
+  newChapters: BookStateJson['chapters'],
+): Record<number, number> {
+  const newIdByUuid = new Map(newChapters.map((c) => [c.uuid, c.id]));
+  const map: Record<number, number> = {};
+  for (const c of oldChapters) {
+    const newId = c.uuid ? newIdByUuid.get(c.uuid) : undefined;
+    if (newId !== undefined) map[c.id] = newId;
+  }
+  return map;
+}
