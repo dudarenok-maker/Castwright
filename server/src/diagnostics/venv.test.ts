@@ -1,10 +1,17 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sidecarVenvPresent } from './venv.js';
 
 describe('sidecarVenvPresent', () => {
+  beforeEach(() => {
+    vi.stubEnv('SIDECAR_VENV_DIR', undefined); // default venv, not a versioned-install override
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('false when the venv python is absent', () => {
     const root = mkdtempSync(join(tmpdir(), 'venv-'));
     expect(sidecarVenvPresent(root)).toBe(false);
