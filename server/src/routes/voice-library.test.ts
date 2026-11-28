@@ -3240,6 +3240,71 @@ describe('POST /:uuid/assign — per-engine readiness gate (#1933)', () => {
     expect(res.body.error).toMatch(/Coqui XTTS v2/);
   });
 
+  /* #4952 — a linked copy of a clone has no master of its own and borrows the clone's:
+     a Coqui-routed assign of the copy must not be refused `no-clip` while the clone's
+     clip is on disk; and when the clone's clip is gone it is still refused. */
+  it("T11b — a coqui-routed assign of a LINKED COPY uses the original clone's recording (not refused no-clip)", async () => {
+    await vl.writeEntry(
+      makeEntry({
+        voiceUuid: 't11b-clone',
+        provenance: 'cloned',
+        master: masterWith('hello there'),
+        engines: {},
+        consent: baseConsent,
+      }),
+    );
+    writeMasterClip('t11b-clone');
+    await vl.writeEntry(
+      makeEntry({
+        voiceUuid: 't11b-copy',
+        provenance: 'cloned',
+        clonedFrom: 't11b-clone',
+        engines: {},
+        consent: baseConsent,
+      }),
+    );
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-t11b', [
+      { id: 'char-t11b', name: 'CharT11b', ttsEngine: 'coqui' },
+    ]);
+
+    const res = await request(app)
+      .post('/api/voice-library/t11b-copy/assign')
+      .send({ bookId: 'book-t11b', characterId: 'char-t11b' });
+
+    expect(res.status).toBe(200);
+  });
+
+  it('T11c — a linked copy whose original clone has no recording on disk is still refused no-clip', async () => {
+    await vl.writeEntry(
+      makeEntry({
+        voiceUuid: 't11c-clone',
+        provenance: 'cloned',
+        master: masterWith('hello there'),
+        engines: {},
+        consent: baseConsent,
+      }),
+    ); // master declared, clip never written
+    await vl.writeEntry(
+      makeEntry({
+        voiceUuid: 't11c-copy',
+        provenance: 'cloned',
+        clonedFrom: 't11c-clone',
+        engines: {},
+        consent: baseConsent,
+      }),
+    );
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-t11c', [
+      { id: 'char-t11c', name: 'CharT11c', ttsEngine: 'coqui' },
+    ]);
+
+    const res = await request(app)
+      .post('/api/voice-library/t11c-copy/assign')
+      .send({ bookId: 'book-t11c', characterId: 'char-t11c' });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/no retained reference clip/);
+  });
+
   /* T12 — pins `advisoryMessage`'s `'no-clip'` arm, which none of T1-T11
      reach: T9 (the other case with an irrelevant qwen problem) sets
      `qwen: { status: 'failed' }`, so its OTHER-engine evaluation takes the

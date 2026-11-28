@@ -8,6 +8,7 @@
 import type { VoiceLibraryEntry, VoiceLibraryEngineStatus } from '../workspace/voice-library.js';
 import type { deriveEngineArtifact } from './derive-engine-artifact.js';
 import { currentQwenBaseModel } from './model-paths.js';
+import { withOriginalMaster } from '../workspace/clone-master.js';
 import { getLastKnownGpuDevices } from '../gpu/gpu-device-list-state.js';
 import { ensureGpuDeviceListWarm } from '../gpu/ensure-gpu-device-list-warm.js';
 // Review C-1 — type-only: this module's whole design is injected deps for
@@ -493,7 +494,9 @@ export async function resolveClonedVoicesForChapter(
       continue;
     }
 
-    const entry = await deps.readEntry(libraryUuid);
+    const rawEntry = await deps.readEntry(libraryUuid);
+    // #4952 — a linked copy of a clone borrows the original's recording (clone-master.ts).
+    const entry = rawEntry ? await withOriginalMaster(rawEntry, deps.readEntry) : rawEntry;
     if (!entry) {
       broken.push({ name: characterName, reason: 'misconfigured' });
       continue;

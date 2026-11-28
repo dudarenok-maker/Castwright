@@ -507,6 +507,50 @@ const MASTER = {
 };
 
 describe('resolveClonedVoicesForChapter', () => {
+  // #4952 — a linked copy has no master of its own: a missing .pt re-derives from the
+  // ORIGINAL clone's recording instead of being declared `missing-master`.
+  it("repairs a linked copy from the original clone's recording", async () => {
+    const consent = {
+      personName: 'x',
+      relationship: 'self' as const,
+      permittedUse: 'personal' as const,
+      attestedAt: '2026-01-01T00:00:00Z',
+      attestedBy: 'x',
+    };
+    const clone = baseEntry({ voiceUuid: 'orig', consent, master: MASTER });
+    const copy = baseEntry({ voiceUuid: 'copy', consent, clonedFrom: 'orig' });
+    const readEntry = vi.fn(async (uuid: string) => (uuid === 'copy' ? copy : uuid === 'orig' ? clone : null));
+    const deps = makeDeps({ readEntry, ptExists: vi.fn(async () => false) });
+
+    await resolveClonedVoicesForChapter(
+      [{ characterName: 'Marlow', characterId: 'marlow', libraryUuid: 'copy', engine: 'qwen' as const, wrongEngine: false, engineUnavailable: false }],
+      deps,
+    );
+
+    expect(deps.readMasterPcm).toHaveBeenCalledWith('copy', expect.objectContaining({ master: MASTER, clonedFrom: 'orig' }));
+    expect(deps.deriveEngineArtifact).toHaveBeenCalledTimes(1);
+  });
+
+  it('a linked copy whose clone has no recording is still missing-master', async () => {
+    const consent = {
+      personName: 'x',
+      relationship: 'self' as const,
+      permittedUse: 'personal' as const,
+      attestedAt: '2026-01-01T00:00:00Z',
+      attestedBy: 'x',
+    };
+    const clone = baseEntry({ voiceUuid: 'orig', consent });
+    const copy = baseEntry({ voiceUuid: 'copy', consent, clonedFrom: 'orig' });
+    const readEntry = vi.fn(async (uuid: string) => (uuid === 'copy' ? copy : clone));
+    const deps = makeDeps({ readEntry, ptExists: vi.fn(async () => false) });
+    const err = await resolveClonedVoicesForChapter(
+      [{ characterName: 'Marlow', characterId: 'marlow', libraryUuid: 'copy', engine: 'qwen' as const, wrongEngine: false, engineUnavailable: false }],
+      deps,
+    ).catch((e) => e);
+    expect(err).toBeInstanceOf(UnresolvableClonedVoiceError);
+    expect((err as UnresolvableClonedVoiceError).broken).toEqual([{ name: 'Marlow', reason: 'missing-master' }]);
+  });
+
   it('the invariant, direct: a revoked voice rejects and NEVER calls deriveEngineArtifact', async () => {
     const revokedEntry = baseEntry({
       consent: {

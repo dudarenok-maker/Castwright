@@ -84,6 +84,7 @@ import { assessCloneFidelity } from '../tts/clone-fidelity.js';
 import { isTransient } from '../tts/retry.js';
 import { NoCapacityError } from '../tts/tts-errors.js';
 import { purgeCloneArtifacts, toClientPurgePaths } from '../workspace/purge-clone-artifacts.js';
+import { masterOwnerUuid, withOriginalMaster } from '../workspace/clone-master.js';
 import { awaitAutolinkBootPass } from '../workspace/clone-copy-autolink.js';
 import { httpStatusForSidecarError } from './sidecar-error-status.js';
 import { safeSegment, sanitizeIdSegment, assertContained } from '../util/safe-path.js';
@@ -1757,9 +1758,12 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
          read-modify-write window below. Only a CLONED entry with a `master`
          declaration can even have a clip to check; anything else short-
          circuits to `false` without the `stat`. */
+      /* #4952 — a linked copy of a clone has no master of its own; it borrows the
+         original clone's recording, so readiness is judged against that. */
+      const readinessEntry = await withOriginalMaster(entry, readEntry);
       const clonedClipOnDisk =
-        entry.provenance === 'cloned' && entry.master
-          ? await clonedMasterClipExists(voiceUuid, entry.master)
+        entry.provenance === 'cloned' && readinessEntry.master
+          ? await clonedMasterClipExists(masterOwnerUuid(readinessEntry, voiceUuid), readinessEntry.master)
           : false;
 
       const body = (req.body ?? {}) as AssignBody;
@@ -1949,7 +1953,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
              on. Blocks the assign outright when the routed engine's own slot
              can't back it (see `clonedAssignBlock`'s doc comment for the rule). */
           const charName = character.name ?? characterId;
-          const block = clonedAssignBlock(entry, routedEngine, clonedClipOnDisk);
+          const block = clonedAssignBlock(readinessEntry, routedEngine, clonedClipOnDisk);
           if (block) {
             return res.status(409).json({ error: blockMessage(block, routedEngine, entry.name, charName) });
           }
@@ -1960,7 +1964,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
              clone-capable engine's slot is unusable, rather than letting the
              user discover it only when they later switch engines. */
           const otherEngine = otherCloneEngine(routedEngine);
-          const otherBlock = clonedAssignBlock(entry, otherEngine, clonedClipOnDisk);
+          const otherBlock = clonedAssignBlock(readinessEntry, otherEngine, clonedClipOnDisk);
           if (otherBlock) {
             clonedAdvisory = advisoryMessage(otherBlock, otherEngine, entry.name, charName);
           }
