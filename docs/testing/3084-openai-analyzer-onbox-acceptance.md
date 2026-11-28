@@ -127,9 +127,8 @@ on it twice (Auto, then the 8192 baseline). Start on a fresh daily quota.
    - whether the chapter completes. At a 64-token cap it may not; that is
      recorded, not judged.
 
-   **If no `bytes=0` line appears at `64`, this row FAILS.** Record the
-   truncation lines that did appear and the SHA. The split recovery is unproven
-   until an empty `MAX_TOKENS` has been reproduced.
+   At reasoning `off` a `bytes=0` truncation is not required (#4851): at `off`
+   Gemma's 64-token truncations have carried answer text.
 5. Clear the override (back to Auto), and set Gemma's reasoning level back to
    the model default.
 
@@ -138,12 +137,12 @@ on it twice (Auto, then the 8192 baseline). Start on a fresh daily quota.
 - Auto completes the chapter with no `analyzer-timeout` and no
   reasoning-overflow failure.
 - Auto uses no more requests than the 8192 run.
-- On `gemma-4-31b-it` with reasoning `off` at `64`,
-  `thoughtPartsBeforeAnswer=0`, at least one `bytes=0` truncation appears,
-  every one is followed by a re-split, and no `analyzer-reasoning-overflow`
-  failure occurs. At Gemma's default (reasoning on), an
-  `analyzer-reasoning-overflow` after a `bytes=0` truncation is the by-design
-  outcome (#4723).
+- On `gemma-4-31b-it` with reasoning `off` at `64`, every `stream-timing` line
+  whose `firstChunkMs` is not `none` shows `thoughtPartsBeforeAnswer=0`, any
+  `bytes=0` truncation that appears is followed by a re-split, and no
+  `analyzer-reasoning-overflow` failure occurs. At Gemma's default (reasoning
+  on), an `analyzer-reasoning-overflow` after a `bytes=0` truncation is the
+  by-design outcome (#4723).
 - A truncation or overflow in the 8192 run is the baseline being recorded, not
   a failure of this row.
 
@@ -164,6 +163,19 @@ Gemma split — Result: FAIL — bytes=0 MAX_TOKENS reproduced twice at 64, but 
 Gemma split (reasoning off) — Result: FAIL — 19,928 chars at 64: both streams that answered showed thoughtPartsBeforeAnswer=1 (empty thought part, bug #4851); no bytes=0 truncation (two truncations, bytes=188 and 187, each followed by a smaller request; section 1/5 logged after the first); no analyzer-reasoning-overflow — NOT PROVEN (no empty truncation occurred; see #4851); chapter not completed (idle stream, then 503). Evidence: onbox-gemini-rerun-results/E111/.
 
 Run by / date / SHA: claude lane (#4729, Gemma split only) / 2026-11-28 / main ddf1b3f0; claude lane (#4730, thinking-model runs) / 2026-11-28 / d1c89dca (main ddf1b3f0 plus docs)
+
+> **2026-11-28 — criterion amended (#4851, owner decision, second round):** an
+> empty `thought: true` part no longer counts as reasoning evidence (fixed on
+> branch `fix/server-4851-empty-thought-part`), and the
+> at-least-one-`bytes=0` requirement is dropped at reasoning `off`: all three
+> 64-token truncations captured at `off` on 2026-11-28 (two in the app, one
+> direct) carried answer text (`onbox-gemini-rerun-results/E111/`). The Gemma
+> `Result:` lines above were judged against the earlier criterion. Nothing was
+> run for this note.
+>
+> **Row verdict: KEEP — still owed:** `thoughtPartsBeforeAnswer=0` at reasoning
+> `off` on a real key with this fix, plus the other items register row E111
+> lists as owed.
 
 ---
 
