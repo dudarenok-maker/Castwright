@@ -9,6 +9,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 import { configValue } from '../config/resolver.js';
 
 export type WhisperInstallState = 'not-installed' | 'model-missing' | 'ready';
@@ -69,7 +70,7 @@ export function whisperModelPresent(model: string = currentAsrModel()): boolean 
 /** True if the `faster_whisper` package is present in the sidecar venv's
     site-packages (Windows `Lib\` + posix `lib/pythonX.Y/`). */
 export function fasterWhisperInstalled(repoRoot: string): boolean {
-  const venv = join(repoRoot, 'server', 'tts-sidecar', '.venv');
+  const venv = resolveSidecarVenvDir(repoRoot);
   const candidates = [join(venv, 'Lib', 'site-packages', 'faster_whisper')];
   const libDir = join(venv, 'lib');
   try {

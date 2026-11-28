@@ -71,13 +71,22 @@ function step(msg) {
   process.stdout.write(`[install-whisper] ${msg}\n`);
 }
 
-function findVenvPython() {
+/* #4972 — the versioned install layout sets SIDECAR_VENV_DIR (launch.mjs) and a
+   release folder has no .venv of its own. When it is set it is authoritative:
+   no fallback to <sidecar>/.venv. Mirrors resolveSidecarVenvDir in
+   server/src/diagnostics/venv.ts. */
+export function venvDir(env = process.env) {
+  return env.SIDECAR_VENV_DIR ?? join(SIDECAR_DIR, '.venv');
+}
+
+export function findVenvPython(env = process.env) {
   const candidates =
     process.platform === 'win32'
-      ? ['.venv/Scripts/python.exe', '.venv/Scripts/python']
-      : ['.venv/bin/python', '.venv/bin/python3'];
+      ? ['Scripts/python.exe', 'Scripts/python']
+      : ['bin/python', 'bin/python3'];
+  const base = venvDir(env);
   for (const rel of candidates) {
-    const abs = join(SIDECAR_DIR, ...rel.split('/'));
+    const abs = join(base, ...rel.split('/'));
     if (existsSync(abs)) return abs;
   }
   return null;
@@ -97,7 +106,7 @@ function run(python, pyArgs, env) {
 function main() {
   const python = findVenvPython();
   if (!python) {
-    step(`FAIL: sidecar venv not bootstrapped at ${join(SIDECAR_DIR, '.venv')}.`);
+    step(`FAIL: sidecar venv not bootstrapped at ${venvDir()}.`);
     step('      Create it first, then re-run:');
     step('        python -m venv .venv');
     step(
