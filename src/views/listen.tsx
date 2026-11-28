@@ -410,6 +410,7 @@ export function ListenView({
       <ExportAudiobookModal
         open={exportModal != null}
         bookId={bookId}
+        noTextChapterIds={chapters.filter(isSkippedNoTextChapter).map((c) => c.id)}
         initialTab={exportModal?.tab ?? 'download'}
         prefill={
           exportModal?.appHint === 'voice'
