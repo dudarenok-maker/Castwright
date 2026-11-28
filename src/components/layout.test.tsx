@@ -1000,7 +1000,7 @@ describe('Layout — edits are gated while the slices do not hold the stage book
     await expectInteractive();
   });
 
-  it("does not carry one book's empty read over to the next book, or to a later return", async () => {
+  it("does not carry one book's empty read over to the next book", async () => {
     getBookStateMock.mockResolvedValueOnce(null).mockImplementation(neverLands);
     const store = makeStore();
     open(store, 'b1');
@@ -1010,8 +1010,10 @@ describe('Layout — edits are gated while the slices do not hold the stage book
 
     open(store, 'b2');
     await expectGated();
+    /* The empty read stamped b1 on the (empty) slices, and b2's read never
+       landed, so they still hold b1 on the way back. */
     open(store, 'b1');
-    await expectGated();
+    await expectInteractive();
   });
 });
 
@@ -5784,6 +5786,17 @@ describe('Layout — empty book-state read after another book resets the slices 
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(store.getState().manuscript).toMatchObject({ manuscriptId: 'm-up', sourceText: 'abc', bookId: null });
     expect(store.getState().cast.characters.map((c) => c.id)).toEqual(['up-hero']);
+  });
+
+  it('(i) stamps the pair when the slices hold nothing at all, so writers mirror into A (#3519)', async () => {
+    const store = makeStoreWithScopeAndPersistence();
+    expect(store.getState().loadedBook).toEqual({ loadedBookId: null, loadedManuscriptId: null });
+    await openEmptyA(store);
+    await waitFor(() =>
+      expect(store.getState().loadedBook).toEqual({ loadedBookId: 'b1', loadedManuscriptId: null }),
+    );
+    expect(store.getState().manuscript).toMatchObject({ bookId: 'b1', manuscriptId: null });
+    expect(store.getState().chapters.currentBookId).toBe('b1');
   });
 
   it('(g) resets after a reload too: the pair is empty but the restored manuscript id names B (#3519)', async () => {

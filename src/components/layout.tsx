@@ -906,10 +906,10 @@ export function Layout() {
   const fullReadInFlight = useRef<string | null>(null);
   const marksFor = (id: string) => store.getState().bookMeta.needsFullRead?.[id] ?? 0;
 
-  /* #3519 — the book whose full read landed empty. With no other book held
-     that read moves nothing in the loaded-book pair, so the edit gate would
-     never clear on the pair alone; with the pair naming no book there is
-     nothing for an edit to land in but this one.
+  /* #3519 — the book whose full read landed empty. An empty read with nothing
+     held stamps the pair (below), so the gate clears on the pair; this is what
+     clears it while an upload's manuscript (no book id yet) leaves the pair
+     naming no book: there is nothing for an edit to land in but this book.
 
      Anything rendered outside the gated view that can edit the held book
      (the profile drawer, the modals, the player) checks `editsGated` too. */
@@ -1030,9 +1030,22 @@ export function Layout() {
                  actions only: the reset itself must never PUT (#3376).
                  #3519 — after a reload the restored id counts as held too
                  (selectHeldBookId). */
-              const held = selectHeldBookId(store.getState());
+              const live = store.getState();
+              const held = selectHeldBookId(live);
+              /* Nothing held and no manuscript either (a fresh boot, the empty
+                 slices after a re-parse): the slices are empty already, so
+                 stamping this book on them only names it in the pair (and in
+                 the rows' record), which writers ask. A manuscript with no
+                 book is an upload's. */
+              const nothingAtAll =
+                held === null &&
+                live.loadedBook.loadedManuscriptId === null &&
+                live.manuscript.manuscriptId === null;
               if (held !== null && held !== bookId) {
                 resetBookSlices(dispatch, bookId);
+              } else if (nothingAtAll) {
+                dispatch(manuscriptActions.resetForBook(bookId));
+                dispatch(chaptersActions.setCurrentBookId(bookId));
               }
               setEmptyReadBookId(bookId);
             }
