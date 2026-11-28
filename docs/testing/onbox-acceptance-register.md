@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**76 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**77 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -904,18 +904,19 @@ The automated tests prove the keep set `evictIdleQwenBase` hands the tier reconc
 
 ### A135 · A pre-1.15 Coqui install gets its text-splitting packages at server start, before the sidecar ([#4961](https://github.com/dudarenok-maker/Castwright/issues/4961)) · **the GPU box (Windows), a real sidecar venv with Coqui installed; no GPU needed for the install itself**
 
-At server start, before it spawns the sidecar, the server runs `python server/tts-sidecar/text_split_deps.py` in the venv (a real import of `spacy`, `sudachipy` and `sudachidict_core`). If Coqui is installed and any is missing, it runs `node server/tts-sidecar/scripts/install-coqui.mjs --extras-only` (the same pip step the full installer runs, no weights, no sidecar hold) and then starts the sidecar. The automated tests prove the trigger with injected fakes (fires once when missing, not when present, not without auto-start, not with a sidecar already listening, a failure still starts the sidecar) and the notice. They cannot prove a real pip install into a real venv. Logs: `logs/server.log` (lines starting `[coqui-extras]`) and `logs/tts.err.log`.
+At server start, before it spawns the sidecar, the server runs `python server/tts-sidecar/text_split_deps.py` in the venv (a presence check of `spacy`, `sudachipy` and `sudachidict_core` via `find_spec`, about 0.2 s; a full import would cost about 13 s on every boot). If Coqui is installed and any is missing, it runs `node server/tts-sidecar/scripts/install-coqui.mjs --extras-only` (the same pip step the full installer runs, no weights, no sidecar hold), re-checks with a real import (`text_split_deps.py --import`, reporting `failed` if anything still does not import) and then starts the sidecar. The venv is resolved through `SIDECAR_VENV_DIR` when set (the versioned-directory layout). The automated tests prove the trigger with injected fakes (fires once when missing, not when present, not without auto-start, not with a sidecar already listening, a failure still starts the sidecar) and the notice. They cannot prove a real pip install into a real venv. Logs: `logs/server.log` (lines starting `[coqui-extras]`) and `logs/tts.err.log`.
 
 **Owed:**
 
 - **Make the venv look pre-1.15.** Stop the app. Run `server\tts-sidecar\.venv\Scripts\python.exe -m pip uninstall -y spacy sudachipy sudachidict-core`, then confirm `server\tts-sidecar\.venv\Scripts\python.exe server\tts-sidecar\text_split_deps.py` prints the missing names and exits 1. Coqui itself (`TTS`, the weights) stays installed.
 - **The install runs before the sidecar, once.** Start with `npm start`. `logs/server.log` must show `[coqui-extras] Coqui is installed but its text-splitting packages ... missing; installing before the sidecar starts.`, then `[coqui-extras] text-splitting packages installed.`, and only then the sidecar's boot lines. While it runs, `GET /api/sidecar/health` must carry `coquiExtras.status: "installing"` and the app must show the amber "Adding the Coqui text-splitting packages" line under the top bar; afterwards it must read `installed` (emerald). Record how long boot was delayed (about a minute is expected). The probe script must now exit 0.
 - **A long line now splits.** Render, or preview, a line well past the Coqui character limit for its language, in English and in Japanese. `logs/tts.err.log` must not show the `enable_text_splitting=False` fallback warning for it, and the audio must not be cut short.
-- **The next start does nothing.** Restart. `logs/server.log` must have no `[coqui-extras]` install line, and boot must not be delayed.
+- **The next start does nothing.** Restart. `logs/server.log` must have no `[coqui-extras]` install line, and boot must not be delayed (the presence probe is a fraction of a second; time `server\tts-sidecar\.venv\Scripts\python.exe server\tts-sidecar\text_split_deps.py` and record it).
+- **The versioned-directory layout installs too.** Start through `launch.mjs` from an install with the venv in `<install>\venv` (so `SIDECAR_VENV_DIR` is set and the release folder has no `.venv`), with the packages uninstalled from that venv. The `[coqui-extras]` install line must appear and the packages must land in `<install>\venv`, not in a new `.venv`. Then the same restart must do nothing.
 - **A failure still starts Coqui.** Uninstall the packages again and break the install (go offline, or make pip fail). The server must log `[coqui-extras] install failed: ...`, the sidecar must still start, Coqui must still load and render as before, and the app must show the amber "Could not add the Coqui text-splitting packages" alert (its raw error stays in the log, not the UI). Then restore network and restart: it must retry and succeed.
 - **A server that does not auto-start the sidecar leaves the venv alone.** With the Auto-start sidecar preference off (or with a sidecar already listening on the port), start the server with the packages missing: no `[coqui-extras]` install line, and the venv is unchanged. Re-enable and restart to confirm it then installs.
 
-**Setup:** The GPU box on Windows with the real sidecar venv and Coqui installed. Restore the packages afterwards if a bullet leaves them out.
+**Setup:** The GPU box on Windows with the real sidecar venv and Coqui installed. Restore the packages afterwards if a bullet leaves them out. Stop every other worktree's sidecar first: the server's "already listening" check looks at one port only, so with the venv junctioned into several worktrees it cannot see another worktree's live sidecar, and step 1's uninstall would pull packages out from under it.
 
 **Criteria:** This row. Clears when each bullet is recorded with the log line it produced. Issue [#4961](https://github.com/dudarenok-maker/Castwright/issues/4961).
 
