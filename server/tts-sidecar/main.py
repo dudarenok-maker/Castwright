@@ -3011,7 +3011,10 @@ class CoquiEngine(Engine):
             # before 1.15 lacks them, and the server adds them at boot (#4961,
             # `coqui-extras-autoinstall.ts`, before the sidecar starts); this
             # fires only if that did not (or could not) run, or the packages are
-            # broken. Degrade LOUDLY rather than 500ing outright.
+            # broken. The advice names the installer script, not "restart":
+            # a restart retries nothing for a present-but-broken package with no
+            # failed-check marker, or with auto-start off (#4961 M4).
+            # Degrade LOUDLY rather than 500ing outright.
             # `enable_text_splitting=False` skips sentence splitting entirely,
             # which risks the `assert text_tokens.shape[-1] <
             # gpt_max_text_tokens` in `xtts.py:516` on very long input — a real
@@ -3019,8 +3022,11 @@ class CoquiEngine(Engine):
             log.error(
                 "Coqui text-splitting import failed (%s) — spacy%s missing or "
                 "broken in the sidecar venv; retrying WITHOUT sentence "
-                "splitting (enable_text_splitting=False). Restart Castwright to "
-                "retry the automatic install of the text-splitting packages.",
+                "splitting (enable_text_splitting=False). To fix it, run "
+                "`node server/tts-sidecar/scripts/install-coqui.mjs --extras-only "
+                "--force-reinstall` from the Castwright folder (it adds a missing "
+                "package and repairs a broken one in place, leaving Coqui itself alone), "
+                "then restart Castwright.",
                 e,
                 " / SudachiPy (the `spacy[ja]` extra)" if language == "ja" else "",
             )

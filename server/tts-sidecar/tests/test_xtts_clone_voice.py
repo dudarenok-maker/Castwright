@@ -856,8 +856,9 @@ def test_synthesize_cloned_voice_japanese_import_failure_names_sudachi(
 ) -> None:
     """A Japanese line hitting the same `ImportError` fallback must name
     SudachiPy (the `spacy[ja]` extra, #2038) as well as spacy, and point at the
-    real fix — restarting Castwright, which retries the boot-time auto-install
-    (#4961); Repair is NOT offered (a rendering Coqui is `ready`, which shows only
+    real fix — the installer's `--extras-only --force-reinstall` command, which
+    works with or without the failed-check marker and with auto-start off (a bare
+    restart does not, #4961 M4); Repair is NOT offered (a rendering Coqui is `ready`, which shows only
     Re-check) — rather than at "reinstall the sidecar requirements" (spacy is not in them).
     The old message claimed SudachiPy was deliberately not installed; the
     installer's third pip step installs it."""
@@ -884,16 +885,23 @@ def test_synthesize_cloned_voice_japanese_import_failure_names_sudachi(
     error_records = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert any("Sudachi" in r.getMessage() for r in error_records), \
         "the ja fallback must name SudachiPy/sudachidict-core, not blame a generic spacy install"
+    # The advice must be true whether or not the failed-check marker exists and
+    # whether or not the server auto-starts the sidecar (#4961 M4): a bare
+    # "restart" retries nothing in either case, so it names the installer instead.
     assert any(
-        "Restart Castwright to retry the automatic install of the text-splitting packages."
-        in r.getMessage()
+        "install-coqui.mjs --extras-only --force-reinstall" in r.getMessage()
+        and r.getMessage().rstrip().endswith("then restart Castwright.")
         for r in error_records
-    ), "the fallback must point at the real fix: a restart retries the auto-install"
+    ), "the fallback must name the installer command that works in every case"
+    assert not any("retry the automatic install" in r.getMessage() for r in error_records), "a restart does not retry the auto-install for a present-but-broken package or with auto-start off"
     assert not any("Repair" in r.getMessage() for r in error_records), \
         "Repair is not offered for a ready Coqui (Re-check only), so it must not be advised"
     assert not any("deliberately not" in r.getMessage() for r in error_records), \
         "SudachiPy IS installed by the Coqui installer (#2038); the old claim is false"
-    assert not any("reinstall" in r.getMessage().lower() for r in error_records), \
+    # (the installer's own flag name is not advice to reinstall the requirements)
+    assert not any(
+        "reinstall" in r.getMessage().replace("--force-reinstall", "").lower() for r in error_records
+    ), \
         "spacy is not in the sidecar requirements, so 'reinstall' would send the operator in a circle"
 
 
