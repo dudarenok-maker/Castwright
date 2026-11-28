@@ -48,6 +48,21 @@ describe('VoiceLibraryCard — cloned provenance', () => {
     expect(screen.getByRole('button', { name: /revoke/i })).toBeInTheDocument();
   });
 
+  /* #4874 — the consent line shows a short label, never the stored value. */
+  it.each([
+    ['self', 'Own voice'],
+    ['family-with-permission', 'Family member'],
+    ['guardian-of-minor', 'Child, as guardian'],
+  ] as const)('labels the %s relationship on the consent line', (relationship, label) => {
+    const { container } = render(
+      <Provider store={store()}>
+        <VoiceLibraryCard entry={{ ...cloned, consent: { ...cloned.consent, relationship } }} />
+      </Provider>,
+    );
+    expect(screen.getByTestId('voice-library-provenance-c1')).toHaveTextContent(`Mum · ${label}`);
+    expect(container.textContent).not.toContain(relationship);
+  });
+
   /* User-directed fix — revoke now also erases the recording, so it must
      require a genuine two-step confirm (not a single click) before
      dispatching. Clicking Revoke alone must NOT call revokeVoiceLibraryEntry. */

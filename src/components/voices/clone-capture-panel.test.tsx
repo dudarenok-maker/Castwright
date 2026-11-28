@@ -111,16 +111,35 @@ describe('CloneCapturePanel', () => {
     const describedById = checkbox.getAttribute('aria-describedby');
     expect(describedById).toBeTruthy();
     const sentence = document.getElementById(describedById!);
-    expect(sentence).toHaveTextContent(
-      'I attest I have this person’s permission to clone their voice.',
+    expect(sentence?.textContent).toBe(
+      'I attest this is my own voice and I consent to cloning it.',
     );
+  });
+
+  /* #4874 — self and family-with-permission each have their own sentence, so
+     switching away and back must swap the wording both ways. */
+  it('swaps the sentence when the relationship changes from self to family and back', () => {
+    render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
+    const checkbox = screen.getByLabelText(/i attest/i);
+    const sentence = () =>
+      document.getElementById(checkbox.getAttribute('aria-describedby')!)?.textContent;
+    const choose = (value: string) =>
+      fireEvent.change(screen.getByLabelText(/relationship/i), { target: { value } });
+    const own = 'I attest this is my own voice and I consent to cloning it.';
+
+    choose('self');
+    expect(sentence()).toBe(own);
+    choose('family-with-permission');
+    expect(sentence()).toBe('I attest I have this person’s permission to clone their voice.');
+    choose('self');
+    expect(sentence()).toBe(own);
   });
 
   /* #1943 — the sentence is relationship-aware, so pin the arm nothing else
      covers. 'self' is pinned by the aria-describedby test above (it renders
-     the default) and 'guardian-of-minor' by the wording test below; without
-     this, family-with-permission — the arm where a RELATIVE rather than the
-     subject is attesting — is the one nothing asserts. */
+     the default) and 'guardian-of-minor' by the wording test below; this pins
+     family-with-permission — the arm where a RELATIVE rather than the subject
+     is attesting. */
   it('keeps the permission wording for family-with-permission', () => {
     render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
     fireEvent.change(screen.getByLabelText(/relationship/i), {

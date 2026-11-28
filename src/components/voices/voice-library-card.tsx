@@ -377,6 +377,17 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
   );
 }
 
+/* #4874 — short labels for the consent line; the stored values are not
+   reader-facing. */
+const RELATIONSHIP_LABEL: Record<
+  NonNullable<VoiceLibraryEntry['consent']>['relationship'],
+  string
+> = {
+  self: 'Own voice',
+  'family-with-permission': 'Family member',
+  'guardian-of-minor': 'Child, as guardian',
+};
+
 /* Quiet provenance marker — all three branches land now (task-15 brief),
    though only `designed` was exercised in Wave 1. `cloned` lands with
    Task 13 (badge + consent summary); `imported` still arrives with
@@ -402,7 +413,7 @@ function ProvenanceMarker({ entry }: { entry: VoiceLibraryEntry }) {
           <VoiceProvenanceBadge slot={{ name: '', provenance: 'cloned' }} />
           {entry.consent && (
             <span>
-              {entry.consent.personName} · {entry.consent.relationship}
+              {entry.consent.personName} · {RELATIONSHIP_LABEL[entry.consent.relationship]}
             </span>
           )}
           {clonedState && (
