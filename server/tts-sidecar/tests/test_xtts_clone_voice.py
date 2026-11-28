@@ -854,16 +854,12 @@ def test_synthesize_cloned_voice_recovers_when_spacy_import_fails(
 def test_synthesize_cloned_voice_japanese_import_failure_names_sudachi(
     monkeypatch, tmp_path, caplog
 ) -> None:
-    """A Japanese line hitting the same `ImportError` fallback must NOT get
-    the generic "spacy missing or broken … reinstall the sidecar
-    requirements" message — for `ja` specifically, plain `spacy` (what
-    `requirements/base.txt` declares) is neither missing nor broken; it is
-    working exactly as decided (#2038): the `[ja]` extra (SudachiPy +
-    sudachidict-core) is deliberately NOT installed. "Reinstall" would send
-    an operator in a circle. The `ja` branch must instead name SudachiPy and
-    reference #2038, while every other language keeps the original message
-    (pinned by `test_synthesize_cloned_voice_recovers_when_spacy_import_fails`
-    above)."""
+    """A Japanese line hitting the same `ImportError` fallback must name
+    SudachiPy (the `spacy[ja]` extra, #2038) as well as spacy, and point at the
+    real fixes — a server restart (the boot-time auto-install, #4961) or Repair —
+    rather than at "reinstall the sidecar requirements" (spacy is not in them).
+    The old message claimed SudachiPy was deliberately not installed; the
+    installer's third pip step installs it."""
     config = _FakeXttsConfig(languages=["en", "ja"])
     tts_model = _ImportFailingXttsModel(config=config)
     tts_instance = _FakeTTS(
@@ -887,10 +883,12 @@ def test_synthesize_cloned_voice_japanese_import_failure_names_sudachi(
     error_records = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert any("Sudachi" in r.getMessage() for r in error_records), \
         "the ja fallback must name SudachiPy/sudachidict-core, not blame a generic spacy install"
-    assert any("2038" in r.getMessage() for r in error_records), \
-        "the ja fallback must reference #2038, the tracked decision"
+    assert any("Repair" in r.getMessage() for r in error_records), \
+        "the fallback must point at the real fix (server restart / Repair)"
+    assert not any("deliberately not" in r.getMessage() for r in error_records), \
+        "SudachiPy IS installed by the Coqui installer (#2038); the old claim is false"
     assert not any("reinstall" in r.getMessage().lower() for r in error_records), \
-        "the ja fallback must NOT tell the operator to reinstall — that would not fix anything"
+        "spacy is not in the sidecar requirements, so 'reinstall' would send the operator in a circle"
 
 
 def test_get_spacy_lang_ja_resolves_and_splits_real_japanese_text() -> None:
