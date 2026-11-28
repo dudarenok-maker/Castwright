@@ -165,4 +165,14 @@ describe('VoiceLibraryCard — Edit on a cloned voice', () => {
     await user.click(edit);
     expect(onEdit).toHaveBeenCalledWith(designed);
   });
+
+  it('shows no hint and no Edit button on a cloned card rendered without onEdit', () => {
+    render(
+      <Provider store={store()}>
+        <VoiceLibraryCard entry={cloned} />
+      </Provider>,
+    );
+    expect(screen.queryByText(HINT)).toBeNull();
+    expect(screen.queryByTestId('voice-library-edit-c1')).toBeNull();
+  });
 });
