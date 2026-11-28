@@ -64,6 +64,15 @@ export function getCachedCatalogAudit(): CoquiCatalogAudit | null {
   return cached;
 }
 
+let lastOutcome: 'unreachable' | 'model-not-loaded' | null = null;
+
+/** Why the last `runCatalogAudit` that returned null found nothing to audit:
+    the sidecar never answered OK on its final attempt ('unreachable'), or it
+    answered but XTTS is not loaded ('model-not-loaded'). Null before any run. */
+export function getLastCatalogAuditOutcome(): 'unreachable' | 'model-not-loaded' | null {
+  return lastOutcome;
+}
+
 /** Pure: given the model's speaker list, diff it against the hardcoded
     COQUI_PROFILE_VOICES catalog and produce a structured audit. No I/O.
     This is the unit-testable core. */
@@ -157,6 +166,7 @@ export async function runCatalogAudit(opts: AuditOptions): Promise<CoquiCatalogA
     }
   }
 
+  lastOutcome = lastReachable ? 'model-not-loaded' : 'unreachable';
   if (lastReachable) {
     console.log(
       `[tts:catalog-audit] Sidecar at ${sidecarUrl} is reachable but the Coqui XTTS model is ` +
@@ -166,9 +176,11 @@ export async function runCatalogAudit(opts: AuditOptions): Promise<CoquiCatalogA
     return null;
   }
 
+  /* A one-shot / zero-delay call (the route's) has no polling window to quote. */
+  const windowS = ((maxAttempts * attemptDelayMs) / 1000).toFixed(0);
   console.warn(
-    `[tts:catalog-audit] Could not reach ${sidecarUrl}/speakers within ` +
-      `${((maxAttempts * attemptDelayMs) / 1000).toFixed(0)}s — skipping audit. ` +
+    `[tts:catalog-audit] Could not reach ${sidecarUrl}/speakers` +
+      `${windowS === '0' ? '' : ` within ${windowS}s`} — skipping audit. ` +
       `Start the sidecar and run \`curl ${sidecarUrl}/api/sidecar/catalog-audit\` ` +
       `(or restart the server) to retry.`,
   );

@@ -3,7 +3,11 @@
    drifted ahead of the model's actual speaker manifest. */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { diffCatalogAgainstModel, runCatalogAudit } from './coqui-catalog-audit.js';
+import {
+  diffCatalogAgainstModel,
+  getLastCatalogAuditOutcome,
+  runCatalogAudit,
+} from './coqui-catalog-audit.js';
 import { COQUI_PROFILE_VOICES } from './voice-mapping.js';
 
 /** Flatten all catalog speakers into a single set for test setup. */
@@ -117,6 +121,42 @@ describe('runCatalogAudit reachability reporting (#4976)', () => {
     const { warn } = spies();
     expect(await runCatalogAudit(opts)).toBeNull();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not reach'));
+  });
+
+  it('words the unreachable warning by window length: "within Ns" when polling, none for a one-shot', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('ECONNREFUSED');
+      }),
+    );
+    const { warn } = spies();
+    /* Boot-path shape: a real window (maxAttempts x attemptDelayMs). */
+    await runCatalogAudit({ ...opts, maxAttempts: 1, attemptDelayMs: 120_000 });
+    expect(warn.mock.calls[0][0]).toContain('within 120s');
+    /* The route's one-shot call: zero delay, so no "within 0s". */
+    warn.mockClear();
+    await runCatalogAudit({ ...opts, maxAttempts: 1, attemptDelayMs: 0 });
+    expect(warn.mock.calls[0][0]).toContain('Could not reach http://test/speakers');
+    expect(warn.mock.calls[0][0]).not.toContain('within');
+  });
+
+  it('records the last run outcome so the route can tell the two nulls apart', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => okEmpty()),
+    );
+    spies();
+    await runCatalogAudit({ ...opts, maxAttempts: 1 });
+    expect(getLastCatalogAuditOutcome()).toBe('model-not-loaded');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('ECONNREFUSED');
+      }),
+    );
+    await runCatalogAudit({ ...opts, maxAttempts: 1 });
+    expect(getLastCatalogAuditOutcome()).toBe('unreachable');
   });
 
   it('warns when the sidecar answered early but is unreachable on the final attempt', async () => {
