@@ -10,19 +10,23 @@
  * BEFORE the sidecar is spawned. The sidecar is not running, so no DLL is mapped
  * and nothing needs the hold the Repair/install flow takes (coqui-install-
  * bootstrap.ts) — no restart, no live pip into a running process. Boot is delayed
- * by one install (about a minute) once; afterwards the probe passes and this is a
- * ~seconds-long no-op.
+ * by one install (about a minute) once; afterwards the boot probe is a presence
+ * check (`find_spec`, a fraction of a second), not a full `import spacy` (~14 s).
  *
  * Reuses the Repair/install flow's installer: `install-coqui.mjs --extras-only`
  * runs the SAME third pip step the full installer runs (one source in that
- * script). Detection is `text_split_deps.py`, a real-import probe run with the
- * venv python.
+ * script). Detection is `text_split_deps.py`, run with the venv python: a
+ * presence check at boot, a real import once after the install (#4961 S2).
  *
- * Never runs when the server will not spawn the sidecar (autoStartSidecar off)
- * or when something already listens on the sidecar port (an adopted sidecar
- * holds the venv's DLLs) — the next server start retries. A failure is logged,
- * the sidecar is started anyway (Coqui keeps working exactly as today) and a
- * notice is surfaced via GET /api/sidecar/health (`coquiExtras`).
+ * Never runs when the server will not spawn the sidecar (autoStartSidecar off:
+ * nothing retries until the preference is on and the server restarts) or when
+ * something already listens on the sidecar port (an adopted sidecar holds the
+ * venv's DLLs; the next server start with no sidecar up retries). The listening
+ * check sees only the ONE configured port, so a sidecar another worktree runs on
+ * its own port against a shared (junctioned) venv is invisible to it — stop those
+ * first. A failure is logged, the sidecar is started anyway (Coqui keeps working
+ * exactly as today) and a notice is surfaced via GET /api/sidecar/health
+ * (`coquiExtras`).
  */
 
 import { spawn as realSpawn, type ChildProcess } from 'node:child_process';
@@ -141,7 +145,7 @@ export async function ensureCoquiTextSplitPackages(
     const listening =
       deps.sidecarListeningFn ?? (() => probeListening('127.0.0.1', resolveSidecarPort()));
     if (await listening()) {
-      log('[coqui-extras] a sidecar is already listening; not touching its venv (next server start retries).');
+      log('[coqui-extras] a sidecar is already listening; not touching its venv (the next start with no sidecar up retries).');
       return 'skipped-sidecar-running';
     }
     const probe = deps.probeFn ?? ((verifyImport) => defaultProbe(deps.repoRoot, deps.spawnFn ?? defaultSpawn, verifyImport));

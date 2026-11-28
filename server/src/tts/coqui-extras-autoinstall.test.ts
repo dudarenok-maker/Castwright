@@ -56,7 +56,7 @@ describe('ensureCoquiTextSplitPackages (#4961)', () => {
     expect(installFn).not.toHaveBeenCalled();
   });
 
-  it('does nothing when the server will not auto-start the sidecar (next start retries)', async () => {
+  it('does nothing when the server will not auto-start the sidecar (nothing retries until it is on)', async () => {
     const { deps, probeFn, installFn } = makeDeps({ autoStart: false });
     expect(await ensureCoquiTextSplitPackages(deps)).toBe('skipped-no-autostart');
     expect(probeFn).not.toHaveBeenCalled();
