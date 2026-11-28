@@ -1422,6 +1422,37 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
     expect(cast.characters[0].overrideTtsVoices?.qwen).toBeUndefined();
   });
 
+  it("DELETE of a clone waits for a linked copy's library-voice lock (clone -> copy), so an assign on the copy cannot slip in", async () => {
+    await seedFullVoiceArtifacts('clone-lk');
+    await seedFullVoiceArtifacts('copy-lk');
+    const consent = {
+      personName: 'Dad',
+      relationship: 'family-with-permission' as const,
+      permittedUse: 'personal' as const,
+      attestedAt: '2026-01-01T00:00:00.000Z',
+      attestedBy: 'me',
+    };
+    await vl.updateEntry('clone-lk', (e) => (e ? { ...e, provenance: 'cloned', consent } : null));
+    await vl.updateEntry('copy-lk', (e) =>
+      e ? { ...e, provenance: 'cloned', consent, clonedFrom: 'clone-lk' } : null,
+    );
+    const { withLibraryVoiceLock } = await import('../workspace/cast-lock.js');
+    let release!: () => void;
+    const held = withLibraryVoiceLock('copy-lk', () => new Promise<void>((r) => (release = r)));
+    let done = false;
+    const pending = request(app)
+      .delete('/api/voice-library/clone-lk')
+      .then((r) => {
+        done = true;
+        return r;
+      });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(done).toBe(false);
+    release();
+    await held;
+    expect((await pending).status).toBe(200);
+  });
+
   /* #3625 pass 6 (🟠1): a book whose state.json is mid-write (a rotating write
      between its rename-away and rename-in: main absent, the previous state in
      `.bak.1`) still counts as a user of the voice. A plain read saw no book,

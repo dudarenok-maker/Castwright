@@ -2373,7 +2373,21 @@ async function eraseLibraryVoiceArtifacts(voiceUuid: string): Promise<{ failed: 
 voiceLibraryRouter.delete('/:voiceUuid', async (req: Request, res: Response) => {
   const { voiceUuid } = req.params;
   try {
-    return await withLibraryVoiceLock(voiceUuid, async () => {
+    /* #4952 — a clone's linked copies are scanned, cleared and erased under THIS request,
+       so each copy's library-voice lock is held too (`/:voiceUuid/assign` on a copy takes
+       that lock; without it an assign landing between the scan and the erase plants a
+       reference the cascade then revokes). Order is clone -> copy. It cannot invert: no
+       path takes a copy's library-voice lock and then asks for its clone's (a copy has no
+       copies, and `/assign` of a copy locks that copy alone), and both sit at the same
+       `library-voice` rank of the global order, so only this nesting exists. The copy set
+       is listed before the locks; a copy linked after that is picked up by the boot pass. */
+    const lockedCopyUuids = (await listEntries())
+      .filter((e) => e.clonedFrom === voiceUuid)
+      .map((e) => e.voiceUuid);
+    const withCopyLocks = <T,>(fn: () => Promise<T>): Promise<T> =>
+      lockedCopyUuids.reduceRight<() => Promise<T>>((next, u) => () => withLibraryVoiceLock(u, next), fn)();
+    return await withLibraryVoiceLock(voiceUuid, () =>
+      withCopyLocks(async () => {
       const existing = await readEntry(voiceUuid);
       if (!existing) {
         return res.status(404).json({ error: `No voice-library entry "${voiceUuid}".` });
@@ -2416,7 +2430,8 @@ voiceLibraryRouter.delete('/:voiceUuid', async (req: Request, res: Response) => 
       }
 
       return res.status(200).json({ deleted: true });
-    });
+      }),
+    );
   } catch (e) {
     console.error('[voice-library] delete failed', e);
     /* #2260 FINAL ROUND (B2) — the deepest lock nesting in the codebase (N+1
