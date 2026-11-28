@@ -50,13 +50,21 @@ function step(msg) {
   process.stdout.write(`[install-coqui] ${msg}\n`);
 }
 
-function findVenvPython() {
+// #4961 review S1: the versioned-directory layout keeps the venv at
+// SIDECAR_VENV_DIR (launch.mjs sets it; the server's spawn inherits it) and ships
+// no `.venv` in the release folder — the same override the server's
+// resolveSidecarVenvDir honours. When set it is authoritative: no fallback.
+export function venvDir(env = process.env) {
+  return env.SIDECAR_VENV_DIR || join(SIDECAR_DIR, '.venv');
+}
+
+export function findVenvPython(env = process.env) {
   const candidates =
     process.platform === 'win32'
-      ? ['.venv/Scripts/python.exe', '.venv/Scripts/python']
-      : ['.venv/bin/python', '.venv/bin/python3'];
+      ? ['Scripts/python.exe', 'Scripts/python']
+      : ['bin/python', 'bin/python3'];
   for (const rel of candidates) {
-    const abs = join(SIDECAR_DIR, ...rel.split('/'));
+    const abs = join(venvDir(env), ...rel.split('/'));
     if (existsSync(abs)) return abs;
   }
   return null;
@@ -238,7 +246,7 @@ export const COQUI_VERIFY_CODE = [
 function main() {
   const python = findVenvPython();
   if (!python) {
-    step(`FAIL: sidecar venv not bootstrapped at ${join(SIDECAR_DIR, '.venv')}.`);
+    step(`FAIL: sidecar venv not bootstrapped at ${venvDir()}.`);
     step('      Create it first, then re-run:');
     step('        python -m venv .venv');
     step(

@@ -10,10 +10,12 @@
    in-list order below is exactly the runtime order. The script ships no .d.ts;
    the guard runs only when invoked directly, so importing the helper is inert. */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error — standalone install helper ships no .d.ts; plain JS.
-import { coquiPipInstallSteps, coquiExtrasPipSteps, COQUI_VERIFY_CODE } from '../../tts-sidecar/scripts/install-coqui.mjs';
+import { coquiPipInstallSteps, coquiExtrasPipSteps, findVenvPython, COQUI_VERIFY_CODE } from '../../tts-sidecar/scripts/install-coqui.mjs';
 
 const CONSTRAINTS = '/tmp/base-constraints.txt';
 
@@ -111,5 +113,32 @@ describe('COQUI_VERIFY_CODE', () => {
     const prefetchAt = src.indexOf('Pre-fetching XTTS v2');
     expect(verifyAt, 'verification step must be invoked').toBeGreaterThan(-1);
     expect(verifyAt, 'must run BEFORE the 1.8 GB prefetch').toBeLessThan(prefetchAt);
+  });
+});
+
+/* #4961 review S1 — the versioned-directory layout keeps the venv at
+   SIDECAR_VENV_DIR (launch.mjs), with no `.venv` in the release folder. The
+   installer must honour it (the server's spawn inherits the variable). */
+describe('findVenvPython (SIDECAR_VENV_DIR)', () => {
+  const rel = process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python'];
+
+  it('resolves the python inside the override venv', () => {
+    const venv = mkdtempSync(join(tmpdir(), 'coqui-venv-'));
+    try {
+      mkdirSync(join(venv, rel[0]), { recursive: true });
+      writeFileSync(join(venv, ...rel), '');
+      expect(findVenvPython({ SIDECAR_VENV_DIR: venv })).toBe(join(venv, ...rel));
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
+  });
+
+  it('returns null (no silent fallback to <sidecar>/.venv) when the override venv has no python', () => {
+    const venv = mkdtempSync(join(tmpdir(), 'coqui-venv-'));
+    try {
+      expect(findVenvPython({ SIDECAR_VENV_DIR: venv })).toBeNull();
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
   });
 });
