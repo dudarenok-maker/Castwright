@@ -110,7 +110,10 @@ function rank(state: ClonedVoiceState): number {
 }
 
 export function deriveClonedVoiceState(entry: VoiceLibraryEntry): ClonedVoiceState {
-  if (entry.consent?.revokedAt || !entry.master) {
+  /* #4952 — a linked copy (`clonedFrom`) has no `master` of its own: it borrows the
+     original clone's recording, so a missing master is not "broken" for it. Revoked
+     still is. */
+  if (entry.consent?.revokedAt || (!entry.master && !entry.clonedFrom)) {
     return 'broken';
   }
   const qwenState = qwenEngineState(entry.engines.qwen?.status);
@@ -382,6 +385,11 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
    Task 13 (badge + consent summary); `imported` still arrives with
    import. */
 function ProvenanceMarker({ entry }: { entry: VoiceLibraryEntry }) {
+  const cloneName = useAppSelector((s) =>
+    entry.clonedFrom
+      ? s.voiceLibrary.entries.find((e) => e.voiceUuid === entry.clonedFrom)?.name
+      : undefined,
+  );
   switch (entry.provenance) {
     case 'designed':
       return (
@@ -400,10 +408,16 @@ function ProvenanceMarker({ entry }: { entry: VoiceLibraryEntry }) {
           className="inline-flex items-center gap-2 text-xs text-ink/70"
         >
           <VoiceProvenanceBadge slot={{ name: '', provenance: 'cloned' }} />
-          {entry.consent && (
-            <span>
-              {entry.consent.personName} · {entry.consent.relationship}
+          {entry.clonedFrom ? (
+            <span data-testid={`voice-library-copyof-${entry.voiceUuid}`}>
+              {cloneName ? `Copy of ${cloneName}` : 'Copy of a cloned voice'}
             </span>
+          ) : (
+            entry.consent && (
+              <span>
+                {entry.consent.personName} · {entry.consent.relationship}
+              </span>
+            )
           )}
           {clonedState && (
             <Pill color={clonedState === 'broken' ? 'danger' : 'warning'}>
