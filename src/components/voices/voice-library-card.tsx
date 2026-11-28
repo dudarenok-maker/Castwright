@@ -121,6 +121,8 @@ export function deriveClonedVoiceState(entry: VoiceLibraryEntry): ClonedVoiceSta
   return rank(qwenState) >= rank(coquiState) ? qwenState : coquiState;
 }
 
+const CLONED_EDIT_HINT = "A cloned voice can't be redesigned. To change it, record a new clip.";
+
 export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
   const dispatch = useAppDispatch();
   const ttsModelKey = useAppSelector((s) => s.ui.ttsModelKey);
@@ -134,6 +136,11 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
   const engineChips: { key: EngineKey; status: EngineStatus }[] = [];
   if (entry.engines.qwen?.status) engineChips.push({ key: 'qwen', status: entry.engines.qwen.status });
   if (entry.engines.xtts?.status) engineChips.push({ key: 'coqui', status: entry.engines.xtts.status });
+  /* #4957 — the server always refuses a redesign of a clone (and of a linked copy,
+     which is cloned-provenance too), so Edit stays in place but is aria-disabled
+     (still focusable) and the reason is a visible line, not a hover tooltip. */
+  const editLocked = entry.provenance === 'cloned';
+  const editHintId = `voice-library-edit-hint-${entry.voiceUuid}`;
   const playing = playback.isPlaying && !!sampleUrl && playback.currentUrl === sampleUrl;
 
   function addTag() {
@@ -303,9 +310,11 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
         {onEdit && (
           <button
             type="button"
-            onClick={() => onEdit(entry)}
+            onClick={editLocked ? undefined : () => onEdit(entry)}
+            aria-disabled={editLocked || undefined}
+            aria-describedby={editLocked ? editHintId : undefined}
             data-testid={`voice-library-edit-${entry.voiceUuid}`}
-            className="px-3 py-1.5 rounded-full text-xs font-semibold text-ink/70 hover:text-ink hover:bg-ink/6 transition-colors min-h-[44px] fine-pointer:min-h-0"
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors min-h-[44px] fine-pointer:min-h-0 ${editLocked ? 'text-ink/30 cursor-not-allowed' : 'text-ink/70 hover:text-ink hover:bg-ink/6'}`}
           >
             Edit
           </button>
@@ -331,6 +340,15 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
           </button>
         )}
       </div>
+      {onEdit && editLocked && (
+        <p
+          id={editHintId}
+          data-testid={`voice-library-edit-hint-${entry.voiceUuid}`}
+          className="text-[11px] text-ink/60"
+        >
+          {CLONED_EDIT_HINT}
+        </p>
+      )}
       {sampleError && (
         <p
           className="text-[11px] text-red-600/90 font-medium"

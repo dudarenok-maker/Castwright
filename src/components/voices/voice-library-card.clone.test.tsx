@@ -117,3 +117,52 @@ describe('VoiceLibraryCard — cloned provenance', () => {
     expect(api.revokeVoiceLibraryEntry).not.toHaveBeenCalled();
   });
 });
+
+/* #4957 — the server always refuses a redesign of a clone, so its Edit stays in
+   place but disabled, with a visible reason wired by aria-describedby. */
+describe('VoiceLibraryCard — Edit on a cloned voice', () => {
+  const HINT = "A cloned voice can't be redesigned. To change it, record a new clip.";
+
+  it('disables Edit on a cloned card, describes it by the hint, and never calls onEdit', async () => {
+    const user = userEvent.setup();
+    const onEdit = vi.fn();
+    render(
+      <Provider store={store()}>
+        <VoiceLibraryCard entry={cloned} onEdit={onEdit} />
+      </Provider>,
+    );
+    const edit = screen.getByTestId('voice-library-edit-c1');
+    expect(edit).toHaveAttribute('aria-disabled', 'true');
+    const hint = screen.getByText(HINT);
+    expect(edit).toHaveAttribute('aria-describedby', hint.id);
+    expect(edit).toHaveAccessibleDescription(HINT);
+    await user.click(edit);
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it('disables Edit on a linked copy (cloned provenance with clonedFrom)', () => {
+    render(
+      <Provider store={store()}>
+        <VoiceLibraryCard entry={{ ...cloned, voiceUuid: 'c2', clonedFrom: 'c1' }} onEdit={vi.fn()} />
+      </Provider>,
+    );
+    expect(screen.getByTestId('voice-library-edit-c2')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(HINT)).toBeInTheDocument();
+  });
+
+  it('keeps Edit enabled, with no hint, on a designed card', async () => {
+    const user = userEvent.setup();
+    const onEdit = vi.fn();
+    const designed = { ...cloned, voiceUuid: 'd1', name: 'Captain', provenance: 'designed' as const };
+    render(
+      <Provider store={store()}>
+        <VoiceLibraryCard entry={designed} onEdit={onEdit} />
+      </Provider>,
+    );
+    const edit = screen.getByTestId('voice-library-edit-d1');
+    expect(edit).not.toHaveAttribute('aria-disabled');
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+    await user.click(edit);
+    expect(onEdit).toHaveBeenCalledWith(designed);
+  });
+});
