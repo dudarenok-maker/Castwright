@@ -10336,6 +10336,8 @@ export interface VoiceLibraryUsageEntry {
   bookTitle: string;
   characterId: string;
   characterName: string;
+  /** Set when the book uses a saved copy of the deleted clone (#4952). */
+  viaCopy?: { voiceUuid: string; name: string };
 }
 export interface VoiceLibraryPatch {
   name?: string;
