@@ -15,7 +15,10 @@
    stage1 / castDurations / failedChapterIds are carried forward
    unchanged from any prior cache — generation doesn't read them, but
    keeping them avoids dropping observed-rate samples that the analyzer
-   uses on resume.
+   uses on resume. The one exception is a failure record (`failedChapterIds`
+   / `failedChapterErrors`) at a chapter id that receives a carried no-text
+   `[]` take (#3507): those maps stay keyed by pre-restructure ids, so the
+   record belonged to another chapter and is dropped rather than shadowing it.
 
    Plan 287 spec 2.2 — two modes. `'overlay'` (the default) lays the edits
    over the prior chapters map instead of replacing it: the edits carry no
