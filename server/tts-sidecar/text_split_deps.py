@@ -23,6 +23,11 @@ The presence check treats a namespace spec (`origin is None`: an empty or
 half-extracted package directory) and a distribution with no pip RECORD as absent,
 since pip writes RECORD last (#4961 N2).
 
+- `--versions` (the marker-driven repair, #4961 N5): prints `<distribution>==<version>`
+  for each text-split distribution that has installed metadata, nothing for an absent
+  one, and always exits 0. The installer pins its repair to those versions so it can
+  never re-resolve the dependency closure (numpy, setuptools, ...) under Coqui.
+
 Exit code 0 = nothing missing; 1 = at least one missing (names on stdout, one per
 line). Stdlib-only so it runs in any venv state.
 """
@@ -80,6 +85,26 @@ def absent_text_split_modules(
     return absent
 
 
+def installed_text_split_versions(
+    version_fn: Callable[[str], str] = importlib.metadata.version,
+) -> List[Tuple[str, str]]:
+    """(distribution, version) for each TEXT_SPLIT_DISTRIBUTIONS entry with installed metadata.
+
+    A distribution with no metadata at all is left out: the installer then falls back
+    to the normal extras step for it (#4961 N5). A dist-info with no RECORD still has
+    a version, which is exactly the half-installed state the repair exists for.
+    """
+    found: List[Tuple[str, str]] = []
+    for dist in TEXT_SPLIT_DISTRIBUTIONS.values():
+        try:
+            version = version_fn(dist)
+        except Exception:  # PackageNotFoundError, or unreadable metadata
+            continue
+        if version:
+            found.append((dist, version))
+    return found
+
+
 def failed_text_split_imports(
     import_fn: Callable[[str], object] = importlib.import_module,
 ) -> List[Tuple[str, str]]:
@@ -102,6 +127,10 @@ def missing_text_split_modules(
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = sys.argv[1:] if argv is None else list(argv)
+    if "--versions" in args:
+        for dist, version in installed_text_split_versions():
+            print(f"{dist}=={version}")
+        return 0
     if "--import" in args:
         # Real import AND the structural presence check: `import` accepts an empty
         # package directory, so neither alone proves the install is whole.

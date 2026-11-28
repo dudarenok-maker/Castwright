@@ -34,9 +34,10 @@
 // SudachiPy) and exit — no coqui-tts install, no clone-path verify, no ~1.8 GB
 // prefetch. The server runs this at boot, BEFORE the sidecar is spawned, on a
 // Coqui install made before 1.15 that lacks the text-splitting packages
-// (server/src/tts/coqui-extras-autoinstall.ts). With `--force-reinstall` it also
-// forces pip to reinstall that step's packages: the server passes it only when a
-// previous boot's post-install check failed (a present-but-broken install).
+// (server/src/tts/coqui-extras-autoinstall.ts). With `--force-reinstall` it instead
+// reinstalls only spacy/SudachiPy/SudachiDict-core, at their installed versions,
+// `--ignore-installed --no-deps` (see coquiExtrasPipSteps): the server passes it
+// only when a previous boot's post-install check failed (a present-but-broken install).
 
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -197,19 +198,50 @@ export function coquiPipInstallSteps(constraints) {
   ];
 }
 
+// The three distributions the presence probe (text_split_deps.py) checks; the
+// retry below reinstalls exactly these (#4961 N5).
+export const TEXT_SPLIT_RETRY_DISTS = ['spacy', 'SudachiPy', 'SudachiDict-core'];
+
 /**
  * #4961 — the pip steps `--extras-only` runs: just the CJK phonemizers + spacy +
  * SudachiPy step above (the last entry of {@link coquiPipInstallSteps}, taken by
  * reference so the two can never drift). Pure + exported for the same reason.
+ *
+ * `retryPins` (the boot retry after a failed post-install check) is the
+ * `<dist>==<version>` list `text_split_deps.py --versions` printed. The retry then
+ * reinstalls ONLY those distributions, at the versions already installed, with
+ * `--ignore-installed --no-deps`: pip never re-resolves the dependency closure
+ * (`--force-reinstall` did, and upgraded numpy past numba's ceiling, which broke
+ * Coqui, #4961 N5), and `--ignore-installed` repairs a dist-info that has no RECORD,
+ * which `--force-reinstall` cannot uninstall. A distribution with no installed
+ * version is not pinned; for it (or when nothing is installed) the retry falls back
+ * to the normal extras step, with no force flag. A first-time install passes no pins.
  */
-export function coquiExtrasPipSteps(constraints, { forceReinstall = false } = {}) {
-  const steps = coquiPipInstallSteps(constraints).slice(-1);
-  // `--force-reinstall` (the boot retry after a failed post-install check): without
-  // it pip says "already satisfied" for a present-but-broken package and repairs
-  // nothing. Only this step's args; a first-time install never passes it.
-  return forceReinstall
-    ? steps.map((s) => ({ ...s, args: [...s.args, '--force-reinstall'] }))
-    : steps;
+export function coquiExtrasPipSteps(constraints, { retryPins } = {}) {
+  const [extras] = coquiPipInstallSteps(constraints).slice(-1);
+  if (!retryPins) return [extras];
+  const pinned = new Set(retryPins.map((p) => p.split('==')[0].toLowerCase()));
+  const steps = [];
+  if (retryPins.length > 0) {
+    steps.push({
+      label: 'Reinstalling the installed text-splitting packages in place (no dependency changes)...',
+      args: ['-m', 'pip', 'install', '--ignore-installed', '--no-deps', ...retryPins],
+      failMsg:
+        'FAIL: pip reinstall of spacy/SudachiPy/SudachiDict-core failed. Coqui and its '
+        + 'dependencies were not touched; check the sidecar venv is writable.',
+    });
+  }
+  if (TEXT_SPLIT_RETRY_DISTS.some((d) => !pinned.has(d.toLowerCase()))) steps.push(extras);
+  return steps;
+}
+
+/** Parse `text_split_deps.py --versions` stdout into the `<dist>==<version>` pins the retry accepts. */
+export function parseRetryPins(stdout) {
+  const allowed = new Set(TEXT_SPLIT_RETRY_DISTS);
+  return String(stdout)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /^[A-Za-z0-9._-]+==\S+$/.test(l) && allowed.has(l.split('==')[0]));
 }
 
 // Printed by COQUI_VERIFY_CODE immediately before it enters
@@ -282,8 +314,13 @@ function main() {
   // are required too (see coquiPipInstallSteps' rationale) — installed here, NOT
   // the base overlay.
   const extrasOnly = process.argv.includes('--extras-only');
+  // `--force-reinstall` (script flag, from the server's marker retry) never reaches
+  // pip: the retry pins the three text-split packages at their installed versions.
+  const retryPins = extrasOnly && process.argv.includes('--force-reinstall')
+    ? parseRetryPins(runCapture(python, [join(SIDECAR_DIR, 'text_split_deps.py'), '--versions'], env).stdout)
+    : undefined;
   const pipSteps = extrasOnly
-    ? coquiExtrasPipSteps(constraints, { forceReinstall: process.argv.includes('--force-reinstall') })
+    ? coquiExtrasPipSteps(constraints, { retryPins })
     : coquiPipInstallSteps(constraints);
   for (const { label, args, failMsg } of pipSteps) {
     step(label);

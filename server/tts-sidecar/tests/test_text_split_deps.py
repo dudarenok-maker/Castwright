@@ -174,6 +174,36 @@ def test_import_mode_also_runs_the_presence_check_and_explains_on_stderr(monkeyp
     assert "sudachidict_core:" in out.err
 
 
+def test_installed_versions_lists_each_installed_distribution_and_skips_absent_ones():
+    # #4961 N5: the repair pins to what is installed; an absent distribution has no
+    # version, so it is left out and the installer falls back to the normal step.
+    def _fn(dist: str) -> str:
+        if dist == "SudachiPy":
+            raise text_split_deps.importlib.metadata.PackageNotFoundError(dist)
+        return {"spacy": "3.8.14", "SudachiDict-core": "20250515"}[dist]
+
+    assert text_split_deps.installed_text_split_versions(_fn) == [
+        ("spacy", "3.8.14"),
+        ("SudachiDict-core", "20250515"),
+    ]
+
+
+def test_installed_versions_reads_the_real_metadata_for_an_installed_distribution():
+    assert text_split_deps.installed_text_split_versions(lambda d: "1.2.3") == [
+        ("spacy", "1.2.3"),
+        ("SudachiPy", "1.2.3"),
+        ("SudachiDict-core", "1.2.3"),
+    ]
+
+
+def test_versions_flag_prints_pins_and_exits_zero_even_when_something_is_absent(monkeypatch, capsys):
+    monkeypatch.setattr(
+        text_split_deps, "installed_text_split_versions", lambda: [("spacy", "3.8.14"), ("SudachiPy", "0.6.11")]
+    )
+    assert text_split_deps.main(["--versions"]) == 0
+    assert capsys.readouterr().out.split() == ["spacy==3.8.14", "SudachiPy==0.6.11"]
+
+
 def _run_script(block: str, *argv: str):
     path = str(SIDECAR_ROOT / "text_split_deps.py")
     code = (

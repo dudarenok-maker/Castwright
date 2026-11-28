@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error — standalone install helper ships no .d.ts; plain JS.
-import { coquiPipInstallSteps, coquiExtrasPipSteps, findVenvPython, COQUI_VERIFY_CODE } from '../../tts-sidecar/scripts/install-coqui.mjs';
+import { coquiPipInstallSteps, coquiExtrasPipSteps, parseRetryPins, findVenvPython, COQUI_VERIFY_CODE } from '../../tts-sidecar/scripts/install-coqui.mjs';
 
 const CONSTRAINTS = '/tmp/base-constraints.txt';
 
@@ -64,24 +64,70 @@ describe('coquiPipInstallSteps', () => {
     expect(extras[0].args).not.toContain('torchcodec');
   });
 
-  it('--extras-only adds --force-reinstall to that step only when asked (the boot retry, #4961)', () => {
+  it('--extras-only with no pins (a first-time install) is the plain extras step, byte for byte (#4961)', () => {
     const plain = coquiExtrasPipSteps(CONSTRAINTS) as { args: string[] }[];
-    expect(plain[0].args).not.toContain('--force-reinstall');
-    const forced = coquiExtrasPipSteps(CONSTRAINTS, { forceReinstall: true }) as { args: string[] }[];
-    expect(forced[0].args).toEqual([...plain[0].args, '--force-reinstall']);
-    // the full installer's steps never carry it
-    for (const s of steps as { args: string[] }[]) expect(s.args).not.toContain('--force-reinstall');
+    expect(plain).toEqual([steps[steps.length - 1]]);
+    expect(coquiExtrasPipSteps(CONSTRAINTS, { retryPins: undefined })).toEqual(plain);
   });
 
-  it('main() reads --force-reinstall from argv and hands it to the extras step (#4961)', () => {
+  it('the marker retry reinstalls ONLY the three text-split packages at their installed versions, no deps (#4961 N5)', () => {
+    const pins = ['spacy==3.8.14', 'SudachiPy==0.6.11', 'SudachiDict-core==20260723'];
+    const forced = coquiExtrasPipSteps(CONSTRAINTS, { retryPins: pins }) as { args: string[] }[];
+    expect(forced).toHaveLength(1); // nothing absent: no fallback step
+    expect(forced[0].args).toEqual([
+      '-m', 'pip', 'install', '--ignore-installed', '--no-deps',
+      'spacy==3.8.14', 'SudachiPy==0.6.11', 'SudachiDict-core==20260723',
+    ]);
+  });
+
+  it('a package with no installed version falls back to the normal extras step, with no force flag (#4961 N5)', () => {
+    const plain = coquiExtrasPipSteps(CONSTRAINTS) as { args: string[] }[];
+    // SudachiPy absent: spacy + SudachiDict-core are repaired in place, then the normal step installs the rest.
+    const partial = coquiExtrasPipSteps(CONSTRAINTS, { retryPins: ['spacy==3.8.14', 'SudachiDict-core==20260723'] }) as { args: string[] }[];
+    expect(partial).toHaveLength(2);
+    expect(partial[0].args).toEqual(['-m', 'pip', 'install', '--ignore-installed', '--no-deps', 'spacy==3.8.14', 'SudachiDict-core==20260723']);
+    expect(partial[1]).toEqual(plain[0]);
+    // none installed: only the normal step
+    expect(coquiExtrasPipSteps(CONSTRAINTS, { retryPins: [] })).toEqual(plain);
+  });
+
+  it('parseRetryPins keeps only <dist>==<version> lines for the three text-split distributions', () => {
+    expect(parseRetryPins('spacy==3.8.14\r\nSudachiPy==0.6.11\nnoise\nnumpy==2.5.5\n\nSudachiDict-core==1\n')).toEqual([
+      'spacy==3.8.14', 'SudachiPy==0.6.11', 'SudachiDict-core==1',
+    ]);
+    expect(parseRetryPins('')).toEqual([]);
+  });
+
+  it('main() reads --force-reinstall from argv, asks the venv for the installed versions, and hands them to the extras step (#4961)', () => {
     const src = readFileSync(join(__dirname, '..', '..', 'tts-sidecar', 'scripts', 'install-coqui.mjs'), 'utf8');
-    expect(src).toMatch(/coquiExtrasPipSteps\(constraints, \{ forceReinstall: process\.argv\.includes\('--force-reinstall'\) \}\)/);
+    expect(src).toMatch(/process\.argv\.includes\('--force-reinstall'\)/);
+    expect(src).toMatch(/text_split_deps\.py'\), '--versions'\]/);
+    expect(src).toMatch(/coquiExtrasPipSteps\(constraints, \{ retryPins \}\)/);
   });
 
-  it('never passes -U / --upgrade (must not perturb the pinned torch/coqui)', () => {
+  it('no extras or retry step ever lets pip re-resolve the closure: -U / --upgrade / --force-reinstall need --no-deps', () => {
+    const pins = ['spacy==3.8.14', 'SudachiPy==0.6.11', 'SudachiDict-core==20260723'];
+    const all = [
+      ...coquiExtrasPipSteps(CONSTRAINTS),
+      ...coquiExtrasPipSteps(CONSTRAINTS, { retryPins: pins }),
+      ...coquiExtrasPipSteps(CONSTRAINTS, { retryPins: [pins[0]] }),
+      ...coquiExtrasPipSteps(CONSTRAINTS, { retryPins: [] }),
+    ] as { args: string[] }[];
+    expect(all.length).toBeGreaterThan(0);
+    for (const s of all) {
+      const resolves = s.args.some((a) => a === '-U' || a === '--upgrade' || a === '--force-reinstall' || a === '--upgrade-strategy');
+      if (resolves) expect(s.args).toContain('--no-deps');
+    }
+    // and the retry step in particular never carries them at all
+    const forced = coquiExtrasPipSteps(CONSTRAINTS, { retryPins: pins })[0] as { args: string[] };
+    for (const f of ['-U', '--upgrade', '--force-reinstall']) expect(forced.args).not.toContain(f);
+  });
+
+  it('never passes -U / --upgrade / --force-reinstall in the full installer (must not perturb the pinned torch/coqui)', () => {
     for (const s of steps as { args: string[] }[]) {
       expect(s.args).not.toContain('-U');
       expect(s.args).not.toContain('--upgrade');
+      expect(s.args).not.toContain('--force-reinstall');
     }
   });
 

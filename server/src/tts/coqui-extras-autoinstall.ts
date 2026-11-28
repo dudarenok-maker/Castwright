@@ -93,7 +93,9 @@ export interface CoquiExtrasDeps {
       broken-but-present install is retried. Default: inside the sidecar venv. */
   markerFile?: string;
   /** Runs `install-coqui.mjs --extras-only` (plus `--force-reinstall` when
-      `forceReinstall`: the retry after a failed post-install check, #4961 N2);
+      `forceReinstall`: the retry after a failed post-install check, #4961 N2. That
+      script flag never reaches pip: the installer reinstalls only the three
+      text-split packages in place, `--ignore-installed --no-deps`, #4961 N5);
       rejects on failure. */
   installFn?: (opts: { forceReinstall: boolean }) => Promise<void>;
   /** Spawn used by the DEFAULT probe/install only — injectable so a test can pin
@@ -213,7 +215,7 @@ export async function ensureCoquiTextSplitPackages(
     };
     try {
       /* pip says "already satisfied" for a package that is present but broken, so a
-         retry after a failed check must force the reinstall or it repairs nothing. */
+         retry after a failed check must reinstall in place or it repairs nothing. */
       const forceReinstall = checkFailedBefore;
       await (deps.installFn ?? ((o) => defaultInstall(deps.repoRoot, deps.spawnFn ?? defaultSpawn, o.forceReinstall)))({
         forceReinstall,
