@@ -29,7 +29,8 @@ let synthesiseImpl: () => Promise<unknown>;
 /* null -> the real commit. */
 let commitImpl: ((real: CommitTake, ...args: Parameters<CommitTake>) => ReturnType<CommitTake>) | null = null;
 let commitCalls: Array<Parameters<CommitTake>> = [];
-/* True -> the commit span's `withBookOp` fails to acquire (the only `backfill: false` caller). */
+/* True -> the commit span's `withBookOp` (the first `backfill: false` caller) fails for a reason
+   that is not lock contention, which would be retried. */
 let failCommitSpan = false;
 let onAttempted: (() => void) | null = null;
 
@@ -50,11 +51,7 @@ vi.mock('../workspace/book-op-lock.js', async (importOriginal) => {
     withBookOp: (...args: Parameters<typeof actual.withBookOp>) => {
       if (failCommitSpan && args[2]?.backfill === false) {
         failCommitSpan = false; // only the commit span; the sweep's own span goes through
-        return Promise.reject(
-          Object.assign(new Error('This book is busy with another change. Try again.'), {
-            code: 'ELOCKACQUIRETIMEOUT',
-          }),
-        );
+        return Promise.reject(new Error('The book could not be opened.'));
       }
       const span = actual.withBookOp(...args);
       if (args[2]?.backfill !== false) return span;
@@ -358,31 +355,24 @@ describe('a render commits its take inside a book-op span (#4320)', () => {
 });
 
 describe('a render that does not commit (#4320)', () => {
-  it.each(['retry', 'repair-pending'] as const)(
-    'a %s outcome fails the chapter with the curated sentence and sweeps the staged set',
-    async (outcome) => {
-      const { TAKE_REPAIR_PENDING_ERROR } = await import('../workspace/chapter-take.js');
-      let stagedAtCommit: string[] = [];
-      /* The stub answers without touching the staged set: sweeping it is the caller's job
-         for `retry` (the real commit removes it itself only for `repair-pending`). */
-      commitImpl = async (_real, _handle, staged) => {
-        stagedAtCommit = protocolLeftovers();
-        if (outcome === 'retry') return { outcome, cause: 'held-file' };
-        const { discardStaged } = await import('../workspace/chapter-take.js');
-        await discardStaged(staged);
-        return { outcome };
-      };
+  it('a repair-pending outcome fails the chapter with the curated sentence and no staged set', async () => {
+    const { TAKE_REPAIR_PENDING_ERROR, discardStaged } = await import('../workspace/chapter-take.js');
+    let stagedAtCommit: string[] = [];
+    /* As the real commit does for `repair-pending`: it removes the staged set itself. */
+    commitImpl = async (_real, _handle, staged) => {
+      stagedAtCommit = protocolLeftovers();
+      await discardStaged(staged);
+      return { outcome: 'repair-pending' };
+    };
 
-      const body = await runChapter();
+    const body = await runChapter();
 
-      expect(stagedAtCommit.length).toBeGreaterThan(0);
-      expect(body).toContain('"type":"chapter_failed"');
-      expect(body).not.toContain('"type":"chapter_complete"');
-      expect(persistedChapter().generationError).toBe(TAKE_REPAIR_PENDING_ERROR);
-      expect(liveFiles()).toEqual([]);
-    },
-    30_000,
-  );
+    expect(stagedAtCommit.length).toBeGreaterThan(0);
+    expect(body).toContain('"type":"chapter_failed"');
+    expect(body).not.toContain('"type":"chapter_complete"');
+    expect(persistedChapter().generationError).toBe(TAKE_REPAIR_PENDING_ERROR);
+    expect(liveFiles()).toEqual([]);
+  }, 30_000);
 
   it('a record-step failure fails the chapter with a path-free sentence and sweeps the staged set', async () => {
     const { FS_FAILURE_REQUEST_ERROR } = await import('../workspace/file-lock.js');
@@ -403,7 +393,7 @@ describe('a render that does not commit (#4320)', () => {
     expect(liveFiles()).toEqual([]);
   }, 30_000);
 
-  it('a commit span that cannot be acquired sweeps the staged set', async () => {
+  it('a commit span that fails to open, other than on contention, sweeps the staged set', async () => {
     failCommitSpan = true;
 
     const body = await runChapter();
@@ -411,7 +401,6 @@ describe('a render that does not commit (#4320)', () => {
     expect(failCommitSpan).toBe(false); // the injected failure was met
     expect(commitCalls).toHaveLength(0);
     expect(body).toContain('"type":"chapter_failed"');
-    expect(body).toContain('"errorCode":"lock-contention"');
     expect(liveFiles()).toEqual([]);
   }, 30_000);
 
@@ -430,7 +419,7 @@ describe('a render that does not commit (#4320)', () => {
       const body = await runChapter();
 
       expect(body).toContain('"type":"chapter_failed"');
-      expect(body).toContain('during commit');
+      expect(body).toContain("the chapter's audio file is in use");
       /* Still staged: the body is waiting for the span. */
       expect(liveFiles().filter((f) => f.includes('.next-')).length).toBeGreaterThan(0);
     } finally {

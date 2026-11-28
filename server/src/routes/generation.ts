@@ -42,12 +42,13 @@ import { preventSleep, allowSleep } from '../system/prevent-sleep.js';
 import { readJson } from '../workspace/state-io.js';
 import {
   FS_FAILURE_REQUEST_ERROR,
+  FS_PERMANENT_FAILURE_REQUEST_ERROR,
   LOCK_CONTENTION_REQUEST_ERROR,
   isLockAcquisitionTimeout,
   requestFailureMessageFs,
   withStateJsonLock,
 } from '../workspace/file-lock.js';
-import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
+import { BOOK_GONE, withBookOp, type BookHandle } from '../workspace/book-op-lock.js';
 import { busySentence } from './book-state.js';
 import { runBookJob } from '../workspace/book-jobs.js';
 import { readStateJsonWithRecovery, writeStateJsonAtomic } from '../workspace/state-migrate.js';
@@ -63,7 +64,10 @@ import {
   chapterAudioExists,
   commitTake,
   discardStaged,
+  reconcileSlug,
   releaseStaging,
+  runWithRecordStepBudget,
+  takeCommitted,
   type CommitTakeOptions,
   type CommitTakeResult,
   type StagedTake,
@@ -139,9 +143,65 @@ export const generationRouter = Router();
 type StallPhase = 'synthesis' | 'assembly' | 'commit';
 
 /* A render's take that was not committed. The message is the curated, path-free
-   sentence the chapter fails with, passed through as written (#4320). */
+   sentence the chapter fails with, passed through as written; `code` is the
+   frame's take code, when it has one (#4320). */
 class TakeNotCommittedError extends Error {
   override readonly name = 'TakeNotCommittedError';
+  readonly code: 'take_repair_pending' | undefined;
+
+  constructor(message: string, code?: 'take_repair_pending') {
+    super(message);
+    this.code = code;
+  }
+}
+
+/* The sentence of a no-progress stall while the commit waited between spans
+   (#4320, D4). */
+const COMMIT_STALL_ERROR =
+  "the chapter's audio file is in use (an export or clip may be running); the render was not saved";
+
+/* R3-7: the take committed and a later step of its commit failed. The second is
+   for a disk or folder that refuses writes, which no repair gets past. */
+const TAKE_DETAILS_PENDING_ERROR =
+  'the new take was saved, but its details could not be recorded; they will be repaired';
+const TAKE_DETAILS_PENDING_PERMANENT_ERROR =
+  'The new take was saved, but its details could not be recorded. Check free disk space and folder permissions.';
+
+/* What a chapter's failure path needs to know about its take (#4320, D2). */
+interface CommitAttempt {
+  /** Set once `commitTake` has been handed the take. */
+  takeId?: StagedTake['takeId'];
+  /** `no`: nothing of the take can be live. `maybe`: `commitTake` is running or
+      threw. `yes`: it answered `committed`. */
+  committed: 'no' | 'maybe' | 'yes';
+  /** The finalized chapter's `afterChapterFinalized`; runs once. */
+  followUp: () => void;
+}
+
+/* Between-span waits of a commit that found book-op or a file held: 1 s, 2 s,
+   4 s, then every 5 s. */
+const COMMIT_RETRY_DELAYS_MS = [1000, 2000, 4000, 5000];
+
+/* Resolves after `ms`, or at once when `signal` aborts. Never rejects: the caller
+   reads the signal. */
+function waitUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    if (signal.aborted) done();
+    else signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+let commitRetrySleep = waitUnlessAborted;
+
+/** Test-only — replace the wait between commit retries; `null` restores it. */
+export function __setCommitRetrySleepForTests(sleep: typeof waitUnlessAborted | null): void {
+  commitRetrySleep = sleep ?? waitUnlessAborted;
 }
 
 /* Remove a staged take this render will not commit, in a short span of its own.
@@ -157,57 +217,151 @@ async function sweepStagedTake(bookId: string, bookDir: string, staged: StagedTa
   }
 }
 
-/* The render's commit site: the only book-op span the chapter's take is written
-   in (#4320). `onSpan` tells the caller's watchdog when the span is open.
+/* The render's commit site: the only book-op spans the chapter's take is written
+   in (#4320). A commit that cannot run yet is retried BETWEEN spans, over the
+   same staged set:
+   - book-op not acquired (a lock timeout before the span's callback ran) or a
+     held file: until the signal aborts. The caller's no-progress watchdog is the
+     bound, so no retry counts as progress;
+   - a failed record step: three attempts in all.
+   Nothing else is retried. `onSpan` tells the watchdog when a span is open.
    Answers `null`, committing nothing, when `abandoned` says the watchdog gave the
-   chapter up while this waited for the span. Every exit that leaves the staged
-   set with this render removes it. */
+   chapter up while this waited for a span; throws the signal's AbortError when it
+   aborts during a wait. Every exit that leaves the staged set with this render
+   removes it. */
 async function commitRenderedTake(input: {
   bookId: string;
   bookDir: string;
   staged: StagedTake;
   opts: CommitTakeOptions;
+  attempt: CommitAttempt;
   abandoned: () => boolean;
   onSpan: (open: boolean) => void;
 }): Promise<Extract<CommitTakeResult, { outcome: 'committed' }> | null> {
-  const { bookId, bookDir, staged, opts } = input;
+  const { bookId, bookDir, staged, opts, attempt } = input;
   /* False once `commitTake` has taken the staged set over: it removes or
      installs it, or leaves it named by a journal. */
   let ownsStaged = true;
-  try {
-    const result = await withBookOp(
-      bookId,
-      async (book) => {
-        input.onSpan(true);
-        try {
-          if (input.abandoned()) return null;
-          ownsStaged = false;
-          const committed = await commitTake(book, staged, opts);
-          /* These two keep the staged set for a retry. */
-          if (committed.outcome === 'retry' || committed.outcome === 'record-step-failed') {
-            ownsStaged = true;
-          }
-          return committed;
-        } finally {
-          input.onSpan(false);
-        }
-      },
-      { backfill: false, hintDir: bookDir },
-    );
-    if (result === null) return null;
-    if (result === BOOK_GONE) throw new TakeNotCommittedError('Book not found.');
-    if (result.outcome === 'committed') return result;
-    /* Interim until #4320 step 10 adds the retries: every other outcome fails the
-       chapter. */
-    if (result.outcome === 'record-step-failed') {
-      console.warn(`[generation] a record step failed before ${staged.slug} could commit:`, result.err);
-      throw new TakeNotCommittedError(
-        requestFailureMessageFs(result.err, FS_FAILURE_REQUEST_ERROR),
-      );
+  /* What `commitTake` threw in the open span. Rethrown once the span has closed,
+     so the record-step budget never counts it and `entered` decides it: nothing
+     thrown from inside a span is retried, a lock timeout included. */
+  const thrown: unknown[] = [];
+
+  const wait = async (ms: number): Promise<void> => {
+    await commitRetrySleep(ms, opts.signal);
+    opts.signal.throwIfAborted();
+  };
+  let waits = 0;
+  const backOff = (): Promise<void> =>
+    wait(COMMIT_RETRY_DELAYS_MS[Math.min(waits++, COMMIT_RETRY_DELAYS_MS.length - 1)]);
+
+  const openSpan = async (run: (book: BookHandle) => Promise<void>) => {
+    for (;;) {
+      let entered = false;
+      thrown.length = 0;
+      try {
+        const answer = await withBookOp(
+          bookId,
+          async (book) => {
+            entered = true;
+            input.onSpan(true);
+            try {
+              await run(book);
+            } finally {
+              input.onSpan(false);
+            }
+          },
+          { backfill: false, hintDir: bookDir },
+        );
+        if (thrown.length > 0) throw thrown[0];
+        return answer;
+      } catch (err) {
+        if (entered || !isLockAcquisitionTimeout(err)) throw err;
+        console.warn(`[generation] book-op is busy; ${staged.slug} will commit in a later span:`, err);
+        await backOff();
+      }
     }
-    throw new TakeNotCommittedError(TAKE_REPAIR_PENDING_ERROR);
+  };
+
+  const commitInSpan = async (book: BookHandle): Promise<CommitTakeResult | null> => {
+    if (input.abandoned()) return null;
+    ownsStaged = false;
+    attempt.takeId = staged.takeId;
+    attempt.committed = 'maybe';
+    try {
+      const result = await commitTake(book, staged, opts);
+      attempt.committed = result.outcome === 'committed' ? 'yes' : 'no';
+      /* These two keep the staged set for a retry. */
+      if (result.outcome === 'retry' || result.outcome === 'record-step-failed') ownsStaged = true;
+      return result;
+    } catch (err) {
+      thrown.push(err);
+      return null;
+    }
+  };
+
+  try {
+    for (;;) {
+      const result = await runWithRecordStepBudget(openSpan, commitInSpan, { sleep: wait });
+      if (result === null) return null;
+      if (result === BOOK_GONE) throw new TakeNotCommittedError('Book not found.');
+      switch (result.outcome) {
+        case 'committed':
+          return result;
+        case 'retry':
+          await backOff();
+          break;
+        case 'record-step-failed':
+          console.warn(`[generation] a record step failed before ${staged.slug} could commit:`, result.err);
+          throw new TakeNotCommittedError(
+            requestFailureMessageFs(result.err, FS_FAILURE_REQUEST_ERROR),
+          );
+        case 'repair-pending':
+          throw new TakeNotCommittedError(TAKE_REPAIR_PENDING_ERROR, 'take_repair_pending');
+        case 'changed':
+          /* A partial writer's answer: a full render passes no base. */
+          throw new Error(`[generation] the full render of ${staged.slug} was refused as changed`);
+      }
+    }
   } finally {
     if (ownsStaged) await sweepStagedTake(bookId, bookDir, staged);
+  }
+}
+
+/* Whether the chapter's take is committed although the chapter is failing (#4320,
+   D2): `takeCommitted`, read in a short span. A read that cannot run answers
+   false, so no frame claims a save that was not seen. */
+async function takeLandedDespiteFailure(
+  bookId: string,
+  bookDir: string,
+  slug: string,
+  attempt: CommitAttempt,
+): Promise<boolean> {
+  const { takeId, committed } = attempt;
+  if (committed !== 'maybe' || !takeId) return committed === 'yes';
+  try {
+    const answer = await withBookOp(bookId, (book) => takeCommitted(book, slug, takeId), {
+      backfill: false,
+      hintDir: bookDir,
+    });
+    return answer === true;
+  } catch (err) {
+    console.warn(`[generation] could not tell whether the take of ${slug} committed:`, err);
+    return false;
+  }
+}
+
+/* One replay of a committed take's journal in a fresh span: it makes the writes
+   the commit parked. Best-effort here: what still fails stays journalled for the
+   next entry point on the slug. */
+async function replayCommittedTake(bookId: string, bookDir: string, slug: string): Promise<void> {
+  try {
+    await withBookOp(bookId, (book) => reconcileSlug(book, slug), {
+      backfill: false,
+      hintDir: bookDir,
+    });
+  } catch (err) {
+    console.warn(`[generation] ${slug}: the committed take's details are still not recorded:`, err);
   }
 }
 
@@ -1914,7 +2068,9 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     if (controller.signal.aborted) chapterCtrl.abort();
     else controller.signal.addEventListener('abort', onParentAbort, { once: true });
     let lastProgressAt = Date.now();
-    let stallPhase: StallPhase = 'synthesis';
+    /* Asserted, not annotated: the later phases are assigned inside `renderBody`,
+       which the failure path's comparisons cannot see through. */
+    let stallPhase = 'synthesis' as StallPhase;
     /* True while the commit's book-op span is open: the watchdog defers its abort
        until the span exits, so a fully staged take is never abandoned for being
        slow (#4320, E2). Only the span's own work bounds that wait. */
@@ -1924,6 +2080,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     };
     const noProgressMs = chapterNoProgressMs();
     let watchdogFired = false;
+    const commitAttempt: CommitAttempt = { committed: 'no', followUp: () => {} };
     let stallTimer: ReturnType<typeof setInterval> | null = null;
     let rejectStall: ((e: unknown) => void) | null = null;
     const stallGuard =
@@ -2328,6 +2485,51 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
         chapterSignal,
       );
 
+      /* srv-36 — trigger the render-integrity score pass for the whole book
+         now that this chapter's embeddings are on disk. Passes the FULL
+         state.chapters list (not `chapter` / `targetChapters`) so the
+         centroid is built from all rendered chapters, not just the one that
+         just finished. Single-flight + non-fatal (see afterChapterFinalized).
+         NOT awaited (#1029): the score pass runs in the background so a slow
+         audition-centroid render can't starve the no-progress watchdog and
+         stall assembly. `justFinalized` is THIS chapter (GH #1436) — the
+         only one afterChapterFinalized may stamp "attempted" for on this
+         call; a concurrently-rendering sibling elsewhere in `chapters` must
+         not be marked just because it appears in the full book-wide list.
+         Also run by the failure path for a take that committed (#4320). */
+      let followedUp = false;
+      commitAttempt.followUp = () => {
+        if (followedUp) return;
+        followedUp = true;
+        job.children.push(
+          afterChapterFinalized({
+            bookId,
+            bookDir,
+            chapters: state.chapters.map((c) => ({ id: c.id, slug: c.slug })),
+            justFinalized: { id: chapter.id, slug: chapter.slug },
+            keep: usedQwenTiers,
+            ...(qwenInUse
+              ? {
+                  recomputeKeep: makePostScoreKeepRecompute({
+                    bookId,
+                    finishedChapterId: chapter.id,
+                    finishedQueueEntryId: job.queueEntryId,
+                    analysisChapters: analysis.chapters,
+                    cast: cast.characters,
+                    castIdHistory: postScoreCastIdHistory,
+                    defaultEngine: engine,
+                    requestQwenModelKey: resolveForEngine('qwen').modelKey,
+                    qwenUnavailable,
+                    fullCastKeep: fullCastQwenTiers(),
+                  }),
+                  fullCastKeep: fullCastQwenTiers(),
+                }
+              : {}),
+            runModelKey: modelKey,
+          }),
+        );
+      };
+
       /* The commit phase: named once, so a stall while waiting for the span says
          so. */
       stallPhase = 'commit';
@@ -2344,6 +2546,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
           // Plan 286 — null when absent; a reviewed job renders exactly one chapter.
           review: job.review,
         },
+        attempt: commitAttempt,
         abandoned: () => watchdogFired,
         onSpan: (open) => {
           committing = open;
@@ -2363,44 +2566,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
         );
       }
 
-      /* srv-36 — trigger the render-integrity score pass for the whole book
-         now that this chapter's embeddings are on disk. Passes the FULL
-         state.chapters list (not `chapter` / `targetChapters`) so the
-         centroid is built from all rendered chapters, not just the one that
-         just finished. Single-flight + non-fatal (see afterChapterFinalized).
-         NOT awaited (#1029): the score pass runs in the background so a slow
-         audition-centroid render can't starve the no-progress watchdog and
-         stall assembly. `justFinalized` is THIS chapter (GH #1436) — the
-         only one afterChapterFinalized may stamp "attempted" for on this
-         call; a concurrently-rendering sibling elsewhere in `chapters` must
-         not be marked just because it appears in the full book-wide list. */
-      job.children.push(
-        afterChapterFinalized({
-          bookId,
-          bookDir,
-          chapters: state.chapters.map((c) => ({ id: c.id, slug: c.slug })),
-          justFinalized: { id: chapter.id, slug: chapter.slug },
-          keep: usedQwenTiers,
-          ...(qwenInUse
-            ? {
-                recomputeKeep: makePostScoreKeepRecompute({
-                  bookId,
-                  finishedChapterId: chapter.id,
-                  finishedQueueEntryId: job.queueEntryId,
-                  analysisChapters: analysis.chapters,
-                  cast: cast.characters,
-                  castIdHistory: postScoreCastIdHistory,
-                  defaultEngine: engine,
-                  requestQwenModelKey: resolveForEngine('qwen').modelKey,
-                  qwenUnavailable,
-                  fullCastKeep: fullCastQwenTiers(),
-                }),
-                fullCastKeep: fullCastQwenTiers(),
-              }
-            : {}),
-          runModelKey: modelKey,
-        }),
-      );
+      commitAttempt.followUp();
 
       /* Chapter finished — clear the per-chapter tracking so a subscriber
          that arrives between this chapter and the next doesn't see a stale
@@ -2622,14 +2788,23 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          could reclassify its words ("free disk space"), so it rides through. */
       const isNotCommitted = e instanceof TakeNotCommittedError;
       const initial = isStall
-        ? {
-            errorReason: (e as Error).message,
-            fatal: false,
-            code: 'synth-timeout' as FailureCode,
-            remediation:
-              'Click Retry on this chapter. If it stalls repeatedly, restart the TTS sidecar to ' +
-              'clear a wedged GPU state, then retry.',
-          }
+        ? /* #4320 (D4) — a stall while the commit waited between spans: something
+             holds the chapter's audio or the book, and the sidecar is not the cause. */
+          stallPhase === 'commit'
+          ? {
+              errorReason: COMMIT_STALL_ERROR,
+              fatal: false,
+              code: 'unknown' as FailureCode,
+              remediation: FAILURE_REMEDIATIONS.unknown.remediation,
+            }
+          : {
+              errorReason: (e as Error).message,
+              fatal: false,
+              code: 'synth-timeout' as FailureCode,
+              remediation:
+                'Click Retry on this chapter. If it stalls repeatedly, restart the TTS sidecar to ' +
+                'clear a wedged GPU state, then retry.',
+            }
         : isRecycleStorm
           ? {
               errorReason: (e as Error).message,
@@ -2656,6 +2831,27 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
                 }
               : describeSynthesisError(e, engine);
       let { errorReason, fatal } = initial;
+      /* #4320 (D2) — a take that committed is never recorded as a failed render:
+         its sentence says it was saved (R3-7), and which one depends only on
+         whether a retry could ever record the rest. */
+      const detailsPending = await takeLandedDespiteFailure(
+        bookId,
+        bookDir,
+        chapter.slug,
+        commitAttempt,
+      );
+      if (detailsPending) {
+        errorReason =
+          requestFailureMessageFs(e, TAKE_DETAILS_PENDING_ERROR) ===
+          FS_PERMANENT_FAILURE_REQUEST_ERROR
+            ? TAKE_DETAILS_PENDING_PERMANENT_ERROR
+            : TAKE_DETAILS_PENDING_ERROR;
+      }
+      const takeCode = detailsPending
+        ? 'take_details_pending'
+        : e instanceof TakeNotCommittedError
+          ? e.code
+          : undefined;
       /* fs-19 — the structured code + remediation ride alongside the legacy
          reason on both the broadcast and the persisted state. Const (not part of
          the cascade re-write below, which only touches the human reason). */
@@ -2690,8 +2886,17 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
           errorReason = `${errorReason} (Stopping run — same failure repeated across chapters; fix the upstream cause before retrying.)`;
         }
       }
-      /* Bug E: failed chapter is no longer in progress (audio not on
-         disk so it doesn't count as done either — runDone stays put). */
+      /* #4320 (R4-7) — the take committed, so before the terminal frame its
+         parked writes are tried again and it is followed up as a success is. */
+      if (detailsPending) {
+        await replayCommittedTake(bookId, bookDir, chapter.slug);
+        commitAttempt.followUp();
+        if (job.queueEntryId != null && job.chapterId === chapter.id) {
+          await markQueueEntryDoneOnDisk(job.queueEntryId, chapter.id);
+        }
+      }
+      /* Bug E: failed chapter is no longer in progress (and it is not counted as
+         done either — runDone stays put). */
       job.runInProgress.delete(chapter.id);
       broadcast(job, {
         type: 'chapter_failed',
@@ -2702,19 +2907,22 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
            it. */
         errorCode,
         remediation,
+        /* #4320 — the take codes: `take_repair_pending`, `take_details_pending`. */
+        ...(takeCode ? { code: takeCode } : {}),
       });
       /* Durably record the failure in state.json so the chapter survives a
          reload / queue-clear as "Failed · reason" instead of re-hydrating as
          the misleading "Queued" (no audio on disk → absent from
          completedSlugs). Mirrors the success-path read-modify-write above.
          Wrapped in try/catch so a persistence hiccup never masks the real
-         synthesis failure the user needs to see. */
+         synthesis failure the user needs to see. Not for a take that
+         committed (#4320, D2): its audio is the new take. */
       try {
         const statePath = stateJsonPath(bookDir);
         /* #3700 — same per-book state.json lock as the commit's success-path
            stamp: a failing chapter must not clobber (or be
            clobbered by) a sibling's concurrent state.json write. */
-        await withStateJsonLock(statePath, async () => {
+        if (!detailsPending) await withStateJsonLock(statePath, async () => {
           const prev = await readStateJsonWithRecovery(statePath);
           if (prev) {
             const next: BookStateJson = {
