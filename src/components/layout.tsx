@@ -2797,9 +2797,14 @@ export function Layout() {
              the per-character path was removed). The drifted chapter is
              re-rendered in full and applied directly — no A/B gate (the
              opt-in preview is anchored to the profile-change flow). */
-          onRegenerateChapter={(_evBookId, charId, chapterId) => {
+          onRegenerateChapter={(evBookId, charId, chapterId) => {
             dispatch(uiActions.setShowDriftReport(false));
-            const character = characters.find((c) => c.id === charId);
+            /* The series scope lists the other books' events: queue the
+               event's own book, and only the open book has a cast and a
+               change log to name the character in or a Generate view to land
+               on. */
+            const ownBook = evBookId === bookId;
+            const character = ownBook ? characters.find((c) => c.id === charId) : undefined;
             reverseAnalyzerGuard(() => {
               if (character) {
                 dispatch(
@@ -2813,20 +2818,18 @@ export function Layout() {
                   ),
                 );
               }
-              if (bookId) {
-                const rand = Math.random().toString(36).slice(2, 8);
-                void dispatch(
-                  enqueueQueueEntries([
-                    {
-                      id: `drift-regen-${bookId}-${charId}-${chapterId}-${rand}`,
-                      bookId,
-                      chapterId,
-                      scope: 'this',
-                    },
-                  ]),
-                );
-              }
-              dispatch(uiActions.changeView('generate'));
+              const rand = Math.random().toString(36).slice(2, 8);
+              void dispatch(
+                enqueueQueueEntries([
+                  {
+                    id: `drift-regen-${evBookId}-${charId}-${chapterId}-${rand}`,
+                    bookId: evBookId,
+                    chapterId,
+                    scope: 'this',
+                  },
+                ]),
+              );
+              if (ownBook) dispatch(uiActions.changeView('generate'));
             });
           }}
           /* Plan 20 C1+C2: severe drift events skip the confirmation click.
@@ -2834,9 +2837,14 @@ export function Layout() {
              114 — no per-character scope). The reverse local-analyzer guard
              still gates the action so a live local analysis prompts before
              TTS starts. */
-          onAutoQueueRegenerate={(_evBookId, charId, chapterId) => {
+          onAutoQueueRegenerate={(evBookId, charId, chapterId) => {
             dispatch(uiActions.setShowDriftReport(false));
-            const character = characters.find((c) => c.id === charId);
+            /* The series scope lists the other books' events: queue the
+               event's own book, and only the open book has a cast and a
+               change log to name the character in or a Generate view to land
+               on. */
+            const ownBook = evBookId === bookId;
+            const character = ownBook ? characters.find((c) => c.id === charId) : undefined;
             reverseAnalyzerGuard(() => {
               if (character) {
                 dispatch(
@@ -2850,20 +2858,18 @@ export function Layout() {
                   ),
                 );
               }
-              if (bookId) {
-                const rand = Math.random().toString(36).slice(2, 8);
-                void dispatch(
-                  enqueueQueueEntries([
-                    {
-                      id: `drift-auto-${bookId}-${charId}-${chapterId}-${rand}`,
-                      bookId,
-                      chapterId,
-                      scope: 'this',
-                    },
-                  ]),
-                );
-              }
-              dispatch(uiActions.changeView('generate'));
+              const rand = Math.random().toString(36).slice(2, 8);
+              void dispatch(
+                enqueueQueueEntries([
+                  {
+                    id: `drift-auto-${evBookId}-${charId}-${chapterId}-${rand}`,
+                    bookId: evBookId,
+                    chapterId,
+                    scope: 'this',
+                  },
+                ]),
+              );
+              if (ownBook) dispatch(uiActions.changeView('generate'));
             });
           }}
           onDismiss={(eventId) => void dispatch(dismissDriftOp(eventId))}

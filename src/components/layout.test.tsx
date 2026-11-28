@@ -1205,6 +1205,49 @@ describe('Layout — editing surfaces outside the view are gated with it (#3519)
     await waitFor(() => expect(find()).not.toBeNull());
   });
 
+  /* The report's series scope lists the drift of the series' other books; its
+     regenerate pills carry the event's own book. */
+  it.each([
+    ['regenerate', 'drift-regen-', 'moderate'],
+    ['auto-regenerate', 'drift-auto-regen-', 'severe'],
+  ])('queues a series drift %s for the event book, not the open one', async (_name, testIdPrefix, severity) => {
+    const store = makeStore();
+    hold(store, 'b1');
+    open(store, 'b1');
+    await renderApp(store);
+    const eventId = 'drift:b2:1:eliza:voice';
+    act(() => {
+      store.dispatch(
+        revisionsActions.applyBackgroundPoll({
+          bookId: 'b2',
+          drift: [
+            { id: eventId, bookId: 'b2', characterId: 'eliza', chapterId: 1, chapterTitle: 'The Lee Shore',
+              severity, factor: 'voice', factorLabel: 'Voice', description: 'Voice changed.', autoQueueable: severity === 'severe',
+              detected: '2026-01-01T00:00:00Z', suggestedAction: 'regenerate_chapter',
+              snapshot: { voiceId: 'old', tone: { warmth: 40, pace: 50 }, attributes: [] },
+              current: { voiceId: 'new', tone: { warmth: 40, pace: 50 }, attributes: [] } } as unknown as DriftEvent,
+          ],
+        }),
+      );
+      store.dispatch(uiActions.setDriftReportScope('series'));
+      store.dispatch(uiActions.setShowDriftReport(true));
+    });
+    const posted: { entries: { bookId: string; chapterId: number }[] }[] = [];
+    const realFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/api/queue/enqueue')) {
+        posted.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ entries: [], paused: false }), { status: 200 });
+      }
+      return realFetch(input, init);
+    });
+
+    fireEvent.click(await screen.findByTestId(`${testIdPrefix}${eventId}`));
+
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].entries.map((e) => [e.bookId, e.chapterId])).toEqual([['b2', 1]]);
+  });
+
   /* A surface that was open on book A is closed by the switch to B: its ids
      (character, chapter, revision) are A's, so it must not show again over B
      once B's read lands and the gate clears. The two readiness gates name
