@@ -6535,3 +6535,35 @@ describe('Layout mounts the Coqui extras notice (#4961)', () => {
     expect(props).toContain('coquiExtras={ttsLifecycle.sidecarHealth?.coquiExtras ?? null}');
   });
 });
+
+/* #4961 N3 — the install runs BEFORE the sidecar starts, so on a view with no book
+   a Gemini default has no engine pill and nothing resident: `showTtsControls` is
+   false. The extras notice must still mount, or the "installing" line never shows. */
+describe('Layout shows the Coqui extras notice for a Gemini default with nothing resident (#4961 N3)', () => {
+  afterEach(() => {
+    vi.mocked(api.getSidecarHealth).mockResolvedValue({ status: 'unreachable', url: '(test)' });
+  });
+
+  it('renders the installing line on the books view', async () => {
+    vi.mocked(api.getSidecarHealth).mockResolvedValue({
+      status: 'unreachable',
+      url: '(test)',
+      coquiExtras: { status: 'installing', message: 'Adding the Coqui text-splitting packages for the N3 test.' },
+    } as never);
+    const store = makeStore();
+    store.dispatch(accountSlice.actions.setDefaultTtsModelKey('gemini-2.5-flash'));
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/books']}>
+          <Routes>
+            <Route path="/books" element={<Layout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    expect(await screen.findByText(/Adding the Coqui text-splitting packages for the N3 test/)).toBeInTheDocument();
+    expect(screen.queryByTestId('status-pill')).toBeNull(); // no engine pill: the gate alone would hide the banner
+  });
+});

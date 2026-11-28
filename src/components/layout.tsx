@@ -2392,7 +2392,7 @@ export function Layout() {
           previously these only surfaced in generation.tsx, so a top-bar Load
           error silently reverted the pill to idle. Gated on the same flag as
           the pill itself, so notices from a book-less Load also surface. */}
-      {showTtsControls && (
+      {(showTtsControls || ttsLifecycle.sidecarHealth?.coquiExtras) && (
         <TtsNoticeBanner
           evictionNotice={ttsLifecycle.evictionNotice}
           loadErrorNotice={ttsLifecycle.loadErrorNotice}
