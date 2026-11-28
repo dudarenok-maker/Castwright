@@ -125,6 +125,21 @@ class FakeAudioEngine implements AudioEngine {
   }
 }
 
+/// Reports a stream error while the next seek is still in progress.
+class SeekErrorEngine extends FakeAudioEngine {
+  bool errorOnNextSeek = false;
+
+  @override
+  Future<void> seek(Duration p) async {
+    await super.seek(p);
+    if (errorOnNextSeek) {
+      errorOnNextSeek = false;
+      emitError(Exception('stream dropped'));
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+}
+
 class FakeProxy implements LoopbackProxy {
   int starts = 0;
   final List<Uri> registered = [];
@@ -1274,8 +1289,9 @@ void main() {
       Set<String> downloaded = const {'/b1/u1.mp3'},
       Future<bool> Function()? onHomeLan,
       PlaylistLoader? loader,
+      InMemoryFileStore? files,
     }) async {
-      final fs = InMemoryFileStore();
+      final fs = files ?? InMemoryFileStore();
       for (final p in downloaded) {
         await fs.writeBytes(p, const [0]); // seed as "exists"
       }
@@ -1624,6 +1640,300 @@ void main() {
       loaderGate.complete();
       await reopening;
       expect(engine.position, const Duration(seconds: 900));
+      await pc.dispose();
+    });
+
+    const stream = 'stream:http://127.0.0.1:9/s/id';
+    // The local row already points at the streamed chapter.
+    const localU2 = PlaybackPoint(
+        chapterUuid: 'u2', positionMs: 100000, listenedAt: oldStamp);
+    const pulledU2 = PlaybackPoint(
+        chapterUuid: 'u2', positionMs: 900000, listenedAt: pulledStamp);
+
+    test('a pull during a skip waits for the chapter to load, then applies',
+        () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = local;
+      final pc = await player(engine, store, streamOn: true);
+      pc.skipBehavior_ = SkipButtonBehavior.chapter;
+      await pc.openBook('b1');
+      engine.streamGate = Completer<void>();
+      final skipping = pc.skip(forward: true);
+      await settle();
+      engine.calls.clear();
+      // Not awaited before the gate opens: the pull waits for the load.
+      final syncing = syncFor(pc, store, 'u2').syncBook('b1');
+      await settle();
+      expect(engine.calls, isEmpty, reason: 'no seek over a load in flight');
+
+      engine.streamGate!.complete();
+      await skipping;
+      await syncing;
+
+      expect(engine.calls, [stream, 'seek:900000']);
+      expect(engine.position, const Duration(seconds: 900));
+      await pc.saveNow();
+      expect(row(store), 'u2/900000/$pulledStamp');
+      await pc.dispose();
+    });
+
+    test('a pull that waited behind playChapter changes nothing once it plays',
+        () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = local;
+      final pc = await player(engine, store, streamOn: true);
+      await pc.openBook('b1');
+      engine.streamGate = Completer<void>();
+      final choosing = pc.playChapter('u2');
+      await settle();
+      engine.calls.clear();
+      final syncing = syncFor(pc, store, 'u2').syncBook('b1');
+      await settle();
+
+      engine.streamGate!.complete();
+      await choosing;
+      await syncing;
+
+      expect(pc.playing, isTrue);
+      expect(engine.calls, [stream, 'play'], reason: 'no seek');
+      expect(engine.position, Duration.zero);
+      await pc.dispose();
+    });
+
+    test('a pull that waited behind auto-advance changes nothing once it plays',
+        () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = local;
+      final pc = await player(engine, store, streamOn: true);
+      await pc.openBook('b1');
+      engine.streamGate = Completer<void>();
+      engine.emitCompletion();
+      await settle();
+      expect(pc.currentChapterUuid, 'u2', reason: 'the advance is loading');
+      engine.calls.clear();
+      final syncing = syncFor(pc, store, 'u2').syncBook('b1');
+      await settle();
+
+      engine.streamGate!.complete();
+      await syncing;
+      await settle();
+
+      expect(engine.calls, [stream, 'play'], reason: 'no seek');
+      expect(engine.position, Duration.zero);
+      await pc.dispose();
+    });
+
+    test('a pull waits for every load in flight, not only the latest one',
+        () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = local;
+      final pc = await player(engine, store, streamOn: true);
+      pc.skipBehavior_ = SkipButtonBehavior.chapter;
+      await pc.openBook('b1');
+      engine.streamGate = Completer<void>();
+      final forward = pc.skip(forward: true); // held
+      await settle();
+      await pc.skip(forward: false); // a local file: done at once
+      engine.calls.clear();
+      final syncing = syncFor(pc, store, 'u1').syncBook('b1');
+      await settle();
+      expect(engine.calls, isEmpty, reason: 'the first load is still in flight');
+
+      engine.streamGate!.complete();
+      await forward;
+      await syncing;
+      expect(engine.calls, contains('seek:900000'));
+      await pc.dispose();
+    });
+
+    test('a load that starts during the pull\'s store read is not overlapped',
+        () async {
+      final engine = FakeAudioEngine();
+      final store = GatedStore()..map['b1'] = local;
+      final pc = await player(engine, store, streamOn: true);
+      pc.skipBehavior_ = SkipButtonBehavior.chapter;
+      await pc.openBook('b1');
+      store.map['b1'] = pulledU2;
+      final readGate = Completer<void>();
+      store.gate = readGate;
+      final apply = pc.applyPulledResume('b1');
+      store.gate = null;
+      engine.streamGate = Completer<void>();
+      final skipping = pc.skip(forward: true);
+      await settle();
+      engine.calls.clear();
+      readGate.complete();
+      await settle();
+      expect(engine.calls, isEmpty, reason: 'no seek over a load in flight');
+
+      engine.streamGate!.complete();
+      await skipping;
+      await apply;
+      expect(engine.calls, [stream, 'seek:900000']);
+      await pc.dispose();
+    });
+
+    test('a load that starts during the can-load check is not overlapped',
+        () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = local;
+      Completer<bool>? lan;
+      final pc = await player(engine, store,
+          streamOn: true, onHomeLan: () => lan?.future ?? Future.value(true));
+      pc.skipBehavior_ = SkipButtonBehavior.chapter;
+      await pc.openBook('b1');
+      store.map['b1'] = pulledU2;
+      final check = lan = Completer<bool>();
+      final apply = pc.applyPulledResume('b1');
+      await settle();
+      lan = null; // only the pull's check is held
+      engine.streamGate = Completer<void>();
+      final skipping = pc.skip(forward: true);
+      await settle();
+      engine.calls.clear();
+      check.complete(true);
+      await settle();
+      expect(engine.calls, isEmpty, reason: 'no seek over a load in flight');
+
+      engine.streamGate!.complete();
+      await skipping;
+      await apply;
+      expect(engine.calls, [stream, 'seek:900000']);
+      await pc.dispose();
+    });
+
+    test('a load that throws does not fail or strand the pull waiting on it',
+        () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = local;
+      Completer<bool>? lan;
+      final pc = await player(engine, store,
+          streamOn: true, onHomeLan: () => lan?.future ?? Future.value(true));
+      pc.skipBehavior_ = SkipButtonBehavior.chapter;
+      await pc.openBook('b1');
+      final held = lan = Completer<bool>();
+      final skipping =
+          expectLater(pc.skip(forward: true), throwsStateError);
+      await settle();
+      lan = null;
+      store.map['b1'] = pulledU2;
+      engine.calls.clear();
+      final apply = pc.applyPulledResume('b1');
+      await settle();
+      expect(engine.calls, isEmpty, reason: 'the load is still in flight');
+
+      held.completeError(StateError('no lan'));
+      await skipping;
+      await expectLater(apply, completes);
+      expect(engine.calls, [stream, 'seek:900000']);
+      await pc.dispose();
+    });
+
+    test(
+        'current chapter cannot load (switched onto it from another book): the '
+        'pull leaves the engine alone and the next sync pulls again', () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = localU2;
+      final pc = await player(engine, store,
+          streamOn: false, downloaded: {'/b2/v1.mp3'});
+      await pc.openBook('b2');
+      await pc.switchBook('b1');
+      expect(pc.currentChapterUuid, 'u2');
+      expect(engine.loadedPath, '/b2/v1.mp3');
+      final shown = <String>[];
+      final prompts = <String>[];
+      pc.nowPlayingStream.listen((n) => shown.add(n!.id));
+      pc.needsDownloadStream.listen(prompts.add);
+      engine.calls.clear();
+      final sync = syncFor(pc, store, 'u2');
+
+      expect(await sync.syncBook('b1'), ResumeAction.pullRemote);
+      await settle();
+
+      expect(engine.calls, isEmpty);
+      expect(shown, isEmpty);
+      expect(prompts, isEmpty);
+      await pc.saveNow();
+      expect(store.map['b1']!.listenedAt, oldStamp);
+      expect(await sync.syncBook('b1'), ResumeAction.pullRemote);
+      await pc.dispose();
+    });
+
+    test(
+        'current chapter failed to load but is loadable now: the pull loads it '
+        'and seeks', () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = localU2;
+      final files = InMemoryFileStore();
+      final pc = await player(engine, store,
+          streamOn: false, downloaded: {}, files: files);
+      await pc.openBook('b1'); // needs download: nothing loaded
+      await files.writeBytes('/b1/u2.mp3', const [0]);
+      engine.calls.clear();
+
+      await syncFor(pc, store, 'u2').syncBook('b1');
+
+      expect(engine.calls, ['set:/b1/u2.mp3', 'seek:900000']);
+      await pc.saveNow();
+      expect(row(store), 'u2/900000/$pulledStamp');
+      await pc.dispose();
+    });
+
+    test(
+        'current chapter failed to load and fails again: tried once, nothing '
+        'adopted', () async {
+      final engine = FakeAudioEngine()..throwOnStream = true;
+      final store = MemPlaybackStore()..map['b1'] = localU2;
+      final pc =
+          await player(engine, store, streamOn: true, downloaded: {});
+      await pc.openBook('b1');
+      await settle();
+      final prompts = <String>[];
+      pc.needsDownloadStream.listen(prompts.add);
+      final sync = syncFor(pc, store, 'u2');
+
+      await sync.syncBook('b1');
+      await settle();
+
+      expect(prompts, ['u2'], reason: 'no second try as a way back');
+      await pc.saveNow();
+      expect(store.map['b1']!.listenedAt, oldStamp);
+      expect(await sync.syncBook('b1'), ResumeAction.pullRemote);
+      await pc.dispose();
+    });
+
+    test('a stream that failed mid-way is reloaded by a pull, not just sought',
+        () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = localU2;
+      final pc =
+          await player(engine, store, streamOn: true, downloaded: {});
+      await pc.openBook('b1');
+      engine.emitError(Exception('stream dropped'));
+      await settle();
+      engine.calls.clear();
+
+      await syncFor(pc, store, 'u2').syncBook('b1');
+
+      expect(engine.calls, [stream, 'seek:900000']);
+      await pc.saveNow();
+      expect(row(store), 'u2/900000/$pulledStamp');
+      await pc.dispose();
+    });
+
+    test('a stream that fails during the pulled load: nothing adopted',
+        () async {
+      final engine = SeekErrorEngine();
+      final store = MemPlaybackStore()..map['b1'] = local;
+      final pc = await player(engine, store, streamOn: true);
+      await pc.openBook('b1');
+      engine.errorOnNextSeek = true;
+
+      await syncFor(pc, store, 'u2').syncBook('b1');
+
+      expect(pc.currentChapterUuid, 'u1');
+      await pc.saveNow();
+      expect(row(store), 'u1/100000/$oldStamp');
       await pc.dispose();
     });
   });

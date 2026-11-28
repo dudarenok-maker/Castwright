@@ -169,6 +169,15 @@ class PlayerController {
   int _streamGen = 0;
   int? _streamingGen;
 
+  /// The generation of the load whose source the engine took; null once a stream
+  /// failure has been routed. See [_holdsChapter].
+  int? _heldGen;
+
+  /// True only after the latest [_loadSource] set its source: false while it is
+  /// loading, when it returned false or threw, and after a routed stream
+  /// failure. [_index] alone names a chapter the engine may not have (#4722).
+  bool get _holdsChapter => _heldGen == _streamGen;
+
   final StreamController<String> _downloadToPlay =
       StreamController<String>.broadcast();
   /// Emits the chapter uuid the user tried to play that must be downloaded first
@@ -248,9 +257,12 @@ class PlayerController {
   /// what lets [switchBook] skip a save with nothing new in it (#4722).
   ({String book, String uuid, int ms})? _lastSaved;
 
-  /// Completes when the latest [openBook] ends, successfully or not; null when
-  /// none is in flight.
-  Future<void>? _opening;
+  /// One future per chapter load in flight that a pull did not start, completing
+  /// when that load ends, successfully or not (see [_trackLoad]).
+  final Set<Future<void>> _loads = {};
+
+  /// How many [openBook] calls are in flight (each is in [_loads] too).
+  int _openingCount = 0;
 
   /// True while [applyPulledResume] is loading a pulled chapter.
   bool _loadingPull = false;
@@ -285,8 +297,29 @@ class PlayerController {
   /// Auto-advance to the next chapter when the current one ends.
   Future<void> _advance() async {
     if (_index >= 0 && _index + 1 < _playlist.length) {
-      final loaded = await _loadIndex(_index + 1);
-      if (loaded) await play();
+      await _loadAndPlay(_index + 1);
+    }
+  }
+
+  /// Load a chapter and, if it loaded, play it. The play is part of the tracked
+  /// load, so a pull waiting on it already finds the engine playing.
+  Future<void> _loadAndPlay(int index, {bool userInitiated = false}) =>
+      _trackLoad(() async {
+        final loaded =
+            await _loadIndex(index, userInitiated: userInitiated);
+        if (loaded) await play();
+      });
+
+  /// Run a chapter load that a pull did not start, visibly to
+  /// [applyPulledResume]. [load] is entered before this returns.
+  Future<void> _trackLoad(Future<void> Function() load) async {
+    final done = Completer<void>();
+    _loads.add(done.future);
+    try {
+      await load();
+    } finally {
+      _loads.remove(done.future);
+      done.complete();
     }
   }
 
@@ -305,21 +338,19 @@ class PlayerController {
   Future<void> playChapter(String uuid) async {
     final i = _playlist.indexWhere((c) => c.uuid == uuid);
     if (i < 0) return;
-    final loaded = await _loadIndex(i, userInitiated: true);
-    if (loaded) await play();
+    await _loadAndPlay(i, userInitiated: true);
   }
 
   /// Prepare a book for playback: load its playlist, restore the saved resume
   /// point (or start at the first chapter), and seek there.
   Future<void> openBook(String bookId,
       {String bookTitle = '', String? artPath}) async {
-    final done = Completer<void>();
-    _opening = done.future;
+    _openingCount++;
     try {
-      await _openBook(bookId, bookTitle: bookTitle, artPath: artPath);
+      await _trackLoad(() =>
+          _openBook(bookId, bookTitle: bookTitle, artPath: artPath));
     } finally {
-      if (identical(_opening, done.future)) _opening = null;
-      done.complete();
+      _openingCount--;
     }
   }
 
@@ -433,11 +464,13 @@ class PlayerController {
     final cfg = _streaming;
     if (cfg == null) {
       await _engine.setFilePath(c.path); // legacy: offline-first only
+      _markHeld(gen);
       return true;
     }
     switch (await _resolveSource(cfg, c)) {
       case PlaybackSource.localFile:
         await _engine.setFilePath(c.path);
+        _markHeld(gen);
         return true;
       case PlaybackSource.lanStream:
         final audioUrl = c.audioUrl;
@@ -453,6 +486,7 @@ class PlayerController {
           // Confirm as the current stream only if no newer load superseded us
           // during the await.
           if (gen == _streamGen) _streamingGen = gen;
+          _markHeld(gen);
           return true;
         } catch (_) {
           _handleStreamFailure(gen); // initial-load throw channel (§6/§7)
@@ -462,6 +496,11 @@ class PlayerController {
         if (userInitiated) _notifyDownloadToPlay(); // else auto-advance: halt quietly
         return false;
     }
+  }
+
+  /// The engine took load [gen]'s source — unless a newer load superseded it.
+  void _markHeld(int gen) {
+    if (gen == _streamGen) _heldGen = gen;
   }
 
   Future<PlaybackSource> _resolveSource(
@@ -499,6 +538,7 @@ class PlayerController {
     if (cfg == null) return;
     if (gen == null || gen != _streamGen) return; // not current, or superseded
     _streamingGen = null;
+    _heldGen = null;
     final status = cfg.proxy.lastUpstreamStatus;
     cfg.proxy.clearMapping();
     // 401 = authentication: a re-pair mints a fresh token and fixes it. 403 =
@@ -607,34 +647,45 @@ class PlayerController {
 
   /// Adopt a resume point that a resume-sync pull has just written for the open
   /// book: seek to it and take on its `listenedAt`, so the next save doesn't
-  /// put the stale local position back over it (#4722). A chapter that cannot
-  /// load is left alone, and a load that fails is undone.
+  /// put the stale local position back over it (#4722). A chapter the engine
+  /// does not hold is loaded first; one that cannot load is left alone, and a
+  /// load that fails is undone.
   ///
   /// Only while paused — owner decision (2026-11-27): a pull never makes playing
   /// audio jump. A pull for any other book is left for its next [openBook].
   /// Never starts playback.
   Future<void> applyPulledResume(String bookId) async {
-    if (_engine.playing) return;
-    // An open still in flight would load over the seek: let it finish first.
-    while (_opening != null) {
-      await _opening;
-    }
-    if (_bookId != bookId || _engine.playing) return;
-    final saved = await _store.loadPlayback(bookId);
-    if (saved == null) return;
-    // The user may have pressed play or switched book during the read.
-    if (_bookId != bookId || _engine.playing) return;
-    final i = _playlist.indexWhere((c) => c.uuid == saved.chapterUuid);
-    if (i < 0) return;
-    if (i != _index) {
-      // Nothing moves for a chapter that cannot load: no prompt either, as the
-      // user did nothing.
-      if (!await _canLoad(_playlist[i])) return;
+    PlaybackPoint saved;
+    int i;
+    // Goes round again if a chapter load started while this was looking.
+    do {
+      if (_engine.playing) return;
+      // A load in flight would land over the seek: let each one finish first.
+      while (_loads.isNotEmpty) {
+        await _loads.first;
+        if (_engine.playing) return;
+      }
+      if (_bookId != bookId) return;
+      final row = await _store.loadPlayback(bookId);
+      if (row == null) return;
+      saved = row;
+      // The user may have pressed play or switched book during the read.
       if (_bookId != bookId || _engine.playing) return;
+      i = _playlist.indexWhere((c) => c.uuid == saved.chapterUuid);
+      if (i < 0) return;
+      if (i != _index || !_holdsChapter) {
+        // Nothing moves for a chapter that cannot load: no prompt either, as
+        // the user did nothing.
+        if (!await _canLoad(_playlist[i])) return;
+        if (_bookId != bookId || _engine.playing) return;
+      }
+      // An open, or another pull's load, that started meanwhile owns the player.
+      if (_openingCount > 0 || _loadingPull) return;
+    } while (_loads.isNotEmpty);
+    // No await between that last check and the action.
+    if (i != _index || !_holdsChapter) {
+      return _loadPulledChapter(bookId, i, saved);
     }
-    // An open, or another pull's load, that started meanwhile owns the player.
-    if (_opening != null || _loadingPull) return;
-    if (i != _index) return _loadPulledChapter(bookId, i, saved);
     // Adopted before the seek, so a save its position tick triggers carries the
     // pulled stamp. Unsaved local listening is older than the pulled point.
     _lastListenedAt = saved.listenedAt;
@@ -672,8 +723,9 @@ class PlayerController {
       // Switched away: the flags now belong to the other book.
       if (_bookId != bookId) return;
       // A reopen or a newer load: the player is theirs now.
-      final superseded = _opening != null || gen != _streamGen;
-      if (loaded && !superseded) {
+      final superseded = _openingCount > 0 || gen != _streamGen;
+      // A stream that failed since it loaded was not taken either.
+      if (loaded && !superseded && _holdsChapter) {
         _lastListenedAt = saved.listenedAt;
         _lastSaved =
             (book: bookId, uuid: saved.chapterUuid, ms: saved.positionMs);
@@ -681,8 +733,11 @@ class PlayerController {
         return;
       }
       if (!superseded) {
-        await _loadIndex(fromIndex, seekMs: fromMs, signalReplay: false);
-        if (_bookId != bookId) return;
+        // Loading again the chapter that just failed is no way back.
+        if (index != fromIndex) {
+          await _loadIndex(fromIndex, seekMs: fromMs, signalReplay: false);
+          if (_bookId != bookId) return;
+        }
         _lastSaved = lastSaved;
       }
       _playedSinceSave = _playedSinceSave || played;
@@ -704,7 +759,7 @@ class PlayerController {
       case ChapterStep(:final direction):
         final next = _index + direction;
         if (next >= 0 && next < _playlist.length) {
-          await _loadIndex(next, userInitiated: true);
+          await _trackLoad(() => _loadIndex(next, userInitiated: true));
         }
     }
   }
