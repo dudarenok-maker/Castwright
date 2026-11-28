@@ -52,12 +52,12 @@ function makeCloned(overrides: Partial<VoiceLibraryEntry> = {}): VoiceLibraryEnt
   };
 }
 
-function renderCard(entry: VoiceLibraryEntry) {
+function renderCard(entry: VoiceLibraryEntry, others: VoiceLibraryEntry[] = []) {
   const store = configureStore({
     reducer: { voiceLibrary: voiceLibrarySlice.reducer, ui: uiSlice.reducer },
     preloadedState: {
       voiceLibrary: {
-        entries: [entry],
+        entries: [entry, ...others],
         status: 'ready' as const,
         designPending: false,
         clonePending: false,
@@ -71,6 +71,39 @@ function renderCard(entry: VoiceLibraryEntry) {
     </Provider>,
   );
 }
+
+describe('linked copy (#4952)', () => {
+  const COPY = { master: undefined, clonedFrom: 'orig', name: 'Mum (saved)' } as const;
+
+  it('is not "broken" without a master of its own', () => {
+    expect(deriveClonedVoiceState(makeCloned(COPY))).toBeNull();
+  });
+
+  it('is still "broken" when revoked', () => {
+    expect(
+      deriveClonedVoiceState(makeCloned({ ...COPY, consent: { ...CONSENT, revokedAt: '2026-07-25T00:00:00Z' } })),
+    ).toBe('broken');
+  });
+
+  it('renders "Copy of <clone name>" and no Needs-attention chip', () => {
+    const entry = makeCloned({ voiceUuid: 'k1', ...COPY });
+    renderCard(entry, [makeCloned({ voiceUuid: 'orig', name: 'Mum' })]);
+    expect(screen.getByTestId('voice-library-copyof-k1')).toHaveTextContent('Copy of Mum');
+    expect(screen.queryByTestId('voice-library-clonestate-k1')).not.toBeInTheDocument();
+  });
+
+  it('falls back to "Copy of a cloned voice" when the clone is not in the library', () => {
+    const entry = makeCloned({ voiceUuid: 'k1', ...COPY });
+    renderCard(entry);
+    expect(screen.getByTestId('voice-library-copyof-k1')).toHaveTextContent('Copy of a cloned voice');
+  });
+
+  it('a revoked copy still shows Needs attention', () => {
+    const entry = makeCloned({ voiceUuid: 'k1', ...COPY, consent: { ...CONSENT, revokedAt: '2026-07-25T00:00:00Z' } });
+    renderCard(entry);
+    expect(screen.getByTestId('voice-library-clonestate-k1')).toHaveTextContent('Needs attention');
+  });
+});
 
 describe('deriveClonedVoiceState', () => {
   it('is "broken" when consent.revokedAt is set', () => {
