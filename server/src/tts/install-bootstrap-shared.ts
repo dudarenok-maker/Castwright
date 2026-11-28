@@ -4,7 +4,8 @@
  * active-generation refusal were missing from the three siblings).
  */
 
-import { type ChildProcess } from 'node:child_process';
+import { type ChildProcess, type spawn } from 'node:child_process';
+import { killTree } from './kill-tree.js';
 import { getActiveSupervisor } from './sidecar-supervisor.js';
 
 /** Pull the actionable line(s) out of the installer's stderr tail.
@@ -54,7 +55,7 @@ export function runChild(
   spawnFn: (
     cmd: string,
     args: readonly string[],
-    opts?: { cwd?: string; windowsHide?: boolean },
+    opts?: { cwd?: string; windowsHide?: boolean; detached?: boolean },
   ) => ChildProcess,
   repoRoot: string,
   cmd: string,
@@ -63,9 +64,13 @@ export function runChild(
   opts: RunChildOpts,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    const isWin = process.platform === 'win32';
     let proc: ChildProcess;
     try {
-      proc = spawnFn(cmd, args, { cwd: repoRoot, windowsHide: true });
+      /* detached on POSIX: the child leads its own process group, so the idle
+         kill below can signal `-pid` and reach pip, the installer's grandchild
+         (#4961 S3). Windows walks the tree with taskkill /T instead. */
+      proc = spawnFn(cmd, args, { cwd: repoRoot, windowsHide: true, detached: !isWin });
     } catch (err) {
       reject(err instanceof Error ? err : new Error(String(err)));
       return;
@@ -86,16 +91,31 @@ export function runChild(
       idleTimer = setTimeout(() => {
         if (settled) return;
         settled = true;
-        try {
-          proc.kill();
-        } catch {
-          /* already gone — the reject below is still the outcome */
+        const stalled = new Error(
+          `${opts.engineLabel} produced no output for ${Math.round(timeout / 60_000)} minutes ` +
+            'and was stopped as stalled. The voice engine has been released. Retry the install (downloads resume).',
+        );
+        /* Kill the whole tree (the installer's pip grandchild too, #4961 S3) and
+           report only once it is gone: a caller that starts the sidecar next must
+           never race a pip still writing into the venv. */
+        const fallbackKill = (): void => {
+          try {
+            proc.kill();
+          } catch {
+            /* already gone — the reject below is still the outcome */
+          }
+        };
+        if (proc.pid === undefined) {
+          fallbackKill();
+          reject(stalled);
+          return;
         }
-        reject(
-          new Error(
-            `${opts.engineLabel} produced no output for ${Math.round(timeout / 60_000)} minutes ` +
-              'and was stopped as stalled. The voice engine has been released. Retry the install (downloads resume).',
-          ),
+        killTree(proc.pid, spawnFn as unknown as typeof spawn, !isWin).then(
+          () => reject(stalled),
+          () => {
+            fallbackKill();
+            reject(stalled);
+          },
         );
       }, timeout);
       idleTimer.unref?.();
