@@ -92,8 +92,10 @@ export interface CoquiExtrasDeps {
       boot gate is the real `--import` probe instead of the cheap one, so a
       broken-but-present install is retried. Default: inside the sidecar venv. */
   markerFile?: string;
-  /** Runs `install-coqui.mjs --extras-only`; rejects on failure. */
-  installFn?: () => Promise<void>;
+  /** Runs `install-coqui.mjs --extras-only` (plus `--force-reinstall` when
+      `forceReinstall`: the retry after a failed post-install check, #4961 N2);
+      rejects on failure. */
+  installFn?: (opts: { forceReinstall: boolean }) => Promise<void>;
   /** Spawn used by the DEFAULT probe/install only — injectable so a test can pin
       the command lines (`--extras-only`, the probe argv) without a real venv. */
   spawnFn?: SpawnFn;
@@ -145,13 +147,13 @@ function normaliseProbe(r: boolean | ProbeResult): ProbeResult {
   return typeof r === 'boolean' ? { ok: r } : r;
 }
 
-function defaultInstall(repoRoot: string, spawnFn: SpawnFn): Promise<void> {
+function defaultInstall(repoRoot: string, spawnFn: SpawnFn, forceReinstall: boolean): Promise<void> {
   const script = join(repoRoot, 'server', 'tts-sidecar', 'scripts', 'install-coqui.mjs');
   return runChild(
     spawnFn,
     repoRoot,
     'node',
-    [script, '--extras-only'],
+    forceReinstall ? [script, '--extras-only', '--force-reinstall'] : [script, '--extras-only'],
     { failure: (code, detail) => `install-coqui.mjs --extras-only exited with code ${code}.${detail ? ` ${detail}` : ''}` },
     { engineLabel: 'install-coqui --extras-only', childIdleTimeoutMs: INSTALL_IDLE_TIMEOUT_MS },
   );
@@ -210,7 +212,12 @@ export async function ensureCoquiTextSplitPackages(
         'Adding the Coqui text-splitting packages (spacy, SudachiPy) before the voice engine starts. This takes about a minute, once.',
     };
     try {
-      await (deps.installFn ?? (() => defaultInstall(deps.repoRoot, deps.spawnFn ?? defaultSpawn)))();
+      /* pip says "already satisfied" for a package that is present but broken, so a
+         retry after a failed check must force the reinstall or it repairs nothing. */
+      const forceReinstall = checkFailedBefore;
+      await (deps.installFn ?? ((o) => defaultInstall(deps.repoRoot, deps.spawnFn ?? defaultSpawn, o.forceReinstall)))({
+        forceReinstall,
+      });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       warn(`[coqui-extras] install failed: ${reason}`);

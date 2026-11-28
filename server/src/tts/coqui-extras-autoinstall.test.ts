@@ -180,6 +180,18 @@ describe('ensureCoquiTextSplitPackages (#4961)', () => {
     expect(existsSync(markerFile)).toBe(false);
   });
 
+  it('the retry after a failed check force-reinstalls; a first-time install does not (#4961)', async () => {
+    const first = makeDeps();
+    await ensureCoquiTextSplitPackages(first.deps);
+    expect(first.installFn).toHaveBeenCalledWith({ forceReinstall: false });
+
+    writeFileSync(markerFile, '{}');
+    const probeFn = vi.fn<(verifyImport?: boolean) => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const retry = makeDeps({ probeFn });
+    await ensureCoquiTextSplitPackages(retry.deps);
+    expect(retry.installFn).toHaveBeenCalledWith({ forceReinstall: true });
+  });
+
   it('with the marker present and the real probe now passing, clears the marker without installing (#4961 N2)', async () => {
     writeFileSync(markerFile, '{}');
     const probeFn = vi.fn(async () => true);
@@ -256,6 +268,28 @@ describe('default probe and install command lines (#4961 M2)', () => {
     expect(calls[0].cmd).toBe(py());
     expect(calls[0].args).toEqual([join('/repo', 'server', 'tts-sidecar', 'text_split_deps.py')]);
     expect(calls[0].opts).toMatchObject({ cwd: '/repo' });
+  });
+
+  it('with the failed-check marker present the install argv carries --force-reinstall; without it, not (#4961)', async () => {
+    const run = async (withMarker: boolean) => {
+      if (withMarker) writeFileSync(markerFile, '{}');
+      else rmSync(markerFile, { force: true });
+      const { spawnFn, calls } = recordingSpawn((n) => (n === 1 ? 1 : 0));
+      await ensureCoquiTextSplitPackages({
+        repoRoot: '/repo',
+        autoStart: true,
+        coquiInstalledFn: () => true,
+        sidecarListeningFn: async () => false,
+        spawnFn,
+        markerFile,
+        log: () => {},
+        warn: () => {},
+      });
+      return calls.find((c) => c.cmd === 'node')!.args;
+    };
+    const script = join('/repo', 'server', 'tts-sidecar', 'scripts', 'install-coqui.mjs');
+    expect(await run(false)).toEqual([script, '--extras-only']);
+    expect(await run(true)).toEqual([script, '--extras-only', '--force-reinstall']);
   });
 
   it('missing -> installs with `node install-coqui.mjs --extras-only`, then verifies with --import', async () => {

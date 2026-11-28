@@ -34,7 +34,9 @@
 // SudachiPy) and exit — no coqui-tts install, no clone-path verify, no ~1.8 GB
 // prefetch. The server runs this at boot, BEFORE the sidecar is spawned, on a
 // Coqui install made before 1.15 that lacks the text-splitting packages
-// (server/src/tts/coqui-extras-autoinstall.ts).
+// (server/src/tts/coqui-extras-autoinstall.ts). With `--force-reinstall` it also
+// forces pip to reinstall that step's packages: the server passes it only when a
+// previous boot's post-install check failed (a present-but-broken install).
 
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -200,8 +202,14 @@ export function coquiPipInstallSteps(constraints) {
  * SudachiPy step above (the last entry of {@link coquiPipInstallSteps}, taken by
  * reference so the two can never drift). Pure + exported for the same reason.
  */
-export function coquiExtrasPipSteps(constraints) {
-  return coquiPipInstallSteps(constraints).slice(-1);
+export function coquiExtrasPipSteps(constraints, { forceReinstall = false } = {}) {
+  const steps = coquiPipInstallSteps(constraints).slice(-1);
+  // `--force-reinstall` (the boot retry after a failed post-install check): without
+  // it pip says "already satisfied" for a present-but-broken package and repairs
+  // nothing. Only this step's args; a first-time install never passes it.
+  return forceReinstall
+    ? steps.map((s) => ({ ...s, args: [...s.args, '--force-reinstall'] }))
+    : steps;
 }
 
 // Printed by COQUI_VERIFY_CODE immediately before it enters
@@ -274,7 +282,9 @@ function main() {
   // are required too (see coquiPipInstallSteps' rationale) — installed here, NOT
   // the base overlay.
   const extrasOnly = process.argv.includes('--extras-only');
-  const pipSteps = extrasOnly ? coquiExtrasPipSteps(constraints) : coquiPipInstallSteps(constraints);
+  const pipSteps = extrasOnly
+    ? coquiExtrasPipSteps(constraints, { forceReinstall: process.argv.includes('--force-reinstall') })
+    : coquiPipInstallSteps(constraints);
   for (const { label, args, failMsg } of pipSteps) {
     step(label);
     if (run(python, args, env) !== 0) {

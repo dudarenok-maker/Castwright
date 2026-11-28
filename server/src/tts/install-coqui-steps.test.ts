@@ -64,6 +64,20 @@ describe('coquiPipInstallSteps', () => {
     expect(extras[0].args).not.toContain('torchcodec');
   });
 
+  it('--extras-only adds --force-reinstall to that step only when asked (the boot retry, #4961)', () => {
+    const plain = coquiExtrasPipSteps(CONSTRAINTS) as { args: string[] }[];
+    expect(plain[0].args).not.toContain('--force-reinstall');
+    const forced = coquiExtrasPipSteps(CONSTRAINTS, { forceReinstall: true }) as { args: string[] }[];
+    expect(forced[0].args).toEqual([...plain[0].args, '--force-reinstall']);
+    // the full installer's steps never carry it
+    for (const s of steps as { args: string[] }[]) expect(s.args).not.toContain('--force-reinstall');
+  });
+
+  it('main() reads --force-reinstall from argv and hands it to the extras step (#4961)', () => {
+    const src = readFileSync(join(__dirname, '..', '..', 'tts-sidecar', 'scripts', 'install-coqui.mjs'), 'utf8');
+    expect(src).toMatch(/coquiExtrasPipSteps\(constraints, \{ forceReinstall: process\.argv\.includes\('--force-reinstall'\) \}\)/);
+  });
+
   it('never passes -U / --upgrade (must not perturb the pinned torch/coqui)', () => {
     for (const s of steps as { args: string[] }[]) {
       expect(s.args).not.toContain('-U');
