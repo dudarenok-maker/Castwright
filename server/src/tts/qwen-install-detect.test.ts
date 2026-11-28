@@ -24,6 +24,7 @@ beforeEach(() => {
   process.env.HF_HUB_CACHE = hubCache;
   delete process.env.HF_HOME;
   delete process.env.QWEN_BASE_MODEL; // use the default repo id
+  delete process.env.SIDECAR_VENV_DIR; // default venv, not a versioned-install override
 });
 
 afterEach(() => {

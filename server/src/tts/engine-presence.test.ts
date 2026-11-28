@@ -2,7 +2,7 @@
    asserts the OR matrix (all absent → false; each individually present → true).
    Also tests readinessSeverity (fail-open severity helper). */
 
-import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,6 +34,11 @@ beforeEach(() => {
   mockTotalSizeBytes.mockReturnValue({ bytes: 0, fileCount: 0 });
   mockDetectCoqui.mockReturnValue('not-installed');
   mockDetectQwen.mockReturnValue('not-installed');
+  vi.stubEnv('SIDECAR_VENV_DIR', undefined); // default venv, not a versioned-install override
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 /* ── temp-tree helpers (for Kokoro package presence, which is a real-FS check) ── */
