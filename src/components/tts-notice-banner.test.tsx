@@ -249,6 +249,24 @@ describe('TtsNoticeBanner', () => {
         expect(screen.getByText(/Adding the Coqui text-splitting packages/)).toBeInTheDocument();
       });
 
+      it('a later install runs its own "installed" line, which shows again after an earlier one was dismissed (#4961 pass-2 minor)', () => {
+        const first = render(<TtsNoticeBanner {...base} coquiExtras={installed} />);
+        fireEvent.click(screen.getByRole('button', { name: /Dismiss Coqui text-splitting/ }));
+        first.unmount();
+        expect(localStorage.getItem('castwright:dismissedCoquiExtrasInstalled')).toBe('1');
+
+        const run2 = render(
+          <TtsNoticeBanner {...base} coquiExtras={{ status: 'installing', message: 'Adding the Coqui text-splitting packages.' }} />,
+        );
+        expect(localStorage.getItem('castwright:dismissedCoquiExtrasInstalled')).toBeNull();
+        run2.rerender(<TtsNoticeBanner {...base} coquiExtras={installed} />);
+        expect(screen.getByText(/Coqui text-splitting packages installed/)).toBeInTheDocument();
+
+        run2.unmount(); // and it stays visible on a reload
+        render(<TtsNoticeBanner {...base} coquiExtras={installed} />);
+        expect(screen.getByText(/Coqui text-splitting packages installed/)).toBeInTheDocument();
+      });
+
       it('survives storage that throws (private window): still dismisses for this mount', () => {
         vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
           throw new Error('denied');

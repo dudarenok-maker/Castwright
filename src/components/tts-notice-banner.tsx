@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { IconClose } from '../lib/icons';
 import { ModelControlPill } from './ModelControlPill';
 import type { EngineLifecycle } from '../lib/use-tts-lifecycle';
@@ -23,6 +23,14 @@ function writeInstalledDismissed(): void {
     localStorage.setItem(EXTRAS_INSTALLED_DISMISS_KEY, '1');
   } catch {
     /* storage unavailable — the in-memory dismissal still applies */
+  }
+}
+
+function clearInstalledDismissed(): void {
+  try {
+    localStorage.removeItem(EXTRAS_INSTALLED_DISMISS_KEY);
+  } catch {
+    /* storage unavailable — nothing was persisted to clear */
   }
 }
 
@@ -100,6 +108,14 @@ export function TtsNoticeBanner({
 }: TtsNoticeBannerProps) {
   const [dismissedExtras, setDismissedExtras] = useState<string | null>(null);
   const [installedDismissed, setInstalledDismissed] = useState(readInstalledDismissed);
+  /* A new install run ("installing") is a new "installed" line to come: forget the
+     earlier dismissal so a later install's result is not hidden by an old one. */
+  const extrasStatus = coquiExtras?.status;
+  useEffect(() => {
+    if (extrasStatus !== 'installing') return;
+    clearInstalledDismissed();
+    setInstalledDismissed(false);
+  }, [extrasStatus]);
   const extras =
     coquiExtras &&
     coquiExtras.message !== dismissedExtras &&
