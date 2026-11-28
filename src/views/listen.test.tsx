@@ -788,6 +788,7 @@ describe('ListenView — export refusal for a skipped no-text chapter (#3507)', 
     vi.spyOn(api, 'getExportLanUrls').mockResolvedValue({
       urls: ['http://192.168.1.42:8080'],
       port: 8080,
+      protocol: 'http',
     });
     vi.spyOn(api, 'createBookExport').mockRejectedValue(
       new ExportIncompleteError(['01-chapter-1', '02-chapter-2']),
