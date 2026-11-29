@@ -113,7 +113,7 @@ devicesRouter.post('/devices/pair-session', (req: Request, res: Response) => {
   // required. A loopback caller is already exempt from the LAN guard, so
   // letting it set this flag grants nothing it didn't already have.
   const selfBind = isLoopbackRequest(req) && (req.body as { selfBind?: unknown })?.selfBind === true;
-  const { code, expiresAt } = createPairingSession(label, undefined, 10, selfBind);
+  const { code, expiresAt } = createPairingSession('browser', label, undefined, 10, selfBind);
   const liveness = req.app.get('friendlyHostnameLiveness') as
     (() => { mdns: boolean; forwarder: boolean }) | undefined;
   const live = liveness?.();

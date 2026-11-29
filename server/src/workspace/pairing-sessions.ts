@@ -1,7 +1,9 @@
 /* In-memory ephemeral pairing sessions for the companion QR redesign.
 
    A session is a single-use, time-boxed `code` that authorises minting ONE
-   per-device token via POST /api/pair/redeem. We deliberately persist nothing:
+   per-device token, and it is pinned to one redeem endpoint (#4824): a
+   `companion` session only via POST /api/pair/redeem, a `browser` session only
+   via POST /api/pair/redeem-browser. We deliberately persist nothing:
    a pre-auth secret should never hit disk, and losing pending sessions on a
    restart is harmless (re-open the desktop modal). `now` is injected so the
    store is unit-testable without a clock. */
@@ -10,7 +12,12 @@ import { crockfordBase32 } from '../lib/crockford-base32.js';
 
 const TTL_MS = 5 * 60 * 1000; // 5 minutes
 
+/** Fixed at creation by the route that mints the session; decides which redeem
+ *  endpoint may consume it, and so which token scope the code can buy. */
+export type PairingSessionKind = 'companion' | 'browser';
+
 interface Session {
+  kind: PairingSessionKind;
   expiresAt: number;
   consumed: boolean;
   label?: string;
@@ -32,6 +39,7 @@ export interface NewPairingSession {
 }
 
 export function createPairingSession(
+  kind: PairingSessionKind,
   label?: string,
   now: number = Date.now(),
   bytes = 5,
@@ -40,7 +48,7 @@ export function createPairingSession(
   sweep(now);
   const code = crockfordBase32(randomBytes(bytes)); // 5→8 chars (companion), 10→16 chars (browser)
   const expiresAt = now + TTL_MS;
-  sessions.set(code, { expiresAt, consumed: false, label, selfBind });
+  sessions.set(code, { kind, expiresAt, consumed: false, label, selfBind });
   return { code, expiresAt, label };
 }
 
@@ -48,9 +56,16 @@ export type RedeemResult =
   | { ok: true; label?: string; selfBind: boolean }
   | { ok: false; reason: 'unknown' | 'expired' | 'consumed' };
 
-export function redeemPairingSession(code: string, now: number = Date.now()): RedeemResult {
+export function redeemPairingSession(
+  code: string,
+  kind: PairingSessionKind,
+  now: number = Date.now(),
+): RedeemResult {
   const s = sessions.get(code);
   if (!s) return { ok: false, reason: 'unknown' };
+  // Checked before consumed/expired and without touching the session: the wrong
+  // endpoint must neither learn that the code exists nor burn it.
+  if (s.kind !== kind) return { ok: false, reason: 'unknown' };
   if (s.consumed) return { ok: false, reason: 'consumed' };
   if (now > s.expiresAt) {
     sessions.delete(code);

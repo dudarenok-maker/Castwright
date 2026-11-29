@@ -33,6 +33,7 @@ import { formatTimestamp } from '../logger.js';
 import { allKnobs } from '../config/registry.js';
 import { resolveKnob, resolveKnobForSidecarEnv, isEnvValueRejected } from '../config/resolver.js';
 import { resolveSidecarPort } from './sidecar-owner.js';
+import { killTree } from './kill-tree.js';
 import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 import { readStamp } from '../../tts-sidecar/scripts/venv-migration.mjs';
 // @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
@@ -477,40 +478,6 @@ function openLogFd(canonicalPath: string): number {
     const fallback = canonicalPath.replace(/\.log$/, `.${stamp}.log`);
     return openSync(fallback, 'a');
   }
-}
-
-/** Resolve cross-platform process tree teardown. On Windows the child is
-    `powershell.exe` running `start.ps1`, which itself spawned
-    `python.exe` (uvicorn). A plain `process.kill(pid)` only reaps the
-    powershell shell, orphaning the python grandchild. `taskkill /T /F`
-    walks the tree. On POSIX, `bash start.sh` spawns a uvicorn grandchild in
-    the same process group; when `ownGroup=true` (our own detached child is
-    the group leader) we send SIGTERM to `-pid` (negative = whole group) so
-    both bash and its uvicorn grandchild are reaped. For foreign PIDs
-    (stale-sidecar replace) `ownGroup` is false and we send to the PID
-    directly. The spawn function is injectable so tests can observe the kill
-    call. */
-function killTree(pid: number, spawnFn: typeof spawn, ownGroup = false): Promise<void> {
-  return new Promise((resolve) => {
-    if (process.platform === 'win32') {
-      const killer = spawnFn('taskkill', ['/PID', String(pid), '/T', '/F'], {
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      killer.once('exit', () => resolve());
-      killer.once('error', () => resolve());
-    } else {
-      try {
-        // Negative pid = the whole process group (our child is spawned detached,
-        // so it leads its own group) — reaps bash start.sh AND its uvicorn child.
-        if (ownGroup) process.kill(-pid, 'SIGTERM');
-        else process.kill(pid, 'SIGTERM');
-      } catch {
-        try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ }
-      }
-      resolve();
-    }
-  });
 }
 
 /** The accelerator profile the sidecar RUNS with for the venv at `venvDir`:

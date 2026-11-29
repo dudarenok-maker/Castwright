@@ -3005,38 +3005,31 @@ class CoquiEngine(Engine):
         except ImportError as e:
             # Belt-and-braces (#2017): `enable_text_splitting=True` reaches
             # upstream's `get_spacy_lang`, which raises ImportError if spacy
-            # isn't installed. `requirements/base.txt` now declares `spacy`,
-            # so this should never fire in a properly-provisioned venv — but
-            # if it does (a stale/broken install), degrade LOUDLY rather than
-            # 500ing outright. `enable_text_splitting=False` skips sentence
-            # splitting entirely, which risks the `assert text_tokens.shape[-1]
-            # < gpt_max_text_tokens` in `xtts.py:516` on very long input — a
-            # real but rarer failure than every cloned-voice render 500ing.
-            #
-            # `ja` is a known-and-tracked exception to "reinstall fixes it"
-            # (#2038): plain `spacy` deliberately excludes the `[ja]` extra
-            # (SudachiPy + sudachidict-core, 68.9 MB of the 92.5 MB total),
-            # so a Japanese line hitting this path has spacy installed and
-            # working — the "missing or broken" / "reinstall" message is
-            # simply wrong for this one language, and would send an operator
-            # in a circle. Name the real cause instead.
-            if language == "ja":
-                log.error(
-                    "Coqui text-splitting import failed for a Japanese line "
-                    "(%s) — spacy is installed, but SudachiPy/sudachidict-core "
-                    "(the `spacy[ja]` extra) is deliberately not, per #2038; "
-                    "retrying WITHOUT sentence splitting "
-                    "(enable_text_splitting=False).",
-                    e,
-                )
-            else:
-                log.error(
-                    "Coqui text-splitting import failed (%s) — spacy missing or "
-                    "broken in the sidecar venv; retrying WITHOUT sentence "
-                    "splitting (enable_text_splitting=False). Reinstall the "
-                    "sidecar requirements to restore text-splitting.",
-                    e,
-                )
+            # isn't installed. spacy (and, for `ja`, SudachiPy +
+            # sudachidict-core — #2038) are NOT in `requirements/base.txt`: they
+            # ride the opt-in Coqui install's third pip step. A Coqui install made
+            # before 1.15 lacks them, and the server adds them at boot (#4961,
+            # `coqui-extras-autoinstall.ts`, before the sidecar starts); this
+            # fires only if that did not (or could not) run, or the packages are
+            # broken. The advice names the installer script, not "restart":
+            # a restart retries nothing for a present-but-broken package with no
+            # failed-check marker, or with auto-start off (#4961 M4).
+            # Degrade LOUDLY rather than 500ing outright.
+            # `enable_text_splitting=False` skips sentence splitting entirely,
+            # which risks the `assert text_tokens.shape[-1] <
+            # gpt_max_text_tokens` in `xtts.py:516` on very long input — a real
+            # but rarer failure than every cloned-voice render 500ing.
+            log.error(
+                "Coqui text-splitting import failed (%s) — spacy%s missing or "
+                "broken in the sidecar venv; retrying WITHOUT sentence "
+                "splitting (enable_text_splitting=False). To fix it, run "
+                "`node server/tts-sidecar/scripts/install-coqui.mjs --extras-only "
+                "--force-reinstall` from the Castwright folder (it adds a missing "
+                "package and repairs a broken one in place, leaving Coqui itself alone), "
+                "then restart Castwright.",
+                e,
+                " / SudachiPy (the `spacy[ja]` extra)" if language == "ja" else "",
+            )
             result = tts_model.inference(
                 text=text,
                 language=language,
