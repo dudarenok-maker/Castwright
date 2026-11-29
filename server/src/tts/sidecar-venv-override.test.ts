@@ -14,6 +14,8 @@ import { fasterWhisperInstalled } from './whisper-install-detect.js';
 import * as qwenInstaller from '../../tts-sidecar/scripts/install-qwen3.mjs';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
 import * as whisperInstaller from '../../tts-sidecar/scripts/install-whisper.mjs';
+// @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
+import * as coquiInstaller from '../../tts-sidecar/scripts/install-coqui.mjs';
 
 const tmps: string[] = [];
 function mk(): string {
@@ -125,5 +127,14 @@ describe.each(installers)('%s findVenvPython / venvDir', (_name, mod) => {
   it('defaults to <sidecar>/.venv when SIDECAR_VENV_DIR is unset', () => {
     const dir = mod.venvDir({});
     expect(dir.replace(/\\/g, '/')).toMatch(/server\/tts-sidecar\/\.venv$/);
+  });
+});
+
+/* #4968 owns install-coqui; its venvDir must agree with the other two on an empty value. */
+describe('install-coqui.mjs empty SIDECAR_VENV_DIR', () => {
+  it('treats an empty SIDECAR_VENV_DIR as unset, like install-qwen3 / install-whisper', () => {
+    const dflt = coquiInstaller.venvDir({}).replace(/\\/g, '/');
+    expect(dflt).toMatch(/server\/tts-sidecar\/\.venv$/);
+    expect(coquiInstaller.venvDir({ SIDECAR_VENV_DIR: '' })).toBe(coquiInstaller.venvDir({}));
   });
 });

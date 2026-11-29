@@ -281,8 +281,8 @@ voiceLibraryRouter.post('/design', async (req: Request, res: Response) => {
    `{ libraryUuid, provenance: 'cloned' }`. `libraryVoiceForEngine` resolves
    that slot, the artifact exists, and the chapter renders a stranger's
    synthesised voice under the cloned speaker's name, with no error and no
-   badge change. That is Property 1's exact failure mode, reachable from the
-   Edit button on a cloned card.
+   badge change. That is Property 1's exact failure mode (the Edit button on a
+   cloned card is disabled since #4957, so only a direct API call reaches it).
 
    Fails CLOSED with a 403 rather than inventing a re-consent flow or
    clearing the entry's cloned provenance + every slot referencing it. Both
