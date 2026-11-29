@@ -4,6 +4,7 @@
    detector mirroring qwen-install-detect.ts / coqui-install-detect.ts. */
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 import { kokoroWeightPaths, totalSizeBytes } from './model-paths.js';
 
 export function detectKokoroInstalledOnDisk(repoRoot: string): boolean {
@@ -13,7 +14,7 @@ export function detectKokoroInstalledOnDisk(repoRoot: string): boolean {
 /** True if the `kokoro_onnx` package is present in the sidecar venv's
     site-packages (Windows `Lib\` + posix `lib\pythonX.Y\`). */
 export function kokoroPackageInstalled(repoRoot: string): boolean {
-  const venv = join(repoRoot, 'server', 'tts-sidecar', '.venv');
+  const venv = resolveSidecarVenvDir(repoRoot);
   const candidates = [join(venv, 'Lib', 'site-packages', 'kokoro_onnx')];
   const libDir = join(venv, 'lib');
   try {

@@ -3,7 +3,7 @@
    Also tests kokoroPackageInstalled + detectKokoroInstallStateOnDisk using a
    real temp-dir venv tree (same pattern as qwen-install-detect.test.ts). */
 
-import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +26,11 @@ const mockTotalSizeBytes = vi.mocked(totalSizeBytes);
 beforeEach(() => {
   mockKokoroWeightPaths.mockReturnValue([]);
   mockTotalSizeBytes.mockReturnValue({ bytes: 0, fileCount: 0 });
+  vi.stubEnv('SIDECAR_VENV_DIR', undefined); // default venv, not a versioned-install override
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe('detectKokoroInstalledOnDisk', () => {
