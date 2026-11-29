@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="172" data-publish-id="aa84c81f5ba6"></div>
+  <div hidden data-published-as="173" data-publish-id="7732d56ef16c"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -679,7 +679,7 @@
     <details class="item">
       <summary><span class="num">A116</span><span class="iname">Same-card eviction of an endpoint for a Qwen load</span><span class="risk">2-card boot, llama-swap per-model unload URL, Qwen TTS</span><span class="chev">›</span></summary>
       <div class="body">
-        <p><code>withCapacityRetry</code> POSTs the unload URL of every idle endpoint on the denied card (or <code>any</code>), once per model sent to the endpoint and not unloaded since, re-checking the endpoint&#39;s busy state before every POST. There is no latch; the bound is one POST per (endpoint, model) per admission, 10&nbsp;s each (worst case: served models on matching endpoints times 10&nbsp;s). An admission is one synthesize call, not one chapter. A 2xx or 404 removes the model from the served set. Unit tests use fake servers; only real VRAM and a real run show the card frees when idle and is never unloaded under a live run.</p>
+        <p><code>withCapacityRetry</code> POSTs the unload URL of every idle endpoint on the denied card (or <code>any</code>), once per model sent to the endpoint and not unloaded since, re-checking the endpoint&#39;s busy state before every POST. There is no latch; the bound is one POST per (endpoint, model) per admission, 10&nbsp;s each (worst case: served models on matching endpoints times 10&nbsp;s). An admission is one synthesize call, not one chapter. A 2xx, or an answer saying the model is not running / not loaded, removes the model from the served set; a 404 is a failure and the model stays. Unit tests use fake servers; only real VRAM and a real run show the card frees when idle and is never unloaded under a live run.</p>
         <ul>
           <li>Idle, one served model: endpoint <code>gpu</code> = <code>cuda:N</code> (the card Qwen targets), unload URL <code>http://127.0.0.1:&lt;port&gt;/api/models/unload/{model}</code>, one completed analysis call beforehand. Load Qwen on that card: one unload POST in the log, capacity re-probed, Qwen loads without running out of memory.</li>
           <li>Qwen pinned to the other card: no unload POST.</li>

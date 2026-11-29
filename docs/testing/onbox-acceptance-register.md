@@ -583,7 +583,7 @@ fallback fires before the first token.
 
 ### A116 · Same-card eviction of an endpoint for a Qwen load ([#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), PR #3710) · **2-card boot (8 GB + 16 GB), llama-swap with a per-model unload URL, Qwen TTS**
 
-`withCapacityRetry` POSTs the unload URL of every idle endpoint on the denied card (or `any`), once per model sent to the endpoint and not unloaded since, re-checking the endpoint's busy state before every POST. There is no latch; the bound is one POST per (endpoint, model) per admission, 10 s each (worst case: served models on matching endpoints times 10 s). An admission is one synthesize call, not one chapter. A 2xx or 404 removes the model from the served set. Unit tests use fake servers; only real VRAM and a real run show the card frees when idle and is never unloaded under a live run.
+`withCapacityRetry` POSTs the unload URL of every idle endpoint on the denied card (or `any`), once per model sent to the endpoint and not unloaded since, re-checking the endpoint's busy state before every POST. There is no latch; the bound is one POST per (endpoint, model) per admission, 10 s each (worst case: served models on matching endpoints times 10 s). An admission is one synthesize call, not one chapter. A 2xx, or an answer saying the model is not running / not loaded, removes the model from the served set; a 404 is a failure and the model stays. Unit tests use fake servers; only real VRAM and a real run show the card frees when idle and is never unloaded under a live run.
 
 **Owed:**
 
