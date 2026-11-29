@@ -143,6 +143,11 @@ export async function evictEndpointsOnDevice(
         single-CUDA-device box), and only per-model POSTs for models on record — the model-less `{}`
         POST (llama-swap's unload-everything) is never sent. Absent = today's behaviour, unchanged. */
     outsideUsage?: { allowAny: boolean };
+    /** #4995 — the outside-usage phase's own bounds. `deadline` (ms on `now`) is checked before each
+        POST (past it, the lever stops and reports what it did) and caps each POST's timeout to the
+        time left; `signal` is the caller's abort signal: checked before each POST, raced with each
+        one, and rethrown (never counted as a failed unload). */
+    limits?: { deadline: number; signal?: AbortSignal; now?: () => number };
   } = {},
 ): Promise<{ attempted: number; unloaded: number }> {
   const doFetch = deps.fetch ?? undiciFetch;
@@ -163,7 +168,16 @@ export async function evictEndpointsOnDevice(
   const candidates = outside
     ? settings.analyzerEndpoints.filter((e) => e.gpu === deviceKey || (outside.allowAny && e.gpu === 'any'))
     : endpointsSharingDevice(settings.analyzerEndpoints, deviceKey);
+  const limits = deps.limits;
+  const nowMs = limits?.now ?? Date.now;
+  const throwIfAborted = (): void => {
+    if (limits?.signal?.aborted) throw limits.signal.reason ?? new DOMException('capacity poll aborted', 'AbortError');
+  };
+  /* Time left for one POST: the usual bound, capped to the phase's remaining budget. */
+  const postTimeoutMs = (): number => (limits ? Math.min(ENDPOINT_UNLOAD_TIMEOUT_MS, limits.deadline - nowMs()) : ENDPOINT_UNLOAD_TIMEOUT_MS);
+  let outOfTime = false;
   for (const endpoint of candidates) {
+    if (outOfTime) break;
     if (!endpoint.unloadUrl) continue;
     /* P3: one POST per served model. A URL without `{model}` is POSTed once per served model too
        (#4980: a server such as router-mode llama-server takes the model from the JSON body), and
@@ -187,6 +201,11 @@ export async function evictEndpointsOnDevice(
       const url = resolveUnloadUrl(endpoint, model);
       if (!url) continue;
       if (stored && !keyOriginMatches(stored, url)) continue;
+      throwIfAborted();
+      if (postTimeoutMs() <= 0) {
+        outOfTime = true;
+        break;
+      }
       const outcome = outcomeFor(endpointOutcomes, endpoint.id);
       /* P1: re-checked immediately before EACH POST — a run or call may have started while
          the previous POST was blocked on the server stopping a model. */
@@ -204,13 +223,15 @@ export async function evictEndpointsOnDevice(
       try {
         /* #4980: every server gets the model as a JSON body; llama-swap ignores it, router-mode
            llama-server requires it. */
-        const post = (body: Record<string, string>): ReturnType<typeof undiciFetch> =>
-          doFetch(url, {
+        const post = (body: Record<string, string>): ReturnType<typeof undiciFetch> => {
+          const timeout = AbortSignal.timeout(Math.max(1, postTimeoutMs()));
+          return doFetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...(stored ? { Authorization: `Bearer ${stored.key}` } : {}) },
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(ENDPOINT_UNLOAD_TIMEOUT_MS),
+            signal: limits?.signal ? AbortSignal.any([timeout, limits.signal]) : timeout,
           });
+        };
         let res = await post(model === undefined ? {} : { model });
         let readBody: string | undefined;
         if (model !== undefined && res.status === 400) {
@@ -264,6 +285,8 @@ export async function evictEndpointsOnDevice(
           }
         }
       } catch (err) {
+        /* A caller abort is not a failed unload: surface it exactly as an abort during doPost surfaces. */
+        throwIfAborted();
         /* Only the unload fetch runs here: no stage call, so no stop-the-run error (P20) can reach it. */
         /* A throw means the server did not answer at all, so "check the URL and that it is answering" is right even with no model named. */
         if (outcome) outcome.failed += 1;

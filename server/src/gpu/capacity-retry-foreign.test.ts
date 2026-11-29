@@ -7,6 +7,7 @@ import {
   type CapacityRetryOpts,
 } from './capacity-retry.js';
 import type { ComputeDevice } from './capacity-probe.js';
+import { markReviewBusy, clearReviewBusy, markDesignBusy, clearDesignBusy } from '../tts/design-lock.js';
 
 /* #4995 T4 — the outside-usage phase of withCapacityRetry: a `foreignOnly` advisory refusal means
    the card is full because of OTHER processes. Only the levers Castwright owns are tried; if none
@@ -336,8 +337,8 @@ describe('endpoint lever scope', () => {
   }
 
   it("'any' endpoints are allowed only on a single-CUDA-device box", async () => {
-    expect((await allowAnyFor([dev(0, 500)])).mock.calls[0]).toEqual([K, true]);
-    expect((await allowAnyFor([dev(0, 500), dev(1, 500)])).mock.calls[0]).toEqual([K, false]);
+    expect((await allowAnyFor([dev(0, 500)])).mock.calls[0].slice(0, 2)).toEqual([K, true]);
+    expect((await allowAnyFor([dev(0, 500), dev(1, 500)])).mock.calls[0].slice(0, 2)).toEqual([K, false]);
   });
 
   it('does not use the ordinary all-endpoints lever on this path', async () => {
@@ -379,6 +380,167 @@ describe('abort during the phase', () => {
     ctrl.abort();
     await assertion;
     expect(posts).toHaveLength(1);
+  });
+});
+
+describe('analyzer-job gate (default) — script review and voice design count as busy', () => {
+  async function evicted(setup: () => () => void) {
+    const undo = setup();
+    try {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.useFakeTimers();
+      const evictOllama = vi.fn(async () => {});
+      const { doPost } = scripted([() => foreign(K), ok]);
+      const p = withCapacityRetry(doPost, opts({ isAnalysisJobBusy: undefined, readOllamaResidency: someOllama, evictOllama }));
+      await vi.advanceTimersByTimeAsync(4_000);
+      await p;
+      return evictOllama;
+    } finally {
+      undo();
+    }
+  }
+
+  it('a running SCRIPT REVIEW (zero calls in flight) blocks the Ollama unload', async () => {
+    const evict = await evicted(() => { markReviewBusy('b'); return () => clearReviewBusy('b'); });
+    expect(evict).not.toHaveBeenCalled();
+  });
+
+  it('a running voice-DESIGN job blocks the Ollama unload', async () => {
+    const evict = await evicted(() => { markDesignBusy('b'); return () => clearDesignBusy('b'); });
+    expect(evict).not.toHaveBeenCalled();
+  });
+
+  it('with nothing running the default gate lets it through', async () => {
+    const evict = await evicted(() => () => {});
+    expect(evict).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the phase never counts against maxAttempts', () => {
+  it('no lever: [foreign -> headerless post answers an ordinary refusal -> ok] succeeds at maxAttempts 2', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { doPost, posts } = scripted([() => foreign(), () => refusal(), ok]);
+    const res = await withCapacityRetry(doPost, opts({ maxAttempts: 2, analyzerEvictWouldHelp: async () => false }));
+    expect(res.ok).toBe(true);
+    expect(posts).toHaveLength(3);
+  });
+
+  it('lever unloaded: [foreign -> opted-in re-post answers an ordinary refusal -> ok] succeeds at maxAttempts 2', async () => {
+    vi.useFakeTimers();
+    const { doPost, posts } = scripted([() => foreign(), () => refusal(), ok]);
+    const p = withCapacityRetry(
+      doPost,
+      opts({ maxAttempts: 2, analyzerEvictWouldHelp: async () => false, evictEndpointsForeign: async () => ({ attempted: 1, unloaded: 1 }) }),
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await p).ok).toBe(true);
+    expect(posts).toHaveLength(3);
+    expect(posts[1].headers).toEqual({ [REFUSE]: 'refuse' });
+  });
+});
+
+describe('Ollama one-shot latch', () => {
+  it('two consecutive foreignOnly refusals in one call evict Ollama at most once', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const evictOllama = vi.fn(async () => {});
+    const { doPost, posts } = scripted([() => foreign(), () => foreign(), ok]);
+    const p = withCapacityRetry(doPost, opts({ readOllamaResidency: someOllama, evictOllama }));
+    await vi.advanceTimersByTimeAsync(8_000);
+    await p;
+    expect(posts).toHaveLength(3);
+    expect(evictOllama).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('single-flight per card', () => {
+  it('5 concurrent calls refused for the same card share one phase: levers once, one log line, all complete', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const evictEndpointsForeign = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      return { attempted: 0, unloaded: 0 };
+    });
+    const scripts = Array.from({ length: 5 }, () => scripted([() => foreign(), ok]));
+    const all = Promise.all(scripts.map((s) => withCapacityRetry(s.doPost, opts({ evictEndpointsForeign }))));
+    await vi.advanceTimersByTimeAsync(1_000);
+    const results = await all;
+    expect(results.every((r) => r.ok)).toBe(true);
+    expect(evictEndpointsForeign).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('held outside Castwright'))).toHaveLength(1);
+    for (const s of scripts) {
+      expect(s.posts).toHaveLength(2);
+      expect(s.posts[1].headers).toBeUndefined();
+    }
+  });
+
+  it('followers re-post opted in when the shared phase unloaded something', async () => {
+    vi.useFakeTimers();
+    const evictEndpointsForeign = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      return { attempted: 1, unloaded: 1 };
+    });
+    const scripts = Array.from({ length: 3 }, () => scripted([() => foreign(), ok]));
+    const all = Promise.all(scripts.map((s) => withCapacityRetry(s.doPost, opts({ evictEndpointsForeign }))));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await all;
+    expect(evictEndpointsForeign).toHaveBeenCalledTimes(1);
+    for (const s of scripts) expect(s.posts[1].headers).toEqual({ [REFUSE]: 'refuse' });
+  });
+});
+
+describe('a lever failure that is not an abort falls through to step 4', () => {
+  it('settings / served-models throwing loads anyway with a warning and no raw error text', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const evictEndpointsForeign = vi.fn(async () => { throw new Error('boom C:\\secret\\path'); });
+    const { doPost, posts } = scripted([() => foreign(), ok]);
+    const res = await withCapacityRetry(doPost, opts({ evictEndpointsForeign }));
+    expect(res.ok).toBe(true);
+    expect(posts).toHaveLength(2);
+    expect(posts[1].headers).toBeUndefined();
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes('failed') && l.includes('loading anyway'))).toBe(true);
+    expect(lines.join('\n')).not.toContain('secret');
+  });
+
+  it('a throwing notes lookup drops the notes but still logs and loads', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { doPost } = scripted([() => foreign(), ok]);
+    const res = await withCapacityRetry(doPost, opts({ endpointUnloadNotes: () => { throw new Error('x'); } }));
+    expect(res.ok).toBe(true);
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('held outside Castwright'))).toBe(true);
+  });
+});
+
+describe('cool-down clearing is per card', () => {
+  it('an admitted opted-in post clears only the card it was last refused for', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const both = { read: async () => [dev(0, 500), dev(1, 500)] };
+    for (const k of ['cuda:0', 'cuda:1']) {
+      const seed = scripted([() => foreign(k), ok]);
+      await withCapacityRetry(seed.doPost, opts({ capacityProbe: both }));
+    }
+    const s = scripted([() => foreign('cuda:0'), () => foreign('cuda:1'), ok]);
+    const p = withCapacityRetry(s.doPost, opts({ capacityProbe: both, evictEndpointsForeign: async () => ({ attempted: 1, unloaded: 1 }) }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await p;
+    expect(s.posts).toHaveLength(3);
+    const next = scripted([ok]);
+    await withCapacityRetry(next.doPost, opts({ capacityProbe: both }));
+    expect(next.posts[0].headers).toEqual({ [REFUSE]: 'refuse', [ALLOW]: 'cuda:0' });
+  });
+});
+
+describe('the lever is handed the phase deadline and the caller\'s signal', () => {
+  it('deadline = start + 25 s, signal forwarded', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ctrl = new AbortController();
+    const lever = vi.fn(async (_k: string, _a: boolean, _l: { deadline: number; signal?: AbortSignal; now: () => number }) => ({ attempted: 0, unloaded: 0 }));
+    const { doPost } = scripted([() => foreign(), ok]);
+    await withCapacityRetry(doPost, opts({ now: () => 5_000, signal: ctrl.signal, evictEndpointsForeign: lever }));
+    expect(lever.mock.calls[0][2].deadline).toBe(30_000);
+    expect(lever.mock.calls[0][2].signal).toBe(ctrl.signal);
   });
 });
 

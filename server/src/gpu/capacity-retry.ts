@@ -39,7 +39,8 @@ import {
 } from './active-generation-gate.js';
 import { getKnob } from '../config/registry.js';
 import { configValue, resolveKnob } from '../config/resolver.js';
-import { isAnyAnalysisBusy } from '../tts/design-lock.js';
+import { isAnyAnalyzerRunBusy, isAnyDesignBusy } from '../tts/design-lock.js';
+import { getCachedUserSettings } from '../workspace/user-settings.js';
 
 /* Bounded poll for the no-capacity retry loop. GPU_CAPACITY_POLL_MS is the
    wait between admission checks; GPU_CAPACITY_MAX_ATTEMPTS bounds the total
@@ -167,9 +168,20 @@ function startCooldown(deviceKey: string, nowMs: number): void {
   foreignCooldown.set(deviceKey, nowMs + FOREIGN_COOLDOWN_MS);
 }
 
-/** Test-only: forget every card's outside-usage cool-down. Never called in production. */
+/* Per card: the outside-usage phase currently running, shared by concurrent calls (see outsidePhase). */
+const inflightOutsidePhases = new Map<string, Promise<boolean>>();
+
+/** Test-only: forget every card's outside-usage cool-down and any in-flight shared phase. Never called in production. */
 export function __resetForeignCooldownForTest(): void {
   foreignCooldown.clear();
+  inflightOutsidePhases.clear();
+}
+
+/* Whole-job "is the analyzer LLM in use" state for the Ollama lever: a main/subset analysis OR a
+   script review (isAnyAnalyzerRunBusy — what keepAliveFor pins Ollama on between calls), or a bulk
+   voice-design job (cast-design persona generation runs the analyzer LLM under the design-busy mark). */
+function defaultIsAnalyzerJobBusy(): boolean {
+  return isAnyAnalyzerRunBusy() || isAnyDesignBusy();
 }
 
 /* The "Expected analyzer GPU" setting (`analyzer.ollama.expectedDevice`, a bare index like "0")
@@ -185,7 +197,7 @@ export interface CapacityRetryOpts {
   now?: () => number;
   /** #4995 — injected "is an analysis JOB running" check (whole-job state, NOT the per-call
       in-flight counter, which reads idle between two chunk calls of a live analysis). Defaults to
-      `isAnyAnalysisBusy`. */
+      `isAnyAnalyzerRunBusy() || isAnyDesignBusy()` (analysis, script review, bulk voice design). */
   isAnalysisJobBusy?: () => boolean;
   /** #4995 — injected Ollama residency read; defaults to `readOllamaResidency`. */
   readOllamaResidency?: () => Promise<{ totalVramMb: number }>;
@@ -194,7 +206,11 @@ export interface CapacityRetryOpts {
   /** #4995 — injected endpoint lever for the outside-usage path: per-model POSTs only, endpoints
       pinned to this card (`any` too when `allowAny`). Defaults to `evictEndpointsOnDevice` with its
       `outsideUsage` restriction, bound to this call's own per-admission state. */
-  evictEndpointsForeign?: (deviceKey: string, allowAny: boolean) => Promise<{ attempted: number; unloaded: number }>;
+  evictEndpointsForeign?: (
+    deviceKey: string,
+    allowAny: boolean,
+    limits: { deadline: number; signal?: AbortSignal; now: () => number },
+  ) => Promise<{ attempted: number; unloaded: number }>;
   /** Injected capacity probe — defaults to the shared `capacityProbe`
       singleton (server/src/gpu/capacity-probe.ts). */
   capacityProbe?: CapacityProbe;
@@ -463,19 +479,39 @@ export async function withCapacityRetry(
      the phase gives up on a card (step 4). `foreignKs` are the cards this call was refused
      advisorily AND re-posted opted in: an opted-in post admitted afterwards clears their cool-down. */
   const now = opts.now ?? Date.now;
-  const isAnalysisJobBusy = opts.isAnalysisJobBusy ?? isAnyAnalysisBusy;
+  const isAnalysisJobBusy = opts.isAnalysisJobBusy ?? defaultIsAnalyzerJobBusy;
   const readResidency = opts.readOllamaResidency ?? defaultReadOllamaResidency;
   const expectedAnalyzerDevice = opts.expectedAnalyzerDevice ?? defaultExpectedAnalyzerDevice;
   const evictEndpointsForeign =
     opts.evictEndpointsForeign ??
-    ((deviceKey: string, allowAny: boolean) =>
-      evictEndpointsOnDevice(deviceKey, { loggedBusy, attemptedEndpoints, endpointOutcomes, outsideUsage: { allowAny } }));
+    ((deviceKey: string, allowAny: boolean, limits: { deadline: number; signal?: AbortSignal; now: () => number }) =>
+      evictEndpointsOnDevice(deviceKey, { loggedBusy, attemptedEndpoints, endpointOutcomes, outsideUsage: { allowAny }, limits }));
   let foreignOptIn = true;
-  const foreignKs = new Set<string>();
+  /* The card the LAST advisory refusal named: an opted-in post admitted after it clears only that card. */
+  let lastForeignK: string | null = null;
+  let lastAllowAny = false;
   let phaseDeadline: number | null = null;
   let outsideOllamaDone = false;
   const throwIfAborted = () => {
     if (opts.signal?.aborted) throw opts.signal.reason ?? new DOMException('capacity poll aborted', 'AbortError');
+  };
+  /* Rejects with the caller's abort reason as soon as it fires, whatever `p` is still doing — so a
+     user Pause is never held up behind a lever that cannot take a signal. */
+  const raceAbort = <T>(p: Promise<T>): Promise<T> => {
+    const signal = opts.signal;
+    if (!signal) return p;
+    if (signal.aborted) {
+      p.catch(() => {});
+      return Promise.reject(signal.reason ?? new DOMException('capacity poll aborted', 'AbortError'));
+    }
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason ?? new DOMException('capacity poll aborted', 'AbortError'));
+      signal.addEventListener('abort', onAbort, { once: true });
+      p.then(
+        (v) => { signal.removeEventListener('abort', onAbort); resolve(v); },
+        (e) => { signal.removeEventListener('abort', onAbort); reject(e); },
+      );
+    });
   };
   const driverFreeOf = (devices: Awaited<ReturnType<CapacityProbe['read']>>, deviceKey: string) =>
     devices.find((d) => d.kind !== 'cpu' && `${d.kind}:${d.index}` === deviceKey)?.driverFreeMb;
@@ -489,31 +525,34 @@ export async function withCapacityRetry(
     throwIfAborted();
     phaseDeadline ??= now() + OUTSIDE_PHASE_BUDGET_MS;
     const overBudget = () => now() >= (phaseDeadline as number);
-    const devices = await capacityProbe.read({ fresh: true });
-    throwIfAborted();
+    const devices = await raceAbort(capacityProbe.read({ fresh: true }));
     const before = driverFreeOf(devices, K);
     const singleCuda = devices.filter((d) => d.kind === 'cuda').length === 1;
+    lastAllowAny = singleCuda;
     let unloaded = false;
 
     /* Ollama: only when no analysis job is running (whole-job state), it holds VRAM, it is on this
        card (a one-card box, or the setting that declares where the analyzer lives says so), and
        evicting helps on the DRIVER figure. */
     if (!outsideOllamaDone && !overBudget() && typeof before === 'number' && !isAnalysisJobBusy() && !isAnalysisInFlight()) {
-      const residency = await readResidency();
-      throwIfAborted();
+      const residency = await raceAbort(readResidency());
       const declared = expectedAnalyzerDevice();
       const onThisCard = singleCuda || (/^\d+$/.test(declared) && `cuda:${Number(declared)}` === K);
-      if (residency.totalVramMb > 0 && onThisCard && (await analyzerEvictWouldHelp(noCap.neededMb + OUTSIDE_RESERVE_MARGIN_MB, before))) {
+      if (
+        residency.totalVramMb > 0 &&
+        onThisCard &&
+        (await raceAbort(analyzerEvictWouldHelp(noCap.neededMb + OUTSIDE_RESERVE_MARGIN_MB, before)))
+      ) {
         outsideOllamaDone = true;
-        await evictOllama();
-        throwIfAborted();
+        await raceAbort(evictOllama());
         unloaded = true;
       }
     }
 
     if (!overBudget()) {
-      const result = await evictEndpointsForeign(K, singleCuda);
-      throwIfAborted();
+      const result = await raceAbort(
+        evictEndpointsForeign(K, singleCuda, { deadline: phaseDeadline, signal: opts.signal, now }),
+      );
       if (result.unloaded > 0) unloaded = true;
     }
 
@@ -522,11 +561,34 @@ export async function withCapacityRetry(
       const waitEnd = Math.min(now() + OUTSIDE_WAIT_MS, phaseDeadline);
       while (now() < waitEnd) {
         await abortableDelay(Math.min(OUTSIDE_WAIT_POLL_MS, waitEnd - now()), opts.signal);
-        const after = driverFreeOf(await capacityProbe.read({ fresh: true }), K);
+        const after = driverFreeOf(await raceAbort(capacityProbe.read({ fresh: true })), K);
         if (typeof after === 'number' && after > before) break;
       }
     }
     return true;
+  };
+
+  /* Single-flight per card: concurrent calls refused advisorily for the same K share ONE phase's
+     outcome (one set of lever attempts, one log) instead of each running the levers. The shared
+     promise never rejects: a follower whose runner failed or was aborted falls to step 4 (loads as
+     it does today). The runner itself still sees its own abort. A lever failure that is not an abort
+     (settings / served-models / notes throwing) also falls to step 4 rather than failing a load
+     that succeeds today. */
+  const outsidePhase = (noCap: { neededMb: number; deviceKey: string }): Promise<boolean> => {
+    const K = noCap.deviceKey;
+    const existing = inflightOutsidePhases.get(K);
+    if (existing) return raceAbort(existing);
+    const run = outsideUsageLevers(noCap).catch((err: unknown) => {
+      if (opts.signal?.aborted) throw err;
+      console.warn(`[gpu] ${opts.engine} on ${K}: unloading what Castwright owns failed (${err instanceof Error ? err.name : 'error'}); loading anyway, as before.`);
+      return false;
+    });
+    const shared = run.then((v) => v, () => false);
+    inflightOutsidePhases.set(K, shared);
+    void shared.then(() => {
+      if (inflightOutsidePhases.get(K) === shared) inflightOutsidePhases.delete(K);
+    });
+    return run;
   };
 
   try {
@@ -539,7 +601,7 @@ export async function withCapacityRetry(
       const response = await doPost(opts.signal, headers);
       if (response.ok) {
         /* An opted-in post was admitted: the card is no longer outside-usage-full for us. */
-        if (optedIn) for (const k of foreignKs) foreignCooldown.delete(k);
+        if (optedIn && lastForeignK) foreignCooldown.delete(lastForeignK);
         return response;
       }
 
@@ -555,17 +617,36 @@ export async function withCapacityRetry(
          processes. Not an own-short refusal, so none of the loop below applies: unload what we own,
          else load anyway. `attempt--` so none of this counts against maxAttempts. */
       if (noCap.foreignOnly === true && optedIn) {
-        foreignKs.add(noCap.deviceKey);
-        if (await outsideUsageLevers(noCap)) {
+        lastForeignK = noCap.deviceKey;
+        if (await outsidePhase(noCap)) {
           attempt--;
           continue; // re-post, still opted in
         }
         foreignOptIn = false;
+        /* One log per card per cool-down window, however many concurrent calls reach step 4 together. */
+        const alreadyCooling = activeCooldownKeys(now()).includes(noCap.deviceKey);
         startCooldown(noCap.deviceKey, now());
-        const notes = unloadNotes(noCap.deviceKey);
-        console.warn(
-          `[gpu] ${opts.engine} on ${noCap.deviceKey}: about ${Math.round(noCap.foreignMb ?? 0)} MB of this card is held outside Castwright and nothing more could be unloaded${notes.length > 0 ? ` (${notes.join(' ')})` : ''}; loading anyway, as before — it may run slowly.`,
-        );
+        if (!alreadyCooling) {
+          /* Notes name only endpoints this path considered (pinned to K; `any` only when it was allowed),
+             so an endpoint it deliberately left alone is never described as failed. A throw drops them. */
+          let notes: string[] = [];
+          try {
+            notes = opts.endpointUnloadNotes
+              ? opts.endpointUnloadNotes(noCap.deviceKey)
+              : (() => {
+                  const s = getCachedUserSettings();
+                  const considered = s.analyzerEndpoints.filter(
+                    (e) => e.gpu === noCap.deviceKey || (lastAllowAny && e.gpu === 'any'),
+                  );
+                  return defaultEndpointUnloadNotes(noCap.deviceKey, { ...s, analyzerEndpoints: considered }, undefined, endpointOutcomes);
+                })();
+          } catch {
+            notes = [];
+          }
+          console.warn(
+            `[gpu] ${opts.engine} on ${noCap.deviceKey}: about ${Math.round(noCap.foreignMb ?? 0)} MB of this card is held outside Castwright and nothing more could be unloaded${notes.length > 0 ? ` (${notes.join(' ')})` : ''}; loading anyway, as before — it may run slowly.`,
+          );
+        }
         attempt--;
         continue; // re-post at once, header dropped
       }
