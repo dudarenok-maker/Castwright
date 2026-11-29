@@ -111,6 +111,50 @@ describe('create / update / delete / key decisions', () => {
     /* No-echo, still: the submitted values never appear anywhere in the refusal. */
     expect(JSON.stringify([badUrl, bigCeiling])).not.toMatch(/not a url|99000000|99_000_000/);
   });
+  it.each([
+    ['http://127.0.0.1:8080/v1/chat/completions', '/chat/completions'],
+    ['http://127.0.0.1:8080/v1/chat/completions/', '/chat/completions'],
+    ['http://127.0.0.1:8080/v1/completions', '/completions'],
+    ['http://127.0.0.1:8080/v1/models', '/models'],
+    ['http://127.0.0.1:8080/v1/models/', '/models'],
+    ['http://127.0.0.1:8080/chat/completions?x=1', '/chat/completions'],
+  ])('refuses the base URL %s at save, naming the field and the part to drop, without rewriting it (#4980)', (url, suffix) => {
+    const r = refusal(() => applyCreate(empty, { ...base, baseUrl: url }));
+    expect(r).toMatchObject({ status: 400, refusal: 'invalid' });
+    expect(r.issues).toEqual([{ path: ['baseUrl'], message: `Base URL should stop before ${suffix}, e.g. http://127.0.0.1:8080/v1.` }]);
+    /* An update is refused the same way, and the stored endpoint is untouched. */
+    const state = applyCreate(empty, base);
+    expect(refusal(() => applyUpdate(state, 'lab', { ...base, baseUrl: url })).issues[0].path).toEqual(['baseUrl']);
+    expect(state.analyzerEndpoints[0].baseUrl).toBe(base.baseUrl);
+  });
+  it.each(['http://127.0.0.1:8080/v1', 'http://127.0.0.1:8080/v1/', 'http://127.0.0.1:8080', 'http://lab/api/v1beta/openai', 'http://lab/models-gateway/v1'])(
+    'still accepts the base URL %s (#4980)',
+    (url) => {
+      expect(applyCreate(empty, { ...base, baseUrl: url }).analyzerEndpoints[0].baseUrl).toBe(url);
+    },
+  );
+  it('matches the route tail case-insensitively (M2)', () => {
+    const r = refusal(() => applyCreate(empty, { ...base, baseUrl: 'http://127.0.0.1:8080/V1/Chat/Completions' }));
+    expect(r.issues).toEqual([{ path: ['baseUrl'], message: 'Base URL should stop before /chat/completions, e.g. http://127.0.0.1:8080/v1.' }]);
+  });
+  /* M2: the refusal is for a NEW or CHANGED Base URL, like the level and payload checks beside it. A
+     reverse-proxy mount whose path really ends in /models, saved before the check existed, stays editable. */
+  const stuck = { ...base, gpu: 'any', baseUrl: 'https://nas/models' };
+  const stuckState: EndpointState = { analyzerEndpoints: [analyzerEndpointSchema.parse(stuck)], analyzerEndpointKeys: {} };
+  it('an endpoint already saved at such a Base URL can be edited without touching the URL (M2)', () => {
+    const renamed = applyUpdate(stuckState, 'lab', { ...stuck, name: 'Renamed', concurrency: 2 });
+    expect(renamed.analyzerEndpoints[0]).toMatchObject({ name: 'Renamed', concurrency: 2, baseUrl: 'https://nas/models' });
+  });
+  it('changing a stored endpoint to ANOTHER such Base URL is refused (M2)', () => {
+    const r = refusal(() => applyUpdate(stuckState, 'lab', { ...stuck, baseUrl: 'https://nas/v1/chat/completions' }));
+    expect(r.issues[0].path).toEqual(['baseUrl']);
+  });
+  it('an already-saved endpoint whose base URL would now be refused keeps loading: no refusal on read (#4980)', () => {
+    const stored = { ...base, gpu: 'any', baseUrl: 'http://127.0.0.1:8080/v1/chat/completions' };
+    expect(analyzerEndpointSchema.parse(stored).baseUrl).toBe(stored.baseUrl);
+    const settings = userSettingsSchema.parse({ ...DEFAULT_USER_SETTINGS, analyzerEndpoints: [stored] });
+    expect(settings.analyzerEndpoints.map((e) => e.baseUrl)).toEqual([stored.baseUrl]);
+  });
   it.each(['ftp://lab/v1', 'file:///etc/passwd', 'javascript:alert(1)', 'ws://lab/v1', 'mailto:a@b.c'])(
     'refuses a %s base URL and unload URL at save, naming the field and never the value (#3525 review)',
     (url) => {

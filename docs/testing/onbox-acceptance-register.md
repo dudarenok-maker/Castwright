@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 47 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 49 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**77 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**79 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A135 -->
+<!-- next-id: A137 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -379,6 +379,7 @@ The marker handling in `pipInstall` inside `server/src/upgrade/apply.ts` (delete
 - Take a real installed Castwright release (the packaged `release/` layout `upgrade/apply.ts` targets, not the dev checkout) on NVIDIA, with an ORT marker already present from a prior bootstrap or self-heal.
 - Trigger the in-app upgrade (Account, Check for updates, Install, or the equivalent CLI path) to a release whose sidecar requirements changed enough to re-run `pipInstall`. Confirm the marker is deleted before the overlay install fires, and rewritten at the freshly installed version only after the swap steps succeed. Inspect the METADATA of `onnxruntime-<version>.dist-info` before and after, or use a log or timestamp check if the window is too fast to catch by hand. Confirm `pip check` is clean afterward.
 - If practical, force a swap-step failure (for example an interrupted network mid-swap) and confirm the marker is deleted rather than left describing a runtime that was never reinstalled.
+> **Known limitation (#2583, 2026-11-28):** `ensureOrtMarker`'s (`server/tts-sidecar/scripts/install-ort.mjs`) `owner === 'plain'` and `owner === 'none'` branches have no on-box acceptance and are covered only by the automated tests (`server/src/tts/ort-ensure-marker.test.ts`), by owner decision (no row added).
 
 **Proven so far:** Nothing. Not run on 2026-08-20 or 2026-08-23 (Castwright#2619, closed). Evidence: `onbox-wave3-results/step-2-ort-marker.md` and `onbox-wave5-results/step-ort-c-a40.md`.
 
@@ -582,7 +583,7 @@ fallback fires before the first token.
 
 ### A116 · Same-card eviction of an endpoint for a Qwen load ([#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), PR #3710) · **2-card boot (8 GB + 16 GB), llama-swap with a per-model unload URL, Qwen TTS**
 
-`withCapacityRetry` POSTs the unload URL of every idle endpoint on the denied card (or `any`), once per model sent to the endpoint and not unloaded since, re-checking the endpoint's busy state before every POST. There is no latch; the bound is one POST per (endpoint, model) per admission, 10 s each (worst case: served models on matching endpoints times 10 s). An admission is one synthesize call, not one chapter. A 2xx or 404 removes the model from the served set. Unit tests use fake servers; only real VRAM and a real run show the card frees when idle and is never unloaded under a live run.
+`withCapacityRetry` POSTs the unload URL of every idle endpoint on the denied card (or `any`), once per model sent to the endpoint and not unloaded since, re-checking the endpoint's busy state before every POST. There is no latch; the bound is one POST per (endpoint, model) per admission, 10 s each (worst case: served models on matching endpoints times 10 s). An admission is one synthesize call, not one chapter. A 2xx, or an answer saying the model is not running / not loaded, removes the model from the served set; a 404 is a failure and the model stays. Unit tests use fake servers; only real VRAM and a real run show the card frees when idle and is never unloaded under a live run.
 
 **Owed:**
 
@@ -594,7 +595,7 @@ fallback fires before the first token.
 - Unload URL without `{model}` (for example `/api/models/unload`): Settings shows the "unloads every model on that server" warning and the save succeeds.
 - No unload URL: remove the unload URL and repeat the idle case; the failure message names "Unload URL".
 - A run that starts while the unload POST is out: time the Qwen load so the analyzer's next chunk call starts while the POST is blocked on llama-swap stopping the model. The chapter continues, the endpoint reloads the model on that call (one llama-swap load line), and TTS admission retries. Record both timestamps and whether the chapter failed; the log holds ONE "busy; not unloading" line for that admission, not one per poll.
-- After a restart with nothing run yet: restart Castwright while the endpoint holds a model, then load Qwen on its card without analysing. No unload POST, and the capacity failure names that endpoint and says no model has run on it since Castwright started.
+- After a restart with nothing run yet: restart Castwright while the endpoint holds a model, then load Qwen on its card without analysing. No unload POST, and the capacity failure names that endpoint and says Castwright has no model on record for it (none has run since Castwright started, or those that did were already unloaded).
 - Slow or unresponsive unload endpoint: point the unload URL at a server that never answers (or answers past 10 s), with two served models, load Qwen and let the admission poll several times. Exactly one unload POST per model for the whole admission, the lever's share of the wait near 2 x 10 s (not `maxAttempts` x 10 s), and the failure names the endpoint and says every unload request failed. Then queue a chapter render on that card and record how many synth ops were denied and the total time lost (each denied synthesize call repays the cost).
 
 **Setup:** 2-card boot (8 GB + 16 GB), llama-swap with a per-model unload URL, Qwen TTS, two llama-swap ports for the two-endpoint case.
@@ -901,6 +902,38 @@ The automated tests prove the keep set `evictIdleQwenBase` hands the tier reconc
 **Setup:** The single 8 GB GPU box with the real Qwen sidecar, both Qwen weights, and Coqui.
 
 **Criteria:** This row. Clears when each bullet is recorded with the log line it produced. Issue [#4533](https://github.com/dudarenok-maker/Castwright/issues/4533) (closed 2026-11-20).
+
+### A135 · A pre-1.15 Coqui install gets its text-splitting packages at server start, before the sidecar ([#4961](https://github.com/dudarenok-maker/Castwright/issues/4961)) · **the GPU box (Windows), a real sidecar venv with Coqui installed; no GPU needed for the install itself**
+
+At server start, before it spawns the sidecar, the server runs `python server/tts-sidecar/text_split_deps.py` in the venv (a presence check of `spacy`, `sudachipy` and `sudachidict_core` via `find_spec`, plus a pip RECORD check, about 0.7 s measured and about 1 s on a loaded box; a full import would cost about 13 s on every boot; a package directory that is empty or half-extracted, or whose distribution has no pip RECORD, reads as missing). If Coqui is installed and any is missing, it runs `node server/tts-sidecar/scripts/install-coqui.mjs --extras-only` (the same pip step the full installer runs, no weights, no sidecar hold), re-checks with a real import (`text_split_deps.py --import`, reporting `failed` if anything still does not import, with the module names and the error in the log, and leaving a marker `<venv>\.coqui-extras-check-failed.json`; while the marker exists the next boot uses the real import check instead of the presence check, so a broken install is retried, and the marker is removed once a real import succeeds) and then starts the sidecar. The venv is resolved through `SIDECAR_VENV_DIR` when set (the versioned-directory layout). The automated tests prove the trigger with injected fakes (fires once when missing, not when present, not without auto-start, not with a sidecar already listening, a failure still starts the sidecar) and the notice. They cannot prove a real pip install into a real venv. Logs: `logs/server.log` (lines starting `[coqui-extras]`) and `logs/tts.err.log`.
+
+**Owed:**
+
+- **Make the venv look pre-1.15.** Stop the app. Run `server\tts-sidecar\.venv\Scripts\python.exe -m pip uninstall -y spacy sudachipy sudachidict-core`, then confirm `server\tts-sidecar\.venv\Scripts\python.exe server\tts-sidecar\text_split_deps.py` prints the missing names and exits 1. Coqui itself (`TTS`, the weights) stays installed.
+- **The install runs before the sidecar, once.** Start with `npm start`. `logs/server.log` must show `[coqui-extras] Coqui is installed but its text-splitting packages ... missing; installing before the sidecar starts.`, then `[coqui-extras] text-splitting packages installed.`, and only then the sidecar's boot lines. While it runs, `GET /api/sidecar/health` must carry `coquiExtras.status: "installing"` and the app must show the amber "Adding the Coqui text-splitting packages" line under the top bar; afterwards it must read `installed` (emerald). Record how long boot was delayed (about a minute is expected). The probe script must now exit 0.
+- **A long line now splits.** Render, or preview, a line well past the Coqui character limit for its language, in English and in Japanese. `logs/tts.err.log` must not show the `enable_text_splitting=False` fallback warning for it, and the audio must not be cut short.
+- **The next start does nothing.** Restart. `logs/server.log` must have no `[coqui-extras]` install line, and boot must not be delayed (the presence probe is a fraction of a second; time `server\tts-sidecar\.venv\Scripts\python.exe server\tts-sidecar\text_split_deps.py` and record it).
+- **The versioned-directory layout installs too.** Start through `launch.mjs` from an install with the venv in `<install>\venv` (so `SIDECAR_VENV_DIR` is set and the release folder has no `.venv`), with the packages uninstalled from that venv. The `[coqui-extras]` install line must appear and the packages must land in `<install>\venv`, not in a new `.venv`. Then the same restart must do nothing.
+- **A failure still starts Coqui.** Uninstall the packages again and break the install (go offline, or make pip fail). The server must log `[coqui-extras] install failed: ...`, the sidecar must still start, Coqui must still load and render as before, and the app must show the amber "Could not add the Coqui text-splitting packages" alert (its raw error stays in the log, not the UI). Then restore network and restart: it must retry and succeed.
+- **A package that is present but broken is retried, not forgotten.** With the packages installed, rename a `.pyd` inside `site-packages\sudachipy\` so it no longer imports, then start: the presence check passes, so nothing installs and nothing is logged (this is the case the marker does not cover, because the check never ran). Instead uninstall `sudachidict-core` and create an empty `site-packages\sudachidict_core\` directory, then start: the empty directory must read as missing and the install must run and put the real files in. For the marker itself, break the import after a successful pip run (leave `sudachipy` unimportable while pip still lists it, so pip reports "already satisfied"): the log must show `[coqui-extras] install finished but the text-splitting packages still cannot be imported:` followed by the module name and the error, the file `<venv>\.coqui-extras-check-failed.json` must exist and the amber alert must show. Restart: the `[coqui-extras]` install line must appear again, this time running `pip install --ignore-installed --no-deps spacy==<v> SudachiPy==<v> SudachiDict-core==<v>` at the versions already installed (the marker makes the retry reinstall those three in place, so pip does not stop at "already satisfied" and does not re-resolve any other package), which must replace the broken `sudachipy` and leave the packages importable; the marker must then be gone. Save `pip freeze` before and after the retry: only those three lines may differ, and numpy's version in particular must be unchanged. Coqui must still load and render a line afterwards (`python -c "import TTS.tts.models.xtts"` exits 0, then render one Coqui line), which the import check on the three packages alone cannot show. If the retry cannot repair it, the marker stays. Fix the package and restart once more: the log must say the packages now import cleanly, and the marker must be gone.
+- **A server that does not auto-start the sidecar leaves the venv alone.** With the Auto-start sidecar preference off (or with a sidecar already listening on the port), start the server with the packages missing: no `[coqui-extras]` install line, and the venv is unchanged. Re-enable and restart to confirm it then installs.
+
+**Setup:** The GPU box on Windows with the real sidecar venv and Coqui installed. Restore the packages afterwards if a bullet leaves them out. Stop every other worktree's sidecar first: the server's "already listening" check looks at one port only, so with the venv junctioned into several worktrees it cannot see another worktree's live sidecar, and step 1's uninstall would pull packages out from under it.
+
+**Criteria:** This row. Clears when each bullet is recorded with the log line it produced. Issue [#4961](https://github.com/dudarenok-maker/Castwright/issues/4961).
+
+### A136 · An analyzer endpoint's Unload URL frees a router-mode llama-server's model, and a mistyped one shows as not unloaded ([#4980](https://github.com/dudarenok-maker/Castwright/issues/4980)) · **single GPU card, a router-mode llama-server (`--models-preset`) with a GPU-backed model, and the TTS sidecar**
+
+The automated tests prove the unload POST's shape against fakes and sockets: the JSON body `{"model": "<id>"}`, a 404 or a 200 with an `error` body counted as a failure, and the model staying in the served set. The measured table behind it (llama-server build 12823, llama-swap v277) was CPU-only, so nothing has watched Castwright's unload give VRAM back on a real card.
+
+**Owed:**
+
+- **The unload frees the card.** Run llama-server in router mode with a GPU model, add it as an analyzer endpoint (GPU card set to that card, Unload URL `http://127.0.0.1:9931/models/unload`), and run a short analysis so the model is loaded. Then start a voice job that needs that card's memory. `nvidia-smi --query-gpu=memory.used --format=csv` must drop by about the model's size after Castwright's unload, `GET /v1/models` on the server must report that model's status as `unloaded`, and `logs/server.log` must show `no longer holds <model> (HTTP 200)`.
+- **A mistyped Unload URL shows as not unloaded.** First run the short analysis again, so the model is loaded and Castwright has recorded it as served by the endpoint (bullet 1 unloaded it and removed it from that record). Then change the Unload URL to a wrong route on the same server (for example `/models/unloadx`) and start a voice job that needs the card's memory. Observe both: Castwright reports the model as not unloaded (`logs/server.log` shows `unload request … returned 404`, a warning, not the `no longer holds` line; and the give-up note, if the voice job is still short of memory, says every unload request failed), AND the model is still on the card (`GET /v1/models` reports its status as `loaded`, and `nvidia-smi --query-gpu=memory.used --format=csv` still shows its VRAM held). The log line alone is not enough: without the re-run no model is loaded and the line appears anyway.
+
+**Setup:** A GPU card shared by the router-mode llama-server and the TTS sidecar, with a model large enough that its VRAM is visible in `nvidia-smi`.
+
+**Criteria:** This row. Clears when each bullet is recorded with the `nvidia-smi` and log lines it produced. Issue [#4980](https://github.com/dudarenok-maker/Castwright/issues/4980).
 
 ## Group B — local Ollama analyzer only
 
