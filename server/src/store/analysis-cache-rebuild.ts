@@ -68,6 +68,19 @@ export async function rebuildCacheFromEdits(
   const edits = await readJson<EditsFile>(editsPath);
   const sentences = edits?.sentences ?? [];
   if (sentences.length === 0 && mode === 'replace') {
+    if (opts.remap) {
+      // #3506 — no takes to rebuild, but the prior cache may hold chapter-keyed
+      // records (a book paused before any Phase 1 roll has a `chapterCast` per
+      // chapter): carry them through the restructure like any other. An absent
+      // cache stays absent.
+      const { remap } = opts;
+      await mutateAnalysisCache(manuscriptId, {
+        chapters: {},
+        chaptersMode: 'replace',
+        transform: (cache) => remapCacheChapterKeys(cache, remap.idMap, remap.resetNewIds),
+      });
+      return;
+    }
     // Genuinely no analysis-derived sentences on disk — there is nothing
     // to rebuild. Drop any prior cache so the next access starts clean
     // rather than serving stale data.

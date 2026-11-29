@@ -104,6 +104,44 @@ describe('rebuildCacheFromEdits', () => {
     expect(cache.chapters).toEqual({});
   });
 
+  it('#3506 replace mode with a remap and zero sentences carries the records instead of clearing', async () => {
+    /* A book paused before any Phase 1 roll: a cast per chapter, no takes. */
+    const cast = (id: string) => [{ id, name: id, role: 'minor', color: '#fff' }];
+    await saveAnalysisCache(manuscriptId, {
+      chapters: {},
+      chapterCast: { 1: cast('a'), 2: cast('b'), 3: cast('c') },
+      castDurations: { 1: 11, 2: 12, 3: 13 },
+    });
+    writeFileSync(editsPath, JSON.stringify({ sentences: [] }));
+
+    /* A reorder [3, 1, 2], with new chapter 1 (old 3) reset as a merge would. */
+    await rebuildCacheFromEdits(manuscriptId, editsPath, {
+      mode: 'replace',
+      remap: {
+        idMap: new Map([
+          [1, 2],
+          [2, 3],
+          [3, 1],
+        ]),
+        resetNewIds: new Set([1]),
+      },
+    });
+    const cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapters).toEqual({});
+    expect(cache.chapterCast).toEqual({ 2: cast('a'), 3: cast('b') });
+    expect(cache.castDurations).toEqual({ 2: 11, 3: 12 });
+    expect(cache.pendingAttributionChapterIds).toEqual([1]);
+  });
+
+  it('#3506 replace mode with a remap and zero sentences leaves an absent cache absent', async () => {
+    writeFileSync(editsPath, JSON.stringify({ sentences: [] }));
+    await rebuildCacheFromEdits(manuscriptId, editsPath, {
+      mode: 'replace',
+      remap: { idMap: new Map([[1, 1]]), resetNewIds: new Set([1]) },
+    });
+    expect(existsSync(cachePath(manuscriptId))).toBe(false);
+  });
+
   it('replace mode clears the cache when manuscript-edits.json is missing', async () => {
     await saveAnalysisCache(manuscriptId, {
       chapters: { 1: [{ id: 1, chapterId: 1, characterId: 'narr', text: 'stale' }] },

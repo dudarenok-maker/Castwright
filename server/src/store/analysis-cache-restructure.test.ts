@@ -108,10 +108,30 @@ describe('remapCacheChapterKeys (#3506)', () => {
     expect(out.pendingAttributionChapterIds).toEqual([2, 3]);
   });
 
-  it('(d) a reset id with no prior entries still lands in P, adding no other member', () => {
+  it('(d) a reset id with no prior entries still lands in P and the reset mark, adding no other member', () => {
     const out = remapCacheChapterKeys({ chapters: {} }, new Map(), new Set([5, 4]));
 
-    expect(out).toStrictEqual({ chapters: {}, pendingAttributionChapterIds: [4, 5] });
+    expect(out).toStrictEqual({
+      chapters: {},
+      pendingAttributionChapterIds: [4, 5],
+      restructureResetChapterIds: [4, 5],
+    });
+  });
+
+  it('(h) the reset mark is carried like P: moved by the map, dropped when unmapped, joined by the reset ids', () => {
+    /* Old 1 -> new 3, old 2 is gone, old 3 -> new 1; new 2 is reset. A P member
+       that was not marked (old 3) is not marked by the carry. */
+    const out = remapCacheChapterKeys(
+      { ...seed(), restructureResetChapterIds: [1, 2] },
+      new Map([
+        [1, 3],
+        [3, 1],
+      ]),
+      new Set([2]),
+    );
+
+    expect(out.restructureResetChapterIds).toEqual([2, 3]);
+    expect(out.pendingAttributionChapterIds).toEqual([1, 2, 3]);
   });
 
   it('(d) absent members stay absent when nothing is reset', () => {

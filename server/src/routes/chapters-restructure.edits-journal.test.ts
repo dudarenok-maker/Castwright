@@ -396,3 +396,75 @@ describe('boot-sweep replay, stale client (#4227)', () => {
     expect(res.body.editsRevisionBefore).not.toEqual(learned);
   });
 });
+
+/* #3506 -- the replay rebuilds the analysis cache with the route's chapter-key
+   remap, carried in the journal: an interrupted merge's records follow the new
+   ids, and the merged chapter is reset, exactly as an uninterrupted merge leaves
+   them. */
+describe('the replay remaps the analysis cache records (#3506)', () => {
+  const cast = (id: string) => [{ id, name: id, role: 'minor', color: '#abc' }];
+  const failure = {
+    code: 'analyzer-timeout',
+    message: 'Chapter three failed.',
+    remediation: 'Retry.',
+    phase: 'cast' as const,
+  };
+
+  async function seedCache(): Promise<void> {
+    const { saveAnalysisCache } = await import('../store/analysis-cache.js');
+    const take = (chapterId: number) =>
+      readEdits().sentences.filter((s) => s.chapterId === chapterId);
+    await saveAnalysisCache(MANUSCRIPT_ID, {
+      version: 2,
+      confirmReached: true,
+      stage1: { characters: cast('narr'), chapters: [] },
+      chapterCast: { 1: cast('a'), 2: cast('b'), 3: cast('c') },
+      failedChapterIds: [3],
+      failedChapterErrors: { '3': failure },
+      pendingAttributionChapterIds: [3],
+      chapters: { 1: take(1), 2: take(2), 3: take(3) },
+    } as never);
+  }
+
+  /* Red when: the replay rebuilds the cache without the journal's remap, or the
+     route stops writing `cacheRemap` into the journal. */
+  it('J1 an interrupted merge, then replay: records follow the new ids and the merged chapter is reset', async () => {
+    await seedCache();
+    await parkThenRestart();
+    const { loadAnalysisCache } = await import('../store/analysis-cache.js');
+    /* The interrupted merge never reached the cache. */
+    expect(Object.keys((await loadAnalysisCache(MANUSCRIPT_ID)).chapterCast ?? {})).toEqual(['1', '2', '3']);
+
+    const { replayAllRestructureEditsJournals } = await import('../workspace/restructure-edits-journal.js');
+    expect((await replayAllRestructureEditsJournals()).replayed).toEqual([bookId]);
+
+    const after = await loadAnalysisCache(MANUSCRIPT_ID);
+    /* Old 3 is new 2; the merged chapter 1 lost its cast and joined P. */
+    expect(after.chapterCast).toEqual({ 2: cast('c') });
+    expect(after.failedChapterIds).toEqual([2]);
+    expect(after.failedChapterErrors).toEqual({ '2': failure });
+    expect(after.pendingAttributionChapterIds).toEqual([1, 2]);
+    expect(after.restructureResetChapterIds).toEqual([1]);
+    expect(Object.keys(after.chapters).sort()).toEqual(['1', '2']);
+  });
+
+  /* Red when: a journal written before `cacheRemap` existed is refused or
+     remapped with a guess, instead of replayed as before. */
+  it('J2 a journal without cacheRemap replays as before: records keep their ids', async () => {
+    await seedCache();
+    await parkThenRestart();
+    const journal = JSON.parse(readFileSync(journalPath(), 'utf8')) as Record<string, unknown>;
+    expect(journal.cacheRemap).toBeDefined();
+    delete journal.cacheRemap;
+    writeFileSync(journalPath(), JSON.stringify(journal));
+
+    const { replayAllRestructureEditsJournals } = await import('../workspace/restructure-edits-journal.js');
+    expect((await replayAllRestructureEditsJournals()).replayed).toEqual([bookId]);
+
+    const { loadAnalysisCache } = await import('../store/analysis-cache.js');
+    const after = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(Object.keys(after.chapterCast ?? {})).toEqual(['1', '2', '3']);
+    expect(after.pendingAttributionChapterIds).toEqual([3]);
+    expect(Object.keys(after.chapters).sort()).toEqual(['1', '2']);
+  });
+});

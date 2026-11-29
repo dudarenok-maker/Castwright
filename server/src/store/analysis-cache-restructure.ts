@@ -9,6 +9,8 @@ import type { AnalysisCache } from './analysis-cache.js';
        chapter no longer exists).
     2. reset: each NEW id in `resetNewIds` loses its entries in the first five
        and joins P, so the chapter is re-analysed. It need not have had any.
+       It also joins `restructureResetChapterIds` (carried like P), which
+       keeps its take stitched until that re-analysis.
     Two old ids mapping to one new id throws: a merge has no single record to
     carry, so the caller must resolve it first. A member absent from the input
     stays absent (a reset may add P). `chapters` is not touched — a restructure
@@ -55,6 +57,12 @@ export function remapCacheChapterKeys(
   if (cache.pendingAttributionChapterIds || resetNewIds.size > 0) {
     out.pendingAttributionChapterIds = sortedUnique([
       ...carryIds(cache.pendingAttributionChapterIds ?? []),
+      ...resetNewIds,
+    ]);
+  }
+  if (cache.restructureResetChapterIds || resetNewIds.size > 0) {
+    out.restructureResetChapterIds = sortedUnique([
+      ...carryIds(cache.restructureResetChapterIds ?? []),
       ...resetNewIds,
     ]);
   }

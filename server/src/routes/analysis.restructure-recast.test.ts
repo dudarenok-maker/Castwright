@@ -8,7 +8,7 @@
    analysis.refuse-while-main.test.ts), so no run reaches a real model. */
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
@@ -267,10 +267,27 @@ async function runJob(book: Book, kind: 'main' | 'subset', subsetIds: number[], 
 const castKeys = (cache: { chapterCast?: Record<number, unknown> }) =>
   Object.keys(cache.chapterCast ?? {}).sort();
 
+interface EditsSentence {
+  chapterId: number;
+  id: number;
+  text: string;
+}
+const readEdits = (book: Book): EditsSentence[] =>
+  (
+    JSON.parse(readFileSync(join(book.bookDir, '.audiobook', 'manuscript-edits.json'), 'utf8')) as {
+      sentences: EditsSentence[];
+    }
+  ).sentences;
+const editsOf = (edits: EditsSentence[], chapterId: number) =>
+  edits.filter((s) => s.chapterId === chapterId).map((s) => [s.id, s.text]);
+const editsChapterIds = (edits: EditsSentence[]) =>
+  [...new Set(edits.map((s) => s.chapterId))].sort((a, b) => a - b);
+
 describe('#3506 — analysis detects cast again for merged and split chapters', () => {
   it('after a merge, a subset run on an unrelated chapter refills the merged cast and ends result', async () => {
     const book = await seedFinalRosterBook('merge-subset');
     await merge(book, [1, 2]);
+    const mergedEdits = editsOf(readEdits(book), 1);
 
     const r = await runJob(book, 'subset', [2]);
 
@@ -279,11 +296,19 @@ describe('#3506 — analysis detects cast again for merged and split chapters', 
     expect(r.calls).toEqual(['phase0:1', 'phase0:2', 'phase1:2']);
     expect(castKeys(r.after)).toEqual(['1', '2']);
     expect(r.after.pendingAttributionChapterIds).toEqual([1]);
+    /* Owner decision 2026-11-29: the merged chapter keeps its script until it is re-analysed. */
+    const edits = readEdits(book);
+    expect(editsChapterIds(edits)).toEqual([1, 2]);
+    expect(mergedEdits.length).toBeGreaterThan(0);
+    expect(editsOf(edits, 1)).toEqual(mergedEdits);
+    expect(r.after.restructureResetChapterIds).toEqual([1]);
   }, 60_000);
 
   it('after a split, a subset run on an unrelated chapter refills both halves and ends result', async () => {
     const book = await seedFinalRosterBook('split-subset');
     await split(book, 1);
+    const before = readEdits(book);
+    const halves = [editsOf(before, 1), editsOf(before, 2)];
 
     const r = await runJob(book, 'subset', [3]);
 
@@ -291,6 +316,12 @@ describe('#3506 — analysis detects cast again for merged and split chapters', 
     expect(r.calls).toEqual(['phase0:1', 'phase0:2', 'phase0:3', 'phase1:3']);
     expect(castKeys(r.after)).toEqual(['1', '2', '3', '4']);
     expect(r.after.pendingAttributionChapterIds).toEqual([1, 2]);
+    /* Both halves keep their script until they are re-analysed. */
+    const edits = readEdits(book);
+    expect(editsChapterIds(edits)).toEqual([1, 2, 3, 4]);
+    expect(halves.every((h) => h.length > 0)).toBe(true);
+    expect([editsOf(edits, 1), editsOf(edits, 2)]).toEqual(halves);
+    expect(r.after.restructureResetChapterIds).toEqual([1, 2]);
   }, 60_000);
 
   it('a subset run on the merged chapter itself detects its cast once', async () => {
@@ -302,6 +333,8 @@ describe('#3506 — analysis detects cast again for merged and split chapters', 
     expect(r.terminal).toEqual(['result']);
     expect(r.calls).toEqual(['phase0:1', 'phase1:1']);
     expect(r.after.pendingAttributionChapterIds).toEqual([]);
+    /* Re-analysed, so it is no longer marked as reset by the restructure. */
+    expect(r.after.restructureResetChapterIds).toEqual([]);
   }, 60_000);
 
   it('after a merge, a non-fresh main run refills the cast before attributing; a later subset run ends result', async () => {
@@ -316,6 +349,15 @@ describe('#3506 — analysis detects cast again for merged and split chapters', 
     expect(main.calls).toEqual(['phase0:1', 'phase1:1']);
     expect(castKeys(main.after)).toEqual(['1', '2']);
     expect(main.after.pendingAttributionChapterIds).toEqual([]);
+    expect(main.after.restructureResetChapterIds).toEqual([]);
+    /* A refill is not a finished Phase 0: its progress never reads 1 and then drops. */
+    const phase0Progress = main.events
+      .filter((e) => e.kind === 'phase' && e.phaseId === 0)
+      .map((e) => e.progress as number);
+    expect(phase0Progress).toEqual([...phase0Progress].sort((a, b) => a - b));
+    expect(
+      main.events.some((e) => e.kind === 'log' && String(e.message).includes('Phase 0 already complete')),
+    ).toBe(false);
     expect(main.after.stage1?.characters.map((c) => c.id)).toEqual(
       stage1Before?.characters.map((c) => c.id),
     );

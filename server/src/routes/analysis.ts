@@ -2389,12 +2389,18 @@ export function promoteCastRecordToAttribution(
 /* #3435 (plan 287 spec 2.2) — put `chapterId` into, or take it out of, the
    pending set P (`cache.pendingAttributionChapterIds`), mutating the cache in
    place. A pending take is never deleted here: it stays in `cache.chapters`
-   until a later Phase-1 completion replaces it. */
+   until a later Phase-1 completion replaces it. It also drops the chapter's
+   restructure-reset mark (#3506): a marked chapter is always in P, so the only
+   calls that reach one are Phase-1 completions (M1 skips P), which re-analysed
+   it; from then on a pending take is one made against a non-final roster. */
 export function setPendingAttribution(
-  cache: { pendingAttributionChapterIds?: number[] },
+  cache: { pendingAttributionChapterIds?: number[]; restructureResetChapterIds?: number[] },
   chapterId: number,
   pending: boolean,
 ): void {
+  if (cache.restructureResetChapterIds?.includes(chapterId)) {
+    cache.restructureResetChapterIds = cache.restructureResetChapterIds.filter((id) => id !== chapterId);
+  }
   const current = cache.pendingAttributionChapterIds ?? [];
   if (pending === current.includes(chapterId)) return;
   cache.pendingAttributionChapterIds = pending
@@ -2509,6 +2515,7 @@ const PHASE1_RECORD_FIELDS = [
   'failedChapterIds',
   'failedChapterErrors',
   'pendingAttributionChapterIds',
+  'restructureResetChapterIds',
   'takesPersisted',
 ] as const;
 
@@ -6361,9 +6368,10 @@ async function runMainAnalyzerJobBody(
     /* Observed-pace trackers for Phase 0a — declared at the route scope so
        Phase 1's ETA projection can read them too. SUM-of-per-chapter ms,
        not wall-clock; for wall-clock-rate use phase0WallClockMs below.
-       Both stay 0 when Phase 0 is cached (cache hit path) since we never
-       run any cast chapters in that case — the eta projection then falls
-       back to Phase 1 samples / static baselines. */
+       Both stay 0 when Phase 0 is cached (cache hit path) since no cast
+       chapter runs in that case, except a #3506 refill of the chapters a
+       merge or split reset — the eta projection then falls back to Phase 1
+       samples / static baselines. */
     let castActualMsTotal = 0;
     let castActualCharsTotal = 0;
     let phase0WallClockMs = 0;
@@ -6416,22 +6424,41 @@ async function runMainAnalyzerJobBody(
     }
     /* Read before Phase 0b below can assign `cache.stage1`. */
     const cachedStage1 = cache.stage1;
+    /* #3506 — with stage1 cached, the only chapters Phase 0a runs for are the
+       pending ones with no cast (or whose refill failed); null on a cache miss,
+       where it runs for every chapter that needs it. Computed before the
+       resume short-circuit, which must not report Phase 0 complete while a
+       refill is still to run. */
+    const castRefillIds = cachedStage1
+      ? pendingChapterIdsNeedingCast(
+          cache,
+          recordRef.chapterHints,
+          castFailedChapterIds(cache, recordRef.chapterHints),
+        )
+      : null;
     if (cachedStage1) {
       /* Phase 0 already completed on a prior run — short-circuit straight
          to the finalised roster. Still re-sort + re-verify in case the
          cache predates the current verifier pass. */
       const charCount = cachedStage1.characters.length;
-      log(
-        0,
-        `Resuming — Phase 0 already complete (${charCount} character${charCount === 1 ? '' : 's'} cached).`,
-      );
-      send({
-        kind: 'phase',
-        phaseId: 0,
-        progress: 1,
-        label: PHASES[0].label,
-        model: activeModelId,
-      });
+      if (castRefillIds && castRefillIds.size > 0) {
+        log(
+          0,
+          `Resuming — ${charCount} character${charCount === 1 ? '' : 's'} cached; detecting cast again for ${castRefillIds.size} restructured chapter${castRefillIds.size === 1 ? '' : 's'}.`,
+        );
+      } else {
+        log(
+          0,
+          `Resuming — Phase 0 already complete (${charCount} character${charCount === 1 ? '' : 's'} cached).`,
+        );
+        send({
+          kind: 'phase',
+          phaseId: 0,
+          progress: 1,
+          label: PHASES[0].label,
+          model: activeModelId,
+        });
+      }
       stage1 = cachedStage1;
       sortEvidence(stage1.characters);
       const verified = verifyEvidenceAgainstSource(stage1.characters, record.sourceText, (msg) =>
@@ -6478,16 +6505,6 @@ async function runMainAnalyzerJobBody(
           },
         );
     }
-    /* #3506 — with stage1 cached, the only chapters Phase 0a runs for are the
-       pending ones with no cast (or whose refill failed); null on a cache miss,
-       where it runs for every chapter that needs it. */
-    const castRefillIds = cachedStage1
-      ? pendingChapterIdsNeedingCast(
-          cache,
-          recordRef.chapterHints,
-          castFailedChapterIds(cache, recordRef.chapterHints),
-        )
-      : null;
     if (!castRefillIds || castRefillIds.size > 0) {
       /* Phase 0a — per-chapter cast detection. The chapterCast cache
          lets us resume mid-Phase-0a after a crash / rate-limit / model
@@ -7290,12 +7307,15 @@ async function runMainAnalyzerJobBody(
       `Attributing ${totalChapters} chapter${totalChapters === 1 ? '' : 's'} with ${phase1AnalyzerLabel}…`,
     );
     /* Issue #2354 / #2365 C2 — this log always fires before Phase 0's
-       refinement can have run: Phase 0 is launched un-awaited just above
-       (`phase0PoolPromise = runPhase0Pool()`) and nothing awaits it before
-       this line, in EVERY mode (sequential mode parks Phase 1's *workers* on
-       the watermark, not this setup code). So the number here is always the
-       pre-flight constant computed from the static baseline — never the
-       stage-1-observed rate — and the label says so unconditionally. */
+       refinement can have run: a full Phase 0 is launched un-awaited just
+       above (`phase0PoolPromise = runPhase0Pool()`) and nothing awaits it
+       before this line, in EVERY mode (sequential mode parks Phase 1's
+       *workers* on the watermark, not this setup code). With stage1 cached
+       no Phase 0b runs: a #3506 cast refill is awaited above, but it is
+       Phase 0a only and never refines the estimate. So the number here is
+       always the pre-flight constant computed from the static baseline —
+       never the stage-1-observed rate — and the label says so
+       unconditionally. */
     log(
       1,
       `Estimated stage time: ~${humanSeconds(stage2EstMs)} (pre-flight estimate, refined after stage 1)`,
@@ -10581,9 +10601,16 @@ async function runSubsetAnalyzerJobBody(
        that chapter then reads as unattributed in book-state depends on
        manuscript-edits.json: past Confirm it is omitted when the edits carry
        its sentences, otherwise it stays listed. The targets left P in the
-       loop above. */
+       loop above. A chapter a merge or split reset (#3506) is in P but its
+       take is the user's script carried through the restructure, not one
+       made against a non-final roster: it is stitched until it is
+       re-analysed (owner decision 2026-11-29), so the persist below does
+       not drop it from manuscript-edits.json. */
     const allSentences: SentenceOutput[] = [];
-    const pendingIds = new Set(cache.pendingAttributionChapterIds ?? []);
+    const restructureResetIds = new Set(cache.restructureResetChapterIds ?? []);
+    const pendingIds = new Set(
+      (cache.pendingAttributionChapterIds ?? []).filter((id) => !restructureResetIds.has(id)),
+    );
     for (const h of hints) {
       if (h.excluded || pendingIds.has(h.id)) continue;
       const arr = cachedChapters[h.id];

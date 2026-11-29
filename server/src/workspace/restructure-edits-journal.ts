@@ -6,11 +6,16 @@
    keyed to the OLD chapter ids, and nothing re-keys them.
 
    The journal. `<book>/.audiobook/restructure-edits-journal.json`:
-     { schema: 1, editsSha256, chapters: [{ id, uuid }], remap }
+     { schema: 1, editsSha256, chapters: [{ id, uuid }], remap, cacheRemap? }
    `editsSha256` is the sha of the manuscript-edits.json bytes the restructure
    read, `chapters` the NEW chapter list in order, `remap` the transform's
    `result.remap` verbatim. The edits rewrite is a pure function of (old edits,
    remap), so that is all a replay needs; it carries no sentence text.
+   `cacheRemap` (#3506) is the route's analysis-cache remap: `idMap` as
+   [oldId, newId] pairs and the new ids a merge or split resets. A replay
+   passes it to the cache rebuild, so the chapter-keyed records follow the new
+   ids. A journal written before it existed has none, and its replay rebuilds
+   the cache without a remap, as before.
 
    Replay guards. Applying the remap to anything but its own input would corrupt
    the edits, so every other case discards the journal:
@@ -62,6 +67,8 @@ export interface RestructureEditsJournal {
   editsSha256: string;
   chapters: Array<{ id: number; uuid: string }>;
   remap: SentenceRemap[];
+  /** #3506 — absent on a journal written before it existed. */
+  cacheRemap?: { idMap: Array<[number, number]>; resetNewIds: number[] };
 }
 
 /** Persist the journal. Throws on failure, so the caller never reaches the
@@ -95,6 +102,20 @@ function isRemapEntry(r: unknown): r is SentenceRemap {
   );
 }
 
+function isCacheRemap(r: unknown): r is RestructureEditsJournal['cacheRemap'] {
+  if (typeof r !== 'object' || r === null) return false;
+  const o = r as Record<string, unknown>;
+  return (
+    Array.isArray(o.idMap) &&
+    o.idMap.every(
+      (pair) =>
+        Array.isArray(pair) && pair.length === 2 && pair.every((n) => typeof n === 'number'),
+    ) &&
+    Array.isArray(o.resetNewIds) &&
+    o.resetNewIds.every((n) => typeof n === 'number')
+  );
+}
+
 function parseJournal(text: string): RestructureEditsJournal | null {
   let raw: unknown;
   try {
@@ -114,6 +135,7 @@ function parseJournal(text: string): RestructureEditsJournal | null {
       typeof (c as { uuid?: unknown }).uuid === 'string',
   );
   if (!chaptersOk || !j.remap.every(isRemapEntry)) return null;
+  if (j.cacheRemap !== undefined && !isCacheRemap(j.cacheRemap)) return null;
   return raw as RestructureEditsJournal;
 }
 
@@ -124,6 +146,7 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
 
   return withBookLock(bookId, async () => {
     let landedState: BookStateJson | null = null;
+    let cacheRemap: RestructureEditsJournal['cacheRemap'];
 
     const discard = async (reason: string): Promise<Outcome> => {
       console.warn(`[restructure-edits-journal] discarding the journal for ${bookDir}: ${reason}`);
@@ -167,12 +190,21 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
       });
       await clearRestructureEditsJournal(bookDir);
       landedState = state;
+      cacheRemap = journal.cacheRemap;
       return 'replayed';
     });
 
-    // 3. the interrupted restructure never rebuilt the cache; best-effort like the route
+    // 3. the interrupted restructure never rebuilt the cache; best-effort like the route,
+    //    with the route's chapter-key remap when the journal carries it (#3506)
     if (outcome === 'replayed' && landedState) {
-      await refreshCacheFromEdits(landedState, manuscriptEditsJsonPath(bookDir), { mode: 'replace' }).catch((e) => {
+      const remap = cacheRemap && {
+        idMap: new Map(cacheRemap.idMap),
+        resetNewIds: new Set(cacheRemap.resetNewIds),
+      };
+      await refreshCacheFromEdits(landedState, manuscriptEditsJsonPath(bookDir), {
+        mode: 'replace',
+        ...(remap ? { remap } : {}),
+      }).catch((e) => {
         console.error('[restructure-edits-journal] cache rebuild failed', e);
       });
     }
