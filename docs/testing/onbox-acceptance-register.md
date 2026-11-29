@@ -62,13 +62,13 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 18 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 19 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**78 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**79 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -1108,7 +1108,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E122 -->
+<!-- next-id: E123 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1403,6 +1403,22 @@ The tests prove the link on synthetic libraries. They cannot show a real library
 **Setup:** A real install with a populated My voices; ideally a pre-#4954 "Save to my voices" copy of a clone. No GPU, sidecar or analyzer needed. If the install has no such copy, the row can only confirm that no designed voice was linked.
 
 **Criteria:** The bullets above; no separate run sheet. PR [#4959](https://github.com/dudarenok-maker/Castwright/pull/4959).
+
+### E122 · The companion's open player takes a newer position from another device only while paused ([#4722](https://github.com/dudarenok-maker/Castwright/issues/4722)) · **a real Android phone; no GPU needed**
+
+A resume-sync pull now re-seeks the book that is open in the phone's player, only while it is paused (`PlayerController.applyPulledResume`), and a book switch with nothing new to save leaves the stored row alone. The automated tests drive a fake engine. Nothing automated proves that the real `JustAudioEngine` re-seeks without starting playback, or that its position stays put while paused so the switch skips the save.
+
+**Owed:**
+
+- **Setup.** Pair a phone with the server on the LAN and have a book with at least two chapters, plus a second book, available on both the web and the phone.
+- **Paused: the phone takes the newer place.** With the server running, play the book on the web to a clearly later point (note the chapter and time), then pause it. On the phone, open that same book while the phone's player is paused (a fresh open, or a book left paused, then background the app or reconnect Wi-Fi to trigger a sync). The phone's player re-seeks to the web's newer chapter and position without you pressing play. Then press play and pause on the phone: the older position is not pushed back (re-open the web: it still shows the later point, or the few seconds past it that the phone just played).
+- **Playing: the phone does not jump.** Start the phone playing the book, listen on the web to a newer point, then trigger a sync (background the app, or reconnect Wi-Fi). The phone does not jump: playback continues where it was.
+- **A book switch keeps the pulled place.** After the paused check, switch to another book on the phone and back. The first book resumes at the pulled position (plus anything you played in that check), not at the older local one.
+- **A save during a pulled load, then a book switch.** Put the web's newer place in a chapter the phone has not downloaded, so the phone streams it. Trigger the sync with the phone paused and, while that chapter is still loading, background the app or press play and pause. Then switch to another book on the phone and back. The first book resumes at the web's place, and the web still shows that place: the phone pushed no older position.
+
+**Setup:** A paired Android phone running the companion build from this branch (`npm run apk:companion`) and the LAN server (HTTPS, paired); no GPU.
+
+**Criteria:** The bullets above; issue [#4722](https://github.com/dudarenok-maker/Castwright/issues/4722).
 
 ## Group G — GitHub Actions itself
 

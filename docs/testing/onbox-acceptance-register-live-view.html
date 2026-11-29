@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="174" data-publish-id="7705b98aa917"></div>
+  <div hidden data-published-as="175" data-publish-id="e3a9f94f9090"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">78</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">79</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">6</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -213,7 +213,7 @@
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->8<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->18<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->19<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -1190,7 +1190,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">18 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">19 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1438,6 +1438,20 @@
         <li><strong>A second start</strong> logs no <code>linked</code> lines and changes nothing. <strong>Delete check:</strong> the app has no Delete button for a library voice, so call <code>DELETE /api/voice-library/&lt;clone uuid&gt;</code> for a cloned voice whose linked copy a book uses: it answers 409 naming that book (tagged <code>viaCopy</code>), and only <code>?confirm=1</code> goes ahead.</li>
         </ol>
         <p><em>Needs:</em> a real install with a populated My voices; ideally a pre-#4954 &#8220;Save to my voices&#8221; copy of a clone. No GPU, sidecar or analyzer needed. Without such a copy the row can only confirm that no designed voice was linked.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">E122</span><span class="iname">The companion&#8217;s open player takes a newer position from another device only while paused</span><span class="risk">a real Android phone; no GPU needed</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>A resume-sync pull now re-seeks the book that is open in the phone&#8217;s player, only while it is paused, and a book switch with nothing new to save leaves the stored row alone. The automated tests drive a fake engine. Nothing automated proves that the real audio engine re-seeks without starting playback, or that its position stays put while paused so the switch skips the save. (<a href="https://github.com/dudarenok-maker/Castwright/issues/4722">#4722</a>)</p>
+        <ul>
+        <li><strong>Setup.</strong> Pair a phone with the server on the LAN and have a book with at least two chapters, plus a second book, available on both the web and the phone.</li>
+        <li><strong>Paused: the phone takes the newer place.</strong> With the server running, play the book on the web to a clearly later point (note the chapter and time), then pause it. On the phone, open that same book while the phone&#8217;s player is paused (a fresh open, or a book left paused, then background the app or reconnect Wi-Fi to trigger a sync). The phone&#8217;s player re-seeks to the web&#8217;s newer chapter and position without you pressing play. Then press play and pause on the phone: the older position is not pushed back (re-open the web: it still shows the later point, or the few seconds past it that the phone just played).</li>
+        <li><strong>Playing: the phone does not jump.</strong> Start the phone playing the book, listen on the web to a newer point, then trigger a sync (background the app, or reconnect Wi-Fi). The phone does not jump: playback continues where it was.</li>
+        <li><strong>A book switch keeps the pulled place.</strong> After the paused check, switch to another book on the phone and back. The first book resumes at the pulled position (plus anything you played in that check), not at the older local one.</li>
+        <li><strong>A save during a pulled load, then a book switch.</strong> Put the web&#8217;s newer place in a chapter the phone has not downloaded, so the phone streams it. Trigger the sync with the phone paused and, while that chapter is still loading, background the app or press play and pause. Then switch to another book on the phone and back. The first book resumes at the web&#8217;s place, and the web still shows that place: the phone pushed no older position.</li>
+        </ul>
+        <p><em>Needs:</em> a paired Android phone running the companion build from this branch (<code>npm run apk:companion</code>) and the LAN server (HTTPS, paired); no GPU. Clears when each observation is recorded.</p>
       </div>
     </details>
 
