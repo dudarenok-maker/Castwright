@@ -1,0 +1,179 @@
+2026-11-29 16:29:47.104 [gemini] generate failed {
+  model: 'gemini-3.5-flash-lite',
+  status: 503,
+  name: 'ApiError',
+  message: 'got status: UNAVAILABLE. {"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}',
+  userTurnLength: 958,
+}
+2026-11-29 16:29:47.108 [gemini] transient 503 unavailable — retrying in 1649ms (attempt 2/3)
+2026-11-29 16:29:53.362 [gemini] generate failed {
+  model: 'gemini-3.5-flash-lite',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 958,
+}
+2026-11-29 16:29:53.363 [gemini] transient 503 unavailable — retrying in 7088ms (attempt 3/3)
+2026-11-29 16:32:09.221 [analysis] chapter 1 stage2 coverage SUSPECT after retries: Duplicated block — 29 consecutive sentences repeat earlier ones at offset 314 (repeat-loop).
+2026-11-29 16:35:05.368 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 25405,
+}
+2026-11-29 16:35:05.369 [gemini] transient 503 unavailable — retrying in 1827ms (attempt 2/3)
+2026-11-29 16:36:05.199 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 25405,
+}
+2026-11-29 16:36:05.200 [gemini] transient 503 unavailable — retrying in 4901ms (attempt 3/3)
+2026-11-29 16:37:42.301 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: 'got status: UNAVAILABLE. {"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}',
+  userTurnLength: 25405,
+}
+2026-11-29 16:57:28.031 [analysis] chapter 1 stage2 coverage SUSPECT after retries: Duplicated block — 15 consecutive sentences repeat earlier ones at offset 297 (repeat-loop).
+2026-11-29 16:57:39.816 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 25405,
+}
+2026-11-29 16:57:39.818 [gemini] transient 503 unavailable — retrying in 1496ms (attempt 2/3)
+2026-11-29 16:58:55.067 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: 'got status: UNAVAILABLE. {"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}',
+  userTurnLength: 25405,
+}
+2026-11-29 16:58:55.068 [gemini] transient 503 unavailable — retrying in 4748ms (attempt 3/3)
+2026-11-29 17:02:30.372 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: 'got status: UNAVAILABLE. {"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}',
+  userTurnLength: 12236,
+}
+2026-11-29 17:02:30.374 [gemini] transient 503 unavailable — retrying in 1822ms (attempt 2/3)
+2026-11-29 17:02:33.010 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 12236,
+}
+2026-11-29 17:02:33.011 [gemini] transient 503 unavailable — retrying in 5545ms (attempt 3/3)
+2026-11-29 17:03:22.179 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 12236,
+}
+2026-11-29 17:03:22.188 [analysis] failed {
+  manuscriptId: 'mns_2maoK96178',
+  lastStep: 'phase=1 Chapter 1/1 — Chapter One (19,911 chars, ~23m 28s) via Gemma 4 31B…',
+  model: 'gemma-4-31b-it',
+  name: 'ApiError',
+  status: 503,
+  upstreamStatus: 'UNAVAILABLE',
+  upstreamCode: 503,
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  details: undefined
+}
+2026-11-29 17:03:39.351 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 12236,
+}
+2026-11-29 17:03:39.352 [gemini] transient 503 unavailable — retrying in 1766ms (attempt 2/3)
+2026-11-29 17:05:06.109 [gemini] stream idle 45000ms — retrying in 4661ms (attempt 3/3)
+2026-11-29 17:05:10.797 [analysis] failed {
+  manuscriptId: 'mns_2maoK96178',
+  lastStep: 'phase=1 Chapter 1/1 — Chapter One (19,911 chars, ~1m 40s) via Gemma 4 31B…',
+  model: 'gemma-4-31b-it',
+  name: 'GeminiStreamIdleError',
+  status: undefined,
+  upstreamStatus: undefined,
+  upstreamCode: undefined,
+  message: 'Gemini gemma-4-31b-it stream went idle for 45000ms with no chunk.',
+  details: undefined
+}
+2026-11-29 17:05:37.431 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 12236,
+}
+2026-11-29 17:05:37.432 [gemini] transient 503 unavailable — retrying in 1505ms (attempt 2/3)
+2026-11-29 17:05:40.023 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 12236,
+}
+2026-11-29 17:05:40.025 [gemini] transient 503 unavailable — retrying in 7187ms (attempt 3/3)
+2026-11-29 17:06:45.334 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 12236,
+}
+2026-11-29 17:06:45.382 [analysis] failed {
+  manuscriptId: 'mns_2maoK96178',
+  lastStep: 'phase=1 Chapter 1/1 — Chapter One (19,911 chars, ~1m 40s) via Gemma 4 31B…',
+  model: 'gemma-4-31b-it',
+  name: 'ApiError',
+  status: 503,
+  upstreamStatus: 'UNAVAILABLE',
+  upstreamCode: 503,
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  details: undefined
+}
+2026-11-29 17:14:40.810 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 12785,
+}
+2026-11-29 17:14:40.843 [gemini] transient 503 unavailable — retrying in 1228ms (attempt 2/3)
+2026-11-29 17:14:43.042 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 12785,
+}
+2026-11-29 17:14:43.043 [gemini] transient 503 unavailable — retrying in 6950ms (attempt 3/3)
+2026-11-29 17:16:08.007 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: 'got status: UNAVAILABLE. {"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}',
+  userTurnLength: 12785,
+}
+2026-11-29 17:16:08.020 [analysis] failed {
+  manuscriptId: 'mns_2maoK96178',
+  lastStep: 'phase=1 Chapter 1/1 — Chapter One (19,911 chars, ~1m 40s) via Gemma 4 31B…',
+  model: 'gemma-4-31b-it',
+  name: 'ApiError',
+  status: 503,
+  upstreamStatus: 'UNAVAILABLE',
+  upstreamCode: 503,
+  message: 'got status: UNAVAILABLE. {"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}',
+  details: undefined
+}

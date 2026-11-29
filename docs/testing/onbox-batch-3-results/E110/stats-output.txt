@@ -1,0 +1,126 @@
+== per run and stage ==
+A flash-lite measured | stage 1: request attempts=2
+   firstChunkMs   n=2 largest=5631 median=5116.5   none=0
+   firstAnswerMs  n=2 largest=5631 median=5116.5   none=0
+   thoughtPartsBeforeAnswer largest=0
+A flash-lite measured | stage 2: request attempts=19
+   firstChunkMs   n=18 largest=7299 median=2844   none=1
+   firstAnswerMs  n=18 largest=7299 median=2844   none=1
+   thoughtPartsBeforeAnswer largest=0
+X flash-lite extra (mis-selected, paused) | stage 1: request attempts=2
+   firstChunkMs   n=2 largest=1423 median=1363.5   none=0
+   firstAnswerMs  n=2 largest=1423 median=1363.5   none=0
+   thoughtPartsBeforeAnswer largest=0
+X flash-lite extra (mis-selected, paused) | stage 2: request attempts=2
+   firstChunkMs   n=2 largest=1260 median=1132.5   none=0
+   firstAnswerMs  n=2 largest=1260 median=1132.5   none=0
+   thoughtPartsBeforeAnswer largest=0
+B1 gemma attempt 1 | stage 1: request attempts=3
+   firstChunkMs   n=1 largest=38185 median=38185   none=2
+   firstAnswerMs  n=0   none=3
+   thoughtPartsBeforeAnswer largest=2
+B1 gemma attempt 1 | stage 2: request attempts=0
+C 3.6-flash measured | stage 1: request attempts=1
+   firstChunkMs   n=1 largest=42723 median=42723   none=0
+   firstAnswerMs  n=1 largest=56468 median=56468   none=0
+   thoughtPartsBeforeAnswer largest=11
+C 3.6-flash measured | stage 2: request attempts=16
+   firstChunkMs   n=16 largest=101683 median=32573.5   none=0
+   firstAnswerMs  n=16 largest=116669 median=52732.5   none=0
+   thoughtPartsBeforeAnswer largest=25
+B2 gemma attempt 2 (fresh) | stage 1: request attempts=3
+   firstChunkMs   n=2 largest=31775 median=23979.5   none=1
+   firstAnswerMs  n=1 largest=81381 median=81381   none=2
+   thoughtPartsBeforeAnswer largest=75
+B2 gemma attempt 2 (fresh) | stage 2: request attempts=3
+   firstChunkMs   n=1 largest=9459 median=9459   none=2
+   firstAnswerMs  n=0   none=3
+   thoughtPartsBeforeAnswer largest=1
+B3 gemma resume 1 | stage 1: request attempts=0
+B3 gemma resume 1 | stage 2: request attempts=2
+   firstChunkMs   n=0   none=2
+   firstAnswerMs  n=0   none=2
+   thoughtPartsBeforeAnswer largest=0
+B4 gemma resume 2 | stage 1: request attempts=0
+B4 gemma resume 2 | stage 2: request attempts=3
+   firstChunkMs   n=0   none=3
+   firstAnswerMs  n=0   none=3
+   thoughtPartsBeforeAnswer largest=0
+B5 gemma resume 3 | stage 1: request attempts=0
+B5 gemma resume 3 | stage 2: request attempts=4
+   firstChunkMs   n=2 largest=28148 median=22433.5   none=2
+   firstAnswerMs  n=1 largest=192639 median=192639   none=3
+   thoughtPartsBeforeAnswer largest=266
+
+== per model and stage, measured runs only (extra run X left out) ==
+gemini-3.5-flash-lite | stage 1: request attempts=2
+   firstChunkMs   n=2 largest=5631 median=5116.5   none=0
+   firstAnswerMs  n=2 largest=5631 median=5116.5   none=0
+   thoughtPartsBeforeAnswer largest=0
+gemini-3.5-flash-lite | stage 2: request attempts=19
+   firstChunkMs   n=18 largest=7299 median=2844   none=1
+   firstAnswerMs  n=18 largest=7299 median=2844   none=1
+   thoughtPartsBeforeAnswer largest=0
+gemini-3.6-flash | stage 1: request attempts=1
+   firstChunkMs   n=1 largest=42723 median=42723   none=0
+   firstAnswerMs  n=1 largest=56468 median=56468   none=0
+   thoughtPartsBeforeAnswer largest=11
+gemini-3.6-flash | stage 2: request attempts=16
+   firstChunkMs   n=16 largest=101683 median=32573.5   none=0
+   firstAnswerMs  n=16 largest=116669 median=52732.5   none=0
+   thoughtPartsBeforeAnswer largest=25
+gemma-4-31b-it | stage 1: request attempts=6
+   firstChunkMs   n=3 largest=38185 median=31775   none=3
+   firstAnswerMs  n=1 largest=81381 median=81381   none=5
+   thoughtPartsBeforeAnswer largest=75
+gemma-4-31b-it | stage 2: request attempts=12
+   firstChunkMs   n=3 largest=28148 median=16719   none=9
+   firstAnswerMs  n=1 largest=192639 median=192639   none=11
+   thoughtPartsBeforeAnswer largest=266
+
+== every request, per model, extra run X included ==
+gemini-3.5-flash-lite: request attempts=25
+   firstChunkMs   n=24 largest=7299 median=2467   none=1
+   firstAnswerMs  n=24 largest=7299 median=2467   none=1
+   thoughtPartsBeforeAnswer largest=0
+gemini-3.6-flash: request attempts=17
+   firstChunkMs   n=17 largest=101683 median=42723   none=0
+   firstAnswerMs  n=17 largest=116669 median=56468   none=0
+   thoughtPartsBeforeAnswer largest=25
+gemma-4-31b-it: request attempts=18
+   firstChunkMs   n=6 largest=38185 median=22433.5   none=12
+   firstAnswerMs  n=2 largest=192639 median=137010   none=16
+   thoughtPartsBeforeAnswer largest=266
+
+total stream-timing lines: 60
+
+== every firstAnswerMs=none line ==
+[A flash-lite measured | stage 2] 2026-11-29 16:29:53.363 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:05.369 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:36:05.199 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:37:42.302 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=38185 firstAnswerMs=none thoughtPartsBeforeAnswer=2
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:39.818 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:58:55.067 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=16184 firstAnswerMs=none thoughtPartsBeforeAnswer=1
+[B2 gemma attempt 2 (fresh) | stage 2] 2026-11-29 17:02:30.373 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=9459 firstAnswerMs=none thoughtPartsBeforeAnswer=1
+[B2 gemma attempt 2 (fresh) | stage 2] 2026-11-29 17:02:33.011 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B2 gemma attempt 2 (fresh) | stage 2] 2026-11-29 17:03:22.180 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B3 gemma resume 1 | stage 2] 2026-11-29 17:03:39.352 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B3 gemma resume 1 | stage 2] 2026-11-29 17:05:06.109 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B4 gemma resume 2 | stage 2] 2026-11-29 17:05:37.432 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B4 gemma resume 2 | stage 2] 2026-11-29 17:05:40.024 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B4 gemma resume 2 | stage 2] 2026-11-29 17:06:45.347 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B5 gemma resume 3 | stage 2] 2026-11-29 17:14:40.813 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B5 gemma resume 3 | stage 2] 2026-11-29 17:14:43.043 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B5 gemma resume 3 | stage 2] 2026-11-29 17:16:08.008 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=28148 firstAnswerMs=none thoughtPartsBeforeAnswer=1
+
+== every "stream idle" / analyzer-timeout / thinking-window line in both logs ==
+server.log: 0 line(s)
+server.err.log: 3 line(s)
+   2026-11-29 17:05:06.109 [gemini] stream idle 45000ms — retrying in 4661ms (attempt 3/3)
+   name: 'GeminiStreamIdleError',
+   message: 'Gemini gemma-4-31b-it stream went idle for 45000ms with no chunk.',
+
+== upstream failures by status in server.err.log ("generate failed" dumps) ==
+gemini-3.5-flash-lite status=503: 2
+gemma-4-31b-it status=503: 15
+429 / quota mentions: 0
