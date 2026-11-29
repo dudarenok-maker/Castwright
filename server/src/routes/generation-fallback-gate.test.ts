@@ -1305,6 +1305,7 @@ describe('#4587 non-English run needs: a pending entry is evaluated at its stamp
   const CASES = [
     ['a Qwen 0.6B-stamped entry keeps the 0.6B', 'qwen3-tts-0.6b', { keep06: true, keep17: false }],
     ['an unstamped entry keeps the full cast', undefined, { keep06: false, keep17: true }],
+    ["a kokoro-stamped entry keeps the dual clone's 0.6B", 'kokoro-v1', { keep06: true, keep17: true }],
   ] as const;
 
   beforeAll(async () => {
@@ -1388,8 +1389,9 @@ describe('#4587 non-English run needs: a pending entry is evaluated at its stamp
   );
 
   /* An ineligible stamp is unknown, but its own POST still renders at that stamp's Qwen key:
-     `kokoro-v1` runs Qwen at 0.6B and sends the dual clone `dana` to Qwen. A Quality (1.7B)
-     request's full-cast keep is {false,true}, so the entry's own 0.6B is ORed in, not dropped. */
+     `kokoro-v1` runs Qwen at 0.6B. A Quality (1.7B) request's full-cast keep is {false,true},
+     so the entry's own 0.6B is ORed in, not dropped. This pins the stamp's Qwen key; the dual
+     clone's retarget to Qwen is pinned by the kokoro-stamped CASES row above. */
   it(
     'run start: a kokoro-stamped entry under a 1.7B request keeps its own 0.6B as well as the full cast',
     async () => {

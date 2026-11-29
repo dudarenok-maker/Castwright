@@ -487,7 +487,8 @@ the tier this run is about to keep.
   reads as Coqui there, while the entry's own POST (at its session model) may
   retarget them to Qwen, so that case can still cost one reload. What
   "unknown" should mean for it (for example, the union of the cast forced at
-  every eligible engine) is an owner decision, not yet filed. A parked unknown
+  every eligible engine) is an owner decision, filed as
+  [#4989](https://github.com/dudarenok-maker/Castwright/issues/4989). A parked unknown
   entry also holds the full cast's tiers for as long as it stays parked.
   *2026-11-28 (#4587): replaces the accepted residual that applied the forcing
   once, at the request's engine.*
