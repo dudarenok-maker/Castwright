@@ -218,7 +218,16 @@ describe.each([
     await c.chapter({ callTimeoutMs: 40 });
 
     expect(order.filter((s) => s === 'unload:qwen')).toHaveLength(1);
-    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('evict failed'));
+    /* Over every argument of every call: the warning is `console.warn(message, err)`, and a
+       one-matcher toHaveBeenCalledWith only matches one-argument calls. The render phase says
+       "evict failed"; the pre-pass resolver reports a self-heal failure whose logged error
+       names the `qwen-evict-for-coqui-prepass` call, hence String(). */
+    expect(
+      warn.mock.calls
+        .flat()
+        .map(String)
+        .filter((a) => /evict failed|qwen-evict-for-coqui/.test(a)),
+    ).toEqual([]);
     expect(order.indexOf('unload:qwen')).toBeLessThan(order.indexOf(c.afterUnload));
   });
 
