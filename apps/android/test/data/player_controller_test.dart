@@ -273,6 +273,29 @@ class PostLoadGateEngine extends FakeAudioEngine {
   }
 }
 
+/// Holds each [setSpeed] on the next of [speedGates], in call order.
+class QueuedSpeedGateEngine extends FakeAudioEngine {
+  final List<Completer<void>> speedGates = [];
+  @override
+  Future<void> setSpeed(double s) async {
+    if (speedGates.isNotEmpty) await speedGates.removeAt(0).future;
+    await super.setSpeed(s);
+  }
+}
+
+/// Throws from the next [setVolumeBoost] once, when [failBoostOnce] is set.
+class BoostThrowsOnceEngine extends FakeAudioEngine {
+  bool failBoostOnce = false;
+  @override
+  Future<void> setVolumeBoost(double db) async {
+    if (failBoostOnce) {
+      failBoostOnce = false;
+      throw Exception('boost failed');
+    }
+    await super.setVolumeBoost(db);
+  }
+}
+
 /// Holds the next write on [hold], then lets it succeed.
 class HeldWriteStore extends MemPlaybackStore {
   Completer<void>? hold;
@@ -2390,6 +2413,73 @@ void main() {
         });
       }
     }
+
+    // A newer load owns the settling mark: a superseded load finishing must
+    // not clear it, or set it, for the chapter the engine now holds.
+    for (final heldInSpeed in [true, false]) {
+      final where = heldInSpeed ? 'setSpeed' : 'setStreamUrl';
+      test(
+          'a pulled load superseded by switchBook while held in $where '
+          'leaves the new book settling: saveNow keeps its row', () async {
+        const restored = PlaybackPoint(
+            chapterUuid: 'v1', positionMs: 50000, listenedAt: oldStamp);
+        final store = MemPlaybackStore()
+          ..map['b1'] = local
+          ..map['b2'] = restored;
+        final engine = QueuedSpeedGateEngine();
+        final pc = await player(engine, store);
+        await pc.setSpeed(1.25);
+        final sync = syncFor(pc, store, web());
+        await pc.openBook('b1');
+        final pulledGate = Completer<void>();
+        if (heldInSpeed) {
+          engine.speedGates.add(pulledGate);
+        } else {
+          engine.streamGate = pulledGate;
+        }
+        final syncing = sync.syncBook('b1');
+        await settle();
+        expect(pc.currentChapterUuid, 'u2', reason: 'the pulled load is held');
+        final restoreGate = Completer<void>();
+        engine.speedGates.add(restoreGate);
+        final switching = pc.switchBook('b2'); // v1@50000, held in setSpeed
+        await settle();
+        await settle();
+        expect(pc.currentChapterUuid, 'v1');
+        pulledGate.complete();
+        await syncing;
+        await pc.saveNow();
+        final b2 = store.map['b2']!;
+        expect('${b2.chapterUuid}/${b2.positionMs}/${b2.listenedAt}',
+            'v1/50000/$oldStamp',
+            reason: 'the engine was not at the restored point yet');
+        restoreGate.complete();
+        await switching;
+        expect(engine.position, const Duration(seconds: 50));
+        await pc.dispose();
+      });
+    }
+
+    test(
+        'a post-load step that throws still ends the settling window: the '
+        'next play and pause saves', () async {
+      const restored = PlaybackPoint(
+          chapterUuid: 'u2', positionMs: 900000, listenedAt: oldStamp);
+      final store = MemPlaybackStore()..map['b1'] = restored;
+      final engine = BoostThrowsOnceEngine();
+      final pc = await player(engine, store);
+      await pc.setVolumeBoost(3);
+      engine.failBoostOnce = true;
+      await expectLater(pc.openBook('b1'), throwsException);
+      await pc.play();
+      await settle();
+      engine.emit(const Duration(seconds: 5));
+      await settle();
+      await pc.pause();
+      expect(row(store), startsWith('u2/5000/'),
+          reason: 'a failed step must not leave the chapter unsaved');
+      await pc.dispose();
+    });
 
     test(
         'an auto-advance superseded by switchBook during its setSpeed does '
