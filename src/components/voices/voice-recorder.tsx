@@ -4,9 +4,9 @@ type Phase = 'idle' | 'recording' | 'recorded' | 'denied';
 
 /* #4874 — secondary button: clone-voice-wizard.tsx's Cancel. */
 const SECONDARY_BUTTON =
-  'px-4 py-2 rounded-full border border-ink/10 bg-white text-sm font-medium text-ink/70 hover:text-ink min-h-[44px] fine-pointer:min-h-0';
+  'px-4 py-2 rounded-full border border-ink/10 bg-white text-sm font-medium text-ink/70 hover:text-ink disabled:opacity-50 min-h-[44px] fine-pointer:min-h-0';
 
-export function VoiceRecorder({ onRecorded }: { onRecorded: (blob: Blob) => void }) {
+export function VoiceRecorder({ onRecorded, disabled = false }: { onRecorded: (blob: Blob) => void; disabled?: boolean }) {
   const [phase, setPhase] = useState<Phase>('idle');
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -45,7 +45,7 @@ export function VoiceRecorder({ onRecorded }: { onRecorded: (blob: Blob) => void
     <div className="flex items-center gap-3">
       {phase === 'recording'
         ? <button type="button" className={SECONDARY_BUTTON} onClick={stop}>Stop</button>
-        : <button type="button" className={SECONDARY_BUTTON} onClick={start}>{phase === 'recorded' ? 'Re-record' : 'Record'}</button>}
+        : <button type="button" className={SECONDARY_BUTTON} onClick={start} disabled={disabled}>{phase === 'recorded' ? 'Re-record' : 'Record'}</button>}
       {phase === 'recording' && <span aria-hidden className="animate-pulse">●</span>}
     </div>
   );

@@ -41,18 +41,25 @@ export function CloneCapturePanel({ onReady }: { onReady: (r: { candidateId: str
   const [attested, setAttested] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /* #4874 review — ingests can overlap if an event slips past the disabled
+     controls; only the latest one's result applies, and busy lasts until the
+     last outstanding one settles. */
+  const ingestSeq = useRef(0);
+  const pending = useRef(0);
   const fieldId = useId();
 
   async function ingest(blobOrFile: Blob, captureMethod: 'record' | 'upload') {
+    const seq = ++ingestSeq.current;
+    pending.current += 1;
     setBusy(true); setError(null);
     try {
       const form = new FormData();
       form.append('audio', blobOrFile, captureMethod === 'record' ? 'recording.webm' : 'sample');
       form.append('captureMethod', captureMethod);
       const res = await dispatch(cloneSample(form)).unwrap();
-      setCandidateId(res.candidateId); setTranscript(res.transcript); setWarnings(res.qualityWarnings);
-    } catch (e) { setError((e as Error).message || 'Could not use that audio.'); }
-    finally { setBusy(false); }
+      if (seq === ingestSeq.current) { setCandidateId(res.candidateId); setTranscript(res.transcript); setWarnings(res.qualityWarnings); }
+    } catch (e) { if (seq === ingestSeq.current) setError((e as Error).message || 'Could not use that audio.'); }
+    finally { pending.current -= 1; if (pending.current === 0) setBusy(false); }
   }
 
   /* #1836 — deliberately NOT a textarea `maxLength`: the browser would
@@ -77,7 +84,7 @@ export function CloneCapturePanel({ onReady }: { onReady: (r: { candidateId: str
       <div
         role="tablist"
         aria-label="Sample source"
-        className="inline-flex self-start rounded-xl border border-ink/10 bg-white/40 p-0.5"
+        className="inline-flex self-start rounded-xl border border-ink/10 bg-canvas p-0.5"
       >
         {(['record', 'upload'] as const).map((key) => (
           <button
@@ -85,8 +92,9 @@ export function CloneCapturePanel({ onReady }: { onReady: (r: { candidateId: str
             type="button"
             role="tab"
             aria-selected={tab === key}
+            disabled={busy}
             onClick={() => setTab(key)}
-            className={`px-3 py-1.5 text-[11px] font-medium rounded-lg transition-colors min-h-[44px] fine-pointer:min-h-0 ${
+            className={`px-3 py-1.5 text-[11px] font-medium rounded-lg transition-colors min-h-[44px] fine-pointer:min-h-0 disabled:opacity-50 ${
               tab === key ? 'bg-white text-ink shadow-xs' : 'text-ink/60 hover:text-ink hover:bg-white/60'
             }`}
           >
@@ -95,7 +103,7 @@ export function CloneCapturePanel({ onReady }: { onReady: (r: { candidateId: str
         ))}
       </div>
       {tab === 'record' ? (
-        <VoiceRecorder onRecorded={(blob) => void ingest(blob, 'record')} />
+        <VoiceRecorder disabled={busy} onRecorded={(blob) => void ingest(blob, 'record')} />
       ) : (
         <div>
           <label htmlFor={`${fieldId}-upload`} className={FIELD_LABEL}>Upload a clip</label>
@@ -113,6 +121,7 @@ export function CloneCapturePanel({ onReady }: { onReady: (r: { candidateId: str
             id={`${fieldId}-upload`}
             aria-label="Upload audio"
             type="file"
+            disabled={busy}
             accept="audio/*"
             className="hidden"
             onChange={(e) => {

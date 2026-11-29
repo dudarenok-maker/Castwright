@@ -34,6 +34,73 @@ describe('CloneCapturePanel', () => {
     expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ candidateId: 'cand-1', consent: expect.objectContaining({ personName: 'Mum' }) }));
   });
 
+  /* #4874 review — a second capture while one is processing must not race the
+     first: the label/input and the tabs are disabled while busy, and only the
+     latest ingest's result is applied. */
+  it('disables the file input and tabs while a sample is processing', async () => {
+    let resolveA: (v: unknown) => void = () => {};
+    cloneVoiceSample.mockImplementationOnce(() => new Promise((r) => { resolveA = r; }));
+    render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
+    const input = screen.getByLabelText(/upload audio/i);
+    expect(input).not.toBeDisabled();
+    fireEvent.change(input, { target: { files: [new File([new Uint8Array([1])], 'a.wav', { type: 'audio/wav' })] } });
+    await waitFor(() => expect(input).toBeDisabled());
+    expect(screen.getByRole('tab', { name: 'Record' })).toBeDisabled();
+    expect(screen.getByRole('tab', { name: 'Upload' })).toBeDisabled();
+    resolveA({ candidateId: 'cand-a', transcript: 'a', durationSeconds: 1, sampleRate: 24_000, qualityWarnings: [] });
+    await waitFor(() => expect(input).not.toBeDisabled());
+  });
+
+  it('keeps only the latest ingest when two overlap (B resolves before A)', async () => {
+    const onReady = vi.fn();
+    const resolvers: Array<(v: unknown) => void> = [];
+    for (let i = 0; i < 2; i++) cloneVoiceSample.mockImplementationOnce(() => new Promise((r) => { resolvers.push(r); }));
+    render(wrap(<CloneCapturePanel onReady={onReady} />));
+    const input = screen.getByLabelText(/upload audio/i);
+    const pick = (n: string) => fireEvent.change(input, { target: { files: [new File([new Uint8Array([1])], n, { type: 'audio/wav' })] } });
+    pick('a.wav');
+    await waitFor(() => expect(resolvers).toHaveLength(1));
+    // A disabled input is not reachable from the UI, but a stale event must still be safe.
+    (input as HTMLInputElement).disabled = false;
+    pick('b.wav');
+    await waitFor(() => expect(resolvers).toHaveLength(2));
+
+    fireEvent.change(screen.getByLabelText(/person/i), { target: { value: 'Mum' } });
+    fireEvent.click(screen.getByLabelText(/i attest/i));
+    const cont = screen.getByRole('button', { name: /continue/i });
+
+    resolvers[1]({ candidateId: 'cand-b', transcript: 'bee', durationSeconds: 1, sampleRate: 24_000, qualityWarnings: [] });
+    await waitFor(() => expect(screen.getByLabelText('transcript')).toHaveValue('bee'));
+    resolvers[0]({ candidateId: 'cand-a', transcript: 'ay', durationSeconds: 1, sampleRate: 24_000, qualityWarnings: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByLabelText('transcript')).toHaveValue('bee');
+    await waitFor(() => expect(cont).toBeEnabled());
+    fireEvent.click(cont);
+    expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ candidateId: 'cand-b', transcript: 'bee' }));
+  });
+
+  it('keeps Continue disabled while any ingest is outstanding', async () => {
+    const resolvers: Array<(v: unknown) => void> = [];
+    for (let i = 0; i < 2; i++) cloneVoiceSample.mockImplementationOnce(() => new Promise((r) => { resolvers.push(r); }));
+    render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
+    const input = screen.getByLabelText(/upload audio/i);
+    const pick = (n: string) => fireEvent.change(input, { target: { files: [new File([new Uint8Array([1])], n, { type: 'audio/wav' })] } });
+    pick('a.wav');
+    await waitFor(() => expect(resolvers).toHaveLength(1));
+    (input as HTMLInputElement).disabled = false;
+    pick('b.wav');
+    await waitFor(() => expect(resolvers).toHaveLength(2));
+    fireEvent.change(screen.getByLabelText(/person/i), { target: { value: 'Mum' } });
+    fireEvent.click(screen.getByLabelText(/i attest/i));
+    const cont = screen.getByRole('button', { name: /continue/i });
+    // B (the latest) resolves first; A is still outstanding.
+    resolvers[1]({ candidateId: 'cand-b', transcript: 'bee', durationSeconds: 1, sampleRate: 24_000, qualityWarnings: [] });
+    await waitFor(() => expect(screen.getByLabelText('transcript')).toHaveValue('bee'));
+    expect(cont).toBeDisabled();
+    resolvers[0]({ candidateId: 'cand-a', transcript: 'ay', durationSeconds: 1, sampleRate: 24_000, qualityWarnings: [] });
+    await waitFor(() => expect(cont).toBeEnabled());
+  });
+
   /* #1836 — the transcript box is editable, so the edit has to leave the
      panel; otherwise a correction is silently discarded and the clone is
      still distilled against the raw Whisper text. */
