@@ -2974,7 +2974,14 @@ export async function synthesiseChapter(
        full-ceiling timeout burns 600s of the 720s CHAPTER_NO_PROGRESS_MS
        budget (generation.ts sizes that default deliberately above this
        ceiling) — raising SIDECAR_CALL_TIMEOUT_MS or lowering the watchdog
-       makes the stall guard fire before this fail-soft path is reached. */
+       makes the stall guard fire before this fail-soft path is reached.
+       The #4568 design wait below runs BEFORE and OUTSIDE that ceiling, so
+       its bound (QWEN_EVICT_DESIGN_WAIT_MS, 180s) adds to the `/unload`'s
+       rather than sharing it: a timed-out wait plus a full-ceiling `/unload`
+       is 780s, which can exceed the 720s watchdog. Only when a design holds
+       the count for the whole 180s AND the `/unload` queues >540s on
+       `_synth_lock`; the watchdog then aborts the chapter before this
+       fail-soft path is reached. */
     try {
       /* #4568 — wait outside the ceiling (see waitForDesignBeforeQwenEvict). */
       await waitForDesignBeforeQwenEvict(signal);

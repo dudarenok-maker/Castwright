@@ -158,8 +158,9 @@ describe('waitForDesignIdle', () => {
     });
   });
 
-  it('pins the bound under the 600 s call ceiling and the 720 s stall watchdog', () => {
+  it('pins the 180 s wait bound (below the 720 s stall watchdog on its own) and the 1 s poll', () => {
     expect(QWEN_EVICT_DESIGN_WAIT_MS).toBe(180_000);
+    expect(QWEN_EVICT_DESIGN_WAIT_MS).toBeLessThan(720_000);
     expect(QWEN_EVICT_DESIGN_POLL_MS).toBe(1_000);
   });
 });

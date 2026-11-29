@@ -5,10 +5,15 @@
    waits and reports; what to do on a timeout is the caller's. */
 import { inFlightDesignMintCounts } from '../gpu/active-generation-gate.js';
 
-/* 180 s: a voice design is a minutes-scale op, and the Qwen evict sits inside
-   `withCallTimeout` (default ceiling 600 s) and outside `withHeartbeat`, so the wait
-   counts against the 720 s `CHAPTER_NO_PROGRESS_MS` stall watchdog. This stays well
-   under both, leaving the rest for the `/unload` itself. */
+/* 180 s: a voice design is a minutes-scale op. The wait runs before, and outside, the
+   `/unload`'s `withCallTimeout` (default ceiling 600 s) and outside `withHeartbeat`, so
+   it counts against the 720 s `CHAPTER_NO_PROGRESS_MS` stall watchdog on its own, and
+   the `/unload` then gets its own full ceiling. The two do not share a budget: a
+   timed-out wait plus a full-ceiling `/unload` is 180 + 600 = 780 s, which can exceed
+   the watchdog. That needs a design holding the count for the whole 180 s AND the
+   `/unload` queuing on the sidecar's `_synth_lock` for more than 540 s (longer than any
+   observed legitimate batch, ~5 min); then the watchdog aborts the chapter with a
+   `generationError` before the fail-soft path is reached. */
 export const QWEN_EVICT_DESIGN_WAIT_MS = 180_000;
 export const QWEN_EVICT_DESIGN_POLL_MS = 1_000;
 
