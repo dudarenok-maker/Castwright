@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="170" data-publish-id="f7877cf9b7a0"></div>
+  <div hidden data-published-as="171" data-publish-id="7c87e547474b"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -990,7 +990,7 @@
         <p>The automated tests prove the unload POST&#39;s shape against fakes and sockets: the JSON body <code>{"model": "&lt;id&gt;"}</code>, a 404 or a 200 with an <code>error</code> body counted as a failure, and the model staying in the served set. The measured table behind it (llama-server build 12823, llama-swap v277) was CPU-only, so nothing has watched Castwright&#39;s unload give VRAM back on a real card.</p>
         <ul>
         <li><strong>The unload frees the card.</strong> Run llama-server in router mode with a GPU model, add it as an analyzer endpoint (GPU card set to that card, Unload URL <code>http://127.0.0.1:9931/models/unload</code>), and run a short analysis so the model is loaded. Then start a voice job that needs that card&#39;s memory. <code>nvidia-smi --query-gpu=memory.used --format=csv</code> must drop by about the model&#39;s size after Castwright&#39;s unload, <code>GET /v1/models</code> on the server must report that model&#39;s status as <code>unloaded</code>, and <code>logs/server.log</code> must show <code>no longer holds &lt;model&gt; (HTTP 200)</code>.</li>
-        <li><strong>A mistyped Unload URL shows as not unloaded.</strong> Change the Unload URL to a wrong route on the same server (for example <code>/models/unloadx</code>) and repeat. The model must stay on the card, and the log must show <code>unload request &#8230; returned 404</code> (a warning, not the <code>no longer holds</code> line); the give-up note, if the voice job is still short of memory, must say every unload request failed.</li>
+        <li><strong>A mistyped Unload URL shows as not unloaded.</strong> First run the short analysis again, so the model is loaded and Castwright has recorded it as served by the endpoint (bullet 1 unloaded it and removed it from that record). Then change the Unload URL to a wrong route on the same server (for example <code>/models/unloadx</code>) and start a voice job that needs the card&#39;s memory. Observe both: Castwright reports the model as not unloaded (<code>logs/server.log</code> shows <code>unload request &#8230; returned 404</code>, a warning, not the <code>no longer holds</code> line; and the give-up note, if the voice job is still short of memory, says every unload request failed), AND the model is still on the card (<code>GET /v1/models</code> reports its status as <code>loaded</code>, and <code>nvidia-smi --query-gpu=memory.used --format=csv</code> still shows its VRAM held). The log line alone is not enough: without the re-run no model is loaded and the line appears anyway.</li>
         </ul>
         <p class="src">a GPU card shared by the router-mode llama-server and the TTS sidecar, with a model large enough that its VRAM is visible in <code>nvidia-smi</code> &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/4980">#4980</a> &#183; criteria in this row</p>
       </div>

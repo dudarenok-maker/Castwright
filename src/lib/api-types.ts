@@ -123,11 +123,13 @@ export interface paths {
          * @description #3084 — adds an endpoint to user settings. `contextTokens` is required.
          *     `gpu` defaults to `any` for a localhost / 127.0.0.1 / ::1 base URL,
          *     else `none`. An `unloadUrl` must share the base URL's origin and may
-         *     contain `{model}`; Castwright POSTs it with the JSON body
-         *     `{"model": "<model id>"}` (#4980). A `baseUrl` whose path ends in
-         *     `/chat/completions`, `/completions` or `/models` is refused with a
-         *     field issue at `baseUrl` (#4980); a saved endpoint that already has
-         *     one keeps loading. The response is the GET /api/user/settings body;
+         *     contain `{model}`; Castwright POSTs it once per model that has served
+         *     the endpoint since it started, with the JSON body
+         *     `{"model": "<model id>"}`, or `{}` when none has (#4980). A new or
+         *     changed `baseUrl` whose path ends in `/chat/completions`,
+         *     `/completions` or `/models` (any case) is refused with a field issue
+         *     at `baseUrl` (#4980); a saved endpoint that already has one keeps
+         *     loading and stays editable while its URL is untouched. The response is the GET /api/user/settings body;
          *     API keys are never returned. Endpoints are NOT writable through
          *     PUT /api/user/settings.
          */
