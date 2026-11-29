@@ -1017,6 +1017,38 @@ describe('Layout — edits are gated while the slices do not hold the stage book
     open(store, 'b1');
     await expectInteractive();
   });
+
+  /* A re-parse clears the pair and the manuscript and leaves the old book's rows
+     and change log behind; an empty read of another book must not name that
+     book over them, or the writers that ask the pair treat A's residue as its own. */
+  it("does not name the empty book over a re-parsed book's leftover rows and change log", async () => {
+    getBookStateMock.mockResolvedValueOnce(null);
+    const store = makeStore();
+    store.dispatch(hydrateFor('a'));
+    store.dispatch(
+      chaptersSlice.actions.hydrateFromBookState({
+        bookId: 'a',
+        chapters: [
+          { id: 1, title: 'A one', duration: '00:01:00', state: 'done', progress: 1, characters: {} },
+          { id: 2, title: 'A two', duration: '00:01:00', state: 'done', progress: 1, characters: {} },
+        ] as never,
+        completedSlugs: [],
+        characters: [],
+      }),
+    );
+    store.dispatch(changeLogActions.appendLogEvent({ id: 'a-evt', type: 'import' } as never));
+    store.dispatch(manuscriptActions.reset());
+    expect(store.getState().loadedBook.loadedBookId).toBeNull();
+    expect(store.getState().chapters.chapters).toHaveLength(2);
+
+    open(store, 'b1');
+    renderWithView(store);
+    await waitFor(() => expect(getBookStateMock).toHaveBeenCalled());
+    await waitFor(() => expect(store.getState().chapters.currentBookId).toBe('b1'));
+
+    expect(store.getState().chapters.chapters).toEqual([]);
+    expect(store.getState().changeLog.events).toEqual([]);
+  });
 });
 
 /* #3519 — Layout renders the profile drawer and other editing surfaces outside
@@ -3212,7 +3244,8 @@ describe('Layout — A/B player routing (plan 286)', () => {
   const S = (ids: ReturnType<typeof entry>[], rev = 1) => ({ bookId: 'b1', fileId: F1, rev, pending: ids, dismissed: [], acceptedSelections: {}, timeline: {} });
   /* RevisionDiffPlayer requires a resolved `chapter` to render (its own
      tests always pass one); getBookState resolves null below so Layout
-     never hydrates chapters from the server, so seed them directly. */
+     never hydrates chapters from the server, so seed them directly, once
+     the empty read has landed. */
   const testChapter = (id: number): Chapter =>
     ({ id, title: `Chapter ${id}`, duration: '00:05:00', state: 'done', progress: 1, characters: {} } as Chapter);
   async function mounted(pending: ReturnType<typeof entry>[], middleware: Middleware[] = [revisionPlayerMiddleware]) {
@@ -3221,10 +3254,11 @@ describe('Layout — A/B player routing (plan 286)', () => {
     getChapterAudioPreviousMock.mockResolvedValue(null);
     const store = makeStore(middleware); // the production watcher by default, so toast assertions can fail
     openAt(store, 'b1');
-    store.dispatch(chaptersSlice.actions.setChapters([testChapter(3), testChapter(5)]));
     renderLayoutAt(store, 'b1');
     await waitFor(() => expect(getBookStateMock).toHaveBeenCalled());
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); // let the null hydrate land first
+    /* After it: the empty read empties the chapter rows it names the book over. */
+    act(() => { store.dispatch(chaptersSlice.actions.setChapters([testChapter(3), testChapter(5)])); });
     /* The null hydrate leaves manuscript.bookId unset; a loaded book has it, and
        the preview Approve's change-log append is gated on it (#3400 review 2). */
     act(() => { store.dispatch(manuscriptSlice.actions.hydrateFromBookState({ state: { bookId: 'b1', manuscriptId: 'mns_b1', title: 'Book b1' } as never, sentences: null })); });

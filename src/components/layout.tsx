@@ -1033,10 +1033,12 @@ export function Layout() {
                  (selectHeldBookId). */
               const live = store.getState();
               const held = selectHeldBookId(live);
-              /* Nothing held and no manuscript either (a fresh boot, the empty
-                 slices after a re-parse): the slices are empty already, so
-                 stamping this book on them only names it in the pair (and in
-                 the rows' record), which writers ask. A manuscript with no
+              /* Nothing held and no manuscript either (a fresh boot, or the
+                 manuscript and cast cleared by a re-parse or a replace): the
+                 reset names this book in the pair (and in the rows' record),
+                 which writers ask. A re-parse leaves the old book's chapter
+                 rows and change log behind, so they are emptied too, or the
+                 stamp would name this book over them. A manuscript with no
                  book is an upload's. */
               const nothingAtAll =
                 held === null &&
@@ -1046,7 +1048,15 @@ export function Layout() {
                 resetBookSlices(dispatch, bookId);
               } else if (nothingAtAll) {
                 dispatch(manuscriptActions.resetForBook(bookId));
-                dispatch(chaptersActions.setCurrentBookId(bookId));
+                dispatch(changeLogActions.hydrateFromBookState(null));
+                dispatch(
+                  chaptersActions.hydrateFromBookState({
+                    bookId,
+                    chapters: [],
+                    completedSlugs: [],
+                    characters: [],
+                  }),
+                );
               }
               setEmptyReadBookId(bookId);
             }
