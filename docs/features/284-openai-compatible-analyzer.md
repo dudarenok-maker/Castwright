@@ -109,7 +109,8 @@ The full list is in the implementation plan; each wave's tasks name their test f
   - Payload merge, protected keys and redaction.
   - Key-origin matching.
 - **Routes (server).** Endpoint CRUD refusals, the key write, Detect, the catalog, and the Test action's `enforced` / `ignored` / `rejected` records.
-- **Eviction (server).** Same-card only, never while in flight, and a capacity re-probe after unload.
+- **Eviction (server).** Same-card only, never while in flight, and a capacity re-probe after unload. A 404 or a 2xx `error` body is a failure, except a non-2xx whose JSON error says `not running` / `not loaded` (the server no longer holds the model: forgotten, neither freed nor failed); the POST body names the model, `{}` when none has served, and not after a per-model POST in the same admission (#4980).
+- **Base URL and listings (#4980).** A base URL ending in `/chat/completions`, `/completions` or `/models` is refused on save (when new or changed, any case) but still loads and stays editable when stored; a 404 or a 200 without a model list names the Base URL / model name; Detect on a router-mode llama-server asks before loading.
 - **Persona generation (server and frontend).**
   - The runner's free-text path, and each transport's free-text wire shape against a stage-request control.
   - The persona engine knob's grammar, pinned to the shared id case table.

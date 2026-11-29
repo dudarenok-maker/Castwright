@@ -9,8 +9,9 @@ void main() {
         bookId: bookId, title: title, artPath: artPath, currentBookId: currentBookId,
         ensureDetail: (b) async => log.add('ensureDetail:$b'),
         coverThumbPath: (b) async { log.add('coverThumbPath:$b'); return '/art/$b.jpg'; },
-        saveNow: () async => log.add('saveNow'),
+        saveIfChanged: () async => log.add('saveIfChanged'),
         syncBook: (b) async => log.add('syncBook:$b'),
+        syncLeavingBook: (b) async => log.add('syncLeavingBook:$b'),
         switchBook: (b, t, a) async => log.add('switchBook:$b:$t:$a'),
         openBook: (b, t, a) async => log.add('openBook:$b:$t:$a'),
         markPlayed: (b) async => log.add('markPlayed:$b'),
@@ -25,11 +26,13 @@ void main() {
     expect(h.log, ['ensureDetail:A', 'openBook:A:Book A:/art/a.jpg', 'markPlayed:A', 'syncBook:A']);
   });
 
-  test('switch: saveNow → push outgoing → switch (fresh position), then reconcile', () async {
+  // #4722: the save skips an unchanged position, so a pulled row the player
+  // could not adopt survives; the outgoing sync never moves the player.
+  test('switch: saveIfChanged → sync outgoing (row only) → switch, then reconcile', () async {
     final h = harness();
     await h.run('B', title: 'Book B', artPath: '/art/b.jpg', currentBookId: 'A');
     expect(h.log, [
-      'ensureDetail:B', 'saveNow', 'syncBook:A',
+      'ensureDetail:B', 'saveIfChanged', 'syncLeavingBook:A',
       'switchBook:B:Book B:/art/b.jpg', 'markPlayed:B', 'syncBook:B',
     ]);
   });

@@ -42,6 +42,19 @@ describe('mock analyzer endpoint API', () => {
     ).toBe('unload-off-origin');
   });
 
+  it('refuses a new or changed Base URL that ends in the route, like the server; a stored one stays editable (#4980, M6)', async () => {
+    const r = await refusal(api.createAnalyzerEndpoint(input('m-route', 'http://127.0.0.1:8080/V1/Chat/Completions')));
+    expect(r.code).toBe('invalid');
+    expect(r.issues).toEqual([{ path: ['baseUrl'], message: 'Base URL should stop before /chat/completions, e.g. http://127.0.0.1:8080/v1.' }]);
+    await api.createAnalyzerEndpoint(input('m-route-ok', 'http://127.0.0.1:8080/v1'));
+    expect((await refusal(api.updateAnalyzerEndpoint('m-route-ok', input('m-route-ok', 'http://127.0.0.1:8080/v1/models')))).code).toBe('invalid');
+    /* A stored URL that predates the check: seed it directly, then edit something else. */
+    const existing = (await api.getUserSettings()).analyzerEndpoints ?? [];
+    _setMockUserSettingsForTest({ analyzerEndpoints: [...existing, { ...input('m-route-old', 'https://nas/models'), gpu: 'none' } as never] });
+    const edited = await api.updateAnalyzerEndpoint('m-route-old', { ...input('m-route-old', 'https://nas/models'), name: 'Renamed' });
+    expect(edited.analyzerEndpoints?.find((e) => e.id === 'm-route-old')?.name).toBe('Renamed');
+  });
+
   it('key status follows the origin; the key is never returned', async () => {
     await api.createAnalyzerEndpoint(input('m-key'));
     const withKey = await api.putAnalyzerEndpointKey('m-key', 'sk-mock-secret-1234');
