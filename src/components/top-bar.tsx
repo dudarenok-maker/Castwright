@@ -7,6 +7,7 @@ import {
   IconWarning,
   IconMenu,
   IconCheck,
+  IconLayers,
   CastwaveMark,
 } from '../lib/icons';
 import { Avatar } from './primitives';
@@ -301,7 +302,8 @@ interface TopBarProps {
   statusDetail: StatusDetail;
   /** Plan 102 — workspace queue count. When > 0, renders a compact chip in
       the top-right cluster that opens the global queue modal on click. When
-      0, the chip is hidden. */
+      0, the chip is hidden. Below 412 px the chip is hidden and this count
+      also drives the menu drawer's Generation queue row (#4879). */
   queueCount?: number;
   /** Plan 102 — click handler for the queue chip; dispatched by Layout. */
   onOpenQueue?: () => void;
@@ -374,8 +376,9 @@ export function TopBar({
      Mechanism: the central nav + pill cluster sits inside an
      `overflow-x-auto` flex container — on desktop it fits the row; on
      phones it becomes a horizontally-swipeable strip with the same
-     ordering. Logo + projectTitle + theme + avatar stay anchored at the
-     edges via shrink-0. This keeps the DOM single-render (unit tests
+     ordering. Logo, theme and avatar stay anchored at the edges via
+     shrink-0; the projectTitle button carries no shrink-0 and flexes
+     (its text truncates) instead. This keeps the DOM single-render (unit tests
      that getByTestId continue to find exactly one analysis-pill /
      generation-pill / tab button — no dual-render breakage).
 
@@ -389,12 +392,13 @@ export function TopBar({
           tip a hair past the 412px phone viewport (a 9px overflow that surfaced
           only on the Linux mobile-chrome runner, where font metrics render
           wider than Windows/macOS); the middle strip already scrolls. Paired
-          with hiding the redundant VersionPill on phone (below) so the clip is
-          pure insurance and never cuts a visible control (Admin, Help, Theme and
-          Account live in the phone drawer, not inline, below `sm`). clip (not hidden)
-          leaves the y-axis visible so the portaled status/account popovers are
-          unaffected. Caught by e2e/responsive/baseline.spec.ts at Pixel-7. */}
-      <div className="max-w-[1500px] mx-auto px-3 sm:px-6 h-16 flex items-center gap-3 sm:gap-8 overflow-x-clip">
+          with hiding the redundant VersionPill below 2xl (below) so the clip is
+          pure insurance and, from 412 px up, never cuts a visible control (Admin,
+          Help, Theme and Account live in the phone drawer, not inline, below `sm`);
+          below 412 px the queue chip moves into the drawer too (#4879). clip (not
+          hidden) leaves the y-axis visible so the portaled status/account popovers
+          are unaffected. Caught by e2e/responsive/baseline.spec.ts at Pixel-7. */}
+      <div className="max-w-[1500px] mx-auto px-3 md:px-6 h-16 flex items-center gap-2 sm:gap-1 md:gap-2 lg:gap-3 xl:gap-4 2xl:gap-8 overflow-x-clip">
         <NavDrawer
           stage={stage}
           view={view}
@@ -405,6 +409,8 @@ export function TopBar({
           adminActive={stage === 'admin'}
           onOpenAccount={onOpenAccount}
           userDisplayName={userDisplayName}
+          queueCount={queueCount}
+          onOpenQueue={onOpenQueue}
         />
         <button
           onClick={onHome}
@@ -412,32 +418,42 @@ export function TopBar({
           className="font-bold text-base tracking-tight inline-flex items-center gap-2 hover:opacity-80 transition-opacity shrink-0 min-h-[44px]"
         >
           <CastwaveMark className="w-6 h-6 shrink-0" aria-hidden="true" />
-          {/* Wordmark text hidden on phone (#916) — the mark alone is the home
-              affordance there; this reclaims ~85px so the right cluster fits. */}
-          <span className="hidden sm:inline">Castwright</span>
+          {/* Wordmark text hidden below 2xl (#916, #4691; owner decision 2026-11-28)
+              — the mark alone is the home affordance there; this reclaims ~85px so
+              the right cluster fits (Help / Theme / Account stay inline from sm up)
+              and all six tabs fit from 1280 during a render. */}
+          <span className="hidden 2xl:inline">Castwright</span>
         </button>
+        {/* The title is the one flexing item, but it keeps a floor (owner decision
+            2026-11-28): >= 44px (the touch target) and room for the `/`, the
+            arrow (md+) and a few characters + ellipsis, so it never collapses to
+            nothing nor lets its `/` / arrow spill over the next control. */}
         {projectTitle && (
           <button
             onClick={onTitleClick ?? onHome}
-            className="flex items-center gap-2 text-sm text-ink/60 hover:text-ink transition-colors min-w-0 min-h-[44px] shrink-0"
+            title={projectTitle}
+            data-testid="topbar-title"
+            className="flex items-center gap-2 text-sm text-ink/60 hover:text-ink transition-colors min-w-[44px] md:min-w-[64px] min-h-[44px]"
           >
             <span className="text-ink/40 shrink-0">/</span>
-            <span className="font-medium text-ink truncate max-w-[140px] sm:max-w-none">
+            <span className="font-medium text-ink truncate min-w-[3ch] max-w-[140px] lg:max-w-[240px] xl:max-w-none">
               {projectTitle}
             </span>
-            <IconArrowLeft className="w-3.5 h-3.5 text-ink/40 shrink-0 hidden sm:inline" />
+            <IconArrowLeft className="w-3.5 h-3.5 text-ink/40 shrink-0 hidden md:inline" />
           </button>
         )}
         {/* Middle scrollable strip — flex-1 + overflow-x-auto so it claims
-            the leftover space and scrolls horizontally when narrow. */}
-        <div className="flex-1 min-w-0 flex items-center gap-3 overflow-x-auto scrollbar-thin">
+            the leftover space and scrolls horizontally when narrow. From xl it
+            takes its full tab width (xl:min-w-max) and the book title gives way
+            instead, so no inline tab is ever scrolled out of sight (#4691). */}
+        <div className="flex-1 min-w-0 xl:min-w-max flex items-center gap-3 overflow-x-auto scrollbar-thin">
           {stage === 'ready' && (
             <nav className="hidden xl:flex items-center gap-1 bg-ink/4 rounded-full p-1 shrink-0">
               {TABS.map((t) => (
                 <button
                   key={t.id}
                   onClick={() => setView(t.id)}
-                  className={`px-4 py-1.5 min-h-[44px] fine-pointer:min-h-0 rounded-full text-sm font-medium transition-colors ${view === t.id ? 'bg-white text-ink shadow-card' : 'text-ink/60 hover:text-ink'}`}
+                  className={`px-3 2xl:px-4 py-1.5 min-h-[44px] fine-pointer:min-h-0 rounded-full text-sm font-medium transition-colors ${view === t.id ? 'bg-white text-ink shadow-card' : 'text-ink/60 hover:text-ink'}`}
                 >
                   {t.label}
                 </button>
@@ -450,7 +466,7 @@ export function TopBar({
                 <button
                   key={t.id}
                   onClick={() => onGlobal(t.id)}
-                  className={`px-4 py-1.5 min-h-[44px] fine-pointer:min-h-0 rounded-full text-sm font-medium transition-colors ${stage === t.id ? 'bg-white text-ink shadow-card' : 'text-ink/60 hover:text-ink'}`}
+                  className={`px-3 2xl:px-4 py-1.5 min-h-[44px] fine-pointer:min-h-0 rounded-full text-sm font-medium transition-colors ${stage === t.id ? 'bg-white text-ink shadow-card' : 'text-ink/60 hover:text-ink'}`}
                 >
                   {t.label}
                 </button>
@@ -470,7 +486,7 @@ export function TopBar({
             <StatusPill summary={statusSummary} detail={statusDetail} />
           </div>
         )}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-1 md:gap-2 lg:gap-3 shrink-0">
           {/* On phone the Admin pill moves into the hamburger drawer (#916) on
               EVERY stage (#4567: the drawer now exists on no-nav stages too, and
               its trigger would otherwise push an inline pill off-screen). sm+
@@ -478,6 +494,8 @@ export function TopBar({
           <span className="hidden sm:inline-flex">
             <AdminPill onClick={onOpenAdmin} active={stage === 'admin'} />
           </span>
+          {/* #4879 (owner decision 2026-11-28) — hidden below 412 px, where the
+              drawer's "Generation queue" row takes over. */}
           {(queueCount ?? 0) > 0 && onOpenQueue && (
             <button
               type="button"
@@ -485,15 +503,17 @@ export function TopBar({
               aria-label={`Generation queue — ${queueCount} pending`}
               title="Generation queue"
               data-testid="topbar-queue-chip"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-peach/15 hover:bg-peach/25 text-magenta text-xs font-semibold min-h-[44px] fine-pointer:min-h-0"
+              className="hidden min-[412px]:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-peach/15 hover:bg-peach/25 text-magenta text-xs font-semibold min-h-[44px] fine-pointer:min-h-0"
             >
-              Queue · {queueCount}
+              <IconLayers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              {queueCount}
             </button>
           )}
-          {/* Hidden on phone — the version is also in the footer + Account, and
-              dropping it here gives the book-route top bar comfortable margin at
-              the 412px viewport (see overflow-x-clip note above). */}
-          <span className="hidden sm:inline-flex">
+          {/* Hidden below 2xl (#4691; owner decision 2026-11-28) — the version is also
+              in the footer + Account, and dropping it here gives the book-route top
+              bar room for Help / Theme / Account and every tab (see overflow-x-clip
+              note above). */}
+          <span className="hidden 2xl:inline-flex">
             <VersionPill onClick={onOpenAccount} />
           </span>
           {/* Below sm, Help / Theme / Account live in the drawer rows on every
@@ -529,7 +549,9 @@ export function TopBar({
    selectors). #4567: the trigger now exists on EVERY stage — `xl:hidden` on
    nav stages (unchanged), `sm:hidden` on no-nav stages (upload / analysing /
    confirm), where the drawer hosts the phone-only Help / Theme / Account
-   rows in place of inline controls the 412px viewport clips. */
+   rows in place of inline controls the 412px viewport clips. #4879: below
+   412 px it also hosts the "Generation queue" row that replaces the inline
+   queue chip, on every stage, while something is queued. */
 function NavDrawer({
   stage,
   view,
@@ -540,6 +562,8 @@ function NavDrawer({
   adminActive,
   onOpenAccount,
   userDisplayName,
+  queueCount,
+  onOpenQueue,
 }: {
   stage: Stage['kind'];
   view: View | null;
@@ -550,6 +574,8 @@ function NavDrawer({
   adminActive: boolean;
   onOpenAccount: () => void;
   userDisplayName: string;
+  queueCount?: number;
+  onOpenQueue?: () => void;
 }) {
   const dispatch = useAppDispatch();
   const [open, setOpen] = useState(false);
@@ -682,6 +708,22 @@ function NavDrawer({
                 <span>Admin</span>
                 {adminActive && <IconCheck className="w-4 h-4 shrink-0" />}
               </button>
+              {/* #4879 — the queue chip's stand-in below 412 px, shown on the
+                  same condition as the chip and hidden exactly where the chip
+                  appears. No divider: the Admin row is always above it here. */}
+              {(queueCount ?? 0) > 0 && onOpenQueue && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="nav-drawer-link-queue"
+                  aria-label={`Generation queue — ${queueCount} pending`}
+                  onClick={() => select(onOpenQueue)}
+                  className="min-[412px]:hidden w-full min-h-[44px] flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl text-sm font-medium text-left transition-colors text-ink/70 hover:bg-ink/5"
+                >
+                  <span>Generation queue</span>
+                  <span>{queueCount}</span>
+                </button>
+              )}
               {/* #4567 — phone-only replacement cluster for the three controls
                   overflow-x-clip hides below `sm` on every stage: Help (same
                   rows as HelpMenu), Theme (plan 41 logic imported from

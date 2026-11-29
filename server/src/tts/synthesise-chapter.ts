@@ -56,6 +56,7 @@ import {
   entryDir,
   type VoiceLibraryEntry,
 } from '../workspace/voice-library.js';
+import { masterOwnerUuid } from '../workspace/clone-master.js';
 import { purgeCloneArtifacts, evictSidecarVoice } from '../workspace/purge-clone-artifacts.js';
 import { deriveEngineArtifact } from './derive-engine-artifact.js';
 import { currentQwenBaseModel } from './model-paths.js';
@@ -917,7 +918,7 @@ export function resolveNarratorCharacterId(
 /** One group per sentence. Plan 70d — earlier code folded consecutive
     same-speaker sentences into one synth call to cut HTTP roundtrips.
     Two production failures pushed us to per-sentence:
-      1. A 207-sentence narrator block on the canonical The Hollow Tide book
+      1. A 207-sentence narrator block on the canonical book, The Hollow Tide
          folded into one Kokoro call that ran longer than the 30 s
          "Worker has gone quiet" client watchdog, then either timed out
          on the model side or hung at very large context sizes — never
@@ -1094,7 +1095,8 @@ async function readMasterPcmDefault(
      gets the same throwing safeSegment() pre-filter + sanitizeIdSegment()
      CodeQL-recognized transform + assertContained() containment check
      before it's joined onto disk. */
-  const dir = entryDir(uuid);
+  // #4952 — a linked copy's `master` is its original clone's: the clip is in the clone's folder.
+  const dir = entryDir(masterOwnerUuid(entry, uuid));
   const clipPath = join(dir, sanitizeIdSegment(safeSegment(entry.master.clipFile)));
   assertContained(dir, clipPath);
   const raw = await readFile(clipPath);
@@ -2930,7 +2932,7 @@ export async function synthesiseChapter(
        own error. NOT always, though — a wrong/proxied SIDECAR_URL can 5xx
        `/unload` while the synth path is perfectly healthy, in which case
        Coqui really does load on top of a resident Qwen and an 8 GB card can
-       OOM. That residue is what on-box register row A19 exists to settle;
+       OOM. That residue is what on-box register row A19 (removed from the register 2026-11-28 by owner ruling, #4883) existed to settle;
        if it shows a recycle storm rather than a clean render or a specific
        sidecar error, this policy is the thing to revisit. Fail-soft +
        abort-rethrow mirror clone-voice-resolver.ts's best-effort self-heal.

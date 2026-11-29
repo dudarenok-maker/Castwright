@@ -9,7 +9,7 @@
    the router exactly as app.ts does. */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
@@ -1347,6 +1347,110 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
     // Nothing erased pre-confirm.
     expect(existsSync(artifacts.entryDir)).toBe(true);
     expect(existsSync(artifacts.ptPath)).toBe(true);
+  });
+
+  /* #4952 — deleting a clone revokes and erases its linked copies (owner decision), so
+     the confirm must name the books using any copy, and a confirmed delete must leave
+     those books no dangling reference to an erased voice. */
+  it('an unused clone whose linked copy is used by a book: 409 names that book; confirmed delete revokes + erases the copy', async () => {
+    const cloneArtifacts = await seedFullVoiceArtifacts('clone-del');
+    const copyArtifacts = await seedFullVoiceArtifacts('copy-del');
+    await vl.updateEntry('clone-del', (e) =>
+      e
+        ? {
+            ...e,
+            provenance: 'cloned',
+            consent: {
+              personName: 'Dad',
+              relationship: 'family-with-permission',
+              permittedUse: 'personal',
+              attestedAt: '2026-01-01T00:00:00.000Z',
+              attestedBy: 'me',
+            },
+          }
+        : null,
+    );
+    await vl.updateEntry('copy-del', (e) =>
+      e
+        ? {
+            ...e,
+            name: 'Copy',
+            provenance: 'cloned',
+            clonedFrom: 'clone-del',
+            consent: {
+              personName: 'Dad',
+              relationship: 'family-with-permission',
+              permittedUse: 'personal',
+              attestedAt: '2026-01-01T00:00:00.000Z',
+              attestedBy: 'me',
+            },
+          }
+        : null,
+    );
+    const copyBookDir = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-copy-user', [
+      {
+        id: 'char-marlow',
+        name: 'Marlow',
+        overrideTtsVoices: { qwen: { name: 'qwen-copy-del', libraryUuid: 'copy-del', provenance: 'designed' } },
+      },
+    ]);
+
+    const first = await request(app).delete('/api/voice-library/clone-del');
+    expect(first.status).toBe(409);
+    expect(first.body.usage).toEqual([
+      {
+        bookId: 'book-copy-user',
+        bookTitle: 'Book One',
+        characterId: 'char-marlow',
+        characterName: 'Marlow',
+        viaCopy: { voiceUuid: 'copy-del', name: 'Copy' },
+      },
+    ]);
+    expect(existsSync(copyArtifacts.ptPath)).toBe(true);
+    expect(existsSync(cloneArtifacts.ptPath)).toBe(true);
+
+    const confirmed = await request(app).delete('/api/voice-library/clone-del?confirm=1');
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body).toEqual({ deleted: true });
+    expect(existsSync(cloneArtifacts.entryDir)).toBe(false);
+    expect(existsSync(copyArtifacts.ptPath)).toBe(false);
+    expect((await vl.readEntry('copy-del'))?.consent?.revokedAt).toBeTruthy();
+    // the book no longer points at the erased copy
+    const cast = JSON.parse(
+      readFileSync(paths.castJsonPath(copyBookDir), 'utf8'),
+    ) as { characters: Array<{ overrideTtsVoices?: { qwen?: unknown } }> };
+    expect(cast.characters[0].overrideTtsVoices?.qwen).toBeUndefined();
+  });
+
+  it("DELETE of a clone waits for a linked copy's library-voice lock (clone -> copy), so an assign on the copy cannot slip in", async () => {
+    await seedFullVoiceArtifacts('clone-lk');
+    await seedFullVoiceArtifacts('copy-lk');
+    const consent = {
+      personName: 'Dad',
+      relationship: 'family-with-permission' as const,
+      permittedUse: 'personal' as const,
+      attestedAt: '2026-01-01T00:00:00.000Z',
+      attestedBy: 'me',
+    };
+    await vl.updateEntry('clone-lk', (e) => (e ? { ...e, provenance: 'cloned', consent } : null));
+    await vl.updateEntry('copy-lk', (e) =>
+      e ? { ...e, provenance: 'cloned', consent, clonedFrom: 'clone-lk' } : null,
+    );
+    const { withLibraryVoiceLock } = await import('../workspace/cast-lock.js');
+    let release!: () => void;
+    const held = withLibraryVoiceLock('copy-lk', () => new Promise<void>((r) => (release = r)));
+    let done = false;
+    const pending = request(app)
+      .delete('/api/voice-library/clone-lk')
+      .then((r) => {
+        done = true;
+        return r;
+      });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(done).toBe(false);
+    release();
+    await held;
+    expect((await pending).status).toBe(200);
   });
 
   /* #3625 pass 6 (🟠1): a book whose state.json is mid-write (a rotating write
@@ -3136,6 +3240,71 @@ describe('POST /:uuid/assign — per-engine readiness gate (#1933)', () => {
     expect(res.body.error).toMatch(/Coqui XTTS v2/);
   });
 
+  /* #4952 — a linked copy of a clone has no master of its own and borrows the clone's:
+     a Coqui-routed assign of the copy must not be refused `no-clip` while the clone's
+     clip is on disk; and when the clone's clip is gone it is still refused. */
+  it("T11b — a coqui-routed assign of a LINKED COPY uses the original clone's recording (not refused no-clip)", async () => {
+    await vl.writeEntry(
+      makeEntry({
+        voiceUuid: 't11b-clone',
+        provenance: 'cloned',
+        master: masterWith('hello there'),
+        engines: {},
+        consent: baseConsent,
+      }),
+    );
+    writeMasterClip('t11b-clone');
+    await vl.writeEntry(
+      makeEntry({
+        voiceUuid: 't11b-copy',
+        provenance: 'cloned',
+        clonedFrom: 't11b-clone',
+        engines: {},
+        consent: baseConsent,
+      }),
+    );
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-t11b', [
+      { id: 'char-t11b', name: 'CharT11b', ttsEngine: 'coqui' },
+    ]);
+
+    const res = await request(app)
+      .post('/api/voice-library/t11b-copy/assign')
+      .send({ bookId: 'book-t11b', characterId: 'char-t11b' });
+
+    expect(res.status).toBe(200);
+  });
+
+  it('T11c — a linked copy whose original clone has no recording on disk is still refused no-clip', async () => {
+    await vl.writeEntry(
+      makeEntry({
+        voiceUuid: 't11c-clone',
+        provenance: 'cloned',
+        master: masterWith('hello there'),
+        engines: {},
+        consent: baseConsent,
+      }),
+    ); // master declared, clip never written
+    await vl.writeEntry(
+      makeEntry({
+        voiceUuid: 't11c-copy',
+        provenance: 'cloned',
+        clonedFrom: 't11c-clone',
+        engines: {},
+        consent: baseConsent,
+      }),
+    );
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-t11c', [
+      { id: 'char-t11c', name: 'CharT11c', ttsEngine: 'coqui' },
+    ]);
+
+    const res = await request(app)
+      .post('/api/voice-library/t11c-copy/assign')
+      .send({ bookId: 'book-t11c', characterId: 'char-t11c' });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/no retained reference clip/);
+  });
+
   /* T12 — pins `advisoryMessage`'s `'no-clip'` arm, which none of T1-T11
      reach: T9 (the other case with an irrelevant qwen problem) sets
      `qwen: { status: 'failed' }`, so its OTHER-engine evaluation takes the
@@ -4526,6 +4695,7 @@ describe('POST /api/voice-library/promote (Task 11)', () => {
     // never touches character.voiceUuid) does. Resolution must follow
     // overrideTtsVoices.qwen.libraryUuid, mirroring pickVoiceForEngine.
     writeFileSync(qwenVoice.qwenVoicePtPath('qwen-libX'), 'LIBRARY-ASSIGNED-BYTES');
+    await seedDesignedEntry('libX');
 
     writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-promo-6', [
       {
@@ -4547,6 +4717,252 @@ describe('POST /api/voice-library/promote (Task 11)', () => {
     const newPtPath = qwenVoice.qwenVoicePtPath(`qwen-${entry.voiceUuid}`);
     expect(readFileSync(newPtPath, 'utf8')).toBe('LIBRARY-ASSIGNED-BYTES');
     expect(entry.engines.qwen?.status).toBe('ready');
+  });
+
+  it('refuses (403) to promote a character whose qwen slot is a CLONE, writing nothing (consent bypass)', async () => {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    writeFileSync(qwenVoice.qwenVoicePtPath('qwen-cloneX'), 'CLONE-BYTES');
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-promo-clone', [
+      {
+        id: 'char-cloned',
+        name: 'Cloned',
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-cloneX', libraryUuid: 'cloneX', provenance: 'cloned' },
+        },
+      },
+    ]);
+    const libBefore = (await vl.listEntries()).length;
+    const ptsBefore = readdirSync(paths.qwenVoicesDir()).sort();
+
+    const res = await request(app)
+      .post('/api/voice-library/promote')
+      .send({ bookId: 'book-promo-clone', characterId: 'char-cloned', name: 'Copy' });
+
+    expect(res.status).toBe(403);
+    expect(res.body.error).toMatch(/cloned/i);
+    expect((await vl.listEntries()).length).toBe(libBefore);
+    expect(readdirSync(paths.qwenVoicesDir()).sort()).toEqual(ptsBefore);
+  });
+
+  async function seedDesignedEntry(voiceUuid: string) {
+    await vl.writeEntry({
+      voiceUuid,
+      name: voiceUuid,
+      provenance: 'designed',
+      tags: [],
+      pinned: false,
+      engines: { qwen: { status: 'ready', baseModel: modelPaths.currentQwenBaseModel() } },
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+  }
+
+  const relabConsent = {
+    personName: 'Dad',
+    relationship: 'family-with-permission' as const,
+    permittedUse: 'personal' as const,
+    attestedAt: '2026-01-01T00:00:00.000Z',
+    attestedBy: 'me',
+  };
+  it.each([
+    ['a cloned entry', { provenance: 'cloned' as const, consent: relabConsent }],
+    [
+      'an entry carrying consent',
+      {
+        consent: {
+          personName: 'Dad',
+          relationship: 'family-with-permission' as const,
+          permittedUse: 'personal' as const,
+          attestedAt: '2026-01-01T00:00:00.000Z',
+          attestedBy: 'me',
+        },
+      },
+    ],
+    ['an entry with a clonedFrom link', { clonedFrom: 'orig-clone' }],
+  ])('refuses (403) when the slot says designed but the source ENTRY is %s', async (_label, over) => {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    writeFileSync(qwenVoice.qwenVoicePtPath('qwen-relab1'), 'RELABELLED-BYTES');
+    await vl.writeEntry({
+      voiceUuid: 'relab1',
+      name: 'Relabelled',
+      provenance: 'designed',
+      tags: [],
+      pinned: false,
+      engines: { qwen: { status: 'ready', baseModel: modelPaths.currentQwenBaseModel() } },
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      ...over,
+    } as import('../workspace/voice-library.js').VoiceLibraryEntry);
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-promo-relab', [
+      {
+        id: 'char-relab',
+        name: 'Relab',
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-relab1', libraryUuid: 'relab1', provenance: 'designed' },
+        },
+      },
+    ]);
+    const libBefore = (await vl.listEntries()).length;
+    const ptsBefore = readdirSync(paths.qwenVoicesDir()).sort();
+
+    const res = await request(app)
+      .post('/api/voice-library/promote')
+      .send({ bookId: 'book-promo-relab', characterId: 'char-relab', name: 'Copy' });
+
+    expect(res.status).toBe(403);
+    expect((await vl.listEntries()).length).toBe(libBefore);
+    expect(readdirSync(paths.qwenVoicesDir()).sort()).toEqual(ptsBefore);
+  });
+
+  it('refuses (503, retryable) and writes nothing when the source manifest is unreadable but its .pt exists', async () => {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    writeFileSync(qwenVoice.qwenVoicePtPath('qwen-trunc1'), 'CLONE-BYTES-2');
+    mkdirSync(vl.entryDir('trunc1'), { recursive: true });
+    writeFileSync(join(vl.entryDir('trunc1'), 'voice.json'), '{"voiceUuid":"trunc1","name":"Rel');
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-promo-trunc', [
+      {
+        id: 'char-trunc',
+        name: 'Trunc',
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-trunc1', libraryUuid: 'trunc1', provenance: 'designed' },
+        },
+      },
+    ]);
+    const libBefore = (await vl.listEntries()).length;
+    const ptsBefore = readdirSync(paths.qwenVoicesDir()).sort();
+
+    const res = await request(app)
+      .post('/api/voice-library/promote')
+      .send({ bookId: 'book-promo-trunc', characterId: 'char-trunc', name: 'Copy' });
+
+    expect(res.status).toBe(503);
+    expect(res.body.error).not.toMatch(/clone/i);
+    expect((await vl.listEntries()).length).toBe(libBefore);
+    expect(readdirSync(paths.qwenVoicesDir()).sort()).toEqual(ptsBefore);
+  });
+
+  /* #4952 end-to-end: a pre-fix copy assigned to a character keeps a `designed` SLOT
+     after the auto-link migration relabels its ENTRY; a copy of that copy must still
+     be refused, or it would escape the clone's revoke for good. */
+  it('refuses to re-promote a pre-fix clone copy once the migration has linked it', async () => {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    writeFileSync(qwenVoice.qwenVoicePtPath('qwen-cl1'), 'PERSON-VOICE');
+    writeFileSync(qwenVoice.qwenVoicePtPath('qwen-k1'), 'PERSON-VOICE');
+    const base = {
+      tags: [],
+      pinned: false,
+      engines: { qwen: { status: 'ready' as const, baseModel: modelPaths.currentQwenBaseModel() } },
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+    await vl.writeEntry({
+      ...base,
+      voiceUuid: 'cl1',
+      name: 'Clone',
+      provenance: 'cloned',
+      consent: relabConsent,
+    });
+    await vl.writeEntry({
+      ...base,
+      voiceUuid: 'k1',
+      name: 'Copy',
+      provenance: 'designed',
+      promotedFrom: { bookId: 'other', characterId: 'x' },
+      createdAt: '2026-02-01T00:00:00.000Z',
+    });
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-promo-k1', [
+      {
+        id: 'char-k1',
+        name: 'K1',
+        overrideTtsVoices: { qwen: { name: 'qwen-k1', libraryUuid: 'k1', provenance: 'designed' } },
+      },
+    ]);
+    const { autolinkCloneCopies } = await import('../workspace/clone-copy-autolink.js');
+    expect((await autolinkCloneCopies()).linked).toEqual(['k1']);
+    const libBefore = (await vl.listEntries()).length;
+
+    const res = await request(app)
+      .post('/api/voice-library/promote')
+      .send({ bookId: 'book-promo-k1', characterId: 'char-k1', name: 'Copy of copy' });
+
+    expect(res.status).toBe(403);
+    expect((await vl.listEntries()).length).toBe(libBefore);
+  });
+
+  describe('waits for the boot auto-link pass (#4952)', () => {
+    it('holds the request until the pass settles, then answers normally', async () => {
+      const { runAutolinkAtBoot } = await import('../workspace/clone-copy-autolink.js');
+      let release!: () => void;
+      void runAutolinkAtBoot(
+        () => new Promise((resolve) => (release = () => resolve({ linked: [], unmatched: 0 }))),
+      );
+      let settled = false;
+      const pending = request(app)
+        .post('/api/voice-library/promote')
+        .send({ bookId: 'no-such-book', characterId: 'c', name: 'X' })
+        .then((r) => {
+          settled = true;
+          return r;
+        });
+      await new Promise((r) => setTimeout(r, 150));
+      expect(settled).toBe(false);
+      release();
+      expect((await pending).status).toBe(404);
+    });
+
+    it('answers a curated retryable 503 when the pass does not finish in time', async () => {
+      const mod = await import('../workspace/clone-copy-autolink.js');
+      mod.autolinkGate.waitMs = 50;
+      void mod.runAutolinkAtBoot(() => new Promise(() => {}));
+      const res = await request(app)
+        .post('/api/voice-library/promote')
+        .send({ bookId: 'no-such-book', characterId: 'c', name: 'X' });
+      expect(res.status).toBe(503);
+      expect(res.headers['retry-after']).toBe('5');
+      expect(res.body.error).not.toContain('/');
+    });
+  });
+
+  it('promotes a DESIGNED qwen slot even when the coqui slot is a clone (copy reads qwen bytes only)', async () => {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    writeFileSync(qwenVoice.qwenVoicePtPath('qwen-desM'), 'DESIGNED-BYTES');
+    await seedDesignedEntry('desM');
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-promo-mixA', [
+      {
+        id: 'char-mixA',
+        name: 'MixA',
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-desM', libraryUuid: 'desM', provenance: 'designed' },
+          coqui: { name: 'xtts-cloneM', libraryUuid: 'cloneM', provenance: 'cloned' },
+        },
+      },
+    ]);
+    const res = await request(app)
+      .post('/api/voice-library/promote')
+      .send({ bookId: 'book-promo-mixA', characterId: 'char-mixA', name: 'Mixed' });
+    expect(res.status).toBe(201);
+    expect(readFileSync(qwenVoice.qwenVoicePtPath(`qwen-${res.body.voiceUuid}`), 'utf8')).toBe(
+      'DESIGNED-BYTES',
+    );
+  });
+
+  it('refuses (403) a CLONED qwen slot even when the coqui slot is designed', async () => {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    writeFileSync(qwenVoice.qwenVoicePtPath('qwen-cloneN'), 'CLONE-BYTES');
+    writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-promo-mixB', [
+      {
+        id: 'char-mixB',
+        name: 'MixB',
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-cloneN', libraryUuid: 'cloneN', provenance: 'cloned' },
+          coqui: { name: 'xtts-desN', libraryUuid: 'desN', provenance: 'designed' },
+        },
+      },
+    ]);
+    const res = await request(app)
+      .post('/api/voice-library/promote')
+      .send({ bookId: 'book-promo-mixB', characterId: 'char-mixB', name: 'Mixed' });
+    expect(res.status).toBe(403);
   });
 
   it('missing source .pt → entry created with stale status, no throw (still 201)', async () => {
