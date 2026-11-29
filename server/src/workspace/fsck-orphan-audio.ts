@@ -50,10 +50,14 @@ import {
   liveAudioPath,
   livePartPath,
   previousPartPath,
+  quarantineConflictingJournals,
   reconcileBook,
   reconcileSlug,
   sweepSlug,
+  TakeJournalConflictError,
+  type TakeJournalListing,
 } from './chapter-take.js';
+import type { AnyBookHandle } from './book-op-lock.js';
 import { BOOKS_ROOT, audioDir, bookDirByDisplay, stateJsonPath } from './paths.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
 
@@ -69,6 +73,23 @@ export interface FsckOrphanAudioResult {
 }
 
 export type FsckAction = 'promoted-previous-to-live';
+
+/* `reconcileSlug`, with the fsck's way out of a conflict (spec 2250-2256): every
+   unsuperseded journal of the slug is quarantined, then the slug is decided from
+   what is left. */
+async function reconcileForFsck(
+  handle: AnyBookHandle,
+  slug: string,
+  opts: { listing: TakeJournalListing; migrate?: boolean },
+): Promise<void> {
+  try {
+    await reconcileSlug(handle, slug, opts);
+  } catch (err) {
+    if (!(err instanceof TakeJournalConflictError)) throw err;
+    if ((await quarantineConflictingJournals(handle, slug)) === null) throw err;
+    await reconcileForFsck(handle, slug, { ...opts, listing: await listTakeJournals(handle) });
+  }
+}
 
 /** Walk a single book's audio root and promote half-preserved
     rollback pairs (case 1). Mutates the on-disk state; returns a report of
@@ -219,7 +240,7 @@ export async function fsckAllBooks(): Promise<FsckOrphanAudioResult> {
             }
             for (const slug of slugs) {
               try {
-                await reconcileSlug(handle, slug, { listing });
+                await reconcileForFsck(handle, slug, { listing });
               } catch (err) {
                 console.warn(`[fsck-orphan-audio] reconcile failed for ${slug}; continuing`, err);
               }
