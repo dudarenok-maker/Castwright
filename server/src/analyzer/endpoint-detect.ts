@@ -16,7 +16,9 @@ const DETECT_DISPATCHER = new Agent({ headersTimeout: 0, bodyTimeout: 0, connect
 
 export const DETECT_TIMEOUT_MS = { 'llama.cpp': 15_000, 'llama-swap': 300_000 } as const;
 
-/** #4980 — Ollama, LiteLLM, LM Studio, OpenRouter and vLLM have no llama.cpp /props. */
+/** #4980 — Ollama, LiteLLM, LM Studio, OpenRouter and vLLM have no llama.cpp /props. Appended only to the two
+    shapes that mean that: a 404 on the plain llama.cpp read, and a 200 with neither n_ctx nor a role. A 401,
+    a 503 while loading, any llama-swap failure and the router retry's own failures keep the neutral text. */
 const NO_PROPS_ADVICE = "Detect reads llama.cpp's /props, which other servers do not have, so type the context size by hand.";
 
 export type DetectResult =
@@ -76,13 +78,14 @@ export async function detectServedContext(input: {
       return { ok: false, result: { ok: false, error: requestFailureMessageFs(err, redact(`Could not reach ${target.origin} (${why}).`)) } };
     }
   };
-  const readProps = async (target: URL, timeoutMs: number): Promise<{ fail: DetectResult } | { nCtx: unknown; role: unknown }> => {
+  const readProps = async (target: URL, timeoutMs: number, plainRead: boolean): Promise<{ fail: DetectResult } | { nCtx: unknown; role: unknown }> => {
     const got = await fetchProps(target, timeoutMs);
     if (!got.ok) return { fail: got.result };
     const { response } = got;
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
-      return { fail: { ok: false, error: redact(`${target.origin}${target.pathname} returned ${response.status}. ${NO_PROPS_ADVICE}`), upstreamStatus: response.status } };
+      const advice = response.status === 404 && plainRead && input.flavor === 'llama.cpp' ? ` ${NO_PROPS_ADVICE}` : '';
+      return { fail: { ok: false, error: redact(`${target.origin}${target.pathname} returned ${response.status}.${advice}`), upstreamStatus: response.status } };
     }
     const body = (await response.json().catch(() => null)) as {
       role?: unknown;
@@ -93,7 +96,7 @@ export async function detectServedContext(input: {
   const source = input.flavor === 'llama-swap' ? 'llama-swap /props' : 'llama.cpp /props';
   const isUsable = (nCtx: unknown): nCtx is number => typeof nCtx === 'number' && Number.isInteger(nCtx) && nCtx > 0;
 
-  let props = await readProps(url, input.timeoutMs ?? DETECT_TIMEOUT_MS[input.flavor]);
+  let props = await readProps(url, input.timeoutMs ?? DETECT_TIMEOUT_MS[input.flavor], true);
   if ('fail' in props) return props.fail;
   /* #4980 — router-mode llama-server answers /props with role "router" and n_ctx 0 until a model is named
      (?model=<model>, which LOADS it). Never load one the user did not confirm: name no model → say one must be
@@ -112,7 +115,7 @@ export async function detectServedContext(input: {
     const retryUrl = new URL(url);
     retryUrl.searchParams.set('model', input.model);
     /* The retry loads the model, so it gets llama-swap's load-length bound, not the 15 s a plain read gets. */
-    props = await readProps(retryUrl, input.timeoutMs ?? DETECT_TIMEOUT_MS['llama-swap']);
+    props = await readProps(retryUrl, input.timeoutMs ?? DETECT_TIMEOUT_MS['llama-swap'], false);
     if ('fail' in props) return props.fail;
     if (!isUsable(props.nCtx)) {
       return { ok: false, error: `${retryUrl.origin}${retryUrl.pathname} did not report default_generation_settings.n_ctx for ${input.model}.` };
@@ -120,7 +123,8 @@ export async function detectServedContext(input: {
     return { ok: true, contextTokens: props.nCtx, source };
   }
   if (!isUsable(props.nCtx)) {
-    return { ok: false, error: `${url.origin}${url.pathname} did not report default_generation_settings.n_ctx. ${NO_PROPS_ADVICE}` };
+    const advice = input.flavor === 'llama.cpp' && props.role === undefined ? ` ${NO_PROPS_ADVICE}` : '';
+    return { ok: false, error: `${url.origin}${url.pathname} did not report default_generation_settings.n_ctx.${advice}` };
   }
   return { ok: true, contextTokens: props.nCtx, source };
 }
