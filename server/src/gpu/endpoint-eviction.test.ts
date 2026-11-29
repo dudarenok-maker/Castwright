@@ -50,6 +50,29 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     expect((fetch.mock.calls[0][1] as { method: string }).method).toBe('POST');
   });
 
+  it('sends the model id as a JSON body with a JSON content type, whether or not the URL has {model} (#4980)', async () => {
+    const fetch = vi.fn(async (_url: string, _init?: unknown) => new Response('OK'));
+    const s = settings([ep('swap', 'cuda:0', PER_MODEL), ep('router', 'cuda:0', 'http://127.0.0.1:8080/models/unload')], { swap: { origin: 'http://127.0.0.1:8080', key: 'sk-a' } });
+    await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, servedModels: () => ['gemma3:12b'], isEndpointBusy: idle, forgetServedModel: () => {} });
+    const inits = fetch.mock.calls.map((c) => c[1] as { body: string; headers: Record<string, string> });
+    expect(inits).toHaveLength(2);
+    for (const init of inits) {
+      expect(init.headers['Content-Type']).toBe('application/json');
+      expect(JSON.parse(init.body)).toEqual({ model: 'gemma3:12b' });
+    }
+    /* The key still rides along on the endpoint that has one. */
+    expect(inits[0].headers.Authorization).toBe('Bearer sk-a');
+  });
+
+  it('an all-models URL with nothing served sends an empty JSON object, never a missing body (#4980)', async () => {
+    const fetch = vi.fn(async (_url: string, _init?: unknown) => new Response('OK'));
+    const s = settings([ep('all', 'cuda:0', 'http://127.0.0.1:8080/models/unload')]);
+    await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, servedModels: none, isEndpointBusy: idle });
+    const init = fetch.mock.calls[0][1] as { body: string; headers: Record<string, string> };
+    expect(init.headers['Content-Type']).toBe('application/json');
+    expect(JSON.parse(init.body)).toEqual({});
+  });
+
   it('POSTs once per model whose request has been sent to the endpoint (P3, N2: a phase-0/phase-1 split on one endpoint)', async () => {
     const fetch = vi.fn(async (_url: string, _init?: unknown) => new Response('OK'));
     const s = settings([ep('swap', 'cuda:0', PER_MODEL)]);
@@ -68,11 +91,12 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('an unload URL without {model} is POSTed exactly once, whether or not models have served', async () => {
-    const fetch = vi.fn(async () => new Response('OK'));
+  it('an unload URL without {model} is POSTed once when nothing has served, and once per served model otherwise (#4980)', async () => {
+    const fetch = vi.fn(async (_url: string, _init?: unknown) => new Response('OK'));
     const s = settings([ep('all', 'cuda:0', 'http://127.0.0.1:8080/api/models/unload')]);
-    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, servedModels: none, isEndpointBusy: idle })).toEqual({ attempted: 1, unloaded: 1 });
-    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, servedModels: () => ['a', 'b'], isEndpointBusy: idle })).toEqual({ attempted: 1, unloaded: 1 });
+    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, servedModels: none, isEndpointBusy: idle, forgetServedModel: () => {} })).toEqual({ attempted: 1, unloaded: 1 });
+    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, servedModels: () => ['a', 'b'], isEndpointBusy: idle, forgetServedModel: () => {} })).toEqual({ attempted: 2, unloaded: 2 });
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual(Array(3).fill('http://127.0.0.1:8080/api/models/unload'));
   });
 
   it('sends the key as a Bearer token only when its origin matches, and skips a mismatched key', async () => {
@@ -301,17 +325,19 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     info.mockRestore();
   });
 
-  it('a 404 removes the model too (the server is not holding it) but does not count as unloaded; a 503 keeps it', async () => {
+  it('a 404 is a failure like any other non-2xx: attempted, not unloaded, model kept in the served set, warned (#4980)', async () => {
     const fetch = vi.fn(async (url: string) => new Response('', { status: url.endsWith('/gone') ? 404 : 503 }));
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     noteEndpointModelUsed('swap', 'gone');
     noteEndpointModelUsed('swap', 'stuck');
     const s = settings([ep('swap', 'cuda:0', PER_MODEL)]);
-    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...admission() })).toEqual({ attempted: 2, unloaded: 0 });
-    expect(servedModels('swap')).toEqual(['stuck']);
-    /* A 404 is not a failure: it is logged as info, not warned. */
-    expect(warn.mock.calls.flat().join('\n')).not.toContain('returned 404');
+    const state = admission();
+    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 2, unloaded: 0 });
+    expect(servedModels('swap')).toEqual(['gone', 'stuck']);
+    expect(state.endpointOutcomes.get('swap')).toEqual({ freed: 0, failed: 2, busy: false });
+    expect(warn.mock.calls.flat().join(' ')).toContain('returned 404');
+    expect(info.mock.calls.flat().join(' ')).not.toContain('no longer holds');
     info.mockRestore();
     warn.mockRestore();
   });
@@ -322,7 +348,7 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     noteEndpointModelUsed('all', 'a');
     noteEndpointModelUsed('all', 'b');
     const s = settings([ep('all', 'cuda:0', 'http://127.0.0.1:8080/api/models/unload')]);
-    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...admission() })).toEqual({ attempted: 1, unloaded: 1 });
+    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...admission() })).toEqual({ attempted: 2, unloaded: 2 });
     expect(servedModels('all')).toEqual([]);
     info.mockRestore();
   });

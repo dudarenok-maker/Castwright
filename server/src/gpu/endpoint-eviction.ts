@@ -22,9 +22,10 @@ export const ENDPOINT_UNLOAD_TIMEOUT_MS = 10_000;
 
 /** What one admission learned about one endpoint, read by endpointUnloadNotes (A6). */
 export interface EndpointUnloadOutcome {
-  /** POSTs answered 2xx or 404 — the server no longer holds that model. */
+  /** POSTs answered 2xx — the server no longer holds that model. */
   freed: number;
-  /** POSTs answered with any other status, or thrown (a timeout included). */
+  /** POSTs answered with any other status (a 404 included — an unknown model or a wrong
+      route, #4980), or thrown (a timeout included). */
   failed: number;
   /** Skipped as busy at least once in this admission. */
   busy: boolean;
@@ -86,9 +87,14 @@ export async function evictEndpointsOnDevice(
   let unloaded = 0;
   for (const endpoint of endpointsSharingDevice(settings.analyzerEndpoints, deviceKey)) {
     if (!endpoint.unloadUrl) continue;
-    /* P3: `{model}` → one POST per served model; a URL without it unloads everything, once.
-       servedModels returns a copy (w3ab), so forgetServed below cannot change what this loop walks. */
-    const models: ReadonlyArray<string | undefined> = endpoint.unloadUrl.includes('{model}') ? served(endpoint.id) : [undefined];
+    /* P3: one POST per served model. A URL without `{model}` is POSTed once per served model too
+       (#4980: a server such as router-mode llama-server takes the model from the JSON body), and
+       once with no model when nothing has served — the shape llama-swap's unload-everything route
+       answers 200 to. servedModels returns a copy (w3ab), so forgetServed below cannot change what
+       this loop walks. */
+    const servedNow = served(endpoint.id);
+    const models: ReadonlyArray<string | undefined> =
+      endpoint.unloadUrl.includes('{model}') || servedNow.length > 0 ? servedNow : [undefined];
     const stored = settings.analyzerEndpointKeys[endpoint.id];
     for (const model of models) {
       /* A1: the slot is per (endpoint, model), and both the read and the write are INSIDE this
@@ -116,15 +122,20 @@ export async function evictEndpointsOnDevice(
       try {
         const res = await doFetch(url, {
           method: 'POST',
-          headers: stored ? { Authorization: `Bearer ${stored.key}` } : {},
+          /* #4980: every server gets the model as a JSON body; llama-swap ignores it, router-mode
+             llama-server requires it. */
+          headers: { 'Content-Type': 'application/json', ...(stored ? { Authorization: `Bearer ${stored.key}` } : {}) },
+          body: JSON.stringify(model === undefined ? {} : { model }),
           signal: AbortSignal.timeout(ENDPOINT_UNLOAD_TIMEOUT_MS),
         });
-        if (res.ok || res.status === 404) {
-          /* 404: llama-swap is not running that model. Either way the server no longer holds it,
-             so it leaves the served set and later admissions stop POSTing it. */
+        if (res.ok) {
+          /* #4980: a 404 is a failure, not "already gone" — llama-swap answers 200 for a model that is
+             not running; 404 means an unknown model or a wrong route. Only a 2xx removes the model
+             from the served set; a failed one stays in it and is re-POSTed once per later admission,
+             exactly like a 500. */
           forgetServed(endpoint.id, model);
           if (outcome) outcome.freed += 1;
-          if (res.ok) unloaded++;
+          unloaded++;
           console.info(`[gpu] analyzer endpoint "${endpoint.name}" no longer holds ${model ?? 'any model'} (HTTP ${res.status})`);
         } else {
           if (outcome) outcome.failed += 1;
