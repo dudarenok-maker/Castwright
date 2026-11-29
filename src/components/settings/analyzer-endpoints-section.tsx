@@ -14,7 +14,7 @@ import {
   type AnalyzerEndpointRejection,
 } from '../../store/account-slice';
 import { api, detectAnalyzerEndpointContext, AnalyzerEndpointError } from '../../lib/api';
-import { defaultGpuForBaseUrl } from '../../lib/analyzer-endpoints';
+import { defaultGpuForBaseUrl, wrongRouteSuffix } from '../../lib/analyzer-endpoints';
 import { parseExtraParamsText, payloadSetsOutputCap } from '../../lib/extra-params';
 import { endpointModelId, engineForModelId } from '../../lib/model-id';
 import { modelLabel } from '../../lib/model-label';
@@ -120,10 +120,9 @@ export function validateEndpointDraft(
   const origin = originOf(d.baseUrl.trim());
   if (!origin) errors.baseUrl = 'Enter the server base URL, e.g. http://127.0.0.1:8080/v1.';
   else {
-    /* #4980 — mirrors the server's BASE_URL_ROUTE_SUFFIXES: a URL that already ends in the route 404s on every call. */
-    const wrongRoute = ['/chat/completions', '/completions', '/models'].find((suffix) =>
-      new URL(d.baseUrl.trim()).pathname.replace(/\/+$/, '').endsWith(suffix),
-    );
+    /* #4980 — mirrors the server's BASE_URL_ROUTE_SUFFIXES: a URL that already ends in the route 404s on every call.
+       Judged only for a new or changed Base URL, as the server does, so a stored endpoint stays editable. */
+    const wrongRoute = original !== null && original.baseUrl === d.baseUrl.trim() ? undefined : wrongRouteSuffix(d.baseUrl.trim());
     if (wrongRoute) errors.baseUrl = `Base URL should stop before ${wrongRoute}, e.g. http://127.0.0.1:8080/v1.`;
   }
   const context = Number.parseInt(d.contextTokens, 10);
@@ -451,7 +450,7 @@ export function AnalyzerEndpointsSection() {
             {errors.unloadUrl && <p className="mt-1 text-xs text-rose-700">{errors.unloadUrl}</p>}
             {draft.unloadUrl.trim() !== '' && !draft.unloadUrl.includes('{model}') && (
               <p data-testid="endpoint-unload-all-warning" className="mt-1 text-xs text-amber-800">
-                Without {'{model}'} the model's name goes in the request body instead. A server that reads it (llama-server in router mode) unloads just that model; one that ignores it (llama-swap's /api/models/unload) unloads every model on that server, including one that another card or another app is using. That is fine for a single-model server; on a shared llama-swap, add {'{model}'}.
+                Without {'{model}'} the model's name goes in the request body instead. A server that reads it (llama-server in router mode) unloads just that model; one that ignores it (llama-swap's /api/models/unload) unloads every model on that server, including one that another card or another app is using. That is fine for a single-model server; on a shared llama-swap, add {'{model}'}. Until a model has answered a request through this endpoint since Castwright started, there is no name to send, so Castwright sends an empty body: llama-swap still unloads everything, but llama-server in router mode needs a name and cannot be asked.
               </p>
             )}
           </FieldRow>

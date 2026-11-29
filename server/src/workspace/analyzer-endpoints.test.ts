@@ -133,6 +133,22 @@ describe('create / update / delete / key decisions', () => {
       expect(applyCreate(empty, { ...base, baseUrl: url }).analyzerEndpoints[0].baseUrl).toBe(url);
     },
   );
+  it('matches the route tail case-insensitively (M2)', () => {
+    const r = refusal(() => applyCreate(empty, { ...base, baseUrl: 'http://127.0.0.1:8080/V1/Chat/Completions' }));
+    expect(r.issues).toEqual([{ path: ['baseUrl'], message: 'Base URL should stop before /chat/completions, e.g. http://127.0.0.1:8080/v1.' }]);
+  });
+  /* M2: the refusal is for a NEW or CHANGED Base URL, like the level and payload checks beside it. A
+     reverse-proxy mount whose path really ends in /models, saved before the check existed, stays editable. */
+  const stuck = { ...base, gpu: 'any', baseUrl: 'https://nas/models' };
+  const stuckState: EndpointState = { analyzerEndpoints: [analyzerEndpointSchema.parse(stuck)], analyzerEndpointKeys: {} };
+  it('an endpoint already saved at such a Base URL can be edited without touching the URL (M2)', () => {
+    const renamed = applyUpdate(stuckState, 'lab', { ...stuck, name: 'Renamed', concurrency: 2 });
+    expect(renamed.analyzerEndpoints[0]).toMatchObject({ name: 'Renamed', concurrency: 2, baseUrl: 'https://nas/models' });
+  });
+  it('changing a stored endpoint to ANOTHER such Base URL is refused (M2)', () => {
+    const r = refusal(() => applyUpdate(stuckState, 'lab', { ...stuck, baseUrl: 'https://nas/v1/chat/completions' }));
+    expect(r.issues[0].path).toEqual(['baseUrl']);
+  });
   it('an already-saved endpoint whose base URL would now be refused keeps loading: no refusal on read (#4980)', () => {
     const stored = { ...base, gpu: 'any', baseUrl: 'http://127.0.0.1:8080/v1/chat/completions' };
     expect(analyzerEndpointSchema.parse(stored).baseUrl).toBe(stored.baseUrl);

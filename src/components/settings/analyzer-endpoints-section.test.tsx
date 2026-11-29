@@ -8,9 +8,12 @@ import { chaptersSlice } from '../../store/chapters-slice';
 import { librarySlice } from '../../store/library-slice';
 import { configSlice } from '../../store/config-slice';
 import { AnalyzerEndpointsSection, slugifyEndpointId, splitEndpointIssues } from './analyzer-endpoints-section';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createAnalyzerEndpoint, deleteAnalyzerEndpoint } from '../../store/account-slice';
 import { api, AnalyzerEndpointError, detectAnalyzerEndpointContext } from '../../lib/api';
 import type { AnalyzerEndpoint } from '../../lib/types';
+import { BASE_URL_ROUTE_SUFFIXES } from '../../lib/analyzer-endpoints';
 
 vi.mock('../../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/api')>();
@@ -196,6 +199,43 @@ describe('AnalyzerEndpointsSection (#3084)', () => {
     },
   );
 
+  it('the route tail is matched case-insensitively (M2)', async () => {
+    renderSection();
+    fireEvent.click(screen.getByTestId('add-endpoint'));
+    fireEvent.change(screen.getByTestId('endpoint-name'), { target: { value: 'Lab' } });
+    fireEvent.change(screen.getByTestId('endpoint-base-url'), { target: { value: 'http://127.0.0.1:8080/V1/Chat/Completions' } });
+    fireEvent.change(screen.getByTestId('endpoint-context-tokens'), { target: { value: '32768' } });
+    fireEvent.click(screen.getByTestId('endpoint-save'));
+    expect(await screen.findByText(/Base URL should stop before \/chat\/completions/)).toBeInTheDocument();
+    expect(api.createAnalyzerEndpoint).not.toHaveBeenCalled();
+  });
+
+  /* M2: only a new or changed Base URL is judged, so a stored endpoint behind a proxy mount that really ends
+     in /models stays editable (and its key rotatable) with its URL untouched. */
+  it('an endpoint already stored at such a Base URL saves an unrelated edit; changing it to another such URL is refused (M2)', async () => {
+    const STUCK = { ...LAB, baseUrl: 'https://nas/models' };
+    vi.mocked(api.updateAnalyzerEndpoint).mockResolvedValue(settingsWith([{ ...STUCK, name: 'Renamed' }]));
+    renderSection({ endpoints: [STUCK], keyStatus: { lab: 'unset' } });
+    fireEvent.click(screen.getByTestId('endpoint-edit-lab'));
+    fireEvent.change(screen.getByTestId('endpoint-name'), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByTestId('endpoint-save'));
+    await waitFor(() => expect(api.updateAnalyzerEndpoint).toHaveBeenCalledWith('lab', expect.objectContaining({ name: 'Renamed', baseUrl: 'https://nas/models' })));
+    vi.mocked(api.updateAnalyzerEndpoint).mockClear();
+    fireEvent.click(screen.getByTestId('endpoint-edit-lab'));
+    fireEvent.change(screen.getByTestId('endpoint-base-url'), { target: { value: 'https://nas/v1/completions' } });
+    fireEvent.click(screen.getByTestId('endpoint-save'));
+    expect(await screen.findByText(/Base URL should stop before \/completions/)).toBeInTheDocument();
+    expect(api.updateAnalyzerEndpoint).not.toHaveBeenCalled();
+  });
+
+  it('the Base URL route-tail list equals the one on the server (parity, M6)', () => {
+    const serverSrc = readFileSync(join(process.cwd(), 'server/src/workspace/analyzer-endpoints.ts'), 'utf8');
+    const match = /export const BASE_URL_ROUTE_SUFFIXES = \[([^\]]*)\] as const;/.exec(serverSrc);
+    expect(match).not.toBeNull();
+    const serverList = [...match![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect([...BASE_URL_ROUTE_SUFFIXES]).toEqual(serverList);
+  });
+
   it('the Unload URL help names the model-in-the-body form and the router-mode llama-server example (#4980)', () => {
     renderSection();
     fireEvent.click(screen.getByTestId('add-endpoint'));
@@ -258,6 +298,8 @@ describe('AnalyzerEndpointsSection (#3084)', () => {
     fireEvent.change(screen.getByTestId('endpoint-unload-url'), { target: { value: 'http://127.0.0.1:8080/api/models/unload' } });
     expect(screen.getByTestId('endpoint-unload-all-warning')).toHaveTextContent(/every model on that server/i);
     expect(screen.getByTestId('endpoint-unload-all-warning')).toHaveTextContent(/request body/i);
+    /* S1c: before any model has answered a request, only `{}` can be sent, and a router-mode llama-server cannot unload from that. */
+    expect(screen.getByTestId('endpoint-unload-all-warning')).toHaveTextContent(/until a model has answered a request through this endpoint/i);
     fireEvent.click(screen.getByTestId('endpoint-save'));
     await waitFor(() => expect(api.createAnalyzerEndpoint).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.createAnalyzerEndpoint).mock.calls[0][0]).toMatchObject({ unloadUrl: 'http://127.0.0.1:8080/api/models/unload' });
