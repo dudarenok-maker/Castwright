@@ -1,0 +1,8 @@
+2026-11-29 12:25:16 +11:00 clean-knock-run1 gemma-4-26b-a4b-it HTTP 200 1119 ms 
+2026-11-29 12:28:34 +11:00 clean-knock-run2 gemma-4-26b-a4b-it HTTP 200 1055 ms 
+2026-11-29 12:32:05 +11:00 clean-knock-run3 gemma-4-26b-a4b-it HTTP 200 1265 ms 
+2026-11-29 12:36:46 +11:00 clean-knock-run4 gemma-4-26b-a4b-it HTTP 503 668 ms { "error": { "code": 503, "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", "status": "UNAVAILABLE" } } 
+2026-11-29 12:46:47 +11:00 clean-knock-run4 gemma-4-26b-a4b-it HTTP 200 998 ms 
+2026-11-29 12:52:45 +11:00 throttle-knock-run1 gemma-4-26b-a4b-it HTTP 200 1256 ms 
+2026-11-29 12:57:48 +11:00 throttle-full-run1 gemma-4-26b-a4b-it HTTP 503 1029 ms { "error": { "code": 503, "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", "status": "UNAVAILABLE" } } 
+2026-11-29 13:07:49 +11:00 throttle-full-run1 gemma-4-26b-a4b-it HTTP 200 1038 ms 

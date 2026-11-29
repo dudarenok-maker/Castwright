@@ -146,6 +146,7 @@ export const MOCK_VOICE_LIBRARY_USAGE: {
   bookTitle: string;
   characterId: string;
   characterName: string;
+  viaCopy?: { voiceUuid: string; name: string };
 }[] = [
   {
     bookId: 'sb',

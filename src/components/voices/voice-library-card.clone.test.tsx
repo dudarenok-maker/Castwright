@@ -48,6 +48,21 @@ describe('VoiceLibraryCard — cloned provenance', () => {
     expect(screen.getByRole('button', { name: /revoke/i })).toBeInTheDocument();
   });
 
+  /* #4874 — the consent line shows a short label, never the stored value. */
+  it.each([
+    ['self', 'Own voice'],
+    ['family-with-permission', 'Family member'],
+    ['guardian-of-minor', 'Child, as guardian'],
+  ] as const)('labels the %s relationship on the consent line', (relationship, label) => {
+    const { container } = render(
+      <Provider store={store()}>
+        <VoiceLibraryCard entry={{ ...cloned, consent: { ...cloned.consent, relationship } }} />
+      </Provider>,
+    );
+    expect(screen.getByTestId('voice-library-provenance-c1')).toHaveTextContent(`Mum · ${label}`);
+    expect(container.textContent).not.toContain(relationship);
+  });
+
   /* User-directed fix — revoke now also erases the recording, so it must
      require a genuine two-step confirm (not a single click) before
      dispatching. Clicking Revoke alone must NOT call revokeVoiceLibraryEntry. */
@@ -79,7 +94,10 @@ describe('VoiceLibraryCard — cloned provenance', () => {
     const text = heading.closest('.bg-white')!.textContent!;
     expect(text).toMatch(/mum/i); // names the voice
     expect(text).toMatch(/used or played/i); // can no longer be used/played
-    expect(text).toMatch(/permanently deleted/i); // recording + derived artifacts gone
+    expect(text).toMatch(/recording and the voice built from it are permanently deleted/i);
+    expect(text).not.toMatch(/everything derived/i); // generated chapters are NOT deleted
+    expect(text).toMatch(/chapters you.ve already generated keep the voice until you re-cast/i);
+    expect(text).toMatch(/exported or\s+synced, share clips and phone downloads keep the voice too/i); // existing copies keep it
     expect(text).toMatch(/can.t be undone/i); // irreversibility
     expect(text).toMatch(/fail to render until reassigned/i); // cast-character impact
   });
@@ -112,5 +130,64 @@ describe('VoiceLibraryCard — cloned provenance', () => {
 
     expect(screen.queryByRole('heading', { name: /revoke "mum"\?/i })).not.toBeInTheDocument();
     expect(api.revokeVoiceLibraryEntry).not.toHaveBeenCalled();
+  });
+});
+
+/* #4957 — the server always refuses a redesign of a clone, so its Edit stays in
+   place but disabled, with a visible reason wired by aria-describedby. */
+describe('VoiceLibraryCard — Edit on a cloned voice', () => {
+  const HINT = "A cloned voice can't be redesigned. To use a different recording, clone a new voice.";
+
+  it('disables Edit on a cloned card, describes it by the hint, and never calls onEdit', async () => {
+    const user = userEvent.setup();
+    const onEdit = vi.fn();
+    render(
+      <Provider store={store()}>
+        <VoiceLibraryCard entry={cloned} onEdit={onEdit} />
+      </Provider>,
+    );
+    const edit = screen.getByTestId('voice-library-edit-c1');
+    expect(edit).toHaveAttribute('aria-disabled', 'true');
+    const hint = screen.getByText(HINT);
+    expect(edit).toHaveAttribute('aria-describedby', hint.id);
+    expect(edit).toHaveAccessibleDescription(HINT);
+    await user.click(edit);
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it('disables Edit on a linked copy (cloned provenance with clonedFrom)', () => {
+    render(
+      <Provider store={store()}>
+        <VoiceLibraryCard entry={{ ...cloned, voiceUuid: 'c2', clonedFrom: 'c1' }} onEdit={vi.fn()} />
+      </Provider>,
+    );
+    expect(screen.getByTestId('voice-library-edit-c2')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(HINT)).toBeInTheDocument();
+  });
+
+  it('keeps Edit enabled, with no hint, on a designed card', async () => {
+    const user = userEvent.setup();
+    const onEdit = vi.fn();
+    const designed = { ...cloned, voiceUuid: 'd1', name: 'Captain', provenance: 'designed' as const };
+    render(
+      <Provider store={store()}>
+        <VoiceLibraryCard entry={designed} onEdit={onEdit} />
+      </Provider>,
+    );
+    const edit = screen.getByTestId('voice-library-edit-d1');
+    expect(edit).not.toHaveAttribute('aria-disabled');
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+    await user.click(edit);
+    expect(onEdit).toHaveBeenCalledWith(designed);
+  });
+
+  it('shows no hint and no Edit button on a cloned card rendered without onEdit', () => {
+    render(
+      <Provider store={store()}>
+        <VoiceLibraryCard entry={cloned} />
+      </Provider>,
+    );
+    expect(screen.queryByText(HINT)).toBeNull();
+    expect(screen.queryByTestId('voice-library-edit-c1')).toBeNull();
   });
 });

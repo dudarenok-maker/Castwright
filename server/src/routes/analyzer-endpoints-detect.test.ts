@@ -97,6 +97,41 @@ describe('POST /api/analyzer/endpoints/detect-context (#3084 PR 3b)', () => {
     expect(hits).toHaveLength(0);
   });
 
+  /* #4980 — router-mode llama-server: /props is a router answer (n_ctx 0) until a model is named. */
+  async function routerUpstream(): Promise<string> {
+    const s = createServer((req, res) => {
+      hits.push({ port: (s.address() as { port: number }).port, url: req.url ?? '', auth: req.headers.authorization });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify(
+          req.url?.includes('model=')
+            ? { role: 'model', default_generation_settings: { n_ctx: 16384 } }
+            : { role: 'router', default_generation_settings: { n_ctx: 0 } },
+        ),
+      );
+    });
+    servers.push(s);
+    await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r()));
+    return `http://127.0.0.1:${(s.address() as { port: number }).port}`;
+  }
+
+  it('llama.cpp router: no model → 400 model-required; a model → 400 model-load-confirmation-required, then loads only once confirmed (#4980)', async () => {
+    const origin = await routerUpstream();
+    const post = (extra: object) => request(app).post('/api/analyzer/endpoints/detect-context').send({ baseUrl: `${origin}/v1`, flavor: 'llama.cpp', ...extra });
+    const none = await post({});
+    expect(none.status).toBe(400);
+    expect(none.body.code).toBe('model-required');
+    expect(none.body.error).toMatch(/several models/i);
+    const unconfirmed = await post({ model: 'testmodel' });
+    expect(unconfirmed.status).toBe(400);
+    expect(unconfirmed.body.code).toBe('model-load-confirmation-required');
+    expect(hits.map((h) => h.url)).toEqual(['/props', '/props']);
+    const confirmed = await post({ model: 'testmodel', allowModelLoad: true });
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body).toEqual({ contextTokens: 16384, source: 'llama.cpp /props' });
+    expect(hits.map((h) => h.url)).toEqual(['/props', '/props', '/props', '/props?model=testmodel']);
+  });
+
   it('llama-swap without a model is refused', async () => {
     const origin = await upstream();
     const res = await request(app)

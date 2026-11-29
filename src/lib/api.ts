@@ -86,6 +86,7 @@ import { MAX_CLONE_TRANSCRIPT_CHARS } from './clone-transcript-limit';
 import { ANALYSIS_STREAM_FAILED, ANALYSIS_STREAM_NO_RESULT } from './analysis-stream-codes';
 import { endpointModelId, engineForModelId, parseEndpointModelId, type AnalysisEngine } from './model-id';
 import { structuredOutputLabel } from './structured-output-label';
+import { wrongRouteSuffix } from './analyzer-endpoints';
 import { requestControlsLabelParts } from './extra-params';
 import { manifestSlotFor } from '../../server/src/tts/clone-engines';
 import { allKnobDescriptors } from '../../server/src/config/descriptors';
@@ -103,6 +104,8 @@ import {
   HOLLOW_TIDE_CONTINUE,
   HOLLOW_TIDE_LISTEN_PROGRESS,
   HOLLOW_TIDE_DRIFT_EVENTS,
+  HOLLOW_TIDE_VOICE_LIBRARY,
+  HOLLOW_TIDE_CLONE_TRANSCRIPT,
   COALFALL_VOICES,
 } from '../mocks/marketing/hollow-tide';
 import { MOCK_BASE_VOICES, MOCK_VOICE_LIBRARY } from '../mocks/voices';
@@ -1395,6 +1398,14 @@ export async function mockGetBookState(
   signal?: AbortSignal,
 ): Promise<BookStateResponse | null> {
   signal?.throwIfAborted();
+  /* e2e seam (#3519): a spec can hold one book's read open by setting
+     `window.__castwrightMockBookStateHold[bookId]` to a promise before the app
+     asks for that book, and resolving it to let the read land. Undefined in
+     normal dev/prod. */
+  const hold = (
+    globalThis as unknown as { __castwrightMockBookStateHold?: Record<string, Promise<void>> }
+  ).__castwrightMockBookStateHold?.[bookId];
+  if (hold) await hold;
   await wait(60);
   signal?.throwIfAborted();
   const stored =
@@ -4895,12 +4906,22 @@ async function realOverrideLibraryCast(
   });
   if (!res.ok) {
     let detail = '';
+    let code: string | undefined;
+    let busyBookId: string | undefined;
     try {
-      detail = ((await res.json()) as { error?: string }).error ?? '';
+      const body = (await res.json()) as { error?: string; code?: string; bookId?: string };
+      detail = body.error ?? '';
+      code = body.code;
+      busyBookId = body.bookId;
     } catch {
       /* not json */
     }
-    throw new Error(detail || `Library override failed (${res.status}).`);
+    /* #4564 — `code` tells a `book_busy` refusal (an analysis holds either book) from a failure;
+       `bookId` names the book that refused. */
+    throw Object.assign(new Error(detail || `Library override failed (${res.status}).`), {
+      code,
+      bookId: busyBookId,
+    });
   }
   return res.json();
 }
@@ -7323,6 +7344,10 @@ export interface SidecarHealth {
      emit this field, so the frontend tolerates absence and falls back
      to a generic "unreachable" message. */
   proxy?: 'node' | 'sidecar';
+  /* #4961 — the server's boot-time Coqui text-splitting auto-install (spacy,
+     SudachiPy). Present only when it ran; also on `unreachable` replies, since
+     it runs before the sidecar is spawned. */
+  coquiExtras?: { status: 'installing' | 'installed' | 'failed'; message: string };
   /* Load-state surface added when the sidecar grew /load + /unload endpoints
      (see server/tts-sidecar/main.py). Older sidecars don't ship these, so
      the proxy defaults them to `false` / `null` and the UI can treat them
@@ -8299,6 +8324,11 @@ function mockEndpointFromInput(input: AnalyzerEndpointInput, stored?: AnalyzerEn
       message: `Reasoning "${level}" is not offered by the ${style} control style (offered: ${MOCK_STYLE_LEVELS[style].join(', ')}).`,
     });
   }
+  /* #4980, as the server: a new or changed Base URL that ends in the route itself is refused. */
+  const wrongRoute = stored && stored.baseUrl === input.baseUrl ? undefined : wrongRouteSuffix(input.baseUrl);
+  if (wrongRoute) {
+    controlProblems.push({ path: ['baseUrl'], message: `Base URL should stop before ${wrongRoute}, e.g. http://127.0.0.1:8080/v1.` });
+  }
   if (controlProblems.length > 0) throw new AnalyzerEndpointError(400, 'invalid', 'Invalid analyzer endpoint.', controlProblems);
   if (input.unloadUrl && mockOrigin(input.unloadUrl) !== baseOrigin) {
     /* F5 no-echo — names the field, never either URL. */
@@ -8820,7 +8850,7 @@ async function mockCreateBookExport(
         downloadUrl: URL.createObjectURL(blob),
         syncPath:
           body.destination === 'sync-folder'
-            ? 'C:\\Users\\dudar\\OneDrive\\Audiobooks\\Mock.zip'
+            ? 'C:\\Users\\you\\OneDrive\\Audiobooks\\Mock.zip'
             : null,
         completedAt: new Date().toISOString(),
       });
@@ -10320,6 +10350,8 @@ export interface VoiceLibraryUsageEntry {
   bookTitle: string;
   characterId: string;
   characterName: string;
+  /** Set when the book uses a saved copy of the deleted clone (#4952). */
+  viaCopy?: { voiceUuid: string; name: string };
 }
 export interface VoiceLibraryPatch {
   name?: string;
@@ -10495,6 +10527,13 @@ async function realPromoteToLibrary(body: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+  /* The server's cloned-source 403 and unreadable-source 503 carry a curated
+     `{ error }` sentence — surface just that, like realAssignLibraryVoice's 409
+     below. */
+  if (res.status === 403 || res.status === 503) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error((err as { error?: string }).error || 'Voice library promote failed.');
+  }
   if (!res.ok)
     throw new Error(
       `Voice library promote failed (${res.status}): ${(await res.text()) || res.statusText}`,
@@ -10595,12 +10634,20 @@ async function realRevokeVoiceLibraryEntry(voiceUuid: string): Promise<VoiceLibr
    Exported so api.voice-library.test.ts can exercise the mock pair
    directly — the api module locks USE_MOCKS at import time, mirroring
    mockGetBookState/_resetMockBookStates above. */
-let mockVoiceLibraryEntries: VoiceLibraryEntry[] = MOCK_VOICE_LIBRARY_ENTRIES.map((e) => ({
+/* #4864 — under VITE_DEMO_CAPTURE the store seeds from the Hollow Tide
+   library instead (the author's cloned voice beside the series' designed
+   ones), so the marketing My-voices / clone shots read as one fictional
+   library rather than the generic test fixtures. */
+const MOCK_VOICE_LIBRARY_SEED: VoiceLibraryEntry[] = DEMO_CAPTURE
+  ? HOLLOW_TIDE_VOICE_LIBRARY
+  : MOCK_VOICE_LIBRARY_ENTRIES;
+
+let mockVoiceLibraryEntries: VoiceLibraryEntry[] = MOCK_VOICE_LIBRARY_SEED.map((e) => ({
   ...e,
 }));
 
 export function _resetMockVoiceLibrary(): void {
-  mockVoiceLibraryEntries = MOCK_VOICE_LIBRARY_ENTRIES.map((e) => ({ ...e }));
+  mockVoiceLibraryEntries = MOCK_VOICE_LIBRARY_SEED.map((e) => ({ ...e }));
 }
 
 /* e2e test-only escape hatch (plan 276) — mock mode's public API surface
@@ -11052,7 +11099,9 @@ export async function mockSampleLibraryVoice(
 /** The canned "Whisper" transcript mock ingest returns. Shared with
  *  mockCloneVoice so the two can't drift — if they did, mock mode would report
  *  `transcriptSource: 'user'` for a transcript the user never touched (#1836). */
-const MOCK_WHISPER_TRANSCRIPT = 'the quick brown fox jumped';
+/* #4864 — under VITE_DEMO_CAPTURE the "Whisper" text is a Hollow Tide line,
+   so the clone-sample marketing shot shows a believable transcript. */
+const MOCK_WHISPER_TRANSCRIPT = DEMO_CAPTURE ? HOLLOW_TIDE_CLONE_TRANSCRIPT : 'the quick brown fox jumped';
 
 export async function mockCloneVoiceSample(_form: FormData): Promise<CloneSampleCandidate> {
   await wait(300);

@@ -13,17 +13,20 @@
    effects the layout runs alongside. Those have their own paired tests. */
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, act, within } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act, within, cleanup } from '@testing-library/react';
 import { Provider } from 'react-redux';
-import { configureStore, type Middleware } from '@reduxjs/toolkit';
+import { configureStore, type Middleware, type UnknownAction } from '@reduxjs/toolkit';
 import { MemoryRouter, Routes, Route, useOutletContext } from 'react-router';
 import { useEffect } from 'react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { uiSlice } from '../store/ui-slice';
 import { castSlice } from '../store/cast-slice';
 import { chaptersSlice } from '../store/chapters-slice';
 import { revisionsSlice } from '../store/revisions-slice';
 import { manuscriptSlice, manuscriptActions } from '../store/manuscript-slice';
+import { loadedBookSlice } from '../store/loaded-book-slice';
 import { librarySlice } from '../store/library-slice';
 import { voicesSlice } from '../store/voices-slice';
 import { changeLogSlice, changeLogActions } from '../store/change-log-slice';
@@ -46,6 +49,7 @@ import { scriptReviewSlice } from '../store/script-review-slice';
 import { configSlice } from '../store/config-slice';
 import { ttsDeviceKeyFor } from '../lib/analyzer-endpoints';
 import { spliceSlice } from '../store/splice-slice';
+import { voiceLibrarySlice } from '../store/voice-library-slice';
 
 const getBookStateMock = vi.fn();
 const pollRevisionsMock = vi.fn();
@@ -280,6 +284,8 @@ vi.mock('../modals/profile-drawer', async () => {
             data-testid="mock-profile-unlink"
             onClick={() => void p.onUnlinkAlias?.(p.character.id, 'Liza', { mode: 'split' }).catch(() => {})}
           />
+          <button data-testid="mock-profile-reassign" onClick={() => p.onReassignLines?.(p.character.id)} />
+          <button data-testid="mock-profile-review-duplicate" onClick={() => p.onReviewDuplicate?.()} />
         </>
       ) : (
         <actual.ProfileDrawer {...p} />
@@ -318,7 +324,28 @@ import { BooksRoute } from '../routes/index';
 import { AccountView } from '../views/account';
 import { createBookStateDisk } from '../test/book-state-disk';
 
-function makeStore(extraMiddleware: Middleware[] = []) {
+/* #3519 — the identity records a test preloads to make them differ, which no
+   action can: a page reload restores the manuscript slice's identity fields and
+   leaves the loaded-book pair empty. */
+type ReloadedState = {
+  manuscript: ReturnType<typeof manuscriptSlice.reducer>;
+  loadedBook?: ReturnType<typeof loadedBookSlice.reducer>;
+};
+/* The two identity reducers, starting at `start` when a test gives one. */
+const identityReducers = (start?: ReloadedState) => ({
+  manuscript: (state = start?.manuscript, action: UnknownAction) =>
+    manuscriptSlice.reducer(state, action),
+  loadedBook: (state = start?.loadedBook, action: UnknownAction) =>
+    loadedBookSlice.reducer(state, action),
+});
+const restoredManuscript = (bookId: string) => ({
+  ...manuscriptSlice.getInitialState(),
+  bookId,
+  manuscriptId: `mns_${bookId}`,
+  title: `Book ${bookId}`,
+});
+
+function makeStore(extraMiddleware: Middleware[] = [], preloadedState?: ReloadedState) {
   return configureStore({
     middleware: (getDefault) => getDefault().concat(...extraMiddleware),
     reducer: {
@@ -327,7 +354,7 @@ function makeStore(extraMiddleware: Middleware[] = []) {
       cast: castSlice.reducer,
       chapters: chaptersSlice.reducer,
       revisions: revisionsSlice.reducer,
-      manuscript: manuscriptSlice.reducer,
+      ...identityReducers(preloadedState),
       library: librarySlice.reducer,
       voices: voicesSlice.reducer,
       changeLog: changeLogSlice.reducer,
@@ -345,6 +372,8 @@ function makeStore(extraMiddleware: Middleware[] = []) {
       scriptReview: scriptReviewSlice.reducer,
       config: configSlice.reducer,
       splice: spliceSlice.reducer,
+      /* The clone-readiness gate reads the voice library. */
+      voiceLibrary: voiceLibrarySlice.reducer,
       /* Plan 291 — the cast gate's busy cache. */
       bookBusy: bookBusySlice.reducer,
     },
@@ -388,7 +417,7 @@ const openAt = (store: ReturnType<typeof makeStore>, id: string) =>
     the #3435 tests below, which assert on the `cast` patches
     `api.putBookState` receives while a book switch is in flight. Kept separate from the plain `makeStore()` so the many tests that
     don't care about persistence aren't dragged through the debounce timers. */
-function makeStoreWithScopeAndPersistence() {
+function makeStoreWithScopeAndPersistence(preloadedState?: ReloadedState) {
   return configureStore({
     reducer: {
       ui: uiSlice.reducer,
@@ -396,7 +425,7 @@ function makeStoreWithScopeAndPersistence() {
       cast: castSlice.reducer,
       chapters: chaptersSlice.reducer,
       revisions: revisionsSlice.reducer,
-      manuscript: manuscriptSlice.reducer,
+      ...identityReducers(preloadedState),
       library: librarySlice.reducer,
       voices: voicesSlice.reducer,
       changeLog: changeLogSlice.reducer,
@@ -843,6 +872,519 @@ describe('Layout — revisions hydrate (plan 286)', () => {
     const pill = screen.queryByTestId('status-pill');
     if (pill && !screen.queryByTestId('status-popover-revisions')) fireEvent.click(pill);
     expect(screen.queryByText(/revisions? pending/)).toBeNull();
+  });
+});
+
+describe('Layout — the "already loaded" short-circuit reads the loaded-book pair (#3519)', () => {
+  const eliza = { id: 'b1-old', name: 'Stale', role: '', color: 'narrator' as const };
+  const cases = [
+    {
+      name: 'the manuscript id matches the stage but the pair names another book',
+      status: 'cast_pending',
+      loadedBook: { loadedBookId: 'b2', loadedManuscriptId: 'mns_b2' },
+    },
+    /* After a reload nothing is in memory, so a book mid-analysis is read in
+       full too: that read is what fills the pair there. */
+    {
+      name: 'a reload on the analysing stage left the pair empty',
+      status: 'analysing',
+      loadedBook: undefined,
+    },
+  ];
+
+  it.each(cases)('issues a full read when $name', async ({ status, loadedBook }) => {
+    getBookStateMock.mockResolvedValue(bookStateFor('b1', revState('b1', F1, 1, [])));
+    const store = makeStore([], { manuscript: restoredManuscript('b1'), loadedBook });
+    store.dispatch(castActions.hydrateCharacters([eliza]));
+    act(() => { store.dispatch({ type: 'ui/openBook', payload: { id: 'b1', status } }); });
+    renderLayoutAt(store, 'b1');
+    await waitFor(() => expect(store.getState().revisions.fileId).toBe(F1)); // the read landed
+    // A revisions-only read would leave the pair and the cast as they were.
+    const readPair = { loadedBookId: 'b1', loadedManuscriptId: 'mns_b1' };
+    expect(store.getState().loadedBook).toEqual(readPair);
+    expect(store.getState().cast.characters.map((c) => c.id)).toEqual(['eliza']);
+  });
+});
+
+/* #3519 — while the slices hold another book than the stage names, an edit in
+   the routed view would be dropped by the persistence gate, so the view is
+   inert under a loading overlay instead. */
+describe('Layout — edits are gated while the slices do not hold the stage book (#3519)', () => {
+  function renderWithView(store: ReturnType<typeof makeStore>) {
+    return render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/books/b1/cast']}>
+          <Routes>
+            <Route path="*" element={<Layout />}>
+              <Route path="*" element={<button type="button" data-testid="routed-view">Edit</button>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+  }
+  const open = (store: ReturnType<typeof makeStore>, id: string, status = 'complete') =>
+    act(() => { store.dispatch({ type: 'ui/openBook', payload: { id, status } }); });
+  const hydrateFor = (id: string) =>
+    manuscriptActions.hydrateFromBookState({
+      state: bookStateFor(id, null).state as never,
+      sentences: null,
+    });
+  const neverLands = () => new Promise<never>(() => {});
+  const view = () => screen.findByTestId('routed-view');
+  const expectGated = async () => {
+    const el = await view();
+    expect(screen.getByTestId('book-loading')).toBeInTheDocument();
+    expect(el.closest('[inert]')).toHaveAttribute('aria-busy', 'true');
+  };
+  const expectInteractive = async () => {
+    const el = await view();
+    expect(screen.queryByTestId('book-loading')).toBeNull();
+    expect(el.closest('[inert]')).toBeNull();
+    expect(el.closest('[aria-busy]')).toBeNull();
+  };
+
+  it.each([
+    ['ready', 'complete'],
+    ['confirm', 'cast_pending'],
+  ])('gates the %s view until the slices hold its book', async (kind, status) => {
+    getBookStateMock.mockImplementation(neverLands);
+    const store = makeStore();
+    store.dispatch(hydrateFor('b2'));
+    open(store, 'b1', status);
+    expect(store.getState().ui.stage.kind).toBe(kind);
+    renderWithView(store);
+
+    await expectGated();
+    expect(await within(screen.getByTestId('book-loading')).findByText('Loading this book…')).toBeInTheDocument();
+    /* Global chrome stays usable: the user can leave while the book loads. */
+    expect(screen.getByRole('banner').closest('[inert]')).toBeNull();
+
+    act(() => { store.dispatch(hydrateFor('b1')); });
+    await expectInteractive();
+  });
+
+  it('keeps the same view element when the gate clears (no remount)', async () => {
+    getBookStateMock.mockImplementation(neverLands);
+    const store = makeStore();
+    store.dispatch(hydrateFor('b2'));
+    open(store, 'b1');
+    renderWithView(store);
+    const before = await view();
+    act(() => { store.dispatch(hydrateFor('b1')); });
+    expect(await view()).toBe(before);
+  });
+
+  it('does not gate a render of the book the slices already hold', async () => {
+    getBookStateMock.mockImplementation(neverLands);
+    const store = makeStore();
+    store.dispatch(hydrateFor('b1'));
+    open(store, 'b1');
+    renderWithView(store);
+    await expectInteractive();
+  });
+
+  /* A landed empty read (a 404, or a fresh mock boot) with no other book held
+     moves nothing in the pair, so the gate has to clear on the read itself. */
+  it.each([
+    ['a fresh session', undefined],
+    ['a reload whose restored manuscript names this book', { manuscript: restoredManuscript('b1') }],
+  ])('clears the gate once an empty read lands in %s', async (_name, preloaded) => {
+    let land: (v: null) => void = () => {};
+    getBookStateMock.mockImplementation(() => new Promise((resolve) => { land = resolve; }));
+    const store = makeStore([], preloaded);
+    open(store, 'b1');
+    renderWithView(store);
+    await expectGated();
+    await waitFor(() => expect(getBookStateMock).toHaveBeenCalled());
+
+    await act(async () => { land(null); });
+    await expectInteractive();
+  });
+
+  it("does not carry one book's empty read over to the next book", async () => {
+    getBookStateMock.mockResolvedValueOnce(null).mockImplementation(neverLands);
+    const store = makeStore();
+    open(store, 'b1');
+    renderWithView(store);
+    await view();
+    await waitFor(() => expect(screen.queryByTestId('book-loading')).toBeNull());
+
+    open(store, 'b2');
+    await expectGated();
+    /* The empty read stamped b1 on the (empty) slices, and b2's read never
+       landed, so they still hold b1 on the way back. */
+    open(store, 'b1');
+    await expectInteractive();
+  });
+
+  /* A re-parse clears the pair and the manuscript and leaves the old book's rows
+     and change log behind; an empty read of another book must not name that
+     book over them, or the writers that ask the pair treat A's residue as its own. */
+  it("does not name the empty book over a re-parsed book's leftover rows and change log", async () => {
+    getBookStateMock.mockResolvedValueOnce(null);
+    const store = makeStore();
+    store.dispatch(hydrateFor('a'));
+    store.dispatch(
+      chaptersSlice.actions.hydrateFromBookState({
+        bookId: 'a',
+        chapters: [
+          { id: 1, title: 'A one', duration: '00:01:00', state: 'done', progress: 1, characters: {} },
+          { id: 2, title: 'A two', duration: '00:01:00', state: 'done', progress: 1, characters: {} },
+        ] as never,
+        completedSlugs: [],
+        characters: [],
+      }),
+    );
+    store.dispatch(changeLogActions.appendLogEvent({ id: 'a-evt', type: 'import' } as never));
+    store.dispatch(manuscriptActions.reset());
+    expect(store.getState().loadedBook.loadedBookId).toBeNull();
+    expect(store.getState().chapters.chapters).toHaveLength(2);
+
+    open(store, 'b1');
+    renderWithView(store);
+    await waitFor(() => expect(getBookStateMock).toHaveBeenCalled());
+    await waitFor(() => expect(store.getState().chapters.currentBookId).toBe('b1'));
+
+    expect(store.getState().chapters.chapters).toEqual([]);
+    expect(store.getState().changeLog.events).toEqual([]);
+  });
+});
+
+/* #3519 — Layout renders the profile drawer and other editing surfaces outside
+   the gated wrapper, over the same held slices, so the same gate holds them
+   back. Their reads never land here: the test moves the pair itself. */
+describe('Layout — editing surfaces outside the view are gated with it (#3519)', () => {
+  const neverLands = () => new Promise<never>(() => {});
+  /* `narrator` exists in both books under a different name; `eliza` carries the
+     voice the match drawer and the duplicate review need. */
+  const castOf = (bookId: string): Character[] => [
+    { id: 'narrator', name: `Narrator of ${bookId}`, role: '', color: 'narrator' },
+    { id: 'eliza', name: 'Eliza', role: '', color: 'narrator', voiceId: 'v-eliza' },
+  ];
+  const chapter = {
+    id: 1,
+    title: 'The Lee Shore',
+    duration: '00:05:00',
+    state: 'done',
+    progress: 1,
+    characters: { eliza: 'done' },
+  } as unknown as Chapter;
+  const seriesBook = (bookId: string) =>
+    ({ bookId, title: `Book ${bookId}`, author: 'Della Renwick', series: 'The Hollow Tide', seriesPosition: 1,
+      isStandalone: false, status: 'complete', chapterCount: 1, completedChapters: 1, characterCount: 2,
+      voiceCount: 1, lastWorkedOn: 'today', coverGradient: ['#000', '#fff'], tags: [] }) as unknown as LibraryBook;
+  const library = {
+    authors: [{ name: 'Della Renwick', series: [{ name: 'The Hollow Tide', books: [seriesBook('b1'), seriesBook('b2')] }] }],
+  } as unknown as LibraryResponse;
+  /* One voice reused across the series, under two names the duplicate detector
+     reads as the same person (an identical name counts as already linked). */
+  const voices = [['b1', 'Eliza Gray'], ['b2', 'Eliza Grayson']].map(
+    ([bookId, character]) =>
+      ({ id: 'v-eliza', character, bookId, bookTitle: `Book ${bookId}`, attributes: [],
+        ttsVoice: { provider: 'kokoro', name: 'af_heart' } }) as unknown as Voice,
+  );
+
+  beforeEach(() => {
+    getBookStateMock.mockImplementation(neverLands);
+    pollRevisionsMock.mockImplementation(neverLands);
+    getChapterAudioPreviousMock.mockResolvedValue(null);
+    vi.mocked(api.getLibrary).mockResolvedValue(library);
+    vi.mocked(api.getVoices).mockResolvedValue({ voices, dropped: [] } as never);
+    /* jsdom implements no media playback; the mini player calls all three. */
+    vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    vi.spyOn(window.HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    cleanup(); // unmount while the media stubs are still in place
+    vi.restoreAllMocks();
+    profileDrawerStub.on = false;
+    vi.mocked(api.getLibrary).mockImplementation(async () => ({ authors: [] }) as never);
+    vi.mocked(api.getVoices).mockImplementation(async () => ({ voices: [], dropped: [] }) as never);
+  });
+
+  type Store = ReturnType<typeof makeStore>;
+  /* Move the pair, with the cast and chapters, as the layout's read does. */
+  const hold = (store: Store, id: string) =>
+    act(() => {
+      store.dispatch(
+        manuscriptActions.hydrateFromBookState({
+          state: bookStateFor(id, null).state as never,
+          sentences: [{ id: 1, chapterId: 1, characterId: 'narrator', text: 'The tide turned.' }],
+        }),
+      );
+      store.dispatch(castActions.hydrateCharacters(castOf(id)));
+      store.dispatch(chaptersSlice.actions.setChapters([chapter]));
+    });
+  const open = (store: Store, id: string) =>
+    act(() => { store.dispatch({ type: 'ui/openBook', payload: { id, status: 'complete' } }); });
+  function OpenFixAudio() {
+    const { openFixCharacterAudio } = useOutletContext<LayoutContext>();
+    return (
+      <button type="button" data-testid="open-fix-audio" onClick={() => openFixCharacterAudio({ characterId: 'eliza' })} />
+    );
+  }
+  async function renderApp(store: Store) {
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/books/b1/cast']}>
+          <Routes>
+            <Route path="*" element={<Layout />}>
+              <Route path="*" element={<OpenFixAudio />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+    await screen.findAllByRole('banner'); // past the boot splash (some surfaces add one)
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); // mount hydrates land
+  }
+
+  it('does not render the profile drawer over the held book, and opens it on the new book once the read lands', async () => {
+    const store = makeStore();
+    hold(store, 'b2');
+    open(store, 'b1');
+    act(() => { store.dispatch(uiActions.setOpenProfileId('narrator')); });
+    await renderApp(store);
+
+    expect(screen.getByTestId('book-loading')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Rename character' })).toBeNull();
+    expect(screen.queryByText('Narrator of b2')).toBeNull();
+
+    hold(store, 'b1');
+    expect(await screen.findByRole('button', { name: 'Rename character' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Narrator of b1' })).toBeInTheDocument();
+  });
+
+  /* Surfaces whose open state is in the store, which a book switch leaves set. */
+  const storeSurfaces: [string, (store: Store) => void, () => HTMLElement | null][] = [
+    [
+      'the match detail drawer',
+      (s) => s.dispatch(uiActions.setMatchDetailFor('eliza')),
+      () => screen.queryByText(/Why we matched/),
+    ],
+    [
+      'the start-generation prompt',
+      (s) => s.dispatch(uiActions.openStartGenPrompt()),
+      () => screen.queryByText('Choose the voice model'),
+    ],
+    [
+      'the voice-readiness gate',
+      (s) => s.dispatch(uiActions.openVoiceReadinessGate({ bookId: 'b1' })),
+      () => screen.queryByTestId('voice-readiness-gate'),
+    ],
+    [
+      'the clone-readiness gate',
+      (s) => s.dispatch(uiActions.openCloneReadinessGate({ bookId: 'b1' })),
+      () => screen.queryByTestId('clone-readiness-gate'),
+    ],
+    [
+      'the chapter regenerate modal',
+      (s) => s.dispatch(uiActions.setRegenChapter(chapter)),
+      () => screen.queryByText(/CH 01 ·/),
+    ],
+    [
+      'the character regenerate modal',
+      (s) => s.dispatch(uiActions.setRegenCharacterCtx({ characterId: 'eliza' })),
+      () => screen.queryByText('Regenerate character'),
+    ],
+    [
+      'the drift report',
+      (s) => {
+        s.dispatch(
+          revisionsActions.applyBackgroundPoll({
+            bookId: 'b1',
+            drift: [
+              { id: 'drift:b1:1:eliza:voice', bookId: 'b1', characterId: 'eliza', chapterId: 1, chapterTitle: 'The Lee Shore',
+                severity: 'moderate', factor: 'voice', factorLabel: 'Voice', description: 'Voice changed.', autoQueueable: false,
+                detected: '2026-01-01T00:00:00Z', suggestedAction: 'regenerate_chapter',
+                snapshot: { voiceId: 'old', tone: { warmth: 40, pace: 50 }, attributes: [] },
+                current: { voiceId: 'new', tone: { warmth: 40, pace: 50 }, attributes: [] } } as unknown as DriftEvent,
+            ],
+          }),
+        );
+        s.dispatch(uiActions.setShowDriftReport(true));
+      },
+      () => screen.queryByText(/1 chapter flagged/),
+    ],
+    [
+      'the A/B player',
+      (s) => {
+        s.dispatch(
+          revisionsActions.applyServerState({
+            ...revState('b1', F1, 1, []),
+            pending: [{ id: 'r1', chapterId: 1, characterId: 'eliza', triggeredBy: 'Voice change', segments: [], playable: true, hasPreviousAudio: true }],
+          } as never),
+        );
+        s.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r1', chapterId: 1 }));
+      },
+      () => screen.queryByTestId('revision-diff-player'),
+    ],
+    [
+      'the mini player',
+      (s) => s.dispatch(uiActions.setCurrentTrack(1)),
+      () => screen.queryByTestId('mini-player-volume-toggle'),
+    ],
+  ];
+  it.each(storeSurfaces)('holds back %s until the read lands', async (_name, openSurface, find) => {
+    const store = makeStore();
+    hold(store, 'b2');
+    open(store, 'b1');
+    act(() => { openSurface(store); });
+    await renderApp(store);
+
+    expect(find()).toBeNull();
+
+    /* The same open state shows the surface once the slices hold the book. */
+    hold(store, 'b1');
+    await waitFor(() => expect(find()).not.toBeNull());
+  });
+
+  /* The report's series scope lists the drift of the series' other books; its
+     regenerate pills carry the event's own book. */
+  it.each([
+    ['regenerate', 'drift-regen-', 'moderate'],
+    ['auto-regenerate', 'drift-auto-regen-', 'severe'],
+  ])('queues a series drift %s for the event book, not the open one', async (_name, testIdPrefix, severity) => {
+    const store = makeStore();
+    hold(store, 'b1');
+    open(store, 'b1');
+    await renderApp(store);
+    const eventId = 'drift:b2:1:eliza:voice';
+    act(() => {
+      store.dispatch(
+        revisionsActions.applyBackgroundPoll({
+          bookId: 'b2',
+          drift: [
+            { id: eventId, bookId: 'b2', characterId: 'eliza', chapterId: 1, chapterTitle: 'The Lee Shore',
+              severity, factor: 'voice', factorLabel: 'Voice', description: 'Voice changed.', autoQueueable: severity === 'severe',
+              detected: '2026-01-01T00:00:00Z', suggestedAction: 'regenerate_chapter',
+              snapshot: { voiceId: 'old', tone: { warmth: 40, pace: 50 }, attributes: [] },
+              current: { voiceId: 'new', tone: { warmth: 40, pace: 50 }, attributes: [] } } as unknown as DriftEvent,
+          ],
+        }),
+      );
+      store.dispatch(uiActions.setDriftReportScope('series'));
+      store.dispatch(uiActions.setShowDriftReport(true));
+    });
+    const posted: { entries: { bookId: string; chapterId: number }[] }[] = [];
+    const realFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/api/queue/enqueue')) {
+        posted.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ entries: [], paused: false }), { status: 200 });
+      }
+      return realFetch(input, init);
+    });
+
+    fireEvent.click(await screen.findByTestId(`${testIdPrefix}${eventId}`));
+
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].entries.map((e) => [e.bookId, e.chapterId])).toEqual([['b2', 1]]);
+  });
+
+  /* A surface that was open on book A is closed by the switch to B: its ids
+     (character, chapter, revision) are A's, so it must not show again over B
+     once B's read lands and the gate clears. The two readiness gates name
+     their own book and the mini player belongs to no gate-held book; they stay. */
+  it.each(
+    storeSurfaces.filter(([name]) => !/readiness gate|mini player/.test(name)),
+  )('does not bring back %s over the next book once its read lands', async (_name, openSurface, find) => {
+    const store = makeStore();
+    hold(store, 'b1');
+    open(store, 'b1');
+    await renderApp(store);
+    act(() => { openSurface(store); });
+    await waitFor(() => expect(find()).not.toBeNull());
+
+    open(store, 'b2');
+    expect(screen.getByTestId('book-loading')).toBeInTheDocument();
+    hold(store, 'b2');
+    await waitFor(() => expect(screen.queryByTestId('book-loading')).toBeNull());
+
+    expect(find()).toBeNull();
+  });
+
+  /* Surfaces opened from inside a loaded book (Layout's own state, or slice
+     state), still open when the stage moves on. */
+  it.each<[string, (store: Store) => void, (store: Store) => void, () => HTMLElement | null]>([
+    [
+      'the fix-audio modal',
+      () => fireEvent.click(screen.getByTestId('open-fix-audio')),
+      () => {},
+      () => screen.queryByTestId('fix-audio-backdrop'),
+    ],
+    [
+      'the reassign-lines modal',
+      (s) => {
+        act(() => { s.dispatch(uiActions.setOpenProfileId('narrator')); });
+        fireEvent.click(screen.getByTestId('mock-profile-reassign'));
+      },
+      () => {},
+      () => screen.queryByRole('dialog', { name: 'Reassign lines' }),
+    ],
+    [
+      'the duplicate review',
+      (s) => {
+        act(() => { s.dispatch(uiActions.setOpenProfileId('eliza')); });
+        fireEvent.click(screen.getByTestId('mock-profile-review-duplicate'));
+      },
+      /* A `?profile=` link keeps the review's pair resolvable on the next book. */
+      (s) => s.dispatch(uiActions.setOpenProfileId('eliza')),
+      () => screen.queryByText('Same person across books?'),
+    ],
+    [
+      'the bulk-reassign undo banner',
+      (s) =>
+        act(() => {
+          s.dispatch(
+            manuscriptActions.setSentencesCharacterBulk({
+              keys: [{ chapterId: 1, sentenceId: 1 }],
+              characterId: 'eliza',
+              targetLabel: 'Eliza',
+            }),
+          );
+        }),
+      () => {},
+      () => screen.queryByText(/Reassigned 1 line to Eliza/),
+    ],
+    [
+      'the pause-analysis prompt of a regenerate',
+      (s) => {
+        act(() => {
+          s.dispatch(
+            analysisActions.setActiveStream({
+              bookId: 'bX', manuscriptId: 'mns_bX', phaseId: 0, phaseLabel: 'Reading', phaseProgress: 0,
+              remainingMs: null, lastTickAt: Date.now(), state: 'running', engine: 'local',
+            }),
+          );
+          s.dispatch(uiActions.setRegenChapter(chapter));
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Regenerate' }));
+      },
+      () => {},
+      () => screen.queryByText('Pause analysis to generate?'),
+    ],
+  ])('closes off %s when the stage moves to a book the slices do not hold', async (_name, openSurface, afterMove, find) => {
+    profileDrawerStub.on = true;
+    const store = makeStore();
+    hold(store, 'b1');
+    open(store, 'b1');
+    await renderApp(store);
+    openSurface(store);
+    expect(find()).not.toBeNull();
+
+    open(store, 'b2');
+    act(() => { afterMove(store); });
+
+    expect(screen.getByTestId('book-loading')).toBeInTheDocument();
+    expect(find()).toBeNull();
+
+    /* ...and the next book's read landing does not bring it back. */
+    hold(store, 'b2');
+    await waitFor(() => expect(screen.queryByTestId('book-loading')).toBeNull());
+    expect(find()).toBeNull();
   });
 });
 
@@ -2702,7 +3244,8 @@ describe('Layout — A/B player routing (plan 286)', () => {
   const S = (ids: ReturnType<typeof entry>[], rev = 1) => ({ bookId: 'b1', fileId: F1, rev, pending: ids, dismissed: [], acceptedSelections: {}, timeline: {} });
   /* RevisionDiffPlayer requires a resolved `chapter` to render (its own
      tests always pass one); getBookState resolves null below so Layout
-     never hydrates chapters from the server, so seed them directly. */
+     never hydrates chapters from the server, so seed them directly, once
+     the empty read has landed. */
   const testChapter = (id: number): Chapter =>
     ({ id, title: `Chapter ${id}`, duration: '00:05:00', state: 'done', progress: 1, characters: {} } as Chapter);
   async function mounted(pending: ReturnType<typeof entry>[], middleware: Middleware[] = [revisionPlayerMiddleware]) {
@@ -2711,10 +3254,11 @@ describe('Layout — A/B player routing (plan 286)', () => {
     getChapterAudioPreviousMock.mockResolvedValue(null);
     const store = makeStore(middleware); // the production watcher by default, so toast assertions can fail
     openAt(store, 'b1');
-    store.dispatch(chaptersSlice.actions.setChapters([testChapter(3), testChapter(5)]));
     renderLayoutAt(store, 'b1');
     await waitFor(() => expect(getBookStateMock).toHaveBeenCalled());
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); // let the null hydrate land first
+    /* After it: the empty read empties the chapter rows it names the book over. */
+    act(() => { store.dispatch(chaptersSlice.actions.setChapters([testChapter(3), testChapter(5)])); });
     /* The null hydrate leaves manuscript.bookId unset; a loaded book has it, and
        the preview Approve's change-log append is gated on it (#3400 review 2). */
     act(() => { store.dispatch(manuscriptSlice.actions.hydrateFromBookState({ state: { bookId: 'b1', manuscriptId: 'mns_b1', title: 'Book b1' } as never, sentences: null })); });
@@ -5280,6 +5824,38 @@ describe('Layout — empty book-state read after another book resets the slices 
     expect(store.getState().cast.characters.map((c) => c.id)).toEqual(['up-hero']);
   });
 
+  it('(i) stamps the pair when the slices hold nothing at all, so writers mirror into A (#3519)', async () => {
+    const store = makeStoreWithScopeAndPersistence();
+    expect(store.getState().loadedBook).toEqual({ loadedBookId: null, loadedManuscriptId: null });
+    await openEmptyA(store);
+    await waitFor(() =>
+      expect(store.getState().loadedBook).toEqual({ loadedBookId: 'b1', loadedManuscriptId: null }),
+    );
+    expect(store.getState().manuscript).toMatchObject({ bookId: 'b1', manuscriptId: null });
+    expect(store.getState().chapters.currentBookId).toBe('b1');
+  });
+
+  it('(g) resets after a reload too: the pair is empty but the restored manuscript id names B (#3519)', async () => {
+    const store = makeStoreWithScopeAndPersistence({ manuscript: restoredManuscript('b2') });
+    await openEmptyA(store);
+    await waitFor(() =>
+      expect(store.getState().loadedBook).toEqual({ loadedBookId: 'b1', loadedManuscriptId: null }),
+    );
+    expect(store.getState().manuscript).toMatchObject({ bookId: 'b1', manuscriptId: null, title: null });
+  });
+
+  it('(h) resets on the pair alone naming B, whatever the manuscript id says (#3519)', async () => {
+    const store = makeStoreWithScopeAndPersistence({
+      manuscript: restoredManuscript('b1'),
+      loadedBook: { loadedBookId: 'b2', loadedManuscriptId: 'mns_b2' },
+    });
+    await openEmptyA(store);
+    await waitFor(() =>
+      expect(store.getState().loadedBook).toEqual({ loadedBookId: 'b1', loadedManuscriptId: null }),
+    );
+    expect(store.getState().manuscript.title).toBeNull();
+  });
+
   it('(e) does not reset when the slices already hold the book being opened', async () => {
     const store = makeStoreWithScopeAndPersistence();
     store.dispatch(
@@ -6067,6 +6643,8 @@ describe('Layout — the stale-audio banner and the regenerate modal agree on ex
     profileDrawerStub.on = true;
   });
   afterEach(() => {
+    cleanup(); // unmount while the media stubs are still in place
+    vi.restoreAllMocks();
     profileDrawerStub.on = false;
   });
 
@@ -6115,6 +6693,8 @@ describe('Layout — a rejected profile-drawer merge re-reads the cast (plan 291
     profileDrawerStub.on = true;
   });
   afterEach(() => {
+    cleanup(); // unmount while the media stubs are still in place
+    vi.restoreAllMocks();
     profileDrawerStub.on = false;
   });
 
@@ -6482,6 +7062,8 @@ describe('Layout -- a manual prior-book link settling after a book switch (revie
     linkPriorMock.mockReset();
   });
   afterEach(() => {
+    cleanup(); // unmount while the media stubs are still in place
+    vi.restoreAllMocks();
     profileDrawerStub.on = false;
   });
 
@@ -6516,5 +7098,52 @@ describe('Layout -- a manual prior-book link settling after a book switch (revie
     const row = store.getState().cast.characters.find((c) => c.id === 'eliza');
     expect(row?.matchedFrom).toBeUndefined();
     expect(row?.voiceId).not.toBe('linked-voice');
+  });
+});
+
+/* #4961 M2 — the Coqui text-splitting notice rides /health into TtsNoticeBanner,
+   which Layout must mount with `coquiExtras` wired from the sidecar health. The
+   banner's own tests render it directly, so deleting the mount (or the prop) would
+   leave them green; pin it in the source. */
+describe('Layout mounts the Coqui extras notice (#4961)', () => {
+  const source = readFileSync(join(process.cwd(), 'src', 'components', 'layout.tsx'), 'utf8');
+
+  it('renders <TtsNoticeBanner> with coquiExtras from the sidecar health', () => {
+    const mount = source.indexOf('<TtsNoticeBanner');
+    expect(mount, 'Layout must mount TtsNoticeBanner').toBeGreaterThan(-1);
+    const props = source.slice(mount, source.indexOf('/>', mount));
+    expect(props).toContain('coquiExtras={ttsLifecycle.sidecarHealth?.coquiExtras ?? null}');
+  });
+});
+
+/* #4961 N3 — the install runs BEFORE the sidecar starts, so on a view with no book
+   a Gemini default has no engine pill and nothing resident: `showTtsControls` is
+   false. The extras notice must still mount, or the "installing" line never shows. */
+describe('Layout shows the Coqui extras notice for a Gemini default with nothing resident (#4961 N3)', () => {
+  afterEach(() => {
+    vi.mocked(api.getSidecarHealth).mockResolvedValue({ status: 'unreachable', url: '(test)' });
+  });
+
+  it('renders the installing line on the books view', async () => {
+    vi.mocked(api.getSidecarHealth).mockResolvedValue({
+      status: 'unreachable',
+      url: '(test)',
+      coquiExtras: { status: 'installing', message: 'Adding the Coqui text-splitting packages for the N3 test.' },
+    } as never);
+    const store = makeStore();
+    store.dispatch(accountSlice.actions.setDefaultTtsModelKey('gemini-2.5-flash'));
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/books']}>
+          <Routes>
+            <Route path="/books" element={<Layout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    expect(await screen.findByText(/Adding the Coqui text-splitting packages for the N3 test/)).toBeInTheDocument();
+    expect(screen.queryByTestId('status-pill')).toBeNull(); // no engine pill: the gate alone would hide the banner
   });
 });

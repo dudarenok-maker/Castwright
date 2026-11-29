@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,9 +6,14 @@ import { venvCorePackageInstalled } from './venv-core-package.js';
 
 let tmp: string | null = null;
 
+beforeEach(() => {
+  vi.stubEnv('SIDECAR_VENV_DIR', undefined); // default venv, not a versioned-install override
+});
+
 afterEach(() => {
   if (tmp) rmSync(tmp, { recursive: true, force: true });
   tmp = null;
+  vi.unstubAllEnvs();
 });
 
 function makeRepoRoot(): string {

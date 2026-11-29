@@ -6,6 +6,7 @@ const READY: SidecarDiagnosisInput = {
   venvPresent: true,
   pythonFound: true,
   corePackageInstalled: true,
+  venvDir: '/opt/app/venv',
   supervisorActive: true,
   supervisorTripped: false,
   supervisorExhausted: false,
@@ -33,6 +34,12 @@ describe('diagnoseSidecar', () => {
     const r = diagnoseSidecar({ ...READY, venvPresent: true, corePackageInstalled: false });
     expect(r).toMatchObject({ status: 'fail', cause: 'venv-broken' });
     expect(r.action).toMatchObject({ kind: 'venv-bootstrap' });
+  });
+
+  it('names the resolved venv dir in the venv-broken remediation, not a hard-coded .venv', () => {
+    const r = diagnoseSidecar({ ...READY, venvPresent: true, corePackageInstalled: false, venvDir: '/opt/app/venv' });
+    expect(r.remediation).toContain('delete /opt/app/venv and');
+    expect(r.remediation).not.toContain('tts-sidecar/.venv');
   });
 
   it('venv-missing/python-missing take priority over venv-broken and supervisor state (first-match-wins)', () => {

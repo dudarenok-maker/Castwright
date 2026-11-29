@@ -132,7 +132,8 @@ Run in mock mode (`npm run dev:mock`):
 3. The top-bar queue chip (layers icon + count, accessible name
    "Generation queue — N pending") is reachable on non-Generate views (Cast,
    Listen) during the run. Expected: the chip is visible and its count is
-   non-zero while the book generates.
+   non-zero while the book generates (below 412 px the chip is hidden and the
+   menu drawer's Generation queue row appears instead, #4879).
 4. Under GPU contention (two sessions), the top-bar prefix reads
    "GPU busy · N waiting ·", not "Queued (N ahead)".
 

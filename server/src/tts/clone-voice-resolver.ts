@@ -8,6 +8,7 @@
 import type { VoiceLibraryEntry, VoiceLibraryEngineStatus } from '../workspace/voice-library.js';
 import type { deriveEngineArtifact } from './derive-engine-artifact.js';
 import { currentQwenBaseModel } from './model-paths.js';
+import { withOriginalMaster } from '../workspace/clone-master.js';
 import { getLastKnownGpuDevices } from '../gpu/gpu-device-list-state.js';
 import { ensureGpuDeviceListWarm } from '../gpu/ensure-gpu-device-list-warm.js';
 // Review C-1 — type-only: this module's whole design is injected deps for
@@ -493,7 +494,9 @@ export async function resolveClonedVoicesForChapter(
       continue;
     }
 
-    const entry = await deps.readEntry(libraryUuid);
+    const rawEntry = await deps.readEntry(libraryUuid);
+    // #4952 — a linked copy of a clone borrows the original's recording (clone-master.ts).
+    const entry = rawEntry ? await withOriginalMaster(rawEntry, deps.readEntry) : rawEntry;
     if (!entry) {
       broken.push({ name: characterName, reason: 'misconfigured' });
       continue;
@@ -940,6 +943,24 @@ export async function resolveDesignedVoicesForChapter(
   deps: ResolveDesignedVoiceDeps,
 ): Promise<ResolveDesignedVoicesResult> {
   const softFailedUuids = new Set<string>();
+
+  /* #4952 — consent beats presence for a designed SLOT whose library entry is
+     `cloned`: the auto-link migration (workspace/clone-copy-autolink.ts)
+     re-labels a pre-fix copy of a clone without rewriting cast slots, so the
+     slot still says `designed` and would otherwise render whatever `.pt`
+     survives a revoke (failed purge, crash mid-run). Checked up front for the
+     whole chapter, outside the per-voice soft-fail try below, so every such
+     voice is reported in one throw — a revoked person's voice must never be
+     rendered or substituted. */
+  const revokedClones: BrokenClonedVoice[] = [];
+  for (const { characterName, libraryUuid } of requests) {
+    if (!libraryUuid) continue;
+    const entry = await deps.readEntry(libraryUuid).catch(() => null);
+    if (entry?.provenance === 'cloned' && (!entry.consent || entry.consent.revokedAt)) {
+      revokedClones.push({ name: characterName, reason: 'revoked' });
+    }
+  }
+  if (revokedClones.length > 0) throw UnresolvableClonedVoiceError.fromList(revokedClones);
 
   for (const { characterName, characterId, libraryUuid, engine } of requests) {
     if (!libraryUuid) continue;

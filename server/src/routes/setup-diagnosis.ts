@@ -34,6 +34,8 @@ export interface SidecarDiagnosisInput {
   /** Only meaningful when !venvPresent — pass probePython312Cached()'s result. */
   pythonFound: boolean;
   corePackageInstalled: boolean;
+  /** The resolved venv directory (SIDECAR_VENV_DIR or the repo default) — named in the venv-broken remediation. */
+  venvDir: string;
   /** getActiveSupervisor() !== null */
   supervisorActive: boolean;
   supervisorTripped: boolean;
@@ -75,7 +77,7 @@ export function diagnoseSidecar(input: SidecarDiagnosisInput): BlockerDiagnosis 
       'fail',
       'venv-broken',
       'The voice engine runtime looks incomplete — a previous setup may have been interrupted.',
-      'Re-run the voice engine runtime setup. If it reports the runtime was built for a different profile, delete server/tts-sidecar/.venv and re-run setup.',
+      `Re-run the voice engine runtime setup. If it reports the runtime was built for a different profile, delete ${input.venvDir} and re-run setup.`,
       { kind: 'venv-bootstrap', label: 'Rebuild the voice engine runtime' },
     );
   }
