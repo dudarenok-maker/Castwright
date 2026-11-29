@@ -1051,25 +1051,17 @@ function requestRejected(
   };
 }
 
-/* Gemini is never steered to "schema" here either (see invalidOutputRemediation). */
-function invalidOutputHint(
-  transport: TransportKind,
-  mode: AnalyzerInvalidOutputError['structuredOutputMode'],
-): string {
+/* The hint follows the run's own mode and reads the same for every transport (see
+   invalidOutputRemediation). */
+function invalidOutputHint(mode: AnalyzerInvalidOutputError['structuredOutputMode']): string {
   if (mode === 'schema') return 'structured output was "schema"; this model or server may not enforce it';
-  if (mode === 'json') {
-    return transport === 'gemini'
-      ? 'structured output was "json"'
-      : 'structured output was "json" — "schema" constrains the structure as well as the syntax';
-  }
-  return transport === 'gemini'
-    ? 'structured output was off — "json" usually prevents this'
-    : 'structured output was off — "json" or "schema" usually prevents this';
+  if (mode === 'json') return 'structured output was "json" — "schema" constrains the structure as well as the syntax';
+  return 'structured output was off — "json" or "schema" usually prevents this';
 }
 
-/* The advice follows the run's own mode. Gemini is deliberately not yet steered to "schema":
-   E112 passed on-box on 2026-11-28 (#4728), and whether to change the advice is decided in
-   #4887. */
+/* The advice follows the run's own mode. Gemini is steered to "schema" like every other
+   transport (#4887), since E112 showed on-box on 2026-11-28 that it accepts the setting (#4728);
+   only the setting's name differs. */
 function invalidOutputRemediation(
   transport: TransportKind,
   mode: AnalyzerInvalidOutputError['structuredOutputMode'],
@@ -1078,14 +1070,10 @@ function invalidOutputRemediation(
   if (mode === 'schema') {
     return `${lead}Structured output is already "schema" for this run, so pick a stronger model or one this server enforces it for.`;
   }
-  if (transport === 'gemini') {
-    return mode === 'off'
-      ? `${lead}set Gemini structured output to "json", or pick a stronger model.`
-      : `${lead}pick a stronger model.`;
-  }
+  const setting = transport === 'gemini' ? 'Gemini structured output' : 'Structured output';
   return mode === 'off'
-    ? `${lead}set Structured output to "json" or "schema" for this engine or endpoint, or pick a stronger model.`
-    : `${lead}set Structured output to "schema" for this engine or endpoint, or pick a stronger model.`;
+    ? `${lead}set ${setting} to "json" or "schema" for this engine or endpoint, or pick a stronger model.`
+    : `${lead}set ${setting} to "schema" for this engine or endpoint, or pick a stronger model.`;
 }
 
 /** Run-level analysis classifier — the unified replacement for analysis.ts's
@@ -1368,7 +1356,7 @@ export function classifyAnalysisFailure(
   if (err instanceof AnalyzerInvalidOutputError) {
     return withCopy(
       'analyzer-invalid-output',
-      `${modelLabel} returned output that failed validation twice (${invalidOutputHint(err.transport, err.structuredOutputMode)}).`,
+      `${modelLabel} returned output that failed validation twice (${invalidOutputHint(err.structuredOutputMode)}).`,
       redactKnownSecrets(err.detail, knownAnalyzerSecrets()),
       invalidOutputRemediation(err.transport, err.structuredOutputMode),
     );
