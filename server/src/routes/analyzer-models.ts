@@ -81,7 +81,7 @@ analyzerModelsRouter.post('/models/test', async (req: Request, res: Response) =>
       const outcome = err instanceof ModelTestControlFailedError ? 'failed' : 'inconclusive';
       console.warn(`[analyzer-models] test of ${modelId} ${outcome}: ${(err as Error).name}`);
       const message = requestFailureMessageFs(err, redactKnownSecrets((err as Error).message ?? 'Model test failed.', secretsFor(settings)));
-      return res.status(502).json({ error: message.slice(0, 800), outcome });
+      return res.status(502).json({ error: message.slice(0, 1200), outcome });
     }
   } finally {
     releaseEndpointRun();

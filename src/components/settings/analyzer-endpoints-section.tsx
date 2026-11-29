@@ -14,7 +14,7 @@ import {
   type AnalyzerEndpointRejection,
 } from '../../store/account-slice';
 import { api, detectAnalyzerEndpointContext, AnalyzerEndpointError } from '../../lib/api';
-import { defaultGpuForBaseUrl } from '../../lib/analyzer-endpoints';
+import { defaultGpuForBaseUrl, wrongRouteSuffix } from '../../lib/analyzer-endpoints';
 import { parseExtraParamsText, payloadSetsOutputCap } from '../../lib/extra-params';
 import { endpointModelId, engineForModelId } from '../../lib/model-id';
 import { modelLabel } from '../../lib/model-label';
@@ -119,6 +119,12 @@ export function validateEndpointDraft(
   if (d.name.trim() === '') errors.name = 'Give the endpoint a name.';
   const origin = originOf(d.baseUrl.trim());
   if (!origin) errors.baseUrl = 'Enter the server base URL, e.g. http://127.0.0.1:8080/v1.';
+  else {
+    /* #4980 — mirrors the server's BASE_URL_ROUTE_SUFFIXES: a URL that already ends in the route 404s on every call.
+       Judged only for a new or changed Base URL, as the server does, so a stored endpoint stays editable. */
+    const wrongRoute = original !== null && original.baseUrl === d.baseUrl.trim() ? undefined : wrongRouteSuffix(d.baseUrl.trim());
+    if (wrongRoute) errors.baseUrl = `Base URL should stop before ${wrongRoute}, e.g. http://127.0.0.1:8080/v1.`;
+  }
   const context = Number.parseInt(d.contextTokens, 10);
   if (!Number.isInteger(context) || context < 512) {
     errors.contextTokens = 'Enter the context size your server actually serves (tokens). Use List models or Detect to fill it.';
@@ -316,6 +322,11 @@ export function AnalyzerEndpointsSection() {
       set('contextTokens', String(out.contextTokens));
       setDetectNote(`Detected ${out.contextTokens.toLocaleString()} tokens from ${out.source}.`);
     } catch (err) {
+      /* #4980 — a router-mode llama.cpp server loads the model to answer: same confirmation as llama-swap. */
+      if (!allowModelLoad && err instanceof AnalyzerEndpointError && err.code === 'model-load-confirmation-required') {
+        setConfirmLoad(true);
+        return;
+      }
       setDetectNote(refusalText(err));
     }
   };
@@ -434,12 +445,12 @@ export function AnalyzerEndpointsSection() {
             </select>
             {errors.gpu && <p className="mt-1 text-xs text-rose-700">{errors.gpu}</p>}
           </FieldRow>
-          <FieldRow label="Unload URL" sublabel="Optional, same host as the base URL. Castwright POSTs it to free the card for a voice model, once for each model that has answered a request from this endpoint since the server started; {model} is replaced by that model, e.g. http://127.0.0.1:8080/api/models/unload/{model} for llama-swap.">
+          <FieldRow label="Unload URL" sublabel="Optional, same host as the base URL. Castwright POSTs it to free the card for a voice model, once for each model that has answered a request from this endpoint since the server started, with the model's name as JSON in the request body (a model field). {model} in the URL is replaced by that model too, e.g. http://127.0.0.1:8080/api/models/unload/{model} for llama-swap; llama-server in router mode takes the model from the body: http://127.0.0.1:9931/models/unload.">
             <input data-testid="endpoint-unload-url" value={draft.unloadUrl} onChange={(e) => set('unloadUrl', e.target.value)} className={INPUT} />
             {errors.unloadUrl && <p className="mt-1 text-xs text-rose-700">{errors.unloadUrl}</p>}
             {draft.unloadUrl.trim() !== '' && !draft.unloadUrl.includes('{model}') && (
               <p data-testid="endpoint-unload-all-warning" className="mt-1 text-xs text-amber-800">
-                Without {'{model}'} this URL unloads every model on that server, including one that another card or another app is using. That is fine for a single-model server; on a shared llama-swap, add {'{model}'}.
+                Without {'{model}'} the model's name goes in the request body instead. A server that reads it (llama-server in router mode) unloads just that model; one that ignores it (llama-swap's /api/models/unload) unloads every model on that server, including one that another card or another app is using. That is fine for a single-model server; on a shared llama-swap, add {'{model}'}. When Castwright has no model on record for this endpoint (none has run since Castwright started, or those that did were already unloaded), there is no name to send, so it sends an empty body: llama-swap still unloads everything, but llama-server in router mode needs a name and cannot be asked.
               </p>
             )}
           </FieldRow>
@@ -544,7 +555,7 @@ export function AnalyzerEndpointsSection() {
         open={confirmLoad}
         eyebrow="Detect context size"
         title="Load the model to read its context?"
-        body={<p>Detecting may load {detectModel} on the server (llama-swap starts it to answer). That can take a while and uses its GPU memory.</p>}
+        body={<p>Detecting may load {detectModel} on the server (the server starts it to answer). That can take a while and uses its GPU memory.</p>}
         confirmLabel="Detect anyway"
         cancelLabel="Cancel"
         onConfirm={() => {

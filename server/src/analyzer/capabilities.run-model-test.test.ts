@@ -158,6 +158,26 @@ describe('runModelTest — the P7 ladder (#3084)', () => {
     expect(calls[0].structuredOutput).toEqual({ mode: 'off' });
   });
 
+  it('a 404 on the control names the Base URL as the likely cause; a 503 does not (#4980)', async () => {
+    const run = (status: number) =>
+      runModelTest(
+        { modelId: 'm', scope: 'configured' },
+        deps(
+          fakeTransport(() => {
+            throw new AnalyzerHttpError('openai', status, '404 page not found', `Endpoint m returned ${status}: 404 page not found`);
+          }).transport,
+        ),
+      ).then(
+        () => new Error('expected a failure'),
+        (e: unknown) => e as Error,
+      );
+    const notFound = await run(404);
+    expect(notFound).toBeInstanceOf(ModelTestControlFailedError);
+    expect(notFound.message).toContain('The Base URL or the model name is the likely cause');
+    expect(notFound.message).toContain('/v1');
+    expect((await run(503)).message).not.toContain('Base URL');
+  });
+
   it('control failure text passes through redact and is capped', async () => {
     const { transport } = fakeTransport(() => {
       throw new AnalyzerHttpError('openai', 401, 'bad key sk-secret-123', `HTTP 401 bad key sk-secret-123 ${'x'.repeat(900)}`);
