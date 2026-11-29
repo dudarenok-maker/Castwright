@@ -1,0 +1,52 @@
+2026-11-29T04:56:10.345Z proxy listening on 11555 -> 127.0.0.1:11434
+2026-11-29T05:01:55.309Z #1 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a"
+2026-11-29T05:02:02.765Z #1 ABORTED-BY-CALLER bytes=0 after=7456ms
+2026-11-29T05:03:54.697Z #2 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a"
+2026-11-29T05:04:04.699Z #2 RESPONSE-STARTED status=200 after=10003ms
+2026-11-29T05:04:06.105Z #2 COMPLETE bytes=7394 after=11409ms
+2026-11-29T05:04:06.437Z #3 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=29309 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 4 --- ## Sentences (a"
+2026-11-29T05:04:08.103Z #3 ABORTED-BY-CALLER bytes=0 after=1668ms
+2026-11-29T05:04:11.274Z #4 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a"
+2026-11-29T05:04:11.567Z #4 RESPONSE-STARTED status=200 after=294ms
+2026-11-29T05:04:12.768Z #4 COMPLETE bytes=5213 after=1495ms
+2026-11-29T05:04:12.800Z #5 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=29309 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 4 --- ## Sentences (a"
+2026-11-29T05:04:13.851Z #5 RESPONSE-STARTED status=200 after=1053ms
+2026-11-29T05:04:17.214Z #5 ABORTED-BY-CALLER bytes=16213 after=4416ms
+2026-11-29T05:04:39.255Z #6 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a"
+2026-11-29T05:04:40.060Z #6 ABORTED-BY-CALLER bytes=0 after=806ms
+2026-11-29T05:04:50.343Z #7 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a"
+2026-11-29T05:04:50.659Z #7 RESPONSE-STARTED status=200 after=316ms
+2026-11-29T05:04:51.695Z #7 COMPLETE bytes=5342 after=1352ms
+2026-11-29T05:04:51.733Z #8 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=29309 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 4 --- ## Sentences (a"
+2026-11-29T05:04:52.039Z #8 RESPONSE-STARTED status=200 after=307ms
+2026-11-29T05:05:33.627Z #8 COMPLETE bytes=202078 after=41895ms
+2026-11-29T05:05:34.242Z #9 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6618 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: instruct-annotation chapterId: 3 --- ## Sentences ("
+2026-11-29T05:05:35.738Z #9 RESPONSE-STARTED status=200 after=1497ms
+2026-11-29T05:05:37.708Z #9 COMPLETE bytes=11387 after=3467ms
+2026-11-29T05:05:37.737Z #10 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=29310 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: instruct-annotation chapterId: 4 --- ## Sentences ("
+2026-11-29T05:05:41.767Z #10 RESPONSE-STARTED status=200 after=4031ms
+2026-11-29T05:05:50.348Z #10 COMPLETE bytes=47058 after=12612ms
+2026-11-29T05:07:06.634Z #11 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a"
+2026-11-29T05:07:16.216Z #11 RESPONSE-STARTED status=200 after=9583ms
+2026-11-29T05:07:17.228Z #11 COMPLETE bytes=5342 after=10594ms
+2026-11-29T05:07:17.622Z #12 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=29309 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 4 --- ## Sentences (a"
+2026-11-29T05:07:21.138Z #12 RESPONSE-STARTED status=200 after=3517ms
+2026-11-29T05:07:23.317Z #12 ABORTED-BY-CALLER bytes=10795 after=5696ms
+2026-11-29T05:09:29.795Z #13 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a"
+2026-11-29T05:09:42.672Z #13 RESPONSE-STARTED status=200 after=12878ms
+2026-11-29T05:09:52.434Z #13 COMPLETE bytes=49162 after=22640ms
+2026-11-29T05:09:52.730Z #14 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=29309 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 4 --- ## Sentences (a"
+2026-11-29T05:09:56.408Z #14 RESPONSE-STARTED status=200 after=3679ms
+2026-11-29T05:09:58.188Z #14 ABORTED-BY-CALLER bytes=8494 after=5459ms
+2026-11-29T05:09:58.546Z #15 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=8935 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q stage: 1-ch3 --- # Phase 0a — Per-chapter cast detection "
+2026-11-29T05:10:00.629Z #15 RESPONSE-STARTED status=200 after=2084ms
+2026-11-29T05:10:17.692Z #15 COMPLETE bytes=95309 after=19147ms
+2026-11-29T05:10:18.006Z #16 REQUEST /api/generate model=qwen3.5:4b num_ctx=undefined userChars=0 system="" user=""
+2026-11-29T05:10:18.027Z #16 RESPONSE-STARTED status=200 after=21ms
+2026-11-29T05:10:18.045Z #16 COMPLETE bytes=115 after=39ms
+2026-11-29T05:11:37.678Z #17 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a"
+2026-11-29T05:11:47.560Z #17 RESPONSE-STARTED status=200 after=9882ms
+2026-11-29T05:11:48.587Z #17 COMPLETE bytes=5341 after=10909ms
+2026-11-29T05:11:48.985Z #18 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=29309 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXAC" user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 4 --- ## Sentences (a"
+2026-11-29T05:11:52.464Z #18 RESPONSE-STARTED status=200 after=3480ms
+2026-11-29T05:11:58.961Z #18 ABORTED-BY-CALLER bytes=31012 after=9977ms
