@@ -361,6 +361,7 @@ the table's risk column shows each correctly.
 | Hard VRAM restart threshold (MB reserved) | Self-exits to reset CUDA context; 0 = auto (98% of VRAM) | 0 | integer, min 0 | restart · sidecar | high |
 | Per-card VRAM free floor (MB) | Absolute free-VRAM floor before recycle | 1024 | integer, min 0 | restart · sidecar | **medium** |
 | GPU VRAM reserve cap (MB) | Ceiling on the per-device safety cushion held back from every capacity-aware GPU admission (actual cushion = min(5% of that device's own VRAM, this cap)) | 500 | integer, min 0 | restart · sidecar | high |
+| Driver-wide free VRAM in capacity | Also read each NVIDIA card's free memory from the driver (NVML) and report the lower of that and torch's per-process figure, so memory another program holds on the card is counted; off = torch's figure only | `true` | boolean | restart · sidecar | high |
 
 **Capacity-aware GPU placement** (`SEG_CAPACITY_ADMISSION`, **on by default**;
 set it to `0` to opt out) is the admission path for every heavy GPU op —

@@ -877,6 +877,16 @@ export const KNOBS: ConfigKnob[] = [
     apply: 'restart-sidecar', risk: 'high',
   },
   {
+    key: 'sidecar.capacityDriverFree',
+    env: 'SIDECAR_CAPACITY_DRIVER_FREE',
+    group: 'gpu-lifecycle',
+    label: 'Driver-wide free VRAM in capacity',
+    help: 'When true (default), the sidecar also reads each NVIDIA card\'s free memory from the driver (NVML) and reports the lower of that and torch\'s per-process figure as the card\'s free VRAM — torch alone cannot see memory another program (a local LLM server, a game) holds on Windows. Set false to use torch\'s per-process figure only, as before. Needs the pynvml package; without it the sidecar logs one line and behaves as if this were off. Changing this requires a sidecar restart.',
+    type: 'boolean',
+    default: true, // ← _capacity_driver_free_enabled() default in tts-sidecar/main.py ("1")
+    apply: 'restart-sidecar', risk: 'high',
+  },
+  {
     key: 'sidecar.qwenDesignIdleTtl',
     env: 'QWEN_DESIGN_IDLE_TTL',
     group: 'gpu-lifecycle',
