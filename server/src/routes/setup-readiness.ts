@@ -28,6 +28,7 @@ import { engineUsable } from '../tts/models-status.js';
 import { getActiveSupervisor } from '../tts/sidecar-supervisor.js';
 import { venvCorePackageInstalled } from '../tts/venv-core-package.js';
 import { probeFfmpeg } from '../diagnostics/ffmpeg.js';
+import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 import {
   diagnoseSidecar, diagnoseTts, diagnoseFfmpeg, diagnoseAnalyzer, anyAnalyzerModelPulled,
 } from './setup-diagnosis.js';
@@ -130,6 +131,7 @@ setupReadinessRouter.get('/readiness', async (_req: Request, res: Response) => {
     venvPresent: models.runtime.installedOnDisk,
     pythonFound: models.runtime.pythonFound,
     corePackageInstalled: venvCorePackageInstalled(REPO_ROOT),
+    venvDir: resolveSidecarVenvDir(REPO_ROOT),
     supervisorActive: supervisor !== null,
     supervisorTripped: supervisor?.tripEvent() != null,
     supervisorExhausted: supervisor?.exhaustedEvent() ?? false,

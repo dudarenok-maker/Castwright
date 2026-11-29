@@ -854,16 +854,14 @@ def test_synthesize_cloned_voice_recovers_when_spacy_import_fails(
 def test_synthesize_cloned_voice_japanese_import_failure_names_sudachi(
     monkeypatch, tmp_path, caplog
 ) -> None:
-    """A Japanese line hitting the same `ImportError` fallback must NOT get
-    the generic "spacy missing or broken … reinstall the sidecar
-    requirements" message — for `ja` specifically, plain `spacy` (what
-    `requirements/base.txt` declares) is neither missing nor broken; it is
-    working exactly as decided (#2038): the `[ja]` extra (SudachiPy +
-    sudachidict-core) is deliberately NOT installed. "Reinstall" would send
-    an operator in a circle. The `ja` branch must instead name SudachiPy and
-    reference #2038, while every other language keeps the original message
-    (pinned by `test_synthesize_cloned_voice_recovers_when_spacy_import_fails`
-    above)."""
+    """A Japanese line hitting the same `ImportError` fallback must name
+    SudachiPy (the `spacy[ja]` extra, #2038) as well as spacy, and point at the
+    real fix — the installer's `--extras-only --force-reinstall` command, which
+    works with or without the failed-check marker and with auto-start off (a bare
+    restart does not, #4961 M4); Repair is NOT offered (a rendering Coqui is `ready`, which shows only
+    Re-check) — rather than at "reinstall the sidecar requirements" (spacy is not in them).
+    The old message claimed SudachiPy was deliberately not installed; the
+    installer's third pip step installs it."""
     config = _FakeXttsConfig(languages=["en", "ja"])
     tts_model = _ImportFailingXttsModel(config=config)
     tts_instance = _FakeTTS(
@@ -887,10 +885,24 @@ def test_synthesize_cloned_voice_japanese_import_failure_names_sudachi(
     error_records = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert any("Sudachi" in r.getMessage() for r in error_records), \
         "the ja fallback must name SudachiPy/sudachidict-core, not blame a generic spacy install"
-    assert any("2038" in r.getMessage() for r in error_records), \
-        "the ja fallback must reference #2038, the tracked decision"
-    assert not any("reinstall" in r.getMessage().lower() for r in error_records), \
-        "the ja fallback must NOT tell the operator to reinstall — that would not fix anything"
+    # The advice must be true whether or not the failed-check marker exists and
+    # whether or not the server auto-starts the sidecar (#4961 M4): a bare
+    # "restart" retries nothing in either case, so it names the installer instead.
+    assert any(
+        "install-coqui.mjs --extras-only --force-reinstall" in r.getMessage()
+        and r.getMessage().rstrip().endswith("then restart Castwright.")
+        for r in error_records
+    ), "the fallback must name the installer command that works in every case"
+    assert not any("retry the automatic install" in r.getMessage() for r in error_records), "a restart does not retry the auto-install for a present-but-broken package or with auto-start off"
+    assert not any("Repair" in r.getMessage() for r in error_records), \
+        "Repair is not offered for a ready Coqui (Re-check only), so it must not be advised"
+    assert not any("deliberately not" in r.getMessage() for r in error_records), \
+        "SudachiPy IS installed by the Coqui installer (#2038); the old claim is false"
+    # (the installer's own flag name is not advice to reinstall the requirements)
+    assert not any(
+        "reinstall" in r.getMessage().replace("--force-reinstall", "").lower() for r in error_records
+    ), \
+        "spacy is not in the sidecar requirements, so 'reinstall' would send the operator in a circle"
 
 
 def test_get_spacy_lang_ja_resolves_and_splits_real_japanese_text() -> None:
