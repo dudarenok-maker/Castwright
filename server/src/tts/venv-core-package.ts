@@ -8,9 +8,10 @@
    qwenPackageInstalled already uses. */
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 
 export function venvCorePackageInstalled(repoRoot: string): boolean {
-  const venv = join(repoRoot, 'server', 'tts-sidecar', '.venv');
+  const venv = resolveSidecarVenvDir(repoRoot);
   const candidates = [join(venv, 'Lib', 'site-packages', 'fastapi')];
   const libDir = join(venv, 'lib');
   try {
