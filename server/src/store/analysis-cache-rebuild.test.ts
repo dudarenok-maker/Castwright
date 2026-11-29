@@ -142,6 +142,45 @@ describe('rebuildCacheFromEdits', () => {
     expect(existsSync(cachePath(manuscriptId))).toBe(false);
   });
 
+  /* #3506 pass 2 — the remap is not idempotent, so a nonce makes it apply once:
+     the first rebuild remaps and stamps it, a second one with the same nonce
+     leaves the records alone. A remap without a nonce applies every time, as before. */
+  it('#3506 a remap with a nonce applies once; without one it applies every time', async () => {
+    const cast = (id: string) => [{ id, name: id, role: 'minor', color: '#fff' }];
+    const reorder = { idMap: new Map([[1, 2], [2, 3], [3, 1]]), resetNewIds: new Set<number>() };
+    writeFileSync(editsPath, JSON.stringify({ sentences: [] }));
+    const seed = () =>
+      saveAnalysisCache(manuscriptId, { chapters: {}, chapterCast: { 1: cast('a'), 2: cast('b') } });
+
+    await seed();
+    for (let i = 0; i < 2; i++) {
+      await rebuildCacheFromEdits(manuscriptId, editsPath, {
+        mode: 'replace',
+        remap: { ...reorder, nonce: 'n-1' },
+      });
+    }
+    let cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapterCast).toEqual({ 2: cast('a'), 3: cast('b') });
+    expect(cache.restructureRemapNonce).toBe('n-1');
+
+    /* A different restructure's nonce remaps again. */
+    await rebuildCacheFromEdits(manuscriptId, editsPath, {
+      mode: 'replace',
+      remap: { ...reorder, nonce: 'n-2' },
+    });
+    cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapterCast).toEqual({ 1: cast('b'), 3: cast('a') });
+
+    await clearAnalysisCache(manuscriptId);
+    await seed();
+    for (let i = 0; i < 2; i++) {
+      await rebuildCacheFromEdits(manuscriptId, editsPath, { mode: 'replace', remap: reorder });
+    }
+    cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapterCast).toEqual({ 1: cast('b'), 3: cast('a') });
+    expect(cache.restructureRemapNonce).toBeUndefined();
+  });
+
   it('replace mode clears the cache when manuscript-edits.json is missing', async () => {
     await saveAnalysisCache(manuscriptId, {
       chapters: { 1: [{ id: 1, chapterId: 1, characterId: 'narr', text: 'stale' }] },

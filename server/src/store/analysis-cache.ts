@@ -175,6 +175,10 @@ export interface AnalysisCache {
       non-final roster, so the subset stitch keeps it until the chapter is
       re-analysed (`setPendingAttribution` drops the mark). Absent means empty. */
   restructureResetChapterIds?: number[];
+  /** #3506 — the nonce of the restructure edits journal whose chapter-key remap
+      this cache already carries. A replay of that journal skips the remap, which
+      is not idempotent. Absent means no remap is stamped. */
+  restructureRemapNonce?: string;
   /** plan 287 spec 2.2 — false means a take was written after the last
       authoritative persist (state.json). Absent (legacy caches) means
       persisted. */
@@ -267,6 +271,7 @@ function coerceLoadedCache(cache: AnalysisCache | null, manuscriptId: string): A
     failedChapterErrors: cache.failedChapterErrors ?? undefined,
     pendingAttributionChapterIds: cache.pendingAttributionChapterIds ?? undefined,
     restructureResetChapterIds: cache.restructureResetChapterIds ?? undefined,
+    restructureRemapNonce: cache.restructureRemapNonce ?? undefined,
     takesPersisted: cache.takesPersisted ?? undefined,
     confirmReached: cache.confirmReached ?? undefined,
     updatedAt: cache.updatedAt,

@@ -107,6 +107,7 @@ import { rewriteChapterSlugs } from '../audio/rewrite-chapter-slugs.js';
 import { parseManuscript } from '../parsers/index.js';
 import { extractorVersionOf } from '../parsers/version.js';
 import { looksLikeTitle, MAX_SUBTITLE_LEN } from '../parsers/text.js';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -654,12 +655,16 @@ async function applyRestructureClaimed(
       ...resetOldIds.flatMap((id) => idMap.get(id) ?? []),
       ...result.state.chapters.filter((c) => !oldUuids.has(c.uuid)).map((c) => c.id),
     ]);
+    // #3506 pass 2 — stamped into the cache with the remap below, so a journal
+    // left behind by a failed clear does not remap that cache a second time.
+    const remapNonce = randomUUID();
     if (editsRead.kind === 'ok') {
       await writeRestructureEditsJournal(bookDir, {
         editsSha256: editsRead.sha256,
         chapters: result.state.chapters.map((c) => ({ id: c.id, uuid: c.uuid! })),
         remap: result.remap,
         cacheRemap: { idMap: [...idMap], resetNewIds: [...resetNewIds] },
+        nonce: remapNonce,
       });
     }
     await writeStateJsonAtomic(stateJsonPath(bookDir), { ...result.state, language: result.state.language ?? null });
@@ -692,6 +697,7 @@ async function applyRestructureClaimed(
       editsRevisionBefore,
       idMap,
       resetNewIds,
+      remapNonce,
     };
   });
   if (outcome.early) return outcome.early;
@@ -704,6 +710,7 @@ async function applyRestructureClaimed(
     editsRevisionBefore,
     idMap,
     resetNewIds,
+    remapNonce,
   } = outcome;
 
   // Update in-memory ManuscriptRecord so the next analysis/generation
@@ -757,7 +764,9 @@ async function applyRestructureClaimed(
   // Plan 287 — 'replace': ids are renumbered, so the takes are rebuilt whole.
   // #3506 — the other chapter-keyed records (failures, chapterCast, durations,
   // pending set) are remapped to each chapter's new id, paired by uuid, in the
-  // same cache write (the maps are computed above, before the edits journal).
+  // same cache write (the maps are computed above, before the edits journal),
+  // which also stamps the journal's nonce so a leftover journal's replay skips
+  // the remap.
   // A merged chapter and both halves of a split are reset instead and marked
   // pending, so analysis re-attributes them; their take stays stitched until
   // then (`restructureResetChapterIds`).
@@ -765,7 +774,7 @@ async function applyRestructureClaimed(
   // marker forward: while it is set the cache is cleared instead of rebuilt.
   await refreshCacheFromEdits(result.state, editsPath, {
     mode: 'replace',
-    remap: { idMap, resetNewIds },
+    remap: { idMap, resetNewIds, nonce: remapNonce },
   }).catch((e) => {
     console.error('[chapters-restructure] cache rebuild failed', e);
   });

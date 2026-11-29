@@ -41,6 +41,7 @@ import {
   ANALYSIS_CACHE_VERSION,
   clearAnalysisCache,
   mutateAnalysisCache,
+  type AnalysisCache,
 } from './analysis-cache.js';
 import { remapCacheChapterKeys } from './analysis-cache-restructure.js';
 
@@ -55,8 +56,25 @@ export interface RebuildCacheOptions {
       kept although the edits do not carry it. */
   excludedChapterIds?: readonly number[];
   /** Replace only (#3506): the restructure's old → new chapter ids, and the new
-      ids to reset. Applied to the prior chapter-keyed records. */
-  remap?: { idMap: ReadonlyMap<number, number>; resetNewIds: ReadonlySet<number> };
+      ids to reset. Applied to the prior chapter-keyed records. 
+once is the
+      restructure's edits-journal nonce: the remap stamps it into the cache in the
+      same op, and a cache that already carries it is not remapped again (a
+      journal the route failed to delete replays over a remapped cache). */
+  remap?: {
+    idMap: ReadonlyMap<number, number>;
+    resetNewIds: ReadonlySet<number>;
+    nonce?: string;
+  };
+}
+
+/** #3506 — the remap transform, applied once per nonce. */
+function remapOnce(remap: NonNullable<RebuildCacheOptions['remap']>) {
+  return (cache: AnalysisCache): AnalysisCache => {
+    if (remap.nonce !== undefined && cache.restructureRemapNonce === remap.nonce) return cache;
+    const out = remapCacheChapterKeys(cache, remap.idMap, remap.resetNewIds);
+    return remap.nonce !== undefined ? { ...out, restructureRemapNonce: remap.nonce } : out;
+  };
 }
 
 export async function rebuildCacheFromEdits(
@@ -77,7 +95,7 @@ export async function rebuildCacheFromEdits(
       await mutateAnalysisCache(manuscriptId, {
         chapters: {},
         chaptersMode: 'replace',
-        transform: (cache) => remapCacheChapterKeys(cache, remap.idMap, remap.resetNewIds),
+        transform: remapOnce(remap),
       });
       return;
     }
@@ -120,7 +138,7 @@ export async function rebuildCacheFromEdits(
             }
             return { ...cache, chapters: kept };
           }
-        : remap && ((cache) => remapCacheChapterKeys(cache, remap.idMap, remap.resetNewIds)),
+        : remap && remapOnce(remap),
   });
 }
 

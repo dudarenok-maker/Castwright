@@ -6,7 +6,7 @@
    keyed to the OLD chapter ids, and nothing re-keys them.
 
    The journal. `<book>/.audiobook/restructure-edits-journal.json`:
-     { schema: 1, editsSha256, chapters: [{ id, uuid }], remap, cacheRemap? }
+     { schema: 1, editsSha256, chapters: [{ id, uuid }], remap, cacheRemap?, nonce? }
    `editsSha256` is the sha of the manuscript-edits.json bytes the restructure
    read, `chapters` the NEW chapter list in order, `remap` the transform's
    `result.remap` verbatim. The edits rewrite is a pure function of (old edits,
@@ -16,6 +16,17 @@
    passes it to the cache rebuild, so the chapter-keyed records follow the new
    ids. A journal written before it existed has none, and its replay rebuilds
    the cache without a remap, as before.
+   
+once (#3506 pass 2) makes that remap apply once. The guards below prove
+   only that the EDITS are the remap's input; they never fingerprint the cache,
+   and the cache remap is not idempotent. So the route's cache rebuild stamps the
+   nonce into the cache in the same op as its remap, and a replay over a cache
+   that already carries it skips the remap. That is the case of a journal the
+   route failed to delete (its clear is best-effort) when the rewrite left the
+   edits byte-identical: no sentences, or sentences only in chapters whose id did
+   not change. An interrupted restructure never reached the rebuild, so its cache
+   is unstamped and the replay remaps it, stamping the nonce in turn. A journal
+   without a nonce remaps as before.
 
    Replay guards. Applying the remap to anything but its own input would corrupt
    the edits, so every other case discards the journal:
@@ -69,6 +80,8 @@ export interface RestructureEditsJournal {
   remap: SentenceRemap[];
   /** #3506 — absent on a journal written before it existed. */
   cacheRemap?: { idMap: Array<[number, number]>; resetNewIds: number[] };
+  /** #3506 pass 2 — stamped into the cache with the remap; absent on an older journal. */
+  nonce?: string;
 }
 
 /** Persist the journal. Throws on failure, so the caller never reaches the
@@ -81,7 +94,9 @@ export async function writeRestructureEditsJournal(
 }
 
 /** Best-effort unlink. ENOENT is ignored; any other error is logged and not
-    thrown (a leftover is discarded by the next replay's sha guard). */
+    thrown. A leftover whose edits were rewritten is discarded by the next
+    replay's sha guard; one whose edits came out byte-identical is replayed, and
+    its cache remap is then skipped by the nonce the cache carries (#3506). */
 export async function clearRestructureEditsJournal(bookDir: string): Promise<void> {
   try {
     await unlink(restructureEditsJournalPath(bookDir));
@@ -136,6 +151,7 @@ function parseJournal(text: string): RestructureEditsJournal | null {
   );
   if (!chaptersOk || !j.remap.every(isRemapEntry)) return null;
   if (j.cacheRemap !== undefined && !isCacheRemap(j.cacheRemap)) return null;
+  if (j.nonce !== undefined && typeof j.nonce !== 'string') return null;
   return raw as RestructureEditsJournal;
 }
 
@@ -147,6 +163,7 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
   return withBookLock(bookId, async () => {
     let landedState: BookStateJson | null = null;
     let cacheRemap: RestructureEditsJournal['cacheRemap'];
+    let nonce: string | undefined;
 
     const discard = async (reason: string): Promise<Outcome> => {
       console.warn(`[restructure-edits-journal] discarding the journal for ${bookDir}: ${reason}`);
@@ -191,15 +208,18 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
       await clearRestructureEditsJournal(bookDir);
       landedState = state;
       cacheRemap = journal.cacheRemap;
+      nonce = journal.nonce;
       return 'replayed';
     });
 
     // 3. the interrupted restructure never rebuilt the cache; best-effort like the route,
-    //    with the route's chapter-key remap when the journal carries it (#3506)
+    //    with the route's chapter-key remap when the journal carries it (#3506),
+    //    skipped when the cache already carries the journal's nonce
     if (outcome === 'replayed' && landedState) {
       const remap = cacheRemap && {
         idMap: new Map(cacheRemap.idMap),
         resetNewIds: new Set(cacheRemap.resetNewIds),
+        ...(nonce !== undefined ? { nonce } : {}),
       };
       await refreshCacheFromEdits(landedState, manuscriptEditsJsonPath(bookDir), {
         mode: 'replace',
