@@ -6490,8 +6490,8 @@ export interface components {
              *     `not_found`, `revision_not_found`, `chapter_busy`,
              *     `no_previous_audio`, `has_revision`, `live_audio_missing`,
              *     `revision_gone`, `lock_contention`, `restore_failed`, `moved`
-             *     (410, legacy routes only) — or, on an unexpected 500, the
-             *     curated failure message.
+             *     (410, legacy routes only), `take_repair_pending` — or, on an
+             *     unexpected 500, the curated failure message.
              */
             error: string;
             message?: string;
@@ -11546,7 +11546,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `chapter_busy` or `has_revision`. */
+            /** @description `chapter_busy`, `has_revision`, or `take_repair_pending` (#4320: a pending chapter-take journal has audio files that cannot be moved into place; `message` says what to do). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11555,7 +11555,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `restore_failed`, `lock_contention`, or a fixed failure sentence. */
+            /** @description `restore_failed` (its `message` is fixed and path-free, and names a failed or conflicting take journal), `lock_contention`, or a fixed failure sentence. */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -12560,7 +12560,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `live_audio_missing` or `revision_gone`; the body carries the current state. */
+            /** @description `live_audio_missing` or `revision_gone`; the body carries the current state. Also `take_repair_pending` (#4320, no state): a pending chapter-take journal has audio files that cannot be moved into place; nothing was changed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12569,7 +12569,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description Unexpected failure (a lock-acquisition timeout carries the curated contention message). */
+            /** @description Unexpected failure (a lock-acquisition timeout carries the curated contention message). A chapter-take journal that cannot be recorded, or two that claim the chapter, answer a fixed, path-free sentence in `error`. */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -12610,7 +12610,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `chapter_busy`, `no_previous_audio` or `revision_gone`; the body carries the current state. */
+            /** @description `chapter_busy`, `no_previous_audio` or `revision_gone`; the body carries the current state. Also `take_repair_pending` (#4320, no state): a pending chapter-take journal has audio files that cannot be moved into place; nothing was restored. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12619,7 +12619,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `restore_failed` (the audio step threw — retry Reject), or an unexpected failure. */
+            /** @description `restore_failed` (the audio step threw — retry Reject), or an unexpected failure. A chapter-take journal that cannot be recorded, or two that claim the chapter, answer a fixed, path-free sentence in `error`. */
             500: {
                 headers: {
                     [name: string]: unknown;

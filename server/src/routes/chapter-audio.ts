@@ -43,7 +43,6 @@ import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import {
   findChapterAudio,
   findPreviousAudio,
-  reconcileSlug,
   clearTakeIdMirror,
   restorePreviousAudio,
   livePartPath,
@@ -52,6 +51,7 @@ import {
   type PreviousAudioFile,
 } from '../workspace/chapter-take.js';
 import { isGenerationActive } from './generation.js';
+import { TakeEntryRefusal, reconcileSlugForEntry } from './take-entry-refusal.js';
 import { withKeyLock, isLockAcquisitionTimeout, LOCK_CONTENTION_REQUEST_ERROR } from '../workspace/file-lock.js';
 import { revisionOpLockKey, hasPendingForChapter } from '../workspace/revisions-store.js';
 import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
@@ -448,9 +448,9 @@ chapterAudioRouter.post(
         }
         const root = audioDir(located.bookDir);
         return withKeyLock(revisionOpLockKey(located.bookDir, chapter.id), async () => {
-          /* §6.1 lazy migration before the restore; an error answers the fixed
-             `restore_failed` text below, never its own message. */
-          await reconcileSlug(located, chapter.slug, { restamp: false });
+          /* §6.1 lazy migration before the restore; a failure answers
+             `TakeEntryRefusal`'s fixed text, never its own message. */
+          await reconcileSlugForEntry(located, chapter.slug, { restamp: false });
           const restored = await restorePreviousAudio(root, chapter.slug);
           if (restored === 'restored') await clearTakeIdMirror(located, chapter.slug);
           return restored;
@@ -459,6 +459,12 @@ chapterAudioRouter.post(
       outcome = done === BOOK_GONE ? 'not-found' : done;
     } catch (e) {
       console.error('[chapter-audio] restore-unrecorded failed', e);
+      if (e instanceof TakeEntryRefusal) {
+        return res.status(e.status).json({
+          error: e.status === 409 ? 'take_repair_pending' : 'restore_failed',
+          message: e.sentence,
+        });
+      }
       if (isLockAcquisitionTimeout(e)) {
         return res.status(500).json({ error: 'lock_contention', message: LOCK_CONTENTION_REQUEST_ERROR });
       }
