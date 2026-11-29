@@ -153,7 +153,8 @@ function replayRefusal(err: unknown): unknown {
    the overwrite swaps `state.json`, and BEFORE it takes the workspace-wide path
    claim (a replay can decode and can wait out held files). Chapters the bundle
    carries are replayed without lazy migration; the others are reconciled whole.
-   A failure refuses the import with nothing swapped. */
+   A failure refuses the import with nothing swapped.
+   Lock order here: `book-op` → `book` → `state-json`, and `book-op` → `revisions`; never nested. */
 async function replayBeforeOverwrite(
   handle: AnyBookHandle,
   carried: ReadonlySet<string>,

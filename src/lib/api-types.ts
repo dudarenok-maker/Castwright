@@ -5614,10 +5614,21 @@ export interface components {
              */
             remediation?: string;
             /**
-             * @description Only on `warning` — a stable machine-readable warning code
+             * @description On `warning`, a stable machine-readable warning code
              *     (e.g. `qwen_unavailable_kokoro_fallback`,
              *     `dual_model_off_multi_engine`). Lets the frontend dedupe and
              *     route warnings without parsing `message`.
+             *
+             *     On `chapter_failed` (#4320), present only for a take failure, and
+             *     `errorReason` then carries a fixed, path-free sentence (the
+             *     run-stopping suffix may follow it). `take_repair_pending`: some of
+             *     the chapter's audio files could not be moved into place, so the new
+             *     render was not installed; close any program using the book's
+             *     folder, check free disk space and folder permissions, and retry.
+             *     `take_details_pending`: the new take WAS saved and is live, but a
+             *     later step of its commit failed; the chapter is not recorded as a
+             *     failed render, and `errorCode` / `remediation` do not mean the audio
+             *     was lost.
              */
             code?: string;
             /**
@@ -8618,7 +8629,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Snapshot is corrupt / unparseable (`{ error }`). Also `{ error, code: book_busy }` (PR #3966) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: a curated sentence naming what is running; stop it or wait for it to finish, then restore the backup. Checked first, before the snapshot is read; nothing was written. */
+            /** @description Snapshot is corrupt / unparseable (`{ error }`). Also `{ error, code: book_busy }` (PR #3966) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: a curated sentence naming what is running; stop it or wait for it to finish, then restore the backup. Checked first, before the snapshot is read; nothing was written. Also `{ error, code: take_repair_pending }` (#4320): before the restore replaces `state.json` it finishes the book's pending chapter-take journals, and one of them has audio files that cannot be moved into place. A fixed, path-free sentence; the snapshot was not restored. Close any program using the book's folder, check free disk space and the folder's permissions, and retry. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11085,10 +11096,20 @@ export interface operations {
                         progress?: number;
                         errorReason?: string;
                         /**
-                         * @description Only on `warning` — a stable machine-readable warning code
+                         * @description On `warning`, a stable machine-readable warning code
                          *     (today only `voice_language_mismatch`), matching the
                          *     GenerationTick field of the same name so a caller can
                          *     dedupe and route warnings without parsing `message`.
+                         *
+                         *     On `chapter_failed` (#4320), present only for a take
+                         *     failure, and `errorReason` is then a fixed, path-free
+                         *     sentence. `take_repair_pending`: some of the chapter's
+                         *     audio files could not be moved into place, so no new take
+                         *     was installed; close any program using the book's folder,
+                         *     check free disk space and folder permissions, and retry.
+                         *     `take_details_pending`: the new take WAS saved and is
+                         *     live, but a later step of its commit failed; do not report
+                         *     the splice as lost.
                          */
                         code?: string;
                         /**
@@ -11187,10 +11208,20 @@ export interface operations {
                         progress?: number;
                         errorReason?: string;
                         /**
-                         * @description Only on `warning` — a stable machine-readable warning code
+                         * @description On `warning`, a stable machine-readable warning code
                          *     (today only `voice_language_mismatch`), matching the
                          *     GenerationTick field of the same name so a caller can
                          *     dedupe and route warnings without parsing `message`.
+                         *
+                         *     On `chapter_failed` (#4320), present only for a take
+                         *     failure, and `errorReason` is then a fixed, path-free
+                         *     sentence. `take_repair_pending`: some of the chapter's
+                         *     audio files could not be moved into place, so no new take
+                         *     was installed; close any program using the book's folder,
+                         *     check free disk space and folder permissions, and retry.
+                         *     `take_details_pending`: the new take WAS saved and is
+                         *     live, but a later step of its commit failed; do not report
+                         *     the repair as lost.
                          */
                         code?: string;
                         /**
@@ -13457,6 +13488,13 @@ export interface operations {
              *     omits a disk chapter that has a take on disk (live or previous).
              *     Chapters match by `uuid`, else `id`. Chapter files move only through
              *     the chapter restructure tools. The message names no path.
+             *
+             *     #4320 — `take_repair_pending` (`{ error, code }`): a save carrying
+             *     `chapters` first finishes the book's pending book-wide take
+             *     journals, and one of them has audio files that cannot be moved.
+             *     `error` is a fixed, path-free sentence to show as is; nothing was
+             *     written. Close any program using the book's folder, check free disk
+             *     space and the folder's permissions, and retry.
              */
             409: {
                 headers: {
@@ -13468,7 +13506,7 @@ export interface operations {
                         /** @description Present with `error: slug_bound`; a fixed, path-free sentence. */
                         message?: string;
                         /** @enum {string} */
-                        code?: "book_busy" | "book_path_taken" | "book_folder_in_use" | "stale_revision";
+                        code?: "book_busy" | "book_path_taken" | "book_folder_in_use" | "stale_revision" | "take_repair_pending";
                         /** @description Present only with `code: stale_revision`: the carried fields whose base revision is stale (names from the slice's fixed field list). Never a path or lock text. */
                         fields?: string[];
                     };

@@ -174,6 +174,7 @@ export async function openBaseReadSpan(input: {
   noAudioError: string;
 }): Promise<BaseRead> {
   const { bookId, bookDir, slug, noAudioError } = input;
+  /* Lock order in the base-read span: `book-op` → `book` → `state-json`, and `book-op` → `revisions`; never nested. */
   /* Nothing aborts this span: the job registers its controller after it. */
   const { signal } = new AbortController();
   try {
@@ -263,6 +264,7 @@ export async function commitRenderedTake(input: {
     await wait(COMMIT_RETRY_DELAYS_MS[Math.min(waits++, COMMIT_RETRY_DELAYS_MS.length - 1)]);
   };
 
+  /* Lock order in a render's, splice's or QA repair's commit span: `book-op` → `book` → `state-json`, and `book-op` → `revisions`; never nested. */
   const openSpan = async (run: (book: BookHandle) => Promise<void>) => {
     for (;;) {
       let entered = false;

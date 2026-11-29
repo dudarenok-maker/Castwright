@@ -351,6 +351,7 @@ export async function restoreBackup(handle: BookHandle, file: string): Promise<v
        runs outside it (R8-3). In a `finally`: a swap that landed needs its take
        fields re-derived, whatever failed after it. */
     if (preRestore === undefined) return;
+    /* Lock order after `book`'s release: `book-op` → `book` → `state-json` per stamp, never nested in the swap's `book` hold. */
     await reconcileBookTakes(handle, preRestore).catch((err: unknown) => {
       throw bookTakeFailure(err);
     });

@@ -95,6 +95,7 @@ export async function openChapterStartSpan(input: {
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
 }): Promise<ChapterStart> {
   const { bookId, bookDir, slug, signal } = input;
+  /* Lock order in the chapter-start span: `book-op` → `book` → `state-json`, and `book-op` → `revisions`; never nested. */
   try {
     const result = await runWithRecordStepBudget(
       (run: (book: BookHandle) => Promise<void>) =>
