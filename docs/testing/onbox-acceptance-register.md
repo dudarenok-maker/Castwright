@@ -379,6 +379,7 @@ The marker handling in `pipInstall` inside `server/src/upgrade/apply.ts` (delete
 - Take a real installed Castwright release (the packaged `release/` layout `upgrade/apply.ts` targets, not the dev checkout) on NVIDIA, with an ORT marker already present from a prior bootstrap or self-heal.
 - Trigger the in-app upgrade (Account, Check for updates, Install, or the equivalent CLI path) to a release whose sidecar requirements changed enough to re-run `pipInstall`. Confirm the marker is deleted before the overlay install fires, and rewritten at the freshly installed version only after the swap steps succeed. Inspect the METADATA of `onnxruntime-<version>.dist-info` before and after, or use a log or timestamp check if the window is too fast to catch by hand. Confirm `pip check` is clean afterward.
 - If practical, force a swap-step failure (for example an interrupted network mid-swap) and confirm the marker is deleted rather than left describing a runtime that was never reinstalled.
+> **Known limitation (#2583, 2026-11-28):** `ensureOrtMarker`'s (`server/tts-sidecar/scripts/install-ort.mjs`) `owner === 'plain'` and `owner === 'none'` branches have no on-box acceptance and are covered only by the automated tests (`server/src/tts/ort-ensure-marker.test.ts`), by owner decision (no row added).
 
 **Proven so far:** Nothing. Not run on 2026-08-20 or 2026-08-23 (Castwright#2619, closed). Evidence: `onbox-wave3-results/step-2-ort-marker.md` and `onbox-wave5-results/step-ort-c-a40.md`.
 
