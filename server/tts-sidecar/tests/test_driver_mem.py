@@ -249,6 +249,8 @@ def test_failed_init_is_retried_after_the_throttle_and_recovers(monkeypatch, cap
         assert r.handle_for("aaaa") is not None
         assert r.free_mib("aaaa") == 5000 and nvml.init_calls == 3
     assert len([m for m in caplog.messages if UNAVAILABLE_PREFIX in m]) == 1  # logged once
+    first = next(m for m in caplog.messages if UNAVAILABLE_PREFIX in m)
+    assert "will retry on the next capacity read, at most every 30 s" in first
     assert len([m for m in caplog.messages if "available again" in m]) == 1
 
 
@@ -473,6 +475,9 @@ def _wire_probe(monkeypatch, torch_free_mib, uuids, nvml, kind_rocm=False, total
     monkeypatch.setattr(main, "_cuda_uuid", lambda i: uuids[i])
     monkeypatch.setattr(main, "_load_pynvml", lambda: nvml)
     monkeypatch.setattr(main, "_DRIVER_MEM", main._DriverMemReader(clock=Clock()))
+    # The cpu/mps rows read live host RAM, which moves between two probes;
+    # pin it so row-for-row comparisons are deterministic (rows are kept).
+    monkeypatch.setattr(main, "_host_mem_mb", lambda: (16000, 9000))
 
 
 def _cuda_rows(rows):

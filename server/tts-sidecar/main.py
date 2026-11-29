@@ -4973,7 +4973,7 @@ class _DriverMemReader:
                     self._init_failure_logged = True
                     log.warning(
                         "driver-wide free VRAM unavailable (nvmlInit failed: %s) — capacity uses "
-                        "torch's per-process figure; retrying every %.0f s",
+                        "torch's per-process figure; will retry on the next capacity read, at most every %.0f s",
                         exc, self._REBUILD_INTERVAL_S,
                     )
                 return False
