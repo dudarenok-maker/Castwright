@@ -86,6 +86,7 @@ import {
   readBookStateOrThrow,
   removeBookFolder,
   withBookOp,
+  withBookOpRetry,
   withBookPathClaim,
 } from '../workspace/book-op-lock.js';
 import { forgetRepairedBook } from '../workspace/repaired-book-gate.js';
@@ -2783,10 +2784,14 @@ bookStateRouter.get('/:bookId/listen-progress', async (req: Request, res: Respon
 
 bookStateRouter.put('/:bookId/listen-progress', async (req: Request, res: Response) => {
   try {
+    /* #4320 (R5-6) — taken BEFORE the first acquisition: a write that carries no
+       `listenedAt` is ordered by when the server received it, because a retried
+       acquisition re-queues behind writes that arrived later. */
+    const receivedAtMs = Date.now();
     /* #3711 — the whole read-modify-write runs under the book's `book-op` lock,
        resolved UNDER it, so a rename queued behind it lands the bookmark in the
        moved folder. The response is sent from inside the span (synchronous). */
-    const gone = await withBookOp(req.params.bookId, async (located) => {
+    const gone = await withBookOpRetry(req.params.bookId, async (located, attempt) => {
     const body = req.body as
       | Partial<{
           chapterId: unknown;
@@ -2838,7 +2843,7 @@ bookStateRouter.put('/:bookId/listen-progress', async (req: Request, res: Respon
        which may be earlier than this request when a phone flushes offline
        progress on reconnect) instead of receive-time. Validated as a real
        date and rejected if absurdly future (clock-skew guard). */
-    let effectiveUpdatedAt = new Date().toISOString();
+    let effectiveUpdatedAt = new Date(receivedAtMs).toISOString();
     let listenedAtMs: number | null = null;
     if (body.listenedAt !== undefined) {
       if (typeof body.listenedAt !== 'string' || Number.isNaN(Date.parse(body.listenedAt))) {
@@ -2854,12 +2859,16 @@ bookStateRouter.put('/:bookId/listen-progress', async (req: Request, res: Respon
        `listenedAt` (the companion's offline-correct ordering signal) do we
        refuse to overwrite a strictly-newer stored record, returning that
        record so the client reconciles. Legacy callers that omit
-       `listenedAt` keep last-write-wins-by-receive-time. */
-    if (listenedAtMs !== null) {
+       `listenedAt` keep last-write-wins-by-receive-time: on a RETRIED attempt
+       (#4320, R5-6) a write that arrived later may already have landed, so the
+       same compare-and-set runs against the receive time. A first attempt
+       cannot have been overtaken and always writes. */
+    const orderedAtMs = listenedAtMs ?? (attempt > 1 ? receivedAtMs : null);
+    if (orderedAtMs !== null) {
       const existing = await readJson<ListenProgressFile>(
         listenProgressJsonPath(located.bookDir),
       );
-      if (existing && Date.parse(existing.updatedAt) >= listenedAtMs) {
+      if (existing && Date.parse(existing.updatedAt) >= orderedAtMs) {
         return res.json(existing);
       }
     }
@@ -2951,8 +2960,9 @@ bookStateRouter.post('/:bookId/shelf-status', async (req: Request, res: Response
 bookStateRouter.put('/:bookId/listen-stats', async (req: Request, res: Response) => {
   try {
     /* #3711 — under the book's `book-op` lock, resolved UNDER it; the
-       `listen-stats:` key nests inside it. */
-    const gone = await withBookOp(req.params.bookId, async (located) => {
+       `listen-stats:` key nests inside it. A pre-entry timeout is retried
+       (#4320, R4-10); the merge is a max(), so landing order does not matter. */
+    const gone = await withBookOpRetry(req.params.bookId, async (located) => {
     const reason = validateStatsBody(req.body, Date.now());
     if (reason) return res.status(400).json({ error: reason });
     const { sessionId, days } = req.body as StatsPutBody;

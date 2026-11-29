@@ -467,6 +467,39 @@ export function withBookOp<T>(
   );
 }
 
+/** How many acquisitions `withBookOpRetry` makes: the first and two more. */
+const BOOK_OP_ATTEMPTS = 3;
+
+/** `withBookOp` for the waiters that cannot wait behind a slow take commit
+ *  (#4320, R4-10): job registration and the two listening autosaves. A
+ *  PRE-ENTRY acquisition timeout (`fn` never started) is retried; the third one
+ *  is thrown, curated as `withBookOp` throws it. A timeout from inside `fn` is
+ *  never retried, so `fn` runs at most once. The attempts are sequential, never
+ *  nested, and each re-queues at the TAIL of the lock, so a waiter that arrived
+ *  later can run first: `attempt` (1-based) tells `fn` it may have been
+ *  overtaken. The same nesting rules as `withBookOp` apply. */
+export async function withBookOpRetry<T>(
+  bookId: string,
+  fn: (book: BookHandle, attempt: number) => Promise<T>,
+  opts: BookOpOptions = {},
+): Promise<T | typeof BOOK_GONE> {
+  for (let attempt = 1; ; attempt++) {
+    let entered = false;
+    try {
+      return await withBookOp(
+        bookId,
+        async (book) => {
+          entered = true;
+          return fn(book, attempt);
+        },
+        opts,
+      );
+    } catch (err) {
+      if (entered || attempt >= BOOK_OP_ATTEMPTS || !isLockAcquisitionTimeout(err)) throw err;
+    }
+  }
+}
+
 /** Hold several books' locks at once. Dedupes and sorts the ids (AB/BA cannot
  *  deadlock), chains one lock per id, hands `fn` the handles in sorted order,
  *  and returns `BOOK_GONE` if any book is gone. Rejects an empty list. */
