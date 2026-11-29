@@ -25,8 +25,15 @@ export interface EndpointUnloadOutcome {
   /** POSTs answered 2xx — the server no longer holds that model. */
   freed: number;
   /** POSTs answered with any other status (a 404 included — an unknown model or a wrong
-      route, #4980), or thrown (a timeout included). */
+      route, #4980), or thrown (a timeout included). Not counted here: `notHeld`, and a failed
+      model-less POST (`noModelFailed`). */
   failed: number;
+  /** POSTs the server refused because it does not hold that model any more ("model is not running" /
+      "is not loaded"): nothing was freed and nothing failed. */
+  notHeld: number;
+  /** Model-less `{}` POSTs (nothing had served) that were refused: with no model name to send, a server
+      that needs one cannot have been asked, so the URL is not known to be wrong. */
+  noModelFailed: number;
   /** Skipped as busy at least once in this admission. */
   busy: boolean;
 }
@@ -63,7 +70,21 @@ function isErrorObject(text: string): boolean {
   }
 }
 
-/** One attempt slot per (endpoint, model) per admission. `model` is undefined for an all-models URL. */
+/** True when a non-2xx answer's JSON body says the server does not hold the model: router-mode llama-server
+    answers 400 `model is not running`, LM Studio 404 `… is not loaded`. A bare route 404 and `model is not
+    found` (an unknown model) are not this — they stay failures (#4980 D3). */
+function isNotHeldAnswer(text: string): boolean {
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown } | null;
+    const said = parsed?.error;
+    const message = typeof said === 'string' ? said : said && typeof (said as { message?: unknown }).message === 'string' ? (said as { message: string }).message : '';
+    return /not running|not loaded/i.test(message);
+  } catch {
+    return false;
+  }
+}
+
+/** One attempt slot per (endpoint, model) per admission. `model` is undefined only when nothing has served the endpoint. */
 function attemptKey(endpointId: string, model: string | undefined): string {
   return `${endpointId}::${model ?? ''}`;
 }
@@ -72,7 +93,7 @@ function outcomeFor(outcomes: Map<string, EndpointUnloadOutcome> | undefined, en
   if (!outcomes) return undefined;
   let outcome = outcomes.get(endpointId);
   if (!outcome) {
-    outcome = { freed: 0, failed: 0, busy: false };
+    outcome = { freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, busy: false };
     outcomes.set(endpointId, outcome);
   }
   return outcome;
@@ -125,8 +146,11 @@ export async function evictEndpointsOnDevice(
        answers 200 to. servedModels returns a copy (w3ab), so forgetServed below cannot change what
        this loop walks. */
     const servedNow = served(endpoint.id);
+    /* Once a per-model POST has run for this endpoint in this admission, the model-less one is not sent on a
+       later poll: the served set is empty because that POST freed the model, and `{}` would be a spurious failure. */
+    const sentPerModel = [...(attemptedEndpoints ?? [])].some((k) => k.startsWith(`${endpoint.id}::`) && k.length > endpoint.id.length + 2);
     const models: ReadonlyArray<string | undefined> =
-      endpoint.unloadUrl.includes('{model}') || servedNow.length > 0 ? servedNow : [undefined];
+      endpoint.unloadUrl.includes('{model}') || servedNow.length > 0 ? servedNow : sentPerModel ? [] : [undefined];
     const stored = settings.analyzerEndpointKeys[endpoint.id];
     for (const model of models) {
       /* A1: the slot is per (endpoint, model), and both the read and the write are INSIDE this
@@ -174,13 +198,26 @@ export async function evictEndpointsOnDevice(
           unloaded++;
           console.info(`[gpu] analyzer endpoint "${endpoint.name}" no longer holds ${model ?? 'any model'} (HTTP ${res.status})`);
         } else {
-          if (outcome) outcome.failed += 1;
-          const body = res.ok ? okBody : await res.text().catch(() => '');
-          /* Redact BEFORE truncating, so a key the cut would halve cannot survive. */
-          console.warn(`[gpu] unload request for analyzer endpoint "${endpoint.name}" returned ${res.status}: ${safe(body).slice(0, 300)}`);
+          const body = res.ok ? okBody : await readBounded(res);
+          if (!res.ok && model !== undefined && isNotHeldAnswer(body)) {
+            /* The server holds nothing under that name any more (it evicted the model itself, or was
+               restarted). No memory was freed — `unloaded` stays put, so admission is not retried on its
+               account — and nothing failed: forget it so it is not re-POSTed on every later admission. */
+            forgetServed(endpoint.id, model);
+            if (outcome) outcome.notHeld += 1;
+            console.info(`[gpu] analyzer endpoint "${endpoint.name}" does not hold ${model} (HTTP ${res.status}); nothing to unload`);
+          } else {
+            if (outcome) {
+              if (model === undefined) outcome.noModelFailed += 1;
+              else outcome.failed += 1;
+            }
+            /* Redact BEFORE truncating, so a key the cut would halve cannot survive. */
+            console.warn(`[gpu] unload request for analyzer endpoint "${endpoint.name}" returned ${res.status}: ${safe(body).slice(0, 300)}`);
+          }
         }
       } catch (err) {
         /* Only the unload fetch runs here: no stage call, so no stop-the-run error (P20) can reach it. */
+        /* A throw means the server did not answer at all, so "check the URL and that it is answering" is right even with no model named. */
         if (outcome) outcome.failed += 1;
         console.warn(safe(`[gpu] unload request for analyzer endpoint "${endpoint.name}" failed: ${err instanceof Error ? err.message : String(err)}`));
       }
@@ -205,12 +242,12 @@ export function endpointUnloadNotes(
         `Analyzer endpoint "${e.name}" shares this card but has no Unload URL, so Castwright could not free it — set "Unload URL" for it in Model Manager → Analyzer endpoints.`,
       ];
     }
-    if (outcome && outcome.busy && outcome.freed === 0 && outcome.failed === 0) {
+    if (outcome && outcome.busy && outcome.freed === 0 && outcome.failed === 0 && outcome.notHeld === 0 && outcome.noModelFailed === 0) {
       return [
         `Analyzer endpoint "${e.name}" shares this card but was busy for the whole wait — an analysis, script review or Test was using it — so Castwright did not unload it. Let that finish, or move the endpoint to another card.`,
       ];
     }
-    if (outcome && outcome.failed > 0 && outcome.freed === 0) {
+    if (outcome && outcome.failed > 0 && outcome.freed === 0 && outcome.notHeld === 0) {
       return [
         `Analyzer endpoint "${e.name}" shares this card, but every unload request Castwright sent it failed — check its Unload URL and that the server is answering.`,
       ];
@@ -218,6 +255,18 @@ export function endpointUnloadNotes(
     if (outcome && outcome.freed > 0) {
       return [
         `Analyzer endpoint "${e.name}" shares this card; Castwright unloaded ${outcome.freed} model(s) on it and the card was still short of memory — free VRAM elsewhere or move the endpoint to another card.`,
+      ];
+    }
+    if (outcome && outcome.notHeld > 0) {
+      return [
+        `Analyzer endpoint "${e.name}" shares this card, but its server answered that it no longer holds ${outcome.notHeld} model(s) Castwright had on record, so there was nothing left to unload${outcome.failed > 0 ? ` (and ${outcome.failed} other unload request(s) failed — check its Unload URL)` : ''} — something else is holding the card: free VRAM elsewhere or move the endpoint to another card.`,
+      ];
+    }
+    /* A model-less POST that was refused: a server that needs a model name (router-mode llama-server) could
+       not be asked, which is not the same as a wrong URL. */
+    if (outcome && outcome.noModelFailed > 0 && outcome.failed === 0) {
+      return [
+        `Analyzer endpoint "${e.name}" shares this card, but no model has answered a request through this endpoint since Castwright started, so there was no model name to send, and a server that needs one (llama-server in router mode) could not be asked — unload it on the server, or run an analysis on it first so Castwright knows its model.`,
       ];
     }
     if (e.unloadUrl.includes('{model}') && served(e.id).length === 0) {

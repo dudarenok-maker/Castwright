@@ -335,11 +335,137 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     const state = admission();
     expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 2, unloaded: 0 });
     expect(servedModels('swap')).toEqual(['gone', 'stuck']);
-    expect(state.endpointOutcomes.get('swap')).toEqual({ freed: 0, failed: 2, busy: false });
+    expect(state.endpointOutcomes.get('swap')).toEqual({ freed: 0, failed: 2, notHeld: 0, noModelFailed: 0, busy: false });
     expect(warn.mock.calls.flat().join(' ')).toContain('returned 404');
     expect(info.mock.calls.flat().join(' ')).not.toContain('no longer holds');
     info.mockRestore();
     warn.mockRestore();
+  });
+
+  /* S1 (review pass 1): the server's own "that model is not loaded" answers mean it holds nothing, which is
+     not a failed unload and not a freed one. Measured: router-mode llama-server 400 `model is not running`,
+     LM Studio 404 `model_not_found … is not loaded`. */
+  it.each([
+    ['router-mode llama-server', 400, '{"error":{"code":400,"message":"model is not running","type":"invalid_request_error"}}'],
+    ['LM Studio', 404, '{"error":{"type":"model_not_found","message":"Model with instance identifier \'m\' is not loaded."}}'],
+    ['a string error', 400, '{"error":"Model is NOT RUNNING"}'],
+  ])('%s: a non-2xx "not running / not loaded" answer forgets the model, counts as neither freed nor failed (S1)', async (_name, status, body) => {
+    const fetch = vi.fn(async () => new Response(body, { status }));
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    noteEndpointModelUsed('router', 'm');
+    const s = settings([ep('router', 'cuda:0', 'http://127.0.0.1:8080/models/unload')]);
+    const state = admission();
+    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 1, unloaded: 0 });
+    expect(servedModels('router')).toEqual([]);
+    expect(state.endpointOutcomes.get('router')).toEqual({ freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, busy: false });
+    expect(warn).not.toHaveBeenCalled();
+    expect(info.mock.calls.flat().join(' ')).toContain('does not hold');
+    /* The note is truthful: not "every unload request failed", and not "check its Unload URL". */
+    const notes = endpointUnloadNotes('cuda:0', s, servedModels, state.endpointOutcomes);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatch(/"ROUTER".*no longer holds/);
+    expect(notes[0]).not.toContain('failed');
+    expect(notes[0]).not.toContain('check its Unload URL');
+    info.mockRestore();
+    warn.mockRestore();
+  });
+
+  it.each([
+    ['a model the server does not know', 400, '{"error":{"code":400,"message":"model is not found","type":"invalid_request_error"}}'],
+    ['a bare route 404', 404, '404 page not found'],
+    ['a FastAPI route 404', 404, '{"detail":"Not Found"}'],
+  ])('%s stays a failure: kept in the served set, warned (S1, D3)', async (_name, status, body) => {
+    const fetch = vi.fn(async () => new Response(body, { status }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    noteEndpointModelUsed('router', 'm');
+    const s = settings([ep('router', 'cuda:0', 'http://127.0.0.1:8080/models/unload')]);
+    const state = admission();
+    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 1, unloaded: 0 });
+    expect(servedModels('router')).toEqual(['m']);
+    expect(state.endpointOutcomes.get('router')).toEqual({ freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('a "not running" answer from a body with no readable error never throws and is a plain failure (S1)', async () => {
+    const fetch = vi.fn(async () => new Response('model is not running', { status: 400 }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    noteEndpointModelUsed('router', 'm');
+    const s = settings([ep('router', 'cuda:0', 'http://127.0.0.1:8080/models/unload')]);
+    const state = admission();
+    await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state });
+    /* Only a JSON error message is read; free text is not guessed at. */
+    expect(state.endpointOutcomes.get('router')?.failed).toBe(1);
+    warn.mockRestore();
+  });
+
+  /* S1(b): nothing has served (a restart), so there is no model name to send. */
+  it('a failed model-less POST is recorded as "no model to name", not as a wrong URL (S1b)', async () => {
+    const fetch = vi.fn(async () => new Response('{"error":{"code":400,"message":"model name required"}}', { status: 400 }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const s = settings([ep('router', 'cuda:0', 'http://127.0.0.1:8080/models/unload')]);
+    const state = admission();
+    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 1, unloaded: 0 });
+    expect(JSON.parse((fetch.mock.calls[0] as unknown as [string, { body: string }])[1].body)).toEqual({});
+    expect(state.endpointOutcomes.get('router')).toEqual({ freed: 0, failed: 0, notHeld: 0, noModelFailed: 1, busy: false });
+    const notes = endpointUnloadNotes('cuda:0', s, none, state.endpointOutcomes);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('no model has answered a request through this endpoint since Castwright started');
+    expect(notes[0]).toContain('no model name to send');
+    expect(notes[0]).not.toContain('check its Unload URL');
+    warn.mockRestore();
+  });
+
+  it('a model-less POST that succeeds (llama-swap unload-everything) is still a normal free (S1b)', async () => {
+    const fetch = vi.fn(async () => new Response('OK'));
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const s = settings([ep('swap', 'cuda:0', 'http://127.0.0.1:8080/api/models/unload')]);
+    const state = admission();
+    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 1, unloaded: 1 });
+    expect(state.endpointOutcomes.get('swap')).toEqual({ freed: 1, failed: 0, notHeld: 0, noModelFailed: 0, busy: false });
+    info.mockRestore();
+  });
+
+  it('poll 2 of one admission does not spend the endpoint on a model-less POST after poll 1 freed its model (S1b)', async () => {
+    const fetch = vi.fn(async (_url: string, _init?: unknown) => new Response('OK'));
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    noteEndpointModelUsed('router', 'B');
+    const s = settings([ep('router', 'cuda:0', 'http://127.0.0.1:8080/models/unload')]);
+    const deps = { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...admission() };
+    expect(await evictEndpointsOnDevice('cuda:0', deps)).toEqual({ attempted: 1, unloaded: 1 });
+    expect(servedModels('router')).toEqual([]);
+    /* Poll 2: the served set is empty now, and a `{}` POST would be a spurious failure. */
+    expect(await evictEndpointsOnDevice('cuda:0', deps)).toEqual({ attempted: 0, unloaded: 0 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    /* A later admission, with nothing served, still sends the model-less POST. */
+    expect(await evictEndpointsOnDevice('cuda:0', { ...deps, ...admission() })).toEqual({ attempted: 1, unloaded: 1 });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    info.mockRestore();
+  });
+
+  it('readBounded stops reading a body at the size bound and cancels the stream (M5)', async () => {
+    let pulls = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(4_096).fill(120);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        controller.enqueue(chunk); // never closes: an unbounded body
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetch = vi.fn(async () => new Response(stream, { status: 200 }));
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    noteEndpointModelUsed('swap', 'm');
+    const s = settings([ep('swap', 'cuda:0', PER_MODEL)]);
+    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...admission() })).toEqual({ attempted: 1, unloaded: 1 });
+    /* 8192 bytes at 4096 per chunk is two reads; the stream's own look-ahead may pull a little more, never without end. */
+    expect(pulls).toBeLessThan(6);
+    expect(cancelled).toBe(true);
+    info.mockRestore();
   });
 
   it.each([
@@ -360,7 +486,7 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     const out = await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state });
     expect(out).toEqual({ attempted: 1, unloaded: success ? 1 : 0 });
     expect(servedModels('swap')).toEqual(success ? [] : ['m']);
-    expect(state.endpointOutcomes.get('swap')).toEqual(success ? { freed: 1, failed: 0, busy: false } : { freed: 0, failed: 1, busy: false });
+    expect(state.endpointOutcomes.get('swap')).toEqual(success ? { freed: 1, failed: 0, notHeld: 0, noModelFailed: 0, busy: false } : { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false });
     expect(warn.mock.calls.length > 0).toBe(!success);
     info.mockRestore();
     warn.mockRestore();
@@ -401,9 +527,9 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     const state = admission();
     await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, servedModels: none, isEndpointBusy: (id) => id === 'busy', forgetServedModel: () => {}, ...state });
     expect(Object.fromEntries(state.endpointOutcomes)).toEqual({
-      ok: { freed: 1, failed: 0, busy: false },
-      down: { freed: 0, failed: 1, busy: false },
-      busy: { freed: 0, failed: 0, busy: true },
+      ok: { freed: 1, failed: 0, notHeld: 0, noModelFailed: 0, busy: false },
+      down: { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false },
+      busy: { freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, busy: true },
     });
     warn.mockRestore();
     info.mockRestore();
@@ -445,9 +571,9 @@ describe('endpointUnloadNotes (#3084)', () => {
       ep('elsewhere', 'cuda:1', PER_MODEL),
     ]);
     const outcomes = new Map<string, EndpointUnloadOutcome>([
-      ['busy', { freed: 0, failed: 0, busy: true }],
-      ['down', { freed: 0, failed: 2, busy: false }],
-      ['spent', { freed: 2, failed: 0, busy: false }],
+      ['busy', { freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, busy: true }],
+      ['down', { freed: 0, failed: 2, notHeld: 0, noModelFailed: 0, busy: false }],
+      ['spent', { freed: 2, failed: 0, notHeld: 0, noModelFailed: 0, busy: false }],
     ]);
     const notes = endpointUnloadNotes('cuda:0', s, (id) => (id === 'fresh' ? [] : ['m']), outcomes);
     expect(notes).toHaveLength(5);
@@ -459,14 +585,14 @@ describe('endpointUnloadNotes (#3084)', () => {
   });
 
   it('an endpoint whose models were all just unloaded is never told "no model has run on it" (A6 precedence)', () => {
-    const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), none, new Map([['swap', { freed: 2, failed: 0, busy: false }]]));
+    const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), none, new Map([['swap', { freed: 2, failed: 0, notHeld: 0, noModelFailed: 0, busy: false }]]));
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain('unloaded 2 model');
     expect(notes[0]).not.toContain('since Castwright started');
   });
 
   it('busy at one poll and then POSTed is not "busy throughout" (A6)', () => {
-    const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), () => ['m'], new Map([['swap', { freed: 0, failed: 1, busy: true }]]));
+    const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), () => ['m'], new Map([['swap', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: true }]]));
     expect(notes[0]).toContain('every unload request');
     expect(notes[0]).not.toContain('busy for the whole wait');
   });
