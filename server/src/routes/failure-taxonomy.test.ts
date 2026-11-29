@@ -1263,6 +1263,14 @@ describe('analyzer-invalid-output remediation (#3084 PR 3b review 🟡1)', () =>
     expect(classify('gemini', 'json').remediation).toContain('set Gemini structured output to "schema"');
   });
 
+  it('does not point a Gemini run at an endpoint, which Gemini does not have, but still does for the generic setting (#4887)', () => {
+    for (const mode of ['off', 'json'] as const) {
+      expect(classify('gemini', mode).remediation).not.toContain('or endpoint');
+      expect(classify('ollama', mode).remediation).toContain('for this engine or endpoint');
+      expect(classify('openai', mode).remediation).toContain('for this engine or endpoint');
+    }
+  });
+
   it('never tells a Gemini run already in "schema" mode to switch to "schema"', () => {
     const { remediation } = classify('gemini', 'schema');
     expect(remediation).toContain('already "schema"');

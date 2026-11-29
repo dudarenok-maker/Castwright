@@ -1070,10 +1070,12 @@ function invalidOutputRemediation(
   if (mode === 'schema') {
     return `${lead}Structured output is already "schema" for this run, so pick a stronger model or one this server enforces it for.`;
   }
+  /* Gemini's setting is one global knob that already names its engine; the generic label lives per engine or endpoint. */
   const setting = transport === 'gemini' ? 'Gemini structured output' : 'Structured output';
+  const scope = transport === 'gemini' ? '' : ' for this engine or endpoint';
   return mode === 'off'
-    ? `${lead}set ${setting} to "json" or "schema" for this engine or endpoint, or pick a stronger model.`
-    : `${lead}set ${setting} to "schema" for this engine or endpoint, or pick a stronger model.`;
+    ? `${lead}set ${setting} to "json" or "schema"${scope}, or pick a stronger model.`
+    : `${lead}set ${setting} to "schema"${scope}, or pick a stronger model.`;
 }
 
 /** Run-level analysis classifier — the unified replacement for analysis.ts's
