@@ -41,7 +41,7 @@ os.environ.setdefault("SEG_CAPACITY_ADMISSION", "0")
 
 # The driver-wide free-VRAM reading in `probe_capacity` (main.py
 # `_DriverMemReader`, #4995) loads the real NVML on a GPU box and would make
-# every capacity-dependent test's `freeMb` depend on whatever else is holding
+# every capacity-dependent test's `driverFreeMb` depend on whatever else is holding
 # that card. Default it OFF suite-wide; test_driver_mem.py opts back in with a
 # FAKE NVML through the `_load_pynvml` seam.
 # Hard-assigned (not setdefault): an exported `=1` in a developer shell must not

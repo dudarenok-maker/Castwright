@@ -793,3 +793,40 @@ def test_foreign_pid_holds_device_is_unknown_when_the_uuid_matches_no_nvml_card(
     monkeypatch.setattr(main, "_cuda_uuid", lambda i: "zzzz")
     monkeypatch.setattr(main, "_DRIVER_MEM", main._DriverMemReader())
     assert main.PlacementController._foreign_pid_holds_device("cuda:0") is None
+
+
+def _uuid_path_reservation(monkeypatch, index: int):
+    """A cold ASR reservation on `cuda:<index>` with the foreign-PID guard on
+    its UUID path (`_cuda_uuid` unpinned, NVML listing the cards in the
+    opposite order to torch). Returns what the footprint table recorded."""
+    devices = [dev(index=index)]
+    pc, fp = make_pc(devices, peak=400, resident=lambda e: None)
+    _patch_free_mb(monkeypatch, [5000, 4900])  # a genuine 100 MB cold delta
+    monkeypatch.setattr(main, "_load_pynvml", lambda: _TwoCardPynvml())
+    monkeypatch.setattr(main, "_cuda_uuid", lambda i: {0: "aaaa", 1: "bbbb"}[i])
+    monkeypatch.setattr(main, "_DRIVER_MEM", main._DriverMemReader())
+
+    async def body():
+        async with pc.reservation("asr", None, {}, cpu_capable=False, heavy=False):
+            pass
+        return _RAN
+
+    run_case(body())
+    return fp.records
+
+
+def test_asr_cold_reservation_discards_through_the_uuid_path_on_the_foreign_card(monkeypatch) -> None:
+    """#4995 re-review — the same discard as the index-path test above, but
+    through `reservation()` with the UUID match live: torch's cuda:0 is card
+    "aaaa" (NVML lists it second, a foreign PID on it).
+
+    Mutation that must fail it: go back to
+    `nvmlDeviceGetHandleByIndex(index)` in `_foreign_pid_holds_device` — it
+    reads card "bbbb", finds no foreign PID, and records the 100 MB sample."""
+    assert _uuid_path_reservation(monkeypatch, 0) == [("asr", None, {}, 0, False)]
+
+
+def test_asr_cold_reservation_keeps_the_sample_on_the_clean_card_through_the_uuid_path(monkeypatch) -> None:
+    """Control: torch's cuda:1 is "bbbb", which has no foreign PID — the
+    genuine delta is kept, so the discard above comes from the UUID match."""
+    assert _uuid_path_reservation(monkeypatch, 1) == [("asr", None, {}, 100, False)]

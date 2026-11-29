@@ -4906,9 +4906,10 @@ class _DriverMemReader:
     Only HANDLES are kept — a free-memory figure is read fresh on every call (a
     cached one is stale right after an unload, which is when Node retries).
 
-    `free_mib` NEVER raises. pynvml missing / init failing / no driver latches
-    "unavailable" (one log line) and every later call answers None, so the
-    probe behaves exactly as it did before. A handle that errors (GPU lost)
+    `free_mib` NEVER raises. pynvml missing latches "unavailable" for good (one
+    log line); a failed nvmlInit answers None (one log line) and is retried
+    after `_REBUILD_INTERVAL_S`, so the probe behaves exactly as it did before
+    until NVML comes up. A handle that errors (GPU lost)
     answers None for that card and marks the map stale; a stale map is rebuilt
     at most once per `_REBUILD_INTERVAL_S`. One lock guards all state: it is
     warmed on a worker thread and read from the event loop."""
@@ -4920,6 +4921,13 @@ class _DriverMemReader:
         self._lock = threading.Lock()
         self._nvml: Any = None
         self._unavailable = False
+        # A FAILED nvmlInit is retried after the rebuild throttle (a sidecar that
+        # boots before the driver / an eGPU is ready must heal, as the per-call
+        # init in `_foreign_pid_holds_device` always did); only a missing
+        # pynvml import is permanent. `_init_failed_at` is the clock reading of
+        # the last failed attempt; `_init_failure_logged` keeps the log to once.
+        self._init_failed_at: Optional[float] = None
+        self._init_failure_logged = False
         self._handles: dict[str, Any] = {}
         self._built = False
         self._stale = False
@@ -4943,6 +4951,9 @@ class _DriverMemReader:
         if self._unavailable:
             return False
         if self._nvml is None:
+            now = self._clock()
+            if self._init_failed_at is not None and now - self._init_failed_at < self._REBUILD_INTERVAL_S:
+                return False
             nvml = _load_pynvml()
             if nvml is None:
                 self._latch_unavailable("pynvml not installed")
@@ -4950,9 +4961,19 @@ class _DriverMemReader:
             try:
                 nvml.nvmlInit()
             except Exception as exc:
-                self._latch_unavailable(f"nvmlInit failed: {exc}")
+                self._init_failed_at = now
+                if not self._init_failure_logged:
+                    self._init_failure_logged = True
+                    log.warning(
+                        "driver-wide free VRAM unavailable (nvmlInit failed: %s) — capacity uses "
+                        "torch's per-process figure; retrying every %.0f s",
+                        exc, self._REBUILD_INTERVAL_S,
+                    )
                 return False
             self._nvml = nvml
+            if self._init_failed_at is not None:
+                self._init_failed_at = None
+                log.info("driver-wide free VRAM available again (nvmlInit succeeded)")
         now = self._clock()
         if not self._built or (self._stale and now - self._last_build >= self._REBUILD_INTERVAL_S):
             self._rebuild_locked(now)

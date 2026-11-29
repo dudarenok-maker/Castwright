@@ -2,8 +2,8 @@
 
 `torch.cuda.mem_get_info` is a per-process view under WDDM; NVML is the
 driver-wide one. The reader learns the card's true free memory from NVML
-(matched to torch's card by UUID) so `probe_capacity` can report
-`freeMb = min(torchFree, driverFree)` plus both raw figures.
+(matched to torch's card by UUID) so `probe_capacity` can report it as
+`driverFreeMb` next to torch's unchanged `freeMb`.
 
 Every test drives a FAKE NVML through the `_load_pynvml` seam — the real one is
 never touched, so these run on any box (including one whose GPU is busy)."""
@@ -37,6 +37,7 @@ class FakeNvml:
     def __init__(self, cards, init_exc=None, sleep=0.0):
         self.cards = [list(c) for c in cards]
         self.init_exc = init_exc
+        self.init_fail_n = 0  # the next N nvmlInit calls raise, then it succeeds
         self.sleep = sleep  # widens race windows in the concurrency test
         self.count_exc = None  # nvmlDeviceGetCount raises while set
         self.refcount = 0
@@ -51,6 +52,9 @@ class FakeNvml:
             time.sleep(self.sleep)
         if self.init_exc is not None:
             raise self.init_exc
+        if self.init_fail_n > 0:
+            self.init_fail_n -= 1
+            raise RuntimeError("NVML_ERROR_DRIVER_NOT_LOADED")
         self.refcount += 1
 
     def nvmlShutdown(self):
@@ -210,7 +214,7 @@ def test_pynvml_missing_logs_once_and_gives_none(monkeypatch, caplog):
     assert "capacity uses torch's per-process figure" in msgs[0]
 
 
-def test_nvml_init_raising_logs_once_latches_and_gives_none(monkeypatch, caplog):
+def test_nvml_init_raising_logs_once_and_is_not_retried_inside_the_window(monkeypatch, caplog):
     nvml = FakeNvml([("aaaa", 5000)], init_exc=RuntimeError("NVML_ERROR_DRIVER_NOT_LOADED"))
     r = _reader(monkeypatch, nvml)
     with caplog.at_level(logging.INFO, logger="sidecar"):
@@ -218,7 +222,45 @@ def test_nvml_init_raising_logs_once_latches_and_gives_none(monkeypatch, caplog)
         assert r.free_mib("aaaa") is None
     msgs = [m for m in caplog.messages if UNAVAILABLE_PREFIX in m]
     assert len(msgs) == 1 and "DRIVER_NOT_LOADED" in msgs[0]
-    assert nvml.init_calls == 1  # latched: not retried every probe
+    assert nvml.init_calls == 1  # not retried every probe
+
+
+def test_failed_init_is_retried_after_the_throttle_and_recovers(monkeypatch, caplog):
+    """A sidecar that boots before the driver / an eGPU is ready must heal: the
+    guard on main re-ran nvmlInit on every call, so a transient failure healed."""
+    nvml = FakeNvml([("aaaa", 5000)])
+    nvml.init_fail_n = 2
+    clock = Clock()
+    r = _reader(monkeypatch, nvml, clock)
+    monkeypatch.setattr(main, "_DRIVER_MEM", r)
+    monkeypatch.setattr(main, "_cuda_uuid", lambda i: "aaaa")
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        assert r.free_mib("aaaa") is None
+        clock.now += 29
+        assert r.free_mib("aaaa") is None and r.handle_for("aaaa") is None
+        assert nvml.init_calls == 1  # inside the window: no retry
+        clock.now += 2  # 31 s since the failure
+        assert r.free_mib("aaaa") is None  # second attempt fails too
+        assert nvml.init_calls == 2
+        clock.now += 29
+        assert r.free_mib("aaaa") is None and nvml.init_calls == 2  # window restarts at the failure
+        clock.now += 2
+        assert r.free_mib("aaaa") == 5000  # recovered
+        assert r.handle_for("aaaa") is not None
+        assert r.free_mib("aaaa") == 5000 and nvml.init_calls == 3
+    assert len([m for m in caplog.messages if UNAVAILABLE_PREFIX in m]) == 1  # logged once
+    assert len([m for m in caplog.messages if "available again" in m]) == 1
+
+
+def test_missing_pynvml_import_is_never_retried(monkeypatch):
+    calls = []
+    monkeypatch.setattr(main, "_load_pynvml", lambda: calls.append(1))
+    clock = Clock()
+    r = main._DriverMemReader(clock=clock)
+    assert r.free_mib("aaaa") is None
+    clock.now += 3600
+    assert r.free_mib("aaaa") is None and r.handle_for("aaaa") is None
+    assert calls == [1]
 
 
 def test_handle_error_gives_none_for_that_card_only_and_rebuild_is_throttled(monkeypatch):
@@ -376,15 +418,18 @@ def test_start_device_probe_warms_the_reader_off_the_event_loop(monkeypatch):
     import asyncio
 
     seen = []
+    loop_thread = []
     monkeypatch.setattr(main, "_run_device_probe", lambda: None)
-    monkeypatch.setattr(main._DRIVER_MEM, "warm", lambda: seen.append("warm"))
+    monkeypatch.setattr(main._DRIVER_MEM, "warm", lambda: seen.append(threading.get_ident()))
 
     async def go():
+        loop_thread.append(threading.get_ident())
         await main._start_device_probe()
         await asyncio.sleep(0.2)
 
     asyncio.run(go())
-    assert seen == ["warm"]
+    assert len(seen) == 1
+    assert seen[0] != loop_thread[0], "warm() ran on the event-loop thread"
 
 
 # ----------------------------------------------------------------- _cuda_uuid
