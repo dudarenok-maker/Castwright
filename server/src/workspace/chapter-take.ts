@@ -40,7 +40,14 @@ import type { TtsModelKey } from '../tts/model-keys.js';
 import { RENAME_RETRY_DELAYS_MS, jitteredDelayMs, renameWithRetry, RETRYABLE_CODES } from './atomic-rename.js';
 import { canonicalDirKey } from './book-dir-key.js';
 import { withBookLock } from './book-lock.js';
-import { assertHeld, readBookStateOrThrow, type AnyBookHandle, type BookHandle } from './book-op-lock.js';
+import {
+  assertHeld,
+  BookBusyError,
+  BookStateUnreadableError,
+  readBookStateOrThrow,
+  type AnyBookHandle,
+  type BookHandle,
+} from './book-op-lock.js';
 import { updateStateAtDir } from './book-state-update.js';
 import { FS_FAILURE_REQUEST_ERROR, requestFailureMessageFs } from './file-lock.js';
 import { audioDir } from './paths.js';
@@ -3120,6 +3127,32 @@ export function classifyReplayFailure(err: unknown): ReplayFailureClass {
   return 'record';
 }
 
+/** A book-wide operation's take work failed, other than on a move step. The
+    message is a fixed sentence, fit for a 500 body. */
+export class BookTakesError extends Error {
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
+    this.name = 'BookTakesError';
+  }
+}
+
+/** What a book-wide operation throws for a failure of its take work: a move
+    step is `TakeRepairPendingError` with the book-wide sentence, anything else
+    a curated `BookTakesError`. The raw error goes to the log. A busy book and
+    an unreadable `state.json` already say their own. */
+export function bookTakeFailure(err: unknown): Error {
+  if (err instanceof BookBusyError || err instanceof BookStateUnreadableError) return err;
+  console.warn('[take] a book-wide operation could not finish its take work:', err);
+  const failure = classifyReplayFailure(err);
+  if (failure === 'move') return new TakeRepairPendingError({ bookWide: true, cause: err });
+  return new BookTakesError(
+    failure === 'conflict'
+      ? TAKE_JOURNAL_CONFLICT_ERROR
+      : requestFailureMessageFs(err, FS_FAILURE_REQUEST_ERROR),
+    err,
+  );
+}
+
 export interface RecordStepFailed {
   outcome: 'record-step-failed';
   /** The raw error, for the log and for the sentence's choice. Never sent. */
@@ -3424,6 +3457,64 @@ export async function replaceTakesFromBundle(
       await replaceTake(handle, take);
     } catch (err) {
       console.warn(`[take] ${take.chapter.slug}: the bundle take was not fully installed:`, err);
+      parked.push(err);
+    }
+  }
+  if (parked.length > 0) throw parked[0];
+}
+
+/* ------------------------------------------------------------------ *
+ * Backup restore (§4.4 R8-3, §5.A "Ownership": R3-9, R6-6)
+ * ------------------------------------------------------------------ */
+
+/* One restored chapter's stamp. A restore changes no audio, so the `state.json`
+   it replaced described what is on disk: an unindexed take gets the duration of
+   the same chapter there (`id` and `slug`, as `sameChapter` in chapter-uuid.ts
+   matches), and is decoded only without one. The decode runs before the write
+   takes `book` (R8-3). With no live audio there is no take, whatever segments
+   are left (§4.2): every take member but `duration` is cleared. */
+async function restampRestoredChapter(
+  handle: AnyBookHandle,
+  chapter: BookStateJson['chapters'][number],
+  preRestore: BookStateJson | null,
+): Promise<void> {
+  const { id, slug } = chapter;
+  const root = audioDir(handle.bookDir);
+  const audio = findChapterAudio(root, slug);
+  const readLiveSegments = () => readJson<TakeSegmentsView>(livePartPath(root, slug, 'segments'));
+  let unindexedDuration: string | undefined;
+  if (audio && !(await readLiveSegments())) {
+    unindexedDuration = preRestore?.chapters?.find((c) => c.id === id && c.slug === slug)?.duration;
+    if (!unindexedDuration) {
+      const seconds = await decodeDurationSec(audio.path);
+      if (seconds === null) console.warn(`[take] ${slug}: no duration for the restored chapter's take`);
+      unindexedDuration = seconds === null ? '' : formatDuration(seconds);
+    }
+  }
+  await updateHandleState(handle, async (state) =>
+    stampedState(state, slug, audio ? await readLiveSegments() : null, true, unindexedDuration),
+  );
+}
+
+/** After a backup restore has swapped `state.json`, under the caller's book-op
+    and holding no `book` lock: re-derive every chapter's take members from its
+    live take. `preRestore` is the state the swap replaced (`null` when it could
+    not be read). Each stamp is a take change, so a member the live segments lack
+    is cleared. A failure is PARKED: the other chapters are still stamped, then
+    the first error is thrown. */
+export async function reconcileBookTakes(
+  handle: AnyBookHandle,
+  preRestore: BookStateJson | null,
+): Promise<void> {
+  assertHeld(handle, 'reconcileBookTakes');
+  const restored = await readBookStateOrThrow(handle.bookDir);
+  const parked: unknown[] = [];
+  for (const chapter of restored?.chapters ?? []) {
+    if (!chapter.slug) continue;
+    try {
+      await restampRestoredChapter(handle, chapter, preRestore);
+    } catch (err) {
+      console.warn(`[take] ${chapter.slug}: the restored chapter was not re-stamped:`, err);
       parked.push(err);
     }
   }

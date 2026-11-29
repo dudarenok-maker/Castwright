@@ -117,9 +117,13 @@ import {
 } from '../workspace/chapter-uuid.js';
 import {
   CHAPTER_AUDIO_EXTS,
+  TakeRepairPendingError,
+  bookTakeFailure,
   chapterAudioExists,
+  listTakeJournals,
   liveAudioPath,
   livePartPath,
+  reconcileBook,
 } from '../workspace/chapter-take.js';
 import {
   putManuscript,
@@ -1456,6 +1460,18 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           return out;
         };
 
+        /* #4320 (R6-5) -- a PUT that sends `chapters` writes the whole book, so
+           the book's pending journals are finished under this book-op before the
+           chapters are compared with disk. One that cannot be refuses the PUT
+           with nothing written. */
+        if (patch.chapters) {
+          try {
+            await reconcileBook(book, await listTakeJournals(book), { touches: 'book-wide' });
+          } catch (err) {
+            throw bookTakeFailure(err);
+          }
+        }
+
         /* When the book is flipped to standalone, the on-disk series folder
            must be the literal 'Standalones' (see workspace/paths.ts) and
            seriesPosition is meaningless. We do NOT overwrite state.series —
@@ -1622,6 +1638,11 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
     /* #4341 -- a slug-binding refusal (R4-4, R5-8, R6-5): fixed, path-free sentence; nothing written. */
     if (e instanceof SlugBoundError) {
       return res.status(409).json({ error: 'slug_bound', message: SLUG_BOUND_SENTENCE });
+    }
+    /* #4320 (R6-5) -- a pending take journal stuck on a move step: fixed,
+       path-free sentence; nothing written. */
+    if (e instanceof TakeRepairPendingError) {
+      return res.status(409).json({ error: e.message, code: e.code });
     }
     /* Plan 289 -- a conditional write carrying a stale field. Fixed, path-free
        sentence; nothing was written. `fields` are names from the slice's fixed

@@ -21,7 +21,15 @@ import { BOOKS_ROOT, bookBackupsDir, stateJsonPath } from './paths.js';
 import { readEditsForHintsCheck } from './hints-proof-io.js';
 import { swapLeavesStaleEvidence } from './stale-evidence.js';
 import { safeSegment, assertContained, sanitizeIdSegment } from '../util/safe-path.js';
-import { withLocatedBook } from './book-state-update.js';
+import { withBookLock } from './book-lock.js';
+import { assertHeld, type BookHandle } from './book-op-lock.js';
+import {
+  bookTakeFailure,
+  listTakeJournals,
+  reconcileBook,
+  reconcileBookTakes,
+  reconcileSlug,
+} from './chapter-take.js';
 import { writeJsonAtomic } from './state-io.js';
 import { readStateJsonWithRecovery, writeStateJsonAtomic } from './state-migrate.js';
 import { withStateJsonLock } from './file-lock.js';
@@ -201,32 +209,68 @@ export async function runBackupSweep(
 
 export class BackupRestoreError extends Error {}
 
+/* The slugs a state's chapters carry, whatever shape the file holds. */
+function slugsOf(state: unknown): string[] {
+  const chapters = (state as { chapters?: unknown } | null)?.chapters;
+  if (!Array.isArray(chapters)) return [];
+  return chapters
+    .map((c) => (c as { slug?: unknown } | null)?.slug)
+    .filter((slug): slug is string => typeof slug === 'string' && slug.length > 0);
+}
+
+/* #4320 (R5-5) -- finish every pending take journal BEFORE the restore swaps
+   `state.json`: replayed after it, a journal would be judged against chapters
+   it was not written for. Every slug is reconciled, the ones with a journal
+   first, so a refusal comes before another chapter's lazy repair writes. Runs
+   under book-op alone: a repair can decode, which never happens inside `book`
+   (R8-3). A failure refuses the restore with nothing swapped. */
+async function replayBeforeRestore(handle: BookHandle, snapshot: unknown): Promise<void> {
+  try {
+    const listing = await listTakeJournals(handle);
+    await reconcileBook(handle, listing, { touches: 'book-wide' });
+    /* An unreadable state names no chapter here, and must not stop the restore. */
+    const current = await readStateJsonWithRecovery(stateJsonPath(handle.bookDir)).catch(() => null);
+    const slugs = new Set([...listing.journals.keys(), ...slugsOf(current), ...slugsOf(snapshot)]);
+    for (const slug of slugs) await reconcileSlug(handle, slug, { listing });
+  } catch (err) {
+    throw bookTakeFailure(err);
+  }
+}
+
 /** Restore `file` (a snapshot filename) over the book's state.json. Routes
     through writeStateJsonAtomic, which rotates the current state.json into
     its `.bak` chain (via STATE_BACKUP_KEEP = 3) so the restore is itself
-    undoable, and also stamps the schema. Throws BackupRestoreError for a bad
-    filename / missing book / missing or corrupt snapshot. */
-export async function restoreBackup(bookId: string, file: string): Promise<void> {
+    undoable, and also stamps the schema. The caller holds the book's `book-op`
+    lock and passes its handle, whose folder is the one written (#4320, R6-6).
+    Pending take journals are replayed first; after the swap, and outside
+    `book`, the chapters' take fields are re-derived from the takes on disk
+    (R3-9). Throws BackupRestoreError for a bad filename / missing book /
+    missing or corrupt snapshot, and TakeRepairPendingError or BookTakesError
+    for take work that failed. */
+export async function restoreBackup(handle: BookHandle, file: string): Promise<void> {
+  assertHeld(handle, 'restoreBackup');
   if (!STAMP_RE.test(file)) throw new BackupRestoreError('invalid backup filename');
-  /* #3400 — locate + write under the book lock: a restore must not interleave
-     with a chapter restructure's writes, and the folder it writes to must be the
-     one the book is in when the lock is held. */
-  const located = await withLocatedBook(bookId, async (found) => {
-    const bookDir = found.bookDir;
-    const backupsDir = bookBackupsDir(bookId);
-    const snapPath = join(backupsDir, sanitizeIdSegment(safeSegment(file)));
-    assertContained(backupsDir, snapPath);
-    if (!existsSync(snapPath)) throw new BackupRestoreError('backup not found');
-    const raw = await readFile(snapPath, 'utf8');
-    let value: unknown;
-    try {
-      value = JSON.parse(raw);
-    } catch {
-      throw new BackupRestoreError('backup is corrupt');
-    }
-    if (typeof value !== 'object' || value === null) {
-      throw new BackupRestoreError('backup is corrupt');
-    }
+  const { bookId, bookDir } = handle;
+  const backupsDir = bookBackupsDir(bookId);
+  const snapPath = join(backupsDir, sanitizeIdSegment(safeSegment(file)));
+  assertContained(backupsDir, snapPath);
+  if (!existsSync(snapPath)) throw new BackupRestoreError('backup not found');
+  const raw = await readFile(snapPath, 'utf8');
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new BackupRestoreError('backup is corrupt');
+  }
+  if (typeof value !== 'object' || value === null) {
+    throw new BackupRestoreError('backup is corrupt');
+  }
+  await replayBeforeRestore(handle, value);
+  /* The state the swap replaced; unset while nothing has been swapped. */
+  let preRestore: BookStateJson | null | undefined;
+  /* #3400 — the writes run under the book lock: a restore must not interleave
+     with a chapter restructure's writes. */
+  await withBookLock(bookId, async () => {
     /* #2246 Tasks 4+5 — a restore whose snapshot has no `language` must land on
        disk as an explicit `language: null` (key present), and routing through
        writeStateJsonAtomic also stamps the schema (restore previously wrote
@@ -279,6 +323,7 @@ export async function restoreBackup(bookId: string, file: string): Promise<void>
           editEpoch: mintEditEpoch(),
         });
         stamped = stale;
+        preRestore = current as BookStateJson | null;
       });
       /* Plan 290 (#3837, owner round 11) -- the analysis cache is keyed by
          manuscriptId, not by chapter list, so after a stamping restore it still
@@ -301,8 +346,15 @@ export async function restoreBackup(bookId: string, file: string): Promise<void>
       if (currentManuscriptId) removeManuscript(currentManuscriptId);
       if (typeof parsed.manuscriptId === 'string' && parsed.manuscriptId) removeManuscript(parsed.manuscriptId);
     }
+  }).finally(async () => {
+    /* `book` is released: each stamp takes it for its own write, and a decode
+       runs outside it (R8-3). In a `finally`: a swap that landed needs its take
+       fields re-derived, whatever failed after it. */
+    if (preRestore === undefined) return;
+    await reconcileBookTakes(handle, preRestore).catch((err: unknown) => {
+      throw bookTakeFailure(err);
+    });
   });
-  if (!located) throw new BackupRestoreError('book not found');
 }
 
 /* ── Scheduler ──────────────────────────────────────────────────────────── */
