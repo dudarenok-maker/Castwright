@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="177" data-publish-id="3e5c2d8c02dd"></div>
+  <div hidden data-published-as="176" data-publish-id="2b333091142b"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">79</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">78</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">6</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -210,7 +210,7 @@
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
       <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->49<!-- END GENERATED:glance:A --></td></tr>
-      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->8<!-- END GENERATED:glance:B --></td></tr>
+      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->7<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
       <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->19<!-- END GENERATED:glance:E --></td></tr>
@@ -1021,7 +1021,7 @@
   <!-- B -->
   <section class="group" id="gb">
     <header>
-      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">8 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">7 rows</span></h3>
       <p class="setup">
         A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a
         <strong>CPU-only sub-case</strong>, the only check here that wants the analyzer off the GPU.
@@ -1041,19 +1041,6 @@
         </ul>
         <p>Needs local Ollama and a <code>GEMINI_API_KEY</code> from the primary checkout (isolated worktrees carry no key). Book: <em lang="ru">Ночной дозор</em> (Night Watch): it has the 110,000-character paragraph and is the book the original issue came from. Run on current <code>main</code>, which includes <a href="https://github.com/dudarenok-maker/Castwright/pull/2518">PR #2518</a> (merged 2026-08-20).</p>
         <p class="src"><code>plan 216 &#8220;Manual acceptance (live GPU, owed)&#8221;, steps 1-6</code> &#183; <code>docs/testing/onbox-wave3-results/step-5-group-b.md</code></p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">B101</span><span class="iname">Stage-runner extraction behaves identically on a real Ollama daemon and a real Gemini key</span><span class="risk low">2 checks</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The stage-runner extraction must give the same result on a real Gemini model as before the PR. Only parts of the Gemini half are still owed.</p>
-        <ul>
-          <li><b>No <code>[gemini] generate failed</code> line on the current side.</b> A completed current-side run has none in <code>logs/server.log</code>. On 2026-11-28 every one of the 9 completed current runs had 1 to 3 (all status 503, Google capacity), while two base runs had none.</li>
-          <li><b>Throttle chip on screen.</b> The analysing view shows the throttle chip only when the limiter actually waits. On 2026-11-28 the stream&#8217;s <code>throttle</code> events fired only on real waits (1.1 s to 56 s), but four browser attempts never caught the chip on screen.</li>
-        </ul>
-        <div class="flag"><p><b>Proven so far.</b> 2026-11-26: the local half passed on <code>qwen3.5:4b</code> (5 characters and 55 attributed sentences on both sides, base 55 or 56; per-pass tokens per second recorded; stage outbox file written; no <code>attempt1.raw.txt</code>), evidence <code>docs/testing/onbox-batch-2-results/B101/</code>. 2026-11-28 (<a href="https://github.com/dudarenok-maker/Castwright/issues/4728">#4728</a>): the Gemini character count matched, 6 characters with the same names in all 14 completed <code>gemma-4-26b-a4b-it</code> runs (9 current, 5 base). The attributed-sentence count on Chapter 1 (reasoning off) was base 77 or 78 in five runs and current 78 in four runs and 59 or 60 in five; the owner accepted that spread as model noise on 2026-11-28 (<a href="https://github.com/dudarenok-maker/Castwright/issues/4953">#4953</a>). Evidence <code>docs/testing/onbox-gemini-rerun-results/B101/</code> (start with its <code>README.md</code>).</p></div>
-        <p>At Gemma&#8217;s default level the run stops with <code>analyzer-reasoning-overflow</code> (by design, <a href="https://github.com/dudarenok-maker/Castwright/issues/4723">#4723</a>), so run both sides with reasoning off: current through the saved setting; base <code>802bab81</code> has no reasoning setting, so on 2026-11-28 the same wire field (<code>thinkingConfig.thinkingLevel = MINIMAL</code>) was added to its requests by a fetch preload outside the repo (<code>inject-off.mjs.txt</code> in the evidence), which means the base side is not the unmodified app&#8217;s request. <code>gemma-4-31b-it</code> answered 503 when probed, so <code>gemma-4-26b-a4b-it</code> was used; expect 503s either way. Import only &#8220;Chapter One &#8212; The Knock&#8221; (lines 7-62 of the fixture, 3,445 characters) as a scratch book per side: in the whole fixture the parser&#8217;s &#8220;Chapter 1&#8221; is a 38-character title stub. Run the base side from a throwaway detached worktree at <code>802bab81</code> with its own port and workspace (copy the key as one line into its <code>server/.env</code>; remove its junctions before removing the worktree). Start the current server so that <code>logs/server.log</code> is written; on 2026-11-28 server output went to scratch files instead.</p>
-        <p class="src">Local Ollama and a Gemini key &#183; <code>docs/testing/onbox-batch-2-results/B101/README.md</code> and <code>docs/testing/onbox-gemini-rerun-results/B101/README.md</code> &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/3084">#3084</a> &#183; PR <a href="https://github.com/dudarenok-maker/Castwright/pull/3349">#3349</a> &#183; re-run <a href="https://github.com/dudarenok-maker/Castwright/issues/4728">#4728</a>, PR <a href="https://github.com/dudarenok-maker/Castwright/pull/4888">#4888</a> (merged)</p>
       </div>
     </details>
     <details class="item">

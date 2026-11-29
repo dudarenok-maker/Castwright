@@ -24,6 +24,7 @@ beforeEach(() => {
   repoRoot = mkdtempSync(join(tmpdir(), 'coqui-repo-'));
   process.env.TTS_HOME = ttsHome;
   delete process.env.XDG_DATA_HOME;
+  delete process.env.SIDECAR_VENV_DIR;
 });
 
 afterEach(() => {

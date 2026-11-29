@@ -1,0 +1,85 @@
+Counted runs only. Source: the request bodies the tap recorded (no headers, so no key). The one value replaced before hashing is the manuscript id (mns_<id>), which differs per side.
+
+## Every request: side run kind status sys=<chars>/<hash> body=<hash of the whole request body>
+369b run1 52624-5 cast status=200 sys=16290/2144004ae2 body=321d9344ee
+369b run1 52624-6 attribution status=200 sys=9580/0bceb10e77 body=b7a87feb18
+369b run1 52624-7 escalation status=503 sys=0/e3b0c44298 body=e67a76381d
+369b run1 52624-8 escalation status=503 sys=0/e3b0c44298 body=e67a76381d
+369b run1 52624-9 escalation status=200 sys=0/e3b0c44298 body=e67a76381d
+369b run2 52624-10 cast status=200 sys=16290/2144004ae2 body=321d9344ee
+369b run2 52624-11 attribution status=200 sys=9580/0bceb10e77 body=037f936dad
+369b run2 52624-12 escalation status=200 sys=0/e3b0c44298 body=5bdf2d4c2f
+369b run3 52624-13 cast status=200 sys=16290/2144004ae2 body=321d9344ee
+369b run3 52624-14 attribution status=200 sys=9580/0bceb10e77 body=fb957d8b20
+369b run3 52624-15 escalation status=200 sys=0/e3b0c44298 body=cfc58c5fe7
+369b run4 52624-16 cast status=200 sys=16290/2144004ae2 body=321d9344ee
+369b run4 52624-17 attribution status=503 sys=9580/0bceb10e77 body=c68f9cfafe
+369b run4 52624-18 attribution status=200 sys=9580/0bceb10e77 body=c68f9cfafe
+369b run4 52624-19 escalation status=200 sys=0/e3b0c44298 body=74f5e843b9
+369b run5 52624-20 cast status=503 sys=16290/2144004ae2 body=321d9344ee
+369b run5 52624-21 cast status=200 sys=16290/2144004ae2 body=321d9344ee
+369b run5 52624-22 attribution status=200 sys=9580/0bceb10e77 body=b7a87feb18
+369b run5 52624-23 escalation status=503 sys=0/e3b0c44298 body=e67a76381d
+369b run5 52624-24 escalation status=200 sys=0/e3b0c44298 body=e67a76381d
+802b run1 46832-4 cast status=200 sys=16290/2144004ae2 body=321d9344ee
+802b run1 46832-5 attribution status=200 sys=9580/0bceb10e77 body=b7a87feb18
+802b run1 46832-6 escalation status=200 sys=0/e3b0c44298 body=e5290ea890
+802b run2 46832-7 cast status=200 sys=16290/2144004ae2 body=321d9344ee
+802b run2 46832-8 attribution status=200 sys=9580/0bceb10e77 body=c68f9cfafe
+802b run2 46832-9 escalation status=200 sys=0/e3b0c44298 body=5bdf2d4c2f
+802b run3 46832-10 cast status=200 sys=16290/2144004ae2 body=321d9344ee
+802b run3 46832-11 attribution status=200 sys=9580/0bceb10e77 body=c68f9cfafe
+802b run3 46832-12 escalation status=200 sys=0/e3b0c44298 body=5bdf2d4c2f
+802b run4 46832-13 cast status=200 sys=16290/2144004ae2 body=321d9344ee
+802b run4 46832-14 attribution status=200 sys=9580/0bceb10e77 body=c68f9cfafe
+802b run4 46832-15 escalation status=200 sys=0/e3b0c44298 body=5bdf2d4c2f
+802b run5 46832-16 cast status=200 sys=16290/2144004ae2 body=321d9344ee
+802b run5 46832-17 attribution status=200 sys=9580/0bceb10e77 body=c68f9cfafe
+802b run5 46832-18 escalation status=503 sys=0/e3b0c44298 body=5bdf2d4c2f
+802b run5 46832-19 escalation status=200 sys=0/e3b0c44298 body=5bdf2d4c2f
+
+## Endpoint, top-level keys and generationConfig, distinct values over all requests of both sides
+369b: gemma-4-26b-a4b-it:streamGenerateContent keys=contents,systemInstruction,generationConfig generationConfig={"temperature":0.2,"maxOutputTokens":8192,"responseMimeType":"application/json","thinkingConfig":{"thinkingLevel":"MINIMAL"}}  (20 requests)
+802b: gemma-4-26b-a4b-it:streamGenerateContent keys=contents,systemInstruction,generationConfig generationConfig={"temperature":0.2,"maxOutputTokens":8192,"responseMimeType":"application/json","thinkingConfig":{"thinkingLevel":"MINIMAL"}}  (16 requests)
+
+(1 distinct combination(s) across both sides.)
+
+## Identical request bodies, grouped (a group naming both sides is the same request sent by both commits)
+cast:
+  321d9344ee: 369b-run1 369b-run2 369b-run3 369b-run4 369b-run5 369b-run5 802b-run1 802b-run2 802b-run3 802b-run4 802b-run5
+attribution:
+  b7a87feb18: 369b-run1 369b-run5 802b-run1
+  037f936dad: 369b-run2
+  fb957d8b20: 369b-run3
+  c68f9cfafe: 369b-run4 369b-run4 802b-run2 802b-run3 802b-run4 802b-run5
+escalation:
+  e67a76381d: 369b-run1 369b-run1 369b-run1 369b-run5 369b-run5
+  5bdf2d4c2f: 369b-run2 802b-run2 802b-run3 802b-run4 802b-run5 802b-run5
+  cfc58c5fe7: 369b-run3
+  74f5e843b9: 369b-run4
+  e5290ea890: 802b-run1
+
+## Attribution user text: each variant against the most frequent one (sent by 369b-run4 802b-run2 802b-run3 802b-run4 802b-run5)
+The lines that differ are the roster the cast reply returned in that run.
+
+### variant sent by 369b-run1 369b-run5 802b-run1
+-     "id": "unknown-voice",
+-     "name": "Unknown Voice",
+-     "role": "Voice from the dark"
++     "id": "voice-in-the-dark",
++     "name": "Voice in the dark",
++     "role": "Unknown passerby"
+
+### variant sent by 369b-run2
+-     "role": "Voice from the dark"
++     "role": "Voice in the dark"
+
+### variant sent by 369b-run3
+-     "role": "Apprentice"
++     "role": "Apprentice smith"
+-     "id": "unknown-voice",
+-     "name": "Unknown Voice",
+-     "role": "Voice from the dark"
++     "id": "voice-in-the-dark",
++     "name": "voice in the dark",
++     "role": "Unknown passerby"

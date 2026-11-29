@@ -55,10 +55,12 @@ beforeEach(() => {
      can't read the real %LOCALAPPDATA%\tts on the dev box and flake the
      "coqui absent" assertion. */
   process.env.TTS_HOME = ttsHome;
+  vi.stubEnv('SIDECAR_VENV_DIR', undefined); // default venv, not a versioned-install override
 });
 
 afterEach(() => {
   rmSync(repoRoot, { recursive: true, force: true });
+  vi.unstubAllEnvs();
   rmSync(hfCache, { recursive: true, force: true });
   rmSync(ttsHome, { recursive: true, force: true });
   if (savedHfHubCache === undefined) delete process.env.HF_HUB_CACHE;

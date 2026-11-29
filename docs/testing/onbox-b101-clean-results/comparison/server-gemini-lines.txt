@@ -1,0 +1,44 @@
+=== 369b run 1 (2026-11-29 11:14:52 +11:00 - 2026-11-29 11:17:23 +11:00) ===
+2026-11-29 11:17:02.831 [gemini] generate failed {
+  status: 503,
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+2026-11-29 11:17:02.847 [gemini] transient 503 unavailable — retrying in 1643ms (attempt 2/3)
+2026-11-29 11:17:05.098 [gemini] generate failed {
+  status: 503,
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+2026-11-29 11:17:05.099 [gemini] transient 503 unavailable — retrying in 6155ms (attempt 3/3)
+2026-11-29 11:17:22.530 [gemini] gemma-4-26b-a4b-it escalation-ch1-w0 failed to parse: schema-validation
+=== 802b run 1 (2026-11-29 11:18:15 +11:00 - 2026-11-29 11:20:18 +11:00) ===
+2026-11-29 11:20:15.165 [gemini] gemma-4-26b-a4b-it escalation-ch1-w0 failed to parse: schema-validation
+=== 369b run 2 (2026-11-29 11:21:10 +11:00 - 2026-11-29 11:23:37 +11:00) ===
+2026-11-29 11:23:36.255 [gemini] gemma-4-26b-a4b-it escalation-ch1-w0 failed to parse: schema-validation
+=== 802b run 2 (2026-11-29 11:24:30 +11:00 - 2026-11-29 11:26:59 +11:00) ===
+2026-11-29 11:26:58.150 [gemini] gemma-4-26b-a4b-it escalation-ch1-w0 failed to parse: schema-validation
+=== 369b run 3 (2026-11-29 11:27:55 +11:00 - 2026-11-29 11:31:50 +11:00) ===
+2026-11-29 11:30:48.490 [gemini] gemma-4-26b-a4b-it escalation-ch1-w0 failed to parse: schema-validation
+=== 802b run 3 (2026-11-29 11:33:50 +11:00 - 2026-11-29 11:37:38 +11:00) ===
+2026-11-29 11:37:15.551 [gemini] gemma-4-26b-a4b-it escalation-ch1-w0 failed to parse: schema-validation
+=== 369b run 4 (2026-11-29 11:48:32 +11:00 - 2026-11-29 11:51:39 +11:00) ===
+2026-11-29 11:49:10.662 [gemini] generate failed {
+  status: 503,
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+2026-11-29 11:49:10.695 [gemini] transient 503 unavailable — retrying in 1649ms (attempt 2/3)
+2026-11-29 11:51:36.787 [gemini] gemma-4-26b-a4b-it escalation-ch1-w0 failed to parse: schema-validation
+=== 802b run 4 (2026-11-29 11:52:34 +11:00 - 2026-11-29 11:55:01 +11:00) ===
+2026-11-29 11:54:59.821 [gemini] gemma-4-26b-a4b-it escalation-ch1-w0 failed to parse: schema-validation
+=== 369b run 5 (2026-11-29 11:55:53 +11:00 - 2026-11-29 11:58:51 +11:00) ===
+2026-11-29 11:55:54.505 [gemini] generate failed {
+  status: 503,
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+2026-11-29 11:55:54.506 [gemini] transient 503 unavailable — retrying in 1279ms (attempt 2/3)
+2026-11-29 11:58:37.809 [gemini] generate failed {
+  status: 503,
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+2026-11-29 11:58:37.811 [gemini] transient 503 unavailable — retrying in 1844ms (attempt 2/3)
+2026-11-29 11:58:50.452 [gemini] gemma-4-26b-a4b-it escalation-ch1-w0 failed to parse: schema-validation
+=== 802b run 5 (2026-11-29 11:59:43 +11:00 - 2026-11-29 12:02:14 +11:00) ===
+2026-11-29 12:01:56.660 [gemini] generate failed {
+  status: 503,
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+2026-11-29 12:01:56.709 [gemini] transient 503 unavailable — retrying in 1865ms (attempt 2/3)
+2026-11-29 12:02:14.205 [gemini] gemma-4-26b-a4b-it escalation-ch1-w0 failed to parse: schema-validation
