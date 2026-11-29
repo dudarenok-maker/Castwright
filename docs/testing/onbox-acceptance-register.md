@@ -951,6 +951,16 @@ The stage-runner extraction must give the same result on a real Gemini model as 
 >
 > Comparison result: PASS
 
+> **2026-11-28 — B101 clean current run + throttle chip (#4920), claude/claude:** this branch at `1bbf581d` (docs-only over `main` `51c8a594`), `gemma-4-26b-a4b-it`, reasoning `off` through the saved setting, analysis started from the analysing view, run on 2026-11-29 between 12:32 and 13:09 (+11:00).
+>
+> - No `[gemini] generate failed` line on the current side: **PASS**. A completed run on "Chapter One — The Knock" (3,445 characters) gave 6 characters and 59 attributed sentences, and `(Select-String -LiteralPath C:\Claude\Projects\wt-onbox-b101-clean\logs\server.log -SimpleMatch -Pattern '[gemini] generate failed' | Measure-Object).Count` returned 0. The completed run before it had one such line (503) and is not the clean run.
+> - Throttle chip on screen only when the limiter waits: **PASS**. With `GEMINI_RPM_GEMMA_4_26B_A4B_IT=2` on the whole three-chapter fixture the stream sent `{"kind":"throttle","phaseId":0,"chapterIndex":3,"model":"gemma-4-26b-a4b-it","waitMs":54864,"reason":"rpm"}` and the screenshot shows "Throttling Gemma 4 26B · resuming in 54s · requests-per-minute cap"; that run was then stopped on purpose. The control, the clean run above with no override, had no `throttle` event and no chip at any point (it ran before the override was added, on the one-chapter book). At default limits another completed run showed the chip only during its own 1.2 s retry delay and 26.3 s tokens-per-minute wait. At RPM 2 the one-chapter book never reached the request cap. The override was removed afterwards.
+> - Header chip naming "Qwen3.5 4B (local)" (filed separately): not seen in the screenshots looked at.
+>
+> Evidence: [`onbox-b101-clean-results/current/`](onbox-b101-clean-results/current/).
+>
+> **Row verdict: DISCHARGE**
+
 ### B102 · Capacity recalibration measured before any capacity default changes ([#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), wave 2) · **the 16 GB card, Ollama only**
 
 Wave 2 moved every chunk-budget resolver onto an `EngineCapacity` descriptor, with budgets pinned byte-identical to `main` (`server/src/analyzer/capacity-pinning.test.ts`). This row is therefore not a regression check. It is the measurement the design requires **before** any capacity default changes — `analyzer.ollama.numCtx`, the two `localInputFraction` knobs, or an `/api/show` context clamp.

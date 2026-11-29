@@ -1,0 +1,34 @@
+# 2026-11-29 13:08:15 +11:00 stream 1 POST /api/manuscripts/mns_VuNoHIcWkL/analysis {"model":"gemma-4-26b-a4b-it"} -> HTTP 200
+data: {"kind":"rejoin-miss","reason":"no tracked job found for this manuscript — starting fresh"}
+data: {"kind":"log","phaseId":0,"message":"Manuscript: 2,890 words, 15,554 characters, 3 chapters"}
+data: {"kind":"log","phaseId":0,"message":"Estimated total time: ~1m 33s (refined after stage 1)"}
+data: {"kind":"log","phaseId":0,"message":"Detecting cast chapter-by-chapter across 3 chapters via Gemma 4 26B…"}
+data: {"kind":"log","phaseId":0,"message":"Running 3 chapter cast-detections with up to 2 in parallel."}
+data: {"kind":"log","phaseId":0,"message":"Chapter 1/3 cast — Chapter 1 (38 chars) via Gemma 4 26B…"}
+data: {"kind":"log","phaseId":0,"message":"Chapter 2/3 cast — Chapter One — The Knock (3,445 chars) via Gemma 4 26B…"}
+data: {"kind":"log","phaseId":1,"message":"Attributing 3 chapters with Gemma 4 26B…"}
+data: {"kind":"log","phaseId":1,"message":"Estimated stage time: ~1m 18s (pre-flight estimate, refined after stage 1)"}
+data: {"kind":"log","phaseId":1,"message":"Running 3 chapters with up to 2 in parallel."}
+# 2026-11-29 13:08:15 +11:00 stream 2 POST /api/manuscripts/mns_VuNoHIcWkL/analysis  -> HTTP 200
+data: {"kind":"log","phaseId":0,"message":"Manuscript: 2,890 words, 15,554 characters, 3 chapters"}
+data: {"kind":"log","phaseId":0,"message":"Estimated total time: ~1m 33s (refined after stage 1)"}
+data: {"kind":"log","phaseId":0,"message":"Detecting cast chapter-by-chapter across 3 chapters via Gemma 4 26B…"}
+data: {"kind":"log","phaseId":0,"message":"Running 3 chapter cast-detections with up to 2 in parallel."}
+data: {"kind":"log","phaseId":0,"message":"Chapter 1/3 cast — Chapter 1 (38 chars) via Gemma 4 26B…"}
+data: {"kind":"log","phaseId":0,"message":"Chapter 2/3 cast — Chapter One — The Knock (3,445 chars) via Gemma 4 26B…"}
+data: {"kind":"log","phaseId":1,"message":"Attributing 3 chapters with Gemma 4 26B…"}
+data: {"kind":"log","phaseId":1,"message":"Estimated stage time: ~1m 18s (pre-flight estimate, refined after stage 1)"}
+data: {"kind":"log","phaseId":1,"message":"Running 3 chapters with up to 2 in parallel."}
+data: {"kind":"log","phaseId":0,"message":"Chapter 1/3 cast done — 1 character in 5s"}
+data: {"kind":"log","phaseId":0,"message":"Chapter 3/3 cast — Chapter Two — The Pour (12,067 chars) via Gemma 4 26B…"}
+# 2026-11-29 13:08:21 +11:00 stream 1
+data: {"kind":"throttle","phaseId":0,"chapterIndex":3,"model":"gemma-4-26b-a4b-it","waitMs":54864,"reason":"rpm"}
+# 2026-11-29 13:08:21 +11:00 DOM throttle row appeared: Throttling Gemma 4 26B·resuming in 55s·requests-per-minute cap
+data: {"kind":"log","phaseId":0,"message":"Chapter 1/3 cast done — 1 character in 5s"}
+data: {"kind":"log","phaseId":0,"message":"Chapter 3/3 cast — Chapter Two — The Pour (12,067 chars) via Gemma 4 26B…"}
+# 2026-11-29 13:08:21 +11:00 stream 2
+data: {"kind":"throttle","phaseId":0,"chapterIndex":3,"model":"gemma-4-26b-a4b-it","waitMs":54864,"reason":"rpm"}
+data: {"kind":"error","code":"aborted","message":"Analysis aborted (paused or displaced by a new run)."}
+# 2026-11-29 13:08:26 +11:00 DOM throttle row gone
+# 2026-11-29 13:08:26 +11:00 stream 2 closed
+# 2026-11-29 13:08:26 +11:00 stream 1 closed
