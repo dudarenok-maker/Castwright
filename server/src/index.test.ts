@@ -46,6 +46,7 @@ import {
   runShutdownSequence,
   bootWarmUserSettings,
   bootStartSidecarSupervisor,
+  bootStartSidecarAfterCoquiExtras,
   bootRepairDuplicateBookIds,
   publishServerOwnerMarker,
   type ShutdownDeps,
@@ -83,6 +84,7 @@ function makeDeps(overrides: Partial<ShutdownDeps> = {}): {
         calls.push('portForwarderHandle.close');
       }),
     },
+    killInstallChildren: vi.fn(async () => {}),
     ...overrides,
   };
   return { deps, calls };
@@ -99,6 +101,12 @@ describe('runShutdownSequence (#1366)', () => {
     expect(deps.sidecarSupervisor!.stop).toHaveBeenCalledTimes(1);
     expect(deps.mdnsResponderHandle!.kill).toHaveBeenCalledTimes(1);
     expect(deps.portForwarderHandle!.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('reaps the install/probe children runChild still has running (#4961 N1)', async () => {
+    const { deps } = makeDeps();
+    await runShutdownSequence(deps);
+    expect(deps.killInstallChildren).toHaveBeenCalledTimes(1);
   });
 
   it('passes runDir through to releaseSidecarOwnership', async () => {
@@ -446,6 +454,81 @@ describe('main() boot order (#3713, PR #4004)', () => {
   });
 });
 
+describe('main() starts the sidecar through the Coqui extras check (#4961 M2)', () => {
+  /* main() cannot run here, so pin the wiring in its source: the tests below call
+     bootStartSidecarAfterCoquiExtras directly, so reverting main() to the bare
+     supervisor start would otherwise leave every one of them green. */
+  const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+
+  it('starts the supervisor via bootStartSidecarAfterCoquiExtras, never the bare start', () => {
+    const wired = source.indexOf('void bootStartSidecarAfterCoquiExtras(sidecarSupervisor');
+    expect(wired, 'main() must call bootStartSidecarAfterCoquiExtras').toBeGreaterThan(-1);
+    expect(source).not.toContain('void bootStartSidecarSupervisor(');
+    expect(wired).toBeLessThan(source.indexOf('registerActiveSupervisor(sidecarSupervisor)'));
+  });
+
+  it('hands the check the repo root and the resolved autoStart preference', () => {
+    const wired = source.indexOf('void bootStartSidecarAfterCoquiExtras(sidecarSupervisor');
+    const block = source.slice(wired, source.indexOf('registerActiveSupervisor(sidecarSupervisor)'));
+    expect(block).toContain('ensureCoquiTextSplitPackages(');
+    expect(block).toContain('repoRoot: bootRepoRoot');
+    expect(block).toContain('autoStart: getResolvedAutoStartSidecar()');
+  });
+});
+
+describe('bootStartSidecarAfterCoquiExtras (#4961)', () => {
+  it('runs the extras check BEFORE the sidecar supervisor starts', async () => {
+    const order: string[] = [];
+    const supervisor = { start: vi.fn(async () => void order.push('start')) };
+    await bootStartSidecarAfterCoquiExtras(supervisor, async () => {
+      order.push('ensure');
+    });
+    expect(order).toEqual(['ensure', 'start']);
+  });
+
+  it('a throwing extras check still starts the sidecar (Coqui keeps working as today)', async () => {
+    const supervisor = { start: vi.fn(async () => {}) };
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await bootStartSidecarAfterCoquiExtras(supervisor, async () => {
+        throw new Error('probe blew up');
+      });
+      expect(supervisor.start).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+});
+
+describe('bootStartSidecarAfterCoquiExtras during shutdown (#4961 N6)', () => {
+  it('does not start the supervisor when shutdown began while the install ran', async () => {
+    let down = false;
+    const supervisor = { start: vi.fn(async () => {}) };
+    await bootStartSidecarAfterCoquiExtras(
+      supervisor,
+      async () => {
+        down = true; // the reaper killed the install; ensure resolved 'failed'
+      },
+      () => down,
+    );
+    expect(supervisor.start).not.toHaveBeenCalled();
+  });
+
+  it('still starts the supervisor when no shutdown has begun', async () => {
+    const supervisor = { start: vi.fn(async () => {}) };
+    await bootStartSidecarAfterCoquiExtras(supervisor, async () => {}, () => false);
+    expect(supervisor.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('main() hands it the shuttingDown latch that shutdown() sets', () => {
+    const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+    const wired = source.indexOf('void bootStartSidecarAfterCoquiExtras(sidecarSupervisor');
+    const block = source.slice(wired, source.indexOf('registerActiveSupervisor(sidecarSupervisor)'));
+    expect(block).toContain('isShuttingDown: () => shuttingDown');
+    expect(block).toMatch(/\),\s*\(\) => shuttingDown,?\s*\);/);
+  });
+});
+
 describe('bootStartSidecarSupervisor (#3174 G4)', () => {
   it('a supervisor.start() rejection is contained: no unhandled rejection, logged loudly, resolves', async () => {
     const supervisor = {
@@ -484,5 +567,14 @@ describe('bootStartSidecarSupervisor (#3174 G4)', () => {
     } finally {
       errorSpy.mockRestore();
     }
+  });
+});
+
+describe('shutdown() wiring of the install-children reaper (#4961 N1)', () => {
+  /* shutdown() builds its deps inline and cannot run here, so pin that it hands
+     runShutdownSequence the real reaper, not a stub. */
+  it('passes killLiveInstallChildren as killInstallChildren', () => {
+    const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+    expect(source).toMatch(/killInstallChildren:\s*\(\)\s*=>\s*killLiveInstallChildren\(\)/);
   });
 });

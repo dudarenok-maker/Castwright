@@ -729,7 +729,7 @@ person name **and** the attest checkbox (`clone-capture-panel.tsx:33-34`).
 **Expected**
 - Continue is **disabled** in steps 1, 2 and 4; **enabled** only in step 3.
 - The relationship `<select>` defaults to `self` and does not itself gate Continue.
-- The attest copy reads: `I attest I have this person's permission to clone their voice.`
+- The attest copy reads: `I attest I have this person's permission to clone their voice.` (Superseded by #4874: the default `self` now reads `I attest this is my own voice and I consent to cloning it.`)
 
 **Result:** ☒ P ☐ F ☐ B ☐ N/A  **Notes:** 2026-09-06, real dev stack (not
 mock), headless Chromium, real Upload ingest of F1 fixture (real ffmpeg +

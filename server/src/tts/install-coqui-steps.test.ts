@@ -10,10 +10,12 @@
    in-list order below is exactly the runtime order. The script ships no .d.ts;
    the guard runs only when invoked directly, so importing the helper is inert. */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error — standalone install helper ships no .d.ts; plain JS.
-import { coquiPipInstallSteps, COQUI_VERIFY_CODE } from '../../tts-sidecar/scripts/install-coqui.mjs';
+import { coquiPipInstallSteps, coquiExtrasPipSteps, parseRetryPins, findVenvPython, COQUI_VERIFY_CODE } from '../../tts-sidecar/scripts/install-coqui.mjs';
 
 const CONSTRAINTS = '/tmp/base-constraints.txt';
 
@@ -53,10 +55,79 @@ describe('coquiPipInstallSteps', () => {
     expect(cjk!.args.some((a: string) => a.startsWith('spacy[ja]'))).toBe(false);
   });
 
-  it('never passes -U / --upgrade (must not perturb the pinned torch/coqui)', () => {
+  it('--extras-only runs exactly the spacy/SudachiPy step, and not coqui-tts/torchcodec (#4961)', () => {
+    const extras = coquiExtrasPipSteps(CONSTRAINTS) as { label: string; args: string[] }[];
+    expect(extras).toHaveLength(1);
+    expect(extras[0]).toEqual(steps[steps.length - 1]); // same object content: one source of truth
+    expect(extras[0].args).toEqual(expect.arrayContaining(['spacy>=3.8,<4.0', 'sudachipy', 'sudachidict-core']));
+    expect(extras[0].args).not.toContain('coqui-tts');
+    expect(extras[0].args).not.toContain('torchcodec');
+  });
+
+  it('--extras-only with no pins (a first-time install) is the plain extras step, byte for byte (#4961)', () => {
+    const plain = coquiExtrasPipSteps(CONSTRAINTS) as { args: string[] }[];
+    expect(plain).toEqual([steps[steps.length - 1]]);
+    expect(coquiExtrasPipSteps(CONSTRAINTS, { retryPins: undefined })).toEqual(plain);
+  });
+
+  it('the marker retry reinstalls ONLY the three text-split packages at their installed versions, no deps (#4961 N5)', () => {
+    const pins = ['spacy==3.8.14', 'SudachiPy==0.6.11', 'SudachiDict-core==20260723'];
+    const forced = coquiExtrasPipSteps(CONSTRAINTS, { retryPins: pins }) as { args: string[] }[];
+    expect(forced).toHaveLength(1); // nothing absent: no fallback step
+    expect(forced[0].args).toEqual([
+      '-m', 'pip', 'install', '--ignore-installed', '--no-deps',
+      'spacy==3.8.14', 'SudachiPy==0.6.11', 'SudachiDict-core==20260723',
+    ]);
+  });
+
+  it('a package with no installed version falls back to the normal extras step, with no force flag (#4961 N5)', () => {
+    const plain = coquiExtrasPipSteps(CONSTRAINTS) as { args: string[] }[];
+    // SudachiPy absent: spacy + SudachiDict-core are repaired in place, then the normal step installs the rest.
+    const partial = coquiExtrasPipSteps(CONSTRAINTS, { retryPins: ['spacy==3.8.14', 'SudachiDict-core==20260723'] }) as { args: string[] }[];
+    expect(partial).toHaveLength(2);
+    expect(partial[0].args).toEqual(['-m', 'pip', 'install', '--ignore-installed', '--no-deps', 'spacy==3.8.14', 'SudachiDict-core==20260723']);
+    expect(partial[1]).toEqual(plain[0]);
+    // none installed: only the normal step
+    expect(coquiExtrasPipSteps(CONSTRAINTS, { retryPins: [] })).toEqual(plain);
+  });
+
+  it('parseRetryPins keeps only <dist>==<version> lines for the three text-split distributions', () => {
+    expect(parseRetryPins('spacy==3.8.14\r\nSudachiPy==0.6.11\nnoise\nnumpy==2.5.5\n\nSudachiDict-core==1\n')).toEqual([
+      'spacy==3.8.14', 'SudachiPy==0.6.11', 'SudachiDict-core==1',
+    ]);
+    expect(parseRetryPins('')).toEqual([]);
+  });
+
+  it('main() reads --force-reinstall from argv, asks the venv for the installed versions, and hands them to the extras step (#4961)', () => {
+    const src = readFileSync(join(__dirname, '..', '..', 'tts-sidecar', 'scripts', 'install-coqui.mjs'), 'utf8');
+    expect(src).toMatch(/process\.argv\.includes\('--force-reinstall'\)/);
+    expect(src).toMatch(/text_split_deps\.py'\), '--versions'\]/);
+    expect(src).toMatch(/coquiExtrasPipSteps\(constraints, \{ retryPins \}\)/);
+  });
+
+  it('no extras or retry step ever lets pip re-resolve the closure: -U / --upgrade / --force-reinstall need --no-deps', () => {
+    const pins = ['spacy==3.8.14', 'SudachiPy==0.6.11', 'SudachiDict-core==20260723'];
+    const all = [
+      ...coquiExtrasPipSteps(CONSTRAINTS),
+      ...coquiExtrasPipSteps(CONSTRAINTS, { retryPins: pins }),
+      ...coquiExtrasPipSteps(CONSTRAINTS, { retryPins: [pins[0]] }),
+      ...coquiExtrasPipSteps(CONSTRAINTS, { retryPins: [] }),
+    ] as { args: string[] }[];
+    expect(all.length).toBeGreaterThan(0);
+    for (const s of all) {
+      const resolves = s.args.some((a) => a === '-U' || a === '--upgrade' || a === '--force-reinstall' || a === '--upgrade-strategy');
+      if (resolves) expect(s.args).toContain('--no-deps');
+    }
+    // and the retry step in particular never carries them at all
+    const forced = coquiExtrasPipSteps(CONSTRAINTS, { retryPins: pins })[0] as { args: string[] };
+    for (const f of ['-U', '--upgrade', '--force-reinstall']) expect(forced.args).not.toContain(f);
+  });
+
+  it('never passes -U / --upgrade / --force-reinstall in the full installer (must not perturb the pinned torch/coqui)', () => {
     for (const s of steps as { args: string[] }[]) {
       expect(s.args).not.toContain('-U');
       expect(s.args).not.toContain('--upgrade');
+      expect(s.args).not.toContain('--force-reinstall');
     }
   });
 
@@ -102,5 +173,32 @@ describe('COQUI_VERIFY_CODE', () => {
     const prefetchAt = src.indexOf('Pre-fetching XTTS v2');
     expect(verifyAt, 'verification step must be invoked').toBeGreaterThan(-1);
     expect(verifyAt, 'must run BEFORE the 1.8 GB prefetch').toBeLessThan(prefetchAt);
+  });
+});
+
+/* #4961 review S1 — the versioned-directory layout keeps the venv at
+   SIDECAR_VENV_DIR (launch.mjs), with no `.venv` in the release folder. The
+   installer must honour it (the server's spawn inherits the variable). */
+describe('findVenvPython (SIDECAR_VENV_DIR)', () => {
+  const rel = process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python'];
+
+  it('resolves the python inside the override venv', () => {
+    const venv = mkdtempSync(join(tmpdir(), 'coqui-venv-'));
+    try {
+      mkdirSync(join(venv, rel[0]), { recursive: true });
+      writeFileSync(join(venv, ...rel), '');
+      expect(findVenvPython({ SIDECAR_VENV_DIR: venv })).toBe(join(venv, ...rel));
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
+  });
+
+  it('returns null (no silent fallback to <sidecar>/.venv) when the override venv has no python', () => {
+    const venv = mkdtempSync(join(tmpdir(), 'coqui-venv-'));
+    try {
+      expect(findVenvPython({ SIDECAR_VENV_DIR: venv })).toBeNull();
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
   });
 });

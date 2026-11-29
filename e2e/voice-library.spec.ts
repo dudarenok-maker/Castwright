@@ -103,6 +103,20 @@ test.describe('Voice library — create / assign / cross-book reuse / promote', 
     await expect(page.getByTestId('voice-library-card-lib-cloned-revoked')).toBeVisible();
     await expect(page.locator('[data-testid^="voice-library-card-"]')).toHaveCount(6);
 
+    /* #4957 — Edit on a cloned card stays but is disabled, with its reason on
+       screen; a designed card's Edit is still live. */
+    await expect(page.getByTestId('voice-library-edit-lib-cloned-demo')).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await expect(page.getByTestId('voice-library-edit-hint-lib-cloned-demo')).toContainText(
+      "can't be redesigned",
+    );
+    await expect(page.getByTestId('voice-library-edit-lib-pinned')).not.toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+
     /* ── Step 2: Create voice → persona → design (mock ~300 ms) → save →
        the new card appears in the Designed group ── */
     await page.getByTestId('my-voices-create-cta').first().click();

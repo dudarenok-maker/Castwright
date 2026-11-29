@@ -9,8 +9,11 @@ Future<void> runActivateBook({
   required String? currentBookId,
   required Future<void> Function(String bookId) ensureDetail,
   required Future<String?> Function(String bookId) coverThumbPath,
-  required Future<void> Function() saveNow,
+  required Future<void> Function() saveIfChanged,
   required Future<void> Function(String bookId) syncBook,
+  // The outgoing book's sync: pushes or pulls its row only, never moves the
+  // player (#4722).
+  required Future<void> Function(String bookId) syncLeavingBook,
   required Future<void> Function(String bookId, String title, String? art) switchBook,
   required Future<void> Function(String bookId, String title, String? art) openBook,
   required Future<void> Function(String bookId) markPlayed,
@@ -26,8 +29,10 @@ Future<void> runActivateBook({
 
   // 3. Hand off (fresh outgoing position) or open.
   if (currentBookId != null) {
-    await saveNow();                       // persist LIVE outgoing position
-    try { await syncBook(currentBookId); } catch (_) {/* offline */}
+    // Persist the LIVE outgoing position, unless unchanged: a pulled row the
+    // player could not adopt then survives, offline too (#4722).
+    await saveIfChanged();
+    try { await syncLeavingBook(currentBookId); } catch (_) {/* offline */}
     await switchBook(bookId, title, art);
   } else {
     await openBook(bookId, title, art);

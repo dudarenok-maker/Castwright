@@ -100,6 +100,7 @@ vi.mock('../workspace/device-tokens.js', () => {
 });
 
 import { pairSessionRouter, pairRedeemRouter, redeemLimiter } from './pairing.js';
+import { devicesRouter } from './devices.js';
 import { _resetPairingSessionsForTests, createPairingSession } from '../workspace/pairing-sessions.js';
 import { mayStartPairingSession, isLanTokenEnforced, isPrivateNetworkRequest } from '../lan-auth.js';
 import { getLanRuntime } from '../lan-runtime.js';
@@ -184,7 +185,7 @@ describe('pairing routes', () => {
 
   // Same fix, the cookie-setting sibling endpoint.
   it('POST /redeem-browser does not burn the pairing code when the device store is degraded, and answers 503', async () => {
-    const { code } = createPairingSession('x', undefined, 10);
+    const { code } = createPairingSession('browser', 'x', undefined, 10);
     vi.mocked(createDevice).mockRejectedValueOnce(new DeviceStoreDegradedError());
     const redeem = appWith(pairRedeemRouter);
 
@@ -249,7 +250,7 @@ describe('pairing routes', () => {
   });
 
   it('redeem-browser sets the __Host-cw_lan cookie and returns no raw token', async () => {
-    const { code } = createPairingSession('Mike phone', undefined, 10);
+    const { code } = createPairingSession('browser', 'Mike phone', undefined, 10);
     const res = await request(appWith(pairRedeemRouter)).post('/api/pair/redeem-browser').send({ code });
     expect(res.status).toBe(201);
     expect(res.body).toHaveProperty('label', 'Mike phone');
@@ -271,7 +272,7 @@ describe('pairing routes', () => {
   // revoke downstream. A self-bind session's redeem calls createDevice with
   // { selfBind: true } ...
   it('redeem-browser of a self-bind session calls createDevice with selfBind:true (which is what revokes the prior self-bind)', async () => {
-    const { code } = createPairingSession('This computer', undefined, 10, true);
+    const { code } = createPairingSession('browser', 'This computer', undefined, 10, true);
     const res = await request(appWith(pairRedeemRouter)).post('/api/pair/redeem-browser').send({ code });
     expect(res.status).toBe(201);
     expect(vi.mocked(createDevice).mock.lastCall?.[3]).toEqual({ selfBind: true });
@@ -283,7 +284,7 @@ describe('pairing routes', () => {
   // must NOT — marking it as one would let a phone's pairing revoke the
   // desktop's own credential.
   it('redeem-browser of a non-self-bind session calls createDevice with selfBind:false (does not revoke anything)', async () => {
-    const { code } = createPairingSession('Pixel', undefined, 10); // selfBind defaults false
+    const { code } = createPairingSession('browser', 'Pixel', undefined, 10); // selfBind defaults false
     const res = await request(appWith(pairRedeemRouter)).post('/api/pair/redeem-browser').send({ code });
     expect(res.status).toBe(201);
     expect(vi.mocked(createDevice).mock.lastCall?.[3]).toEqual({ selfBind: false });
@@ -293,7 +294,7 @@ describe('pairing routes', () => {
 
   it('redeem-browser 409s when LAN auth not enforced', async () => {
     vi.mocked(isLanTokenEnforced).mockReturnValueOnce(false);
-    const { code } = createPairingSession('x', undefined, 10);
+    const { code } = createPairingSession('browser', 'x', undefined, 10);
     const res = await request(appWith(pairRedeemRouter)).post('/api/pair/redeem-browser').send({ code });
     expect(res.status).toBe(409);
   });
@@ -302,6 +303,44 @@ describe('pairing routes', () => {
     for (let i = 0; i < 5; i++) await request(appWith(pairRedeemRouter)).post('/api/pair/redeem-browser').send({ code: 'WRONGWRONGWRONG1' });
     const res = await request(appWith(pairRedeemRouter)).post('/api/pair/redeem-browser').send({ code: 'WRONGWRONGWRONG1' });
     expect(res.status).toBe(429);
+  });
+
+  // #4824 — the phone QR's code must not be exchangeable for a full-scope
+  // browser cookie. The refusal looks like an unknown code and leaves the
+  // session redeemable by the endpoint of its own kind.
+  it('a /session code is refused by /redeem-browser (401, no cookie) and still works on /redeem', async () => {
+    const session = await request(appWith(pairSessionRouter)).post('/api/pair/session').send({});
+    const redeem = appWith(pairRedeemRouter);
+    vi.mocked(createDevice).mockClear();
+
+    const wrong = await request(redeem).post('/api/pair/redeem-browser').send({ code: session.body.code });
+    expect(wrong.status).toBe(401);
+    expect(wrong.body).toEqual({ error: 'unknown' });
+    expect(wrong.headers['set-cookie']).toBeUndefined();
+    expect(createDevice).not.toHaveBeenCalled();
+
+    const right = await request(redeem).post('/api/pair/redeem').send({ code: session.body.code });
+    expect(right.status).toBe(201);
+    expect(right.body.token).toBe('tok_test');
+  });
+
+  it('a /devices/pair-session code is refused by /redeem (401) and still works on /redeem-browser', async () => {
+    const devicesApp = express();
+    devicesApp.use(express.json());
+    devicesApp.use('/api', devicesRouter);
+    const session = await request(devicesApp).post('/api/devices/pair-session').send({ label: 'Laptop' });
+    expect(session.status).toBe(200);
+    const redeem = appWith(pairRedeemRouter);
+    vi.mocked(createDevice).mockClear();
+
+    const wrong = await request(redeem).post('/api/pair/redeem').send({ code: session.body.code });
+    expect(wrong.status).toBe(401);
+    expect(wrong.body).toEqual({ error: 'unknown' });
+    expect(createDevice).not.toHaveBeenCalled();
+
+    const right = await request(redeem).post('/api/pair/redeem-browser').send({ code: session.body.code });
+    expect(right.status).toBe(201);
+    expect(String(right.headers['set-cookie'] ?? '')).toMatch(/__Host-cw_lan=tok_test/);
   });
 
   it('POST /redeem 403s a non-private caller', async () => {
@@ -314,7 +353,7 @@ describe('pairing routes', () => {
 
   it('redeem-browser 403s a non-private caller', async () => {
     vi.mocked(isPrivateNetworkRequest).mockReturnValueOnce(false);
-    const { code } = createPairingSession('x', undefined, 10);
+    const { code } = createPairingSession('browser', 'x', undefined, 10);
     const res = await request(appWith(pairRedeemRouter)).post('/api/pair/redeem-browser').send({ code });
     expect(res.status).toBe(403);
   });
@@ -329,7 +368,7 @@ describe('pairing routes', () => {
 
   // Follow-up (#900): the redeem-browser consumed/expired (410) branch was untested.
   it('redeem-browser returns 410 for an already-consumed code', async () => {
-    const { code } = createPairingSession('x', undefined, 10);
+    const { code } = createPairingSession('browser', 'x', undefined, 10);
     const first = await request(appWith(pairRedeemRouter)).post('/api/pair/redeem-browser').send({ code });
     expect(first.status).toBe(201);
     const second = await request(appWith(pairRedeemRouter)).post('/api/pair/redeem-browser').send({ code });

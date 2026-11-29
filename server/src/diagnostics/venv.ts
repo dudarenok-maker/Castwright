@@ -9,7 +9,7 @@ import { join } from 'node:path';
    resolve the same venv path sidecarVenvPresent uses, without duplicating the
    SIDECAR_VENV_DIR override logic. */
 export function resolveSidecarVenvDir(repoRoot: string): string {
-  return process.env.SIDECAR_VENV_DIR ?? join(repoRoot, 'server', 'tts-sidecar', '.venv');
+  return process.env.SIDECAR_VENV_DIR || join(repoRoot, 'server', 'tts-sidecar', '.venv');
 }
 
 export function sidecarVenvPresent(repoRoot: string): boolean {
