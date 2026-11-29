@@ -931,9 +931,13 @@ async function twoJournals(second: After, supersede: boolean) {
   const aside = join(book.bookDir, 'held-journal');
   renameSync(join(book.audio, oneName), aside);
   const afterOne = snapshot(book.audio);
+  /* J1's discards go too: with no journal naming them, J2's step 0 would sweep them. */
+  const owed = names(book.audio, '.discard-');
+  for (const name of owed) renameSync(join(book.audio, name), join(book.bookDir, `held${name}`));
   const next = await crashCommit(book, second);
   const [twoName] = names(book.audio, '.take-journal.');
   renameSync(aside, join(book.audio, oneName));
+  for (const name of owed) renameSync(join(book.bookDir, `held${name}`), join(book.audio, name));
   const one = json<TakeJournal>(book, oneName);
   const two = json<TakeJournal>(book, twoName);
   if (supersede) {

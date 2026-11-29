@@ -417,6 +417,29 @@ describe('commit step 0 - supersession (E10)', () => {
   });
 });
 
+describe('commit step 0 - sweeps orphans (spec 1800-1801)', () => {
+  it('quarantines a previous segments file with no audio that appeared during synthesis, and keeps its own staged set', async () => {
+    const book = seedBook();
+    for (const n of names(book, '.previous.')) rmSync(join(book.audio, n));
+    const staged = await stage(book);
+    const orphan = JSON.stringify({ ...segmentsFile(PREV_AT, 10, A), orphan: true });
+    writeFileSync(join(book.audio, `${SLUG}.previous.segments.json`), orphan);
+
+    expect(await commit(book, staged)).toMatchObject({ outcome: 'committed' });
+
+    const kept = (readdirSync(book.bookDir, { recursive: true }) as string[]).filter(
+      (n) => n.includes('.orphaned') && n.endsWith(`${SLUG}.previous.segments.json`),
+    );
+    expect(kept).toHaveLength(1);
+    expect(readFileSync(join(book.bookDir, kept[0]), 'utf8')).toBe(orphan);
+    expect(liveId(book)).toBe(staged.takeId);
+    /* The previous take is the one that was live, never the orphan. */
+    expect(
+      JSON.parse(readFileSync(join(book.audio, `${SLUG}.previous.segments.json`), 'utf8')),
+    ).toMatchObject({ takeId: B });
+  });
+});
+
 describe('commit step 0 - chains (R9-3)', () => {
   /** J1 stuck at `cleanup` because its own unlink fails; J2 supersedes it and
       cannot unlink it either. */

@@ -3272,11 +3272,18 @@ async function ensureIdentityForCommit(
   }
 }
 
-/* Commit step 0: settle the journals, resolve the slug's file shape and give its
-   takes an id. A superseded journal still owes its stamp, which this commit's
-   step 7 makes, so nothing here then writes a take member of `state.json`. */
+/* Commit step 0: attempt the book journals, settle the slug's, sweep its orphans,
+   resolve its file shape and give its takes an id. The sweep leaves a slug a
+   superseded journal still names alone, and keeps this commit's staged set (it is
+   in `liveStaging`). A superseded journal still owes its stamp, which this
+   commit's step 7 makes, so nothing here then writes a take member of
+   `state.json`. */
 async function commitStep0(handle: AnyBookHandle, slug: string): Promise<TakeJournalSuperseded[]> {
+  await reconcileBook(handle, await listTakeJournals(handle), { touches: [slug] });
   const supersedes = await settleSlugJournals(handle, slug);
+  /* Before the migration, which would make an orphan previous segments file part
+     of a take. Listed again: the replay above moves files. */
+  await sweepSlug(handle, slug, await listTakeJournals(handle));
   const stamp = supersedes.length === 0;
   await migrateAndRestamp(handle, slug, stamp, ensureIdentityForCommit);
   await ensureIdentityForCommit(handle, slug, { mirrorState: stamp });
