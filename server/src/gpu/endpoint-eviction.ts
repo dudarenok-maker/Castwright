@@ -122,6 +122,11 @@ export async function evictEndpointsOnDevice(
     /** "The server no longer holds this model" — defaults to endpoint-runtime's
         forgetEndpointModel (w3ab). `model` undefined clears the endpoint's whole set. */
     forgetServedModel?: (endpointId: string, model: string | undefined) => void;
+    /** #4995 — the outside-usage path (the card is full because of OTHER processes). Narrower than
+        today's: only endpoints whose `gpu` is exactly this card (`any` too when `allowAny`, i.e. a
+        single-CUDA-device box), and only per-model POSTs for models on record — the model-less `{}`
+        POST (llama-swap's unload-everything) is never sent. Absent = today's behaviour, unchanged. */
+    outsideUsage?: { allowAny: boolean };
   } = {},
 ): Promise<{ attempted: number; unloaded: number }> {
   const doFetch = deps.fetch ?? undiciFetch;
@@ -138,7 +143,11 @@ export async function evictEndpointsOnDevice(
   let attempted = 0;
   /* N1: only a 2xx freed memory, so only a 2xx makes the capacity loop retry admission at once. */
   let unloaded = 0;
-  for (const endpoint of endpointsSharingDevice(settings.analyzerEndpoints, deviceKey)) {
+  const outside = deps.outsideUsage;
+  const candidates = outside
+    ? settings.analyzerEndpoints.filter((e) => e.gpu === deviceKey || (outside.allowAny && e.gpu === 'any'))
+    : endpointsSharingDevice(settings.analyzerEndpoints, deviceKey);
+  for (const endpoint of candidates) {
     if (!endpoint.unloadUrl) continue;
     /* P3: one POST per served model. A URL without `{model}` is POSTed once per served model too
        (#4980: a server such as router-mode llama-server takes the model from the JSON body), and
@@ -150,7 +159,7 @@ export async function evictEndpointsOnDevice(
        later poll: the served set is empty because that POST freed the model, and `{}` would be a spurious failure. */
     const sentPerModel = [...(attemptedEndpoints ?? [])].some((k) => k.startsWith(`${endpoint.id}::`) && k.length > endpoint.id.length + 2);
     const models: ReadonlyArray<string | undefined> =
-      endpoint.unloadUrl.includes('{model}') || servedNow.length > 0 ? servedNow : sentPerModel ? [] : [undefined];
+      endpoint.unloadUrl.includes('{model}') || servedNow.length > 0 ? servedNow : sentPerModel || outside ? [] : [undefined];
     const stored = settings.analyzerEndpointKeys[endpoint.id];
     for (const model of models) {
       /* A1: the slot is per (endpoint, model), and both the read and the write are INSIDE this
