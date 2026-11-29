@@ -181,7 +181,7 @@ export async function runCatalogAudit(opts: AuditOptions): Promise<CoquiCatalogA
   console.warn(
     `[tts:catalog-audit] Could not reach ${sidecarUrl}/speakers` +
       `${windowS === '0' ? '' : ` within ${windowS}s`} — skipping audit. ` +
-      `Start the sidecar and run \`curl ${sidecarUrl}/api/sidecar/catalog-audit\` ` +
+      `Start the sidecar, then request GET /api/sidecar/catalog-audit ` +
       `(or restart the server) to retry.`,
   );
   return null;

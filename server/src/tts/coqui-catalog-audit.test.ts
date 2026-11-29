@@ -134,6 +134,10 @@ describe('runCatalogAudit reachability reporting (#4976)', () => {
     /* Boot-path shape: a real window (maxAttempts x attemptDelayMs). */
     await runCatalogAudit({ ...opts, maxAttempts: 1, attemptDelayMs: 120_000 });
     expect(warn.mock.calls[0][0]).toContain('within 120s');
+    /* The retry route lives on the Node server, not the sidecar: name it without a host. */
+    expect(warn.mock.calls[0][0]).toContain('request GET /api/sidecar/catalog-audit');
+    expect(warn.mock.calls[0][0]).not.toContain('curl');
+    expect(warn.mock.calls[0][0]).not.toContain('http://test/api');
     /* The route's one-shot call: zero delay, so no "within 0s". */
     warn.mockClear();
     await runCatalogAudit({ ...opts, maxAttempts: 1, attemptDelayMs: 0 });
@@ -157,6 +161,24 @@ describe('runCatalogAudit reachability reporting (#4976)', () => {
     );
     await runCatalogAudit({ ...opts, maxAttempts: 1 });
     expect(getLastCatalogAuditOutcome()).toBe('unreachable');
+  });
+
+  it('reports reachable when early attempts are refused and later ones answer OK-empty (real boot order)', async () => {
+    /* index.ts starts the audit before the sidecar is spawned. */
+    let n = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        if (++n <= 2) throw new Error('ECONNREFUSED');
+        return okEmpty();
+      }),
+    );
+    const { warn, log } = spies();
+    expect(await runCatalogAudit({ ...opts, maxAttempts: 5 })).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+    const lines = log.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes('not loaded'))).toBe(true);
+    expect(lines.some((l) => l.includes('Could not reach'))).toBe(false);
   });
 
   it('warns when the sidecar answered early but is unreachable on the final attempt', async () => {
