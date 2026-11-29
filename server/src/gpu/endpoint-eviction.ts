@@ -258,20 +258,31 @@ export function endpointUnloadNotes(
       ];
     }
     if (outcome && outcome.notHeld > 0) {
+      /* "Something else holds the card" is only the conclusion when not-held is the whole story: a failed unload
+         or a model skipped as busy may still be on the card. */
+      const others = [
+        ...(outcome.failed > 0 ? [`${outcome.failed} other unload request(s) failed — check its Unload URL and that the server is answering`] : []),
+        ...(outcome.busy ? ['it was also busy, so Castwright did not try every model'] : []),
+        ...(outcome.noModelFailed > 0 ? ['a request with no model name was refused'] : []),
+      ];
+      const held = `its server answered that it no longer holds ${outcome.notHeld} model(s) Castwright had on record`;
       return [
-        `Analyzer endpoint "${e.name}" shares this card, but its server answered that it no longer holds ${outcome.notHeld} model(s) Castwright had on record, so there was nothing left to unload${outcome.failed > 0 ? ` (and ${outcome.failed} other unload request(s) failed — check its Unload URL)` : ''} — something else is holding the card: free VRAM elsewhere or move the endpoint to another card.`,
+        others.length > 0
+          ? `Analyzer endpoint "${e.name}" shares this card, but ${held}; ${others.join('; ')}.`
+          : `Analyzer endpoint "${e.name}" shares this card, but ${held}, so there was nothing left to unload — something else is holding the card: free VRAM elsewhere or move the endpoint to another card.`,
       ];
     }
     /* A model-less POST that was refused: a server that needs a model name (router-mode llama-server) could
-       not be asked, which is not the same as a wrong URL. */
+       not be asked, which is not the same as a wrong URL. An empty served set also follows a successful unload
+       or a not-held answer, so this claims only that Castwright has no model on record. */
     if (outcome && outcome.noModelFailed > 0 && outcome.failed === 0) {
       return [
-        `Analyzer endpoint "${e.name}" shares this card, but no model has answered a request through this endpoint since Castwright started, so there was no model name to send, and a server that needs one (llama-server in router mode) could not be asked — unload it on the server, or run an analysis on it first so Castwright knows its model.`,
+        `Analyzer endpoint "${e.name}" shares this card, but Castwright has no model on record for it (none has run since Castwright started, or the ones that did were already unloaded or reported gone), so there was no model name to send, and a server that needs one (llama-server in router mode) could not be asked — if the server still holds a model, unload it on the server.`,
       ];
     }
     if (e.unloadUrl.includes('{model}') && served(e.id).length === 0) {
       return [
-        `Analyzer endpoint "${e.name}" shares this card, but no model has run on it since Castwright started, so its Unload URL had no model name to use — unload it on the server, or use an Unload URL without "{model}" if that server unloads everything at once.`,
+        `Analyzer endpoint "${e.name}" shares this card, but Castwright has no model on record for it (none has run since Castwright started, or the ones that did were already unloaded or reported gone), so its Unload URL had no model name to use — if the server still holds a model, unload it on the server, or use an Unload URL without "{model}" if that server unloads everything at once.`,
       ];
     }
     return [];

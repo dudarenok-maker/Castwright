@@ -411,10 +411,66 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     expect(state.endpointOutcomes.get('router')).toEqual({ freed: 0, failed: 0, notHeld: 0, noModelFailed: 1, busy: false });
     const notes = endpointUnloadNotes('cuda:0', s, none, state.endpointOutcomes);
     expect(notes).toHaveLength(1);
-    expect(notes[0]).toContain('no model has answered a request through this endpoint since Castwright started');
+    expect(notes[0]).toContain('has no model on record for it');
+    expect(notes[0]).toContain('since Castwright started');
     expect(notes[0]).toContain('no model name to send');
     expect(notes[0]).not.toContain('check its Unload URL');
     warn.mockRestore();
+  });
+
+  /* N1 (review pass 2): an empty served set also follows a successful unload or a not-held answer, so the
+     note may only claim that Castwright has no model on record, and must never advise running an analysis. */
+  it('after an admission that freed the model, the refused model-less POST does not say no model ever answered or advise an analysis (N1)', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    noteEndpointModelUsed('router', 'A');
+    const s = settings([ep('router', 'cuda:0', 'http://127.0.0.1:8080/models/unload')]);
+    const ok = vi.fn(async () => new Response('{"success":true}', { status: 200 }));
+    await evictEndpointsOnDevice('cuda:0', { fetch: ok as never, settings: () => s, isEndpointBusy: idle, ...admission() });
+    expect(servedModels('router')).toEqual([]);
+    const refuse = vi.fn(async () => new Response('{"error":{"code":400,"message":"model name required"}}', { status: 400 }));
+    const second = admission();
+    await evictEndpointsOnDevice('cuda:0', { fetch: refuse as never, settings: () => s, isEndpointBusy: idle, ...second });
+    const notes = endpointUnloadNotes('cuda:0', s, servedModels, second.endpointOutcomes);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('no model name to send');
+    expect(notes[0]).toContain('already unloaded or reported gone');
+    expect(notes[0]).not.toContain('no model has answered');
+    expect(notes[0]).not.toMatch(/run an analysis/i);
+    info.mockRestore();
+    warn.mockRestore();
+  });
+
+  it('the {model}-URL note after a successful unload does not claim no model has run, nor advise an analysis (N1)', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    noteEndpointModelUsed('swap', 'A');
+    const s = settings([ep('swap', 'cuda:0', PER_MODEL)]);
+    const ok = vi.fn(async () => new Response('OK'));
+    await evictEndpointsOnDevice('cuda:0', { fetch: ok as never, settings: () => s, isEndpointBusy: idle, ...admission() });
+    const notes = endpointUnloadNotes('cuda:0', s, servedModels, new Map());
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('has no model on record for it');
+    expect(notes[0]).toContain('already unloaded or reported gone');
+    expect(notes[0]).not.toContain('no model has run');
+    expect(notes[0]).not.toMatch(/run an analysis/i);
+    info.mockRestore();
+  });
+
+  /* N3: "something else is holding the card" only when not-held is the whole story. */
+  it.each([
+    ['another unload failed', { freed: 0, failed: 1, notHeld: 1, noModelFailed: 0, busy: false }, /1 other unload request\(s\) failed/],
+    ['a later model was skipped as busy', { freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, busy: true }, /was also busy/],
+  ])('not-held with %s does not conclude that something else holds the card (N3)', (_name, outcome, extra) => {
+    const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), () => ['m'], new Map([['swap', outcome]]));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('no longer holds 1 model(s)');
+    expect(notes[0]).toMatch(extra);
+    expect(notes[0]).not.toContain('something else is holding the card');
+  });
+
+  it('not-held alone still concludes that something else holds the card (N3)', () => {
+    const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), () => ['m'], new Map([['swap', { freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, busy: false }]]));
+    expect(notes[0]).toContain('something else is holding the card');
   });
 
   it('a model-less POST that succeeds (llama-swap unload-everything) is still a normal free (S1b)', async () => {

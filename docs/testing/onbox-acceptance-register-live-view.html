@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="171" data-publish-id="424ef21e038d"></div>
+  <div hidden data-published-as="172" data-publish-id="aa84c81f5ba6"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -689,7 +689,7 @@
           <li>Unload URL without <code>{model}</code> (for example <code>/api/models/unload</code>): Settings shows the &#8220;unloads every model on that server&#8221; warning and the save succeeds.</li>
           <li>No unload URL: remove the unload URL and repeat the idle case; the failure message names &#8220;Unload URL&#8221;.</li>
           <li>A run that starts while the unload POST is out: time the Qwen load so the analyzer&#39;s next chunk call starts while the POST is blocked on llama-swap stopping the model. The chapter continues, the endpoint reloads the model on that call (one llama-swap load line), and TTS admission retries. Record both timestamps and whether the chapter failed; the log holds ONE &#8220;busy; not unloading&#8221; line for that admission, not one per poll.</li>
-          <li>After a restart with nothing run yet: restart Castwright while the endpoint holds a model, then load Qwen on its card without analysing. No unload POST, and the capacity failure names that endpoint and says no model has run on it since Castwright started.</li>
+          <li>After a restart with nothing run yet: restart Castwright while the endpoint holds a model, then load Qwen on its card without analysing. No unload POST, and the capacity failure names that endpoint and says Castwright has no model on record for it (none has run since Castwright started, or those that did were already unloaded).</li>
           <li>Slow or unresponsive unload endpoint: point the unload URL at a server that never answers (or answers past 10&nbsp;s), with two served models, load Qwen and let the admission poll several times. Exactly one unload POST per model for the whole admission, the lever&#39;s share of the wait near 2 x 10&nbsp;s (not <code>maxAttempts</code> x 10&nbsp;s), and the failure names the endpoint and says every unload request failed. Then queue a chapter render on that card and record how many synth ops were denied and the total time lost (each denied synthesize call repays the cost).</li>
         </ul>
         <p class="src">2-card boot (8 GB + 16 GB), llama-swap with a per-model unload URL, Qwen TTS, two llama-swap ports for the two-endpoint case &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/3084">#3084</a>, PR #3710 &#183; run sheet <code>docs/testing/3084-openai-analyzer-onbox-acceptance.md</code> &#167;9 (Result lines still blank)</p>

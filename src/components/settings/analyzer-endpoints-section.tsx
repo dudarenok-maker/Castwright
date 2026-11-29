@@ -450,7 +450,7 @@ export function AnalyzerEndpointsSection() {
             {errors.unloadUrl && <p className="mt-1 text-xs text-rose-700">{errors.unloadUrl}</p>}
             {draft.unloadUrl.trim() !== '' && !draft.unloadUrl.includes('{model}') && (
               <p data-testid="endpoint-unload-all-warning" className="mt-1 text-xs text-amber-800">
-                Without {'{model}'} the model's name goes in the request body instead. A server that reads it (llama-server in router mode) unloads just that model; one that ignores it (llama-swap's /api/models/unload) unloads every model on that server, including one that another card or another app is using. That is fine for a single-model server; on a shared llama-swap, add {'{model}'}. Until a model has answered a request through this endpoint since Castwright started, there is no name to send, so Castwright sends an empty body: llama-swap still unloads everything, but llama-server in router mode needs a name and cannot be asked.
+                Without {'{model}'} the model's name goes in the request body instead. A server that reads it (llama-server in router mode) unloads just that model; one that ignores it (llama-swap's /api/models/unload) unloads every model on that server, including one that another card or another app is using. That is fine for a single-model server; on a shared llama-swap, add {'{model}'}. When Castwright has no model on record for this endpoint (none has run since Castwright started, or those that did were already unloaded), there is no name to send, so it sends an empty body: llama-swap still unloads everything, but llama-server in router mode needs a name and cannot be asked.
               </p>
             )}
           </FieldRow>

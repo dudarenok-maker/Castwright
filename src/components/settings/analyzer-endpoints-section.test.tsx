@@ -299,7 +299,7 @@ describe('AnalyzerEndpointsSection (#3084)', () => {
     expect(screen.getByTestId('endpoint-unload-all-warning')).toHaveTextContent(/every model on that server/i);
     expect(screen.getByTestId('endpoint-unload-all-warning')).toHaveTextContent(/request body/i);
     /* S1c: before any model has answered a request, only `{}` can be sent, and a router-mode llama-server cannot unload from that. */
-    expect(screen.getByTestId('endpoint-unload-all-warning')).toHaveTextContent(/until a model has answered a request through this endpoint/i);
+    expect(screen.getByTestId('endpoint-unload-all-warning')).toHaveTextContent(/no model on record for this endpoint/i);
     fireEvent.click(screen.getByTestId('endpoint-save'));
     await waitFor(() => expect(api.createAnalyzerEndpoint).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.createAnalyzerEndpoint).mock.calls[0][0]).toMatchObject({ unloadUrl: 'http://127.0.0.1:8080/api/models/unload' });
