@@ -28,11 +28,16 @@ let order: string[] = [];
 
 beforeEach(() => {
   order = [];
-  fetchMock.mockImplementation(async (_url: unknown, init?: { body?: unknown }) => {
-    const body = JSON.parse(String(init?.body ?? '{}')) as { engine?: string };
-    order.push(`unload:${body.engine}`);
-    return new Response(null, { status: 200 });
-  });
+  fetchMock.mockImplementation(
+    async (_url: unknown, init?: { body?: unknown; signal?: AbortSignal }) => {
+      /* undici rejects at once on an already-aborted signal and sends nothing. */
+      if (init?.signal?.aborted)
+        throw init.signal.reason ?? new DOMException('aborted', 'AbortError');
+      const body = JSON.parse(String(init?.body ?? '{}')) as { engine?: string };
+      order.push(`unload:${body.engine}`);
+      return new Response(null, { status: 200 });
+    },
+  );
 });
 
 afterEach(() => {
@@ -203,7 +208,7 @@ describe.each([
 
   it('still posts /unload after a busy wait that outlasts a callTimeoutMs below the bound', async () => {
     vi.spyOn(console, 'info').mockImplementation(() => {});
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     waitMock.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 150));
       return { waited: true, timedOut: true, waitedMs: QWEN_EVICT_DESIGN_WAIT_MS };
@@ -213,6 +218,7 @@ describe.each([
     await c.chapter({ callTimeoutMs: 40 });
 
     expect(order.filter((s) => s === 'unload:qwen')).toHaveLength(1);
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('evict failed'));
     expect(order.indexOf('unload:qwen')).toBeLessThan(order.indexOf(c.afterUnload));
   });
 
