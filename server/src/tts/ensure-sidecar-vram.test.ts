@@ -22,7 +22,7 @@ vi.mock('../gpu/gpu-load.js', () => ({
 vi.mock('../gpu/vram-state.js', () => ({ setLastKnownVram: () => {} }));
 vi.mock('../tts/segment-asr-qa.js', () => ({ asrEnabled: () => false }));
 vi.mock('../tts/sidecar-supervisor.js', () => ({ getActiveSupervisor: () => null }));
-vi.mock('../tts/coqui-catalog-audit.js', () => ({ getCachedCatalogAudit: () => null, runCatalogAudit: async () => null }));
+vi.mock('../tts/coqui-catalog-audit.js', () => ({ getCachedCatalogAudit: () => null, getLastCatalogAuditOutcome: () => null, runCatalogAudit: async () => null }));
 
 let stats: typeof import('../analyzer/model-vram-stats.js');
 let mod: typeof import('./ensure-sidecar-loaded.js');

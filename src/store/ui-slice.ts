@@ -143,7 +143,8 @@ export interface UiState {
   reuploadingBookId: string | null;
   /** Plan 102 — true while the global Queue modal is open. The modal is
       mounted in Layout and reachable from the top-bar queue chip + the
-      Generate view's "View queue" button. */
+      Generate view's "View queue" button (below 412 px: the menu drawer's
+      Generation queue row, #4879). */
   queueModalOpen: boolean;
   /** Plan 108 Wave 5 — true while the "Rebaseline the series" modal is
       open. Opened from the Voices view's rebaseline button (only when a
@@ -527,7 +528,8 @@ export const uiSlice = createSlice({
     },
     /* Plan 102 — global Queue modal open/close. The modal is mounted in
        Layout and renders nothing when closed; both the top-bar queue chip
-       and the Generate view's "View queue" button dispatch openQueueModal. */
+       and the Generate view's "View queue" button, plus (below 412 px) the
+       menu drawer's Generation queue row, dispatch openQueueModal. */
     openQueueModal: (s) => {
       s.queueModalOpen = true;
     },
