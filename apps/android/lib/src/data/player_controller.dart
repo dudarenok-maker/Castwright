@@ -173,10 +173,17 @@ class PlayerController {
   /// failure has been routed. See [_holdsChapter].
   int? _heldGen;
 
-  /// True only after the latest [_loadSource] set its source: false while it is
-  /// loading, when it returned false or threw, and after a routed stream
-  /// failure. [_index] alone names a chapter the engine may not have (#4722).
-  bool get _holdsChapter => _heldGen == _streamGen;
+  /// The generation of a load whose source is set but whose restore seek has not
+  /// run yet: the engine sits at the chapter's start, not at the point being
+  /// restored (#4722).
+  int? _settlingGen;
+
+  /// True only after the latest [_loadSource] set its source and that load's
+  /// restore seek has run: false while it is loading or seeking, when it
+  /// returned false or threw, and after a routed stream failure. [_index] alone
+  /// names a chapter the engine may not have (#4722).
+  bool get _holdsChapter =>
+      _heldGen == _streamGen && _settlingGen != _streamGen;
 
   final StreamController<String> _downloadToPlay =
       StreamController<String>.broadcast();
@@ -440,18 +447,23 @@ class PlayerController {
           ? Duration(milliseconds: (c.durationSec! * 1000).round())
           : null,
     ));
-    final (:loaded, :gen) =
-        await _loadSource(c, userInitiated: userInitiated);
+    final (:loaded, :gen) = await _loadSource(c,
+        userInitiated: userInitiated, settling: seekMs > 0);
     // A newer load that started meanwhile owns the engine: none of this is
     // for its chapter (#4722).
-    if (loaded && gen == _streamGen) {
-      if (_speed != 1.0) await _engine.setSpeed(_speed); // persist across chapters
-      if (_boostDb > 0 && gen == _streamGen) {
-        await _engine.setVolumeBoost(_boostDb);
+    try {
+      if (loaded && gen == _streamGen) {
+        if (_speed != 1.0) await _engine.setSpeed(_speed); // persist across chapters
+        if (_boostDb > 0 && gen == _streamGen) {
+          await _engine.setVolumeBoost(_boostDb);
+        }
+        if (seekMs > 0 && gen == _streamGen) {
+          await _engine.seek(Duration(milliseconds: seekMs));
+        }
       }
-      if (seekMs > 0 && gen == _streamGen) {
-        await _engine.seek(Duration(milliseconds: seekMs));
-      }
+    } finally {
+      // The engine is at this load's point, or the load is over.
+      if (_settlingGen == gen) _settlingGen = null;
     }
     // Measure the autosave interval from load time, so we don't persist on the
     // very first position tick.
@@ -462,15 +474,17 @@ class PlayerController {
     if (signalReplay && prev >= 0 && index < prev && _bookId != null) {
       _bookReplayed.add(_bookId!);
     }
-    return loaded;
+    // A superseded load is not the one to play (#4722).
+    return loaded && gen == _streamGen;
   }
 
   /// Loads the chapter's playback source. `loaded` is true iff a source was
   /// actually set on the engine (local file or a live stream); false for
   /// `needsDownload`, a null `audioUrl`, or a failed stream — callers skip
-  /// `play()` on false. `gen` is this load's stream generation.
+  /// `play()` on false. `gen` is this load's stream generation. [settling]: a
+  /// restore seek follows, so the chapter is not held until it has run.
   Future<({bool loaded, int gen})> _loadSource(PlayableChapter c,
-      {required bool userInitiated}) async {
+      {required bool userInitiated, required bool settling}) async {
     // Every load opens a new stream generation and provisionally clears the
     // confirmed-stream marker: a LATE error from the OUTGOING stream (arriving
     // while this source loads) then reads a null/superseded gen and is ignored,
@@ -481,13 +495,13 @@ class PlayerController {
     final cfg = _streaming;
     if (cfg == null) {
       await _engine.setFilePath(c.path); // legacy: offline-first only
-      _markHeld(gen);
+      _markHeld(gen, settling);
       return (loaded: true, gen: gen);
     }
     switch (await _resolveSource(cfg, c)) {
       case PlaybackSource.localFile:
         await _engine.setFilePath(c.path);
-        _markHeld(gen);
+        _markHeld(gen, settling);
         return (loaded: true, gen: gen);
       case PlaybackSource.lanStream:
         final audioUrl = c.audioUrl;
@@ -503,7 +517,7 @@ class PlayerController {
           // Confirm as the current stream only if no newer load superseded us
           // during the await.
           if (gen == _streamGen) _streamingGen = gen;
-          _markHeld(gen);
+          _markHeld(gen, settling);
           return (loaded: true, gen: gen);
         } catch (_) {
           _handleStreamFailure(gen); // initial-load throw channel (§6/§7)
@@ -516,8 +530,11 @@ class PlayerController {
   }
 
   /// The engine took load [gen]'s source — unless a newer load superseded it.
-  void _markHeld(int gen) {
-    if (gen == _streamGen) _heldGen = gen;
+  /// [settling]: not held until that load's restore seek has run.
+  void _markHeld(int gen, bool settling) {
+    if (gen != _streamGen) return;
+    _heldGen = gen;
+    if (settling) _settlingGen = gen;
   }
 
   Future<PlaybackSource> _resolveSource(
@@ -610,8 +627,9 @@ class PlayerController {
   /// the write, so call order is preserved.
   ///
   /// Nothing is written while the engine does not hold the current chapter
-  /// (a load in flight, or one that failed): its position belongs to another
-  /// source, and [uuid] would label it wrongly (#4722).
+  /// (a load in flight, one not yet at the point it restores, or one that
+  /// failed): its position belongs to another source or point, and [uuid]
+  /// would label it wrongly (#4722).
   Future<void> _persist(
       String book, String uuid, int positionMs, DateTime now) async {
     if (!_holdsChapter) return;
