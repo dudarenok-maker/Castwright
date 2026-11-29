@@ -1,0 +1,12 @@
+post-kill tree walk 13:55:20.272
+pid=51184  ppid=61824  start=13:53:55.067 cmd.exe     :: "C:\WINDOWS\system32\cmd.exe" /d /s /c "npm run verify -- --steps test:server --no-cache > "C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-4928-20261129-020757\out-b2var2\console.log" 2>&1"
+pid=52272  ppid=51184  start=13:53:55.209 conhost.exe :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=57844  ppid=51184  start=13:53:57.121 node.exe    :: "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\npm\bin\npm-cli.js" run verify -- --steps test:server --no-cache
+pid=38284  ppid=57844  start=13:54:01.677 cmd.exe     :: C:\WINDOWS\system32\cmd.exe /d /s /c node scripts/verify-cache.mjs --steps test:server --no-cache
+pid=56288  ppid=38284  start=13:54:02.262 node.exe    :: node  scripts/verify-cache.mjs --steps test:server --no-cache
+pid=59972  ppid=10848  start=13:54:53.651 node.exe    :: "node"   "C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\.bin\\..\vitest\vitest.mjs" run
+pid=63504  ppid=59972  start=13:55:11.475 node.exe    :: "C:\Program Files\nodejs\node.exe" --experimental-import-meta-resolve --require C:/Claude/Projects/wt-onbox-batch-3/server/node_modules/vitest/suppres ... \Projects\wt-onbox-batch-3\server\node_modules\vitest\dist\workers\forks.js
+pid=66628  ppid=59972  start=13:55:11.543 node.exe    :: "C:\Program Files\nodejs\node.exe" C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\vitest\dist\workers\watchdog.js
+pid=37524  ppid=59972  start=13:55:11.593 node.exe    :: "C:\Program Files\nodejs\node.exe" --experimental-import-meta-resolve --require C:/Claude/Projects/wt-onbox-batch-3/server/node_modules/vitest/suppres ... \Projects\wt-onbox-batch-3\server\node_modules\vitest\dist\workers\forks.js
+pid=12920  ppid=56288  start=13:55:17.337 powershell.exe :: powershell -NoProfile -Command "$WarningPreference='SilentlyContinue'; $InformationPreference='SilentlyContinue'; $ProgressPreference='SilentlyContinu ... UserModeTime + [double]$_.KernelModeTime)/1e7}} | ConvertTo-Json -Compress"
+pid=40440  ppid=12920  start=13:55:17.360 conhost.exe :: \??\C:\WINDOWS\system32\conhost.exe 0x4

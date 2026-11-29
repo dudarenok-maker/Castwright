@@ -1,0 +1,15 @@
+pre-kill tree walk 13:14:39.390
+pid=44984  ppid=66596  start=13:14:11.767 cmd.exe     :: "C:\WINDOWS\system32\cmd.exe" /d /s /c "npm run verify -- --steps test:server --no-cache > "C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-4928-20261129-020757\out-b2-run1\console.log" 2>&1"
+pid=15988  ppid=44984  start=13:14:11.787 conhost.exe :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=56148  ppid=44984  start=13:14:12.374 node.exe    :: "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\npm\bin\npm-cli.js" run verify -- --steps test:server --no-cache
+pid=49620  ppid=56148  start=13:14:13.040 cmd.exe     :: C:\WINDOWS\system32\cmd.exe /d /s /c node scripts/verify-cache.mjs --steps test:server --no-cache
+pid=14376  ppid=49620  start=13:14:13.135 node.exe    :: node  scripts/verify-cache.mjs --steps test:server --no-cache
+pid=48056  ppid=14376  start=13:14:18.130 cmd.exe     :: C:\WINDOWS\system32\cmd.exe /d /s /c "npm run test:server"
+pid=42824  ppid=48056  start=13:14:18.498 node.exe    :: "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\npm\bin\npm-cli.js" run test:server
+pid=42704  ppid=42824  start=13:14:19.245 cmd.exe     :: C:\WINDOWS\system32\cmd.exe /d /s /c npm --prefix server run test
+pid=27696  ppid=42704  start=13:14:19.777 node.exe    :: "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\npm\bin\npm-cli.js" --prefix server run test
+pid=43360  ppid=27696  start=13:14:21.348 cmd.exe     :: C:\WINDOWS\system32\cmd.exe /d /s /c vitest run
+pid=61892  ppid=43360  start=13:14:21.556 node.exe    :: "node"   "C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\.bin\\..\vitest\vitest.mjs" run
+pid=54032  ppid=61892  start=13:14:24.418 node.exe    :: "C:\Program Files\nodejs\node.exe" --experimental-import-meta-resolve --require C:/Claude/Projects/wt-onbox-batch-3/server/node_modules/vitest/suppres ... \Projects\wt-onbox-batch-3\server\node_modules\vitest\dist\workers\forks.js
+pid=45368  ppid=61892  start=13:14:24.451 node.exe    :: "C:\Program Files\nodejs\node.exe" C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\vitest\dist\workers\watchdog.js
+pid=51824  ppid=61892  start=13:14:24.482 node.exe    :: "C:\Program Files\nodejs\node.exe" --experimental-import-meta-resolve --require C:/Claude/Projects/wt-onbox-batch-3/server/node_modules/vitest/suppres ... \Projects\wt-onbox-batch-3\server\node_modules\vitest\dist\workers\forks.js
