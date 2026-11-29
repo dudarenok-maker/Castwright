@@ -74,6 +74,10 @@ vi.mock('../gpu/capacity-retry.js', async (importOriginal) => {
 });
 import { withCapacityRetry, createHardTimeoutAbortReason, isHardTimeoutAbort } from '../gpu/capacity-retry.js';
 import { NoCapacityError } from '../tts/tts-errors.js';
+import {
+  ensureCoquiTextSplitPackages,
+  _resetCoquiExtrasNotice,
+} from '../tts/coqui-extras-autoinstall.js';
 
 function makeApp() {
   const app = express();
@@ -102,6 +106,38 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe('GET /api/sidecar/catalog-audit (#4976)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('503 tells an unloaded XTTS model apart from an answering sidecar', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ coqui: [], kokoro: ['af_heart'] }), { status: 200 }),
+    );
+    const res = await request(makeApp()).get('/api/sidecar/catalog-audit?refresh=1');
+    expect(res.status).toBe(503);
+    expect(res.body.status).toBe('pending');
+    expect(res.body.message).toBe(
+      'Sidecar is reachable but the Coqui XTTS model is not loaded. The audit is available once it is loaded.',
+    );
+    expect(Object.keys(res.body).sort()).toEqual(['message', 'sidecarUrl', 'status']);
+  });
+
+  it('503 keeps the not-responding message when the sidecar is unreachable', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
+    const res = await request(makeApp()).get('/api/sidecar/catalog-audit?refresh=1');
+    expect(res.status).toBe(503);
+    expect(res.body.status).toBe('pending');
+    expect(res.body.message).toBe(
+      'Sidecar not responding to /speakers yet (model may still be loading).',
+    );
+    expect(JSON.stringify(res.body)).not.toContain('ECONNREFUSED');
+  });
 });
 
 describe('GET /api/sidecar/health', () => {
@@ -1832,4 +1868,38 @@ describe('sidecar proxy 503 bodies pass a real undici rejection through unchange
       );
     });
   }
+});
+
+describe('GET /api/sidecar/health — coquiExtras notice (#4961)', () => {
+  beforeEach(() => _resetCoquiExtrasNotice());
+
+  it('attaches the boot-time auto-install notice, even when the sidecar is not up yet', async () => {
+    // A real install-in-flight: the notice is written by the module itself.
+    void ensureCoquiTextSplitPackages({
+      repoRoot: '/repo',
+      autoStart: true,
+      coquiInstalledFn: () => true,
+      sidecarListeningFn: async () => false,
+      probeFn: async () => false,
+      installFn: () => new Promise<void>(() => {}), // never settles: stays 'installing'
+      log: () => {},
+      warn: () => {},
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body.status).toBe('unreachable');
+    expect(res.body.coquiExtras).toMatchObject({ status: 'installing' });
+  });
+
+  it('omits the field when no auto-install ran', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).not.toHaveProperty('coquiExtras');
+  });
 });
