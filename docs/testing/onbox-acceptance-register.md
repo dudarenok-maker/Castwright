@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 49 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 50 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**78 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**79 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A137 -->
+<!-- next-id: A138 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -937,6 +937,16 @@ The unload itself is proven on a real card (below). What is owed is the trigger:
 **Setup:** A GPU card shared by the CUDA build of llama-server (a CPU-only or Vulkan build does not put the model in dedicated VRAM as measured), an LM Studio server and the TTS sidecar, with a model large enough that its VRAM is visible in `nvidia-smi`. The trigger cannot be observed on Windows until [#4995](https://github.com/dudarenok-maker/Castwright/issues/4995) is decided.
 
 **Criteria:** This row and [`a136-endpoint-unload-onbox-2026-11-29.md`](a136-endpoint-unload-onbox-2026-11-29.md). Clears when each bullet is recorded with the `nvidia-smi`, server-status and log lines it produced. Issues [#4980](https://github.com/dudarenok-maker/Castwright/issues/4980), [#4993](https://github.com/dudarenok-maker/Castwright/issues/4993), [#4995](https://github.com/dudarenok-maker/Castwright/issues/4995).
+
+### A137 · A voice design gets a bounded wait before another book's Coqui phase evicts Qwen ([#4568](https://github.com/dudarenok-maker/Castwright/issues/4568)) · **single 8 GB card, real Qwen sidecar with VoiceDesign, and Coqui**
+
+The automated tests prove the order of calls with fakes, for both call sites (the pre-pass and the render phase): `/unload {engine:'qwen'}` is posted only after the design wait resolves, a wait that times out still unloads and warns, and an abort during the wait posts no `/unload`. They cannot show that a real design on book B survives book A's mixed Qwen + Coqui chapter on a real 8 GB card, or what the timeout path does to a real design. The server's wait lines both start `[synthesise-chapter] qwen evict for coqui phase:`; the "waited" line is stdout (`logs/server.log`) and the timeout warning is stderr (`logs/server.err.log` under the prod launcher). The sidecar's own log is `logs/tts.err.log`: the design's completion is its `qwen voice design: voice=… total_ms=` line and the eviction is its `Qwen models unloaded` line, so compare those two in that one file. `logs/tts.log` is uvicorn's access log and carries no request body, so do not judge the order from it.
+
+- **Setup.** Two books with both Qwen weights, VoiceDesign and Coqui installed. Book A has a chapter whose lines after the first include both a Qwen speaker and a Coqui speaker. `SIDECAR_CALL_TIMEOUT_MS` does not matter here: the wait runs before, and outside, the `/unload`'s per-call ceiling.
+- **A design on book B survives book A's Coqui phase.** Start a single voice design on book B (not "Design full cast": a bulk run keeps the in-flight design count above zero between one character's design and the next, so the chapter usually waits the full 180 s and then evicts anyway, and the in-flight design can still fail; read from code, not measured), then start the mixed chapter render on book A, so that it reaches its Coqui phase while the design is still running. Observe: the design completes and its audition plays, with no "VoiceDesign model was unloaded before this design could render" error; `logs/server.log` shows `qwen evict for coqui phase: waited <n>ms for an in-flight voice design to finish`; and in `logs/tts.err.log` no `Qwen models unloaded` line appears between the chapter's start and the design's `qwen voice design:` line, the unload coming only after it. If there is no "waited" line and no timeout warning, the design was not in flight when the render reached the eviction (or the chapter never took the mixed path): that run proves nothing, so repeat it with different timing.
+- **A design held longer than 180 s is evicted anyway, and that is logged.** Repeat with a design still in flight more than 180 s after the render starts waiting (record how it was held that long; the bound is not configurable). Observe: `logs/server.err.log` has `qwen evict for coqui phase: a voice design was still in flight after the 180000ms bound; evicting Qwen anyway, so the in-flight design may fail`; `logs/tts.err.log` then has `Qwen models unloaded` (the unload takes the sidecar's `_synth_lock`, so while a design forward holds it the line appears only once that forward ends); book A's chapter carries on into its Coqui voices; and the design fails as it did before #4568. Record the design's outcome and any error text. Read from code, not run: whether it fails depends on where the unload lands (during the design's model load or just before a forward it fails; between the design forward and the audition forward it may reload the 0.6B and complete), so a design that survives is recorded with its log lines, not hidden.
+
+*Needs:* the single 8 GB GPU box with the real Qwen sidecar, both Qwen weights, VoiceDesign, Coqui, and two books. *Criteria:* #4568 and this row. Clears when each bullet is recorded with the log line it produced.
 
 ## Group B — local Ollama analyzer only
 
