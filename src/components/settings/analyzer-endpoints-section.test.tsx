@@ -182,6 +182,58 @@ describe('AnalyzerEndpointsSection (#3084)', () => {
     expect(row?.className).toContain('min-h-[44px] fine-pointer:min-h-0');
   });
 
+  it.each(['http://127.0.0.1:8080/v1/chat/completions', 'http://127.0.0.1:8080/v1/completions/', 'http://127.0.0.1:8080/v1/models'])(
+    'refuses the base URL %s with a message naming what to drop, and saves nothing (#4980)',
+    async (url) => {
+      renderSection();
+      fireEvent.click(screen.getByTestId('add-endpoint'));
+      fireEvent.change(screen.getByTestId('endpoint-name'), { target: { value: 'Lab' } });
+      fireEvent.change(screen.getByTestId('endpoint-base-url'), { target: { value: url } });
+      fireEvent.change(screen.getByTestId('endpoint-context-tokens'), { target: { value: '32768' } });
+      fireEvent.click(screen.getByTestId('endpoint-save'));
+      expect(await screen.findByText(/Base URL should stop before \/(chat\/completions|completions|models), e\.g\. http:\/\/127\.0\.0\.1:8080\/v1\./)).toBeInTheDocument();
+      expect(api.createAnalyzerEndpoint).not.toHaveBeenCalled();
+    },
+  );
+
+  it('the Unload URL help names the model-in-the-body form and the router-mode llama-server example (#4980)', () => {
+    renderSection();
+    fireEvent.click(screen.getByTestId('add-endpoint'));
+    const field = screen.getByTestId('endpoint-unload-url').closest('div') as HTMLElement;
+    expect(field.parentElement).toHaveTextContent(/request body \(a model field\)/);
+    expect(field.parentElement).toHaveTextContent('http://127.0.0.1:9931/models/unload');
+  });
+
+  it('a llama.cpp Detect that the server says needs the model loaded asks first, then sends allowModelLoad (#4980)', async () => {
+    vi.mocked(api.previewAnalyzerEndpointModels).mockResolvedValue({ status: 'ok', models: [{ model: 'testmodel' }] });
+    vi.mocked(detectAnalyzerEndpointContext)
+      .mockRejectedValueOnce(new AnalyzerEndpointError(400, 'model-load-confirmation-required', 'This server runs several models.'))
+      .mockResolvedValueOnce({ contextTokens: 16384, source: 'llama.cpp /props' });
+    renderSection();
+    fireEvent.click(screen.getByTestId('add-endpoint'));
+    fireEvent.change(screen.getByTestId('endpoint-base-url'), { target: { value: 'http://127.0.0.1:9931/v1' } });
+    fireEvent.click(screen.getByTestId('endpoint-list-models'));
+    await screen.findByRole('option', { name: 'testmodel' });
+    fireEvent.change(screen.getByTestId('endpoint-detect-model'), { target: { value: 'testmodel' } });
+    fireEvent.click(screen.getByTestId('endpoint-detect'));
+    await screen.findByText(/may load testmodel on the server/i);
+    expect(detectAnalyzerEndpointContext).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(detectAnalyzerEndpointContext).mock.calls[0][0]).not.toHaveProperty('allowModelLoad');
+    fireEvent.click(screen.getByRole('button', { name: 'Detect anyway' }));
+    await waitFor(() => expect(detectAnalyzerEndpointContext).toHaveBeenLastCalledWith(expect.objectContaining({ flavor: 'llama.cpp', model: 'testmodel', allowModelLoad: true })));
+    await waitFor(() => expect(screen.getByTestId('endpoint-context-tokens')).toHaveValue(16384));
+  });
+
+  it('a llama.cpp Detect refused with model-required shows the server message and opens no dialog (#4980)', async () => {
+    vi.mocked(detectAnalyzerEndpointContext).mockRejectedValue(new AnalyzerEndpointError(400, 'model-required', 'This server runs several models (router mode), so choose a model first, then Detect again.'));
+    renderSection();
+    fireEvent.click(screen.getByTestId('add-endpoint'));
+    fireEvent.change(screen.getByTestId('endpoint-base-url'), { target: { value: 'http://127.0.0.1:9931/v1' } });
+    fireEvent.click(screen.getByTestId('endpoint-detect'));
+    expect(await screen.findByText(/runs several models.*choose a model first/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Detect anyway' })).toBeNull();
+  });
+
   it('refuses an unload URL on another origin', async () => {
     renderSection();
     fireEvent.click(screen.getByTestId('add-endpoint'));
@@ -205,6 +257,7 @@ describe('AnalyzerEndpointsSection (#3084)', () => {
     expect(screen.queryByTestId('endpoint-unload-all-warning')).toBeNull();
     fireEvent.change(screen.getByTestId('endpoint-unload-url'), { target: { value: 'http://127.0.0.1:8080/api/models/unload' } });
     expect(screen.getByTestId('endpoint-unload-all-warning')).toHaveTextContent(/every model on that server/i);
+    expect(screen.getByTestId('endpoint-unload-all-warning')).toHaveTextContent(/request body/i);
     fireEvent.click(screen.getByTestId('endpoint-save'));
     await waitFor(() => expect(api.createAnalyzerEndpoint).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.createAnalyzerEndpoint).mock.calls[0][0]).toMatchObject({ unloadUrl: 'http://127.0.0.1:8080/api/models/unload' });

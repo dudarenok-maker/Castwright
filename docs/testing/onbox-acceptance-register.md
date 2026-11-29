@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 47 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 48 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**76 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**77 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A135 -->
+<!-- next-id: A136 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -901,6 +901,19 @@ The automated tests prove the keep set `evictIdleQwenBase` hands the tier reconc
 **Setup:** The single 8 GB GPU box with the real Qwen sidecar, both Qwen weights, and Coqui.
 
 **Criteria:** This row. Clears when each bullet is recorded with the log line it produced. Issue [#4533](https://github.com/dudarenok-maker/Castwright/issues/4533) (closed 2026-11-20).
+
+### A135 · An analyzer endpoint's Unload URL frees a router-mode llama-server's model, and a mistyped one shows as not unloaded ([#4980](https://github.com/dudarenok-maker/Castwright/issues/4980)) · **single GPU card, a router-mode llama-server (`--models-preset`) with a GPU-backed model, and the TTS sidecar**
+
+The automated tests prove the unload POST's shape against fakes and sockets: the JSON body `{"model": "<id>"}`, a 404 or a 200 with an `error` body counted as a failure, and the model staying in the served set. The measured table behind it (llama-server build 12823, llama-swap v277) was CPU-only, so nothing has watched Castwright's unload give VRAM back on a real card.
+
+**Owed:**
+
+- **The unload frees the card.** Run llama-server in router mode with a GPU model, add it as an analyzer endpoint (GPU card set to that card, Unload URL `http://127.0.0.1:9931/models/unload`), and run a short analysis so the model is loaded. Then start a voice job that needs that card's memory. `nvidia-smi --query-gpu=memory.used --format=csv` must drop by about the model's size after Castwright's unload, `GET /v1/models` on the server must report that model's status as `unloaded`, and `logs/server.log` must show `no longer holds <model> (HTTP 200)`.
+- **A mistyped Unload URL shows as not unloaded.** Change the Unload URL to a wrong route on the same server (for example `/models/unloadx`) and repeat. The model must stay on the card, and the log must show `unload request … returned 404` (a warning, not the `no longer holds` line); the give-up note, if the voice job is still short of memory, must say every unload request failed.
+
+**Setup:** A GPU card shared by the router-mode llama-server and the TTS sidecar, with a model large enough that its VRAM is visible in `nvidia-smi`.
+
+**Criteria:** This row. Clears when each bullet is recorded with the `nvidia-smi` and log lines it produced. Issue [#4980](https://github.com/dudarenok-maker/Castwright/issues/4980).
 
 ## Group B — local Ollama analyzer only
 
