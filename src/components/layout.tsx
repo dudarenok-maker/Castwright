@@ -251,7 +251,8 @@ export function Layout() {
   const userDisplayName = useAppSelector((s) => s.account.displayName);
   /* Drives the top-bar queue chip's visibility. Reflects real workspace queue
      entries when present, else the live generation run so the chip (the modal's
-     entry point on non-Generate views) stays reachable while a book generates
+     entry point on non-Generate views) (below 412 px: the menu drawer's
+     Generation queue row, #4879) stays reachable while a book generates
      via the reconcile-driven path, which writes no queue entry. */
   const queueCount = useAppSelector(selectGenerationActivityCount);
   /* Plan 89 C3 — `characters` and `chapters.chapters` are large arrays the

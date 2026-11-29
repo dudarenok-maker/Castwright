@@ -8,7 +8,11 @@ import { Router } from 'express';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Request, Response } from '../http.js';
-import { getCachedCatalogAudit, runCatalogAudit } from '../tts/coqui-catalog-audit.js';
+import {
+  getCachedCatalogAudit,
+  getLastCatalogAuditOutcome,
+  runCatalogAudit,
+} from '../tts/coqui-catalog-audit.js';
 import {
   getResolvedSidecarUrl,
   setLastKnownQwenInstallState,
@@ -821,9 +825,12 @@ sidecarHealthRouter.get('/catalog-audit', async (req: Request, res: Response) =>
     probeTimeoutMs: 3_000,
   });
   if (audit) return res.json({ status: 'ready', audit });
+  const modelNotLoaded = getLastCatalogAuditOutcome() === 'model-not-loaded';
   return res.status(503).json({
     status: 'pending',
-    message: 'Sidecar not responding to /speakers yet (model may still be loading).',
+    message: modelNotLoaded
+      ? 'Sidecar is reachable but the Coqui XTTS model is not loaded. The audit is available once it is loaded.'
+      : 'Sidecar not responding to /speakers yet (model may still be loading).',
     sidecarUrl: url,
   });
 });
