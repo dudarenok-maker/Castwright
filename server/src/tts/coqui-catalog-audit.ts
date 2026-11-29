@@ -64,6 +64,15 @@ export function getCachedCatalogAudit(): CoquiCatalogAudit | null {
   return cached;
 }
 
+let lastOutcome: 'unreachable' | 'model-not-loaded' | null = null;
+
+/** Why the last `runCatalogAudit` that returned null found nothing to audit:
+    the sidecar never answered OK on its final attempt ('unreachable'), or it
+    answered but XTTS is not loaded ('model-not-loaded'). Null before any run. */
+export function getLastCatalogAuditOutcome(): 'unreachable' | 'model-not-loaded' | null {
+  return lastOutcome;
+}
+
 /** Pure: given the model's speaker list, diff it against the hardcoded
     COQUI_PROFILE_VOICES catalog and produce a structured audit. No I/O.
     This is the unit-testable core. */
@@ -104,23 +113,27 @@ export function diffCatalogAgainstModel(
   };
 }
 
-/** Fetch /speakers from the sidecar with a short timeout. Returns null when
-    the sidecar is unreachable, still loading the model, or returns an
-    empty manifest (which can happen right after process start before
-    `_ensure_loaded` populates `_speakers`). */
-async function fetchSpeakersOnce(url: string, timeoutMs: number): Promise<string[] | null> {
+/** Fetch /speakers from the sidecar with a short timeout. `reachable` is true
+    when the sidecar answered OK at all; `speakers` is null when it is
+    unreachable, answered non-OK, or returned an empty manifest (the sidecar
+    reports `coqui: []` until XTTS is loaded, and XTTS only loads on demand
+    by default). */
+async function fetchSpeakersOnce(
+  url: string,
+  timeoutMs: number,
+): Promise<{ reachable: boolean; speakers: string[] | null }> {
   const target = `${url.replace(/\/+$/, '')}/speakers`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const r = await fetch(target, { signal: controller.signal });
-    if (!r.ok) return null;
+    if (!r.ok) return { reachable: false, speakers: null };
     const body = (await r.json().catch(() => null)) as { coqui?: string[] } | null;
     const list = body?.coqui;
-    if (!Array.isArray(list) || list.length === 0) return null;
-    return list;
+    if (!Array.isArray(list) || list.length === 0) return { reachable: true, speakers: null };
+    return { reachable: true, speakers: list };
   } catch {
-    return null;
+    return { reachable: false, speakers: null };
   } finally {
     clearTimeout(timer);
   }
@@ -130,12 +143,18 @@ async function fetchSpeakersOnce(url: string, timeoutMs: number): Promise<string
     loaded, then run the diff and cache it. Logs a structured summary
     when it completes. Safe to call once at server startup — returns a
     Promise that resolves with the final audit (or null if all attempts
-    failed within the window). Never throws. */
+    failed within the window — logged as a warning when the sidecar was
+    unreachable, or an info line when it answered but XTTS is not loaded).
+    Never throws. */
 export async function runCatalogAudit(opts: AuditOptions): Promise<CoquiCatalogAudit | null> {
   const { sidecarUrl, maxAttempts = 24, attemptDelayMs = 5_000, probeTimeoutMs = 2_000 } = opts;
 
+  /* The verdict is the LAST attempt's: a sidecar that answered early and
+     then died reads as unreachable. */
+  let lastReachable = false;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const speakers = await fetchSpeakersOnce(sidecarUrl, probeTimeoutMs);
+    const { reachable, speakers } = await fetchSpeakersOnce(sidecarUrl, probeTimeoutMs);
+    lastReachable = reachable;
     if (speakers && speakers.length > 0) {
       const audit = diffCatalogAgainstModel(speakers, sidecarUrl);
       cached = audit;
@@ -147,10 +166,22 @@ export async function runCatalogAudit(opts: AuditOptions): Promise<CoquiCatalogA
     }
   }
 
+  lastOutcome = lastReachable ? 'model-not-loaded' : 'unreachable';
+  if (lastReachable) {
+    console.log(
+      `[tts:catalog-audit] Sidecar at ${sidecarUrl} is reachable but the Coqui XTTS model is ` +
+        `not loaded — audit deferred. It runs on demand via GET /api/sidecar/catalog-audit ` +
+        `once XTTS is loaded.`,
+    );
+    return null;
+  }
+
+  /* A one-shot / zero-delay call (the route's) has no polling window to quote. */
+  const windowS = ((maxAttempts * attemptDelayMs) / 1000).toFixed(0);
   console.warn(
-    `[tts:catalog-audit] Could not reach ${sidecarUrl}/speakers within ` +
-      `${((maxAttempts * attemptDelayMs) / 1000).toFixed(0)}s — skipping audit. ` +
-      `Start the sidecar and run \`curl ${sidecarUrl}/api/sidecar/catalog-audit\` ` +
+    `[tts:catalog-audit] Could not reach ${sidecarUrl}/speakers` +
+      `${windowS === '0' ? '' : ` within ${windowS}s`} — skipping audit. ` +
+      `Start the sidecar, then request GET /api/sidecar/catalog-audit ` +
       `(or restart the server) to retry.`,
   );
   return null;
