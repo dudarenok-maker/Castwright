@@ -409,9 +409,10 @@ export async function withCapacityRetry(
   /* #3084 — per-admission state for the endpoint lever, one of each per withCapacityRetry call
      (never per poll; every synthesize call is its own admission, sidecar.ts:422-441):
      - loggedBusy: an endpoint busy at every poll is logged once (Task 3d.2);
-     - attemptedEndpoints: keyed by (endpoint, model) — the lever's SOLE bound (A1): each unload
-       POST is sent at most once per admission, so a hanging endpoint costs one 10 s timeout per
-       model, not one per poll;
+     - attemptedEndpoints: keyed by (endpoint, model) — the lever's SOLE bound (A1): each
+       (endpoint, model) gets at most one unload ATTEMPT per admission (one POST, or two when the
+       server asks for `instance_id`, #4993; a probe skipped as busy hands its slot back), so a
+       hanging endpoint costs one or two 10 s timeouts per model, not one per poll;
      - endpointOutcomes: what each endpoint did, so the give-up message can say why (A6). */
   const loggedBusy = new Set<string>();
   const attemptedEndpoints = new Set<string>();

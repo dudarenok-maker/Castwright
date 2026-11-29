@@ -201,7 +201,9 @@ paths:
         else `none`. An `unloadUrl` must share the base URL's origin and may
         contain `{model}`; Castwright POSTs it once per model that has served
         the endpoint since it started, with the JSON body
-        `{"model": "<model id>"}`, or `{}` when none has (#4980). A new or
+        `{"model": "<model id>"}`, or `{}` when none has (#4980); a 400 that
+        names `instance_id` as the missing parameter (LM Studio) is retried
+        once with `{"instance_id": "<model id>"}` (#4993). A new or
         changed `baseUrl` whose path ends in `/chat/completions`,
         `/completions` or `/models` (any case) is refused with a field issue
         at `baseUrl` (#4980); a saved endpoint that already has one keeps
