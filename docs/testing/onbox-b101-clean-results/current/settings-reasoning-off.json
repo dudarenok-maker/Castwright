@@ -1,0 +1,37 @@
+{
+  "configOverrides": {},
+  "displayName": "Castwright",
+  "defaultAnalysisModel": "gemma-4-26b-a4b-it",
+  "defaultTtsEngine": "local",
+  "defaultTtsModelKey": "kokoro-v1",
+  "defaultTtsModelKeyExplicit": false,
+  "sidecarUrl": "http://localhost:9000",
+  "analysisEngine": "gemini",
+  "allowCloudFallback": true,
+  "workspaceDirOverride": null,
+  "exportSyncFolder": null,
+  "minorCastMinLines": 3,
+  "coverPickerDefaultTab": "search",
+  "defaultThemePreference": "system",
+  "autoStartSidecar": false,
+  "dualModelEnabled": false,
+  "generationWorkers": 1,
+  "geminiApiKey": null,
+  "backupEnabled": false,
+  "backupCadence": "daily",
+  "backupRetention": 14,
+  "analyzerKeepAliveByModel": {},
+  "analyzerReasoningByEngine": {
+    "gemini": {
+      "gemma-4-26b-a4b-it": "off",
+      "gemma-4-31b-it": "off"
+    }
+  },
+  "analyzerExtraParamsByEngine": {},
+  "analyzerRateLimitsByModel": {},
+  "analyzerCapabilitiesByModel": {},
+  "analyzerEndpoints": [],
+  "analyzerEndpointKeys": {},
+  "lastSeenAppVersion": "1.15.0",
+  "setupCompletedAt": "2026-11-29T00:00:00.000Z"
+}

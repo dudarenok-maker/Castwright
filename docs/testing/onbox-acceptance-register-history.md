@@ -410,7 +410,7 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 > #3084 wave 1b's B101, and this branch adds exactly one row, so 54 → 55,
 > Group E 9 → 10, Group B unchanged at 2. `next-id` bumped E107 → E108.
 >
-> **Prior change: 2026-09-21 (#3084 wave 1b), 53 → 54.** Row **B101** added
+> **Prior change: 2026-09-21 (#3084 wave 1b), 53 → 54.** Row **B101** (since removed from the register) added
 > (stage-runner extraction smoke — local Ollama + Gemini). Group B: 1 → 2.
 > `next-id` bumped B101 → B102 in the same change. This branch diverged from
 > the register at 53 owed / Group A 35; reconciled here against `main`'s
