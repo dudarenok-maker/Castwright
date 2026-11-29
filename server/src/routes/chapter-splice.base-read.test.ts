@@ -1,8 +1,9 @@
-/* #4320 (H7, spec 1100-1103) -- splice and QA repair register their slot BEFORE
-   they read the base take, so a render reaching the chapter during the read or
+/* #4320 -- what splice and QA repair owe their base read. They register their slot
+   BEFORE they read the base take (H7, spec 1100-1103), so a render reaching the chapter during the read or
    the scan displaces them and is not killed by their later
    `abortInFlightChapterJob`. Real routers and files; the base read is wrapped so
-   a render "reaches the chapter" while it runs. */
+   a render "reaches the chapter" while it runs. They also carry snapshots forward
+   from that read, never from whatever is live later. */
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,7 +11,11 @@ import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
-const render = vi.hoisted(() => ({ reaches: null as null | (() => void) }));
+const render = vi.hoisted(() => ({
+  reaches: null as null | (() => void),
+  /* Runs just before the commit's span. */
+  beforeCommit: null as null | (() => void),
+}));
 vi.mock('./take-commit.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./take-commit.js')>();
   return {
@@ -19,6 +24,10 @@ vi.mock('./take-commit.js', async (importOriginal) => {
       const read = await real.openBaseReadSpan(...args);
       render.reaches?.();
       return read;
+    },
+    commitRenderedTake: async (...args: Parameters<typeof real.commitRenderedTake>) => {
+      render.beforeCommit?.();
+      return real.commitRenderedTake(...args);
     },
   };
 });
@@ -131,6 +140,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   render.reaches = () => coordination.abortInFlightSplice(bookId, 1);
+  render.beforeCommit = null;
   vi.mocked(generation.abortInFlightChapterJob).mockClear();
 });
 afterAll(() => {
@@ -167,5 +177,46 @@ describe('a render reaching the chapter during the base read (#4320 H7)', () => 
     expect(events(res.text).some((e) => e.type === 'chapter_failed')).toBe(true);
     expect(generation.abortInFlightChapterJob).not.toHaveBeenCalled();
     expect(coordination._hasInFlightSplice(bookId, 1)).toBe(false);
+  });
+});
+
+describe('a partial write carries forward from its base read (#4320, spec 1083-1086)', () => {
+  it.each([
+    ['splice', { mode: 'remix', characterId: 'castor', gainDb: 3 }],
+    ['audio-qa-repair', { dryRun: false, modelKey: 'kokoro-v1' }],
+  ])('%s never stages the snapshots of a take that was live only between read and commit', async (route, body) => {
+    const segPath = audioPath.replace(/.mp3$/, '.segments.json');
+    const withRenderedAt = (file: Record<string, unknown>, renderedAt: string) =>
+      JSON.stringify({
+        ...file,
+        characterSnapshots: {
+          castor: { voiceEngine: 'kokoro', resolvedVoiceName: 'v', modelKey: 'kokoro-v1', renderedAt },
+        },
+      });
+    const original = readFileSync(segPath, 'utf8');
+    writeFileSync(segPath, withRenderedAt(JSON.parse(original), '2020-01-01T00:00:00.000Z'));
+    let base = '';
+    /* Another take is live while the job works; a Reject restores the base before the commit. */
+    render.reaches = () => {
+      base = readFileSync(segPath, 'utf8');
+      writeFileSync(segPath, withRenderedAt(JSON.parse(base), '2030-01-01T00:00:00.000Z'));
+    };
+    render.beforeCommit = () => writeFileSync(segPath, base);
+    /* Loaded late: a static import would read paths.ts before WORKSPACE_DIR is set. */
+    const { synthesiseChapter } = await import('../tts/synthesise-chapter.js');
+    vi.mocked(synthesiseChapter).mockImplementationOnce(
+      async () => ({ pcm: tone(1.0, 12000), sampleRate: SR, embeddings: [], segments: [] }) as never,
+    );
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(bookId)}/chapters/1/${route}`)
+      .send(body);
+
+    expect(res.text).toMatch(/splice_complete|qa_repair_complete/);
+    expect(res.text).not.toContain('chapter_failed');
+    const committed = JSON.parse(readFileSync(segPath, 'utf8'));
+    expect(committed.takeId).not.toBe(JSON.parse(base).takeId);
+    expect(committed.characterSnapshots.castor.renderedAt).toBe('2020-01-01T00:00:00.000Z');
+    writeFileSync(segPath, original);
   });
 });

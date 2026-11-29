@@ -878,6 +878,8 @@ chapterQaRepairRouter.post(
       send({ type: 'chapter_assembling', chapterId, progress: 0.99 });
 
       const { staged } = await prepareChapterAudio({
+        /* #4320 -- carry forward from the base read, never from a later live file. */
+        baseSegments: segFile,
         bookId,
         bookDir,
         chapter: { id: chapter.id, slug: chapter.slug, title: chapter.title },

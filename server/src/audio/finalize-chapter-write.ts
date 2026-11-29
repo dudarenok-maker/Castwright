@@ -77,6 +77,11 @@ export interface ChapterSegmentsFile {
 }
 
 export interface FinalizeChapterAudioInput {
+  /** A partial writer's base-read segments file: snapshots and per-character
+      stamps are carried forward from it. Without it (a full render) they come
+      from the live file, which another take can replace while this one is
+      prepared (#4320). */
+  baseSegments?: ChapterSegmentsFile;
   bookId: string;
   bookDir: string;
   chapter: { id: number; slug: string; title: string };
@@ -470,7 +475,9 @@ export async function prepareChapterAudio(
     untouchedIndices.length > 0 ||
     voiceNameByChar.size < speakingIds.size ||
     input.resynthesizedIndices !== 'all'; // a partial write keeps each character's prior renderedAt / renderedEngine / renderedModelKey
-  const priorFile = needsPriorFile ? await readJson<ChapterSegmentsFile>(segPath).catch(() => null) : null;
+  const priorFile = needsPriorFile
+    ? (input.baseSegments ?? (await readJson<ChapterSegmentsFile>(segPath).catch(() => null)))
+    : null;
 
   /* #3362 finding 5 — the prior file's `characterSnapshots` keys were
      stamped by whatever render wrote that file, which can predate a
