@@ -12,6 +12,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 import type { QwenInstallState } from '../workspace/user-settings.js';
 
 /* Same repo id QwenEngine.BASE_MODEL resolves (main.py) — env-overridable in
@@ -54,7 +55,7 @@ export function qwenWeightsPresent(): boolean {
 /** True if the `qwen_tts` package is present in the sidecar venv's
     site-packages (Windows `Lib\` + posix `lib\pythonX.Y\`). */
 export function qwenPackageInstalled(repoRoot: string): boolean {
-  const venv = join(repoRoot, 'server', 'tts-sidecar', '.venv');
+  const venv = resolveSidecarVenvDir(repoRoot);
   const candidates = [join(venv, 'Lib', 'site-packages', 'qwen_tts')];
   const libDir = join(venv, 'lib');
   try {
