@@ -136,6 +136,21 @@ void main() {
       expect(seen, ['b1|u2|12000']);
     });
 
+    test('applyPull: false writes the pulled row but does not call it',
+        () async {
+      final store = MemPlaybackStore()..map['b1'] = olderLocal;
+      final pulled = <String>[];
+
+      final action = await make(FakeProgressApi(newerRemote), store,
+              onPulled: (b) async => pulled.add(b))
+          .syncBook('b1', applyPull: false);
+
+      expect(action, ResumeAction.pullRemote);
+      expect(store.map['b1']!.chapterUuid, 'u2');
+      expect(store.map['b1']!.positionMs, 12000);
+      expect(pulled, isEmpty);
+    });
+
     test('a push does not call it', () async {
       final store = MemPlaybackStore()
         ..map['b1'] = const PlaybackPoint(

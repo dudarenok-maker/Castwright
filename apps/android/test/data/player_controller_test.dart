@@ -9,6 +9,7 @@ import 'package:castwright/src/data/loopback_proxy.dart';
 import 'package:castwright/src/data/player_controller.dart';
 import 'package:castwright/src/data/playback_store.dart';
 import 'package:castwright/src/data/resume_sync_service.dart';
+import 'package:castwright/src/domain/activate_book.dart';
 import 'package:castwright/src/domain/resume_reconcile.dart';
 import 'package:castwright/src/domain/skip_behavior.dart';
 
@@ -214,6 +215,43 @@ class FakeProgressApi implements ListenProgressApi {
       {required int chapterId,
       required double currentSec,
       required String listenedAt}) async {}
+}
+
+/// Records every PUT, so a test can see what a sync pushed.
+class RecordingProgressApi extends FakeProgressApi {
+  RecordingProgressApi(super.remote);
+  final List<String> puts = [];
+  @override
+  Future<void> putListenProgress(String bookId,
+      {required int chapterId,
+      required double currentSec,
+      required String listenedAt}) async {
+    puts.add('$bookId|$chapterId|$currentSec|$listenedAt');
+  }
+}
+
+/// Holds the next [setSpeed] on [speedGate], once.
+class SpeedGateEngine extends FakeAudioEngine {
+  Completer<void>? speedGate;
+  @override
+  Future<void> setSpeed(double s) async {
+    final g = speedGate;
+    speedGate = null;
+    if (g != null) await g.future;
+    await super.setSpeed(s);
+  }
+}
+
+/// Holds the next write on [hold], then lets it succeed.
+class HeldWriteStore extends MemPlaybackStore {
+  Completer<void>? hold;
+  @override
+  Future<void> savePlayback(String b, String u, int ms, String iso) async {
+    final h = hold;
+    hold = null;
+    if (h != null) await h.future;
+    await super.savePlayback(b, u, ms, iso);
+  }
 }
 
 List<PlayableChapter> playlistB1 = const [
@@ -1497,8 +1535,8 @@ void main() {
     });
 
     test(
-        'saveNow while the pulled chapter is loading does not write the pulled '
-        'stamp; once loaded, it does', () async {
+        'saveNow while the pulled chapter is loading writes nothing; once '
+        'loaded, it saves the pulled point', () async {
       final engine = FakeAudioEngine();
       final store = MemPlaybackStore()..map['b1'] = local;
       final pc = await player(engine, store, streamOn: true);
@@ -1509,7 +1547,8 @@ void main() {
       expect(pc.currentChapterUuid, 'u2', reason: 'the load is in flight');
 
       await pc.saveNow();
-      expect(store.map['b1']!.listenedAt, oldStamp);
+      expect(row(store), 'u2/900000/$pulledStamp',
+          reason: 'still the row the pull wrote');
 
       engine.streamGate!.complete();
       await syncing;
@@ -1520,8 +1559,8 @@ void main() {
     });
 
     test(
-        'unsaved listening: a save during the load keeps the old stamp, and '
-        'after a failed load the next save stamps the listening', () async {
+        'unsaved listening: a save during the load writes nothing, and after '
+        'a failed load the next save stamps the listening', () async {
       final engine = FakeAudioEngine();
       final store = MemPlaybackStore()..map['b1'] = local;
       final pc = await player(engine, store, streamOn: true);
@@ -1535,7 +1574,8 @@ void main() {
       await settle();
 
       await pc.saveNow();
-      expect(store.map['b1']!.listenedAt, oldStamp);
+      expect(row(store), 'u2/900000/$pulledStamp',
+          reason: 'still the row the pull wrote');
 
       engine.streamGate!.completeError(Exception('stream load failed'));
       await syncing;
@@ -1853,9 +1893,11 @@ void main() {
       expect(engine.calls, isEmpty);
       expect(shown, isEmpty);
       expect(prompts, isEmpty);
+      // The engine still holds b2's v1, so a save would label its position u2.
       await pc.saveNow();
-      expect(store.map['b1']!.listenedAt, oldStamp);
-      expect(await sync.syncBook('b1'), ResumeAction.pullRemote);
+      expect(row(store), 'u2/900000/$pulledStamp',
+          reason: 'still the row the pull wrote');
+      expect(await sync.syncBook('b1'), ResumeAction.noop);
       await pc.dispose();
     });
 
@@ -1897,8 +1939,9 @@ void main() {
 
       expect(prompts, ['u2'], reason: 'no second try as a way back');
       await pc.saveNow();
-      expect(store.map['b1']!.listenedAt, oldStamp);
-      expect(await sync.syncBook('b1'), ResumeAction.pullRemote);
+      expect(row(store), 'u2/900000/$pulledStamp',
+          reason: 'still the row the pull wrote');
+      expect(await sync.syncBook('b1'), ResumeAction.noop);
       await pc.dispose();
     });
 
@@ -1934,6 +1977,418 @@ void main() {
       expect(pc.currentChapterUuid, 'u1');
       await pc.saveNow();
       expect(row(store), 'u1/100000/$oldStamp');
+      await pc.dispose();
+    });
+  });
+
+  // While a chapter loads, [currentChapterUuid] already names it but the engine
+  // still holds the outgoing source: a save then would label the old position
+  // with the new chapter, and switchBook's unchanged-skip would keep it.
+  group('a save during a chapter load (#4722)', () {
+    const oldStamp = '2026-06-01T10:00:00.000Z';
+    const pulledStamp = '2026-06-07T20:00:00.000Z';
+    const local = PlaybackPoint(
+        chapterUuid: 'u1', positionMs: 100000, listenedAt: oldStamp);
+    const pulled = PlaybackPoint(
+        chapterUuid: 'u2', positionMs: 900000, listenedAt: pulledStamp);
+    const chapters = [
+      PlayableChapter(
+          uuid: 'u1',
+          path: '/b1/u1.mp3',
+          audioUrl: '/api/books/b1/chapters/1/audio.mp3'),
+      PlayableChapter(
+          uuid: 'u2',
+          path: '/b1/u2.mp3',
+          audioUrl: '/api/books/b1/chapters/2/audio.mp3'),
+    ];
+    const other = [PlayableChapter(uuid: 'v1', path: '/b2/v1.mp3')];
+
+    // u1 and v1 are downloaded, u2 streams. The phone's clock is after the
+    // web's listen, the real-world order.
+    Future<PlayerController> player(
+        FakeAudioEngine engine, MemPlaybackStore store) async {
+      final fs = InMemoryFileStore();
+      await fs.writeBytes('/b1/u1.mp3', const [0]);
+      await fs.writeBytes('/b2/v1.mp3', const [0]);
+      return PlayerController(
+        audioEngine: engine,
+        playbackStore: store,
+        playlistLoader: (bookId) async => bookId == 'b1' ? chapters : other,
+        clock: () => DateTime.utc(2026, 6, 8, 9),
+        streaming: StreamingConfig(
+          fileStore: fs,
+          streamOverLan: () => true,
+          onHomeLan: () async => true,
+          urlResolver: (path) => Uri.parse('https://lan:8443$path'),
+          proxy: FakeProxy(),
+          onRepairNeeded: () {},
+        ),
+      );
+    }
+
+    // The web listened to u2 at 900 s, later than the local row.
+    RecordingProgressApi web() => RecordingProgressApi(const RemoteProgress(
+        chapterUuid: 'u2',
+        chapterId: 2,
+        currentSec: 900,
+        updatedAt: pulledStamp));
+
+    ResumeSyncService syncFor(PlayerController pc, MemPlaybackStore store,
+            RecordingProgressApi api) =>
+        ResumeSyncService(
+            progressApi: api,
+            playbackStore: store,
+            chapterIdResolver: (_, uuid) async => uuid == 'u2' ? 2 : 1,
+            onPulled: pc.applyPulledResume);
+
+    String row(MemPlaybackStore store) {
+      final p = store.map['b1']!;
+      return '${p.chapterUuid}/${p.positionMs}/${p.listenedAt}';
+    }
+
+    Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+    test(
+        'A: play and pause while a pulled chapter loads, then switchBook: the '
+        'pulled row stays and the next sync pushes nothing', () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = local;
+      final pc = await player(engine, store);
+      final api = web();
+      final sync = syncFor(pc, store, api);
+      await pc.openBook('b1');
+      engine.streamGate = Completer<void>();
+      final syncing = sync.syncBook('b1');
+      await settle();
+      await pc.play();
+      await settle();
+      await pc.pause();
+      expect(row(store), 'u2/900000/$pulledStamp',
+          reason: 'the engine did not hold u2 yet');
+      engine.streamGate!.complete();
+      await syncing;
+      expect(pc.currentChapterUuid, 'u2');
+      expect(engine.position, const Duration(seconds: 900));
+      await pc.switchBook('b2');
+      expect(row(store), 'u2/900000/$pulledStamp');
+      expect(await sync.syncBook('b1'), isNot(ResumeAction.pushLocal));
+      expect(api.puts, isEmpty);
+      await pc.dispose();
+    });
+
+    test(
+        'B: saveNow while a pulled chapter loads, the load fails, then '
+        'switchBook: the pulled row stays', () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = local;
+      final pc = await player(engine, store);
+      final sync = syncFor(pc, store, web());
+      await pc.openBook('b1');
+      engine.streamGate = Completer<void>();
+      final syncing = sync.syncBook('b1');
+      await settle();
+      await pc.saveNow(); // app background, or the activation's save
+      expect(row(store), 'u2/900000/$pulledStamp',
+          reason: 'the engine did not hold u2 yet');
+      engine.streamGate!.completeError(Exception('stream load failed'));
+      await syncing;
+      expect(pc.currentChapterUuid, 'u1');
+      expect(engine.position, const Duration(seconds: 100));
+      await pc.switchBook('b2');
+      expect(row(store), 'u2/900000/$pulledStamp');
+      await pc.dispose();
+    });
+
+    test(
+        'C: play and pause while a pulled chapter loads, the load fails, then '
+        'switchBook: the next sync pushes nothing', () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = local;
+      final pc = await player(engine, store);
+      final api = web();
+      final sync = syncFor(pc, store, api);
+      await pc.openBook('b1');
+      engine.streamGate = Completer<void>();
+      final syncing = sync.syncBook('b1');
+      await settle();
+      await pc.play();
+      await settle();
+      await pc.pause();
+      engine.streamGate!.completeError(Exception('stream load failed'));
+      await syncing;
+      expect(pc.currentChapterUuid, 'u1');
+      await pc.switchBook('b2');
+      expect(row(store), 'u2/900000/$pulledStamp');
+      expect(await sync.syncBook('b1'), isNot(ResumeAction.pushLocal));
+      expect(api.puts, isEmpty);
+      await pc.dispose();
+    });
+
+    test(
+        'D: saveNow while openBook restores a streamed chapter, then '
+        'switchBook: the restored row stays', () async {
+      final engine = FakeAudioEngine();
+      const restored = PlaybackPoint(
+          chapterUuid: 'u2', positionMs: 900000, listenedAt: oldStamp);
+      final store = MemPlaybackStore()..map['b1'] = restored;
+      final pc = await player(engine, store);
+      await pc.openBook('b2'); // a local file at 0
+      await pc.seekTo(const Duration(seconds: 42));
+      engine.streamGate = Completer<void>();
+      final opening = pc.switchBook('b1'); // restores u2 by stream
+      await settle();
+      await pc.saveNow(); // app background while b1 loads
+      expect(row(store), 'u2/900000/$oldStamp',
+          reason: 'the engine still held b2 at 42 s');
+      engine.streamGate!.complete();
+      await opening;
+      expect(engine.position, const Duration(seconds: 900));
+      await pc.switchBook('b2');
+      expect(row(store), 'u2/900000/$oldStamp');
+      await pc.dispose();
+    });
+
+    // A save that started before the load and landed during it: the restored
+    // or pulled point is not what the store holds any more.
+    test(
+        'a save that lands during a pulled load is not forgotten: switchBook '
+        'saves the point the player is at', () async {
+      final engine = FakeAudioEngine();
+      final store = HeldWriteStore()..map['b1'] = local;
+      final pc = await player(engine, store);
+      await pc.openBook('b1');
+      await pc.seekTo(const Duration(seconds: 130));
+      final hold = store.hold = Completer<void>();
+      final saving = pc.saveNow();
+      store.map['b1'] = pulled; // what a resume-sync pull writes
+      engine.streamGate = Completer<void>();
+      final applying = pc.applyPulledResume('b1');
+      await settle();
+      hold.complete();
+      await saving;
+      expect(row(store), 'u1/130000/$oldStamp');
+      engine.streamGate!.complete();
+      await applying;
+      expect(pc.currentChapterUuid, 'u2');
+      expect(engine.position, const Duration(seconds: 900));
+      await pc.switchBook('b2');
+      expect(row(store), startsWith('u2/900000/'));
+      await pc.dispose();
+    });
+
+    test(
+        'a save that lands during a pulled load that fails is not forgotten: '
+        'switchBook saves the point the player is back at', () async {
+      final engine = FakeAudioEngine();
+      final store = HeldWriteStore()..map['b1'] = local;
+      final pc = await player(engine, store);
+      await pc.openBook('b1');
+      await pc.seekTo(const Duration(seconds: 130));
+      final hold = store.hold = Completer<void>();
+      final saving = pc.saveNow(); // writes 130 s, held
+      await pc.seekTo(const Duration(seconds: 100)); // back to the opened point
+      store.map['b1'] = pulled;
+      engine.streamGate = Completer<void>();
+      final applying = pc.applyPulledResume('b1');
+      await settle();
+      hold.complete();
+      await saving;
+      expect(row(store), 'u1/130000/$oldStamp');
+      engine.streamGate!.completeError(Exception('stream load failed'));
+      await applying;
+      expect(pc.currentChapterUuid, 'u1');
+      expect(engine.position, const Duration(seconds: 100));
+      await pc.switchBook('b2');
+      expect(row(store), 'u1/100000/$oldStamp');
+      await pc.dispose();
+    });
+
+    test(
+        'a save that lands during openBook\'s load is not forgotten: '
+        'switchBook saves the point the player is at', () async {
+      final engine = FakeAudioEngine();
+      final store = HeldWriteStore()..map['b1'] = local;
+      final pc = await player(engine, store);
+      await pc.openBook('b1');
+      await pc.seekTo(const Duration(seconds: 130));
+      final hold = store.hold = Completer<void>();
+      final saving = pc.saveNow();
+      store.map['b1'] = pulled;
+      engine.streamGate = Completer<void>();
+      final opening = pc.openBook('b1'); // a re-open, e.g. from car browse
+      await settle();
+      hold.complete();
+      await saving;
+      expect(row(store), 'u1/130000/$oldStamp');
+      engine.streamGate!.complete();
+      await opening;
+      expect(pc.currentChapterUuid, 'u2');
+      expect(engine.position, const Duration(seconds: 900));
+      await pc.switchBook('b2');
+      expect(row(store), startsWith('u2/900000/'));
+      await pc.dispose();
+    });
+
+    test(
+        'a pulled load superseded during its setSpeed does not seek the '
+        'chapter the user started', () async {
+      final engine = SpeedGateEngine();
+      final store = MemPlaybackStore()..map['b1'] = local;
+      final pc = await player(engine, store);
+      await pc.setSpeed(1.25);
+      final sync = syncFor(pc, store, web());
+      await pc.openBook('b1');
+      final gate = engine.speedGate = Completer<void>();
+      final syncing = sync.syncBook('b1');
+      await settle();
+      expect(pc.currentChapterUuid, 'u2', reason: 'the pulled load is held');
+      await pc.playChapter('u1'); // the user starts chapter 1 from the top
+      expect(pc.playing, isTrue);
+      engine.calls.clear();
+      gate.complete();
+      await syncing;
+      expect(engine.calls.where((c) => c.startsWith('seek')), isEmpty);
+      expect(pc.currentChapterUuid, 'u1');
+      expect(engine.position, Duration.zero);
+      await pc.dispose();
+    });
+  });
+
+  // runActivateBook's switch path, over a real player and sync service.
+  group('switching book after a pull (#4722)', () {
+    const oldStamp = '2026-06-01T10:00:00.000Z';
+    const pulledStamp = '2026-06-07T20:00:00.000Z';
+    const local = PlaybackPoint(
+        chapterUuid: 'u1', positionMs: 100000, listenedAt: oldStamp);
+    const chapters = [
+      PlayableChapter(uuid: 'u1', path: '/b1/u1.mp3'),
+      PlayableChapter(
+          uuid: 'u2',
+          path: '/b1/u2.mp3',
+          audioUrl: '/api/books/b1/chapters/2/audio.mp3'),
+    ];
+    const other = [PlayableChapter(uuid: 'v1', path: '/b2/v1.mp3')];
+
+    Future<PlayerController> player(FakeAudioEngine engine,
+        MemPlaybackStore store, {required bool streamOn}) async {
+      final fs = InMemoryFileStore();
+      await fs.writeBytes('/b1/u1.mp3', const [0]);
+      await fs.writeBytes('/b2/v1.mp3', const [0]);
+      return PlayerController(
+        audioEngine: engine,
+        playbackStore: store,
+        playlistLoader: (bookId) async => bookId == 'b1' ? chapters : other,
+        clock: () => DateTime.utc(2026, 6, 8, 9),
+        streaming: StreamingConfig(
+          fileStore: fs,
+          streamOverLan: () => streamOn,
+          onHomeLan: () async => true,
+          urlResolver: (path) => Uri.parse('https://lan:8443$path'),
+          proxy: FakeProxy(),
+          onRepairNeeded: () {},
+        ),
+      );
+    }
+
+    ResumeSyncService syncFor(PlayerController pc, MemPlaybackStore store) =>
+        ResumeSyncService(
+            progressApi: FakeProgressApi(const RemoteProgress(
+                chapterUuid: 'u2',
+                chapterId: 2,
+                currentSec: 900,
+                updatedAt: pulledStamp)),
+            playbackStore: store,
+            chapterIdResolver: (_, uuid) async => uuid == 'u2' ? 2 : 1,
+            onPulled: pc.applyPulledResume);
+
+    Future<void> activate(PlayerController pc, String bookId,
+            {required Future<void> Function(String) syncBook,
+            required Future<void> Function(String) syncLeavingBook}) =>
+        runActivateBook(
+          bookId: bookId,
+          title: '',
+          artPath: '',
+          currentBookId: pc.currentBookId,
+          ensureDetail: (_) async {},
+          coverThumbPath: (_) async => null,
+          saveIfChanged: pc.saveIfChanged,
+          syncBook: syncBook,
+          syncLeavingBook: syncLeavingBook,
+          switchBook: (b, t, a) => pc.switchBook(b, bookTitle: t, artPath: a),
+          openBook: (b, t, a) => pc.openBook(b, bookTitle: t, artPath: a),
+          markPlayed: (_) async {},
+        );
+
+    String row(MemPlaybackStore store) {
+      final p = store.map['b1']!;
+      return '${p.chapterUuid}/${p.positionMs}/${p.listenedAt}';
+    }
+
+    test(
+        'offline, a pulled row the player could not adopt survives the '
+        'switch', () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = local;
+      final pc = await player(engine, store, streamOn: false);
+      await pc.openBook('b1');
+      await syncFor(pc, store).syncBook('b1'); // u2 cannot load
+      expect(pc.currentChapterUuid, 'u1');
+      Future<void> offline(String _) async => throw Exception('offline');
+
+      await activate(pc, 'b2', syncBook: offline, syncLeavingBook: offline);
+
+      expect(pc.currentBookId, 'b2');
+      expect(row(store), 'u2/900000/$pulledStamp');
+      await pc.dispose();
+    });
+
+    test(
+        'the outgoing book\'s sync writes its pulled row but never loads it '
+        'into the player', () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore()..map['b1'] = local;
+      final pc = await player(engine, store, streamOn: true);
+      await pc.openBook('b1');
+      final sync = syncFor(pc, store);
+      final shown = <String>[];
+      pc.nowPlayingStream.listen((n) => shown.add(n!.id));
+      engine.calls.clear();
+
+      await activate(pc, 'b2',
+          syncBook: sync.syncBook,
+          syncLeavingBook: (b) => sync.syncBook(b, applyPull: false));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(engine.calls, ['set:/b2/v1.mp3']);
+      expect(shown, ['v1']);
+      expect(row(store), 'u2/900000/$pulledStamp');
+      await pc.dispose();
+    });
+  });
+
+  group('saveIfChanged (#4722)', () {
+    const localStamp = '2026-06-01T10:00:00.000Z';
+    const local = PlaybackPoint(
+        chapterUuid: 'u1', positionMs: 100000, listenedAt: localStamp);
+
+    test('unchanged since the open: writes nothing', () async {
+      final engine = FakeAudioEngine();
+      final store = GatedStore()..map['A'] = local;
+      final pc = make(engine, store, playlists: {'A': playlistB1});
+      await pc.openBook('A');
+      await pc.saveIfChanged();
+      expect(store.writes, isEmpty);
+      await pc.dispose();
+    });
+
+    test('moved since the open: saves', () async {
+      final engine = FakeAudioEngine();
+      final store = GatedStore()..map['A'] = local;
+      final pc = make(engine, store, playlists: {'A': playlistB1});
+      await pc.openBook('A');
+      await pc.seekTo(const Duration(seconds: 130));
+      await pc.saveIfChanged();
+      expect(store.writes, ['130000@$localStamp']);
       await pc.dispose();
     });
   });

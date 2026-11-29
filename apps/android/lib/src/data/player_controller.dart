@@ -257,6 +257,10 @@ class PlayerController {
   /// what lets [switchBook] skip a save with nothing new in it (#4722).
   ({String book, String uuid, int ms})? _lastSaved;
 
+  /// Bumped by every save that sets [_lastSaved]. A load that restores or
+  /// adopts a point adopts it as saved only if no save landed meanwhile (#4722).
+  int _saveCount = 0;
+
   /// One future per chapter load in flight that a pull did not start, completing
   /// when that load ends, successfully or not (see [_trackLoad]).
   final Set<Future<void>> _loads = {};
@@ -400,8 +404,12 @@ class PlayerController {
     // starts fresh — _loadIndex's own reset only fires on non-last chapters,
     // which misses single-chapter books where index 0 == length-1 always.
     _bookFinishEmitted = false;
+    final saves = _saveCount;
     await _loadIndex(index, seekMs: saved?.positionMs ?? 0, userInitiated: true);
-    if (saved != null && _bookId == bookId) {
+    if (saved != null &&
+        _bookId == bookId &&
+        _saveCount == saves &&
+        !_playedSinceSave) {
       _lastSaved =
           (book: bookId, uuid: saved.chapterUuid, ms: saved.positionMs);
     }
@@ -432,11 +440,18 @@ class PlayerController {
           ? Duration(milliseconds: (c.durationSec! * 1000).round())
           : null,
     ));
-    final loaded = await _loadSource(c, userInitiated: userInitiated);
-    if (loaded) {
+    final (:loaded, :gen) =
+        await _loadSource(c, userInitiated: userInitiated);
+    // A newer load that started meanwhile owns the engine: none of this is
+    // for its chapter (#4722).
+    if (loaded && gen == _streamGen) {
       if (_speed != 1.0) await _engine.setSpeed(_speed); // persist across chapters
-      if (_boostDb > 0) await _engine.setVolumeBoost(_boostDb);
-      if (seekMs > 0) await _engine.seek(Duration(milliseconds: seekMs));
+      if (_boostDb > 0 && gen == _streamGen) {
+        await _engine.setVolumeBoost(_boostDb);
+      }
+      if (seekMs > 0 && gen == _streamGen) {
+        await _engine.seek(Duration(milliseconds: seekMs));
+      }
     }
     // Measure the autosave interval from load time, so we don't persist on the
     // very first position tick.
@@ -450,10 +465,12 @@ class PlayerController {
     return loaded;
   }
 
-  /// Loads the chapter's playback source. Returns true iff a source was actually
-  /// set on the engine (local file or a live stream); false for `needsDownload`,
-  /// a null `audioUrl`, or a failed stream — callers skip `play()` on false.
-  Future<bool> _loadSource(PlayableChapter c, {required bool userInitiated}) async {
+  /// Loads the chapter's playback source. `loaded` is true iff a source was
+  /// actually set on the engine (local file or a live stream); false for
+  /// `needsDownload`, a null `audioUrl`, or a failed stream — callers skip
+  /// `play()` on false. `gen` is this load's stream generation.
+  Future<({bool loaded, int gen})> _loadSource(PlayableChapter c,
+      {required bool userInitiated}) async {
     // Every load opens a new stream generation and provisionally clears the
     // confirmed-stream marker: a LATE error from the OUTGOING stream (arriving
     // while this source loads) then reads a null/superseded gen and is ignored,
@@ -465,18 +482,18 @@ class PlayerController {
     if (cfg == null) {
       await _engine.setFilePath(c.path); // legacy: offline-first only
       _markHeld(gen);
-      return true;
+      return (loaded: true, gen: gen);
     }
     switch (await _resolveSource(cfg, c)) {
       case PlaybackSource.localFile:
         await _engine.setFilePath(c.path);
         _markHeld(gen);
-        return true;
+        return (loaded: true, gen: gen);
       case PlaybackSource.lanStream:
         final audioUrl = c.audioUrl;
         if (audioUrl == null) {
           if (userInitiated) _notifyDownloadToPlay();
-          return false;
+          return (loaded: false, gen: gen);
         }
         await cfg.proxy.start(); // first bind, on demand
         final loopback = cfg.proxy.register(upstream: cfg.urlResolver(audioUrl));
@@ -487,14 +504,14 @@ class PlayerController {
           // during the await.
           if (gen == _streamGen) _streamingGen = gen;
           _markHeld(gen);
-          return true;
+          return (loaded: true, gen: gen);
         } catch (_) {
           _handleStreamFailure(gen); // initial-load throw channel (§6/§7)
-          return false;
+          return (loaded: false, gen: gen);
         }
       case PlaybackSource.needsDownload:
         if (userInitiated) _notifyDownloadToPlay(); // else auto-advance: halt quietly
-        return false;
+        return (loaded: false, gen: gen);
     }
   }
 
@@ -591,8 +608,13 @@ class PlayerController {
   /// resume-sync pull may have put a remote stamp in the store, and re-stamping
   /// the local position with it would make the next sync a tie. No await before
   /// the write, so call order is preserved.
+  ///
+  /// Nothing is written while the engine does not hold the current chapter
+  /// (a load in flight, or one that failed): its position belongs to another
+  /// source, and [uuid] would label it wrongly (#4722).
   Future<void> _persist(
       String book, String uuid, int positionMs, DateTime now) async {
+    if (!_holdsChapter) return;
     final played = _playedSinceSave;
     final prevStamp = _lastListenedAt;
     final iso =
@@ -614,7 +636,14 @@ class PlayerController {
     }
     if (_bookId == book) {
       _lastSaved = (book: book, uuid: uuid, ms: positionMs);
+      _saveCount++;
     }
+  }
+
+  /// [saveNow], unless nothing has changed since the last save — so a pulled
+  /// row the player could not adopt is not overwritten (#4722).
+  Future<void> saveIfChanged() async {
+    if (!_unchangedSinceSave()) await saveNow();
   }
 
   /// True only when nothing has played since the last save and the engine still
@@ -635,7 +664,7 @@ class PlayerController {
   /// [artPath] flow to the media session so the lock-screen/car metadata
   /// updates on every switch (app-21).
   Future<void> switchBook(String bookId, {String bookTitle = '', String? artPath}) async {
-    if (!_unchangedSinceSave()) await saveNow();
+    await saveIfChanged();
     // fs-16: flush the prior book's accumulated stats before retargeting.
     final acc = _accumulator;
     if (acc != null) {
@@ -706,6 +735,7 @@ class PlayerController {
     final fromMs = _engine.position.inMilliseconds;
     final played = _playedSinceSave;
     final lastSaved = _lastSaved;
+    final saves = _saveCount;
     // So a save during the load writes the held stamp. Audio playing meanwhile
     // sets this again.
     _playedSinceSave = false;
@@ -724,11 +754,16 @@ class PlayerController {
       if (_bookId != bookId) return;
       // A reopen or a newer load: the player is theirs now.
       final superseded = _openingCount > 0 || gen != _streamGen;
+      // A save or play since the load began is newer than the record taken
+      // before it: keep what that save left, so switchBook does not skip.
+      bool untouched() => _saveCount == saves && !_playedSinceSave;
       // A stream that failed since it loaded was not taken either.
       if (loaded && !superseded && _holdsChapter) {
-        _lastListenedAt = saved.listenedAt;
-        _lastSaved =
-            (book: bookId, uuid: saved.chapterUuid, ms: saved.positionMs);
+        if (untouched()) {
+          _lastListenedAt = saved.listenedAt;
+          _lastSaved =
+              (book: bookId, uuid: saved.chapterUuid, ms: saved.positionMs);
+        }
         if (index < fromIndex) _bookReplayed.add(bookId);
         return;
       }
@@ -738,7 +773,7 @@ class PlayerController {
           await _loadIndex(fromIndex, seekMs: fromMs, signalReplay: false);
           if (_bookId != bookId) return;
         }
-        _lastSaved = lastSaved;
+        if (untouched()) _lastSaved = lastSaved;
       }
       _playedSinceSave = _playedSinceSave || played;
     } finally {
@@ -769,7 +804,8 @@ class PlayerController {
     // Re-broadcast first so the UI/media session update even when no accumulator
     // is wired (the early-return below is stats-only).
     if (!_playing.isClosed) _playing.add(isPlaying);
-    if (isPlaying) {
+    // Playing while a chapter loads is not listening to it (#4722).
+    if (isPlaying && _holdsChapter) {
       _playedSinceSave = true;
       _lastPlayingAt = _now();
     }
@@ -810,7 +846,7 @@ class PlayerController {
     }
     // Listening since the last save, whether or not this tick autosaves — so a
     // pause/saveNow between autosaves stamps its own time (#4650).
-    if (_engine.playing && book != null) {
+    if (_engine.playing && book != null && _holdsChapter) {
       _playedSinceSave = true;
       _lastPlayingAt = _now();
     }
