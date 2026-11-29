@@ -980,6 +980,18 @@ describe('replay of a chain (R9-3, E10)', () => {
     expect(pending(book).map((p) => p.id)).toEqual([entryId(first.takeId)]);
   });
 
+  it('reconcileSlug goes on to the journal a rolled-back one named, so its parked stamp is thrown', async () => {
+    const { book, oneName } = await twoJournals(journalWritten('install'), true);
+    faults.rename = (_from, to) => (basename(to) === 'state.json' ? fsError('EACCES') : undefined);
+
+    await expect(reconcile(book)).rejects.toMatchObject({ code: 'EACCES' });
+
+    expect(names(book.audio, '.take-journal.')).toEqual([oneName]);
+    faults.rename = null;
+    await reconcile(book);
+    expect(names(book.audio, '.take-journal.')).toEqual([]);
+  });
+
   it('J2 unreadable (EBUSY): replay throws and touches no file', async () => {
     const { book, twoName } = await twoJournals(journalWritten('cleanup'), true);
     /* An unparseable journal beside them is left too: nothing is acted on until every one reads. */

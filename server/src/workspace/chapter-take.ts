@@ -1319,8 +1319,9 @@ async function segmentsDescribeLiveAudio(
     so an orphan previous segments file is gone before a live file can be made
     previous beside it.
 
-    The replay and the sweep read `listing` (the span's shared one), or one this
-    call lists itself. An error the replay parked is thrown, and nothing below
+    The replay reads `listing` (the span's shared one), or one this call lists
+    itself, and lists again after each roll-back until the slug settles; the sweep
+    reads the last of them. An error the replay parked is thrown, and nothing below
     runs: the journal's entry point fails loud. `migrate: false` replays and
     stops there, for a slug whose take is about to be replaced whole (R8-5).
 
@@ -1349,8 +1350,14 @@ export async function reconcileSlug(
   opts: { restamp?: boolean; migrate?: boolean; listing?: TakeJournalListing } = {},
 ): Promise<void> {
   assertHeld(handle, 'reconcileSlug');
-  const listing = opts.listing ?? (await listTakeJournals(handle));
-  const replayed = await replaySlugJournals(handle, slug, listing);
+  let listing = opts.listing ?? (await listTakeJournals(handle));
+  let replayed = await replaySlugJournals(handle, slug, listing);
+  /* A rolled-back journal leaves the ones it named in charge (R10-3): decide
+     them too, each from a fresh listing, so no caller goes on past a pending one. */
+  while (replayed.result === 'rolled-back') {
+    listing = await listTakeJournals(handle);
+    replayed = await replaySlugJournals(handle, slug, listing);
+  }
   if (replayed.result === 'parked') throw replayed.error;
   if (opts.migrate === false) return;
   await sweepSlug(handle, slug, listing);
