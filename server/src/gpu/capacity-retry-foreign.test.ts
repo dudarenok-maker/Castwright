@@ -191,6 +191,25 @@ describe('outside-usage phase', () => {
     expect(later.posts[0].headers).toEqual({ [REFUSE]: 'refuse' });
   });
 
+  it('N consecutive /synthesize-style calls inside one cool-down window cost exactly one phase and one log line', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const evictEndpointsForeign = vi.fn(async () => ({ attempted: 0, unloaded: 0 }));
+    const N = 6;
+    const firstPosts: Post[] = [];
+    for (let i = 0; i < N; i++) {
+      // A resident engine with no weights credit: the sidecar would refuse every call advisorily
+      // unless the card is allowed. Only the first (un-allowed) post draws the refusal.
+      const s = scripted(i === 0 ? [() => foreign(), ok] : [ok]);
+      await withCapacityRetry(s.doPost, opts({ evictEndpointsForeign }));
+      firstPosts.push(s.posts[0]);
+      vi.advanceTimersByTime(1_000);
+    }
+    expect(evictEndpointsForeign).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('held outside Castwright'))).toHaveLength(1);
+    for (const p of firstPosts.slice(1)) expect(p.headers).toEqual({ [REFUSE]: 'refuse', [ALLOW]: K });
+  });
+
   it('the log line has no parenthetical when there are no endpoint notes', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { doPost } = scripted([() => foreign(K, 1_234.6), ok]);
@@ -276,7 +295,8 @@ describe('Ollama lever', () => {
     const helps = vi.fn(async () => true);
     const evict = await run({ analyzerEvictWouldHelp: helps });
     expect(evict).toHaveBeenCalledTimes(1);
-    expect(helps).toHaveBeenCalledWith(2_000, 500); // K's driverFreeMb, not freeMb (6000)
+    // K's driverFreeMb, not freeMb (6000); neededMb (2000) + the 512 MiB reserve-cushion margin
+    expect(helps).toHaveBeenCalledWith(2_512, 500);
   });
 
   it('is NOT evicted when evicting would not help on the driver figure', async () => {

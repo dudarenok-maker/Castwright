@@ -136,6 +136,11 @@ export const OUTSIDE_PHASE_BUDGET_MS = 25_000;
 /** How long to wait for the card to show an unload before re-posting. */
 export const OUTSIDE_WAIT_MS = 3_000;
 const OUTSIDE_WAIT_POLL_MS = 250;
+/* The refusal's `neededMb` EXCLUDES the sidecar's per-card reserve cushion (min(5% of the card,
+   GPU_RESERVE_MB=500), about 410 MiB on an 8 GB card), so "driverFree + freed >= neededMb" is
+   optimistic by up to that much. Added to neededMb when judging whether a lever could help; the
+   bounded fall-through covers the rest, so the sidecar's exact arithmetic is not reproduced. */
+const OUTSIDE_RESERVE_MARGIN_MB = 512;
 /* The Allow header is capped at 128 chars by the sidecar; eight `cuda:NN` entries stay well inside. */
 const FOREIGN_COOLDOWN_MAX = 8;
 const DEVICE_KEY_RE = /^(cuda|rocm):\d{1,2}$/;
@@ -497,7 +502,7 @@ export async function withCapacityRetry(
       throwIfAborted();
       const declared = expectedAnalyzerDevice();
       const onThisCard = singleCuda || (/^\d+$/.test(declared) && `cuda:${Number(declared)}` === K);
-      if (residency.totalVramMb > 0 && onThisCard && (await analyzerEvictWouldHelp(noCap.neededMb, before))) {
+      if (residency.totalVramMb > 0 && onThisCard && (await analyzerEvictWouldHelp(noCap.neededMb + OUTSIDE_RESERVE_MARGIN_MB, before))) {
         outsideOllamaDone = true;
         await evictOllama();
         throwIfAborted();
