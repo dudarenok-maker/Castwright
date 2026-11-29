@@ -11,7 +11,7 @@ import {
   AnalyzerCapabilityRejectedError,
   AnalyzerEndpointMissingError,
   AnalyzerHttpError,
-  ENDPOINT_404_BASE_URL_HINT,
+  endpoint404Hint,
   AnalyzerReasoningUnavailableError,
 } from './errors.js';
 import { estimateInputTokens } from './runner/prompt.js';
@@ -289,7 +289,8 @@ export class ModelTestControlFailedError extends Error {
     readonly modelId: string,
     detail: string,
   ) {
-    super(`The control request to ${modelId} failed, so nothing could be tested: ${detail} Nothing was recorded; any earlier test result is kept.`);
+    /* The id is capped in the sentence so the route's overall cap can never cut the Base URL hint or the closing line (#4980). */
+    super(`The control request to ${modelId.slice(0, 200)} failed, so nothing could be tested: ${detail} Nothing was recorded; any earlier test result is kept.`);
     this.name = 'ModelTestControlFailedError';
   }
 }
@@ -495,8 +496,7 @@ export async function runModelTest(
   } catch (err) {
     if (err instanceof AnalysisAbortedError) throw err;
     /* #4980: the hint is appended after the cap, so a long body excerpt cannot cut it off. */
-    const baseUrlHint = err instanceof AnalyzerHttpError && err.transport === 'openai' && err.httpStatus === 404 ? ` ${ENDPOINT_404_BASE_URL_HINT}` : '';
-    throw new ModelTestControlFailedError(input.modelId, `${redact(err instanceof Error ? err.message : String(err)).slice(0, 500)}${baseUrlHint}`);
+    throw new ModelTestControlFailedError(input.modelId, `${redact(err instanceof Error ? err.message : String(err)).slice(0, 500)}${endpoint404Hint(err)}`);
   }
 
   /* Step 2 — the level step (P7): `off` mode, differing from the control only in `reasoning`. */

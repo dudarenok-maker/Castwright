@@ -999,6 +999,16 @@ describe('classifyAnalysisFailure — unreachable and endpoint final errors (#30
     },
   );
 
+  it('endpoint AnalyzerHttpError(404) redacts a secret in the body excerpt before the hint is added (M5)', () => {
+    _setUserSettingsCacheForTest({ geminiApiKey: 'AIzaSy-taxonomy-secret-2' });
+    const body = '{"error":{"message":"not found for key AIzaSy-taxonomy-secret-2"}}';
+    const r = classifyAnalysisFailure(new AnalyzerHttpError('openai', 404, body, `raw ${body}`), 'Endpoint lab (qwen3:30b)');
+    expect(r.userMessage).toContain('returned HTTP 404: {"error":{"message":"not found for key [redacted]"}} The Base URL or the model name');
+    expect(`${r.userMessage}
+${r.detail}
+${r.remediation}`).not.toContain('AIzaSy-taxonomy-secret-2');
+  });
+
   it('endpoint AnalyzerHttpError(404) → the usual message plus the Base URL hint (#4980)', () => {
     const r = classifyAnalysisFailure(new AnalyzerHttpError('openai', 404, '404 page not found', 'raw'), 'Endpoint lab (qwen3:30b)');
     expect(r.code).toBe('unknown');

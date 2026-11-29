@@ -76,6 +76,12 @@ export class AnalyzerHttpError extends Error {
   }
 }
 
+/** The Base URL hint (with its leading space) for an endpoint's HTTP 404, else ''. One helper for every surface
+    that reports an endpoint failure to the user, so the sentence is never copied. */
+export function endpoint404Hint(err: unknown): string {
+  return err instanceof AnalyzerHttpError && err.transport === 'openai' && err.httpStatus === 404 ? ` ${ENDPOINT_404_BASE_URL_HINT}` : '';
+}
+
 /* Raised by the stage runner (runner/finish.ts) when the model stopped because it hit
    its OUTPUT budget mid-response, not because it finished — Gemini surfaces
    this as `finishReason: 'MAX_TOKENS'`, Ollama as `done_reason: 'length'`.

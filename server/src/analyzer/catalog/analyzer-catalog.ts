@@ -5,7 +5,7 @@
 import OpenAI, { APIConnectionError, APIConnectionTimeoutError, APIError, APIUserAbortError } from 'openai';
 import { Agent } from 'undici';
 import { configValue } from '../../config/resolver.js';
-import { AnalysisAbortedError, AnalyzerHttpError, ENDPOINT_404_BASE_URL_HINT, AnalyzerTransportError, sanitizeCauseCode } from '../errors.js';
+import { AnalysisAbortedError, AnalyzerHttpError, ENDPOINT_404_BASE_URL_HINT, endpoint404Hint, AnalyzerTransportError, sanitizeCauseCode } from '../errors.js';
 import { getCachedUserSettings, getResolvedGeminiApiKey, type UserSettings } from '../../workspace/user-settings.js';
 /* #3192 moved the Ollama URL resolver into its own leaf (env → Advanced override → default). */
 import { getResolvedOllamaUrl } from '../../config/ollama-resolved.js';
@@ -120,6 +120,10 @@ async function listOllamaTags(url: string): Promise<Array<{ name: string; digest
 
 type OpenAIClientOptions = NonNullable<ConstructorParameters<typeof OpenAI>[0]>;
 
+/** A 2xx answer that is not a model list (#4980 D6). Its message carries no hint: listingErrorMessage appends
+    ENDPOINT_404_BASE_URL_HINT after its 300-character cap, so a long server text cannot cut it off. */
+class NotAModelListError extends Error {}
+
 async function listEndpoint(baseUrl: string, apiKey: string | null, signal?: AbortSignal): Promise<Array<Record<string, unknown>>> {
   const client = new OpenAI({
     baseURL: baseUrl,
@@ -140,7 +144,9 @@ async function listEndpoint(baseUrl: string, apiKey: string | null, signal?: Abo
   try {
     /* The raw body, not the SDK's page: a page built from `{"error": …}` has no `data` and iterates as an
        empty list, which would read as a server with no models (#4980, LM Studio answers 200 to any route). */
-    body = await client.models.list(signal ? { signal } : undefined).asResponse().then((r) => r.json());
+    const res = await client.models.list(signal ? { signal } : undefined).asResponse();
+    /* A 200 that is not JSON (an SPA fallback or a proxy page) is a body with no `data`, like any other non-list. */
+    body = await res.json().catch(() => null);
   } catch (err) {
     throw rebuildListingError(err, apiKey);
   }
@@ -148,8 +154,8 @@ async function listEndpoint(baseUrl: string, apiKey: string | null, signal?: Abo
   if (!Array.isArray(data)) {
     const said = (body as { error?: unknown } | null)?.error;
     const excerpt = typeof said === 'string' ? said : said && typeof (said as { message?: unknown }).message === 'string' ? (said as { message: string }).message : '';
-    throw new Error(
-      `The server answered 200 but did not answer with a model list${excerpt ? ` (${redactKnownSecrets(excerpt, [apiKey, ...knownAnalyzerSecrets()]).slice(0, 200)})` : ''}. ${ENDPOINT_404_BASE_URL_HINT}`,
+    throw new NotAModelListError(
+      `The server answered 200 but did not answer with a model list${excerpt ? ` (${redactKnownSecrets(excerpt, [apiKey, ...knownAnalyzerSecrets()]).slice(0, 200)})` : ''}.`,
     );
   }
   return data.filter((m): m is Record<string, unknown> => typeof m === 'object' && m !== null);
@@ -167,7 +173,7 @@ function rebuildListingError(err: unknown, apiKey: string | null): Error {
   if (err instanceof APIUserAbortError) return new AnalysisAbortedError('Endpoint model listing aborted.');
   if (err instanceof APIError && !(err instanceof APIConnectionError) && typeof err.status === 'number') {
     const excerpt = redactKnownSecrets(err.message, secrets).slice(0, 300);
-    return new AnalyzerHttpError('openai', err.status, excerpt, err.status === 404 ? `${excerpt} ${ENDPOINT_404_BASE_URL_HINT}` : excerpt);
+    return new AnalyzerHttpError('openai', err.status, excerpt, excerpt);
   }
   const codes: string[] = [];
   let cur: unknown = err;
@@ -242,7 +248,9 @@ export function listingErrorMessage(err: unknown, secrets: ReadonlyArray<string 
     }
     cur = (cur as { cause?: unknown }).cause;
   }
-  return redactKnownSecrets(err instanceof Error ? err.message : String(err), secrets).slice(0, 300);
+  /* #4980: the Base URL hint goes on AFTER the cap, so a long server page cannot truncate or drop it. */
+  const hint = err instanceof NotAModelListError ? ` ${ENDPOINT_404_BASE_URL_HINT}` : endpoint404Hint(err);
+  return `${redactKnownSecrets(err instanceof Error ? err.message : String(err), secrets).slice(0, 300)}${hint}`;
 }
 
 async function cachedListing(

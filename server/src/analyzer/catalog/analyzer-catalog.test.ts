@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { inspect } from 'node:util';
 import { readFileSync } from 'node:fs';
-import { AnalyzerHttpError, AnalyzerTransportError } from '../errors.js';
+import { AnalyzerHttpError, AnalyzerTransportError, ENDPOINT_404_BASE_URL_HINT } from '../errors.js';
 import {
   buildAnalyzerCatalog,
   previewEndpointModels,
@@ -135,6 +135,14 @@ describe('buildAnalyzerCatalog', () => {
     expect(group.status).toBe('error');
     expect(group.error).toContain('[redacted]');
     expect(group.error).not.toContain(KEY);
+  });
+
+  it('a 404 listing with a long server page still ends with the whole Base URL hint in the group error (S3)', async () => {
+    const page = `404 ${'<html>Not Found </html>'.repeat(40)}`;
+    const d = deps({ listEndpoint: vi.fn(async () => { throw new AnalyzerHttpError('openai', 404, page.slice(0, 300), page.slice(0, 300)); }) });
+    const group = (await buildAnalyzerCatalog({ refresh: false }, d)).groups[2];
+    expect(group.status).toBe('error');
+    expect(group.error!.endsWith(ENDPOINT_404_BASE_URL_HINT)).toBe(true);
   });
 
   it('a failed Ollama listing keeps the group, marked error, without models (installed-only)', async () => {
@@ -401,11 +409,12 @@ describe('DEFAULT_CATALOG_DEPS.listEndpoint over a real socket', () => {
     });
     await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
     const { port } = server.address() as AddressInfo;
-    const err = await DEFAULT_CATALOG_DEPS.listEndpoint(`http://127.0.0.1:${port}`, null).then(() => null, (e: unknown) => e as Error);
-    expect(err).not.toBeNull();
-    expect(err!.message).toContain('did not answer with a model list');
-    expect(err!.message).toContain('Unexpected endpoint or method');
-    expect(err!.message).toContain('The Base URL or the model name is the likely cause');
+    /* The hint is added by listingErrorMessage, after its cap, so the user-facing text is read through the preview. */
+    const out = await previewEndpointModels({ baseUrl: `http://127.0.0.1:${port}`, apiKey: null });
+    expect(out.status).toBe('failed');
+    expect(out.error).toContain('did not answer with a model list');
+    expect(out.error).toContain('Unexpected endpoint or method');
+    expect(out.error!.endsWith(ENDPOINT_404_BASE_URL_HINT)).toBe(true);
   });
 
   it('a 200 with no data array is a failed listing, but {"data": []} (a server with no models) is an empty list (#4980)', async () => {
@@ -421,6 +430,45 @@ describe('DEFAULT_CATALOG_DEPS.listEndpoint over a real socket', () => {
     expect(await DEFAULT_CATALOG_DEPS.listEndpoint(`http://127.0.0.1:${port}/v1`, null)).toEqual([]);
   });
 
+  it('a 404 listing whose server page is 300+ characters still ends with the whole hint through previewEndpointModels (S3)', async () => {
+    server = createServer((_req, res) => {
+      res.writeHead(404, { 'content-type': 'text/html' });
+      res.end(`<html><body>${'Not Found here. '.repeat(40)}</body></html>`);
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    const { port } = server.address() as AddressInfo;
+    const out = await previewEndpointModels({ baseUrl: `http://127.0.0.1:${port}`, apiKey: null });
+    expect(out.status).toBe('failed');
+    expect(out.error!.endsWith(ENDPOINT_404_BASE_URL_HINT)).toBe(true);
+    expect(out.error).toContain('404');
+  });
+
+  it('a 200 whose body is not JSON (an HTML page) is the D6 failure with the hint, not a bare transport message (M1)', async () => {
+    server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<html><body>Welcome to the dashboard</body></html>');
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    const { port } = server.address() as AddressInfo;
+    const out = await previewEndpointModels({ baseUrl: `http://127.0.0.1:${port}`, apiKey: null });
+    expect(out.status).toBe('failed');
+    expect(out.error).toContain('did not answer with a model list');
+    expect(out.error).not.toContain('Endpoint model listing failed');
+    expect(out.error!.endsWith(ENDPOINT_404_BASE_URL_HINT)).toBe(true);
+  });
+
+  it('the D6 message keeps its hint whole even for a long server error (S3)', async () => {
+    server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Unexpected endpoint or method. '.repeat(30) }));
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    const { port } = server.address() as AddressInfo;
+    const out = await previewEndpointModels({ baseUrl: `http://127.0.0.1:${port}`, apiKey: null });
+    expect(out.error).toContain('Unexpected endpoint or method');
+    expect(out.error!.endsWith(ENDPOINT_404_BASE_URL_HINT)).toBe(true);
+  });
+
   it('a 404 listing keeps the server text and adds the Base URL / model name hint (#4980)', async () => {
     server = createServer((_req, res) => {
       res.writeHead(404, { 'content-type': 'text/plain' });
@@ -428,9 +476,9 @@ describe('DEFAULT_CATALOG_DEPS.listEndpoint over a real socket', () => {
     });
     await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
     const { port } = server.address() as AddressInfo;
-    const err = await DEFAULT_CATALOG_DEPS.listEndpoint(`http://127.0.0.1:${port}`, null).then(() => null, (e: unknown) => e as Error);
-    expect(err!.message).toContain('404');
-    expect(err!.message).toContain('The Base URL or the model name is the likely cause');
+    const out = await previewEndpointModels({ baseUrl: `http://127.0.0.1:${port}`, apiKey: null });
+    expect(out.error).toContain('404');
+    expect(out.error!.endsWith(ENDPOINT_404_BASE_URL_HINT)).toBe(true);
   });
 
   it('sends the key as a Bearer token when one is given', async () => {
