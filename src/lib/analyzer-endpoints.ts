@@ -17,6 +17,20 @@ export function defaultGpuForBaseUrl(baseUrl: string): 'any' | 'none' {
   }
 }
 
+/** #4980 — the Base URL route tails the server refuses at save (BASE_URL_ROUTE_SUFFIXES in
+    server/src/workspace/analyzer-endpoints.ts; a test pins the pair). Shared by the endpoint form and the mock API. */
+export const BASE_URL_ROUTE_SUFFIXES = ['/chat/completions', '/completions', '/models'] as const;
+
+/** The route tail a Base URL wrongly ends in (case-insensitive, trailing slashes ignored), or undefined. */
+export function wrongRouteSuffix(baseUrl: string): (typeof BASE_URL_ROUTE_SUFFIXES)[number] | undefined {
+  try {
+    const path = new URL(baseUrl).pathname.replace(/\/+$/, '').toLowerCase();
+    return BASE_URL_ROUTE_SUFFIXES.find((suffix) => path.endsWith(suffix));
+  } catch {
+    return undefined;
+  }
+}
+
 export function endpointForModelId(
   settings: Pick<UserSettings, 'analyzerEndpoints'>,
   id: string,

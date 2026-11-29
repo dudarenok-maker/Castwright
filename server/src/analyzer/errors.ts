@@ -58,6 +58,12 @@ export class LocalUnreachableError extends AnalyzerUnreachableError {
     NO `status` property: failure-taxonomy.ts reads `.status` (its bare-status
     branch maps 500/503 to analyzer-unreachable), and wave 1 must not move any
     taxonomy outcome. */
+/** #4980 — appended to an endpoint's HTTP 404 (analysis failure, Test and the models listing alike): a wrong
+    Base URL is the commonest cause (most servers need it to end in /v1), but Ollama also answers 404 on a
+    correct Base URL for a model name it does not have. */
+export const ENDPOINT_404_BASE_URL_HINT =
+  'The Base URL or the model name is the likely cause: most servers need the Base URL to end in /v1, e.g. http://127.0.0.1:8080/v1, and the model name must be one the server has.';
+
 export class AnalyzerHttpError extends Error {
   constructor(
     public readonly transport: TransportKind,
@@ -68,6 +74,12 @@ export class AnalyzerHttpError extends Error {
     super(message);
     this.name = 'AnalyzerHttpError';
   }
+}
+
+/** The Base URL hint (with its leading space) for an endpoint's HTTP 404, else ''. One helper for every surface
+    that reports an endpoint failure to the user, so the sentence is never copied. */
+export function endpoint404Hint(err: unknown): string {
+  return err instanceof AnalyzerHttpError && err.transport === 'openai' && err.httpStatus === 404 ? ` ${ENDPOINT_404_BASE_URL_HINT}` : '';
 }
 
 /* Raised by the stage runner (runner/finish.ts) when the model stopped because it hit

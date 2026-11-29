@@ -170,6 +170,18 @@ export function resolveClonedRetargetEngine(
   return candidates[0];
 }
 
+/** The engine a character is forced to on a non-English book: its own
+    `ttsEngine` when set and eligible, otherwise the cloned retarget, otherwise
+    'qwen'. Pure, so a caller can ask the question without mutating a cast. */
+export function nonEnglishEngineFor(
+  c: { id?: string; ttsEngine?: TtsEngine | null; overrideTtsVoices?: unknown },
+  eligibleEngines: readonly TtsEngine[],
+  defaultEngine: TtsEngine,
+): TtsEngine {
+  if (c.ttsEngine && eligibleEngines.includes(c.ttsEngine)) return c.ttsEngine;
+  return resolveClonedRetargetEngine(c, eligibleEngines, defaultEngine) ?? 'qwen';
+}
+
 /** RESOLUTION test — "which clone is this, exactly?" Used by anything that
     needs the uuid in order to resolve, derive, or purge an artifact (it
     RETURNS the libraryUuid, so it MUST validate it — a missing, empty, or

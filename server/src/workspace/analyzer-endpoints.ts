@@ -128,7 +128,8 @@ export function keyOriginMatches(stored: { origin: string } | undefined, url: st
 /** The unload URL for ONE model (P3). A URL with `{model}` is resolved once per
     entry of endpoint-runtime's servedModels(endpoint.id) by the caller (PR 3d's
     evictEndpointsOnDevice); `model` undefined means "no served model", which
-    skips a `{model}` URL. A URL without `{model}` unloads everything, once. */
+    skips a `{model}` URL. A URL without `{model}` is the same URL for every model, so it is POSTed once
+    per served model too (the model rides in the JSON body, #4980), and once with `{}` when none has served. */
 export function resolveUnloadUrl(endpoint: AnalyzerEndpoint, model: string | undefined): string | null {
   if (!endpoint.unloadUrl) return null;
   if (!endpoint.unloadUrl.includes('{model}')) return endpoint.unloadUrl;
@@ -223,6 +224,9 @@ export function friendlyEndpointIssueMessage(path: string, issue: z.ZodIssue): s
   return issue.message; // fallback — still never a value, per the no-echo rule
 }
 
+/** #4980 — route tails a Base URL must not end in; longest first, so /chat/completions is named whole. */
+export const BASE_URL_ROUTE_SUFFIXES = ['/chat/completions', '/completions', '/models'] as const;
+
 export function parseEndpointInput(input: unknown, stored?: AnalyzerEndpoint): AnalyzerEndpoint {
   const withGpu =
     isRecord(input) && typeof input.baseUrl === 'string' && input.gpu === undefined
@@ -273,6 +277,19 @@ export function parseEndpointInput(input: unknown, stored?: AnalyzerEndpoint): A
   if (rawPayload !== undefined && payloadChanged) {
     const payload = validateExtraParams('openai', rawPayload, { reasoningStyle: ep.reasoningStyle });
     if (!payload.ok) for (const error of payload.errors) problems.push({ path: ['extraParams'], message: error });
+  }
+  /* #4980 — a base URL that ends in the route itself (the whole chat-completions URL pasted in) is
+     certainly wrong: every call lands on /…/chat/completions/chat/completions and 404s. Judged here, on
+     input, never in analyzerEndpointSchema, so an endpoint already saved with such a URL keeps loading.
+     The user's text is never rewritten. Only a new or changed Base URL is judged, like the level and the
+     payload above: a reverse-proxy mount whose path really ends in /models stays editable (name, concurrency,
+     context, key) as long as its URL is untouched. Matched case-insensitively (/V1/Chat/Completions). */
+  const baseUrlChanged = !stored || stored.baseUrl !== ep.baseUrl;
+  const wrongRoute = baseUrlChanged
+    ? BASE_URL_ROUTE_SUFFIXES.find((suffix) => new URL(ep.baseUrl).pathname.replace(/\/+$/, '').toLowerCase().endsWith(suffix))
+    : undefined;
+  if (wrongRoute) {
+    problems.push({ path: ['baseUrl'], message: `Base URL should stop before ${wrongRoute}, e.g. http://127.0.0.1:8080/v1.` });
   }
   if (problems.length > 0) {
     throw new AnalyzerEndpointRefusal(400, 'invalid', 'Invalid analyzer endpoint.', problems);

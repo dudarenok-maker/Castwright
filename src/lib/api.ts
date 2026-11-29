@@ -86,6 +86,7 @@ import { MAX_CLONE_TRANSCRIPT_CHARS } from './clone-transcript-limit';
 import { ANALYSIS_STREAM_FAILED, ANALYSIS_STREAM_NO_RESULT } from './analysis-stream-codes';
 import { endpointModelId, engineForModelId, parseEndpointModelId, type AnalysisEngine } from './model-id';
 import { structuredOutputLabel } from './structured-output-label';
+import { wrongRouteSuffix } from './analyzer-endpoints';
 import { requestControlsLabelParts } from './extra-params';
 import { manifestSlotFor } from '../../server/src/tts/clone-engines';
 import { allKnobDescriptors } from '../../server/src/config/descriptors';
@@ -8314,6 +8315,11 @@ function mockEndpointFromInput(input: AnalyzerEndpointInput, stored?: AnalyzerEn
       path: ['reasoning'],
       message: `Reasoning "${level}" is not offered by the ${style} control style (offered: ${MOCK_STYLE_LEVELS[style].join(', ')}).`,
     });
+  }
+  /* #4980, as the server: a new or changed Base URL that ends in the route itself is refused. */
+  const wrongRoute = stored && stored.baseUrl === input.baseUrl ? undefined : wrongRouteSuffix(input.baseUrl);
+  if (wrongRoute) {
+    controlProblems.push({ path: ['baseUrl'], message: `Base URL should stop before ${wrongRoute}, e.g. http://127.0.0.1:8080/v1.` });
   }
   if (controlProblems.length > 0) throw new AnalyzerEndpointError(400, 'invalid', 'Invalid analyzer endpoint.', controlProblems);
   if (input.unloadUrl && mockOrigin(input.unloadUrl) !== baseOrigin) {
