@@ -96,6 +96,7 @@ import { appendTelemetry } from '../tts/resource-telemetry.js';
 import { probeSidecarHealth } from './sidecar-health.js';
 import { forceSidecarRecycle } from '../tts/sidecar-supervisor.js';
 import { abortInFlightSplice } from './chapter-job-coordination.js';
+import { openChapterStartSpan } from './generation-chapter-start.js';
 import {
   synthesiseChapter,
   ChapterStallError,
@@ -142,9 +143,10 @@ export const generationRouter = Router();
 /** The phase a no-progress stall names. */
 type StallPhase = 'synthesis' | 'assembly' | 'commit';
 
-/* A render's take that was not committed. The message is the curated, path-free
-   sentence the chapter fails with, passed through as written; `code` is the
-   frame's take code, when it has one (#4320). */
+/* A render's take that was not committed, a chapter refused at its start
+   included. The message is the curated, path-free sentence the chapter fails
+   with, passed through as written; `code` is the frame's take code, when it has
+   one (#4320). */
 class TakeNotCommittedError extends Error {
   override readonly name = 'TakeNotCommittedError';
   readonly code: 'take_repair_pending' | undefined;
@@ -199,7 +201,8 @@ function waitUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
 
 let commitRetrySleep = waitUnlessAborted;
 
-/** Test-only — replace the wait between commit retries; `null` restores it. */
+/** Test-only — replace the wait between commit retries and between chapter-start
+    attempts; `null` restores it. */
 export function __setCommitRetrySleepForTests(sleep: typeof waitUnlessAborted | null): void {
   commitRetrySleep = sleep ?? waitUnlessAborted;
 }
@@ -1817,9 +1820,6 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
      forced request for chapter X must not abort sibling chapter Y. */
   const existing = inFlightByChapter.get(key);
   if (existing) existing.controller.abort();
-  /* fs-26 — a fresh regen of this chapter also displaces any in-flight splice
-     of it, so the two never race on the same `<slug>.mp3`/.segments.json pair. */
-  abortInFlightSplice(bookId, jobChapterId);
   const controller = new AbortController();
   /* Bug E — seed run-level aggregates from disk state. runTotal = all
      non-excluded chapters; runDoneBase = non-excluded chapters whose
@@ -1944,6 +1944,12 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
   const processOneChapter = async (chapter: (typeof targetChapters)[number]): Promise<void> => {
     if (controller.signal.aborted) return;
     if (cascadeFatal) return;
+
+    /* fs-26 / #4320 (OD2) — starting a chapter displaces any in-flight splice or
+       QA repair of THAT chapter, so the two never race on its take. Per chapter,
+       not once per job: a multi-chapter render leaves a later chapter's splice
+       running until it gets there. */
+    abortInFlightSplice(bookId, chapter.id);
 
     /* Pin this chapter as in-flight on the job so the subscribe-side
        catch-up replay has something to emit for a post-reload client.
@@ -2106,6 +2112,19 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     }
 
     try {
+      /* #4320 (R3-1, R5-4) — before any synthesis: replay the chapter's journals
+         and read the live take's id for the commit. Before the watchdog starts: a
+         wait here is not a synthesis stall. */
+      const start = await openChapterStartSpan({
+        bookId,
+        bookDir,
+        slug: chapter.slug,
+        signal: chapterCtrl.signal,
+        sleep: commitRetrySleep,
+      });
+      if (!start.ready) throw new TakeNotCommittedError(start.errorReason, start.code);
+      bumpProgress();
+
       const renderBody = async (chapterSignal: AbortSignal): Promise<void> => {
       /* Build the spoken chapter-title phrase from chapter.id + chapter.title.
          Returns null only when both inputs are unusable (defensive — every
@@ -2540,8 +2559,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
         staged,
         opts: {
           base: undefined,
-          /* TODO(step 11): pass the live take id read when this chapter started (#4836). */
-          startTakeId: null,
+          startTakeId: start.startTakeId,
           signal: chapterSignal,
           // Plan 286 — null when absent; a reviewed job renders exactly one chapter.
           review: job.review,

@@ -29,8 +29,9 @@ let synthesiseImpl: () => Promise<unknown>;
 /* null -> the real commit. */
 let commitImpl: ((real: CommitTake, ...args: Parameters<CommitTake>) => ReturnType<CommitTake>) | null = null;
 let commitCalls: Array<Parameters<CommitTake>> = [];
-/* True -> the commit span's `withBookOp` (the first `backfill: false` caller) fails for a reason
-   that is not lock contention, which would be retried. */
+/* True -> the commit span's `withBookOp` (the first `backfill: false` caller after synthesis; the
+   chapter-start span comes before it) fails for a reason that is not lock contention, which would
+   be retried. */
 let failCommitSpan = false;
 let onAttempted: (() => void) | null = null;
 
@@ -49,12 +50,13 @@ vi.mock('../workspace/book-op-lock.js', async (importOriginal) => {
   return {
     ...actual,
     withBookOp: (...args: Parameters<typeof actual.withBookOp>) => {
-      if (failCommitSpan && args[2]?.backfill === false) {
+      const afterSynthesis = events.includes('synth');
+      if (failCommitSpan && args[2]?.backfill === false && afterSynthesis) {
         failCommitSpan = false; // only the commit span; the sweep's own span goes through
         return Promise.reject(new Error('The book could not be opened.'));
       }
       const span = actual.withBookOp(...args);
-      if (args[2]?.backfill !== false) return span;
+      if (args[2]?.backfill !== false || !afterSynthesis) return span;
       /* Attached before the caller's continuation, so it records the release first. */
       return span.finally(() => events.push('span:released'));
     },

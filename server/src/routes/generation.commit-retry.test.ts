@@ -53,9 +53,12 @@ const faults = vi.hoisted(() => ({
 let commitImpl: ((real: CommitTake, ...args: Parameters<CommitTake>) => ReturnType<CommitTake>) | null =
   null;
 let commitCalls: Array<Parameters<CommitTake>> = [];
+/* The slugs reconciled once a commit had started (the chapter-start span's own
+   replay comes before it). */
 let reconcileCalls: string[] = [];
-/* How many more `backfill: false` spans fail to acquire. */
+/* How many more `backfill: false` spans after synthesis fail to acquire. */
 let failAcquisitions = 0;
+let synthesised = false;
 let attempted: string[] = [];
 let sidecarRecycles = 0;
 /* True -> the throughput rollup, which runs after the commit, throws. */
@@ -80,7 +83,7 @@ vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
       return commitImpl ? commitImpl(actual.commitTake, ...args) : actual.commitTake(...args);
     },
     reconcileSlug: (...args: Parameters<typeof actual.reconcileSlug>) => {
-      reconcileCalls.push(args[1]);
+      if (commitCalls.length > 0) reconcileCalls.push(args[1]);
       return actual.reconcileSlug(...args);
     },
   };
@@ -127,7 +130,7 @@ vi.mock('../workspace/book-op-lock.js', async (importOriginal) => {
   return {
     ...actual,
     withBookOp: (...args: Parameters<typeof actual.withBookOp>) => {
-      if (failAcquisitions > 0 && args[2]?.backfill === false) {
+      if (failAcquisitions > 0 && synthesised && args[2]?.backfill === false) {
         failAcquisitions -= 1;
         return Promise.reject(
           Object.assign(new Error('This book is busy with another change. Try again.'), {
@@ -155,7 +158,13 @@ vi.mock('../audio/render-integrity/aggregate.js', async (importOriginal) => ({
 }));
 vi.mock('../tts/synthesise-chapter.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../tts/synthesise-chapter.js')>();
-  return { ...actual, synthesiseChapter: async () => okResult() };
+  return {
+    ...actual,
+    synthesiseChapter: async () => {
+      synthesised = true;
+      return okResult();
+    },
+  };
 });
 vi.mock('../tts/sidecar-supervisor.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../tts/sidecar-supervisor.js')>()),
@@ -270,6 +279,7 @@ beforeEach(() => {
   commitCalls = [];
   reconcileCalls = [];
   failAcquisitions = 0;
+  synthesised = false;
   attempted = [];
   sidecarRecycles = 0;
   failRollup = false;
@@ -327,6 +337,7 @@ async function seedLiveTake(): Promise<string> {
   commitCalls = [];
   reconcileCalls = [];
   attempted = [];
+  synthesised = false;
   return liveTakeId();
 }
 
