@@ -468,6 +468,91 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     expect(notes[0]).not.toContain('something else is holding the card');
   });
 
+  /* P3-1: the notes are judged by the record WHEN THEY ARE WRITTEN, driven through two polls of one admission. */
+  const polls = async (s: UserSettings, answer: (url: string, init: { body: string }, poll: number) => Response, busyAt: (poll: number) => boolean, n = 2) => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const state = admission();
+    let poll = 0;
+    for (; poll < n; poll += 1) {
+      const p = poll;
+      const fetch = vi.fn(async (url: string, init: { body: string }) => answer(url, init, p));
+      await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: () => busyAt(p), ...state });
+    }
+    info.mockRestore();
+    warn.mockRestore();
+    return endpointUnloadNotes('cuda:0', s, servedModels, state.endpointOutcomes);
+  };
+  const NOT_RUNNING = () => new Response('{"error":{"code":400,"message":"model is not running"}}', { status: 400 });
+  const ROUTER = 'http://127.0.0.1:8080/models/unload';
+
+  it('(a) busy at poll 1, then not-held at poll 2 with nothing left on record: no "did not try every model", still concludes (P3-1)', async () => {
+    noteEndpointModelUsed('router', 'A');
+    const notes = await polls(settings([ep('router', 'cuda:0', ROUTER)]), NOT_RUNNING, (p) => p === 0);
+    expect(servedModels('router')).toEqual([]);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).not.toContain('did not try every model');
+    expect(notes[0]).toContain('something else is holding the card');
+  });
+
+  it('(b) a refused {} at poll 1, then a run records A and poll 2 skips it as busy: no "no model on record", no advice to unload on the server (P3-1)', async () => {
+    const s = settings([ep('router', 'cuda:0', ROUTER)]);
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const state = admission();
+    const refuse = vi.fn(async () => new Response('{"error":{"message":"model name required"}}', { status: 400 }));
+    await evictEndpointsOnDevice('cuda:0', { fetch: refuse as never, settings: () => s, isEndpointBusy: idle, ...state });
+    noteEndpointModelUsed('router', 'A'); // a run starts
+    await evictEndpointsOnDevice('cuda:0', { fetch: refuse as never, settings: () => s, isEndpointBusy: () => true, ...state });
+    info.mockRestore();
+    warn.mockRestore();
+    expect(servedModels('router')).toEqual(['A']);
+    const notes = endpointUnloadNotes('cuda:0', s, servedModels, state.endpointOutcomes);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('busy for the whole wait');
+    expect(notes[0]).not.toContain('no model on record');
+    expect(notes[0]).not.toContain('unload it on the server');
+  });
+
+  it('(c) A unloads, B gets a 500: the note mentions the failure and does not just say free VRAM elsewhere (P3-1)', async () => {
+    noteEndpointModelUsed('swap', 'A');
+    noteEndpointModelUsed('swap', 'B');
+    const notes = await polls(
+      settings([ep('swap', 'cuda:0', PER_MODEL)]),
+      (url) => (url.endsWith('/B') ? new Response('boom', { status: 500 }) : new Response('OK')),
+      () => false,
+    );
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('unloaded 1 model(s)');
+    expect(notes[0]).toMatch(/1 unload request\(s\) failed/);
+    expect(notes[0]).not.toContain('free VRAM elsewhere');
+  });
+
+  it('(c) A unloads and B is still on record because it was busy: the note says so and does not conclude (P3-1)', async () => {
+    noteEndpointModelUsed('swap', 'A');
+    noteEndpointModelUsed('swap', 'B');
+    let busy = false;
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const state = admission();
+    const s = settings([ep('swap', 'cuda:0', PER_MODEL)]);
+    const fetch = vi.fn(async () => {
+      busy = true; // a run starts while A's POST is out
+      return new Response('OK');
+    });
+    await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: () => busy, ...state });
+    info.mockRestore();
+    const notes = endpointUnloadNotes('cuda:0', s, servedModels, state.endpointOutcomes);
+    expect(notes[0]).toContain('unloaded 1 model(s)');
+    expect(notes[0]).toContain('busy');
+    expect(notes[0]).not.toContain('free VRAM elsewhere');
+  });
+
+  it('(c) everything unloaded and nothing left on record keeps the plain conclusion (P3-1)', async () => {
+    noteEndpointModelUsed('swap', 'A');
+    const notes = await polls(settings([ep('swap', 'cuda:0', PER_MODEL)]), () => new Response('OK'), () => false, 1);
+    expect(notes[0]).toContain('free VRAM elsewhere');
+  });
+
   it('not-held alone still concludes that something else holds the card (N3)', () => {
     const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), () => ['m'], new Map([['swap', { freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, busy: false }]]));
     expect(notes[0]).toContain('something else is holding the card');

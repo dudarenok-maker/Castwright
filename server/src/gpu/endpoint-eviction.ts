@@ -252,9 +252,17 @@ export function endpointUnloadNotes(
         `Analyzer endpoint "${e.name}" shares this card, but every unload request Castwright sent it failed — check its Unload URL and that the server is answering.`,
       ];
     }
+    /* The outcome counters only say what happened at some point during the wait; what is true NOW is the record. */
+    const stillOnRecord = served(e.id).length > 0;
     if (outcome && outcome.freed > 0) {
+      const remainder = [
+        ...(outcome.failed > 0 ? [`${outcome.failed} unload request(s) failed — check its Unload URL and that the server is answering`] : []),
+        ...(stillOnRecord && outcome.busy ? ['it was also busy, so Castwright did not try every model'] : []),
+      ];
       return [
-        `Analyzer endpoint "${e.name}" shares this card; Castwright unloaded ${outcome.freed} model(s) on it and the card was still short of memory — free VRAM elsewhere or move the endpoint to another card.`,
+        remainder.length > 0
+          ? `Analyzer endpoint "${e.name}" shares this card; Castwright unloaded ${outcome.freed} model(s) on it and the card was still short of memory, but ${remainder.join('; ')}.`
+          : `Analyzer endpoint "${e.name}" shares this card; Castwright unloaded ${outcome.freed} model(s) on it and the card was still short of memory — free VRAM elsewhere or move the endpoint to another card.`,
       ];
     }
     if (outcome && outcome.notHeld > 0) {
@@ -262,7 +270,7 @@ export function endpointUnloadNotes(
          or a model skipped as busy may still be on the card. */
       const others = [
         ...(outcome.failed > 0 ? [`${outcome.failed} other unload request(s) failed — check its Unload URL and that the server is answering`] : []),
-        ...(outcome.busy ? ['it was also busy, so Castwright did not try every model'] : []),
+        ...(stillOnRecord && outcome.busy ? ['it was also busy, so Castwright did not try every model'] : []),
         ...(outcome.noModelFailed > 0 ? ['a request with no model name was refused'] : []),
       ];
       const held = `its server answered that it no longer holds ${outcome.notHeld} model(s) Castwright had on record`;
@@ -276,11 +284,18 @@ export function endpointUnloadNotes(
        not be asked, which is not the same as a wrong URL. An empty served set also follows a successful unload
        or a not-held answer, so this claims only that Castwright has no model on record. */
     if (outcome && outcome.noModelFailed > 0 && outcome.failed === 0) {
+      if (stillOnRecord) {
+        /* A run recorded a model after the refused {}: it is in use, so do not say none is on record and do not
+           advise unloading it on the server. */
+        return [
+          `Analyzer endpoint "${e.name}" shares this card but was busy for the whole wait — an analysis, script review or Test was using it — so Castwright did not unload it. Let that finish, or move the endpoint to another card.`,
+        ];
+      }
       return [
         `Analyzer endpoint "${e.name}" shares this card, but Castwright has no model on record for it (none has run since Castwright started, or the ones that did were already unloaded or reported gone), so there was no model name to send, and a server that needs one (llama-server in router mode) could not be asked — if the server still holds a model, unload it on the server.`,
       ];
     }
-    if (e.unloadUrl.includes('{model}') && served(e.id).length === 0) {
+    if (e.unloadUrl.includes('{model}') && !stillOnRecord) {
       return [
         `Analyzer endpoint "${e.name}" shares this card, but Castwright has no model on record for it (none has run since Castwright started, or the ones that did were already unloaded or reported gone), so its Unload URL had no model name to use — if the server still holds a model, unload it on the server, or use an Unload URL without "{model}" if that server unloads everything at once.`,
       ];
