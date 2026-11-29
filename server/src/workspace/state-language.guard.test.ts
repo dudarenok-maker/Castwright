@@ -278,7 +278,10 @@ const G3_STATE_SITES: Record<string, number> = {
   'routes/voices.ts': 4,
   'store/attribution-health-io.ts': 2,
   'workspace/active-analyses.ts': 1,
-  'workspace/auto-backup.ts': 5,
+  /* 6th (#4320): replayBeforeRestore reads the current state through
+     readStateJsonWithRecovery (the state-migrate.ts seam) to name the chapters
+     whose take journals it replays -- a read, not a write site. */
+  'workspace/auto-backup.ts': 6,
   'workspace/book-state-update.ts': 1,
   'workspace/book-dir-guard.ts': 1,
   'workspace/book-op-lock.ts': 10,

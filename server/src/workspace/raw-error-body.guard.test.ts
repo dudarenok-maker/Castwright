@@ -147,7 +147,7 @@ function scanSource(content: string, fileName = 'x.ts'): string[] {
 const ALLOWED = new Map<string, { count: number; why: string }>([
   ['error-handler.ts', { count: 1, why: 'body-parser client error (4xx status variable); fixed library sentence' }],
   ['routes/analyzer-endpoints.ts', { count: 1, why: 'AnalyzerEndpointRefusal.status is a 4xx; message is a decided path-free refusal sentence' }],
-  ['routes/backup.ts', { count: 1, why: 'status variable is 404/409/400 only; BackupRestoreError messages are fixed sentences' }],
+  ['routes/backup.ts', { count: 2, why: 'two sites: a status variable that is 404/409/400 only, with fixed BackupRestoreError sentences; and the BookTakesError 500, which only bookTakeFailure builds, from TAKE_JOURNAL_CONFLICT_ERROR (move and record steps never carry the raw error: a move step is TakeRepairPendingError, a record step is requestFailureMessageFs(err, FS_FAILURE_REQUEST_ERROR), all fixed path-free sentences)' }],
   ['routes/cast-link-prior.ts', { count: 1, why: '.message of a freshly built RetryableForkError carrying a literal sentence, not a caught error' }],
   ['routes/cover.ts', { count: 1, why: 'UploadError status variable is 413/415/400 only; message is a fixed validation sentence' }],
   ['routes/exports-portable.ts', { count: 1, why: 'BookStateUnreadableError.message is deliberately path-free (#3714 review pass 4); else fixed sentence' }],
