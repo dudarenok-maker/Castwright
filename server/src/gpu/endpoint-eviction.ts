@@ -17,7 +17,8 @@ import { isEndpointBusy as defaultIsEndpointBusy } from '../analyzer/analyzer-co
     shape (a named, exported per-call bound), not its value — this is a POST, not a listing.
     Was 30_000: a slow/hanging unload endpoint could be re-POSTed on every poll of one admission
     at up to 30 s each (found in review). The per-(endpoint, model) attempt slot below is what stops
-    the re-POSTing; this bound only shortens each one. */
+    the re-POSTing; this bound only shortens each one. It applies to each request: an LM Studio model
+    that asks for `instance_id` costs two (probe + retry), up to ~20 s (#4993). */
 export const ENDPOINT_UNLOAD_TIMEOUT_MS = 10_000;
 
 /** What one admission learned about one endpoint, read by endpointUnloadNotes (A6). */
@@ -127,7 +128,10 @@ export async function evictEndpointsOnDevice(
     loggedBusy?: Set<string>;
     /** Attempt slots already spent in THIS admission, keyed by attemptKey(endpoint, model)
         (one set per withCapacityRetry call, Task 3d.3). The sole bound on the lever: at most
-        one POST per (endpoint, model) per admission. There is no latch (A1). */
+        one ATTEMPT per (endpoint, model) per admission. An attempt is one POST, or two when the
+        server asks for `instance_id` (probe + retry, #4993). A probe whose retry is skipped because
+        the endpoint turned busy hands its slot back (the entry is deleted), so it may be sent again
+        on a later poll. There is no latch (A1). */
     attemptedEndpoints?: Set<string>;
     /** Per-endpoint outcomes for the give-up notes (one map per withCapacityRetry call, A6). */
     endpointOutcomes?: Map<string, EndpointUnloadOutcome>;
@@ -159,7 +163,8 @@ export async function evictEndpointsOnDevice(
        this loop walks. */
     const servedNow = served(endpoint.id);
     /* Once a per-model POST has run for this endpoint in this admission, the model-less one is not sent on a
-       later poll: the served set is empty because that POST freed the model, and `{}` would be a spurious failure. */
+       later poll: the served set is empty because that POST freed the model, and `{}` would be a spurious failure.
+       (A busy handback deletes the slot, so it also clears this record.) */
     const sentPerModel = [...(attemptedEndpoints ?? [])].some((k) => k.startsWith(`${endpoint.id}::`) && k.length > endpoint.id.length + 2);
     const models: ReadonlyArray<string | undefined> =
       endpoint.unloadUrl.includes('{model}') || servedNow.length > 0 ? servedNow : sentPerModel ? [] : [undefined];

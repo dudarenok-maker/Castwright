@@ -747,6 +747,18 @@ describe('LM Studio instance_id retry (#4993)', () => {
     warn.mockRestore();
   });
 
+  it('a retry that itself answers the instance_id 400 is not repeated: one failure, two requests', async () => {
+    const { info, warn } = quiet();
+    noteEndpointModelUsed('lms', 'm');
+    const fetch = vi.fn(async (_url: string, _init?: unknown) => new Response(WANTS_INSTANCE, { status: 400 }));
+    const state = admission();
+    expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => settings([ep('lms', 'cuda:0', LMS_URL)]), isEndpointBusy: idle, ...state })).toEqual({ attempted: 1, unloaded: 0 });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false });
+    info.mockRestore();
+    warn.mockRestore();
+  });
+
   it.each([
     ['a 500', () => new Response('boom', { status: 500 })],
     ['a throw', () => Promise.reject(new Error('ECONNRESET'))],
@@ -769,6 +781,8 @@ describe('LM Studio instance_id retry (#4993)', () => {
     ['llama-server "model is not found"', 400, '{"error":{"code":400,"message":"model is not found","type":"invalid_request_error"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
     ['an unrelated 400', 400, '{"error":{"message":"bad request"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
     ['a 400 that mentions instance_id without needing it', 400, '{"error":{"message":"unknown instance_id format"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
+    ['a 400 missing some other required field', 400, '{"error":{"message":"Missing required field \'name\'","type":"invalid_request"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
+    ['a 400 whose param is another field', 400, '{"error":{"message":"bad value","param":"model"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
     ['a 404', 404, WANTS_INSTANCE, { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
     ['a 415', 415, WANTS_INSTANCE, { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
     ['a 500', 500, WANTS_INSTANCE, { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
@@ -816,17 +830,20 @@ describe('LM Studio instance_id retry (#4993)', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('busy between the two requests: no retry POST, no slot spent, no failure; a later poll tries again', async () => {
+  it('busy between the two requests: no retry POST, no slot spent, no failure, one busy log line; a later poll probes again and then retries', async () => {
     const { info, warn } = quiet();
     noteEndpointModelUsed('lms', 'm');
     let busy = false;
-    let n = 0;
-    const fetch = vi.fn(async (_url: string, _init?: unknown) => {
-      if (n++ === 0) {
-        busy = true; // a run starts while the first POST is out
-        return new Response(WANTS_INSTANCE, { status: 400 });
+    let firstProbe = true;
+    /* Answers by body shape, not call order: the model body is always refused with the instance_id 400. */
+    const fetch = vi.fn(async (_url: string, init?: unknown) => {
+      const body = JSON.parse((init as Init).body) as Record<string, string>;
+      if ('instance_id' in body) return new Response('{"instance_id":"m"}');
+      if (firstProbe) {
+        firstProbe = false;
+        busy = true; // a run starts while the first probe is out
       }
-      return new Response('{"instance_id":"m"}');
+      return new Response(WANTS_INSTANCE, { status: 400 });
     });
     const s = settings([ep('lms', 'cuda:0', LMS_URL)]);
     const state = admission();
@@ -836,10 +853,12 @@ describe('LM Studio instance_id retry (#4993)', () => {
     expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, busy: true });
     expect(warn).not.toHaveBeenCalled();
     expect(servedModels('lms')).toEqual(['m']);
-    /* The run ends; the same admission polls again and goes through both requests. */
+    expect(info.mock.calls.map((c) => c.join(' ')).filter((l) => l.includes('busy; not unloading'))).toHaveLength(1);
+    /* The run ends; the same admission polls again: the handed-back slot lets it probe (400) and then retry (200). */
     busy = false;
     expect(await evictEndpointsOnDevice('cuda:0', deps)).toEqual({ attempted: 1, unloaded: 1 });
-    expect(bodies(fetch)).toEqual([{ model: 'm' }, { model: 'm' }]);
+    expect(bodies(fetch)).toEqual([{ model: 'm' }, { model: 'm' }, { instance_id: 'm' }]);
+    expect(servedModels('lms')).toEqual([]);
     info.mockRestore();
     warn.mockRestore();
   });
@@ -860,13 +879,15 @@ describe('LM Studio instance_id retry (#4993)', () => {
     warn.mockRestore();
   });
 
-  it('the give-up note after a failed retry says every request failed, counting the model once', async () => {
+  it('the give-up note after a failed retry says every request failed, and the model was counted as one failure of two requests', async () => {
     const { info, warn } = quiet();
     noteEndpointModelUsed('lms', 'm');
     const fetch = twoAnswers(() => new Response(WANTS_INSTANCE, { status: 400 }), () => new Response('boom', { status: 500 }));
     const s = settings([ep('lms', 'cuda:0', LMS_URL)]);
     const state = admission();
     await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false });
     const notes = endpointUnloadNotes('cuda:0', s, servedModels, state.endpointOutcomes);
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain('every unload request Castwright sent it failed');
