@@ -58,22 +58,22 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 47 |
-| **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 49 |
+| **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 17 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 19 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**75 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**78 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A135 -->
+<!-- next-id: A137 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -379,6 +379,7 @@ The marker handling in `pipInstall` inside `server/src/upgrade/apply.ts` (delete
 - Take a real installed Castwright release (the packaged `release/` layout `upgrade/apply.ts` targets, not the dev checkout) on NVIDIA, with an ORT marker already present from a prior bootstrap or self-heal.
 - Trigger the in-app upgrade (Account, Check for updates, Install, or the equivalent CLI path) to a release whose sidecar requirements changed enough to re-run `pipInstall`. Confirm the marker is deleted before the overlay install fires, and rewritten at the freshly installed version only after the swap steps succeed. Inspect the METADATA of `onnxruntime-<version>.dist-info` before and after, or use a log or timestamp check if the window is too fast to catch by hand. Confirm `pip check` is clean afterward.
 - If practical, force a swap-step failure (for example an interrupted network mid-swap) and confirm the marker is deleted rather than left describing a runtime that was never reinstalled.
+> **Known limitation (#2583, 2026-11-28):** `ensureOrtMarker`'s (`server/tts-sidecar/scripts/install-ort.mjs`) `owner === 'plain'` and `owner === 'none'` branches have no on-box acceptance and are covered only by the automated tests (`server/src/tts/ort-ensure-marker.test.ts`), by owner decision (no row added).
 
 **Proven so far:** Nothing. Not run on 2026-08-20 or 2026-08-23 (Castwright#2619, closed). Evidence: `onbox-wave3-results/step-2-ort-marker.md` and `onbox-wave5-results/step-ort-c-a40.md`.
 
@@ -582,7 +583,7 @@ fallback fires before the first token.
 
 ### A116 · Same-card eviction of an endpoint for a Qwen load ([#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), PR #3710) · **2-card boot (8 GB + 16 GB), llama-swap with a per-model unload URL, Qwen TTS**
 
-`withCapacityRetry` POSTs the unload URL of every idle endpoint on the denied card (or `any`), once per model sent to the endpoint and not unloaded since, re-checking the endpoint's busy state before every POST. There is no latch; the bound is one POST per (endpoint, model) per admission, 10 s each (worst case: served models on matching endpoints times 10 s). An admission is one synthesize call, not one chapter. A 2xx or 404 removes the model from the served set. Unit tests use fake servers; only real VRAM and a real run show the card frees when idle and is never unloaded under a live run.
+`withCapacityRetry` POSTs the unload URL of every idle endpoint on the denied card (or `any`), once per model sent to the endpoint and not unloaded since, re-checking the endpoint's busy state before every POST. There is no latch; the bound is one POST per (endpoint, model) per admission, 10 s each (worst case: served models on matching endpoints times 10 s). An admission is one synthesize call, not one chapter. A 2xx, or an answer saying the model is not running / not loaded, removes the model from the served set; a 404 is a failure and the model stays. Unit tests use fake servers; only real VRAM and a real run show the card frees when idle and is never unloaded under a live run.
 
 **Owed:**
 
@@ -594,7 +595,7 @@ fallback fires before the first token.
 - Unload URL without `{model}` (for example `/api/models/unload`): Settings shows the "unloads every model on that server" warning and the save succeeds.
 - No unload URL: remove the unload URL and repeat the idle case; the failure message names "Unload URL".
 - A run that starts while the unload POST is out: time the Qwen load so the analyzer's next chunk call starts while the POST is blocked on llama-swap stopping the model. The chapter continues, the endpoint reloads the model on that call (one llama-swap load line), and TTS admission retries. Record both timestamps and whether the chapter failed; the log holds ONE "busy; not unloading" line for that admission, not one per poll.
-- After a restart with nothing run yet: restart Castwright while the endpoint holds a model, then load Qwen on its card without analysing. No unload POST, and the capacity failure names that endpoint and says no model has run on it since Castwright started.
+- After a restart with nothing run yet: restart Castwright while the endpoint holds a model, then load Qwen on its card without analysing. No unload POST, and the capacity failure names that endpoint and says Castwright has no model on record for it (none has run since Castwright started, or those that did were already unloaded).
 - Slow or unresponsive unload endpoint: point the unload URL at a server that never answers (or answers past 10 s), with two served models, load Qwen and let the admission poll several times. Exactly one unload POST per model for the whole admission, the lever's share of the wait near 2 x 10 s (not `maxAttempts` x 10 s), and the failure names the endpoint and says every unload request failed. Then queue a chapter render on that card and record how many synth ops were denied and the total time lost (each denied synthesize call repays the cost).
 
 **Setup:** 2-card boot (8 GB + 16 GB), llama-swap with a per-model unload URL, Qwen TTS, two llama-swap ports for the two-endpoint case.
@@ -902,6 +903,38 @@ The automated tests prove the keep set `evictIdleQwenBase` hands the tier reconc
 
 **Criteria:** This row. Clears when each bullet is recorded with the log line it produced. Issue [#4533](https://github.com/dudarenok-maker/Castwright/issues/4533) (closed 2026-11-20).
 
+### A135 · A pre-1.15 Coqui install gets its text-splitting packages at server start, before the sidecar ([#4961](https://github.com/dudarenok-maker/Castwright/issues/4961)) · **the GPU box (Windows), a real sidecar venv with Coqui installed; no GPU needed for the install itself**
+
+At server start, before it spawns the sidecar, the server runs `python server/tts-sidecar/text_split_deps.py` in the venv (a presence check of `spacy`, `sudachipy` and `sudachidict_core` via `find_spec`, plus a pip RECORD check, about 0.7 s measured and about 1 s on a loaded box; a full import would cost about 13 s on every boot; a package directory that is empty or half-extracted, or whose distribution has no pip RECORD, reads as missing). If Coqui is installed and any is missing, it runs `node server/tts-sidecar/scripts/install-coqui.mjs --extras-only` (the same pip step the full installer runs, no weights, no sidecar hold), re-checks with a real import (`text_split_deps.py --import`, reporting `failed` if anything still does not import, with the module names and the error in the log, and leaving a marker `<venv>\.coqui-extras-check-failed.json`; while the marker exists the next boot uses the real import check instead of the presence check, so a broken install is retried, and the marker is removed once a real import succeeds) and then starts the sidecar. The venv is resolved through `SIDECAR_VENV_DIR` when set (the versioned-directory layout). The automated tests prove the trigger with injected fakes (fires once when missing, not when present, not without auto-start, not with a sidecar already listening, a failure still starts the sidecar) and the notice. They cannot prove a real pip install into a real venv. Logs: `logs/server.log` (lines starting `[coqui-extras]`) and `logs/tts.err.log`.
+
+**Owed:**
+
+- **Make the venv look pre-1.15.** Stop the app. Run `server\tts-sidecar\.venv\Scripts\python.exe -m pip uninstall -y spacy sudachipy sudachidict-core`, then confirm `server\tts-sidecar\.venv\Scripts\python.exe server\tts-sidecar\text_split_deps.py` prints the missing names and exits 1. Coqui itself (`TTS`, the weights) stays installed.
+- **The install runs before the sidecar, once.** Start with `npm start`. `logs/server.log` must show `[coqui-extras] Coqui is installed but its text-splitting packages ... missing; installing before the sidecar starts.`, then `[coqui-extras] text-splitting packages installed.`, and only then the sidecar's boot lines. While it runs, `GET /api/sidecar/health` must carry `coquiExtras.status: "installing"` and the app must show the amber "Adding the Coqui text-splitting packages" line under the top bar; afterwards it must read `installed` (emerald). Record how long boot was delayed (about a minute is expected). The probe script must now exit 0.
+- **A long line now splits.** Render, or preview, a line well past the Coqui character limit for its language, in English and in Japanese. `logs/tts.err.log` must not show the `enable_text_splitting=False` fallback warning for it, and the audio must not be cut short.
+- **The next start does nothing.** Restart. `logs/server.log` must have no `[coqui-extras]` install line, and boot must not be delayed (the presence probe is a fraction of a second; time `server\tts-sidecar\.venv\Scripts\python.exe server\tts-sidecar\text_split_deps.py` and record it).
+- **The versioned-directory layout installs too.** Start through `launch.mjs` from an install with the venv in `<install>\venv` (so `SIDECAR_VENV_DIR` is set and the release folder has no `.venv`), with the packages uninstalled from that venv. The `[coqui-extras]` install line must appear and the packages must land in `<install>\venv`, not in a new `.venv`. Then the same restart must do nothing.
+- **A failure still starts Coqui.** Uninstall the packages again and break the install (go offline, or make pip fail). The server must log `[coqui-extras] install failed: ...`, the sidecar must still start, Coqui must still load and render as before, and the app must show the amber "Could not add the Coqui text-splitting packages" alert (its raw error stays in the log, not the UI). Then restore network and restart: it must retry and succeed.
+- **A package that is present but broken is retried, not forgotten.** With the packages installed, rename a `.pyd` inside `site-packages\sudachipy\` so it no longer imports, then start: the presence check passes, so nothing installs and nothing is logged (this is the case the marker does not cover, because the check never ran). Instead uninstall `sudachidict-core` and create an empty `site-packages\sudachidict_core\` directory, then start: the empty directory must read as missing and the install must run and put the real files in. For the marker itself, break the import after a successful pip run (leave `sudachipy` unimportable while pip still lists it, so pip reports "already satisfied"): the log must show `[coqui-extras] install finished but the text-splitting packages still cannot be imported:` followed by the module name and the error, the file `<venv>\.coqui-extras-check-failed.json` must exist and the amber alert must show. Restart: the `[coqui-extras]` install line must appear again, this time running `pip install --ignore-installed --no-deps spacy==<v> SudachiPy==<v> SudachiDict-core==<v>` at the versions already installed (the marker makes the retry reinstall those three in place, so pip does not stop at "already satisfied" and does not re-resolve any other package), which must replace the broken `sudachipy` and leave the packages importable; the marker must then be gone. Save `pip freeze` before and after the retry: only those three lines may differ, and numpy's version in particular must be unchanged. Coqui must still load and render a line afterwards (`python -c "import TTS.tts.models.xtts"` exits 0, then render one Coqui line), which the import check on the three packages alone cannot show. If the retry cannot repair it, the marker stays. Fix the package and restart once more: the log must say the packages now import cleanly, and the marker must be gone.
+- **A server that does not auto-start the sidecar leaves the venv alone.** With the Auto-start sidecar preference off (or with a sidecar already listening on the port), start the server with the packages missing: no `[coqui-extras]` install line, and the venv is unchanged. Re-enable and restart to confirm it then installs.
+
+**Setup:** The GPU box on Windows with the real sidecar venv and Coqui installed. Restore the packages afterwards if a bullet leaves them out. Stop every other worktree's sidecar first: the server's "already listening" check looks at one port only, so with the venv junctioned into several worktrees it cannot see another worktree's live sidecar, and step 1's uninstall would pull packages out from under it.
+
+**Criteria:** This row. Clears when each bullet is recorded with the log line it produced. Issue [#4961](https://github.com/dudarenok-maker/Castwright/issues/4961).
+
+### A136 · An analyzer endpoint's Unload URL frees a router-mode llama-server's model, and a mistyped one shows as not unloaded ([#4980](https://github.com/dudarenok-maker/Castwright/issues/4980)) · **single GPU card, a router-mode llama-server (`--models-preset`) with a GPU-backed model, and the TTS sidecar**
+
+The automated tests prove the unload POST's shape against fakes and sockets: the JSON body `{"model": "<id>"}`, a 404 or a 200 with an `error` body counted as a failure, and the model staying in the served set. The measured table behind it (llama-server build 12823, llama-swap v277) was CPU-only, so nothing has watched Castwright's unload give VRAM back on a real card.
+
+**Owed:**
+
+- **The unload frees the card.** Run llama-server in router mode with a GPU model, add it as an analyzer endpoint (GPU card set to that card, Unload URL `http://127.0.0.1:9931/models/unload`), and run a short analysis so the model is loaded. Then start a voice job that needs that card's memory. `nvidia-smi --query-gpu=memory.used --format=csv` must drop by about the model's size after Castwright's unload, `GET /v1/models` on the server must report that model's status as `unloaded`, and `logs/server.log` must show `no longer holds <model> (HTTP 200)`.
+- **A mistyped Unload URL shows as not unloaded.** First run the short analysis again, so the model is loaded and Castwright has recorded it as served by the endpoint (bullet 1 unloaded it and removed it from that record). Then change the Unload URL to a wrong route on the same server (for example `/models/unloadx`) and start a voice job that needs the card's memory. Observe both: Castwright reports the model as not unloaded (`logs/server.log` shows `unload request … returned 404`, a warning, not the `no longer holds` line; and the give-up note, if the voice job is still short of memory, says every unload request failed), AND the model is still on the card (`GET /v1/models` reports its status as `loaded`, and `nvidia-smi --query-gpu=memory.used --format=csv` still shows its VRAM held). The log line alone is not enough: without the re-run no model is loaded and the line appears anyway.
+
+**Setup:** A GPU card shared by the router-mode llama-server and the TTS sidecar, with a model large enough that its VRAM is visible in `nvidia-smi`.
+
+**Criteria:** This row. Clears when each bullet is recorded with the `nvidia-smi` and log lines it produced. Issue [#4980](https://github.com/dudarenok-maker/Castwright/issues/4980).
+
 ## Group B — local Ollama analyzer only
 
 <!-- next-id: B111 -->
@@ -924,21 +957,6 @@ The analysing view's chip, ticker, ETA and log must tell the truth for local ana
 **Setup:** Local Ollama and a `GEMINI_API_KEY` from the primary checkout (isolated worktrees carry no key). The book is *Ночной дозор* (Night Watch): it has the 110,000-character paragraph and is the book the original issue came from. Run on current `main`, which includes PR [#2518](https://github.com/dudarenok-maker/Castwright/pull/2518) (merged 2026-08-20).
 
 **Criteria:** [plan 216 "Manual acceptance (live GPU, owed)"](../features/216-analysing-local-analyzer-honesty.md), steps 1 to 6. Earlier attempt notes: [`onbox-wave3-results/step-5-group-b.md`](onbox-wave3-results/step-5-group-b.md).
-
-### B101 · Stage-runner extraction behaves identically on a real Ollama daemon and a real Gemini key ([#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), PR [#3349](https://github.com/dudarenok-maker/Castwright/pull/3349)) · **local Ollama; the Gemini half needs the `GEMINI_API_KEY` from the primary checkout**
-
-The stage-runner extraction must give the same result on a real Gemini model as before the PR. Only parts of the Gemini half are still owed.
-
-**Owed:**
-
-- **No `[gemini] generate failed` line on the current side.** A completed current-side run has no `[gemini] generate failed` line in `logs/server.log`. On 2026-11-28 every one of the 9 completed current runs had 1 to 3 (all status 503, Google capacity), while two base runs had none.
-- **Throttle chip on screen.** The analysing view shows the throttle chip only when the limiter actually waits. On 2026-11-28 the stream's `throttle` events fired only on real waits (1.1 s to 56 s) and not on the two base runs that had none, but four browser attempts never caught the chip on screen.
-
-**Proven so far:** On 2026-11-26 the local half passed on `qwen3.5:4b`: 5 characters and 55 attributed sentences on both sides (base 55 or 56), per-pass tokens per second recorded, `server/handoff/outbox/<id>-stage1-ch1.json` written, no `*attempt1.raw.txt`. Evidence: [`onbox-batch-2-results/B101/`](onbox-batch-2-results/B101/). On 2026-11-28 (#4728) the Gemini character count matched: 6 characters, with the same names, in all 14 completed `gemma-4-26b-a4b-it` runs (9 current, 5 base). The attributed-sentence count on Chapter 1 (reasoning `off`) was base 77 or 78 in five runs and current 78 in four runs and 59 or 60 in five; the owner accepted that spread as model noise on 2026-11-28 ([#4953](https://github.com/dudarenok-maker/Castwright/issues/4953)). Evidence: [`onbox-gemini-rerun-results/B101/`](onbox-gemini-rerun-results/B101/) (start with its `README.md`).
-
-**Setup:** Local Ollama and a Gemini key (copy the key as one line into the base worktree's `server/.env`). At Gemma's default level the run stops with `analyzer-reasoning-overflow` (by design, [#4723](https://github.com/dudarenok-maker/Castwright/issues/4723)), so run both sides with reasoning `off`: current through the saved setting; base `802bab81` has no reasoning setting, so on 2026-11-28 the same wire field (`thinkingConfig.thinkingLevel = MINIMAL`) was added to its requests by a fetch preload outside the repo (`inject-off.mjs.txt` in the evidence), which means the base side is not the unmodified app's request. `gemma-4-31b-it` answered 503 when probed, so `gemma-4-26b-a4b-it` was used; expect 503s either way. Import only "Chapter One — The Knock" (lines 7-62 of the fixture, 3,445 characters) as a scratch book per side: in the whole fixture the parser's "Chapter 1" is a 38-character title stub. Run the base side from a throwaway detached worktree at `802bab81` with its own port and workspace (remove its junctions before removing the worktree). Start the current server so that `logs/server.log` is written; on 2026-11-28 server output went to scratch files instead.
-
-**Criteria:** [`onbox-batch-2-results/B101/README.md`](onbox-batch-2-results/B101/README.md) and [`onbox-gemini-rerun-results/B101/README.md`](onbox-gemini-rerun-results/B101/README.md); issue [#3084](https://github.com/dudarenok-maker/Castwright/issues/3084) and PR [#3349](https://github.com/dudarenok-maker/Castwright/pull/3349); re-run [#4728](https://github.com/dudarenok-maker/Castwright/issues/4728), PR [#4888](https://github.com/dudarenok-maker/Castwright/pull/4888) (merged).
 
 ### B102 · Capacity recalibration measured before any capacity default changes ([#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), wave 2) · **the 16 GB card, Ollama only**
 
@@ -1074,7 +1092,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E121 -->
+<!-- next-id: E123 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1353,6 +1371,38 @@ Every companion token is now `scope: 'companion'` and reaches nine method+path p
 **Setup:** An Android phone or the Android emulator (the owner ruled on 2026-11-28, [#4953](https://github.com/dudarenok-maker/Castwright/issues/4953), that the emulator is acceptable for this row) with an APK built from PR A installed, the desktop server on LAN HTTPS (`npm run dev:lan` or `npm run start:lan`) with `LAN_AUTH_TOKEN` set, and for the legacy case a `device-tokens.json` written by a pre-scope build; no GPU, sidecar, analyzer or real book. Batchable with E118.
 
 **Criteria:** The bullets above; no separate run sheet. Issue [#898](https://github.com/dudarenok-maker/Castwright/issues/898).
+
+### E121 · Pre-fix copies of a cloned voice are linked to their clone, and Revoke then covers them ([#4952](https://github.com/dudarenok-maker/Castwright/issues/4952), PR #4959) · **a real install whose My voices holds a cloned voice and, ideally, a copy saved from it before PR #4954; no GPU needed**
+
+The tests prove the link on synthetic libraries. They cannot show a real library's saved voices: which carry the clone's sidecar manifest, and that none of the user's genuinely designed voices gets linked. The first start of this build acts on every saved voice, so a wrong link would be visible only there.
+
+**Owed:**
+
+- **Before the first start of this build,** copy `<workspace>/voice-library` aside and list your saved designed voices (name and uuid) so you can tell which should and should not change.
+- **Start the server and read the log.** Each `[clone-copy-autolink] linked voice "<uuid>" to its source clone "<uuid>"` line must name a voice you know is a copy of a cloned voice. A line naming a voice you designed yourself is a failure; stop and report it. A `looks like copies … left unchanged` line is expected only for a voice you cannot account for.
+- **A linked copy now behaves as the clone.** In My voices it shows as "Copy of <clone name>" (no red "Needs attention" pill) with the clone's consent. Revoking the original clone also revokes the copy; its `qwen-<copy uuid>.pt` and `.json` are gone from `voices/qwen/`, the entry stays, and a book whose character uses it stops with a "(revoked)" message instead of rendering.
+- **A copy of an already-revoked clone** (if you have one): a copy saved before 1.15.0 is linked as revoked on that start and its files are gone. A copy saved on 1.15.0 is linked only if its character still names the revoked clone; otherwise it stays a designed voice and the log reports a count, which is expected.
+- **A second start** logs no `linked` lines and changes nothing. **Delete check:** the app has no Delete button for a library voice, so call `DELETE /api/voice-library/<clone uuid>` for a cloned voice whose linked copy a book uses: it answers 409 naming that book (tagged `viaCopy`), and only `?confirm=1` goes ahead.
+
+**Setup:** A real install with a populated My voices; ideally a pre-#4954 "Save to my voices" copy of a clone. No GPU, sidecar or analyzer needed. If the install has no such copy, the row can only confirm that no designed voice was linked.
+
+**Criteria:** The bullets above; no separate run sheet. PR [#4959](https://github.com/dudarenok-maker/Castwright/pull/4959).
+
+### E122 · The companion's open player takes a newer position from another device only while paused ([#4722](https://github.com/dudarenok-maker/Castwright/issues/4722)) · **a real Android phone; no GPU needed**
+
+A resume-sync pull now re-seeks the book that is open in the phone's player, only while it is paused (`PlayerController.applyPulledResume`), and a book switch with nothing new to save leaves the stored row alone. The automated tests drive a fake engine. Nothing automated proves that the real `JustAudioEngine` re-seeks without starting playback, or that its position stays put while paused so the switch skips the save.
+
+**Owed:**
+
+- **Setup.** Pair a phone with the server on the LAN and have a book with at least two chapters, plus a second book, available on both the web and the phone.
+- **Paused: the phone takes the newer place.** With the server running, play the book on the web to a clearly later point (note the chapter and time), then pause it. On the phone, open that same book while the phone's player is paused (a fresh open, or a book left paused, then background the app or reconnect Wi-Fi to trigger a sync). The phone's player re-seeks to the web's newer chapter and position without you pressing play. Then press play and pause on the phone: the older position is not pushed back (re-open the web: it still shows the later point, or the few seconds past it that the phone just played).
+- **Playing: the phone does not jump.** Start the phone playing the book, listen on the web to a newer point, then trigger a sync (background the app, or reconnect Wi-Fi). The phone does not jump: playback continues where it was.
+- **A book switch keeps the pulled place.** After the paused check, switch to another book on the phone and back. The first book resumes at the pulled position (plus anything you played in that check), not at the older local one.
+- **A save during a pulled load, then a book switch.** Put the web's newer place in a chapter the phone has not downloaded, so the phone streams it. Trigger the sync with the phone paused and, while that chapter is still loading, background the app or press play and pause. Then switch to another book on the phone and back. The first book resumes at the web's place, and the web still shows that place: the phone pushed no older position.
+
+**Setup:** A paired Android phone running the companion build from this branch (`npm run apk:companion`) and the LAN server (HTTPS, paired); no GPU.
+
+**Criteria:** The bullets above; issue [#4722](https://github.com/dudarenok-maker/Castwright/issues/4722).
 
 ## Group G — GitHub Actions itself
 

@@ -84,6 +84,8 @@ import { assessCloneFidelity } from '../tts/clone-fidelity.js';
 import { isTransient } from '../tts/retry.js';
 import { NoCapacityError } from '../tts/tts-errors.js';
 import { purgeCloneArtifacts, toClientPurgePaths } from '../workspace/purge-clone-artifacts.js';
+import { masterOwnerUuid, withOriginalMaster } from '../workspace/clone-master.js';
+import { awaitAutolinkBootPass } from '../workspace/clone-copy-autolink.js';
 import { httpStatusForSidecarError } from './sidecar-error-status.js';
 import { safeSegment, sanitizeIdSegment, assertContained } from '../util/safe-path.js';
 
@@ -279,8 +281,8 @@ voiceLibraryRouter.post('/design', async (req: Request, res: Response) => {
    `{ libraryUuid, provenance: 'cloned' }`. `libraryVoiceForEngine` resolves
    that slot, the artifact exists, and the chapter renders a stranger's
    synthesised voice under the cloned speaker's name, with no error and no
-   badge change. That is Property 1's exact failure mode, reachable from the
-   Edit button on a cloned card.
+   badge change. That is Property 1's exact failure mode (the Edit button on a
+   cloned card is disabled since #4957, so only a direct API call reaches it).
 
    Fails CLOSED with a 403 rather than inventing a re-consent flow or
    clearing the entry's cloned provenance + every slot referencing it. Both
@@ -1042,6 +1044,15 @@ interface PromoteBody {
    cast.json is NEVER modified. */
 voiceLibraryRouter.post('/promote', async (req: Request, res: Response) => {
   try {
+    /* #4952 — wait for the boot auto-link pass: a copy minted while it runs could be
+       scanned past and, if its clone is revoked before the next start, never linked.
+       Bounded; a fixed, path-free, retryable answer if it has not finished. */
+    if (!(await awaitAutolinkBootPass())) {
+      res.setHeader('Retry-After', '5');
+      return res.status(503).json({
+        error: 'Castwright is still checking your saved voices at start-up. Try again in a few seconds.',
+      });
+    }
     const body = (req.body ?? {}) as PromoteBody;
     const bookId = typeof body.bookId === 'string' ? body.bookId : undefined;
     const characterId = typeof body.characterId === 'string' ? body.characterId : undefined;
@@ -1747,9 +1758,12 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
          read-modify-write window below. Only a CLONED entry with a `master`
          declaration can even have a clip to check; anything else short-
          circuits to `false` without the `stat`. */
+      /* #4952 — a linked copy of a clone has no master of its own; it borrows the
+         original clone's recording, so readiness is judged against that. */
+      const readinessEntry = await withOriginalMaster(entry, readEntry);
       const clonedClipOnDisk =
-        entry.provenance === 'cloned' && entry.master
-          ? await clonedMasterClipExists(voiceUuid, entry.master)
+        entry.provenance === 'cloned' && readinessEntry.master
+          ? await clonedMasterClipExists(masterOwnerUuid(readinessEntry, voiceUuid), readinessEntry.master)
           : false;
 
       const body = (req.body ?? {}) as AssignBody;
@@ -1939,7 +1953,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
              on. Blocks the assign outright when the routed engine's own slot
              can't back it (see `clonedAssignBlock`'s doc comment for the rule). */
           const charName = character.name ?? characterId;
-          const block = clonedAssignBlock(entry, routedEngine, clonedClipOnDisk);
+          const block = clonedAssignBlock(readinessEntry, routedEngine, clonedClipOnDisk);
           if (block) {
             return res.status(409).json({ error: blockMessage(block, routedEngine, entry.name, charName) });
           }
@@ -1950,7 +1964,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
              clone-capable engine's slot is unusable, rather than letting the
              user discover it only when they later switch engines. */
           const otherEngine = otherCloneEngine(routedEngine);
-          const otherBlock = clonedAssignBlock(entry, otherEngine, clonedClipOnDisk);
+          const otherBlock = clonedAssignBlock(readinessEntry, otherEngine, clonedClipOnDisk);
           if (otherBlock) {
             clonedAdvisory = advisoryMessage(otherBlock, otherEngine, entry.name, charName);
           }
@@ -2363,20 +2377,47 @@ async function eraseLibraryVoiceArtifacts(voiceUuid: string): Promise<{ failed: 
 voiceLibraryRouter.delete('/:voiceUuid', async (req: Request, res: Response) => {
   const { voiceUuid } = req.params;
   try {
-    return await withLibraryVoiceLock(voiceUuid, async () => {
+    /* #4952 — a clone's linked copies are scanned, cleared and erased under THIS request,
+       so each copy's library-voice lock is held too (`/:voiceUuid/assign` on a copy takes
+       that lock; without it an assign landing between the scan and the erase plants a
+       reference the cascade then revokes). Order is clone -> copy. It cannot invert: no
+       path takes a copy's library-voice lock and then asks for its clone's (a copy has no
+       copies, and `/assign` of a copy locks that copy alone), and both sit at the same
+       `library-voice` rank of the global order, so only this nesting exists. The copy set
+       is listed before the locks; a copy linked after that is picked up by the boot pass. */
+    const lockedCopyUuids = (await listEntries())
+      .filter((e) => e.clonedFrom === voiceUuid)
+      .map((e) => e.voiceUuid);
+    const withCopyLocks = <T,>(fn: () => Promise<T>): Promise<T> =>
+      lockedCopyUuids.reduceRight<() => Promise<T>>((next, u) => () => withLibraryVoiceLock(u, next), fn)();
+    return await withLibraryVoiceLock(voiceUuid, () =>
+      withCopyLocks(async () => {
       const existing = await readEntry(voiceUuid);
       if (!existing) {
         return res.status(404).json({ error: `No voice-library entry "${voiceUuid}".` });
       }
 
       const confirmed = req.query.confirm === '1';
-      const usage = await scanLibraryVoiceUsage(voiceUuid);
+      /* #4952 — deleting a clone also revokes and erases its linked copies
+         (purgeCloneArtifacts cascade; owner decision), so the usage the confirm
+         reports — and the references cleared on confirm — include every book
+         using one of them, each tagged with the copy it goes through. */
+      const copies = (await listEntries()).filter((e) => e.clonedFrom === voiceUuid);
+      const usage: Array<Awaited<ReturnType<typeof scanLibraryVoiceUsage>>[number] & {
+        viaCopy?: { voiceUuid: string; name: string };
+      }> = await scanLibraryVoiceUsage(voiceUuid);
+      for (const copy of copies) {
+        for (const u of await scanLibraryVoiceUsage(copy.voiceUuid)) {
+          usage.push({ ...u, viaCopy: { voiceUuid: copy.voiceUuid, name: copy.name } });
+        }
+      }
       if (usage.length > 0 && !confirmed) {
         return res.status(409).json({ usage });
       }
 
       if (usage.length > 0) {
         await clearLibraryVoiceReferences(voiceUuid);
+        for (const copy of copies) await clearLibraryVoiceReferences(copy.voiceUuid);
       }
       const purgeResult = await eraseLibraryVoiceArtifacts(voiceUuid);
       if (purgeResult.failed.length > 0) {
@@ -2393,7 +2434,8 @@ voiceLibraryRouter.delete('/:voiceUuid', async (req: Request, res: Response) => 
       }
 
       return res.status(200).json({ deleted: true });
-    });
+      }),
+    );
   } catch (e) {
     console.error('[voice-library] delete failed', e);
     /* #2260 FINAL ROUND (B2) — the deepest lock nesting in the codebase (N+1

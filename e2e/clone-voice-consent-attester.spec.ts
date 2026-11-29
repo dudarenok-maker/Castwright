@@ -65,7 +65,7 @@ test.describe('Clone-a-voice wizard — attester consent (#1943)', () => {
     await page.getByLabel('relationship').selectOption('guardian-of-minor');
 
     // The relationship-aware sentence names the guardian's role, not the
-    // fixed "relaying permission" phrasing that fits self/family only.
+    // fixed "relaying permission" phrasing that fits family only.
     await expect(page.getByText(/as this child’s guardian/i)).toBeVisible();
 
     // The attester field appears for this relationship — Ana (the child)
