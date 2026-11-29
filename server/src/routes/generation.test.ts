@@ -2380,6 +2380,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
     const scoreBookSpy = vi.spyOn(aggregateModule, 'scoreBook');
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: 'trig-off',
         bookDir: '/tmp/trig-off',
         chapters: [],
@@ -2402,6 +2403,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
     ]);
     try {
       await triggerScoring({
+        source: 'render',
         bookId: 'trig-keep-supplied',
         bookDir: bookDirFixture,
         chapters: [{ id: 1, slug: 'ch1' }],
@@ -2424,6 +2426,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
     ]);
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: 'trig-keep-omitted',
         bookDir: bookDirFixture,
         chapters: [{ id: 1, slug: 'ch1' }],
@@ -2459,6 +2462,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
     ]);
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: scoringBookId,
         bookDir: bookDirFixture,
         chapters: [{ id: 1, slug: 'ch1' }],
@@ -2499,6 +2503,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: 'trig-no-such-book',
         bookDir: join(workspaceRoot, 'nowhere'),
         chapters: [{ id: 1, slug: 'ch1' }],
@@ -2523,6 +2528,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
     ]);
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: 'trig-resume-no-job',
         bookDir: bookDirFixture,
         chapters: [{ id: 1, slug: 'ch1' }],
@@ -2535,7 +2541,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
   });
 });
 describe('POST /api/books/:bookId/generation — run key reaches the score pass (#3524)', () => {
-  it("hands scoreBook the chapter just finalized and the run's own model key", async () => {
+  it("hands scoreBook the chapter just finalized, its uuid and the run's own model key", async () => {
     // Only the speaker-QA gate is forced on: the real finalize (loudnorm etc.)
     // reads other config keys and must keep their real values.
     const realConfigValue = configModule.configValue;
@@ -2544,6 +2550,11 @@ describe('POST /api/books/:bookId/generation — run key reaches the score pass 
       .mockImplementation(((key: string) =>
         key === 'qa.speaker.enabled' ? true : realConfigValue(key as never)) as typeof realConfigValue);
     const scoreBookSpy = vi.spyOn(aggregateModule, 'scoreBook');
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const originalState = readFileSync(statePath, 'utf8');
+    const state = JSON.parse(originalState) as { chapters: Array<{ uuid?: string }> };
+    state.chapters[0].uuid = 'uuid-chapter-one';
+    writeFileSync(statePath, JSON.stringify(state));
     try {
       const res = await request(app)
         .post(`/api/books/${bookId}/generation`)
@@ -2553,9 +2564,14 @@ describe('POST /api/books/:bookId/generation — run key reaches the score pass 
       await vi.waitFor(() => expect(scoreBookSpy).toHaveBeenCalled());
       const args = scoreBookSpy.mock.calls[0];
       expect(args[2]).toEqual(['01-chapter-one']);
+      /* #4320 — a queued pass maps its chapters by uuid, so the render's list carries it. */
+      expect(args[1]).toContainEqual(
+        expect.objectContaining({ slug: '01-chapter-one', uuid: 'uuid-chapter-one' }),
+      );
       expect(args[3]).toMatchObject({ runModelKey: 'gemini-2.5-flash' });
       await __awaitScoringSettled(bookId);
     } finally {
+      writeFileSync(statePath, originalState);
       configSpy.mockRestore();
       scoreBookSpy.mockRestore();
     }

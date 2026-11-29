@@ -78,7 +78,7 @@ import {
   type CommitAttempt,
 } from './take-commit.js';
 import type { EmbeddingRow } from '../audio/render-integrity/embeddings-io.js';
-import { abortInFlightChapterJob } from './generation.js';
+import { abortInFlightChapterJob, triggerScoring } from './generation.js';
 import { busySentence } from './book-state.js';
 import { registerSplice } from './chapter-job-coordination.js';
 import { configValue } from '../config/resolver.js';
@@ -351,6 +351,11 @@ chapterSpliceRouter.post(
     abortInFlightChapterJob(bookId, chapterId);
     const releaseSlot = registerSplice(bookId, chapterId, controller);
     const attempt: CommitAttempt = { committed: 'no' };
+    /* Set once the new take is known to be live, whatever fails after that. */
+    let takeLanded = false;
+    // The finalize stamp matches what was rendered: remix keeps the chapter's
+    // model/engine; rerecord adopts the requested one.
+    let finalizeModelKey: TtsModelKey = segFile.modelKey as TtsModelKey;
 
     try {
       send({ type: 'splice_start', chapterId, mode, characterId });
@@ -359,9 +364,6 @@ chapterSpliceRouter.post(
       const decodedPcm = await decodeAudioToPcm(baseRead.audio, sampleRate);
 
       let replacements: SegmentReplacement[];
-      // The finalize stamp matches what was rendered: remix keeps the chapter's
-      // model/engine; rerecord adopts the requested one.
-      let finalizeModelKey: TtsModelKey = segFile.modelKey as TtsModelKey;
       let defaultEngine: TtsEngine = engineForModelKey(finalizeModelKey);
       /* #3362 pass-5 fix (🟠E, owner design (i)) — the exact segment indices
          THIS splice re-synthesised, threaded to prepareChapterAudio as
@@ -618,6 +620,7 @@ chapterSpliceRouter.post(
       });
       /* `null` is a watchdog's answer, and a splice passes none. */
       if (!committed) return fail(SPLICE_DISPLACED_ERROR);
+      takeLanded = true;
 
       send({
         type: 'splice_complete',
@@ -636,6 +639,7 @@ chapterSpliceRouter.post(
       /* #4320 (D2) — a take that committed is never reported as a failed splice:
          its journal gets one replay, and the frame says it was saved. */
       if (await takeLandedDespiteFailure(bookId, bookDir, chapter.slug, attempt)) {
+        takeLanded = true;
         await replayCommittedTake(bookId, bookDir, chapter.slug);
         return fail(takeDetailsPendingSentence(err), 'take_details_pending');
       }
@@ -650,6 +654,19 @@ chapterSpliceRouter.post(
       fail(requestFailureMessageFs(err, `Splice failed: ${(err as Error).message}`));
     } finally {
       releaseSlot();
+      /* #4320 (E5, E7) — score the new take: from the exit path, after deregistering and
+         outside any book-op span (the scoring job's registration takes book-op). A
+         partial pass never reconciles the Qwen tiers. */
+      if (takeLanded) {
+        await triggerScoring({
+          source: 'partial',
+          bookId,
+          bookDir,
+          chapters: state.chapters,
+          justFinalizedSlugs: [chapter.slug],
+          runModelKey: isTtsModelKey(finalizeModelKey) ? finalizeModelKey : undefined,
+        });
+      }
     }
       }, { refuseIfLive: mode === 'rerecord' ? 'analysis' : undefined });
     } catch (e) {

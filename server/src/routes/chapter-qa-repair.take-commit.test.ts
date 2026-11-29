@@ -69,6 +69,24 @@ let sidecarsAtCommit: { embeddings: string | null; verdicts: string | null } | n
 /* Runs once the repair has staged its take and before it commits. */
 let betweenReadAndCommit: null | (() => Promise<void> | void) = null;
 
+/* Every score pass the route asks for, and what held at that moment. The route's own
+   import of `triggerScoring` is replaced; the rest of generation.js is the real module. */
+type ScoringRequest = {
+  trigger: Parameters<typeof import('./generation.js').triggerScoring>[0];
+  spliceRegistered: boolean;
+  /* False when book-op could not be taken: the request was made inside a span. */
+  bookOpFree: Promise<boolean>;
+};
+const scoring = vi.hoisted(() => ({
+  requests: [] as unknown[],
+  record: (_trigger: unknown): void => {},
+}));
+vi.mock('./generation.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./generation.js')>()),
+  triggerScoring: async (trigger: unknown) => scoring.record(trigger),
+}));
+const scoringRequests = () => scoring.requests as ScoringRequest[];
+
 vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
   const actual = await importOriginal<typeof ChapterTake>();
   return {
@@ -346,6 +364,18 @@ beforeEach(async () => {
   betweenReadAndCommit = null;
   embed.matches = true;
   delete process.env.CHAPTER_NO_PROGRESS_MS;
+  scoring.requests.length = 0;
+  scoring.record = (trigger) => {
+    const request = trigger as ScoringRequest['trigger'];
+    scoring.requests.push({
+      trigger: request,
+      spliceRegistered: coordination._hasInFlightSplice(bookId, 1),
+      bookOpFree: lock
+        .withBookOp(bookId, async () => true, { timeoutMs: 500 })
+        .then((r) => r === true)
+        .catch(() => false),
+    } satisfies ScoringRequest);
+  };
   for (const f of readdirSync(audioRoot)) rmSync(join(audioRoot, f), { force: true, recursive: true });
   rmSync(join(bookDir, '.audiobook', 'revisions.json'), { force: true });
   writeFileSync(
@@ -816,5 +846,66 @@ describe('a QA repair commit that cannot run yet, or fails (#4320, D2, D4)', () 
     expect(completed(frames)).toBeUndefined();
     expect(liveTakeId()).toBe(commitCalls[0][1].takeId);
     expect(previousTakeId()).toBe(a);
+  });
+});
+
+describe('a QA repair asks for a partial score pass from its exit path (#4320, E5, E7)', () => {
+  it("asks once for a committed repair, with the request's key, deregistered and outside any span", async () => {
+    const frames = await repair({ modelKey: 'qwen3-tts-0.6b' });
+
+    expect(completed(frames), JSON.stringify(frames)).toBeTruthy();
+    await vi.waitFor(() => expect(scoringRequests()).toHaveLength(1));
+    const [asked] = scoringRequests();
+    expect(asked.trigger).toMatchObject({
+      source: 'partial',
+      bookId,
+      bookDir,
+      runModelKey: 'qwen3-tts-0.6b',
+      justFinalizedSlugs: [SLUG],
+      chapters: [expect.objectContaining({ id: 1, slug: SLUG })],
+    });
+    expect(asked.trigger).not.toHaveProperty('keep');
+    expect(asked.spliceRegistered).toBe(false);
+    await expect(asked.bookOpFree).resolves.toBe(true);
+  });
+
+  it("asks with the chapter's own render key when the request names none", async () => {
+    const frames = await repair({ modelKey: undefined });
+
+    expect(completed(frames), JSON.stringify(frames)).toBeTruthy();
+    await vi.waitFor(() => expect(scoringRequests()).toHaveLength(1));
+    expect(scoringRequests()[0].trigger.runModelKey).toBe('kokoro-v1');
+  });
+
+  it('asks for a take that committed although a later step failed', async () => {
+    faults.stamp = fsError('EBUSY', join(bookDir, '.audiobook', 'state.json'));
+
+    const frames = await repair();
+
+    expect(failed(frames)?.code).toBe('take_details_pending');
+    await vi.waitFor(() => expect(scoringRequests()).toHaveLength(1));
+    expect(scoringRequests()[0]).toMatchObject({
+      trigger: { source: 'partial', justFinalizedSlugs: [SLUG] },
+      spliceRegistered: false,
+    });
+  });
+
+  it('asks for nothing after a dry run', async () => {
+    const frames = await repair({ dryRun: true });
+
+    expect(completed(frames), JSON.stringify(frames)).toBeTruthy();
+    expect(scoringRequests()).toEqual([]);
+  });
+
+  it('asks for nothing when no take was committed', async () => {
+    await seedTakeA();
+    betweenReadAndCommit = async () => {
+      await renderTake();
+    };
+
+    const frames = await repair();
+
+    expect(failed(frames)?.errorReason).toBe(CHANGED);
+    expect(scoringRequests()).toEqual([]);
   });
 });

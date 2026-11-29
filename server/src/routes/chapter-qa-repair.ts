@@ -93,7 +93,7 @@ import {
   takeLandedDespiteFailure,
   type CommitAttempt,
 } from './take-commit.js';
-import { abortInFlightChapterJob } from './generation.js';
+import { abortInFlightChapterJob, triggerScoring } from './generation.js';
 import { busySentence } from './book-state.js';
 import { registerSplice } from './chapter-job-coordination.js';
 import { configValue } from '../config/resolver.js';
@@ -188,6 +188,9 @@ chapterQaRepairRouter.post(
     const controller = new AbortController();
     let releaseSlot: (() => void) | null = null;
     const attempt: CommitAttempt = { committed: 'no' };
+    /* Set once the new take is known to be live, whatever fails after that. */
+    let takeLanded = false;
+    let repairRunKey: TtsModelKey | undefined;
     try {
       const sampleRate = segFile.sampleRate;
       const decodedPcm = await decodeAudioToPcm(baseRead.audio, sampleRate);
@@ -339,6 +342,7 @@ chapterQaRepairRouter.post(
           ? (segFile.modelKey as TtsModelKey)
           : null;
       if (!modelKey) return fail('modelKey must be a supported voice-engine model id to repair.');
+      repairRunKey = modelKey;
       const maxRerecords = resolveMaxRerecords(body.maxRerecords);
 
       const cast = await readJson<{ characters: CastCharacter[] }>(castJsonPath(bookDir));
@@ -920,6 +924,7 @@ chapterQaRepairRouter.post(
       });
       /* `null` is a watchdog's answer, and a repair passes none. */
       if (!committed) return fail(REPAIR_DISPLACED_ERROR);
+      takeLanded = true;
 
       send({
         type: 'qa_repair_complete',
@@ -940,6 +945,7 @@ chapterQaRepairRouter.post(
       /* #4320 (D2) — a take that committed is never reported as a failed repair:
          its journal gets one replay, and the frame says it was saved. */
       if (await takeLandedDespiteFailure(bookId, bookDir, chapter.slug, attempt)) {
+        takeLanded = true;
         await replayCommittedTake(bookId, bookDir, chapter.slug);
         return fail(takeDetailsPendingSentence(err), 'take_details_pending');
       }
@@ -953,6 +959,19 @@ chapterQaRepairRouter.post(
       fail(requestFailureMessageFs(err, `Audio-QA repair failed: ${(err as Error).message}`));
     } finally {
       releaseSlot?.();
+      /* #4320 (E5, E7) — score the new take: from the exit path, after deregistering and
+         outside any book-op span (the scoring job's registration takes book-op). A
+         partial pass never reconciles the Qwen tiers. */
+      if (takeLanded) {
+        await triggerScoring({
+          source: 'partial',
+          bookId,
+          bookDir,
+          chapters: state.chapters,
+          justFinalizedSlugs: [chapter.slug],
+          runModelKey: repairRunKey,
+        });
+      }
     }
       }, { refuseIfLive: dryRun ? undefined : 'analysis' });
     } catch (e) {
