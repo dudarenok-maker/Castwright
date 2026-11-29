@@ -715,7 +715,7 @@ describe('ExportAudiobookModal — sync-folder UX (plan 79)', () => {
         exports: exportsSlice.reducer,
         account: accountSlice.reducer,
         ui: uiSlice.reducer,
-        },
+      },
       preloadedState: {
         exports: exportsSlice.getInitialState(),
         account: {

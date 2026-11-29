@@ -15,7 +15,7 @@
  *
  * Pattern mirrors chapters-restructure.test.ts. */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -24,6 +24,20 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import express, { type Express } from 'express';
 import request from 'supertest';
+
+/* Pass-through spy: records every journal the route writes so a test can read the
+   carry map the route itself built (the journal is cleared once the route finishes). */
+const journalWrites = vi.hoisted(() => [] as Array<{ carryNoText?: Record<number, number> }>);
+vi.mock('../workspace/restructure-edits-journal.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/restructure-edits-journal.js')>();
+  return {
+    ...actual,
+    writeRestructureEditsJournal: (...args: Parameters<typeof actual.writeRestructureEditsJournal>) => {
+      journalWrites.push(args[1] as never);
+      return actual.writeRestructureEditsJournal(...args);
+    },
+  };
+});
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SERVER_ROOT = resolve(__dirname, '..', '..');
@@ -277,6 +291,20 @@ describe('restructure keeps a no-text chapter no-text (#3507)', () => {
     expect(res.status).toBe(200);
     expect(chapterIdByTitle('Chapter Three')).toBe(2);
     await expectChapterThreeStillNoText();
+  });
+
+  it('merge [3, 4] writes a journal whose carry map sends 4 to the survivor 3', async () => {
+    /* The journal is what a crash-replay reads: without mergedSources its carry
+       would be {3: 3} and a replayed merge with 4 unanalysed would mark the merged
+       chapter no-text (#3507). */
+    journalWrites.length = 0;
+    const res = await request(app)
+      .post(`/api/books/${bookId}/chapters/merge`)
+      .send({ chapterIds: [3, 4] });
+    expect(res.status).toBe(200);
+    expect(journalWrites).toHaveLength(1);
+    expect(journalWrites[0].carryNoText?.[3]).toBe(3);
+    expect(journalWrites[0].carryNoText?.[4]).toBe(3);
   });
 
   it('merge of the no-text chapter into a chapter with text does not leave a [] key', async () => {
