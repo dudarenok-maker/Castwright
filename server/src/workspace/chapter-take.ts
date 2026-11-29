@@ -818,7 +818,13 @@ export type TakeJournalPart = TakePartRef & { size: number };
 
 /** A part replay recorded as lost (R8-1, E15), with the file names it was
     looked for or quarantined under. */
-export type TakeJournalLostPart = TakePartRef & { take: TakeJournalRole; basenames: string[] };
+export type TakeJournalLostPart = TakePartRef & {
+  take: TakeJournalRole;
+  basenames: string[];
+  /** E15: two copies nothing told apart. Recorded before either is moved, so
+      replay never renames a copy that is still there. */
+  undecided?: true;
+};
 
 /** A leftover journal this one superseded (E10): the discard names it still
     owed unlinking, and whether it still owed an entry drop or review record. */
@@ -892,7 +898,11 @@ const isJournalPart: Check = (v) =>
   isPartRef(v) && hasShape({ size: (n) => Number.isInteger(n) && (n as number) >= 0 })(v);
 const isLostPart: Check = (v) =>
   isPartRef(v) &&
-  hasShape({ take: isOneOf(TAKE_JOURNAL_ROLES), basenames: isListOf(isFileName) })(v);
+  hasShape({
+    take: isOneOf(TAKE_JOURNAL_ROLES),
+    basenames: isListOf(isFileName),
+    undecided: (u) => u === undefined || u === true,
+  })(v);
 
 const TAKE_JOURNAL_SCHEMA: Record<keyof TakeJournal, Check> = {
   op: isOneOf(TAKE_JOURNAL_OPS),
@@ -2452,17 +2462,49 @@ async function quarantineCopy(run: PartRun, path: string, reason: string): Promi
   }
 }
 
-function recordLost(run: PartRun, move: PartMove, why: string): void {
+function lostPartOf(move: PartMove): LostPart {
   const ref: TakePartRef =
     move.part === 'audio' ? { part: move.part, ext: move.ext } : { part: move.part };
-  const basenames = [basename(move.from), basename(move.to)];
-  run.lost.push({ ...ref, take: move.take, basenames });
-  console.warn(`[take] ${run.journal.chapter.slug}: lost ${basenames.join(' / ')} (${why})`);
+  return { ...ref, take: move.take, basenames: [basename(move.from), basename(move.to)] };
+}
+
+function recordLost(run: PartRun, move: PartMove, why: string): void {
+  const lost = lostPartOf(move);
+  run.lost.push(lost);
+  console.warn(`[take] ${run.journal.chapter.slug}: lost ${lost.basenames.join(' / ')} (${why})`);
+}
+
+/* Whether the journal already holds the "neither copy" decision for this move. */
+function isUndecided(journal: TakeJournal, move: PartMove): boolean {
+  const names = lostPartOf(move).basenames.join('/');
+  return journal.lost.some(
+    (l) => l.undecided && l.take === move.take && l.basenames.join('/') === names,
+  );
+}
+
+/* E15: neither copy may stay live, so the take is never mixed. The decision is
+   written to the journal BEFORE the first move: after one quarantine the other
+   copy looks like an ordinary part still to be renamed. The target goes first:
+   in a rollback it is the live name, the one a player or ffmpeg holds. */
+async function dropUndecided(run: PartRun, move: PartMove): Promise<void> {
+  const why = 'two copies the journal cannot tell apart';
+  if (!isUndecided(run.journal, move)) {
+    run.journal.lost.push({ ...lostPartOf(move), undecided: true });
+    await writeTakeJournal(run.handle, run.journal.chapter.slug, run.journal);
+  }
+  for (const path of [move.to, move.from]) {
+    if (await isPresent(path)) await quarantineCopy(run, path, `replay: ${why}`);
+  }
+  recordLost(run, move, why);
 }
 
 /* Act on a part's row short of the rename itself; `true` when it is still to be
    renamed. */
 async function takeRow(run: PartRun, move: PartMove, probe: PartProbe): Promise<boolean> {
+  if (isUndecided(run.journal, move)) {
+    await dropUndecided(run, move);
+    return false;
+  }
   switch (decidePartRow(probe, move, run.journal)) {
     case 'rename':
       return true;
@@ -2484,12 +2526,7 @@ async function takeRow(run: PartRun, move: PartMove, probe: PartProbe): Promise<
         await quarantineCopy(run, foreign, 'replay: not the copy the journal moves');
         return ours === 'source';
       }
-      /* Neither may stay live, so the take is never mixed. The target goes first:
-         in a rollback it is the live name, the one a player or ffmpeg holds, and a
-         refusal there leaves both copies for the next replay to decide again. */
-      await quarantineCopy(run, move.to, 'replay: two copies the journal cannot tell apart');
-      await quarantineCopy(run, move.from, 'replay: two copies the journal cannot tell apart');
-      recordLost(run, move, 'two copies the journal cannot tell apart');
+      await dropUndecided(run, move);
       return false;
     }
   }

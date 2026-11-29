@@ -192,7 +192,7 @@ async function apply(
   sleep: (ms: number) => Promise<void> = async () => {},
 ) {
   const out = await lock.withBookOp(book.bookId, (h) =>
-    take.applyPartMoves(h, journal, moves, { sleep }),
+    take.applyPartMoves(h, { ...journal, lost: [] }, moves, { sleep }),
   );
   if (out === lock.BOOK_GONE) throw new Error('book gone');
   return out;
@@ -449,6 +449,34 @@ describe('applyPartMoves - two slug names (E15)', () => {
       [basename(from)]: 'ID3 one',
       [basename(to)]: 'ID3 two',
     });
+  });
+
+  it('a neither-copy decision survives a refused second move: replay quarantines the other copy, never renames it', async () => {
+    const book = seedBook();
+    const from = previous(book, 'mp3');
+    const to = live(book, 'mp3');
+    put(from, 'ID3 one');
+    put(to, 'ID3 two');
+    const move = audioMove(from, to, size('ID3 one'));
+    faults.rename = (source) => (source === from ? fsError('EBUSY') : undefined);
+    const own = { ...journal, lost: [] };
+    await expect(
+      lock.withBookOp(book.bookId, (h) => take.applyPartMoves(h, own, [move], { sleep: async () => {} })),
+    ).rejects.toBeInstanceOf(take.TakeMoveStepError);
+    expect(existsSync(to)).toBe(false);
+
+    faults.rename = null;
+    /* Replay: the journal as it is on disk. */
+    const path = join(book.audio, `${SLUG}.take-journal.${JID}.json`);
+    const onDisk = JSON.parse(read(path)) as TakeJournal;
+    expect(onDisk.lost).toMatchObject([{ part: 'audio', take: 'live', undecided: true }]);
+    await lock.withBookOp(book.bookId, (h) =>
+      take.applyPartMoves(h, onDisk, [move], { sleep: async () => {} }),
+    );
+
+    expect(existsSync(to)).toBe(false);
+    expect(existsSync(from)).toBe(false);
+    expect(quarantinedFiles(book)).toEqual({ [basename(from)]: 'ID3 one', [basename(to)]: 'ID3 two' });
   });
 
   it('a name already in the event folder is never overwritten, and never blocks the part', async () => {
