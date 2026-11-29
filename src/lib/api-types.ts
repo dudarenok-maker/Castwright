@@ -6108,6 +6108,8 @@ export interface components {
                 bookId?: string;
                 characterId?: string;
             };
+            /** @description voiceUuid of the cloned voice this entry is a saved copy of (set by the start-up auto-link, #4952, for copies made before "Save to my voices" refused cloned sources); revoking or deleting that clone revokes this entry and erases its voice files. */
+            clonedFrom?: string;
             createdAt: string;
             updatedAt: string;
             master?: components["schemas"]["VoiceMaster"];
@@ -6988,19 +6990,22 @@ export interface components {
             captionScope?: "whole-book" | "per-chapter" | null;
             /** @enum {string} */
             destination: "download" | "sync-folder";
-            /** @enum {string} */
-            status: "queued" | "in_progress" | "done" | "failed" | "cancelled";
+            /**
+             * @description 'cancelling' is not terminal: the job was asked to stop and is still stopping; 'cancelled' is reported only once the work has stopped.
+             * @enum {string}
+             */
+            status: "queued" | "in_progress" | "cancelling" | "done" | "failed" | "cancelled";
             /** @description e.g. 'The Northern Star.zip' */
             filename: string;
             /** @description Final size once status === 'done'. */
             sizeBytes?: number | null;
-            /** @description 0..1 while in_progress; null otherwise. */
+            /** @description 0..1 while in_progress; 1 once done. A 'cancelling' or 'cancelled' job keeps the last value it had (0 if none was reported). */
             progress?: number | null;
             /** @description Set once status === 'done' AND destination === 'download'. */
             downloadUrl?: string | null;
             /** @description Absolute path the archive was copied to when destination === 'sync-folder'. Non-loopback requests receive the home directory collapsed to `~` (a path not under it is unchanged). A 'cancelled' job keeps it when the copy had already landed before the cancel (nothing in the sync folder is ever deleted). */
             syncPath?: string | null;
-            /** @description True while an un-cancellable sync-folder copy is in flight (the mp3-folder copy, or a single-file commit rename). A cancelled job can still gain a syncPath until this clears, so a client that cancelled keeps following the job until it is false or absent. */
+            /** @description True while an un-cancellable sync-folder copy is in flight (the mp3-folder copy, or a single-file commit rename). A job cancelled during the copy reads 'cancelling' and can still gain a syncPath until the copy ends; 'cancelled' is final, so a 'cancelled' job never gains one. */
             syncCopyInFlight?: boolean | null;
             /** @description Human-readable reason; populated when status === 'failed' or 'cancelled'. A cancelled job whose sync-folder copy had already landed reads 'Cancelled by user. The files were already copied to the sync folder.'; a failed job whose sync-folder copy had already landed ends with 'The files were already copied to the sync folder.' */
             errorReason?: string | null;
@@ -11797,7 +11802,9 @@ export interface operations {
                          *     never absolute — the absolute paths are logged server-side only.
                          *     A failed sidecar cache evict is the synthetic
                          *     `sidecar:<qwen|xtts>:<voiceId>` marker; an unscannable voices
-                         *     directory is `sweep:<relative dir>`.
+                         *     directory is `sweep:<relative dir>`; a linked copy of a cloned voice
+                         *     that could not be revoked or erased (or a failure to list the copies)
+                         *     is `cascade:<voiceUuid>`.
                          */
                         artifactPurgeFailedPaths?: string[];
                     };
@@ -11822,6 +11829,15 @@ export interface operations {
                             bookTitle: string;
                             characterId: string;
                             characterName: string;
+                            /**
+                             * @description Present when the book uses a saved copy of this (cloned) voice rather
+                             *     than the voice itself. Deleting the clone also revokes and erases its
+                             *     linked copies (#4952), so these books are named here too.
+                             */
+                            viaCopy?: {
+                                voiceUuid: string;
+                                name: string;
+                            };
                         }[];
                     };
                 };
@@ -14593,7 +14609,9 @@ export interface operations {
              *     sidecar). File entries are paths relative to the workspace root
              *     using `/` (e.g. `voices/xtts/xtts-abc.pt`), never absolute (#3720;
              *     the absolute paths are logged server-side only); an unscannable
-             *     voices directory is `sweep:<relative dir>`.
+             *     voices directory is `sweep:<relative dir>`; a linked copy of the
+             *     cloned voice that could not be revoked or erased (or a failure to
+             *     list the copies) is `cascade:<voiceUuid>`.
              */
             200: {
                 headers: {
