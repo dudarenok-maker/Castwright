@@ -38,6 +38,8 @@ const HOME_PATHS = [
   ),
   // Linux home
   new RegExp(`${NOT_PATH_CHAR}/home/${NAME}`, 'g'),
+  // Claude Code's projects folder name for a Windows home: C--Users-<n>-...
+  /[A-Za-z]--Users-([^-\s]+)-/g,
 ];
 
 // %XX runs decoded once, so every URL-encoded spelling (any separator case,
@@ -93,6 +95,7 @@ describe('home-path matcher spellings', () => {
     ['URL-encoded non-ASCII first letter', 'C%3A%5CUsers%5C%C3%9Cnal%5Cx'],
     ['lowercase-hex slash, no drive', '%2fUsers%2fbob'],
     ['lowercase-hex slash, lowercase users', '%2fusers%2fbob'],
+    ['Claude projects folder name', 'C--Users-bob-AppData'],
   ])('flags %s', (_label, text) => {
     expect(realHomeNameLengths(text).length).toBeGreaterThan(0);
   });
@@ -114,6 +117,7 @@ describe('home-path matcher spellings', () => {
     ['Windows Public', 'C:\\Users\\Public\\x'],
     ['CI runner', '/home/runner/work'],
     ['CI runneradmin', 'C:\\Users\\runneradmin\\x'],
+    ['Claude projects folder name, fake name', 'C--Users-you-AppData'],
   ])('allows %s', (_label, text) => {
     expect(realHomeNameLengths(text)).toEqual([]);
   });
@@ -145,4 +149,33 @@ describe('mock layer has no real home paths', () => {
     }
     expect(offenders).toEqual([]);
   });
+});
+
+describe('docs have no real home paths', () => {
+  // Docs and on-box evidence are published with the repo (#4915). Every file
+  // counts, whatever its extension, and there is no exception list.
+  const repo = join(root, '..');
+  const walkAll = (dir: string): string[] =>
+    readdirSync(dir).flatMap((name) => {
+      const p = join(dir, name);
+      return statSync(p).isDirectory() ? walkAll(p) : [p];
+    });
+  const files = [...walkAll(join(repo, 'docs')), join(repo, 'server', 'tts-sidecar', 'README.md')];
+
+  it('scans a non-empty file set that includes docs and the sidecar README', () => {
+    const posix = files.map((f) => f.replaceAll('\\', '/'));
+    expect(posix.some((f) => f.includes('/docs/'))).toBe(true);
+    expect(posix.some((f) => f.endsWith('/server/tts-sidecar/README.md'))).toBe(true);
+  });
+
+  it('every home path uses a fake placeholder name', () => {
+    const offenders: string[] = [];
+    for (const f of files) {
+      const bytes = readFileSync(f);
+      if (bytes.includes(0)) continue; // binary
+      for (const len of realHomeNameLengths(bytes.toString('utf8')))
+        offenders.push(`${f}: home path, name of ${len} chars`);
+    }
+    expect(offenders).toEqual([]);
+  }, 60_000);
 });

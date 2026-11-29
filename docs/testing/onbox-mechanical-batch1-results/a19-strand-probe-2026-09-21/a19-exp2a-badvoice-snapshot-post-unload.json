@@ -172,7 +172,7 @@
     }
   },
   "nvidia": {
-    "compute_apps": "33988, C:\\Users\\dudar\\AppData\\Local\\Programs\\Python\\Python312\\python.exe, [N/A]\n42492, C:\\Users\\dudar\\AppData\\Local\\Programs\\Python\\Python312\\python.exe, [N/A]",
+    "compute_apps": "33988, C:\\Users\\you\\AppData\\Local\\Programs\\Python\\Python312\\python.exe, [N/A]\n42492, C:\\Users\\you\\AppData\\Local\\Programs\\Python\\Python312\\python.exe, [N/A]",
     "gpu": "0, NVIDIA GeForce RTX 4070 Laptop GPU, 0 MiB, 8188 MiB"
   }
 }
