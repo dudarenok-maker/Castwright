@@ -88,6 +88,21 @@ vi.mock('../tts/ensure-sidecar-loaded.js', () => ({
   SIDECAR_ENGINES: new Set(),
 }));
 
+/* #4995 T6 — records the Qwen render pre-flight's calls (and what the synth had seen by then);
+   a test may make it throw. Resolves without touching a sidecar by default. */
+const preflightCalls: { model: string; synthCalledAtCall: boolean }[] = [];
+let preflightImpl: (() => Promise<void>) | null = null;
+vi.mock('../tts/qwen-render-preflight.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../tts/qwen-render-preflight.js')>();
+  return {
+    ...actual,
+    preflightQwenLoad: async (model: string) => {
+      preflightCalls.push({ model, synthCalledAtCall: synthCalled });
+      if (preflightImpl) await preflightImpl();
+    },
+  };
+});
+
 const AUTHOR = 'Test Author';
 const SERIES = 'Standalones';
 const TITLE = 'Fallback Gate Test';
@@ -329,6 +344,25 @@ describe('per-chapter loud Qwen→Kokoro fallback gate', () => {
     }
     expect(text).not.toContain('chapter_awaiting_fallback_confirm');
     expect(synthCalled).toBe(true);
+  }, 10_000);
+});
+
+describe('#4995 Qwen render pre-flight seam', () => {
+  useDesignedWren();
+  beforeEach(() => {
+    preflightCalls.length = 0;
+    preflightImpl = null;
+  });
+
+  it('a Quality (1.7B) Qwen render pre-flights the 1.7b tier before any synth', async () => {
+    await runStream({ modelKey: 'qwen3-tts-1.7b', fallbackConfirmed: true });
+    expect(preflightCalls).toEqual([{ model: '1.7b', synthCalledAtCall: false }]);
+    expect(synthCalled).toBe(true);
+  }, 10_000);
+
+  it('a Standard (0.6B) Qwen render pre-flights the 0.6b tier', async () => {
+    await runStream({ modelKey: 'qwen3-tts-0.6b', fallbackConfirmed: true });
+    expect(preflightCalls.map((c) => c.model)).toEqual(['0.6b']);
   }, 10_000);
 });
 

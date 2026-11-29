@@ -60,7 +60,7 @@ const PROBE_TIMEOUT_MS = 2_000;
    proxy needs a budget that covers the slowest realistic case; otherwise the
    Node-side fetch aborts mid-load while the sidecar keeps loading happily,
    leaving the UI with a phantom error and a model that's about to be ready. */
-const LOAD_TIMEOUT_MS = 90_000;
+export const LOAD_TIMEOUT_MS = 90_000;
 
 /* `/unload` is not a probe. Since #1894 `CoquiEngine.unload()` waits for any
    in-flight forward before dropping the model, so a Stop pressed mid-render

@@ -93,6 +93,7 @@ import {
   reconcileResidentQwenTiers,
   SIDECAR_ENGINES,
 } from '../tts/ensure-sidecar-loaded.js';
+import { preflightQwenLoad, qwenPreflightModel } from '../tts/qwen-render-preflight.js';
 import {
   asrEnabled,
   resolveAsrRerecords,
@@ -1882,6 +1883,13 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          `_base_load_lock` is the correctness guarantee; this is the explicit
          "wait until ready" on top). Honours the run abort. */
       await ensureReadyOrPause(engine, chapterSignal);
+      /* #4995 — one admission-checked /load for the Qwen tier this render uses, because
+         /synthesize-batch has no admission and the gate above never loads. Never fails or
+         changes the render (it logs and carries on); only a Pause/cancel propagates. */
+      if (qwenInUse && !qwenUnavailable) {
+        const preflightModel = qwenPreflightModel(usedQwenTiers, resolveForEngine('qwen').modelKey);
+        if (preflightModel) await preflightQwenLoad(preflightModel, chapterSignal);
+      }
       /* Warm Kokoro ONLY when this chapter will actually render a Qwen→Kokoro
          fallback — either the whole-cast `qwenUnavailable` case, or a confirmed
          per-character undesigned-voice fallback (an unconfirmed one parked the
