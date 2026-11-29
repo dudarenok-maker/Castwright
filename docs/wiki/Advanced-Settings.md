@@ -194,7 +194,7 @@ Setting up an OpenAI-compatible server, and how the analyzer fallback and chunk 
 | Phase-1 model override | Drives sentence attribution with a distinct model | (blank) | string | live | medium |
 | Phase-1 minimum lag (chapters) | Min completed Phase-0 chapters before Phase-1 dispatch starts; 0 releases lag | 10 | integer, min 0 | live | medium |
 | Analyzer keep-alive | How long Ollama holds the resident analyzer model warm | `5m` | string (Ollama keep_alive syntax) | live | medium |
-| Expected analyzer GPU | Informational only — declares the GPU you've pinned Ollama to via the OS-level steps, so a detected split that contradicts it is called out by name in Advanced Configuration | (blank) | string | live | low |
+| Expected analyzer GPU | Declares the GPU (nvidia-smi index) you've pinned Ollama to via the OS-level steps: a detected split that contradicts it is called out by name in Advanced Configuration, and on a multi-GPU box it lets Castwright unload the idle Ollama model to make room for a voice model on that card when something outside Castwright is filling it (blank = never unloaded for that) | (blank) | string | live | low |
 
 ## 5. Voice engine & device
 

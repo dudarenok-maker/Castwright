@@ -376,6 +376,17 @@ than as system env vars, or because the Ollama service was restarted before
 the env vars were saved. `Get-Item Env:OLLAMA_KV_CACHE_TYPE` in a fresh
 PowerShell window after restart is the quickest sanity check.
 
+**Declaring the analyzer's GPU (`analyzer.ollama.expectedDevice`, "Expected analyzer GPU").**
+Castwright cannot pin an external Ollama daemon to a card, so this setting is a
+declaration: the `nvidia-smi` index you pinned Ollama to (e.g. `0`), which Castwright
+assumes is the same index the voice engine uses for CUDA. It does two things: a
+detected split that contradicts it is called out in Advanced Configuration, and on a
+box with more than one CUDA card it tells Castwright which card the analyzer lives
+on. When a voice model cannot load because something *outside* Castwright is filling
+that card, and no analysis, script review or voice-design job is running, Castwright
+may then unload the idle Ollama model to make room. Left blank on a multi-GPU box,
+Ollama is never unloaded for that purpose; on a single-card box the setting is not needed.
+
 ## Why qwen3.5:4b is the default
 
 Three reasons, in order of weight:
