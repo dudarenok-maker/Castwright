@@ -4259,6 +4259,18 @@ def _cuda_label(index: int) -> str:
         return f"cuda:{index}"
 
 
+def _cuda_uuid(index: int) -> Optional[str]:
+    """torch's UUID for a CUDA-API device index (no `GPU-` prefix) — the key
+    `_DriverMemReader` matches NVML's cards on. None on any failure or when
+    torch exposes none; never raises."""
+    try:
+        import torch  # type: ignore
+
+        return str(torch.cuda.get_device_properties(index).uuid) or None
+    except Exception:
+        return None
+
+
 def _cuda_is_rocm() -> bool:
     """True when the visible CUDA-API device is actually an AMD ROCm/HIP
     build (torch aliases HIP under torch.cuda — same vendor-neutral note as
@@ -4329,6 +4341,11 @@ def probe_capacity() -> list[dict]:
     freeMb}]. `kind` is 'cuda'/'rocm'/'mps'/'cpu'; always ends with a `cpu`
     row so a placement decision always has somewhere to fall back to.
 
+    #4995 — a `cuda` row also carries `torchFreeMb` (torch's per-process
+    reading) and `driverFreeMb` (NVML's driver-wide one, matched by UUID; null
+    when unavailable), and its `freeMb` is the lower of the two. All MiB.
+    `rocm` / `mps` / `cpu` rows are unchanged and never touch NVML.
+
     NEVER raises. Each CUDA/ROCm device is probed independently — a single
     poisoned context or vanished card (the 'GPU is lost' failure mode) is
     caught and that device is simply omitted, not fatal to the whole probe."""
@@ -4337,15 +4354,21 @@ def probe_capacity() -> list[dict]:
     for i in range(_cuda_device_count()):
         try:
             free_b, total_b = _cuda_mem_get_info(i)
-            devices.append(
-                {
-                    "kind": kind,
-                    "index": i,
-                    "label": _cuda_label(i),
-                    "totalMb": total_b // 1_048_576,
-                    "freeMb": free_b // 1_048_576,
-                }
-            )
+            row = {
+                "kind": kind,
+                "index": i,
+                "label": _cuda_label(i),
+                "totalMb": total_b // 1_048_576,
+                "freeMb": free_b // 1_048_576,
+            }
+            if kind == "cuda":
+                torch_free = row["freeMb"]
+                driver_free = _DRIVER_MEM.free_mib(_cuda_uuid(i)) if _capacity_driver_free_enabled() else None
+                if driver_free is not None:
+                    row["freeMb"] = min(torch_free, driver_free)
+                row["torchFreeMb"] = torch_free
+                row["driverFreeMb"] = driver_free
+            devices.append(row)
         except Exception:
             continue
     if _mps_available():
@@ -4855,6 +4878,134 @@ def _load_pynvml():
         return pynvml
     except Exception:
         return None
+
+
+def _capacity_driver_free_enabled() -> bool:
+    """#4995 — kill switch for the driver-wide free-VRAM reading in
+    `probe_capacity`. Default ON; `SIDECAR_CAPACITY_DRIVER_FREE=0` restores
+    torch's per-process figure alone (rows still carry `torchFreeMb` /
+    `driverFreeMb: null`, so the row shape never depends on the switch)."""
+    return os.environ.get("SIDECAR_CAPACITY_DRIVER_FREE", "1") != "0"
+
+
+class _DriverMemReader:
+    """#4995 — the driver-wide (NVML) free VRAM per CUDA card.
+
+    `torch.cuda.mem_get_info` is a per-process view under WDDM: a card another
+    program has filled still reads as nearly empty. NVML is the global one.
+    Cards are matched to torch's by UUID (`GPU-` prefix dropped, lowercased) —
+    never by index, which NVML and torch order differently.
+
+    NVML is initialised ONCE per process and never shut down: the C library
+    reference-counts nvmlInit/nvmlShutdown, so the init/shutdown pair
+    `PlacementController._foreign_pid_holds_device` brackets each call in only
+    moves the count between our 1 and 2 and cannot invalidate our handles.
+    Only HANDLES are kept — a free-memory figure is read fresh on every call (a
+    cached one is stale right after an unload, which is when Node retries).
+
+    `free_mib` NEVER raises. pynvml missing / init failing / no driver latches
+    "unavailable" (one log line) and every later call answers None, so the
+    probe behaves exactly as it did before. A handle that errors (GPU lost)
+    answers None for that card and marks the map stale; a stale map is rebuilt
+    at most once per `_REBUILD_INTERVAL_S`. One lock guards all state: it is
+    warmed on a worker thread and read from the event loop."""
+
+    _REBUILD_INTERVAL_S = 30.0
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._nvml: Any = None
+        self._unavailable = False
+        self._handles: dict[str, Any] = {}
+        self._built = False
+        self._stale = False
+        self._last_build = 0.0
+
+    @staticmethod
+    def _normalise(uuid: Any) -> str:
+        s = str(uuid).strip().lower()
+        return s[4:] if s.startswith("gpu-") else s
+
+    def _latch_unavailable(self, reason: str) -> None:
+        self._unavailable = True
+        log.warning(
+            "driver-wide free VRAM unavailable (%s) — capacity uses torch's per-process figure",
+            reason,
+        )
+
+    def _ensure_ready_locked(self) -> bool:
+        """Init NVML (once) and build the handle map (once, then only when
+        stale and past the throttle). True when NVML is usable."""
+        if self._unavailable:
+            return False
+        if self._nvml is None:
+            nvml = _load_pynvml()
+            if nvml is None:
+                self._latch_unavailable("pynvml not installed")
+                return False
+            try:
+                nvml.nvmlInit()
+            except Exception as exc:
+                self._latch_unavailable(f"nvmlInit failed: {exc}")
+                return False
+            self._nvml = nvml
+        now = self._clock()
+        if not self._built or (self._stale and now - self._last_build >= self._REBUILD_INTERVAL_S):
+            self._rebuild_locked(now)
+        return True
+
+    def _rebuild_locked(self, now: float) -> None:
+        handles: dict[str, Any] = {}
+        try:
+            for i in range(int(self._nvml.nvmlDeviceGetCount())):
+                try:
+                    h = self._nvml.nvmlDeviceGetHandleByIndex(i)
+                    handles[self._normalise(self._nvml.nvmlDeviceGetUUID(h))] = h
+                except Exception:
+                    continue  # one unreadable card must not hide the others
+        except Exception:
+            pass
+        self._handles = handles
+        self._built = True
+        self._stale = False
+        self._last_build = now
+
+    def warm(self) -> None:
+        """Load the NVML DLL and build the map off the event loop (called via
+        `asyncio.to_thread` at startup). No-op with the kill switch off or no
+        NVIDIA card; never raises."""
+        try:
+            if not _capacity_driver_free_enabled() or _cuda_is_rocm() or _cuda_device_count() == 0:
+                return
+            with self._lock:
+                self._ensure_ready_locked()
+        except Exception:
+            pass
+
+    def free_mib(self, uuid: Optional[str]) -> Optional[int]:
+        """The card's driver-wide free VRAM in MiB, or None when unknown. Never
+        raises."""
+        try:
+            if not uuid or str(uuid).startswith("idx-"):
+                return None
+            key = self._normalise(uuid)
+            with self._lock:
+                if not self._ensure_ready_locked():
+                    return None
+                handle = self._handles.get(key)
+                if handle is None:
+                    return None
+                try:
+                    return int(self._nvml.nvmlDeviceGetMemoryInfo(handle).free) // 1_048_576
+                except Exception:
+                    self._stale = True
+                    return None
+        except Exception:
+            return None
+
+
+_DRIVER_MEM = _DriverMemReader()
 
 
 class PlacementController:
@@ -9998,6 +10149,10 @@ async def _start_device_probe() -> None:
     thread (torch import takes seconds); /health reports devices_state='pending'
     until it lands. Fire-and-forget: a probe failure degrades to 'error'."""
     asyncio.create_task(asyncio.to_thread(_run_device_probe))
+    # #4995 — load NVML's DLL + build the card map off the event loop so the
+    # first /capacity read never pays for it. Same worker-thread shape; kept in
+    # this step so the pinned lifespan sequence is unchanged.
+    asyncio.create_task(asyncio.to_thread(_DRIVER_MEM.warm))
 
 
 # --- Host-memory watchdog: soft reclaim + hard process-recycle ---
