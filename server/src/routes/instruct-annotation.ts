@@ -17,7 +17,7 @@ import { selectAnalyzerForPhase } from '../analyzer/select-analyzer.js';
 import { endpointIdsForModelIds, markEndpointRunActive } from '../analyzer/analyzer-concurrency.js';
 import { makeThrottledHeartbeat } from './analysis-heartbeat.js';
 import { AnalysisAbortedError } from '../analyzer/ollama.js';
-import { AnalyzerReasoningOverflowError } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, endpoint404Hint } from '../analyzer/errors.js';
 import { DailyQuotaExhaustedError } from '../analyzer/rate-limit.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 import type { StageCall, AnalyzerSelection } from '../analyzer/index.js';
@@ -332,7 +332,7 @@ instructAnnotationRouter.post(
           /* One bad chapter shouldn't kill the whole pass — report it and
              carry on so the rest of the book still gets annotated. */
           console.error('[instruct-annotation] chapter failed', chapterId, err);
-          send({ kind: 'chapter-failed', chapterId, message: requestFailureMessageFs(err, (err as Error).message) });
+          send({ kind: 'chapter-failed', chapterId, message: `${requestFailureMessageFs(err, (err as Error).message)}${endpoint404Hint(err)}` });
         } finally {
           ({ actualMsTotal, actualCharsTotal } = accumulateChapterPacing(
             { actualMsTotal, actualCharsTotal },

@@ -583,6 +583,19 @@ describe('POST /api/books/:bookId/cast/design', () => {
     expect(idle?.failures?.[0].error).toBe('Files could not be read or written right now. Try again.');
     expect(JSON.stringify(events)).not.toContain('Quota');
   });
+
+  /* M4 (#4980): a persona call on an OpenAI-compatible endpoint can 404 on a Base URL without /v1. */
+  it('a persona-generation endpoint 404 carries the Base URL hint', async () => {
+    const { AnalyzerHttpError, ENDPOINT_404_BASE_URL_HINT } = await import('../analyzer/errors.js');
+    personaSharesGpuMock.mockReturnValue(false);
+    personaMock.mockReset();
+    personaMock.mockRejectedValueOnce(new AnalyzerHttpError('openai', 404, '404 page not found', 'Endpoint m returned 404: 404 page not found'));
+    const res = await request(app)
+      .post(`/api/books/${bookId}/cast/design`)
+      .send({ characterIds: ['hart', 'aria'], modelKey: QWEN_KEY });
+    const idle = parseSse(res.text).find((e) => e.type === 'idle');
+    expect(idle?.failures?.[0].error).toBe(`Endpoint m returned 404: 404 page not found ${ENDPOINT_404_BASE_URL_HINT}`);
+  });
   it('rides out a mid-bulk sidecar recycle: waits for respawn, retries the character, and completes', async () => {
     /* A recycle (committed/VRAM ceiling) mid-bulk makes ONE design fail with an
        "unreachable" error while the supervisor respawns. The job must wait for

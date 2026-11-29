@@ -382,7 +382,7 @@ describe('devices route (srv-33)', () => {
       .send({ label: 'This computer', selfBind: true });
     expect(res.status).toBe(200);
 
-    const result = pairingSessions.redeemPairingSession(res.body.code);
+    const result = pairingSessions.redeemPairingSession(res.body.code, 'browser');
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.selfBind).toBe(false);
   });
@@ -399,7 +399,7 @@ describe('devices route (srv-33)', () => {
       .send({ label: 'This computer', selfBind: true });
     expect(res.status).toBe(200);
 
-    const result = pairingSessions.redeemPairingSession(res.body.code);
+    const result = pairingSessions.redeemPairingSession(res.body.code, 'browser');
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.selfBind).toBe(true);
   });
@@ -449,7 +449,7 @@ describe('devices route (srv-33)', () => {
     if (nextErr) throw nextErr;
 
     expect(status).toBe(200);
-    const result = pairingSessions.redeemPairingSession(body.code as string);
+    const result = pairingSessions.redeemPairingSession(body.code as string, 'browser');
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.selfBind).toBe(false);
   });

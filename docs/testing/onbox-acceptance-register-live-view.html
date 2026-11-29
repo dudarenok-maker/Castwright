@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="170" data-publish-id="7514c5a32ec8"></div>
+  <div hidden data-published-as="174" data-publish-id="237c2edb3545"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">77</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">79</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">6</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -209,11 +209,11 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->48<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->49<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->8<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->18<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->19<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -225,7 +225,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">48 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">49 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -679,7 +679,7 @@
     <details class="item">
       <summary><span class="num">A116</span><span class="iname">Same-card eviction of an endpoint for a Qwen load</span><span class="risk">2-card boot, llama-swap per-model unload URL, Qwen TTS</span><span class="chev">›</span></summary>
       <div class="body">
-        <p><code>withCapacityRetry</code> POSTs the unload URL of every idle endpoint on the denied card (or <code>any</code>), once per model sent to the endpoint and not unloaded since, re-checking the endpoint&#39;s busy state before every POST. There is no latch; the bound is one POST per (endpoint, model) per admission, 10&nbsp;s each (worst case: served models on matching endpoints times 10&nbsp;s). An admission is one synthesize call, not one chapter. A 2xx or 404 removes the model from the served set. Unit tests use fake servers; only real VRAM and a real run show the card frees when idle and is never unloaded under a live run.</p>
+        <p><code>withCapacityRetry</code> POSTs the unload URL of every idle endpoint on the denied card (or <code>any</code>), once per model sent to the endpoint and not unloaded since, re-checking the endpoint&#39;s busy state before every POST. There is no latch; the bound is one POST per (endpoint, model) per admission, 10&nbsp;s each (worst case: served models on matching endpoints times 10&nbsp;s). An admission is one synthesize call, not one chapter. A 2xx, or an answer saying the model is not running / not loaded, removes the model from the served set; a 404 is a failure and the model stays. Unit tests use fake servers; only real VRAM and a real run show the card frees when idle and is never unloaded under a live run.</p>
         <ul>
           <li>Idle, one served model: endpoint <code>gpu</code> = <code>cuda:N</code> (the card Qwen targets), unload URL <code>http://127.0.0.1:&lt;port&gt;/api/models/unload/{model}</code>, one completed analysis call beforehand. Load Qwen on that card: one unload POST in the log, capacity re-probed, Qwen loads without running out of memory.</li>
           <li>Qwen pinned to the other card: no unload POST.</li>
@@ -689,7 +689,7 @@
           <li>Unload URL without <code>{model}</code> (for example <code>/api/models/unload</code>): Settings shows the &#8220;unloads every model on that server&#8221; warning and the save succeeds.</li>
           <li>No unload URL: remove the unload URL and repeat the idle case; the failure message names &#8220;Unload URL&#8221;.</li>
           <li>A run that starts while the unload POST is out: time the Qwen load so the analyzer&#39;s next chunk call starts while the POST is blocked on llama-swap stopping the model. The chapter continues, the endpoint reloads the model on that call (one llama-swap load line), and TTS admission retries. Record both timestamps and whether the chapter failed; the log holds ONE &#8220;busy; not unloading&#8221; line for that admission, not one per poll.</li>
-          <li>After a restart with nothing run yet: restart Castwright while the endpoint holds a model, then load Qwen on its card without analysing. No unload POST, and the capacity failure names that endpoint and says no model has run on it since Castwright started.</li>
+          <li>After a restart with nothing run yet: restart Castwright while the endpoint holds a model, then load Qwen on its card without analysing. No unload POST, and the capacity failure names that endpoint and says Castwright has no model on record for it (none has run since Castwright started, or those that did were already unloaded).</li>
           <li>Slow or unresponsive unload endpoint: point the unload URL at a server that never answers (or answers past 10&nbsp;s), with two served models, load Qwen and let the admission poll several times. Exactly one unload POST per model for the whole admission, the lever&#39;s share of the wait near 2 x 10&nbsp;s (not <code>maxAttempts</code> x 10&nbsp;s), and the failure names the endpoint and says every unload request failed. Then queue a chapter render on that card and record how many synth ops were denied and the total time lost (each denied synthesize call repays the cost).</li>
         </ul>
         <p class="src">2-card boot (8 GB + 16 GB), llama-swap with a per-model unload URL, Qwen TTS, two llama-swap ports for the two-endpoint case &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/3084">#3084</a>, PR #3710 &#183; run sheet <code>docs/testing/3084-openai-analyzer-onbox-acceptance.md</code> &#167;9 (Result lines still blank)</p>
@@ -1001,7 +1001,17 @@
         <p class="src">the GPU box on Windows with the real sidecar venv and Coqui installed; stop every other worktree&#39;s sidecar first (the &#8220;already listening&#8221; check sees one port only, so with the venv junctioned into several worktrees it cannot see another worktree&#39;s live sidecar, and step 1&#39;s uninstall would pull packages out from under it) &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/4961">#4961</a> &#183; criteria in this row</p>
       </div>
     </details>
-
+    <details class="item">
+      <summary><span class="num">A136</span><span class="iname">An analyzer endpoint&#39;s Unload URL frees a router-mode llama-server&#39;s model, and a mistyped one shows as not unloaded</span><span class="risk">single GPU card, a router-mode llama-server (<code>--models-preset</code>) with a GPU-backed model, and the TTS sidecar</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>The automated tests prove the unload POST&#39;s shape against fakes and sockets: the JSON body <code>{"model": "&lt;id&gt;"}</code>, a 404 or a 200 with an <code>error</code> body counted as a failure, and the model staying in the served set. The measured table behind it (llama-server build 12823, llama-swap v277) was CPU-only, so nothing has watched Castwright&#39;s unload give VRAM back on a real card.</p>
+        <ul>
+        <li><strong>The unload frees the card.</strong> Run llama-server in router mode with a GPU model, add it as an analyzer endpoint (GPU card set to that card, Unload URL <code>http://127.0.0.1:9931/models/unload</code>), and run a short analysis so the model is loaded. Then start a voice job that needs that card&#39;s memory. <code>nvidia-smi --query-gpu=memory.used --format=csv</code> must drop by about the model&#39;s size after Castwright&#39;s unload, <code>GET /v1/models</code> on the server must report that model&#39;s status as <code>unloaded</code>, and <code>logs/server.log</code> must show <code>no longer holds &lt;model&gt; (HTTP 200)</code>.</li>
+        <li><strong>A mistyped Unload URL shows as not unloaded.</strong> First run the short analysis again, so the model is loaded and Castwright has recorded it as served by the endpoint (bullet 1 unloaded it and removed it from that record). Then change the Unload URL to a wrong route on the same server (for example <code>/models/unloadx</code>) and start a voice job that needs the card&#39;s memory. Observe both: Castwright reports the model as not unloaded (<code>logs/server.log</code> shows <code>unload request &#8230; returned 404</code>, a warning, not the <code>no longer holds</code> line; and the give-up note, if the voice job is still short of memory, says every unload request failed), AND the model is still on the card (<code>GET /v1/models</code> reports its status as <code>loaded</code>, and <code>nvidia-smi --query-gpu=memory.used --format=csv</code> still shows its VRAM held). The log line alone is not enough: without the re-run no model is loaded and the line appears anyway.</li>
+        </ul>
+        <p class="src">a GPU card shared by the router-mode llama-server and the TTS sidecar, with a model large enough that its VRAM is visible in <code>nvidia-smi</code> &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/4980">#4980</a> &#183; criteria in this row</p>
+      </div>
+    </details>
 
 </section>
 
@@ -1179,7 +1189,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">18 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">19 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1427,6 +1437,20 @@
         <li><strong>A second start</strong> logs no <code>linked</code> lines and changes nothing. <strong>Delete check:</strong> the app has no Delete button for a library voice, so call <code>DELETE /api/voice-library/&lt;clone uuid&gt;</code> for a cloned voice whose linked copy a book uses: it answers 409 naming that book (tagged <code>viaCopy</code>), and only <code>?confirm=1</code> goes ahead.</li>
         </ol>
         <p><em>Needs:</em> a real install with a populated My voices; ideally a pre-#4954 &#8220;Save to my voices&#8221; copy of a clone. No GPU, sidecar or analyzer needed. Without such a copy the row can only confirm that no designed voice was linked.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">E122</span><span class="iname">The companion&#8217;s open player takes a newer position from another device only while paused</span><span class="risk">a real Android phone; no GPU needed</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>A resume-sync pull now re-seeks the book that is open in the phone&#8217;s player, only while it is paused, and a book switch with nothing new to save leaves the stored row alone. The automated tests drive a fake engine. Nothing automated proves that the real audio engine re-seeks without starting playback, or that its position stays put while paused so the switch skips the save. (<a href="https://github.com/dudarenok-maker/Castwright/issues/4722">#4722</a>)</p>
+        <ul>
+        <li><strong>Setup.</strong> Pair a phone with the server on the LAN and have a book with at least two chapters, plus a second book, available on both the web and the phone.</li>
+        <li><strong>Paused: the phone takes the newer place.</strong> With the server running, play the book on the web to a clearly later point (note the chapter and time), then pause it. On the phone, open that same book while the phone&#8217;s player is paused (a fresh open, or a book left paused, then background the app or reconnect Wi-Fi to trigger a sync). The phone&#8217;s player re-seeks to the web&#8217;s newer chapter and position without you pressing play. Then press play and pause on the phone: the older position is not pushed back (re-open the web: it still shows the later point, or the few seconds past it that the phone just played).</li>
+        <li><strong>Playing: the phone does not jump.</strong> Start the phone playing the book, listen on the web to a newer point, then trigger a sync (background the app, or reconnect Wi-Fi). The phone does not jump: playback continues where it was.</li>
+        <li><strong>A book switch keeps the pulled place.</strong> After the paused check, switch to another book on the phone and back. The first book resumes at the pulled position (plus anything you played in that check), not at the older local one.</li>
+        <li><strong>A save during a pulled load, then a book switch.</strong> Put the web&#8217;s newer place in a chapter the phone has not downloaded, so the phone streams it. Trigger the sync with the phone paused and, while that chapter is still loading, background the app or press play and pause. Then switch to another book on the phone and back. The first book resumes at the web&#8217;s place, and the web still shows that place: the phone pushed no older position.</li>
+        </ul>
+        <p><em>Needs:</em> a paired Android phone running the companion build from this branch (<code>npm run apk:companion</code>) and the LAN server (HTTPS, paired); no GPU. Clears when each observation is recorded.</p>
       </div>
     </details>
 

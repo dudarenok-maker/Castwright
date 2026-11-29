@@ -123,7 +123,13 @@ export interface paths {
          * @description #3084 — adds an endpoint to user settings. `contextTokens` is required.
          *     `gpu` defaults to `any` for a localhost / 127.0.0.1 / ::1 base URL,
          *     else `none`. An `unloadUrl` must share the base URL's origin and may
-         *     contain `{model}`. The response is the GET /api/user/settings body;
+         *     contain `{model}`; Castwright POSTs it once per model that has served
+         *     the endpoint since it started, with the JSON body
+         *     `{"model": "<model id>"}`, or `{}` when none has (#4980). A new or
+         *     changed `baseUrl` whose path ends in `/chat/completions`,
+         *     `/completions` or `/models` (any case) is refused with a field issue
+         *     at `baseUrl` (#4980); a saved endpoint that already has one keeps
+         *     loading and stays editable while its URL is untouched. The response is the GET /api/user/settings body;
          *     API keys are never returned. Endpoints are NOT writable through
          *     PUT /api/user/settings.
          */
@@ -148,7 +154,13 @@ export interface paths {
          * @description #3084 decision 3b — runs only when the user clicks Detect. Reads
          *     `GET <origin>/props` → `default_generation_settings.n_ctx`
          *     (llama.cpp), or `GET <origin>/props?model=<model>` (llama-swap), which
-         *     loads the model and therefore requires `allowModelLoad: true`. A body
+         *     loads the model and therefore requires `allowModelLoad: true`. A
+         *     router-mode llama-server (#4980) answers `/props` with `role: "router"`
+         *     and no usable `n_ctx` until a model is named; the `llama.cpp` flavour
+         *     then answers 400 `model-required` when no `model` is sent, and 400
+         *     `model-load-confirmation-required` when one is sent without
+         *     `allowModelLoad: true` (nothing is loaded either way); with it, `/props?model=<model>`
+         *     is read once. A body
          *     `apiKey` is sent to the body `baseUrl`; a stored key (`endpointId`) is
          *     sent only when its saved origin matches, else 400 `auth` with no
          *     request. Local-machine surface: no mock in src/lib/api.ts.
@@ -1215,7 +1227,10 @@ export interface paths {
          *     in the book's cast-id-history, writes a `notLinkedTo` edge on each of
          *     the two characters that exists, and removes the matching
          *     `(sourceId, targetId)` pair from the suggestions file, so a later
-         *     re-analysis never re-suggests or joins it. When the history file cannot
+         *     re-analysis never re-suggests or joins it. For a plan-origin pair it also
+         *     removes from `newRow` the cross-book `notLinkedTo` entries that the
+         *     candidate also holds (the new row inherited them as that candidate's
+         *     namesake). When the history file cannot
          *     be read the record is skipped (the edges and the removal still apply).
          *     Does NOT perform any merge.
          */

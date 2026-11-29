@@ -2448,6 +2448,24 @@ describe('script-review -- a chapter-failed frame never carries a path (#4236)',
     expect(res.text).not.toContain('script-review.json');
   });
 
+  it('an endpoint 404 carries the Base URL hint, once, and a 503 does not (M4)', async () => {
+    writeBook(SENTENCES);
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { AnalyzerHttpError, ENDPOINT_404_BASE_URL_HINT } = await import('../analyzer/errors.js');
+    let status = 404;
+    runReview.mockImplementation((_m: string, chapterId: number): Promise<ScriptReviewOutput> => {
+      if (chapterId === 1) return Promise.reject(new AnalyzerHttpError('openai', status, '404 page not found', `Endpoint m returned ${status}: 404 page not found`));
+      return Promise.resolve({ ops: [] });
+    });
+    const notFound = await request(app).post(`/api/books/${bookId}/script-review`).send({});
+    status = 503;
+    const unavailable = await request(app).post(`/api/books/${bookId}/script-review`).send({});
+    quiet.mockRestore();
+    const msg = (r: { text: string }) => parseSse(r.text).find((e) => e.kind === 'chapter-failed' && e.chapterId === 1)?.message as string;
+    expect(msg(notFound)).toBe(`Endpoint m returned 404: 404 page not found ${ENDPOINT_404_BASE_URL_HINT}`);
+    expect(msg(unavailable)).toBe('Endpoint m returned 503: 404 page not found');
+  });
+
   it('a ledger-save fs error is curated and keeps the route framing', async () => {
     writeBook(SENTENCES);
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
