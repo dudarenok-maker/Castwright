@@ -73,8 +73,12 @@ vi.mock('../tts/index.js', async (importOriginal) => {
 });
 /* No sidecar in the test — make the preload gate a no-op so the render path
    doesn't try to reach :9000 for the Kokoro fallback warm. */
+/* #4995 — the order the render seam called the readiness gate and the pre-flight in. */
+const seamOrder: string[] = [];
 vi.mock('../tts/ensure-sidecar-loaded.js', () => ({
-  ensureSidecarEngineReady: async () => undefined,
+  ensureSidecarEngineReady: async () => {
+    seamOrder.push('ready');
+  },
   reconcileResidentQwenTiers: async (...args: unknown[]) => {
     reconcileHook?.();
     /* #1393 — mirror the real reconciler: a function keep is resolved here (after the hook,
@@ -97,10 +101,16 @@ vi.mock('../tts/qwen-render-preflight.js', async (importOriginal) => {
   return {
     ...actual,
     preflightQwenLoad: async (model: string) => {
+      seamOrder.push('preflight');
       preflightCalls.push({ model, synthCalledAtCall: synthCalled });
       if (preflightImpl) await preflightImpl();
     },
   };
+});
+/* File-global mock state must never leak: a test that arms `preflightImpl` (e.g. to throw) would
+   otherwise change every later render in this file (it did, in six tests, before this reset). */
+afterEach(() => {
+  preflightImpl = null;
 });
 
 const AUTHOR = 'Test Author';
@@ -363,6 +373,57 @@ describe('#4995 Qwen render pre-flight seam', () => {
   it('a Standard (0.6B) Qwen render pre-flights the 0.6b tier', async () => {
     await runStream({ modelKey: 'qwen3-tts-0.6b', fallbackConfirmed: true });
     expect(preflightCalls.map((c) => c.model)).toEqual(['0.6b']);
+  }, 10_000);
+
+  it('runs AFTER the readiness gate, never before it', async () => {
+    seamOrder.length = 0;
+    await runStream({ modelKey: 'qwen3-tts-1.7b', fallbackConfirmed: true });
+    const ready = seamOrder.indexOf('ready');
+    const preflight = seamOrder.indexOf('preflight');
+    expect(ready).toBeGreaterThanOrEqual(0);
+    expect(preflight).toBeGreaterThan(ready);
+  }, 10_000);
+
+  it('a render with no Qwen character takes no pre-flight', async () => {
+    const castPath = join(bookDir, '.audiobook', 'cast.json');
+    writeFileSync(castPath, JSON.stringify({ characters: [{ id: 'wren', name: 'Wren', ttsEngine: 'kokoro' }] }));
+    await runStream({ modelKey: 'gemini-2.5-flash', fallbackConfirmed: true });
+    expect(synthCalled).toBe(true);
+    expect(preflightCalls).toEqual([]);
+  }, 10_000);
+
+  it('a Qwen-unavailable render (Qwen not installed) takes no pre-flight', async () => {
+    const settings = await import('../workspace/user-settings.js');
+    settings.setLastKnownQwenInstallState('not-installed');
+    try {
+      const body = await runStream({ modelKey: 'qwen3-tts-1.7b', fallbackConfirmed: true });
+      expect(body).toContain('qwen_unavailable_kokoro_fallback');
+      expect(synthCalled).toBe(true);
+      expect(preflightCalls).toEqual([]);
+    } finally {
+      settings.setLastKnownQwenInstallState('loaded');
+    }
+  }, 10_000);
+
+  it('a pre-flight that aborts behaves as a pause at the seam: no chapter_failed and no synth call', async () => {
+    preflightImpl = async () => {
+      throw new DOMException('paused', 'AbortError');
+    };
+    const body = await runStream({ modelKey: 'qwen3-tts-1.7b', fallbackConfirmed: true });
+    expect(body).not.toContain('chapter_failed');
+    expect(body).not.toContain('chapter_complete');
+    expect(synthCalled).toBe(false);
+  }, 10_000);
+
+});
+
+/* Placed right after the suite that arms `preflightImpl`, outside its own beforeEach reset: only the
+   file-level afterEach can have disarmed it. */
+describe('#4995 the pre-flight mock does not leak into later suites', () => {
+  it('is disarmed here', async () => {
+    expect(preflightImpl).toBeNull();
+    const body = await runStream({ modelKey: 'qwen3-tts-1.7b', fallbackConfirmed: true });
+    expect(body).not.toContain('chapter_failed');
   }, 10_000);
 });
 
