@@ -169,7 +169,8 @@ function startCooldown(deviceKey: string, nowMs: number): void {
 }
 
 /* Per card: the outside-usage phase currently running, shared by concurrent calls (see outsidePhase). */
-const inflightOutsidePhases = new Map<string, Promise<boolean>>();
+const LEADER_ABORTED = Symbol('outsidePhaseLeaderAborted');
+const inflightOutsidePhases = new Map<string, Promise<boolean | typeof LEADER_ABORTED>>();
 
 /** Test-only: forget every card's outside-usage cool-down and any in-flight shared phase. Never called in production. */
 export function __resetForeignCooldownForTest(): void {
@@ -193,6 +194,15 @@ function defaultExpectedAnalyzerDevice(): string {
 export interface CapacityRetryOpts {
   engine: string;
   signal?: AbortSignal;
+  /** #4995 — CHECK-ONLY mode, for a `doPost` whose request the sidecar treats as a dry run when it
+      carries `X-Capacity-Foreign: probe` (the Qwen render pre-flight; the caller must first have
+      seen the sidecar advertise `capacity_foreign_probe`). Same outside-usage phase as the default,
+      but a 2xx ends the call, a lever that unloaded something re-posts the PROBE, and when the phase
+      gives up (nothing more Castwright can unload) it still sets the cool-down and logs, then
+      resolves `null` instead of re-posting — there is nothing to "load anyway". A non-advisory
+      refusal (an old sidecar ignoring the header would be doing a REAL load) is returned as it
+      came, with no lever and no wait. */
+  probeOnly?: boolean;
   /** #4995 — injected clock (ms) for the outside-usage cool-down and lever budget; defaults to `Date.now`. */
   now?: () => number;
   /** #4995 — injected "is an analysis JOB running" check (whole-job state, NOT the per-call
@@ -413,10 +423,19 @@ async function defaultIsDesignResident(
    evict it and retry immediately. Otherwise (already evicted once, analyzer
    busy, or eviction wouldn't help), wait `pollMs` and retry, up to
    `maxAttempts` total attempts, then give up with `NoCapacityError`. */
+export function withCapacityRetry(
+  doPost: (signal?: AbortSignal, headers?: Record<string, string>) => Promise<Response>,
+  opts: CapacityRetryOpts & { probeOnly: true },
+): Promise<Response | null>;
+export function withCapacityRetry(
+  doPost: (signal?: AbortSignal, headers?: Record<string, string>) => Promise<Response>,
+  opts: CapacityRetryOpts,
+): Promise<Response>;
 export async function withCapacityRetry(
   doPost: (signal?: AbortSignal, headers?: Record<string, string>) => Promise<Response>,
   opts: CapacityRetryOpts,
-): Promise<Response> {
+): Promise<Response | null> {
+  const probeOnly = opts.probeOnly === true;
   const capacityProbe = opts.capacityProbe ?? defaultCapacityProbe;
   const evictOllama = opts.evictOllama ?? defaultEvictOllama;
   const analyzerEvictWouldHelp = opts.analyzerEvictWouldHelp ?? defaultAnalyzerEvictWouldHelp;
@@ -570,20 +589,27 @@ export async function withCapacityRetry(
 
   /* Single-flight per card: concurrent calls refused advisorily for the same K share ONE phase's
      outcome (one set of lever attempts, one log) instead of each running the levers. The shared
-     promise never rejects: a follower whose runner failed or was aborted falls to step 4 (loads as
-     it does today). The runner itself still sees its own abort. A lever failure that is not an abort
+     promise never rejects: a follower whose runner FAILED falls to step 4 (loads as it does today),
+     while one whose runner was ABORTED treats that as "not decided" and runs the phase itself. The
+     runner itself still sees its own abort. A lever failure that is not an abort
      (settings / served-models / notes throwing) also falls to step 4 rather than failing a load
      that succeeds today. */
-  const outsidePhase = (noCap: { neededMb: number; deviceKey: string }): Promise<boolean> => {
+  const outsidePhase = async (noCap: { neededMb: number; deviceKey: string }): Promise<boolean> => {
     const K = noCap.deviceKey;
     const existing = inflightOutsidePhases.get(K);
-    if (existing) return raceAbort(existing);
+    if (existing) {
+      const outcome = await raceAbort(existing);
+      /* The LEADER's own abort decided nothing about the card: no lever finished. A follower that was
+         not itself aborted runs the phase (becoming the new leader, or joining one that already is)
+         instead of falling to step 4 with a cool-down and a "nothing more could be unloaded" log. */
+      return outcome === LEADER_ABORTED ? outsidePhase(noCap) : outcome;
+    }
     const run = outsideUsageLevers(noCap).catch((err: unknown) => {
       if (opts.signal?.aborted) throw err;
       console.warn(`[gpu] ${opts.engine} on ${K}: unloading what Castwright owns failed (${err instanceof Error ? err.name : 'error'}); loading anyway, as before.`);
       return false;
     });
-    const shared = run.then((v) => v, () => false);
+    const shared: Promise<boolean | typeof LEADER_ABORTED> = run.then((v) => v, () => LEADER_ABORTED);
     inflightOutsidePhases.set(K, shared);
     void shared.then(() => {
       if (inflightOutsidePhases.get(K) === shared) inflightOutsidePhases.delete(K);
@@ -596,7 +622,7 @@ export async function withCapacityRetry(
       const optedIn = foreignOptIn;
       const allow = optedIn ? activeCooldownKeys(now()) : [];
       const headers = optedIn
-        ? { [FOREIGN_REFUSE_HEADER]: 'refuse', ...(allow.length > 0 ? { [FOREIGN_ALLOW_HEADER]: allow.join(',') } : {}) }
+        ? { [FOREIGN_REFUSE_HEADER]: probeOnly ? 'probe' : 'refuse', ...(allow.length > 0 ? { [FOREIGN_ALLOW_HEADER]: allow.join(',') } : {}) }
         : undefined;
       const response = await doPost(opts.signal, headers);
       if (response.ok) {
@@ -612,6 +638,10 @@ export async function withCapacityRetry(
         return response;
       }
       lastNoCap = noCap;
+
+      /* Probe mode never reaches the ordinary loop below: nothing here may evict, wait or retry for a
+         refusal that is not the advisory one (an old sidecar would have done a real load). */
+      if (probeOnly && !(noCap.foreignOnly === true && optedIn)) return response;
 
       /* #4995 — an ADVISORY refusal: the op would be admitted, but the card is full because of other
          processes. Not an own-short refusal, so none of the loop below applies: unload what we own,
@@ -647,6 +677,7 @@ export async function withCapacityRetry(
             `[gpu] ${opts.engine} on ${noCap.deviceKey}: about ${Math.round(noCap.foreignMb ?? 0)} MB of this card is held outside Castwright and nothing more could be unloaded${notes.length > 0 ? ` (${notes.join(' ')})` : ''}; loading anyway, as before — it may run slowly.`,
           );
         }
+        if (probeOnly) return null; // nothing to load anyway: the caller proceeds as today
         attempt--;
         continue; // re-post at once, header dropped
       }

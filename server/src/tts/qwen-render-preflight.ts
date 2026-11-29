@@ -1,54 +1,59 @@
-/* Qwen render pre-flight (#4995 T6). A default Qwen book render synthesises
-   through the sidecar's `/synthesize-batch`, which has NO capacity admission,
-   and the readiness gate (ensure-sidecar-loaded.ts) deliberately never `/load`s
-   — so the Qwen model loads lazily inside a call that can never trigger the
-   outside-usage unload. This is the one admission-checked `/load` that closes
-   that gap: before a chapter starts synthesising, if the sidecar reports the
-   Qwen tier this render uses as neither loaded nor loading, POST `/load` for it
-   through `withCapacityRetry`.
+/* Qwen render pre-flight (#4995 T6, check-only since the fix round). A default Qwen book
+   render synthesises through the sidecar's `/synthesize-batch`, which has NO capacity
+   admission, and the readiness gate (ensure-sidecar-loaded.ts) deliberately never `/load`s —
+   so the Qwen model loads lazily inside a call that can never trigger the outside-usage
+   unload. This pre-flight is the one admission-CHECKED question asked before a chapter starts
+   synthesising: "would a real Qwen `/load` for this tier be refused because OTHER processes
+   hold the card?" If so, it runs the same outside-usage phase `withCapacityRetry` runs for a
+   real load (unload only what Castwright's own analyzer endpoints / Ollama hold, never its
+   voice models) so the lazy load that follows has the room.
 
-   STRICTLY A NO-OP FOR THE RENDER'S OUTCOME. Every failure (no capacity, non-2xx,
-   timeout, network, malformed health) is caught, logged once at warn with the
-   error CLASS only (never a raw message — it can carry a path), and the render
-   goes on down today's lazy-load path. The one exception is a genuine abort of
-   the render's own signal (Pause / cancel), which propagates as AbortError.
+   CHECK-ONLY. It never loads, never evicts the sidecar's models, never reserves, and never
+   changes which card Qwen lands on: it posts `/load` with `X-Capacity-Foreign: probe`, which
+   a sidecar that advertises `capacity_foreign_probe` on `/health` answers as a dry run. An
+   older sidecar would do a REAL load on that header, so without the advertisement the
+   pre-flight does nothing at all. The Qwen model then loads lazily exactly as it always did.
 
-   Single-flight per (engine, model): `GEN_WORKERS` chapters starting together
-   share one health read + one `/load`. The flight is bounded by the same 90 s
-   ceiling `/api/sidecar/load` uses, and is not tied to any one chapter's signal
-   except the starter's (a joiner whose starter aborts simply proceeds without
-   the pre-flight, as it would have before). Cost when the tier is already
-   loaded: one `GET /health` per chapter start (shared by concurrent starters). */
+   STRICTLY A NO-OP FOR THE RENDER'S OUTCOME. Every failure (no capability, non-2xx, timeout,
+   network, malformed health) is caught, logged once at warn with the error CLASS only (never
+   a raw message — it can carry a path), and the render goes on. The one exception is a genuine
+   abort of the caller's own signal (Pause / cancel), which propagates as AbortError.
 
-import { withCapacityRetry, createHardTimeoutAbortReason } from '../gpu/capacity-retry.js';
-import { LOAD_TIMEOUT_MS } from '../routes/sidecar-health.js';
+   Single-flight per (engine, model): `GEN_WORKERS` chapters starting together share one health
+   read + one probe. The shared flight is bounded by its OWN ceiling (a literal `Promise.race`)
+   and is tied to no chapter's signal: each caller races the flight against ITS OWN signal, so
+   one chapter's abort (e.g. its stall watchdog) rejects only that chapter. Cost when the tier
+   is already loaded: one `GET /health` per chapter start (shared by concurrent starters). */
+
+import {
+  withCapacityRetry,
+  createHardTimeoutAbortReason,
+  type CapacityRetryOpts,
+} from '../gpu/capacity-retry.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
-import type { TtsModelKey } from './model-keys.js';
+import type { QwenPreflightModel } from './qwen-preflight-model.js';
 
-export type QwenPreflightModel = '0.6b' | '1.7b';
+export { qwenPreflightModel, type QwenPreflightModel } from './qwen-preflight-model.js';
 
 /* A /health read is a trivial dict return; this only stops a wedged sidecar
-   from spending the whole load ceiling on the read. */
+   from spending the whole ceiling on the read. */
 const HEALTH_TIMEOUT_MS = 5_000;
+
+/* The shared flight's own bound: the health read (<= 5 s) + the outside-usage phase's 25 s
+   budget (OUTSIDE_PHASE_BUDGET_MS) + a small margin. */
+export const PREFLIGHT_CEILING_MS = 35_000;
+
+type ProbeCapacity = (
+  doPost: (signal?: AbortSignal, headers?: Record<string, string>) => Promise<Response>,
+  opts: CapacityRetryOpts & { probeOnly: true },
+) => Promise<Response | null>;
 
 export interface QwenPreflightDeps {
   fetchFn?: typeof fetch;
   sidecarUrl?: string;
-  withCapacity?: typeof withCapacityRetry;
-  loadCeilingMs?: number;
+  withCapacity?: ProbeCapacity;
+  ceilingMs?: number;
   warn?: (msg: string) => void;
-}
-
-/** The tier a render needs: the single needed one, else (both) the run default.
-    `null` = this render uses no Qwen tier, so nothing to pre-flight. */
-export function qwenPreflightModel(
-  tiers: { keep06: boolean; keep17: boolean },
-  runDefaultModelKey: TtsModelKey,
-): QwenPreflightModel | null {
-  if (tiers.keep17 && !tiers.keep06) return '1.7b';
-  if (tiers.keep06 && !tiers.keep17) return '0.6b';
-  if (!tiers.keep06 && !tiers.keep17) return null;
-  return runDefaultModelKey === 'qwen3-tts-1.7b' ? '1.7b' : '0.6b';
 }
 
 const inflight = new Map<string, Promise<void>>();
@@ -57,7 +62,7 @@ function abortError(): DOMException {
   return new DOMException('qwen preflight aborted', 'AbortError');
 }
 
-/** Pre-flight `/load` for `model`. Resolves in every case except a genuine abort
+/** Pre-flight check for `model`. Resolves in every case except a genuine abort
     of `signal`, which rejects with AbortError. */
 export async function preflightQwenLoad(
   model: QwenPreflightModel,
@@ -68,7 +73,7 @@ export async function preflightQwenLoad(
   const key = `qwen:${model}`;
   let flight = inflight.get(key);
   if (!flight) {
-    flight = runPreflight(model, signal, deps).finally(() => inflight.delete(key));
+    flight = runPreflight(model, deps).finally(() => inflight.delete(key));
     inflight.set(key, flight);
   }
   /* Each caller honours its OWN signal while waiting on the shared flight. */
@@ -80,58 +85,80 @@ export async function preflightQwenLoad(
   if (signal?.aborted) throw abortError();
 }
 
-/* Never rejects. */
-async function runPreflight(
-  model: QwenPreflightModel,
-  signal: AbortSignal | undefined,
-  deps: QwenPreflightDeps,
-): Promise<void> {
+/* Never rejects. Everything that can throw is inside the try. */
+async function runPreflight(model: QwenPreflightModel, deps: QwenPreflightDeps): Promise<void> {
   const warn = deps.warn ?? ((m: string) => console.warn(m));
-  const doFetch = deps.fetchFn ?? fetch;
-  const base = deps.sidecarUrl ?? getResolvedSidecarUrl();
   const ceiling = new AbortController();
-  const timer = setTimeout(
-    () => ceiling.abort(createHardTimeoutAbortReason('Qwen pre-flight /load ceiling')),
-    deps.loadCeilingMs ?? LOAD_TIMEOUT_MS,
-  );
-  const flightSignal = signal ? AbortSignal.any([signal, ceiling.signal]) : ceiling.signal;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const health = await doFetch(`${base}/health`, {
-      method: 'GET',
-      signal: AbortSignal.any([flightSignal, AbortSignal.timeout(HEALTH_TIMEOUT_MS)]),
-    });
-    if (!health.ok) {
-      warn(`[generation] Qwen ${model} pre-flight skipped: /health returned ${health.status}.`);
-      return;
-    }
-    const h = (await health.json()) as Record<string, unknown> | null;
-    if (!h || typeof h !== 'object') {
-      warn(`[generation] Qwen ${model} pre-flight skipped: /health body was not an object.`);
-      return;
-    }
-    const loaded = model === '1.7b' ? h.qwen_base17_loaded === true : h.qwen_loaded === true;
-    if (loaded || h.qwen_loading === true) return;
-    /* A draining / poisoned / not-installed sidecar is the readiness gate's
-       business, and a /load into it would only fail. */
-    if (h.recycle_pending === true || h.poisoned === true || h.qwen_package_installed === false) return;
-
-    const withCapacity = deps.withCapacity ?? withCapacityRetry;
-    const res = await withCapacity(
-      (s, capacityHeaders) =>
-        doFetch(`${base}/load`, {
-          method: 'POST',
-          signal: s,
-          headers: { 'Content-Type': 'application/json', ...capacityHeaders },
-          body: JSON.stringify({ engine: 'qwen', model }),
-        }),
-      { engine: 'qwen', signal: flightSignal },
+    const doFetch = deps.fetchFn ?? fetch;
+    const base = deps.sidecarUrl ?? getResolvedSidecarUrl();
+    timer = setTimeout(
+      () => ceiling.abort(createHardTimeoutAbortReason('Qwen pre-flight ceiling')),
+      deps.ceilingMs ?? PREFLIGHT_CEILING_MS,
     );
-    if (!res.ok) warn(`[generation] Qwen ${model} pre-flight /load returned ${res.status}; rendering proceeds.`);
+    const ceilingHit = new Promise<never>((_resolve, reject) => {
+      ceiling.signal.addEventListener('abort', () => reject(ceiling.signal.reason), { once: true });
+    });
+    const work = check(model, base, doFetch, ceiling.signal, deps, warn);
+    work.catch(() => {}); // if the ceiling wins the race, a late failure of the work is not unhandled
+    await Promise.race([work, ceilingHit]);
   } catch (e) {
-    if (signal?.aborted) return; // the caller's own abort — the caller rethrows it
-    const why = ceiling.signal.aborted ? 'timed out' : ((e as { name?: string } | null)?.name ?? 'Error');
-    warn(`[generation] Qwen ${model} pre-flight load failed (${why}); rendering proceeds.`);
+    const why = ceiling.signal.aborted
+      ? 'timed out'
+      : ((e as { name?: string } | null)?.name ?? 'Error');
+    warn(`[generation] Qwen ${model} pre-flight check failed (${why}); rendering proceeds.`);
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
   }
+}
+
+async function check(
+  model: QwenPreflightModel,
+  base: string,
+  doFetch: typeof fetch,
+  signal: AbortSignal,
+  deps: QwenPreflightDeps,
+  warn: (msg: string) => void,
+): Promise<void> {
+  const health = await doFetch(`${base}/health`, {
+    method: 'GET',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(HEALTH_TIMEOUT_MS)]),
+  });
+  if (!health.ok) {
+    await health.body?.cancel();
+    warn(`[generation] Qwen ${model} pre-flight skipped: /health returned ${health.status}.`);
+    return;
+  }
+  const h = (await health.json()) as Record<string, unknown> | null;
+  if (!h || typeof h !== 'object') {
+    warn(`[generation] Qwen ${model} pre-flight skipped: /health body was not an object.`);
+    return;
+  }
+  /* A sidecar that does not advertise the probe would perform a REAL `/load` on it. */
+  if (h.capacity_foreign_probe !== true) return;
+  const loaded = model === '1.7b' ? h.qwen_base17_loaded === true : h.qwen_loaded === true;
+  if (loaded || h.qwen_loading === true) return;
+  /* A draining / poisoned / not-installed sidecar is the readiness gate's
+     business, and a probe into it would only fail. */
+  if (h.recycle_pending === true || h.poisoned === true || h.qwen_package_installed === false)
+    return;
+
+  const withCapacity = deps.withCapacity ?? withCapacityRetry;
+  const res = await withCapacity(
+    (s, capacityHeaders) =>
+      doFetch(`${base}/load`, {
+        method: 'POST',
+        signal: s,
+        headers: { 'Content-Type': 'application/json', ...capacityHeaders },
+        body: JSON.stringify({ engine: 'qwen', model }),
+      }),
+    { engine: 'qwen', signal, probeOnly: true },
+  );
+  if (res === null) return; // outside usage nothing more could free: logged by withCapacityRetry
+  /* Not awaited: the response may be one half of a tee (withCapacityRetry clones it to peek at a
+     refusal), and a tee branch's cancel() settles only once the OTHER branch is cancelled too. */
+  res.body?.cancel().catch(() => {});
+  if (!res.ok)
+    warn(`[generation] Qwen ${model} pre-flight probe returned ${res.status}; rendering proceeds.`);
 }
