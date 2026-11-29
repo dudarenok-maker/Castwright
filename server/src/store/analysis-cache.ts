@@ -176,8 +176,10 @@ export interface AnalysisCache {
       re-analysed (`setPendingAttribution` drops the mark). Absent means empty. */
   restructureResetChapterIds?: number[];
   /** #3506 — the nonce of the restructure edits journal whose chapter-key remap
-      this cache already carries. A replay of that journal skips the remap, which
-      is not idempotent. Absent means no remap is stamped. */
+      this cache already carries. A replay of that journal skips the whole
+      rebuild, its takes and its remap (which is not idempotent). Absent means no
+      remap is stamped, which a cleared or recreated cache shares, so an analysis
+      run consumes a pending journal before it writes the cache (#3506 pass 3). */
   restructureRemapNonce?: string;
   /** plan 287 spec 2.2 — false means a take was written after the last
       authoritative persist (state.json). Absent (legacy caches) means

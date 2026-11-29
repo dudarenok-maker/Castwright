@@ -620,4 +620,104 @@ describe('the replay remaps the analysis cache records (#3506)', () => {
     expect(after.failedChapterIds).toEqual([1]);
     expect(existsSync(journalPath())).toBe(false);
   });
+
+  /* #3506 pass 3 -- a cache with no nonce is not always one the route never
+     reached: one created or cleared after the route has none either. So an
+     analysis run consumes a pending journal when it registers, before it can
+     write a record on the new ids; a later replay then finds no journal. */
+  const runRecords = {
+    chapterCast: { 1: cast('three'), 2: cast('one'), 3: cast('two') },
+    failedChapterIds: [2],
+    failedChapterErrors: { '2': failure },
+  };
+
+  /* A run registered as both analysis routes register it, which creates the
+     cache (or clears and recreates it), writes Phase 0a records on the new ids
+     and stops in Phase 0, so it writes no edits. */
+  async function runStoppingInPhase0(resetFirst: boolean): Promise<void> {
+    const { runBookJob } = await import('../workspace/book-jobs.js');
+    const { clearAnalysisCache, mutateAnalysisCache } = await import('../store/analysis-cache.js');
+    const registered = await runBookJob(
+      bookId,
+      'analysis',
+      async () => {
+        if (resetFirst) await clearAnalysisCache(MANUSCRIPT_ID);
+        await mutateAnalysisCache(MANUSCRIPT_ID, { createIfAbsent: true, version: 2 });
+        await mutateAnalysisCache(MANUSCRIPT_ID, { fields: runRecords });
+      },
+      { refuseIfLive: 'render' },
+    );
+    if (typeof registered !== 'object' || !('done' in registered)) throw new Error('not registered');
+    await registered.done;
+  }
+
+  async function expectRunRecordsKept(): Promise<void> {
+    const { replayAllRestructureEditsJournals } = await import('../workspace/restructure-edits-journal.js');
+    await replayAllRestructureEditsJournals();
+    const { loadAnalysisCache } = await import('../store/analysis-cache.js');
+    const after = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(after.chapterCast).toEqual(runRecords.chapterCast);
+    expect(after.failedChapterIds).toEqual([2]);
+    expect(after.failedChapterErrors).toEqual({ '2': failure });
+    expect(existsSync(journalPath())).toBe(false);
+  }
+
+  /* Red when: an analysis run's registration does not consume the pending journal,
+     so the replay remaps the cache the run created (no nonce: the route left the
+     absent cache absent). */
+  it('C1 probe P1: no sentences and no cache, a run creates the cache, the replay keeps its records', async () => {
+    await seedEdits([]);
+    await reorderLeavingJournal([3, 1, 2]);
+    expect(existsSync(cachePath)).toBe(false);
+
+    await runStoppingInPhase0(false);
+    await expectRunRecordsKept();
+  });
+
+  /* Red when: as C1, for a legacy cache the route stamped and the run's legacy
+     clear then recreated without the nonce. */
+  it('C2 probe P2: a legacy cache stamped by the route, cleared and recreated by a run, the replay keeps its records', async () => {
+    await seedEdits([]);
+    const { saveAnalysisCache, loadAnalysisCache } = await import('../store/analysis-cache.js');
+    await saveAnalysisCache(MANUSCRIPT_ID, {
+      chapterCast: { 1: cast('a'), 2: cast('b') },
+      failedChapterIds: [3],
+      failedChapterErrors: { '3': failure },
+      chapters: {},
+    } as never);
+    await reorderLeavingJournal([3, 1, 2]);
+    const routed = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(routed.version).toBeUndefined();
+    expect(routed.restructureRemapNonce).toBeDefined();
+
+    await runStoppingInPhase0(true);
+    await expectRunRecordsKept();
+  });
+
+  /* Red when: the registration's consume breaks the route-stamped case (control). */
+  it('C3 probe P3: a v2 cache the route stamped, then a run, the replay keeps its records', async () => {
+    await seedEdits([]);
+    await seedCastCache();
+    await reorderLeavingJournal([3, 1, 2]);
+
+    await runStoppingInPhase0(false);
+    await expectRunRecordsKept();
+  });
+
+  /* Red when: a run registers although its consume could not remove the journal,
+     which would leave the journal to replay over the records the run writes. */
+  it('C4 a run whose consume cannot clear the journal is refused, and writes nothing', async () => {
+    await seedEdits([]);
+    await reorderLeavingJournal([3, 1, 2]);
+
+    spy.journalUnlinkFail = true;
+    await expect(runStoppingInPhase0(false)).rejects.toThrow();
+    spy.journalUnlinkFail = false;
+    expect(existsSync(cachePath)).toBe(false);
+    const { bookJobKinds } = await import('../workspace/book-op-lock.js');
+    expect(bookJobKinds(bookId)).toEqual([]);
+
+    await runStoppingInPhase0(false);
+    await expectRunRecordsKept();
+  });
 });

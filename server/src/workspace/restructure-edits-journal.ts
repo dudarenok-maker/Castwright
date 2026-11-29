@@ -16,17 +16,30 @@
    passes it to the cache rebuild, so the chapter-keyed records follow the new
    ids. A journal written before it existed has none, and its replay rebuilds
    the cache without a remap, as before.
-   
-once (#3506 pass 2) makes that remap apply once. The guards below prove
+
+   The nonce (#3506 pass 2) makes that remap apply once. The guards below prove
    only that the EDITS are the remap's input; they never fingerprint the cache,
    and the cache remap is not idempotent. So the route's cache rebuild stamps the
    nonce into the cache in the same op as its remap, and a replay over a cache
-   that already carries it skips the remap. That is the case of a journal the
-   route failed to delete (its clear is best-effort) when the rewrite left the
-   edits byte-identical: no sentences, or sentences only in chapters whose id did
-   not change. An interrupted restructure never reached the rebuild, so its cache
-   is unstamped and the replay remaps it, stamping the nonce in turn. A journal
-   without a nonce remaps as before.
+   that already carries it skips the whole rebuild: neither the takes nor the
+   records are touched, so a take written to the cache since is kept. That is the
+   case of a journal the route failed to delete (its clear is best-effort) when
+   the rewrite left the edits byte-identical: no sentences, or sentences only in
+   chapters whose id did not change. An interrupted restructure never reached the
+   rebuild, so its cache is unstamped and the replay rebuilds and remaps it,
+   stamping the nonce in turn. A journal without a nonce remaps as before.
+
+   A missing nonce is evidence only while the cache is the one that predates the
+   restructure (#3506 pass 3). A cache the route left absent (no sentences), or
+   one cleared or recreated since, carries none either, and an analysis run would
+   then write records on the new ids for a replay to shift again. So the journal
+   is consumed before any run can write the cache: an `analysis` registration
+   replays or discards it in its book-op span (`consumeRestructureEditsJournal`,
+   called by `runBookJob`), and refuses to register while it is still on disk. A
+   restructure refuses while any job is registered, so none is written during a
+   run. Every other cache clear or create (reparse, delete, backup restore,
+   bundle overwrite, the overlay rebuilds) writes no chapter-keyed record, so a
+   later replay over it remaps nothing that a run put there.
 
    Replay guards. Applying the remap to anything but its own input would corrupt
    the edits, so every other case discards the journal:
@@ -38,8 +51,9 @@ once (#3506 pass 2) makes that remap apply once. The guards below prove
         byte-for-byte the input the remap was computed from: a rewrite that
         already landed, or a client save since, changes the sha.
 
-   Triggers: the start of every restructure, and server boot (both added by later
-   children of #4227). Reads never replay a journal.
+   Triggers: the start of every restructure, server boot (both added by later
+   children of #4227), and the registration of an analysis run (#3506 pass 3).
+   Reads never replay a journal.
 
    Lock order (CLAUDE.md): book-op -> restructure-gate -> book -> state-json. The
    caller already holds book-op and the gate; replay takes `book` (re-entrant)
@@ -96,7 +110,8 @@ export async function writeRestructureEditsJournal(
 /** Best-effort unlink. ENOENT is ignored; any other error is logged and not
     thrown. A leftover whose edits were rewritten is discarded by the next
     replay's sha guard; one whose edits came out byte-identical is replayed, and
-    its cache remap is then skipped by the nonce the cache carries (#3506). */
+    its whole cache rebuild is then skipped by the nonce the cache carries
+    (#3506). */
 export async function clearRestructureEditsJournal(bookDir: string): Promise<void> {
   try {
     await unlink(restructureEditsJournalPath(bookDir));
@@ -214,7 +229,7 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
 
     // 3. the interrupted restructure never rebuilt the cache; best-effort like the route,
     //    with the route's chapter-key remap when the journal carries it (#3506),
-    //    skipped when the cache already carries the journal's nonce
+    //    skipped whole (takes and records) when the cache already carries the journal's nonce
     if (outcome === 'replayed' && landedState) {
       const remap = cacheRemap && {
         idMap: new Map(cacheRemap.idMap),
@@ -230,6 +245,46 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
     }
     return outcome;
   });
+}
+
+/** #3506 pass 3 — why an analysis run was not registered: the book's pending
+    journal could not be consumed. Path-free, so the route may show it. */
+export class PendingRestructureJournalError extends Error {
+  constructor() {
+    super("This book's last chapter change could not be finished. Try again in a moment.");
+    this.name = 'PendingRestructureJournalError';
+  }
+}
+
+/** #3506 pass 3 — consume the book's pending journal (replay it, or discard it
+    when a guard fails) before an analysis run registers. Only an analysis run
+    writes chapter-keyed cache records, and it may first clear or create the
+    cache, dropping the nonce; a replay after that would remap records already
+    on the new ids. Consumed here, the journal is gone before the run's first
+    cache write, and no restructure can write another while the run is
+    registered (it refuses on any job token). A journal that is still on disk
+    afterwards (its clear failed) refuses the registration.
+
+    The caller holds book-op (`runBookJob`'s registration span). Lock order:
+    book-op -> restructure-gate -> book -> state-json, as for the boot sweep. A
+    registered analysis job refuses the gate; it consumed any journal when it
+    registered and none can have been written since, so that is refused too. */
+export async function consumeRestructureEditsJournal(book: {
+  bookId: string;
+  bookDir: string;
+  state: BookStateJson;
+}): Promise<void> {
+  if (!existsSync(restructureEditsJournalPath(book.bookDir))) return;
+  const { manuscriptId } = book.state;
+  if (!manuscriptId || isRestructuring(manuscriptId) || !beginRestructure(manuscriptId)) {
+    throw new PendingRestructureJournalError();
+  }
+  try {
+    await replayRestructureEditsJournal(book.bookDir, book.bookId);
+  } finally {
+    endRestructure(manuscriptId);
+  }
+  if (existsSync(restructureEditsJournalPath(book.bookDir))) throw new PendingRestructureJournalError();
 }
 
 export interface ReplayAllResult {

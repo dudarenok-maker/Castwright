@@ -766,7 +766,8 @@ async function applyRestructureClaimed(
   // pending set) are remapped to each chapter's new id, paired by uuid, in the
   // same cache write (the maps are computed above, before the edits journal),
   // which also stamps the journal's nonce so a leftover journal's replay skips
-  // the remap.
+  // the whole rebuild (takes and remap). An analysis run consumes a leftover
+  // journal when it registers, before its first cache write (book-jobs.ts).
   // A merged chapter and both halves of a split are reset instead and marked
   // pending, so analysis re-attributes them; their take stays stitched until
   // then (`restructureResetChapterIds`).
