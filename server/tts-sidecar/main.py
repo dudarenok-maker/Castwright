@@ -4041,8 +4041,12 @@ def _parse_device(value: Optional[str]) -> tuple[str, Optional[int]]:
 
 
 def _sample_card(idx: int, torch_module: Any) -> dict:
-    """One card's discovery row (driver truth via mem_get_info — sees ALL
-    allocators). The reusable primitive Wave 2's ledger wraps per-sample."""
+    """One card's discovery row via `mem_get_info`. That is a per-PROCESS view
+    under Windows/WDDM: another program's allocations do not show in it (#4995).
+    Deliberate here — the hard-recycle free-floor guard this feeds must not
+    recycle a sidecar that holds nothing just because another program filled
+    the card, so do not swap in NVML's driver-wide figure. The reusable
+    primitive Wave 2's ledger wraps per-sample."""
     props = torch_module.cuda.get_device_properties(idx)
     free, total = torch_module.cuda.mem_get_info(idx)
     return {
@@ -4238,8 +4242,9 @@ def _cuda_device_count() -> int:
 
 
 def _cuda_mem_get_info(index: int) -> tuple[int, int]:
-    """(free_bytes, total_bytes) for one CUDA-API device index — driver truth,
-    same primitive `_sample_card` uses. Deliberately allowed to raise (a
+    """(free_bytes, total_bytes) for one CUDA-API device index — torch's
+    per-process reading under Windows/WDDM (#4995), same primitive
+    `_sample_card` uses. Deliberately allowed to raise (a
     poisoned context, a vanished card): probe_capacity's per-device
     try/except is what turns that into "omit this device", not this
     function itself."""
