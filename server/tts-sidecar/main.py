@@ -4041,8 +4041,9 @@ def _parse_device(value: Optional[str]) -> tuple[str, Optional[int]]:
 
 
 def _sample_card(idx: int, torch_module: Any) -> dict:
-    """One card's discovery row via `mem_get_info`. That is a per-PROCESS view
-    under Windows/WDDM: another program's allocations do not show in it (#4995).
+    """One card's discovery row via `mem_get_info`. On the display-attached
+    Windows card it was measured on, another program's allocations did not
+    show in it (#4995; not measured as a rule for every card).
     Deliberate here — the hard-recycle free-floor guard this feeds must not
     recycle a sidecar that holds nothing just because another program filled
     the card, so do not swap in NVML's driver-wide figure. The reusable
@@ -4243,7 +4244,8 @@ def _cuda_device_count() -> int:
 
 def _cuda_mem_get_info(index: int) -> tuple[int, int]:
     """(free_bytes, total_bytes) for one CUDA-API device index — torch's
-    per-process reading under Windows/WDDM (#4995), same primitive
+    reading (blind to other processes on the Windows card #4995 measured),
+    same primitive
     `_sample_card` uses. Deliberately allowed to raise (a
     poisoned context, a vanished card): probe_capacity's per-device
     try/except is what turns that into "omit this device", not this
@@ -4906,8 +4908,9 @@ def _capacity_driver_free_enabled() -> bool:
 class _DriverMemReader:
     """#4995 — the driver-wide (NVML) free VRAM per CUDA card.
 
-    `torch.cuda.mem_get_info` is a per-process view under WDDM: a card another
-    program has filled still reads as nearly empty. NVML is the global one.
+    On the display-attached Windows card this was measured on, a card another
+    program had filled still read as nearly empty in `torch.cuda.mem_get_info`
+    (an earlier eGPU run saw other processes there). NVML is the driver-wide one.
     Cards are matched to torch's by UUID (`GPU-` prefix dropped, lowercased) —
     never by index, which NVML and torch order differently.
 

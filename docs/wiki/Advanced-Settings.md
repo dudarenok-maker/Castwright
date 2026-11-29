@@ -379,18 +379,25 @@ pinned to a single worst-case spike forever. The **GPU VRAM reserve cap
 (MB)** knob above is a ceiling, not the reserve itself: the cushion actually
 held back on any one card is 5% of *that card's* VRAM, capped at this value —
 sized to the device rather than a flat subtraction that over-provisions a
-small card and under-provisions a large one. On Windows, torch's free-memory
-reading is per-process: it does not see VRAM another program (an Ollama or
-llama-server model, a game, a browser) holds on the card. So on an NVIDIA card
-the sidecar also reports the driver's own (NVML) reading (`driverFreeMb`)
-beside it; placement and admission still use torch's figure, and the driver
-figure is used only to notice that the card is full because of other
-programs. When a voice-model load or a Qwen book render finds that, Castwright
-first unloads what it is able to unload — the idle Ollama analyzer model (never
-while an analysis, script review or voice-design job is running) and the Unload
-URL of analyzer endpoints on that card — waits up to 3 seconds for the memory
-to show, then loads. If nothing could be freed it loads anyway, as before, and
-logs one line; it pauses these attempts for that card for 30 seconds.
+small card and under-provisions a large one. On the Windows card this was
+measured on (a laptop GPU that also drives the display), torch's free-memory
+reading did not see VRAM another program (an Ollama or llama-server model, a
+game, a browser) held on the card; on other cards it may already. So on an
+NVIDIA card the sidecar also reports the driver's own (NVML) reading
+(`driverFreeMb`) beside it; placement and admission still use torch's figure,
+and the driver figure is used only to notice that the card is full because of
+other programs (where the two readings agree, nothing changes). When a
+voice-model load finds that, Castwright first unloads what it is able to
+unload — the idle Ollama analyzer model (never while an analysis, script
+review or voice-design job is running) and the Unload URL of analyzer
+endpoints on that card; it never unloads its own voice models for it — waits up
+to 3 seconds for the memory to show, then loads. Before a Qwen book render
+starts, Castwright asks the same question with a check-only request that loads
+and unloads none of the voice engine's models; if the card is full of other
+programs it frees the same things, and the Qwen model then loads when the
+render first needs it, as it always did. If nothing could be freed it loads
+anyway, as before, and logs one line; it pauses these attempts for that card
+for 30 seconds.
 `SIDECAR_CAPACITY_DRIVER_FREE` (env only, **on by default**) set to `0` turns
 the driver reading, and with it all of this, off — restart the sidecar to
 apply. Setting `SEG_CAPACITY_ADMISSION`

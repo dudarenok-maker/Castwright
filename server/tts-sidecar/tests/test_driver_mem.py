@@ -1,7 +1,8 @@
 """#4995 T1 — `_DriverMemReader` and the `probe_capacity` driver-free fields.
 
-`torch.cuda.mem_get_info` is a per-process view under WDDM; NVML is the
-driver-wide one. The reader learns the card's true free memory from NVML
+On the display-attached Windows card this was measured on,
+`torch.cuda.mem_get_info` did not see other processes; NVML is the
+driver-wide reading. The reader learns the card's true free memory from NVML
 (matched to torch's card by UUID) so `probe_capacity` can report it as
 `driverFreeMb` next to torch's unchanged `freeMb`.
 
