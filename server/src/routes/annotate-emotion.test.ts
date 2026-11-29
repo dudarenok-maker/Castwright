@@ -305,6 +305,20 @@ describe('POST /api/books/:bookId/annotate-emotion', () => {
     expect(events.find((e) => e.kind === 'result')).toMatchObject({ annotatedChapters: 1 });
   });
 
+  it('a chapter-failed frame for an endpoint 404 carries the Base URL hint (M4)', async () => {
+    writeBook(SENTENCES);
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { AnalyzerHttpError, ENDPOINT_404_BASE_URL_HINT } = await import('../analyzer/errors.js');
+    runEmotion.mockImplementation((_m, chapterId): Promise<EmotionAnnotationOutput> => {
+      if (chapterId === 1) return Promise.reject(new AnalyzerHttpError('openai', 404, '404 page not found', 'Endpoint m returned 404: 404 page not found'));
+      return Promise.resolve({ annotations: [{ sentenceId: 3, emotion: 'sad' }] });
+    });
+    const res = await request(app).post(`/api/books/${bookId}/annotate-emotion`).send({});
+    quiet.mockRestore();
+    const failed = parseSse(res.text).find((e) => e.kind === 'chapter-failed' && e.chapterId === 1);
+    expect(failed?.message).toBe(`Endpoint m returned 404: 404 page not found ${ENDPOINT_404_BASE_URL_HINT}`);
+  });
+
   it('a chapter-failed frame for a node fs error carries the curated sentence, never the path (#4236)', async () => {
     writeBook(SENTENCES);
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});

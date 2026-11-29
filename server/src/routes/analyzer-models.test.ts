@@ -54,6 +54,7 @@ const { analyzerModelsRouter } = await import('./analyzer-models.js');
 const { isEndpointBusy, _resetEndpointBusyForTest } = await import('../analyzer/analyzer-concurrency.js');
 const { DEFAULT_USER_SETTINGS } = await import('../workspace/user-settings.js');
 const { ModelTestControlFailedError, ModelTestInconclusiveError } = await import('../analyzer/capabilities.js');
+const { ENDPOINT_404_BASE_URL_HINT } = await import('../analyzer/errors.js');
 
 function makeApp() {
   const app = express();
@@ -170,6 +171,16 @@ describe('POST /api/analyzer/models/test', () => {
     expect(res.body.outcome).toBe('failed');
     expect(res.body.error).toContain('control request');
     expect(h.writeAnalyzerCapabilityRecord).not.toHaveBeenCalled();
+  });
+
+  it('a failed control with a long model id and a long excerpt keeps the Base URL hint and the closing sentence whole (S3)', async () => {
+    h.modelTestDepsFor.mockReturnValue({});
+    const modelId = `openai:lab::${'m'.repeat(600)}`;
+    h.runModelTest.mockRejectedValue(new ModelTestControlFailedError(modelId, `${'x'.repeat(500)} ${ENDPOINT_404_BASE_URL_HINT}`));
+    const res = await request(makeApp()).post('/api/analyzer/models/test').send({ modelId: 'openai:lab::m', scope: 'configured' });
+    expect(res.status).toBe(502);
+    expect(res.body.error).toContain(ENDPOINT_404_BASE_URL_HINT);
+    expect(res.body.error.endsWith('Nothing was recorded; any earlier test result is kept.')).toBe(true);
   });
 
   it('an inconclusive step answers 502 outcome inconclusive and writes nothing', async () => {

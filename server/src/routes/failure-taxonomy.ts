@@ -28,6 +28,7 @@ import { tryParseApiError } from '../analyzer/api-error-envelope.js';
 import {
   AnalyzerTruncatedError,
   AnalyzerHttpError,
+  endpoint404Hint,
   AnalyzerCapabilityRejectedError,
   AnalyzerKeyOriginError,
   AnalyzerReasoningOverflowError,
@@ -1273,7 +1274,7 @@ export function classifyAnalysisFailure(
       const what = err.httpStatus === 0 ? 'sent an error inside its response stream' : `returned HTTP ${err.httpStatus}`;
       return {
         code: 'unknown',
-        userMessage: `${modelLabel} ${what}: ${excerpt}`,
+        userMessage: `${modelLabel} ${what}: ${excerpt}${endpoint404Hint(err)}`,
         remediation: ENDPOINT_FAILURE_REMEDIATION,
         detail: `transport=openai status=${err.httpStatus}`,
       };
