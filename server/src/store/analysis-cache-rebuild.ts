@@ -56,11 +56,11 @@ export interface RebuildCacheOptions {
       kept although the edits do not carry it. */
   excludedChapterIds?: readonly number[];
   /** Replace only (#3506): the restructure's old → new chapter ids, and the new
-      ids to reset. Applied to the prior chapter-keyed records. 
-once is the
-      restructure's edits-journal nonce: the remap stamps it into the cache in the
-      same op, and a cache that already carries it is not remapped again (a
-      journal the route failed to delete replays over a remapped cache). */
+      ids to reset. Applied to the prior chapter-keyed records. `nonce` is the
+      restructure's edits-journal nonce: the rebuild stamps it into the cache in
+      the same op, and a cache that already carries it is not rebuilt again,
+      neither its takes nor its records (a journal the route failed to delete
+      replays over a rebuilt cache). */
   remap?: {
     idMap: ReadonlyMap<number, number>;
     resetNewIds: ReadonlySet<number>;
@@ -68,11 +68,21 @@ once is the
   };
 }
 
-/** #3506 — the remap transform, applied once per nonce. */
-function remapOnce(remap: NonNullable<RebuildCacheOptions['remap']>) {
+/** #3506 — the replace rebuild (the takes, then the remap), applied once per
+    nonce. A cache that already carries the nonce had this rebuild from the route
+    itself, so it is left whole: its takes may since hold a Phase-1 take a paused
+    run wrote without persisting the edits, which the edits would drop. */
+function rebuildOnce(
+  remap: NonNullable<RebuildCacheOptions['remap']>,
+  chapters: Record<number, SentenceOutput[]>,
+) {
   return (cache: AnalysisCache): AnalysisCache => {
     if (remap.nonce !== undefined && cache.restructureRemapNonce === remap.nonce) return cache;
-    const out = remapCacheChapterKeys(cache, remap.idMap, remap.resetNewIds);
+    const out = remapCacheChapterKeys(
+      { ...cache, chapters: { ...chapters } },
+      remap.idMap,
+      remap.resetNewIds,
+    );
     return remap.nonce !== undefined ? { ...out, restructureRemapNonce: remap.nonce } : out;
   };
 }
@@ -92,11 +102,7 @@ export async function rebuildCacheFromEdits(
       // chapter): carry them through the restructure like any other. An absent
       // cache stays absent.
       const { remap } = opts;
-      await mutateAnalysisCache(manuscriptId, {
-        chapters: {},
-        chaptersMode: 'replace',
-        transform: remapOnce(remap),
-      });
+      await mutateAnalysisCache(manuscriptId, { transform: rebuildOnce(remap, {}) });
       return;
     }
     // Genuinely no analysis-derived sentences on disk — there is nothing
@@ -117,8 +123,11 @@ export async function rebuildCacheFromEdits(
      v2 (it holds cast-of-record ids only); a loaded cache keeps its own version. */
   const excluded = new Set(opts.excludedChapterIds ?? []);
   const { remap } = opts;
+  /* With a remap, the takes are written inside the transform, so the nonce check
+     can skip them along with the remap (#3506). */
+  const takesInTransform = mode === 'replace' && remap !== undefined;
   await mutateAnalysisCache(manuscriptId, {
-    chapters,
+    ...(takesInTransform ? {} : { chapters }),
     chaptersMode: mode === 'overlay' ? 'merge' : 'replace',
     createIfAbsent: true,
     versionIfCreated: ANALYSIS_CACHE_VERSION,
@@ -138,7 +147,7 @@ export async function rebuildCacheFromEdits(
             }
             return { ...cache, chapters: kept };
           }
-        : remap && remapOnce(remap),
+        : remap && rebuildOnce(remap, chapters),
   });
 }
 

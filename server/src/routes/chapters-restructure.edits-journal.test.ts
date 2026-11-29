@@ -569,6 +569,32 @@ describe('the replay remaps the analysis cache records (#3506)', () => {
     expect(Object.keys(after.chapters)).toEqual(['1']);
   });
 
+  /* Red when: a replay whose nonce the cache already carries still replaces the
+     cache's takes from the edits, dropping a Phase-1 take a paused run wrote to
+     the cache after the restructure without persisting the edits. */
+  it('J6 a leftover journal does not drop a take written to the cache after the restructure', async () => {
+    await seedEdits([
+      { id: 1, chapterId: 1, characterId: 'narr', text: 'Alpha first.' },
+      { id: 2, chapterId: 1, characterId: 'narr', text: 'Alpha second.' },
+    ]);
+    await seedCastCache();
+    await reorderLeavingJournal([1, 3, 2]);
+
+    const { loadAnalysisCache, mutateAnalysisCache } = await import('../store/analysis-cache.js');
+    const take = [{ id: 3, chapterId: 3, characterId: 'narr', text: 'Gamma first.' }];
+    await mutateAnalysisCache(MANUSCRIPT_ID, { chapters: { 3: take } });
+    expect(Object.keys((await loadAnalysisCache(MANUSCRIPT_ID)).chapters).sort()).toEqual(['1', '3']);
+
+    const { replayAllRestructureEditsJournals } = await import('../workspace/restructure-edits-journal.js');
+    expect((await replayAllRestructureEditsJournals()).replayed).toEqual([bookId]);
+
+    const after = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(after.chapters[3]).toEqual(take);
+    expect(Object.keys(after.chapters).sort()).toEqual(['1', '3']);
+    expect(after.chapterCast).toEqual({ 1: cast('a'), 3: cast('b') });
+    expect(existsSync(journalPath())).toBe(false);
+  });
+
   /* Red when: the replay's own remap does not stamp the nonce, so a replay whose
      clear also fails remaps the cache again on the next replay. No sentences, so
      the replay's rewrite leaves the edits byte-identical and the sha still matches. */
