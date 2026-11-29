@@ -616,11 +616,11 @@ sidecarHealthRouter.post('/load', async (req: Request, res: Response) => {
   try {
     const engine = (((req.body ?? {}) as { engine?: unknown }).engine as string) || 'coqui';
     const upstream = await withCapacityRetry(
-      (signal) =>
+      (signal, capacityHeaders) =>
         fetch(target, {
           method: 'POST',
           signal,
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...capacityHeaders },
           body: JSON.stringify(req.body ?? {}),
         }),
       { engine, signal: controller.signal },

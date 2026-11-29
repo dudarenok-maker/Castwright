@@ -69,10 +69,10 @@ export async function embedSegment(
   // Only wrap in the evict-and-retry helper when the embed actually runs on
   // the GPU — on CPU the sidecar never emits a noCapacity 503, so wrapping
   // would be pure overhead.
-  const doFetch = (signal?: AbortSignal) =>
+  const doFetch = (signal?: AbortSignal, capacityHeaders?: Record<string, string>) =>
     undiciFetch(`${url}/embed`, {
       method: 'POST',
-      headers: { 'content-type': 'audio/L16', 'x-sample-rate': String(sampleRate) },
+      headers: { 'content-type': 'audio/L16', 'x-sample-rate': String(sampleRate), ...capacityHeaders },
       body: pcm,
       signal,
       dispatcher: EMBED_DISPATCHER,

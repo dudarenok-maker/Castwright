@@ -79,6 +79,26 @@ describe('deriveEngineArtifact (qwen)', () => {
     expect(mockWithCapacityRetry.mock.calls[0][1]).toMatchObject({ engine: 'qwen' });
   });
 
+  it('#4995: merges the capacity headers withCapacityRetry hands it with X-Device-Hint and the derive headers', async () => {
+    const spy = vi
+      .spyOn(global, 'fetch')
+      .mockResolvedValue(okResponse(Buffer.from([1, 2]), { 'X-Sample-Rate': '24000', 'X-Base-Model': 'qwen3-0.6b' }));
+    mockWithCapacityRetry.mockImplementation((doPost, opts) =>
+      doPost(opts.signal, { 'X-Capacity-Foreign': 'refuse', 'X-Capacity-Foreign-Allow': 'cuda:1' }),
+    );
+    await deriveEngineArtifact(
+      'abc',
+      'qwen',
+      { masterPcm: Buffer.from([9, 9]), sampleRate: 24000, refText: 't', deviceHint: 'cuda:1' },
+      { sidecarUrl: 'http://sidecar:9000' },
+    );
+    const headers = (spy.mock.calls[0] as [string, RequestInit])[1].headers as Record<string, string>;
+    expect(headers['X-Capacity-Foreign']).toBe('refuse');
+    expect(headers['X-Capacity-Foreign-Allow']).toBe('cuda:1');
+    expect(headers['X-Device-Hint']).toBe('cuda:1');
+    expect(headers['X-Voice-Id']).toBe('qwen-abc');
+  });
+
   it('throws SidecarDesignError preserving the upstream 503', async () => {
     vi.spyOn(global, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ detail: 'no capacity', code: 'gpu_poisoned' }), { status: 503 }),

@@ -681,6 +681,22 @@ describe('POST /api/sidecar/load', () => {
     );
   });
 
+  it('#4995: forwards the capacity headers withCapacityRetry hands it onto the /load request', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ status: 'ready' }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    );
+    mockWithCapacityRetry.mockImplementation((doPost, opts) =>
+      doPost(opts.signal, { 'X-Capacity-Foreign': 'refuse', 'X-Capacity-Foreign-Allow': 'cuda:0' }),
+    );
+
+    await request(makeApp()).post('/api/sidecar/load').send({});
+
+    const init = fetchMock.mock.calls[0][1] as { headers: Record<string, string> };
+    expect(init.headers['X-Capacity-Foreign']).toBe('refuse');
+    expect(init.headers['X-Capacity-Foreign-Allow']).toBe('cuda:0');
+    expect(init.headers['Content-Type']).toBe('application/json');
+  });
+
   it('surfaces the upstream status code + error envelope when the sidecar fails to load', async () => {
     fetchMock.mockResolvedValue(
       new Response(
