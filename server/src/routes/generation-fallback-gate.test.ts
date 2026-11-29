@@ -1280,12 +1280,12 @@ describe('#4587 non-English run needs: a pending entry is evaluated at its stamp
   });
   const writeQueue = (entries: Array<ReturnType<typeof pending>>) =>
     writeQueueFile(queuePath, { entries, paused: false });
-  async function postCh1() {
+  async function postCh1(modelKey = 'coqui-xtts-v2') {
     const res = await fetch(`${baseUrl}/api/books/${neBookId}/generation`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        modelKey: 'coqui-xtts-v2',
+        modelKey,
         chapterIds: [1],
         force: true,
         fallbackConfirmed: true,
@@ -1383,6 +1383,19 @@ describe('#4587 non-English run needs: a pending entry is evaluated at its stamp
       await writeQueue([pending(stamp)]);
       await postCh1();
       expect(resolvedKeeps()).toEqual([expected]);
+    },
+    10_000,
+  );
+
+  /* An ineligible stamp is unknown, but its own POST still renders at that stamp's Qwen key:
+     `kokoro-v1` runs Qwen at 0.6B and sends the dual clone `dana` to Qwen. A Quality (1.7B)
+     request's full-cast keep is {false,true}, so the entry's own 0.6B is ORed in, not dropped. */
+  it(
+    'run start: a kokoro-stamped entry under a 1.7B request keeps its own 0.6B as well as the full cast',
+    async () => {
+      await writeQueue([pending('kokoro-v1')]);
+      await postCh1('qwen3-tts-1.7b');
+      expect(resolvedKeeps()).toEqual([{ keep06: true, keep17: true }]);
     },
     10_000,
   );

@@ -5,6 +5,8 @@ import type { QueueEntry } from '../workspace/queue-io.js';
 import { computeRunQwenNeeds, type RunQwenNeedsInput } from './qwen-run-needs.js';
 import { chr, NONE, sent, T06, T17 } from './qwen-tier-needs.fixtures.js';
 import type { CastCharacter } from './synthesise-chapter.js';
+import { nonEnglishEngineFor } from './clone-engines.js';
+import { computeUsedQwenTiers } from './per-character-engine.js';
 
 const entry = (
   id: string,
@@ -150,35 +152,48 @@ describe('computeRunQwenNeeds: a non-English pending entry is evaluated at its s
     expect(run(coquiRequest)).toEqual(NONE);
   });
 
-  /* Chapter 2's speaker is pinned to Qwen 1.7B, so evaluating the entry as a run would keep 1.7B:
-     only the full-cast keep may come out of an unknown entry. */
+  /* A Quality (1.7B) request on a Russian book. `wren` is unpinned with a Qwen clone only, so every
+     forcing sends it to Qwen; `cast` and `fullCastKeep` are derived the way generation.ts derives
+     them (forced at the request's engine, tiers at the request's key), giving {false,true}. An
+     unknown entry keeps that full-cast keep; an ineligible-stamped one also keeps the full cast as
+     its own POST forces it, at its stamp's Qwen key (0.6B for kokoro-v1 / gemini). */
   describe.each([
-    ['kokoro-stamped', 'kokoro-v1'],
-    ['gemini-stamped', 'gemini-2.5-flash'],
-    ['unstamped', undefined],
-  ] as const)('a %s pending entry is unknown', (_label, stamp) => {
-    const cast = [chr('narrator', { ttsEngine: 'coqui' }), chr('wren', { ttsModelKey: T17 })];
+    ['kokoro-stamped', 'kokoro-v1', { keep06: true, keep17: true }],
+    ['gemini-stamped', 'gemini-2.5-flash', { keep06: true, keep17: true }],
+    ['unstamped', undefined, { keep06: false, keep17: true }],
+  ] as const)('a %s pending entry is unknown', (_label, stamp, expected) => {
+    const eligibleEngines = ['qwen', 'coqui'] as const;
+    const unforcedCast = [
+      chr('narrator', { ttsEngine: 'coqui' }),
+      chr('wren', {
+        ttsEngine: undefined,
+        overrideTtsVoices: { qwen: { name: 'qwen-voice', provenance: 'cloned', libraryUuid: 'u-wren' } },
+      }),
+    ];
+    const cast = unforcedCast.map((c) => ({
+      ...c,
+      ttsEngine: nonEnglishEngineFor(c, eligibleEngines, 'qwen'),
+    }));
     const unknown: Partial<RunQwenNeedsInput> = {
+      targetChapterIds: [1],
+      defaultEngine: 'qwen',
+      requestQwenModelKey: T17,
       queueEntries: [entry('e2', 2, 'queued', stamp)],
       analysisChapters: { 1: [sent('narrator')], 2: [sent('wren')] },
       cast,
-      nonEnglish: nonEnglish(cast, { keep06: true, keep17: false }),
+      nonEnglish: {
+        eligibleEngines,
+        unforcedCast,
+        fullCastKeep: computeUsedQwenTiers(cast, 'qwen', T17),
+      },
     };
 
-    it('takes the full-cast keep instead of being evaluated as a run', () => {
-      expect(run(unknown)).toEqual({ keep06: true, keep17: false });
+    it('keeps the full-cast keep, plus its own POST when it carries a stamp', () => {
+      expect(run(unknown)).toEqual(expected);
     });
 
-    it('ORs the full-cast keep into what the target chapters need', () => {
-      expect(
-        run({
-          ...unknown,
-          targetChapterIds: [1],
-          defaultEngine: 'qwen',
-          requestQwenModelKey: T17,
-          cast: [chr('narrator', { ttsModelKey: T17 }), chr('wren', { ttsModelKey: T17 })],
-        }),
-      ).toEqual({ keep06: true, keep17: true });
+    it('counts the same with no cached sentences for its chapter', () => {
+      expect(run({ ...unknown, analysisChapters: { 1: [sent('narrator')] } })).toEqual(expected);
     });
   });
 

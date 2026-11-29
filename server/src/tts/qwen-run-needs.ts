@@ -15,7 +15,9 @@
    With `nonEnglish` supplied (#4587), a pending entry's POST re-forces the cast at its own engine,
    so an entry stamped with an eligible engine is evaluated at that engine with the cast forced for
    it; an unstamped or non-eligible-stamped entry is unknown and ORs the full-cast keep in, with
-   or without cached sentences.
+   or without cached sentences. A non-eligible-stamped one also ORs in the full cast as its own POST
+   forces it, at the stamp's Qwen key; an unstamped one has no engine to force at, so it keeps only
+   the full-cast keep.
 
    PURE: the caller reads the queue file and the analysis cache. Reused by the
    same-book job union (#4557) and the post-score path (#4560). */
@@ -27,6 +29,7 @@ import type { TtsEngine } from './index.js';
 import { canonicalModelKeyForEngine, engineForModelKey, type TtsModelKey } from './model-keys.js';
 import { chapterQwenTierNeeds } from './qwen-tier-needs.js';
 import { nonEnglishEngineFor } from './clone-engines.js';
+import { computeUsedQwenTiers } from './per-character-engine.js';
 import type { CastCharacter } from './synthesise-chapter.js';
 
 const PENDING_STATUSES: ReadonlySet<QueueStatus> = new Set<QueueStatus>([
@@ -58,7 +61,7 @@ export interface RunQwenNeedsInput {
     eligibleEngines: readonly TtsEngine[];
     /** The cast BEFORE the engine forcing: each character's original `ttsEngine`. */
     unforcedCast: CastCharacter[];
-    /** What an unknown pending entry keeps. */
+    /** The full cast's tiers at the request's engine and Qwen key; every unknown pending entry keeps it. */
     fullCastKeep: { keep06: boolean; keep17: boolean };
   };
 }
@@ -111,19 +114,25 @@ export function computeRunQwenNeeds(input: RunQwenNeedsInput): { keep06: boolean
       continue;
     }
     const { eligibleEngines, unforcedCast, fullCastKeep } = input.nonEnglish;
+    const castForcedAt = (engine: TtsEngine) =>
+      unforcedCast.map((c) => ({ ...c, ttsEngine: nonEnglishEngineFor(c, eligibleEngines, engine) }));
     if (!stampEngine || !eligibleEngines.includes(stampEngine)) {
       keep06 ||= fullCastKeep.keep06;
       keep17 ||= fullCastKeep.keep17;
+      /* An ineligible stamp still fixes the entry's own POST: the full cast as that POST forces it,
+         at the stamp's Qwen key, so the unknown never keeps less than the entry renders at. */
+      if (stampEngine) {
+        const own = computeUsedQwenTiers(castForcedAt(stampEngine), stampEngine, qwenModelKey);
+        keep06 ||= own.keep06;
+        keep17 ||= own.keep17;
+      }
       continue;
     }
     add({
       chapterId: e.chapterId,
       defaultEngine: stampEngine,
       qwenModelKey,
-      cast: unforcedCast.map((c) => ({
-        ...c,
-        ttsEngine: nonEnglishEngineFor(c, eligibleEngines, stampEngine),
-      })),
+      cast: castForcedAt(stampEngine),
     });
   }
 

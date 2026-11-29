@@ -1329,7 +1329,9 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
      does not reconcile at all (D3). On a non-English book each stamped pending
      entry is evaluated at its own engine, and an unknown one (unstamped, or
      stamped with an ineligible engine) keeps the full cast's tiers, whoever
-     speaks (#4587).
+     speaks; an ineligible-stamped one also keeps the full cast as its own POST
+     forces it, at its stamp's Qwen key, so it never keeps less than it renders
+     at (#4587).
 
      Read for BOTH the run-start VRAM reconcile and `usesQuality17` (the render
      lease). The post-score reconcile passes this as `keep` too, but re-reads the

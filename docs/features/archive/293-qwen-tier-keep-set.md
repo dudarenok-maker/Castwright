@@ -472,14 +472,23 @@ the tier this run is about to keep.
   spoken by characters cloned on both Qwen and Coqui therefore keeps their Qwen
   tier. An unstamped entry, or one stamped with an engine the book's language
   cannot use (Kokoro), is **unknown**: the full-cast fall-back applies, even
-  when its chapter has no cached sentences. Both needs reads, at run start and
-  post-score (§2.7), pass the input; an English book passes none.
-  *What is left:* the full-cast fall-back is `computeUsedQwenTiers` over the cast
-  as forced at the **request's** engine. Under a Coqui request, a character
-  cloned on both with no eligible engine of their own still reads as Coqui
-  there, while an unknown entry's own POST may retarget them to Qwen, so that
-  case can still cost one reload. A parked unknown entry also holds the full
-  cast's tiers for as long as it stays parked.
+  when its chapter has no cached sentences. The fall-back is
+  `computeUsedQwenTiers` over the cast as forced at the **request's** engine, at
+  the request's Qwen key. An entry stamped with an ineligible engine also ORs in
+  `computeUsedQwenTiers` over the cast as its own POST forces it (at the stamp's
+  engine) at the stamp's Qwen key (`kokoro-v1` runs Qwen at 0.6B), so it never
+  keeps less than it renders at: a Kokoro-stamped entry under a 1.7B request
+  keeps the 0.6B its POST loads, and a dual clone it retargets to Qwen counts.
+  Both needs reads, at run start and post-score (§2.7), pass the input; an
+  English book passes none.
+  *What is left:* a truly **unstamped** entry has no engine to force at, so it
+  keeps only the full-cast fall-back at the request's engine and key. Under a
+  Coqui request, a character cloned on both with no eligible engine of their own
+  reads as Coqui there, while the entry's own POST (at its session model) may
+  retarget them to Qwen, so that case can still cost one reload. What
+  "unknown" should mean for it (for example, the union of the cast forced at
+  every eligible engine) is an owner decision, not yet filed. A parked unknown
+  entry also holds the full cast's tiers for as long as it stays parked.
   *2026-11-28 (#4587): replaces the accepted residual that applied the forcing
   once, at the request's engine.*
 - **The inter-chapter gap.** Another book's reconcile in the gap evicts this
