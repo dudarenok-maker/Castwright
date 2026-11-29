@@ -9,11 +9,12 @@
                     relative boost survives the whole-chapter loudnorm re-pass.
      - `rerecord` — re-synthesise the character's sentences (GPU) and splice.
 
-   Flow: decode the chapter audio → build a per-run replacement PCM →
-   `spliceChapterSegments` (byte-range surgery + retiming) →
-   `finalizeChapterAudioWrite` (encode + loudnorm + preserve `.previous.*` +
-   atomic write + state.json). SSE response mirrors the generation route so the
-   frontend reuses its stream client. */
+   Flow: read the base take in one book-op span (#4320) → decode its audio →
+   build a per-run replacement PCM → `spliceChapterSegments` (byte-range surgery +
+   retiming) → `prepareChapterAudio` (encode + loudnorm + staging, no lock) →
+   `commitTake` against the base take's id (the previous take is preserved,
+   state.json stamped). SSE response mirrors the generation route so the frontend
+   reuses its stream client. */
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
@@ -25,9 +26,9 @@ import {
   isLockAcquisitionTimeout,
   requestFailureMessageFs,
 } from '../workspace/file-lock.js';
-import { castJsonPath, audioDir } from '../workspace/paths.js';
+import { castJsonPath } from '../workspace/paths.js';
 import { readJson } from '../workspace/state-io.js';
-import { findChapterAudio, livePartPath } from '../workspace/chapter-take.js';
+import { TAKE_JOURNAL_CONFLICT_ERROR, TakeJournalConflictError } from '../workspace/chapter-take.js';
 import {
   canonicalModelKeyForEngine,
   engineForModelKey,
@@ -65,10 +66,17 @@ import {
   findDivergentSentences,
 } from '../audio/build-synth-replacement.js';
 import type { SentenceOutput } from '../handoff/schemas.js';
+import { prepareChapterAudio } from '../audio/finalize-chapter-write.js';
 import {
-  finalizeChapterAudioWrite,
-  type ChapterSegmentsFile,
-} from '../audio/finalize-chapter-write.js';
+  TakeNotCommittedError,
+  chapterNoProgressMs,
+  commitRenderedTake,
+  openBaseReadSpan,
+  replayCommittedTake,
+  takeDetailsPendingSentence,
+  takeLandedDespiteFailure,
+  type CommitAttempt,
+} from './take-commit.js';
 import type { EmbeddingRow } from '../audio/render-integrity/embeddings-io.js';
 import { abortInFlightChapterJob } from './generation.js';
 import { busySentence } from './book-state.js';
@@ -80,7 +88,6 @@ import {
   resolveAsrSampleEvery,
   buildCastNameAllowlist,
 } from '../tts/segment-asr-qa.js';
-import { readFile } from 'node:fs/promises';
 
 export const chapterSpliceRouter = Router();
 
@@ -88,6 +95,8 @@ export const chapterSpliceRouter = Router();
     quiet voice, bounded so a fat-fingered value can't blow out the chapter. */
 const GAIN_DB_MIN = -24;
 const GAIN_DB_MAX = 24;
+
+const SPLICE_DISPLACED_ERROR = 'Splice was displaced by another job for this chapter.';
 
 interface SpliceRequestBody {
   mode?: unknown;
@@ -138,8 +147,8 @@ chapterSpliceRouter.post(
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     const send = (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`);
-    const fail = (errorReason: string) => {
-      send({ type: 'chapter_failed', chapterId, errorReason });
+    const fail = (errorReason: string, code?: 'take_repair_pending' | 'take_details_pending') => {
+      send({ type: 'chapter_failed', chapterId, errorReason, ...(code ? { code } : {}) });
       res.end();
     };
 
@@ -183,15 +192,16 @@ chapterSpliceRouter.post(
     const chapter = state.chapters.find((c) => c.id === chapterId);
     if (!chapter) return fail(`No chapter ${chapterId} in book "${bookId}".`);
 
-    const audioRoot = audioDir(bookDir);
-    const audioFile = findChapterAudio(audioRoot, chapter.slug);
-    if (!audioFile) return fail('Chapter has no rendered audio to splice — generate it first.');
-
-    const segPath = livePartPath(audioRoot, chapter.slug, 'segments');
-    const segFile = await readJson<ChapterSegmentsFile>(segPath).catch(() => null);
-    if (!segFile || !Array.isArray(segFile.segments) || !segFile.segments.length) {
-      return fail('Chapter segments metadata is missing or unreadable — re-render the chapter.');
-    }
+    /* #4320 — the base take: replayed, given an id and read in one book-op span
+       right after registration. The commit refuses to land on any other take. */
+    const baseRead = await openBaseReadSpan({
+      bookId,
+      bookDir,
+      slug: chapter.slug,
+      noAudioError: 'Chapter has no rendered audio to splice — generate it first.',
+    });
+    if (!baseRead.ready) return fail(baseRead.errorReason, baseRead.code);
+    const { base, segFile } = baseRead;
 
     /* #3362 🟠B — which segments belong to the requested character. The
        "Fix audio" button sends the CAST id, while the Listen per-line marker
@@ -340,12 +350,13 @@ chapterSpliceRouter.post(
     const controller = new AbortController();
     abortInFlightChapterJob(bookId, chapterId);
     const releaseSlot = registerSplice(bookId, chapterId, controller);
+    const attempt: CommitAttempt = { committed: 'no' };
 
     try {
       send({ type: 'splice_start', chapterId, mode, characterId });
 
       const sampleRate = segFile.sampleRate;
-      const decodedPcm = await decodeAudioToPcm(await readFile(audioFile.path), sampleRate);
+      const decodedPcm = await decodeAudioToPcm(baseRead.audio, sampleRate);
 
       let replacements: SegmentReplacement[];
       // The finalize stamp matches what was rendered: remix keeps the chapter's
@@ -353,7 +364,7 @@ chapterSpliceRouter.post(
       let finalizeModelKey: TtsModelKey = segFile.modelKey as TtsModelKey;
       let defaultEngine: TtsEngine = engineForModelKey(finalizeModelKey);
       /* #3362 pass-5 fix (🟠E, owner design (i)) — the exact segment indices
-         THIS splice re-synthesised, threaded to finalizeChapterAudioWrite as
+         THIS splice re-synthesised, threaded to prepareChapterAudio as
          `resynthesizedIndices` so it freezes identity for every OTHER
          segment in the chapter instead of re-deriving it from the current
          cast/history. `remix` (gain) never calls synthesiseChapter — it's a
@@ -364,7 +375,7 @@ chapterSpliceRouter.post(
       let resynthesizedIndices: number[] = [];
       /* #3362 pass-7 🟠H — the embedding rows synthesiseChapter's own embed
          pass (`qa.speaker.enabled`) produced for each re-recorded take,
-         handed to finalize so it can replace the stale rows it drops for
+         staged so the commit can replace the stale rows it drops for
          `resynthesizedIndices` instead of leaving the character with no
          centroid. Empty when the gate is off or an embed failed (that line
          is then just unembedded). */
@@ -530,7 +541,7 @@ chapterSpliceRouter.post(
       }
 
       if (controller.signal.aborted) {
-        return fail('Splice was displaced by another job for this chapter.');
+        return fail(SPLICE_DISPLACED_ERROR);
       }
 
       const spliced = spliceChapterSegments({
@@ -558,7 +569,7 @@ chapterSpliceRouter.post(
 
       send({ type: 'chapter_assembling', chapterId, progress: 0.99 });
 
-      const result = await finalizeChapterAudioWrite({
+      const { staged } = await prepareChapterAudio({
         bookId,
         bookDir,
         chapter: { id: chapter.id, slug: chapter.slug, title: chapter.title },
@@ -588,26 +599,54 @@ chapterSpliceRouter.post(
            would clear the whole chapter's row on the strength of a one-sentence
            repair. Fail-closed and deliberate — see plan 280's known limit 1. */
         castHistorySeq: segFile.castHistorySeq,
-        // Plan 286 — every splice is an A/B review candidate (OD13).
-        review: { characterId, triggeredBy: spliceTriggeredBy(mode, reviewName) },
+      }, controller.signal);
+
+      const committed = await commitRenderedTake({
+        bookId,
+        bookDir,
+        staged,
+        opts: {
+          base,
+          startTakeId: null,
+          signal: controller.signal,
+          // Plan 286 — every splice is an A/B review candidate (OD13).
+          review: { characterId, triggeredBy: spliceTriggeredBy(mode, reviewName) },
+        },
+        attempt,
+        /* A splice has no watchdog: the same ceiling bounds its commit waits. */
+        waitLimitMs: chapterNoProgressMs(),
       });
+      /* `null` is a watchdog's answer, and a splice passes none. */
+      if (!committed) return fail(SPLICE_DISPLACED_ERROR);
 
       send({
         type: 'splice_complete',
         chapterId,
         characterId,
         mode,
-        durationSec: result.durationSec,
-        segmentCount: result.segmentCount,
-        hasPreviousAudio: true,
-        /* Plan 285/286 — present only when finalize was asked to record review state. */
-        ...(result.reviewOutcome === undefined ? {} : { reviewOutcome: result.reviewOutcome }),
+        durationSec: committed.durationSec,
+        segmentCount: committed.segmentCount,
+        hasPreviousAudio: committed.hasPreviousAudio,
+        /* Plan 285/286 — present only when the commit was asked to record review state. */
+        ...(committed.reviewOutcome === undefined ? {} : { reviewOutcome: committed.reviewOutcome }),
       });
       res.end();
     } catch (err) {
+      console.error('[splice] failed', err);
+      /* #4320 (D2) — a take that committed is never reported as a failed splice:
+         its journal gets one replay, and the frame says it was saved. */
+      if (await takeLandedDespiteFailure(bookId, bookDir, chapter.slug, attempt)) {
+        await replayCommittedTake(bookId, bookDir, chapter.slug);
+        return fail(takeDetailsPendingSentence(err), 'take_details_pending');
+      }
+      /* These carry their own curated sentence. */
+      if (err instanceof TakeNotCommittedError) return fail(err.message, err.code);
+      if (err instanceof TakeJournalConflictError) return fail(TAKE_JOURNAL_CONFLICT_ERROR);
+      if (controller.signal.aborted && (err as Error).name === 'AbortError') {
+        return fail(SPLICE_DISPLACED_ERROR);
+      }
       /* #4233 -- a node fs error / lock timeout embeds the absolute workspace path;
          curate it out of the SSE frame, keep the raw error in the log. */
-      console.error('[splice] failed', err);
       fail(requestFailureMessageFs(err, `Splice failed: ${(err as Error).message}`));
     } finally {
       releaseSlot();
