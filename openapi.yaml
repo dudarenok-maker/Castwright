@@ -1855,7 +1855,10 @@ paths:
         in the book's cast-id-history, writes a `notLinkedTo` edge on each of
         the two characters that exists, and removes the matching
         `(sourceId, targetId)` pair from the suggestions file, so a later
-        re-analysis never re-suggests or joins it. When the history file cannot
+        re-analysis never re-suggests or joins it. For a plan-origin pair it also
+        removes from `newRow` the cross-book `notLinkedTo` entries that the
+        candidate also holds (the new row inherited them as that candidate's
+        namesake). When the history file cannot
         be read the record is skipped (the edges and the removal still apply).
         Does NOT perform any merge.
       parameters:

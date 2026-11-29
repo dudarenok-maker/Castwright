@@ -193,9 +193,17 @@ export async function dismissSuggestionDurably(
     if (cast?.characters?.length) {
       // read before the pair is removed below
       const key = pairKey(x, y);
-      const planned = (await loadStoredSuggestions(bookDir)).find(
-        (s) => s.a === key.a && s.b === key.b && s.origin === 'plan',
-      );
+      let open: StoredSuggestion[] = [];
+      try {
+        open = await loadStoredSuggestions(bookDir);
+      } catch (err) {
+        // Unreadable: treat as no plan suggestion (the inherited declines stay; the
+        // edges below still apply) rather than stop the dismissal halfway.
+        log(
+          `cast-merge-suggestions.json for this book could not be read — no inherited declines were dropped for ${x} / ${y}: ${(err as Error)?.message ?? err}`,
+        );
+      }
+      const planned = open.find((s) => s.a === key.a && s.b === key.b && s.origin === 'plan');
       const candidateDeclines =
         cast.characters.find((c) => c.id === planned?.candidate)?.notLinkedTo ?? [];
       let changed = false;

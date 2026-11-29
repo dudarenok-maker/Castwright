@@ -234,6 +234,33 @@ describe('cast-merge-suggestions store', () => {
       expect(newRow.notLinkedTo).toEqual(shared);
     });
 
+    it('a malformed suggestions file does not stop the dismissal: record and edges still written', async () => {
+      const { dismissSuggestionDurably } = await import('./cast-merge-suggestions.js');
+      const { castJsonPath, castMergeSuggestionsJsonPath } = await import('../workspace/paths.js');
+      const { loadCastIdHistoryWithStatus } = await import('./cast-id-history.js');
+      writeFileSync(
+        castJsonPath(bookDir),
+        JSON.stringify({
+          characters: [
+            { id: 'fresh', notLinkedTo: [] },
+            { id: 'cand', notLinkedTo: [] },
+          ],
+        }),
+      );
+      writeFileSync(castMergeSuggestionsJsonPath(bookDir), '{ not json');
+      const logs: string[] = [];
+      // the final pair removal still rejects on an unreadable file (loud, as before) - but only
+      // after the record and the edges have landed, which is what is pinned here
+      await dismissSuggestionDurably(bookDir, BOOK, 'cand', 'fresh', (m) => logs.push(m)).catch(() => {});
+      const rows = (JSON.parse(readFileSync(castJsonPath(bookDir), 'utf8')) as { characters: Row[] })
+        .characters;
+      expect(rows[0].notLinkedTo).toEqual([newEdge]);
+      expect(rows[1].notLinkedTo).toEqual([candEdge]);
+      const { history } = await loadCastIdHistoryWithStatus(bookDir);
+      expect(history.notSamePerson).toEqual([expect.objectContaining({ a: 'cand', b: 'fresh' })]);
+      expect(logs.join('\n')).toMatch(/cast-merge-suggestions\.json/);
+    });
+
     it.each<[string, Partial<StoredSuggestion>]>([
       ['a dedup-origin suggestion', { origin: 'dedup', newRow: 'fresh', candidate: 'cand' }],
       ['a plan suggestion with no candidate', { origin: 'plan', newRow: 'fresh' }],
