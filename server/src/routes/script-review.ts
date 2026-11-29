@@ -40,7 +40,7 @@ import { preflightTargets, resolvePreflightDigests, runAnalyzerPreflight } from 
 import { makeThrottledHeartbeat } from './analysis-heartbeat.js';
 import { warmOllamaModel } from './ollama-health.js';
 import { AnalysisAbortedError } from '../analyzer/ollama.js';
-import { AnalyzerReasoningOverflowError, AnalyzerTruncatedError, GeminiContentBlockedError, targetInputTooLargeOr } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, AnalyzerTruncatedError, endpoint404Hint, GeminiContentBlockedError, targetInputTooLargeOr } from '../analyzer/errors.js';
 import { DailyQuotaExhaustedError } from '../analyzer/rate-limit.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 import { analyzerSelectionErrorEvent } from './failure-taxonomy.js';
@@ -1044,7 +1044,7 @@ async function runScriptReviewJob(
                 break;
               }
               console.error('[script-review] chapter failed', chapterId, err);
-              send({ kind: 'chapter-failed', chapterId, message: requestFailureMessageFs(err, (err as Error).message) });
+              send({ kind: 'chapter-failed', chapterId, message: `${requestFailureMessageFs(err, (err as Error).message)}${endpoint404Hint(err)}` });
             }
             // Intra-chapter creep: only advances the bar for multi-chunk (local)
             // chapters; single-chunk / cloud chapters rely on the client timer.

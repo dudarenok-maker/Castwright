@@ -153,6 +153,84 @@ describe('TopBar — queue chip (#4691)', () => {
   });
 });
 
+/* #4879 (owner decision 2026-11-28) — below 412 px the inline chip is hidden and
+   a "Generation queue" drawer row takes its place; from 412 px up it is the
+   other way round. jsdom applies no CSS, so these lock the responsive classes,
+   presence and behaviour; real widths are measured in Playwright. */
+describe('TopBar — queue chip moves into the phone drawer below 412 px (#4879)', () => {
+  it('hides the inline chip below 412 px', () => {
+    renderWithStore(
+      <TopBar {...makeProps({ stage: 'books', queueCount: 12, onOpenQueue: vi.fn() })} />,
+    );
+    const classes = screen.getByTestId('topbar-queue-chip').className.split(/\s+/);
+    expect(classes).toContain('hidden');
+    expect(classes).toContain('min-[412px]:inline-flex');
+    /* a bare inline-flex would override `hidden` */
+    expect(classes).not.toContain('inline-flex');
+  });
+
+  it.each(['analysing', 'ready'] as const)(
+    'offers a below-412 px "Generation queue" drawer row on the %s stage',
+    (kind) => {
+      renderWithStore(
+        <TopBar
+          {...makeProps({
+            stage: kind,
+            view: kind === 'ready' ? 'generate' : null,
+            queueCount: 12,
+            onOpenQueue: vi.fn(),
+          })}
+        />,
+      );
+      fireEvent.click(screen.getByTestId('topbar-nav-toggle'));
+      const d = within(screen.getByTestId('topbar-nav-drawer'));
+      const row = d.getByRole('menuitem', { name: 'Generation queue — 12 pending' });
+      expect(row).toBe(d.getByTestId('nav-drawer-link-queue'));
+      expect(row).toHaveAttribute('type', 'button');
+      expect(within(row).getByText('Generation queue')).toBeInTheDocument();
+      expect(within(row).getByText('12')).toBeInTheDocument();
+      const classes = row.className.split(/\s+/);
+      expect(classes).toContain('min-[412px]:hidden');
+      expect(classes).toContain('min-h-[44px]');
+    },
+  );
+
+  it('places the row directly after Admin and before the Help group', () => {
+    renderWithStore(
+      <TopBar {...makeProps({ stage: 'books', queueCount: 12, onOpenQueue: vi.fn() })} />,
+    );
+    fireEvent.click(screen.getByTestId('topbar-nav-toggle'));
+    const ids = within(screen.getByTestId('topbar-nav-drawer'))
+      .getAllByRole('menuitem')
+      .map((r) => r.getAttribute('data-testid'));
+    const at = ids.indexOf('nav-drawer-link-queue');
+    expect(ids.slice(at - 1, at + 2)).toEqual([
+      'nav-drawer-link-admin',
+      'nav-drawer-link-queue',
+      'nav-drawer-link-help',
+    ]);
+  });
+
+  it('opens the queue and closes the drawer when the row is clicked', () => {
+    const onOpenQueue = vi.fn();
+    renderWithStore(<TopBar {...makeProps({ stage: 'books', queueCount: 12, onOpenQueue })} />);
+    fireEvent.click(screen.getByTestId('topbar-nav-toggle'));
+    fireEvent.click(screen.getByTestId('nav-drawer-link-queue'));
+    expect(onOpenQueue).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('topbar-nav-drawer')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['nothing is queued', { queueCount: 0, onOpenQueue: vi.fn() }],
+    ['there is no queue handler', { queueCount: 12 }],
+  ])('has no drawer row when %s', (_why, props) => {
+    renderWithStore(<TopBar {...makeProps({ stage: 'books', ...props })} />);
+    fireEvent.click(screen.getByTestId('topbar-nav-toggle'));
+    expect(screen.getByTestId('topbar-nav-drawer')).toBeInTheDocument();
+    expect(screen.queryByTestId('nav-drawer-link-queue')).not.toBeInTheDocument();
+  });
+});
+
 describe('TopBar — persistent Help affordance (fe-29)', () => {
   it('renders the Help menu trigger and opens a popover with the three actions', () => {
     renderWithStore(<TopBar {...makeProps()} />);

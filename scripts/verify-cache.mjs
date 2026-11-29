@@ -470,6 +470,9 @@ export const STEPS = [
            import this server module directly, so an edit to it alone must
            schedule the frontend suite. */
         'server/src/tts/clone-engines.ts',
+        /* #4980 — analyzer-endpoints-section.test.tsx reads this file's BASE_URL_ROUTE_SUFFIXES at
+           runtime and compares it with the form's copy, so a server-only edit must schedule it. */
+        'server/src/workspace/analyzer-endpoints.ts',
       ],
       includeLockfiles: ['root'],
     },

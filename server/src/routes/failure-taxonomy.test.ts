@@ -948,15 +948,16 @@ describe('classifyAnalysisFailure — wave-3 analyzer codes (#3084 PR 3b)', () =
     expect(r.userMessage).toContain(hint);
   });
 
-  it.each(['json', 'off'] as const)('a Gemini run in mode %s is never steered to "schema" in the user message', (mode) => {
+  it.each([
+    ['json', 'structured output was "json" — "schema" constrains the structure as well as the syntax'],
+    ['off', 'structured output was off — "json" or "schema" usually prevents this'],
+  ] as const)('a Gemini run in mode %s is steered to "schema" in the user message (#4887)', (mode, hint) => {
     const r = classifyAnalysisFailure(
       new AnalyzerInvalidOutputError('gemini', 'gemini-3.5-flash-lite', '1-ch1', 'invalid-json — Unexpected token', mode),
       'Gemini (gemini-3.5-flash-lite)',
     );
     expect(r.code).toBe('analyzer-invalid-output');
-    expect(r.userMessage).toContain(`structured output was ${mode === 'json' ? '"json"' : 'off'}`);
-    expect(r.userMessage).not.toMatch(/schema/i);
-    expect(r.remediation).not.toMatch(/schema/i);
+    expect(r.userMessage).toContain(hint);
   });
 });
 
@@ -983,7 +984,6 @@ describe('classifyAnalysisFailure — unreachable and endpoint final errors (#30
 
   it.each([
     [502, 'Endpoint lab (qwen3:30b) returned HTTP 502: '],
-    [404, 'Endpoint lab (qwen3:30b) returned HTTP 404: '],
     [422, 'Endpoint lab (qwen3:30b) returned HTTP 422: '],
     [0, 'Endpoint lab (qwen3:30b) sent an error inside its response stream: '],
   ] as const)(
@@ -999,6 +999,25 @@ describe('classifyAnalysisFailure — unreachable and endpoint final errors (#30
       expect(r.remediation).toContain("endpoint's server");
     },
   );
+
+  it('endpoint AnalyzerHttpError(404) redacts a secret in the body excerpt before the hint is added (M5)', () => {
+    _setUserSettingsCacheForTest({ geminiApiKey: 'AIzaSy-taxonomy-secret-2' });
+    const body = '{"error":{"message":"not found for key AIzaSy-taxonomy-secret-2"}}';
+    const r = classifyAnalysisFailure(new AnalyzerHttpError('openai', 404, body, `raw ${body}`), 'Endpoint lab (qwen3:30b)');
+    expect(r.userMessage).toContain('returned HTTP 404: {"error":{"message":"not found for key [redacted]"}} The Base URL or the model name');
+    expect(`${r.userMessage}
+${r.detail}
+${r.remediation}`).not.toContain('AIzaSy-taxonomy-secret-2');
+  });
+
+  it('endpoint AnalyzerHttpError(404) → the usual message plus the Base URL hint (#4980)', () => {
+    const r = classifyAnalysisFailure(new AnalyzerHttpError('openai', 404, '404 page not found', 'raw'), 'Endpoint lab (qwen3:30b)');
+    expect(r.code).toBe('unknown');
+    expect(r.userMessage).toBe(
+      'Endpoint lab (qwen3:30b) returned HTTP 404: 404 page not found The Base URL or the model name is the likely cause: most servers need the Base URL to end in /v1, e.g. http://127.0.0.1:8080/v1, and the model name must be one the server has.',
+    );
+    expect(r.detail).toBe('transport=openai status=404');
+  });
 
   it('AnalyzerStreamIncompleteError from an endpoint → unknown naming the endpoint', () => {
     const r = classifyAnalysisFailure(new AnalyzerStreamIncompleteError('openai', 'qwen3:30b'), 'Endpoint lab (qwen3:30b)');
@@ -1257,9 +1276,23 @@ describe('analyzer-invalid-output remediation (#3084 PR 3b review 🟡1)', () =>
     expect(classify('ollama', 'schema').remediation).toContain('already "schema"');
   });
 
-  it('never steers Gemini to "schema" (behaviour pending #4887)', () => {
-    expect(classify('gemini', 'json').remediation).not.toContain('"schema"');
-    expect(classify('gemini', 'off').remediation).not.toContain('"schema"');
+  it('steers a Gemini run to "schema", naming the Gemini setting (#4887)', () => {
+    expect(classify('gemini', 'off').remediation).toContain('set Gemini structured output to "json" or "schema"');
+    expect(classify('gemini', 'json').remediation).toContain('set Gemini structured output to "schema"');
+  });
+
+  it('does not point a Gemini run at an endpoint, which Gemini does not have, but still does for the generic setting (#4887)', () => {
+    for (const mode of ['off', 'json'] as const) {
+      expect(classify('gemini', mode).remediation).not.toContain('or endpoint');
+      expect(classify('ollama', mode).remediation).toContain('for this engine or endpoint');
+      expect(classify('openai', mode).remediation).toContain('for this engine or endpoint');
+    }
+  });
+
+  it('never tells a Gemini run already in "schema" mode to switch to "schema"', () => {
+    const { remediation } = classify('gemini', 'schema');
+    expect(remediation).toContain('already "schema"');
+    expect(remediation).not.toMatch(/set .*to "schema"/i);
   });
 
   it('suggests "schema" to an Ollama or endpoint run that is on "json"', () => {

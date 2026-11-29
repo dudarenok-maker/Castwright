@@ -453,7 +453,7 @@ describe('DeviceStoreDegradedError text collapse on the real app (#4446/#4498, r
     it('unauthenticated POST /api/pair/redeem degraded-store 503 body leaks neither home nor username', async () => {
       await degrade();
       const { createPairingSession } = await import('./workspace/pairing-sessions.js');
-      const { code } = createPairingSession('phone');
+      const { code } = createPairingSession('companion', 'phone');
       const res = await sendJson(lanIp!, 'POST', '/api/pair/redeem', { code });
       expect(res.status).toBe(503);
       const raw = JSON.stringify(res.body);
@@ -465,7 +465,7 @@ describe('DeviceStoreDegradedError text collapse on the real app (#4446/#4498, r
     it('unauthenticated POST /api/pair/redeem-browser degraded-store text is collapsed too (or not reachable)', async () => {
       await degrade();
       const { createPairingSession } = await import('./workspace/pairing-sessions.js');
-      const { code } = createPairingSession('phone', Date.now(), 10);
+      const { code } = createPairingSession('browser', 'phone', Date.now(), 10);
       const res = await sendJson(lanIp!, 'POST', '/api/pair/redeem-browser', { code });
       expect(JSON.stringify(res.body)).not.toContain(home);
     });
