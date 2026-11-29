@@ -302,7 +302,8 @@ interface TopBarProps {
   statusDetail: StatusDetail;
   /** Plan 102 — workspace queue count. When > 0, renders a compact chip in
       the top-right cluster that opens the global queue modal on click. When
-      0, the chip is hidden. */
+      0, the chip is hidden. Below 412 px the chip is hidden and this count
+      also drives the menu drawer's Generation queue row (#4879). */
   queueCount?: number;
   /** Plan 102 — click handler for the queue chip; dispatched by Layout. */
   onOpenQueue?: () => void;
