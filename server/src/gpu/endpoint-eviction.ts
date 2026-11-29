@@ -84,6 +84,18 @@ function isNotHeldAnswer(text: string): boolean {
   }
 }
 
+/** True when a 400 answer's JSON error names `instance_id` as the missing parameter (LM Studio's unload route, #4993). */
+function wantsInstanceId(text: string): boolean {
+  try {
+    const said = (JSON.parse(text) as { error?: unknown } | null)?.error;
+    if (said && typeof said === 'object' && (said as { param?: unknown }).param === 'instance_id') return true;
+    const message = typeof said === 'string' ? said : said && typeof (said as { message?: unknown }).message === 'string' ? (said as { message: string }).message : '';
+    return /instance_id/i.test(message) && /required|missing/i.test(message);
+  } catch {
+    return false;
+  }
+}
+
 /** One attempt slot per (endpoint, model) per admission. `model` is undefined only when nothing has served the endpoint. */
 function attemptKey(endpointId: string, model: string | undefined): string {
   return `${endpointId}::${model ?? ''}`;
@@ -176,17 +188,39 @@ export async function evictEndpointsOnDevice(
       /* Marked BEFORE the fetch: a POST that hangs past the timeout must still spend its slot. */
       attemptedEndpoints?.add(key);
       try {
-        const res = await doFetch(url, {
-          method: 'POST',
-          /* #4980: every server gets the model as a JSON body; llama-swap ignores it, router-mode
-             llama-server requires it. */
-          headers: { 'Content-Type': 'application/json', ...(stored ? { Authorization: `Bearer ${stored.key}` } : {}) },
-          body: JSON.stringify(model === undefined ? {} : { model }),
-          signal: AbortSignal.timeout(ENDPOINT_UNLOAD_TIMEOUT_MS),
-        });
-        /* #4980: a 2xx whose JSON body has a top-level `error` is a failure — LM Studio answers every
-           mistyped route with HTTP 200 and `{"error": …}`. Any other body (llama-swap `OK` / `{"msg":"ok"}`,
-           llama-server `{"success":true}`, empty, not JSON) is a success. */
+        /* #4980: every server gets the model as a JSON body; llama-swap ignores it, router-mode
+           llama-server requires it. */
+        const post = (body: Record<string, string>): ReturnType<typeof undiciFetch> =>
+          doFetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...(stored ? { Authorization: `Bearer ${stored.key}` } : {}) },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(ENDPOINT_UNLOAD_TIMEOUT_MS),
+          });
+        let res = await post(model === undefined ? {} : { model });
+        let readBody: string | undefined;
+        if (model !== undefined && res.status === 400) {
+          readBody = await readBounded(res);
+          if (wantsInstanceId(readBody)) {
+            /* #4993: LM Studio's unload route takes `{"instance_id"}` and refuses `{"model"}` with a 400 that
+               says so. Same attempt slot, one retry; the first 400 is a probe, not an outcome. Re-checked for
+               busy like every POST (P1): if a run started meanwhile, hand the slot back so a later poll of
+               this admission can probe and retry again, and skip the endpoint's remaining models as usual. */
+            if (isBusy(endpoint.id)) {
+              attempted--;
+              attemptedEndpoints?.delete(key);
+              if (outcome) outcome.busy = true;
+              if (!loggedBusy?.has(endpoint.id)) {
+                console.info(`[gpu] analyzer endpoint "${endpoint.name}" is busy; not unloading it`);
+                loggedBusy?.add(endpoint.id);
+              }
+              break;
+            }
+            console.info(`[gpu] analyzer endpoint "${endpoint.name}" wants instance_id to unload ${model}; retrying in that form`);
+            res = await post({ instance_id: model });
+            readBody = undefined;
+          }
+        }
         const okBody = res.ok ? await readBounded(res) : '';
         if (res.ok && !isErrorObject(okBody)) {
           /* #4980: a 404 is a failure, not "already gone" — llama-swap answers 200 for a model that is
@@ -198,7 +232,7 @@ export async function evictEndpointsOnDevice(
           unloaded++;
           console.info(`[gpu] analyzer endpoint "${endpoint.name}" no longer holds ${model ?? 'any model'} (HTTP ${res.status})`);
         } else {
-          const body = res.ok ? okBody : await readBounded(res);
+          const body = res.ok ? okBody : (readBody ?? (await readBounded(res)));
           if (!res.ok && model !== undefined && isNotHeldAnswer(body)) {
             /* The server holds nothing under that name any more (it evicted the model itself, or was
                restarted). No memory was freed — `unloaded` stays put, so admission is not retried on its
