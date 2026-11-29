@@ -457,6 +457,21 @@ describe('DEFAULT_CATALOG_DEPS.listEndpoint over a real socket', () => {
     expect(out.error!.endsWith(ENDPOINT_404_BASE_URL_HINT)).toBe(true);
   });
 
+  it('a 200 whose body read fails mid-stream is the connection-dropped message, not the wrong-Base-URL one (N2)', async () => {
+    server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': '500' });
+      res.write('{"data":[{"id":"qwen3-30b"');
+      setTimeout(() => res.socket?.destroy(), 20);
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    const { port } = server.address() as AddressInfo;
+    const out = await previewEndpointModels({ baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: null });
+    expect(out.status).toBe('failed');
+    expect(out.error).toMatch(/connection dropped before the server answered/i);
+    expect(out.error).not.toContain('did not answer with a model list');
+    expect(out.error).not.toContain('Base URL');
+  });
+
   it('the D6 message keeps its hint whole even for a long server error (S3)', async () => {
     server = createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });

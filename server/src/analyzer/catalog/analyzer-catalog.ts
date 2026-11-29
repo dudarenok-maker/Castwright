@@ -145,8 +145,15 @@ async function listEndpoint(baseUrl: string, apiKey: string | null, signal?: Abo
     /* The raw body, not the SDK's page: a page built from `{"error": …}` has no `data` and iterates as an
        empty list, which would read as a server with no models (#4980, LM Studio answers 200 to any route). */
     const res = await client.models.list(signal ? { signal } : undefined).asResponse();
-    /* A 200 that is not JSON (an SPA fallback or a proxy page) is a body with no `data`, like any other non-list. */
-    body = await res.json().catch(() => null);
+    /* Read as text INSIDE the try, so a body that fails mid-read (a dropped socket, the body timeout) reaches
+       rebuildListingError as a connection error. Only a body that WAS read and is not JSON (an SPA fallback or a
+       proxy page) is a body with no `data`, like any other non-list. */
+    const text = await res.text();
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
   } catch (err) {
     throw rebuildListingError(err, apiKey);
   }
