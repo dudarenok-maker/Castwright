@@ -5639,6 +5639,57 @@ class PlacementController:
             engine, device_key, foreign_mb,
         )
 
+    def _admission_view(
+        self, engine: str, model: Optional[str], cfg: Optional[dict], pinned: Optional[str]
+    ) -> tuple:
+        """The read-only front of `_resolve_admission` — residency, the op's
+        peak, the own-tier credit, the placement constraint and the credited
+        per-process candidates. Holds and evicts nothing; shared with
+        `foreign_probe` so the dry run classifies on exactly the same inputs a
+        real admission would."""
+        resident = self.is_resident(engine)
+        # #2094 — consult residency BEFORE booking: an already-resident engine
+        # (currently only distinguished for "asr", see `FootprintTable._key`)
+        # needs an incremental forward-only reservation, not the cold-load peak
+        # unconditionally booked before this.
+        peak = self.footprints.peak_mb(engine, model, cfg, resident is not None)
+        protect, credit_mb, credit_card = self.own_resident_tier(engine, model, cfg)
+        constraint = credit_card if credit_card is not None else (resident if resident is not None else pinned)
+        reserve_cap = self.reserve_mb()
+        devices = self.probe()
+        candidates = self._credit_candidates(self._gpu_candidates(devices, constraint), credit_card, credit_mb)
+        return resident, peak, protect, credit_mb, credit_card, constraint, reserve_cap, devices, candidates
+
+    async def foreign_probe(
+        self,
+        engine: str,
+        model: Optional[str],
+        cfg: Optional[dict],
+        pinned: Optional[str],
+        foreign: dict,
+    ) -> Optional[dict]:
+        """#4995 — CHECK-ONLY twin of the outside-usage refusal. Answers the
+        advisory `noCapacity` body a real `reservation()` with this `foreign`
+        policy would answer, or `None` when it would not refuse advisorily.
+        Takes no reservation, runs no ladder / reclaim / CPU fallback and
+        changes no engine state; it only waits for `_admit_lock`, so it never
+        classifies in the middle of another admission's eviction ladder."""
+        async with self._admit_lock:
+            (
+                _resident, peak, _protect, credit_mb, credit_card, constraint, reserve_cap, devices, candidates,
+            ) = self._admission_view(engine, model, cfg, pinned)
+            outside = self._foreign_shortfall(
+                devices, candidates, None, constraint, credit_card, credit_mb, peak, reserve_cap
+            )
+        if outside is None or outside["deviceKey"] in (foreign.get("allow") or ()):
+            return None
+        return {
+            "neededMb": max(peak - credit_mb, 0),
+            "deviceKey": outside["deviceKey"],
+            "foreignOnly": True,
+            "foreignMb": outside["foreignMb"],
+        }
+
     async def _resolve_admission(
         self,
         engine: str,
@@ -5690,17 +5741,9 @@ class PlacementController:
         `foreign_before` from `_foreign_pid_holds_device` at this same point.
         `reservation()` pairs it with an after-reading into the `asr.warm`
         delta."""
-        resident = self.is_resident(engine)
-        # #2094 — consult residency BEFORE booking: an already-resident engine
-        # (currently only distinguished for "asr", see `FootprintTable._key`)
-        # needs an incremental forward-only reservation, not the cold-load peak
-        # unconditionally booked before this.
-        peak = self.footprints.peak_mb(engine, model, cfg, resident is not None)
-        protect, credit_mb, credit_card = self.own_resident_tier(engine, model, cfg)
-        constraint = credit_card if credit_card is not None else (resident if resident is not None else pinned)
-        reserve_cap = self.reserve_mb()
-        devices = self.probe()
-        candidates = self._credit_candidates(self._gpu_candidates(devices, constraint), credit_card, credit_mb)
+        (
+            resident, peak, protect, credit_mb, credit_card, constraint, reserve_cap, devices, candidates,
+        ) = self._admission_view(engine, model, cfg, pinned)
 
         # #3061 review C3 — `preferred` is an ADVISORY placement preference
         # (today: the X-Device-Hint header on /xtts/clone-voice). One extra
@@ -6127,19 +6170,43 @@ _FOREIGN_ALLOW_RE = re.compile(r"(cuda|rocm):[0-9]{1,2}")
 
 def _foreign_policy(req: Request) -> dict:
     """`{refuse: bool, allow: frozenset[str]}` from `X-Capacity-Foreign: refuse`
-    and `X-Capacity-Foreign-Allow: cuda:0[,cuda:1]`. NEVER RAISES."""
+    and `X-Capacity-Foreign-Allow: cuda:0[,cuda:1]`. NEVER RAISES.
+
+    `X-Capacity-Foreign: probe` is `refuse` plus a `probe: True` key (present
+    only then). ONLY the two Qwen `/load` branches read `probe` — as a
+    check-only dry run that loads nothing. Every other site reads the policy
+    through `refuse` alone, so an unexpected sender of `probe` gets exactly the
+    `refuse` behaviour there and can never turn a real op into a no-op."""
     refuse = False
+    probe = False
     allow: frozenset[str] = frozenset()
     try:
         raw = (req.headers.get("X-Capacity-Foreign") or "").strip()
-        refuse = len(raw) <= _FOREIGN_HDR_MAX_LEN and raw.lower() == "refuse"
+        value = raw.lower() if len(raw) <= _FOREIGN_HDR_MAX_LEN else ""
+        refuse = value in ("refuse", "probe")
+        probe = value == "probe"
         raw_allow = req.headers.get("X-Capacity-Foreign-Allow") or ""
         if len(raw_allow) <= _FOREIGN_ALLOW_MAX_LEN:
             parts = [p.strip() for p in raw_allow.split(",")][:_FOREIGN_ALLOW_MAX_ENTRIES]
             allow = frozenset(p for p in parts if _FOREIGN_ALLOW_RE.fullmatch(p))
     except Exception:
         return {"refuse": False, "allow": frozenset()}
+    if probe:
+        return {"refuse": True, "probe": True, "allow": allow}
     return {"refuse": refuse, "allow": allow}
+
+
+async def _qwen_load_probe(model: Optional[str], policy: dict) -> JSONResponse:
+    """#4995 — the `X-Capacity-Foreign: probe` answer for the two Qwen `/load`
+    branches: runs ONLY the outside-usage classification for the op a real
+    `/load` of this tier would request (same engine / tier / pin arguments as
+    that branch's `reservation()`), loads nothing and holds nothing. Advisory
+    503 when the card is full of outside usage, else 200 `probe`."""
+    if _capacity_admission_enabled():
+        nc = await _placement.foreign_probe("qwen", model, {}, _engine_env_pin("qwen"), policy)
+        if nc is not None:
+            return _no_capacity({"noCapacity": nc})
+    return JSONResponse({"status": "probe", "wouldRefuse": False})
 
 
 # Per-engine admission profile for the three /synthesize engines: qwen/coqui
@@ -12038,6 +12105,10 @@ def health() -> dict[str, Any]:
         "kokoro_loading": kokoro_loading,
         "qwen_loaded": qwen_loaded,
         "qwen_base17_loaded": qwen_base17_loaded,
+        # #4995 — this sidecar understands `X-Capacity-Foreign: probe` on the Qwen `/load`
+        # branches (a check-only dry run). An older sidecar would do a REAL load on it, so the
+        # Node render pre-flight only runs when this key is true.
+        "capacity_foreign_probe": True,
         "qwen_design_ever_loaded": _QWEN_DESIGN_EVER_LOADED,
         # LIVE counterpart to the latch above -- true only while a VoiceDesign is
         # actually resident or mid-load/mid-design right now.
@@ -12397,11 +12468,14 @@ async def load_model(req: Request) -> JSONResponse:
                 {"status": "error", "error": "qwen engine missing"}, status_code=500
             )
         qwen_model_sel = body.get("model")
+        qwen_policy = _foreign_policy(req)  # `probe` is honoured on these two branches only
         if qwen_model_sel == "1.7b":
             # 1.7B-Base variant (fs-55 anchored emotion workflow). Same
             # single-flight pattern as the 0.6B branch; uses _base17 sentinel.
             if qwen._base17 is not None:
                 return JSONResponse({"status": "ready"})
+            if qwen_policy.get("probe"):
+                return await _qwen_load_probe("1.7b", qwen_policy)
             async with qwen._load_lock:
                 if qwen._base17 is not None:
                     return JSONResponse({"status": "ready"})
@@ -12428,6 +12502,8 @@ async def load_model(req: Request) -> JSONResponse:
         # Default (no model or model != "1.7b"): warm the resident 0.6B-Base.
         if qwen._base is not None:
             return JSONResponse({"status": "ready"})
+        if qwen_policy.get("probe"):
+            return await _qwen_load_probe(None, qwen_policy)
         async with qwen._load_lock:
             if qwen._base is not None:
                 return JSONResponse({"status": "ready"})
