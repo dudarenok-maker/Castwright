@@ -361,7 +361,6 @@ the table's risk column shows each correctly.
 | Hard VRAM restart threshold (MB reserved) | Self-exits to reset CUDA context; 0 = auto (98% of VRAM) | 0 | integer, min 0 | restart · sidecar | high |
 | Per-card VRAM free floor (MB) | Absolute free-VRAM floor before recycle | 1024 | integer, min 0 | restart · sidecar | **medium** |
 | GPU VRAM reserve cap (MB) | Ceiling on the per-device safety cushion held back from every capacity-aware GPU admission (actual cushion = min(5% of that device's own VRAM, this cap)) | 500 | integer, min 0 | restart · sidecar | high |
-| Driver-wide free VRAM in capacity | Also read each NVIDIA card's free memory from the driver (NVML) and report the lower of that and torch's per-process figure, so memory another program holds on the card is counted; off = torch's figure only | `true` | boolean | restart · sidecar | high |
 
 **Capacity-aware GPU placement** (`SEG_CAPACITY_ADMISSION`, **on by default**;
 set it to `0` to opt out) is the admission path for every heavy GPU op —
@@ -380,7 +379,11 @@ pinned to a single worst-case spike forever. The **GPU VRAM reserve cap
 (MB)** knob above is a ceiling, not the reserve itself: the cushion actually
 held back on any one card is 5% of *that card's* VRAM, capped at this value —
 sized to the device rather than a flat subtraction that over-provisions a
-small card and under-provisions a large one. Setting `SEG_CAPACITY_ADMISSION`
+small card and under-provisions a large one. Alongside torch's per-process free-memory
+reading, the sidecar also reports the driver's own (NVML) reading
+(`driverFreeMb`), which counts VRAM another program holds on the card;
+`SIDECAR_CAPACITY_DRIVER_FREE` (env only, **on by default**) set to `0` turns
+that extra reading off — restart the sidecar to apply. Setting `SEG_CAPACITY_ADMISSION`
 to `0` opts out and makes this path dormant: heavy GPU work then runs one op at
 a time (a simple serialized fallback — the earlier weighted-VRAM-budget and
 per-engine-cost knobs it replaced have been retired), and only the lifecycle
