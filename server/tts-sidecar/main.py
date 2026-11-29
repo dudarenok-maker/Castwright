@@ -5513,7 +5513,18 @@ class PlacementController:
             index = int(device_key.split(":", 1)[1])
             pynvml.nvmlInit()
             try:
-                handle = pynvml.nvmlDeviceGetHandleByIndex(index)
+                # #4995 — torch's index and NVML's enumeration order differ
+                # (and CUDA_VISIBLE_DEVICES remaps), so resolve the card by
+                # UUID. A UUID NVML does not list is unknown (None), never a
+                # guess at another card; only a torch with no UUID at all
+                # falls back to the index.
+                uuid = _cuda_uuid(index)
+                if uuid is not None:
+                    handle = _DRIVER_MEM.handle_for(uuid)
+                    if handle is None:
+                        return None
+                else:
+                    handle = pynvml.nvmlDeviceGetHandleByIndex(index)
                 procs = pynvml.nvmlDeviceGetComputeRunningProcesses(handle)
             finally:
                 pynvml.nvmlShutdown()

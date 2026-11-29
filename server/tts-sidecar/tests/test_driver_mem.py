@@ -190,6 +190,8 @@ def test_foreign_pid_init_shutdown_pair_cannot_tear_down_our_handles(monkeypatch
     r = _reader(monkeypatch, nvml)
     assert r.free_mib("aaaa") == 5000
     assert nvml.refcount == 1
+    monkeypatch.setattr(main, "_cuda_uuid", lambda i: "aaaa")
+    monkeypatch.setattr(main, "_DRIVER_MEM", r)  # the guard shares the reader's handles
     assert main.PlacementController._foreign_pid_holds_device("cuda:0") is False
     assert nvml.init_calls == 2 and nvml.shutdown_calls == 1
     assert nvml.refcount == 1  # still held by the reader
