@@ -201,6 +201,21 @@ describe.each([
     expect(info).not.toHaveBeenCalledWith(expect.stringContaining('qwen evict for coqui phase'));
   });
 
+  it('still posts /unload after a busy wait that outlasts a callTimeoutMs below the bound', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    waitMock.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return { waited: true, timedOut: true, waitedMs: QWEN_EVICT_DESIGN_WAIT_MS };
+    });
+
+    /* The ceiling bounds only the /unload POST, not the design wait before it. */
+    await c.chapter({ callTimeoutMs: 40 });
+
+    expect(order.filter((s) => s === 'unload:qwen')).toHaveLength(1);
+    expect(order.indexOf('unload:qwen')).toBeLessThan(order.indexOf(c.afterUnload));
+  });
+
   it('logs nothing about the wait when no design was in flight', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

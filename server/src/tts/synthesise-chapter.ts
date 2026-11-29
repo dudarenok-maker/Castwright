@@ -1048,9 +1048,11 @@ async function evictEngineForPhase(engine: CloneEngine, signal?: AbortSignal): P
 
 /* #4568 — the sidecar's Qwen unload also drops the models another book's voice
    design is using, so wait (bounded) for those to finish first. On
-   timeout the eviction still goes ahead and the design loses. Both call sites run
-   this inside `withCallTimeout`, so the chapter's abort reaches the wait. */
-async function evictQwenForCoquiPhase(signal?: AbortSignal): Promise<void> {
+   timeout the eviction still goes ahead and the design loses. Both call sites await this
+   with the chapter's own signal BEFORE entering `withCallTimeout`: the wait is bounded by
+   QWEN_EVICT_DESIGN_WAIT_MS, so it must not draw on the `/unload`'s per-call ceiling
+   (a SIDECAR_CALL_TIMEOUT_MS below the bound would otherwise skip the eviction). */
+async function waitForDesignBeforeQwenEvict(signal?: AbortSignal): Promise<void> {
   const w = await waitForDesignIdle({ signal });
   if (w.timedOut) {
     console.warn(
@@ -1064,6 +1066,9 @@ async function evictQwenForCoquiPhase(signal?: AbortSignal): Promise<void> {
         `voice design to finish`,
     );
   }
+}
+
+async function evictQwenForCoquiPhase(signal?: AbortSignal): Promise<void> {
   return evictEngineForPhase('qwen', signal);
 }
 
@@ -1935,8 +1940,10 @@ export async function synthesiseChapter(
          and an unbounded fetch stalled the chapter with no way to cancel.
          `withCallTimeout` is a hoisted declaration below, so it is in scope
          here; it forwards the chapter's signal and its ceiling. */
-      coquiEvict.promise = withCallTimeout('qwen-evict-for-coqui-prepass', (sig) =>
-        evictQwenForCoquiPhase(sig),
+      /* #4568 — the bounded design wait runs first, outside the ceiling, with
+         the chapter's own signal; only the `/unload` is under the ceiling. */
+      coquiEvict.promise = waitForDesignBeforeQwenEvict(signal).then(() =>
+        withCallTimeout('qwen-evict-for-coqui-prepass', (sig) => evictQwenForCoquiPhase(sig)),
       );
     }
     return coquiEvict.promise;
@@ -2964,6 +2971,8 @@ export async function synthesiseChapter(
        ceiling) — raising SIDECAR_CALL_TIMEOUT_MS or lowering the watchdog
        makes the stall guard fire before this fail-soft path is reached. */
     try {
+      /* #4568 — wait outside the ceiling (see waitForDesignBeforeQwenEvict). */
+      await waitForDesignBeforeQwenEvict(signal);
       await withCallTimeout('qwen-evict-for-coqui', (sig) => evictQwenForCoquiPhase(sig));
     } catch (err) {
       /* An abort is the run being paused/cancelled — stop, don't swallow it
