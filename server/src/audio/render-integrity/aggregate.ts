@@ -348,7 +348,7 @@ function matchesCurrentVoice(row: CharacterCentroid, voiceInfo: AuditionCharacte
   // #3518: a row blended from real anchors of another tier (or of unknown/mixed tier, or a legacy
   // row with no record) is rebuilt, never reused.
   // Recurring cost: a row blending anchors of another tier never becomes usable (its stamp stays at the
-  // anchors' tier), and a row with an anchor in a pre-2026-07-06 chapter (unknown tier) is never stamped at
+  // anchors' tier), and a row with an anchor whose segment carries no `renderedModelKey` stamp (any chapter recorded before #4225) is never stamped at
   // all, so both are re-rendered on EVERY scoring pass until those chapters are regenerated. Each rebuild
   // renders max(0, 6 - anchors) clips plus up to 2 retries (audition-centroid.ts): none at 6-9 anchors, up
   // to 7 attempts. Not a one-time cost.
