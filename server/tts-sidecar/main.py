@@ -4864,6 +4864,13 @@ def _reclaim_device_cache(device_key: str) -> bool:
 # `PlacementController._reclaim_stranded_cache` for why it exists.
 _RECLAIM_COOLDOWN_SECONDS = 30.0
 
+# #4995 — an outside-usage refusal needs the card's outside share to clear this
+# floor (MiB): the per-process and driver readings are taken at different
+# instants while our own ops allocate, so a smaller gap is noise, not a signal.
+_FOREIGN_NOISE_FLOOR_MB = 256
+# Rate-limit window for the "admitted despite the driver figure" log (per card).
+_FOREIGN_LOG_WINDOW_S = 60.0
+
 
 def _load_pynvml():
     """#2094 — lazy, guarded import of the optional `pynvml` (package name
@@ -5111,6 +5118,10 @@ class PlacementController:
         # per device_key. Read/written only by `_reclaim_stranded_cache`'s
         # cooldown guard; see there for why.
         self._last_reclaim: dict[str, float] = {}
+        # #4995 — rate limit for the "admitted despite the driver figure" log;
+        # the clock is injectable for tests.
+        self._foreign_log_last: dict[str, float] = {}
+        self._foreign_log_clock: Callable[[], float] = time.monotonic
         # Serialises the admission-RESOLUTION phase only (probe -> try_hold ->
         # evict -> resolve) across concurrent `reservation()` calls (plan 273,
         # T4) — NOT the `yield`/`finally` (that would serialise every op
@@ -5554,6 +5565,70 @@ class PlacementController:
         except Exception:
             return None
 
+    def _foreign_shortfall(
+        self,
+        devices: list[dict],
+        candidates: list[tuple[str, int, int]],
+        preferred: Optional[str],
+        constraint: Optional[str],
+        credit_card: Optional[str],
+        credit_mb: int,
+        peak: int,
+        reserve_cap: int,
+    ) -> Optional[dict]:
+        """#4995 — would this op be admitted today on a card whose DRIVER-wide
+        free memory says it does not fit, because other processes hold the
+        difference? Holds nothing and evicts nothing.
+
+        The card K is the one `try_hold` would pick without running the
+        ladder: the same preferred-first-then-all `best_fit` over the same
+        credited per-process candidates. `None` (caller falls through to the
+        unchanged path) unless K exists, its row has a driver figure, the op
+        does NOT fit on that figure under the same credit / reservation /
+        reserve rules, and the outside share (`freeMb - driverFreeMb`) is at
+        least `max(_FOREIGN_NOISE_FLOOR_MB, shortfall)` — the two readings are
+        taken at different instants while our own ops allocate."""
+        k: Optional[str] = None
+        if preferred is not None and constraint is None:
+            k = self.ledger.best_fit([c for c in candidates if c[0] == preferred], peak, reserve_cap)
+        if k is None:
+            k = self.ledger.best_fit(candidates, peak, reserve_cap)
+        if k is None:
+            return None
+        row = next(
+            (d for d in devices if d["kind"] != "cpu" and self._device_key(d) == k), None
+        )
+        if row is None:
+            return None
+        drv = row.get("driverFreeMb")
+        if drv is None:
+            return None
+        driver_view = self._credit_candidates([(k, drv, row["totalMb"])], credit_card, credit_mb)
+        headroom = self.ledger.get_headroom(k, driver_view[0][1], row["totalMb"], reserve_cap)
+        if headroom >= peak:
+            return None
+        foreign_mb = row["freeMb"] - drv
+        if foreign_mb < max(_FOREIGN_NOISE_FLOOR_MB, peak - headroom):
+            return None
+        return {"deviceKey": k, "foreignMb": foreign_mb}
+
+    def _log_foreign_admit(self, engine: str, device_key: str, foreign_mb: int) -> None:
+        """#4995 — an op the driver figure says does not fit, admitted anyway on
+        the per-process figure because the caller allow-listed the card. Once
+        per card per `_FOREIGN_LOG_WINDOW_S`, so a per-sentence synth does not
+        log on every call."""
+        now = self._foreign_log_clock()
+        last = self._foreign_log_last.get(device_key)
+        if last is not None and (now - last) < _FOREIGN_LOG_WINDOW_S:
+            return
+        self._foreign_log_last[device_key] = now
+        log.info(
+            "admission (%s): %s is short by the driver's figure only; ~%d MB is held by other "
+            "processes — admitting on the per-process figure as before (may spill into shared "
+            "memory and run slowly)",
+            engine, device_key, foreign_mb,
+        )
+
     async def _resolve_admission(
         self,
         engine: str,
@@ -5563,6 +5638,7 @@ class PlacementController:
         heavy: bool,
         pinned: Optional[str],
         preferred: Optional[str] = None,
+        foreign: Optional[dict] = None,
     ) -> tuple[dict, Optional[tuple], bool, Optional[int], bool, Optional[int], Optional[str], Optional[int]]:
         """The probe -> try_hold -> evict -> resolve body of `reservation()`
         (plan 273, T4) — extracted so `reservation()` can run it under
@@ -5653,6 +5729,30 @@ class PlacementController:
                     # If preferred is not competitive, drop it
                     if preferred_headroom < 0.75 * winner_headroom:
                         preferred = None
+
+        # #4995 — outside-usage classification for a caller that opted in. It
+        # runs BEFORE anything is held or evicted and only ever answers an
+        # advisory refusal; every other outcome falls straight through to the
+        # unchanged path below (`foreign` None = today's behaviour exactly).
+        if foreign is not None and (foreign.get("refuse") or foreign.get("allow")):
+            outside = self._foreign_shortfall(
+                devices, candidates, preferred, constraint, credit_card, credit_mb, peak, reserve_cap
+            )
+            if outside is not None:
+                if foreign.get("refuse") and outside["deviceKey"] not in (foreign.get("allow") or ()):
+                    return (
+                        {
+                            "noCapacity": {
+                                "neededMb": max(peak - credit_mb, 0),
+                                "deviceKey": outside["deviceKey"],
+                                "foreignOnly": True,
+                                "foreignMb": outside["foreignMb"],
+                            }
+                        },
+                        None, resident is not None, None, False, None, None, None,
+                    )
+                if outside["deviceKey"] in (foreign.get("allow") or ()):
+                    self._log_foreign_admit(engine, outside["deviceKey"], outside["foreignMb"])
 
         held: Optional[tuple] = None
         if preferred is not None and constraint is None:
@@ -5789,6 +5889,7 @@ class PlacementController:
         heavy: bool = False,
         pinned: Optional[str] = None,
         preferred: Optional[str] = None,
+        foreign: Optional[dict] = None,
     ):
         """Atomically admits AND holds the peak reservation for the op, yields
         the Admission, and on exit (success OR exception) releases the hold and
@@ -5824,7 +5925,7 @@ class PlacementController:
             (
                 admission, held, resident, mem_before_mb, foreign_before, warm_before_mb, protected_step,
                 peak_baseline_mb,
-            ) = await self._resolve_admission(engine, model, cfg, cpu_capable, heavy, pinned, preferred)
+            ) = await self._resolve_admission(engine, model, cfg, cpu_capable, heavy, pinned, preferred, foreign)
         try:
             yield admission
         finally:
@@ -5992,14 +6093,43 @@ def _capacity_admission_enabled() -> bool:
 
 
 def _no_capacity(adm: dict) -> JSONResponse:
+    nc = adm["noCapacity"]
     return JSONResponse(
         {
             "noCapacity": True,
-            "neededMb": adm["noCapacity"]["neededMb"],
-            "deviceKey": adm["noCapacity"]["deviceKey"],
+            "neededMb": nc["neededMb"],
+            "deviceKey": nc["deviceKey"],
+            "foreignOnly": nc.get("foreignOnly", False),
+            "foreignMb": nc.get("foreignMb", 0),
         },
         status_code=503,
     )
+
+
+# #4995 — request opt-in for the outside-usage (advisory) refusal. Headers are
+# bounded like `_DEVICE_HINT_MAX_LEN`; anything absent, malformed or oversized
+# is ignored, so a request that does not opt in is admitted exactly as before.
+_FOREIGN_HDR_MAX_LEN = 16
+_FOREIGN_ALLOW_MAX_LEN = 128
+_FOREIGN_ALLOW_MAX_ENTRIES = 8
+_FOREIGN_ALLOW_RE = re.compile(r"(cuda|rocm):[0-9]{1,2}")
+
+
+def _foreign_policy(req: Request) -> dict:
+    """`{refuse: bool, allow: frozenset[str]}` from `X-Capacity-Foreign: refuse`
+    and `X-Capacity-Foreign-Allow: cuda:0[,cuda:1]`. NEVER RAISES."""
+    refuse = False
+    allow: frozenset[str] = frozenset()
+    try:
+        raw = (req.headers.get("X-Capacity-Foreign") or "").strip()
+        refuse = len(raw) <= _FOREIGN_HDR_MAX_LEN and raw.lower() == "refuse"
+        raw_allow = req.headers.get("X-Capacity-Foreign-Allow") or ""
+        if len(raw_allow) <= _FOREIGN_ALLOW_MAX_LEN:
+            parts = [p.strip() for p in raw_allow.split(",")][:_FOREIGN_ALLOW_MAX_ENTRIES]
+            allow = frozenset(p for p in parts if _FOREIGN_ALLOW_RE.fullmatch(p))
+    except Exception:
+        return {"refuse": False, "allow": frozenset()}
+    return {"refuse": refuse, "allow": allow}
 
 
 # Per-engine admission profile for the three /synthesize engines: qwen/coqui
@@ -12235,6 +12365,7 @@ async def load_model(req: Request) -> JSONResponse:
                         "kokoro", None, {},
                         cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                         pinned=_engine_env_pin("kokoro"),
+                        foreign=_foreign_policy(req),
                     ) as adm:
                         if "noCapacity" in adm:
                             return _no_capacity(adm)
@@ -12272,6 +12403,7 @@ async def load_model(req: Request) -> JSONResponse:
                             "qwen", "1.7b", {},
                             cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                             pinned=_engine_env_pin("qwen"),
+                            foreign=_foreign_policy(req),
                         ) as adm:
                             if "noCapacity" in adm:
                                 return _no_capacity(adm)
@@ -12297,6 +12429,7 @@ async def load_model(req: Request) -> JSONResponse:
                         "qwen", None, {},
                         cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                         pinned=_engine_env_pin("qwen"),
+                        foreign=_foreign_policy(req),
                     ) as adm:
                         if "noCapacity" in adm:
                             return _no_capacity(adm)
@@ -12338,6 +12471,7 @@ async def load_model(req: Request) -> JSONResponse:
                     "coqui", None, {},
                     cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                     pinned=_engine_env_pin("coqui"),
+                    foreign=_foreign_policy(req),
                 ) as adm:
                     if "noCapacity" in adm:
                         return _no_capacity(adm)
@@ -12573,6 +12707,7 @@ async def qwen_design_voice(req: Request) -> Response:
                 "qwen", "1.7b", {"op": "design"},
                 cpu_capable=False, heavy=True,
                 pinned=_engine_env_pin("qwen"),
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
@@ -12706,6 +12841,7 @@ async def qwen_clone_voice(req: Request) -> Response:
                 "qwen", "0.6b", {"op": "clone"},
                 cpu_capable=False, heavy=True,
                 pinned=_engine_env_pin("qwen"),
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
@@ -12802,6 +12938,7 @@ async def qwen_mint_variant(req: Request) -> Response:
                 "qwen", "1.7b", {"op": "mint"},
                 cpu_capable=False, heavy=True,
                 pinned=_engine_env_pin("qwen"),
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
@@ -13041,6 +13178,7 @@ async def xtts_clone_voice(req: Request) -> Response:
                 cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                 pinned=_engine_env_pin("coqui"),
                 preferred=device_hint,
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
@@ -13262,17 +13400,11 @@ async def synthesize(req: Request) -> Response:
         if _capacity_admission_enabled():
             cap = _ENGINE_CAPACITY_PROFILE.get(engine_id, {"cpu_capable": False, "heavy": True})
             async with _placement.reservation(
-                engine_id, model, {}, cpu_capable=cap["cpu_capable"], heavy=cap["heavy"]
+                engine_id, model, {}, cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
-                    return JSONResponse(
-                        {
-                            "noCapacity": True,
-                            "neededMb": adm["noCapacity"]["neededMb"],
-                            "deviceKey": adm["noCapacity"]["deviceKey"],
-                        },
-                        status_code=503,
-                    )
+                    return _no_capacity(adm)
                 result = await asyncio.to_thread(engine.synthesize, model, voice, text, language)
         else:
             result = await asyncio.to_thread(engine.synthesize, model, voice, text, language)
@@ -13432,6 +13564,7 @@ async def transcribe(req: Request) -> Response:
                 "asr", ASR._model_name, {},
                 cpu_capable=False, heavy=False,
                 pinned=_engine_env_pin("asr"),
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
@@ -13511,6 +13644,7 @@ async def embed(req: Request) -> Response:
                 "spk", None, {},
                 cpu_capable=False, heavy=False,
                 pinned=_engine_env_pin("spk"),
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
