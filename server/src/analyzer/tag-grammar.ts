@@ -21,7 +21,7 @@ export interface TagGrammar {
   /** Flip target: 'preceding' (en, the prior sentence) or 'adjacent' (es/ru,
       guarded neighbours — see recover-tagged-lines.ts). */
   flipStrategy: 'preceding' | 'adjacent';
-  /** Pronouns/articles that look like a name in verb-name order but aren't. */
+  /** Sentence openers (pronouns, conjunctions, adverbs) that a tag regex captures as a name but are not one. Also excluded from roster-name resolution. */
   stopwords?: readonly string[];
   /** Capitalized honorifics to skip before the name in verb-name order (de). */
   titles?: readonly string[];

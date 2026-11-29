@@ -350,6 +350,11 @@ describe('roster guard — localized detection (es/ru/fr/de) #1051', () => {
     const res = validateRosterCoverage(body, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
     expect(res.missingSpeakers.map((s) => s.name)).toContain('Гесер');
   });
+  it('still flags a real -о-final name in name-verb order (table, not a suffix rule, #2369)', () => {
+    const body = 'Бруно сказал, что всё иначе. Бруно спросил, где Ольга.';
+    const res = validateRosterCoverage(body, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
+    expect(res.missingSpeakers.map((s) => s.name)).toContain('Бруно');
+  });
 });
 
 describe('validateAttributionCoverage — localized half-state (es/ru) #1051', () => {
