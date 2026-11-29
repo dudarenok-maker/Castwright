@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useAppDispatch } from '../../store';
 import { cloneSample } from '../../store/voice-library-slice';
 import { MAX_CLONE_TRANSCRIPT_CHARS } from '../../lib/clone-transcript-limit';
+import { IconSpinner } from '../../lib/icons';
 import { VoiceRecorder } from './voice-recorder';
 import { TranscriptField } from './transcript-field';
 
@@ -11,16 +12,21 @@ export interface ConsentDraft { personName: string; relationship: Relationship; 
 /* #1943 — the attestation sentence's fixed "relaying permission" phrasing is
    wrong for guardian-of-minor: a guardian isn't relaying the child's
    permission, they're consenting on the child's behalf. */
-/* self and family-with-permission share ONE literal rather than repeating it:
-   two copies of the same sentence is how one arm silently drifts when the
-   other is edited, and family-with-permission is the arm where a relative —
-   not the subject — is attesting, so a drift there matters most. */
-const PERMISSION_SENTENCE = 'I attest I have this person’s permission to clone their voice.';
+/* #4874 (owner decision, 2026-11-28) — one sentence per relationship. self is
+   an identity claim plus explicit consent; family-with-permission is a
+   relative, not the subject, attesting that they have permission. */
 const ATTEST_SENTENCE: Record<Relationship, string> = {
-  self: PERMISSION_SENTENCE,
-  'family-with-permission': PERMISSION_SENTENCE,
+  self: 'I attest this is my own voice and I consent to cloning it.',
+  'family-with-permission': 'I attest I have this person’s permission to clone their voice.',
   'guardian-of-minor': 'I attest, as this child’s guardian, that I consent to cloning their voice.',
 };
+
+/* #4874 — the app's existing patterns, copied rather than invented.
+   Label above field, and the text input: clone-voice-wizard.tsx's Name field.
+   The same input classes go on the <select>, as in profile-drawer.tsx. */
+const FIELD_LABEL = 'block text-[11px] font-semibold uppercase tracking-widest text-ink/55 mb-1';
+const FIELD_INPUT =
+  'w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink focus:outline-hidden focus:ring-2 focus:ring-magenta/30 min-h-[44px] fine-pointer:min-h-0';
 
 export function CloneCapturePanel({ onReady }: { onReady: (r: { candidateId: string; transcript: string; consent: ConsentDraft }) => void }) {
   const dispatch = useAppDispatch();
@@ -34,17 +40,26 @@ export function CloneCapturePanel({ onReady }: { onReady: (r: { candidateId: str
   const [attestedBy, setAttestedBy] = useState('');
   const [attested, setAttested] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  /* #4874 review — ingests can overlap if an event slips past the disabled
+     controls; only the latest one's result applies, and busy lasts until the
+     last outstanding one settles. */
+  const ingestSeq = useRef(0);
+  const pending = useRef(0);
+  const fieldId = useId();
 
   async function ingest(blobOrFile: Blob, captureMethod: 'record' | 'upload') {
+    const seq = ++ingestSeq.current;
+    pending.current += 1;
     setBusy(true); setError(null);
     try {
       const form = new FormData();
       form.append('audio', blobOrFile, captureMethod === 'record' ? 'recording.webm' : 'sample');
       form.append('captureMethod', captureMethod);
       const res = await dispatch(cloneSample(form)).unwrap();
-      setCandidateId(res.candidateId); setTranscript(res.transcript); setWarnings(res.qualityWarnings);
-    } catch (e) { setError((e as Error).message || 'Could not use that audio.'); }
-    finally { setBusy(false); }
+      if (seq === ingestSeq.current) { setCandidateId(res.candidateId); setTranscript(res.transcript); setWarnings(res.qualityWarnings); }
+    } catch (e) { if (seq === ingestSeq.current) setError((e as Error).message || 'Could not use that audio.'); }
+    finally { pending.current -= 1; if (pending.current === 0) setBusy(false); }
   }
 
   /* #1836 — deliberately NOT a textarea `maxLength`: the browser would
@@ -65,47 +80,131 @@ export function CloneCapturePanel({ onReady }: { onReady: (r: { candidateId: str
 
   return (
     <div className="flex flex-col gap-4">
-      <div role="tablist" className="flex gap-2">
-        <button role="tab" aria-selected={tab === 'record'} onClick={() => setTab('record')} className="min-h-[44px] fine-pointer:min-h-0">Record</button>
-        <button role="tab" aria-selected={tab === 'upload'} onClick={() => setTab('upload')} className="min-h-[44px] fine-pointer:min-h-0">Upload</button>
+      {/* Segmented tabs: profile-drawer.tsx's override-engine tabs. */}
+      <div
+        role="tablist"
+        aria-label="Sample source"
+        className="inline-flex self-start rounded-xl border border-ink/10 bg-canvas p-0.5"
+      >
+        {(['record', 'upload'] as const).map((key) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            disabled={busy}
+            onClick={() => setTab(key)}
+            className={`px-3 py-1.5 text-[11px] font-medium rounded-lg transition-colors min-h-[44px] fine-pointer:min-h-0 disabled:opacity-50 ${
+              tab === key ? 'bg-white text-ink shadow-xs' : 'text-ink/60 hover:text-ink hover:bg-white/60'
+            }`}
+          >
+            {key === 'record' ? 'Record' : 'Upload'}
+          </button>
+        ))}
       </div>
-      {tab === 'record'
-        ? <VoiceRecorder onRecorded={(blob) => void ingest(blob, 'record')} />
-        : <label>Upload a clip<input aria-label="Upload audio" type="file" accept="audio/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) void ingest(f, 'upload'); }} /></label>}
+      {tab === 'record' ? (
+        <VoiceRecorder disabled={busy} onRecorded={(blob) => void ingest(blob, 'record')} />
+      ) : (
+        <div>
+          <label htmlFor={`${fieldId}-upload`} className={FIELD_LABEL}>Upload a clip</label>
+          {/* File picker: cover-picker.tsx's styled button over a hidden input. */}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={busy}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-ink/20 bg-white text-sm font-semibold text-ink hover:bg-ink/4 disabled:opacity-50 min-h-[44px] fine-pointer:min-h-0"
+          >
+            Choose file
+          </button>
+          <input
+            ref={fileInputRef}
+            id={`${fieldId}-upload`}
+            aria-label="Upload audio"
+            type="file"
+            disabled={busy}
+            accept="audio/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void ingest(f, 'upload');
+              /* Reset so the same file can be re-picked after an error. */
+              e.target.value = '';
+            }}
+          />
+        </div>
+      )}
 
-      {busy && <p>Processing sample…</p>}
-      {error && <p className="text-magenta">{error}</p>}
-      {warnings.map((w) => <p key={w} className="text-amber-600 text-xs">{w}</p>)}
+      {/* Spinner row and small error / warning text: clone-voice-wizard.tsx. */}
+      {busy && (
+        <p className="inline-flex items-center gap-2 text-sm text-magenta">
+          <IconSpinner className="w-4 h-4" /> Processing sample…
+        </p>
+      )}
+      {error && <p className="text-[11px] text-magenta font-medium">{error}</p>}
+      {warnings.map((w) => <p key={w} className="text-[11px] text-amber-600 font-medium">{w}</p>)}
       {candidateId && <TranscriptField value={transcript} onChange={setTranscript} />}
 
-      <fieldset className="flex flex-col gap-2">
-        <legend>Consent</legend>
-        <label>Person’s name<input aria-label="person name" value={personName} onChange={(e) => setPersonName(e.target.value)} /></label>
-        <label>Relationship
-          <select aria-label="relationship" value={relationship} onChange={(e) => setRelationship(e.target.value as Relationship)}>
+      <fieldset className="flex flex-col gap-3">
+        <legend className={FIELD_LABEL}>Consent</legend>
+        <div>
+          <label htmlFor={`${fieldId}-person`} className={FIELD_LABEL}>Person’s name</label>
+          <input
+            id={`${fieldId}-person`}
+            type="text"
+            aria-label="person name"
+            value={personName}
+            onChange={(e) => setPersonName(e.target.value)}
+            className={FIELD_INPUT}
+          />
+        </div>
+        <div>
+          <label htmlFor={`${fieldId}-relationship`} className={FIELD_LABEL}>Relationship</label>
+          <select
+            id={`${fieldId}-relationship`}
+            aria-label="relationship"
+            value={relationship}
+            onChange={(e) => setRelationship(e.target.value as Relationship)}
+            className={FIELD_INPUT}
+          >
             <option value="self">This is my own voice</option>
             <option value="family-with-permission">A family member, with their permission</option>
             <option value="guardian-of-minor">My child (I’m their guardian)</option>
           </select>
-        </label>
+        </div>
         {attesterRequired && (
-          <label>Your name (the attester)
+          <div>
+            <label htmlFor={`${fieldId}-attester`} className={FIELD_LABEL}>Your name (the attester)</label>
             <input
+              id={`${fieldId}-attester`}
+              type="text"
               aria-label="attester name"
               value={attestedBy}
               onChange={(e) => setAttestedBy(e.target.value)}
-              className="min-h-[44px] fine-pointer:min-h-0"
+              className={FIELD_INPUT}
             />
-          </label>
+          </div>
         )}
-        <div className="flex items-center gap-2">
-          <input type="checkbox" aria-label="I attest" aria-describedby="clone-attest-sentence" checked={attested} onChange={(e) => setAttested(e.target.checked)} />
-          <span id="clone-attest-sentence">{ATTEST_SENTENCE[relationship]}</span>
-        </div>
+        {/* Checkbox row: reassign-lines.tsx. The row is a <label>, so all of it,
+            sentence included, is the checkbox's hit area. */}
+        <label className="flex items-start gap-3 py-2.5 cursor-pointer min-h-[44px] fine-pointer:min-h-0">
+          <input
+            type="checkbox"
+            aria-label="I attest"
+            aria-describedby="clone-attest-sentence"
+            checked={attested}
+            onChange={(e) => setAttested(e.target.checked)}
+            className="mt-1 w-4 h-4 shrink-0"
+          />
+          <span id="clone-attest-sentence" className="flex-1 text-sm text-ink/80 leading-relaxed">
+            {ATTEST_SENTENCE[relationship]}
+          </span>
+        </label>
       </fieldset>
 
+      {/* Primary button: clone-voice-wizard.tsx's Save. */}
       <button
-        className="min-h-[44px] fine-pointer:min-h-0"
+        type="button"
+        className="self-end inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-ink text-canvas text-sm font-semibold hover:bg-ink-soft disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px] fine-pointer:min-h-0"
         disabled={!canContinue}
         onClick={() =>
           candidateId &&
