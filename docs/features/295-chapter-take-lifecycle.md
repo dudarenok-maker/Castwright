@@ -54,6 +54,10 @@ This is the durable regression plan for the whole #3456 lifecycle. It covers Pha
 18. **The scan heal skips a journal-named slug** (`journalNamedSlugs`, in the leaf `take-fields.ts`).
 19. **Score passes.** A trigger that finds a pass in flight is queued by the run's model key. A splice or QA repair pass, and every queued pass, never reconciles the Qwen tiers; a resume pass reconciles only when no render, splice or repair ran around it.
 20. **Waiters outlast a slow commit.** Job registration and the listen-progress and listen-stats autosaves retry a pre-entry `book-op` timeout (three attempts). A retried listen-progress write with no `listenedAt` is ordered by when the server received it.
+21. **A splice or QA repair registers before it reads (H7).** `registerSplice` precedes the base read, every exit releases the slot, and `abortInFlightChapterJob` runs only after validation and never once the job is displaced. A dry-run scan takes no slot. Snapshots are carried forward from the base read's segments file.
+22. **Replay settles the slug.** `reconcileSlug` lists and replays again after each roll-back; commit step 0 runs `reconcileBook` and the sweep before the migration; an E15 "neither copy" decision is written to the journal (`lost[].undecided`) before either copy moves.
+23. **The fsck and journals.** It quarantines every unsuperseded journal of a conflicting slug, never promotes a journal-named chapter, and replays or quarantines the journals of a slug `state.json` no longer lists.
+24. **Quick ops and the bundle overwrite answer by class.** Accept, Reject, restore-unrecorded and a refused overwrite answer 409 `take_repair_pending` (move step) or a fixed, path-free 500 (record step, conflict).
 
 ## Test plan
 
@@ -89,6 +93,9 @@ All paths are under `server/src/` unless they say otherwise, and each exists in 
 | 18 | the heal's skip | `workspace/scan.heal-journal-skip.test.ts` |
 | 19 | score triggers | `routes/generation.scoring-triggers.test.ts` |
 | 20 | `withBookOpRetry` | `workspace/book-op-retry.test.ts` |
+| 15, 24 | route answers | `routes/take-entry-refusal.routes.test.ts`, `routes/exports-portable.take-refusal.test.ts` |
+| 21 | registration order and the base carry-forward | `routes/chapter-splice.base-read.test.ts` |
+| 23 | the fsck's journal handling | `workspace/fsck-orphan-audio.journals.test.ts` |
 
 ### Manual walkthrough (m4a book)
 

@@ -773,7 +773,7 @@ Design rationale:
   error's own message use (#3711) —
   `git grep -cE 'requestFailureMessage(Fs)?\(' -- server/src ':!*.test.ts'` (summed, minus the 2 definitions in
   `workspace/file-lock.ts`) matches both and enumerates all
-  one hundred and sixty-two call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×9,
+  one hundred and sixty-three call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×9,
   `chapters-restructure` ×6, `cast-design` ×7
   (both arms of its defensive outer plus the job's two terminal `error` events
   and its per-item failure reason, plus the persona fallback's per-item reason and the
@@ -799,7 +799,8 @@ Design rationale:
   span's end and the commit's exhausted record-step budget),
   `generation-chapter-start` (the chapter-start span's end), `chapter-take` ×2
   (`bookTakeFailure` and `runWithRecordStepBudget`), `scan-import-folder` (the
-  overwrite's pre-claim replay refusal) (#4320),
+  overwrite's pre-claim replay refusal), `take-entry-refusal` (Accept's,
+  Reject's and restore-unrecorded's take-journal record step) (#4320),
   `cast-decline-voice-link` ×2, `cast-merge-suggestions` ×2 (dismiss and accept),
   `cast-merge`, `voice-match`, `setup-readiness` (`POST /setup/smoke`'s synth-stage
   catch, whose mkdir / writeFile / encode readFile errors embed a path, #4233),

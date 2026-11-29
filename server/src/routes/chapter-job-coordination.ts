@@ -60,11 +60,12 @@ export function registerSplice(
   };
 }
 
-/** Abort any in-flight splice for `(bookId, chapterId)`. Called by the
-    generation route when it starts a job for that chapter so a fresh regen
-    displaces a concurrent splice. No-op when nothing is in flight. */
+/** Abort any in-flight splice or QA repair for `(bookId, chapterId)`. Called by
+    the generation route as each chapter of a render starts, so a fresh regen of
+    that chapter displaces it; a render's later chapters leave their splices
+    running until then. A null id keys nothing. No-op when nothing is in flight. */
 export function abortInFlightSplice(bookId: string, chapterId: number | null): void {
-  if (chapterId == null) return; // back-compat '*' job spans many chapters; nothing to key on
+  if (chapterId == null) return;
   inFlightSplices.get(key(bookId, chapterId))?.abort();
 }
 

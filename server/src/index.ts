@@ -637,10 +637,11 @@ async function main(): Promise<void> {
   /* Plan 20 — sibling fsck for the rollback-preservation pair. The
      preserve helper (`preserveExistingAsPrevious` in `workspace/chapter-take.ts`) renames two
      files (audio + segments) sequentially; a crash between them leaves a
-     half-preserved state. On startup we walk every book's audio root,
-     promote any `.previous.<ext>` back to live when the live counterpart
-     is missing (regen crash recovery), and drop orphan
-     `.previous.segments.json` files. Fire-and-forget: never blocks
+     half-preserved state. On startup we walk every book: replay (or, when they
+     conflict, quarantine) its take journals, sweep leftovers into
+     `audio/.orphaned/` (an orphan `.previous.segments.json` among them), then
+     promote any `.previous.<ext>` back to live when the live counterpart is
+     missing and no journal names the chapter. Fire-and-forget: never blocks
      listen, never throws. Started AFTER the #3713 duplicate-bookId sweep above, so
      the fsck never reads a state.json (withBookOpAtDir) while the sweep rewrites one. */
   void fsckAllBooks()
