@@ -1,6 +1,8 @@
 /* #4320 -- what the boot fsck owes a chapter's take journals (spec
    2026-11-13-chapter-take-lifecycle-design.md 2250-2256, 2093-2099): it
-   quarantines every unsuperseded journal of a conflicting slug. Real books and
+   quarantines every unsuperseded journal of a conflicting slug, promotes
+   nothing a pending journal names, and replays or quarantines the journals of a
+   slug state.json no longer lists (1187-1192). Real books and
    files; a leftover journal is made by failing a commit's state stamp.
    WORKSPACE_DIR is pointed at a tempdir BEFORE the modules load. */
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
@@ -126,5 +128,40 @@ describe('boot fsck and take journals (#4320)', () => {
     expect(journalNames(book.audio)).toEqual([]);
     expect(orphaned(book.audio)).toEqual(expect.arrayContaining([first, second]));
     expect(readFileSync(join(book.audio, `${SLUG}.mp3`), 'utf8')).toBe(live);
+  });
+
+  it('never promotes the previous take of a chapter a pending journal names', async () => {
+    const book = seedBook('Pending');
+    rmSync(join(book.audio, `${SLUG}.mp3`));
+    writeFileSync(join(book.audio, `${SLUG}.previous.mp3`), 'ID3previous');
+    writeFileSync(join(book.audio, `${SLUG}.take-journal.cccccccccccccccc.json`), '{ pending');
+
+    const result = await fsck.fsckOrphanAudio(book.audio);
+
+    expect(result.recovered).toEqual([]);
+    expect(existsSync(join(book.audio, `${SLUG}.previous.mp3`))).toBe(true);
+  });
+
+  it('replays the journal of a slug state.json no longer lists', async () => {
+    const book = seedBook('Unlisted');
+    /* Read first: the failed stamp can leave only the rotated backup. */
+    const state = JSON.parse(readFileSync(book.statePath, 'utf8')) as Record<string, unknown>;
+    await stuckJournal(book);
+    writeFileSync(book.statePath, JSON.stringify({ ...state, chapters: [] }));
+
+    await fsck.fsckAllBooks();
+
+    expect(journalNames(book.audio)).toEqual([]);
+  });
+
+  it('quarantines an unparseable journal of a slug state.json no longer lists', async () => {
+    const book = seedBook('Ghost');
+    const name = 'ghost.take-journal.dddddddddddddddd.json';
+    writeFileSync(join(book.audio, name), '{ torn');
+
+    await fsck.fsckAllBooks();
+
+    expect(journalNames(book.audio)).toEqual([]);
+    expect(orphaned(book.audio)).toContain(name);
   });
 });

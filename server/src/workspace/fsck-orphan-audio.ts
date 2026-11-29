@@ -49,6 +49,7 @@ import {
   listTakeJournals,
   liveAudioPath,
   livePartPath,
+  namesSlugJournal,
   previousPartPath,
   quarantineConflictingJournals,
   reconcileBook,
@@ -127,6 +128,9 @@ export async function fsckOrphanAudio(audioRoot: string): Promise<FsckOrphanAudi
     /* Any supported extension counts as live (#3457): an m4a/ogg book's
        live take is never `<slug>.mp3`. */
     if (findChapterAudio(audioRoot, slug)) continue; // case 3 — leave the pair alone
+    /* #4320 (spec 1187-1192) — a journal still names the chapter (its replay
+       failed): the slug is left untouched, for the next replay to decide. */
+    if (entries.some((n) => namesSlugJournal(n, slug))) continue;
     /* The previous take keeps its real file type: `.previous.m4a` is promoted
        to `<slug>.m4a`, never to `<slug>.mp3` (H13). */
     const previous = findPreviousAudio(audioRoot, slug);
@@ -245,9 +249,27 @@ export async function fsckAllBooks(): Promise<FsckOrphanAudioResult> {
                 console.warn(`[fsck-orphan-audio] reconcile failed for ${slug}; continuing`, err);
               }
             }
-            /* Leftovers of a slug `state.json` no longer lists: sweep only. */
-            for (const slug of await listSweepSlugs(handle)) {
-              if (!slugs.includes(slug)) await sweepSlug(handle, slug, listing);
+            /* A slug `state.json` no longer lists: replay (or quarantine) its
+               journals first, because the sweep skips a slug a journal names and a
+               journal left here blocks book journals (spec 2093-2099). Then sweep
+               its leftovers. */
+            const unlisted = [...(await listTakeJournals(handle)).journals.keys()].filter(
+              (slug) => !slugs.includes(slug),
+            );
+            for (const slug of unlisted) {
+              try {
+                await reconcileForFsck(handle, slug, {
+                  listing: await listTakeJournals(handle),
+                  migrate: false,
+                });
+              } catch (err) {
+                console.warn(`[fsck-orphan-audio] replay failed for unlisted ${slug}; continuing`, err);
+              }
+            }
+            const leftovers = new Set([...unlisted, ...(await listSweepSlugs(handle))]);
+            const afterReplay = await listTakeJournals(handle);
+            for (const slug of leftovers) {
+              if (!slugs.includes(slug)) await sweepSlug(handle, slug, afterReplay);
             }
             const result = await fsckOrphanAudio(audioDir(handle.bookDir));
             recovered.push(...result.recovered);

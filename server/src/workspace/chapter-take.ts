@@ -2942,6 +2942,11 @@ async function quarantinableLeftovers(
   return paths;
 }
 
+/** Whether `name` is a take journal of `slug`, parseable or not. */
+export function namesSlugJournal(name: string, slug: string): boolean {
+  return name.startsWith(`${slug}.take-journal.`);
+}
+
 /** Sweep one slug's leftovers (D4), under the caller's book-op, after its
     replay.
 
@@ -2967,7 +2972,7 @@ export async function sweepSlug(
   const naming = [
     ...(listing.journals.get(slug) ?? []).map((j) => j.path),
     ...listing.otherJournals
-      .filter((n) => n.startsWith(`${slug}.take-journal.`))
+      .filter((n) => namesSlugJournal(n, slug))
       .map((n) => join(root, n)),
   ];
   let quarantine: string[];
