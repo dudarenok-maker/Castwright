@@ -1296,7 +1296,15 @@ recite:
     remap, which the replay checks). Test by leaving the replay's trigger
     behind after the effect already ran (fail the clear) on an input the
     shared guard cannot tell apart, then replay, and assert the second effect
-    did not run again.
+    did not run again. The evidence must also survive a reset of the store it
+    lives in (entry 1 applied to a stamp): pass 3 found that a cache the route
+    never stamped (left absent) or one cleared and recreated since carries no
+    nonce either, so "no stamp" read as "the effect never ran" and the replay
+    remapped records a later run wrote on the new ids. For each stamp, list
+    every path that clears, recreates or first-writes its store, and show that
+    none can run between the effect and the replay (here: an analysis run
+    consumes the pending journal before it registers). Test each such reset
+    between the effect and the replay.
     (Numbered 96 after #4497's 95, which is already on main; no other open PR
     holds a number.)
 
