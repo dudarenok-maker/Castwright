@@ -428,20 +428,25 @@ async function main(): Promise<void> {
     /* Background model-manifest audit: poll the sidecar's /speakers endpoint
        until the XTTS v2 model has loaded, then diff our hardcoded
        COQUI_PROFILE_VOICES (server/src/tts/voice-mapping.ts) against the
-       model's actual speaker manifest. Logs a structured summary the
-       moment it completes so any catalog drift is visible at boot
-       instead of silently substituting voices mid-chapter. Result is
-       cached and served by GET /api/sidecar/catalog-audit.
+       model's actual speaker manifest. When XTTS is loaded, logs a
+       structured summary the moment it completes so any catalog drift
+       is visible at boot instead of silently substituting voices
+       mid-chapter. XTTS only loads on demand by default (PRELOAD_COQUI=0),
+       so on a default boot the audit does not complete here and logs an
+       info line instead. Result is cached and served by
+       GET /api/sidecar/catalog-audit.
 
        Fire-and-forget — we don't block app.listen on the sidecar being
-       up, and runCatalogAudit never throws (it logs a warning on timeout). */
+       up, and runCatalogAudit never throws (it logs a warning when the
+       sidecar never answers within the window). */
     const sidecarUrl = getResolvedSidecarUrl();
     void runCatalogAudit({ sidecarUrl });
 
     /* Plan 43 — spawn the Python TTS sidecar per user preference. Fired
        after the listener is up so the server is already accepting requests
        while the sidecar warms in the background. The catalog audit above
-       will pick up the same sidecar once Kokoro/Coqui finishes loading. */
+       will pick up the same sidecar once it is up and, if XTTS is loaded,
+       its speaker manifest (only the coqui list is read). */
     const bootRepoRoot = resolve(__dirname, '..', '..');
     /* Seed the Qwen install-state from a Node-side disk probe BEFORE resolving
        the default — the sidecar /health probe isn't available yet (we're about

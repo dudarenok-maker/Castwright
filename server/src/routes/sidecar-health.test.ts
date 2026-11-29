@@ -108,6 +108,38 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('GET /api/sidecar/catalog-audit (#4976)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('503 tells an unloaded XTTS model apart from an answering sidecar', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ coqui: [], kokoro: ['af_heart'] }), { status: 200 }),
+    );
+    const res = await request(makeApp()).get('/api/sidecar/catalog-audit?refresh=1');
+    expect(res.status).toBe(503);
+    expect(res.body.status).toBe('pending');
+    expect(res.body.message).toBe(
+      'Sidecar is reachable but the Coqui XTTS model is not loaded. The audit is available once it is loaded.',
+    );
+    expect(Object.keys(res.body).sort()).toEqual(['message', 'sidecarUrl', 'status']);
+  });
+
+  it('503 keeps the not-responding message when the sidecar is unreachable', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
+    const res = await request(makeApp()).get('/api/sidecar/catalog-audit?refresh=1');
+    expect(res.status).toBe(503);
+    expect(res.body.status).toBe('pending');
+    expect(res.body.message).toBe(
+      'Sidecar not responding to /speakers yet (model may still be loading).',
+    );
+    expect(JSON.stringify(res.body)).not.toContain('ECONNREFUSED');
+  });
+});
+
 describe('GET /api/sidecar/health', () => {
   it('forwards the new model_loaded / loading / device fields under camelCase keys', async () => {
     /* These fields drive the in-app pill state — drift between snake_case
