@@ -1,0 +1,14 @@
+$ErrorActionPreference = 'Stop'
+$scratch = 'C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-4934-20261129-062200'
+$wt = 'C:\Claude\Projects\wt-onbox-batch-3'
+$env:USER_SETTINGS_FILE = Join-Path $scratch 'user-settings.json'
+$env:BROWSER = 'none'
+$node = (Get-Command node).Source
+
+$srv = Start-Process -FilePath $node -ArgumentList "$wt\scripts\dev-server.mjs" -WorkingDirectory "$wt\server" `
+  -RedirectStandardOutput "$scratch\server.out.log" -RedirectStandardError "$scratch\server.err.log" -WindowStyle Hidden -PassThru
+$web = Start-Process -FilePath $node -ArgumentList "$wt\node_modules\vite\bin\vite.js" -WorkingDirectory $wt `
+  -RedirectStandardOutput "$scratch\vite.out.log" -RedirectStandardError "$scratch\vite.err.log" -WindowStyle Hidden -PassThru
+"server_pid=$($srv.Id)"
+"vite_pid=$($web.Id)"
+"started=$(Get-Date -Format o)"

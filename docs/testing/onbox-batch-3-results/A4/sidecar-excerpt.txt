@@ -1,0 +1,98 @@
+2026-11-29 17:31:36.235 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+2026-11-29 17:32:36.222 [sidecar] Loading Qwen VoiceDesign model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign on cuda:0 (transient) …
+2026-11-29 17:32:36.674 [sidecar] sidecar memory: rss=1392MB committed=3089MB (peak 3089MB) vram_reserved=0/8585MB (peak 0MB)
+2026-11-29 17:32:48.487 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-11-29 17:32:59.195 [sidecar] Qwen Base loaded.
+2026-11-29 17:33:36.674 [sidecar] sidecar memory: rss=4547MB committed=12309MB (peak 12309MB) vram_reserved=5727/8585MB (peak 5727MB)
+2026-11-29 17:34:36.746 [sidecar] sidecar memory: rss=7124MB committed=13082MB (peak 13082MB) vram_reserved=5750/8585MB (peak 5750MB)
+2026-11-29 17:35:36.754 [sidecar] sidecar memory: rss=6167MB committed=14812MB (peak 14812MB) vram_reserved=5773/8585MB (peak 5773MB)
+2026-11-29 17:35:51.454 [sidecar] Qwen models unloaded — reserved VRAM 5773→23MB (freed 5750MB).
+2026-11-29 17:35:54.644 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-11-29 17:36:21.664 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-11-29 17:36:36.763 [sidecar] sidecar memory: rss=4311MB committed=11839MB (peak 14812MB) vram_reserved=1936/8585MB (peak 5773MB)
+2026-11-29 17:36:54.798 [sidecar] Coqui model unloaded.
+2026-11-29 17:37:36.785 [sidecar] sidecar memory: rss=4311MB committed=9922MB (peak 11839MB) vram_reserved=23/8585MB (peak 1936MB)
+2026-11-29 17:38:36.810 [sidecar] sidecar memory: rss=3756MB committed=9922MB (peak 9922MB) vram_reserved=23/8585MB (peak 23MB)
+2026-11-29 17:39:36.853 [sidecar] sidecar memory: rss=2496MB committed=9922MB (peak 9922MB) vram_reserved=23/8585MB (peak 23MB)
+2026-11-29 17:40:36.881 [sidecar] sidecar memory: rss=1559MB committed=9922MB (peak 9922MB) vram_reserved=23/8585MB (peak 23MB)
+2026-11-29 17:41:36.919 [sidecar] sidecar memory: rss=1051MB committed=9922MB (peak 9922MB) vram_reserved=23/8585MB (peak 23MB)
+2026-11-29 17:42:36.975 [sidecar] sidecar memory: rss=873MB committed=9922MB (peak 9922MB) vram_reserved=23/8585MB (peak 23MB)
+2026-11-29 17:43:36.991 [sidecar] sidecar memory: rss=651MB committed=9922MB (peak 9922MB) vram_reserved=23/8585MB (peak 23MB)
+2026-11-29 17:44:12.964 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-11-29 17:44:37.055 [sidecar] sidecar memory: rss=3996MB committed=11512MB (peak 11512MB) vram_reserved=23/8585MB (peak 23MB)
+2026-11-29 17:44:41.688 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-11-29 17:45:37.534 [sidecar] sidecar memory: rss=2883MB committed=12021MB (peak 12021MB) vram_reserved=1936/8585MB (peak 1936MB)
+2026-11-29 17:46:37.844 [sidecar] sidecar memory: rss=3005MB committed=12021MB (peak 12021MB) vram_reserved=1936/8585MB (peak 1936MB)
+2026-11-29 17:47:37.855 [sidecar] sidecar memory: rss=2387MB committed=12535MB (peak 12535MB) vram_reserved=2020/8585MB (peak 2020MB)
+2026-11-29 17:48:37.844 [sidecar] sidecar memory: rss=1581MB committed=12632MB (peak 12632MB) vram_reserved=2152/8585MB (peak 2152MB)
+2026-11-29 17:48:48.319 [sidecar] Coqui model unloaded.
+2026-11-29 17:48:51.344 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-11-29 17:49:19.707 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-11-29 17:49:37.873 [sidecar] sidecar memory: rss=3477MB committed=12607MB (peak 12632MB) vram_reserved=1984/8585MB (peak 2152MB)
+2026-11-29 17:50:37.897 [sidecar] sidecar memory: rss=3376MB committed=12516MB (peak 12607MB) vram_reserved=1984/8585MB (peak 1984MB)
+2026-11-29 17:50:42.496 [sidecar] Coqui model freed (idle).
+2026-11-29 17:50:42.497 [sidecar] admission ladder (qwen): evicted step coqui on cuda:0
+2026-11-29 17:50:42.501 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-11-29 17:50:42.585 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-11-29 17:50:58.329 [sidecar] Qwen Base loaded.
+2026-11-29 17:51:01.616 [sidecar] synth failed (engine=coqui model=xtts_v2 voice=Claribel Dervla text_len=49 text_preview='Keep alive line number 1, spoken at 17 50 00 595.')
+2026-11-29 17:51:37.964 [sidecar] sidecar memory: rss=5053MB committed=15301MB (peak 15301MB) vram_reserved=1967/8585MB (peak 1984MB)
+2026-11-29 17:51:46.720 [sidecar] qwen synth: voice=qwen-xcDKrT1O1GYHG9W7Ixo0Z text_len=60 cache=miss load_ms=85.9 gen_ms=48391 audio_ms=4720 rtf=10.25
+2026-11-29 17:51:47.421 [sidecar] Qwen models unloaded — reserved VRAM 1967→109MB (freed 1858MB).
+2026-11-29 17:51:47.430 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-11-29 17:52:15.047 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-11-29 17:52:38.003 [sidecar] sidecar memory: rss=4309MB committed=15504MB (peak 15504MB) vram_reserved=2118/8585MB (peak 2118MB)
+2026-11-29 17:53:38.039 [sidecar] sidecar memory: rss=4195MB committed=15504MB (peak 15504MB) vram_reserved=2118/8585MB (peak 2118MB)
+2026-11-29 17:54:38.055 [sidecar] sidecar memory: rss=3153MB committed=15513MB (peak 15513MB) vram_reserved=2118/8585MB (peak 2118MB)
+2026-11-29 17:55:38.058 [sidecar] sidecar memory: rss=2084MB committed=15054MB (peak 15540MB) vram_reserved=2147/8585MB (peak 2147MB)
+2026-11-29 17:55:56.281 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-11-29 17:56:08.046 [sidecar] Qwen Base loaded.
+2026-11-29 17:56:38.101 [sidecar] sidecar memory: rss=2529MB committed=17763MB (peak 17763MB) vram_reserved=3907/8585MB (peak 3907MB)
+2026-11-29 17:56:49.684 [sidecar] qwen synth: voice=qwen-xcDKrT1O1GYHG9W7Ixo0Z text_len=68 cache=miss load_ms=11.9 gen_ms=41638 audio_ms=5920 rtf=7.03
+2026-11-29 17:57:38.154 [sidecar] sidecar memory: rss=2637MB committed=18174MB (peak 18174MB) vram_reserved=3909/8585MB (peak 3909MB)
+2026-11-29 17:57:44.735 [sidecar] Qwen models unloaded — reserved VRAM 3909→2032MB (freed 1877MB).
+2026-11-29 17:58:38.585 [sidecar] sidecar memory: rss=1778MB committed=15581MB (peak 18174MB) vram_reserved=2032/8585MB (peak 3909MB)
+2026-11-29 17:59:42.467 [sidecar] sidecar memory: rss=1699MB committed=15581MB (peak 15581MB) vram_reserved=2032/8585MB (peak 2032MB)
+2026-11-29 18:00:42.482 [sidecar] sidecar memory: rss=1372MB committed=15631MB (peak 15664MB) vram_reserved=2078/8585MB (peak 2112MB)
+2026-11-29 18:01:42.517 [sidecar] sidecar memory: rss=958MB committed=15600MB (peak 15736MB) vram_reserved=2185/8585MB (peak 2185MB)
+2026-11-29 18:02:04.240 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-11-29 18:02:14.790 [sidecar] Qwen Base loaded.
+2026-11-29 18:02:42.554 [sidecar] sidecar memory: rss=1832MB committed=18076MB (peak 18442MB) vram_reserved=3924/8585MB (peak 3924MB)
+2026-11-29 18:03:42.577 [sidecar] sidecar memory: rss=2210MB committed=18368MB (peak 18368MB) vram_reserved=3949/8585MB (peak 3949MB)
+2026-11-29 18:03:47.590 [sidecar] qwen synth: voice=qwen-xcDKrT1O1GYHG9W7Ixo0Z text_len=190 cache=miss load_ms=4.9 gen_ms=92797 audio_ms=13840 rtf=6.70
+2026-11-29 18:04:43.077 [sidecar] sidecar memory: rss=2730MB committed=18855MB (peak 18855MB) vram_reserved=3949/8585MB (peak 3949MB)
+2026-11-29 18:05:10.757 [sidecar] Qwen models unloaded — reserved VRAM 3949→2070MB (freed 1879MB).
+2026-11-29 18:05:11.206 [sidecar] Coqui model unloaded.
+--- traceback after the failed keep-alive synth in run B
+2026-11-29 17:51:01.616 [sidecar] synth failed (engine=coqui model=xtts_v2 voice=Claribel Dervla text_len=49 text_preview='Keep alive line number 1, spoken at 17 50 00 595.')
+Traceback (most recent call last):
+  File "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\main.py", line 13068, in synthesize
+    result = await asyncio.to_thread(engine.synthesize, model, voice, text, language)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dudar\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dudar\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\main.py", line 2548, in synthesize
+    self._ensure_loaded(model)
+  File "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\main.py", line 2143, in _ensure_loaded
+    tts.to(device)
+  File "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\.venv\Lib\site-packages\torch\nn\modules\module.py", line 1384, in to
+    return self._apply(convert)
+           ^^^^^^^^^^^^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\.venv\Lib\site-packages\torch\nn\modules\module.py", line 934, in _apply
+    module._apply(fn)
+  File "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\.venv\Lib\site-packages\torch\nn\modules\module.py", line 934, in _apply
+    module._apply(fn)
+  File "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\.venv\Lib\site-packages\torch\nn\modules\module.py", line 934, in _apply
+    module._apply(fn)
+  [Previous line repeated 2 more times]
+  File "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\.venv\Lib\site-packages\torch\nn\modules\module.py", line 965, in _apply
+    param_applied = fn(param)
+                    ^^^^^^^^^
+  File "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\.venv\Lib\site-packages\torch\nn\modules\module.py", line 1377, in convert
+    raise NotImplementedError(
+NotImplementedError: Cannot copy out of meta tensor; no data! Please use torch.nn.Module.to_empty() instead of torch.nn.Module.to() when moving module from meta to a different device.
+2026-11-29 17:51:37.964 [sidecar] sidecar memory: rss=5053MB committed=15301MB (peak 15301MB) vram_reserved=1967/8585MB (peak 1984MB)

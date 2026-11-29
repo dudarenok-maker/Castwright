@@ -1,0 +1,17 @@
+=== Run A: Coqui audition refused for capacity, Coqui resident ===
+footprints: {"coqui":{"seed_mb":3584,"learned_mb":0,"sample_count":2},"qwen":{"seed_mb":3072,"learned_mb":0,"sample_count":0}}
+17:45:47.964 [A baseline, Coqui loaded, no ballast] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=5436 torch_reserved_mb=1936 | nvidia-smi used,free=1997 MiB, 5952 MiB | pytest_procs=0
+ballast launcher pid=55348 :: 17:46:02 allocated pid=51952 held_MiB=5200 own_view_free_MiB=106 total_MiB=8187
+17:46:05.864 [A ballast held] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=3610 torch_reserved_mb=1936 | nvidia-smi used,free=7331 MiB, 618 MiB | pytest_procs=0
+17:46:07.887 [A pressure] POST /api/voices/raw-coqui-a4/sample
+request body: {"rawEngine":"coqui","rawSpeaker":"Claribel Dervla","modelKey":"coqui-xtts-v2","text":"A four pressure line, first Coqui audition under ballast."}
+17:47:08.563 [A pressure] status=503 secs=60.7
+response body: {"code":"no_capacity","message":"Not enough GPU memory for coqui (3584MB) — free VRAM or attach a second GPU.","blockers":[]}
+17:47:09.248 [A right after refusal] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=3610 torch_reserved_mb=1936 | nvidia-smi used,free=7331 MiB, 618 MiB | pytest_procs=0
+ballast 'ballastA' processes remaining=0
+17:47:15.330 [A ballast released] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=5436 torch_reserved_mb=1936 | nvidia-smi used,free=1997 MiB, 5952 MiB | pytest_procs=0
+17:47:15.332 [A control (ballast released, Coqui still resident)] POST /api/voices/raw-coqui-a4/sample
+request body: {"rawEngine":"coqui","rawSpeaker":"Claribel Dervla","modelKey":"coqui-xtts-v2","text":"A four pressure line, first Coqui audition under ballast."}
+17:47:23.090 [A control (ballast released, Coqui still resident)] status=200 secs=7.8
+response body: {"url":"/audio/voices/raw-coqui-okhby9-coqui-xtts-v2-19lirg.mp3","durationSec":4.171333333333333,"cached":false,"modelKey":"coqui-xtts-v2"}
+17:47:23.836 [A after control] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=5331 torch_reserved_mb=2020 | nvidia-smi used,free=2097 MiB, 5852 MiB | pytest_procs=0
