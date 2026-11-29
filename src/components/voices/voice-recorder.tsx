@@ -12,6 +12,7 @@ export function VoiceRecorder({ onRecorded, disabled = false }: { onRecorded: (b
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
   const mountedRef = useRef(true);
+  const startingRef = useRef(false);
 
   /* #4874 review — a recorder no longer on screen holds no mic and emits nothing. */
   useEffect(() => {
@@ -29,9 +30,12 @@ export function VoiceRecorder({ onRecorded, disabled = false }: { onRecorded: (b
   }, []);
 
   async function start() {
+    /* #4874 pass-3 — phase stays idle while the permission prompt is open; a second press would orphan a recorder. */
+    if (startingRef.current) return;
+    startingRef.current = true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!mountedRef.current) {
+      if (!mountedRef.current || recorderRef.current?.state === 'recording') {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
@@ -49,6 +53,8 @@ export function VoiceRecorder({ onRecorded, disabled = false }: { onRecorded: (b
       setPhase('recording');
     } catch {
       setPhase('denied');
+    } finally {
+      startingRef.current = false;
     }
   }
   function stop() { recorderRef.current?.stop(); }

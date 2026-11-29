@@ -114,6 +114,26 @@ describe('CloneCapturePanel', () => {
       expect(screen.getByLabelText('transcript')).toHaveValue('uploaded');
     });
 
+    it('leaves no orphan recorder when Record is pressed twice before the mic opens', async () => {
+      const grants: Array<() => void> = [];
+      (navigator.mediaDevices.getUserMedia as any).mockImplementation(() => new Promise((r) => { grants.push(() => r({ getTracks: () => [{ stop: vi.fn() }] })); }));
+      render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
+      fireEvent.click(screen.getByRole('tab', { name: 'Record' }));
+      const rec = screen.getByRole('button', { name: 'Record' });
+      fireEvent.click(rec);
+      fireEvent.click(rec);
+      grants.forEach((g) => g());
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('tab', { name: 'Upload' }));
+      cloneVoiceSample.mockResolvedValueOnce({ candidateId: 'cand-u', transcript: 'uploaded', durationSeconds: 1, sampleRate: 24_000, qualityWarnings: [] });
+      fireEvent.change(screen.getByLabelText('Upload audio'), { target: { files: [new File([new Uint8Array([1])], 'u.wav', { type: 'audio/wav' })] } });
+      await waitFor(() => expect(screen.getByLabelText('transcript')).toHaveValue('uploaded'));
+      FakeRecorder.all.forEach((r) => { if (r.state === 'recording') r.stop(); });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(cloneVoiceSample).toHaveBeenCalledTimes(1);
+      expect(screen.getByLabelText('transcript')).toHaveValue('uploaded');
+    });
+
     it('disables Re-record until the ingest of the take settles', async () => {
       let finish!: (v: unknown) => void;
       cloneVoiceSample.mockReturnValueOnce(new Promise((r) => { finish = r; }));

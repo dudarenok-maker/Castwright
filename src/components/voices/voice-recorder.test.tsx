@@ -71,3 +71,27 @@ describe('VoiceRecorder unmount', () => {
     expect(onRecorded).not.toHaveBeenCalled();
   });
 });
+
+/* #4874 pass-3 — a second Record press while the mic is opening must not orphan a recorder. */
+describe('VoiceRecorder double start', () => {
+  it('ignores a second Record press while getUserMedia is pending', async () => {
+    const tracks = [{ stop: vi.fn() }, { stop: vi.fn() }];
+    const grants: Array<(s: unknown) => void> = [];
+    let n = 0;
+    const getUserMedia = vi.fn().mockImplementation(() => new Promise((r) => { const i = n++; grants.push(() => r({ getTracks: () => [tracks[i]] })); }));
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    const started: FakeRecorder[] = [];
+    (globalThis as any).MediaRecorder = class extends FakeRecorder { constructor() { super(); started.push(this); } };
+    render(<VoiceRecorder onRecorded={vi.fn()} />);
+    const rec = screen.getByRole('button', { name: /record/i });
+    fireEvent.click(rec);
+    fireEvent.click(rec);
+    grants.forEach((g) => g(undefined));
+    await waitFor(() => expect(screen.getByRole('button', { name: /stop/i })).toBeInTheDocument());
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: /stop/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /re-record/i })).toBeInTheDocument());
+    expect(started.every((r) => r.state !== 'recording')).toBe(true);
+    expect(tracks[0].stop).toHaveBeenCalled();
+  });
+});
