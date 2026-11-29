@@ -11,6 +11,7 @@ import {
   AnalyzerCapabilityRejectedError,
   AnalyzerEndpointMissingError,
   AnalyzerHttpError,
+  ENDPOINT_404_BASE_URL_HINT,
   AnalyzerReasoningUnavailableError,
 } from './errors.js';
 import { estimateInputTokens } from './runner/prompt.js';
@@ -493,7 +494,9 @@ export async function runModelTest(
     await sendStep(deps, control, cap, controlLevel);
   } catch (err) {
     if (err instanceof AnalysisAbortedError) throw err;
-    throw new ModelTestControlFailedError(input.modelId, redact(err instanceof Error ? err.message : String(err)).slice(0, 500));
+    /* #4980: the hint is appended after the cap, so a long body excerpt cannot cut it off. */
+    const baseUrlHint = err instanceof AnalyzerHttpError && err.transport === 'openai' && err.httpStatus === 404 ? ` ${ENDPOINT_404_BASE_URL_HINT}` : '';
+    throw new ModelTestControlFailedError(input.modelId, `${redact(err instanceof Error ? err.message : String(err)).slice(0, 500)}${baseUrlHint}`);
   }
 
   /* Step 2 — the level step (P7): `off` mode, differing from the control only in `reasoning`. */

@@ -199,7 +199,11 @@ paths:
         #3084 — adds an endpoint to user settings. `contextTokens` is required.
         `gpu` defaults to `any` for a localhost / 127.0.0.1 / ::1 base URL,
         else `none`. An `unloadUrl` must share the base URL's origin and may
-        contain `{model}`. The response is the GET /api/user/settings body;
+        contain `{model}`; Castwright POSTs it with the JSON body
+        `{"model": "<model id>"}` (#4980). A `baseUrl` whose path ends in
+        `/chat/completions`, `/completions` or `/models` is refused with a
+        field issue at `baseUrl` (#4980); a saved endpoint that already has
+        one keeps loading. The response is the GET /api/user/settings body;
         API keys are never returned. Endpoints are NOT writable through
         PUT /api/user/settings.
       requestBody:
@@ -232,7 +236,13 @@ paths:
         #3084 decision 3b — runs only when the user clicks Detect. Reads
         `GET <origin>/props` → `default_generation_settings.n_ctx`
         (llama.cpp), or `GET <origin>/props?model=<model>` (llama-swap), which
-        loads the model and therefore requires `allowModelLoad: true`. A body
+        loads the model and therefore requires `allowModelLoad: true`. A
+        router-mode llama-server (#4980) answers `/props` with `role: "router"`
+        and no usable `n_ctx` until a model is named; the `llama.cpp` flavour
+        then answers 400 `model-required` when no `model` is sent, and 400
+        `model-load-confirmation-required` when one is sent without
+        `allowModelLoad: true` (nothing is loaded either way); with it, `/props?model=<model>`
+        is read once. A body
         `apiKey` is sent to the body `baseUrl`; a stored key (`endpointId`) is
         sent only when its saved origin matches, else 400 `auth` with no
         request. Local-machine surface: no mock in src/lib/api.ts.

@@ -5,7 +5,7 @@
 import OpenAI, { APIConnectionError, APIConnectionTimeoutError, APIError, APIUserAbortError } from 'openai';
 import { Agent } from 'undici';
 import { configValue } from '../../config/resolver.js';
-import { AnalysisAbortedError, AnalyzerHttpError, AnalyzerTransportError, sanitizeCauseCode } from '../errors.js';
+import { AnalysisAbortedError, AnalyzerHttpError, ENDPOINT_404_BASE_URL_HINT, AnalyzerTransportError, sanitizeCauseCode } from '../errors.js';
 import { getCachedUserSettings, getResolvedGeminiApiKey, type UserSettings } from '../../workspace/user-settings.js';
 /* #3192 moved the Ollama URL resolver into its own leaf (env → Advanced override → default). */
 import { getResolvedOllamaUrl } from '../../config/ollama-resolved.js';
@@ -136,13 +136,23 @@ async function listEndpoint(baseUrl: string, apiKey: string | null, signal?: Abo
     fetch: allowlistedFetch(apiKey, new URL(baseUrl).origin) as unknown as OpenAIClientOptions['fetch'],
     fetchOptions: { dispatcher: LISTING_DISPATCHER } as unknown as OpenAIClientOptions['fetchOptions'],
   });
-  const out: Array<Record<string, unknown>> = [];
+  let body: unknown;
   try {
-    for await (const model of client.models.list(signal ? { signal } : undefined)) out.push(model as unknown as Record<string, unknown>);
+    /* The raw body, not the SDK's page: a page built from `{"error": …}` has no `data` and iterates as an
+       empty list, which would read as a server with no models (#4980, LM Studio answers 200 to any route). */
+    body = await client.models.list(signal ? { signal } : undefined).asResponse().then((r) => r.json());
   } catch (err) {
     throw rebuildListingError(err, apiKey);
   }
-  return out;
+  const data = (body as { data?: unknown } | null)?.data;
+  if (!Array.isArray(data)) {
+    const said = (body as { error?: unknown } | null)?.error;
+    const excerpt = typeof said === 'string' ? said : said && typeof (said as { message?: unknown }).message === 'string' ? (said as { message: string }).message : '';
+    throw new Error(
+      `The server answered 200 but did not answer with a model list${excerpt ? ` (${redactKnownSecrets(excerpt, [apiKey, ...knownAnalyzerSecrets()]).slice(0, 200)})` : ''}. ${ENDPOINT_404_BASE_URL_HINT}`,
+    );
+  }
+  return data.filter((m): m is Record<string, unknown> => typeof m === 'object' && m !== null);
 }
 
 /* P22 — the SDK's errors never leave the listing client, as 3b's rule 7 does for the transport.
@@ -157,7 +167,7 @@ function rebuildListingError(err: unknown, apiKey: string | null): Error {
   if (err instanceof APIUserAbortError) return new AnalysisAbortedError('Endpoint model listing aborted.');
   if (err instanceof APIError && !(err instanceof APIConnectionError) && typeof err.status === 'number') {
     const excerpt = redactKnownSecrets(err.message, secrets).slice(0, 300);
-    return new AnalyzerHttpError('openai', err.status, excerpt, excerpt);
+    return new AnalyzerHttpError('openai', err.status, excerpt, err.status === 404 ? `${excerpt} ${ENDPOINT_404_BASE_URL_HINT}` : excerpt);
   }
   const codes: string[] = [];
   let cur: unknown = err;

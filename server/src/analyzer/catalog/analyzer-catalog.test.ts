@@ -394,6 +394,45 @@ describe('DEFAULT_CATALOG_DEPS.listEndpoint over a real socket', () => {
     expect(seenAuth).toBeUndefined();
   });
 
+  it('a 200 whose body is an error object, not a model list, is a failed listing naming the Base URL and the model name (#4980)', async () => {
+    server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Unexpected endpoint or method. (GET /models)' }));
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    const { port } = server.address() as AddressInfo;
+    const err = await DEFAULT_CATALOG_DEPS.listEndpoint(`http://127.0.0.1:${port}`, null).then(() => null, (e: unknown) => e as Error);
+    expect(err).not.toBeNull();
+    expect(err!.message).toContain('did not answer with a model list');
+    expect(err!.message).toContain('Unexpected endpoint or method');
+    expect(err!.message).toContain('The Base URL or the model name is the likely cause');
+  });
+
+  it('a 200 with no data array is a failed listing, but {"data": []} (a server with no models) is an empty list (#4980)', async () => {
+    let body: unknown = { object: 'list' };
+    server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    const { port } = server.address() as AddressInfo;
+    await expect(DEFAULT_CATALOG_DEPS.listEndpoint(`http://127.0.0.1:${port}/v1`, null)).rejects.toThrow(/did not answer with a model list/);
+    body = { object: 'list', data: [] };
+    expect(await DEFAULT_CATALOG_DEPS.listEndpoint(`http://127.0.0.1:${port}/v1`, null)).toEqual([]);
+  });
+
+  it('a 404 listing keeps the server text and adds the Base URL / model name hint (#4980)', async () => {
+    server = createServer((_req, res) => {
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      res.end('404 page not found');
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    const { port } = server.address() as AddressInfo;
+    const err = await DEFAULT_CATALOG_DEPS.listEndpoint(`http://127.0.0.1:${port}`, null).then(() => null, (e: unknown) => e as Error);
+    expect(err!.message).toContain('404');
+    expect(err!.message).toContain('The Base URL or the model name is the likely cause');
+  });
+
   it('sends the key as a Bearer token when one is given', async () => {
     let seenAuth: string | undefined;
     server = createServer((req, res) => {

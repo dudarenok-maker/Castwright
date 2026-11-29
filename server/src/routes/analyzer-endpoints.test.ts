@@ -143,6 +143,13 @@ describe('POST /api/analyzer/endpoints', () => {
     expect(res.body.issues[0].message).toContain('Reasoning "on" is not offered by the reasoning_effort control style');
   });
 
+  it('create refuses a base URL that ends in the chat-completions route, with a field message and nothing saved (#4980)', async () => {
+    const res = await request(app).post('/api/analyzer/endpoints').send({ ...lab, baseUrl: 'http://127.0.0.1:8080/v1/chat/completions' });
+    expect(res.status).toBe(400);
+    expect(res.body.issues).toEqual([{ path: ['baseUrl'], message: 'Base URL should stop before /chat/completions, e.g. http://127.0.0.1:8080/v1.' }]);
+    expect((await request(app).get('/api/user/settings')).body.analyzerEndpoints).toEqual([]);
+  });
+
   it('keeps both endpoints when two creates race', async () => {
     await Promise.all([
       request(app).post('/api/analyzer/endpoints').send(lab),

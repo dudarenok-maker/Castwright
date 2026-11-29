@@ -223,6 +223,9 @@ export function friendlyEndpointIssueMessage(path: string, issue: z.ZodIssue): s
   return issue.message; // fallback — still never a value, per the no-echo rule
 }
 
+/** #4980 — route tails a Base URL must not end in; longest first, so /chat/completions is named whole. */
+export const BASE_URL_ROUTE_SUFFIXES = ['/chat/completions', '/completions', '/models'] as const;
+
 export function parseEndpointInput(input: unknown, stored?: AnalyzerEndpoint): AnalyzerEndpoint {
   const withGpu =
     isRecord(input) && typeof input.baseUrl === 'string' && input.gpu === undefined
@@ -273,6 +276,14 @@ export function parseEndpointInput(input: unknown, stored?: AnalyzerEndpoint): A
   if (rawPayload !== undefined && payloadChanged) {
     const payload = validateExtraParams('openai', rawPayload, { reasoningStyle: ep.reasoningStyle });
     if (!payload.ok) for (const error of payload.errors) problems.push({ path: ['extraParams'], message: error });
+  }
+  /* #4980 — a base URL that ends in the route itself (the whole chat-completions URL pasted in) is
+     certainly wrong: every call lands on /…/chat/completions/chat/completions and 404s. Judged here, on
+     input, never in analyzerEndpointSchema, so an endpoint already saved with such a URL keeps loading.
+     The user's text is never rewritten. */
+  const wrongRoute = BASE_URL_ROUTE_SUFFIXES.find((suffix) => new URL(ep.baseUrl).pathname.replace(/\/+$/, '').endsWith(suffix));
+  if (wrongRoute) {
+    problems.push({ path: ['baseUrl'], message: `Base URL should stop before ${wrongRoute}, e.g. http://127.0.0.1:8080/v1.` });
   }
   if (problems.length > 0) {
     throw new AnalyzerEndpointRefusal(400, 'invalid', 'Invalid analyzer endpoint.', problems);

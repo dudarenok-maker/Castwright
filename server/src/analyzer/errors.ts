@@ -58,6 +58,12 @@ export class LocalUnreachableError extends AnalyzerUnreachableError {
     NO `status` property: failure-taxonomy.ts reads `.status` (its bare-status
     branch maps 500/503 to analyzer-unreachable), and wave 1 must not move any
     taxonomy outcome. */
+/** #4980 — appended to an endpoint's HTTP 404 (analysis failure, Test and the models listing alike): a wrong
+    Base URL is the commonest cause (most servers need it to end in /v1), but Ollama also answers 404 on a
+    correct Base URL for a model name it does not have. */
+export const ENDPOINT_404_BASE_URL_HINT =
+  'The Base URL or the model name is the likely cause: most servers need the Base URL to end in /v1, e.g. http://127.0.0.1:8080/v1, and the model name must be one the server has.';
+
 export class AnalyzerHttpError extends Error {
   constructor(
     public readonly transport: TransportKind,

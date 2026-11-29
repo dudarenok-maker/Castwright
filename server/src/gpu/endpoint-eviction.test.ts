@@ -342,6 +342,30 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     warn.mockRestore();
   });
 
+  it.each([
+    ['OK', true],
+    ['', true],
+    ['{"msg":"ok"}', true],
+    ['{"success":true}', true],
+    ['not json at all {', true],
+    ['{"error":"Unexpected endpoint or method. (POST /api/models/unload)"}', false],
+    ['{"error":{"message":"nope"}}', false],
+  ])('a 200 unload answer %j counts as success=%s: only a top-level error key makes it a failure (#4980)', async (body, success) => {
+    const fetch = vi.fn(async () => new Response(body, { status: 200 }));
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    noteEndpointModelUsed('swap', 'm');
+    const s = settings([ep('swap', 'cuda:0', PER_MODEL)]);
+    const state = admission();
+    const out = await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state });
+    expect(out).toEqual({ attempted: 1, unloaded: success ? 1 : 0 });
+    expect(servedModels('swap')).toEqual(success ? [] : ['m']);
+    expect(state.endpointOutcomes.get('swap')).toEqual(success ? { freed: 1, failed: 0, busy: false } : { freed: 0, failed: 1, busy: false });
+    expect(warn.mock.calls.length > 0).toBe(!success);
+    info.mockRestore();
+    warn.mockRestore();
+  });
+
   it('a 2xx from an all-models URL clears the endpoint\'s whole served set', async () => {
     const fetch = vi.fn(async () => new Response('OK'));
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});

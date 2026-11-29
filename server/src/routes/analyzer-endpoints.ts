@@ -78,7 +78,8 @@ const detectSchema = z.object({
 
 /* POST /api/analyzer/endpoints/detect-context — reads a user-run server's
    served context size when the user clicks Detect. llama-swap's
-   /props?model= loads the model, so it needs an explicit allowModelLoad. */
+   /props?model= loads the model, so it needs an explicit allowModelLoad; so
+   does a router-mode llama.cpp server's (#4980). */
 analyzerEndpointsRouter.post('/detect-context', async (req: Request, res: Response) => {
   const parsed = detectSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -111,10 +112,13 @@ analyzerEndpointsRouter.post('/detect-context', async (req: Request, res: Respon
     baseUrl: body.baseUrl,
     flavor: body.flavor,
     model: body.model,
+    allowModelLoad: body.allowModelLoad,
     apiKey,
     secrets: await loadKnownAnalyzerSecrets(),
   });
   if (result.ok) return res.json({ contextTokens: result.contextTokens, source: result.source });
+  /* #4980 — a router-mode llama-server needs a model chosen / the load confirmed before Detect can read it. */
+  if (result.code) return res.status(400).json({ error: result.error, code: result.code });
   return res.status(502).json({ error: result.error, code: 'detect-failed', upstreamStatus: result.upstreamStatus });
 });
 

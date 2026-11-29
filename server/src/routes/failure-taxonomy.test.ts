@@ -983,7 +983,6 @@ describe('classifyAnalysisFailure — unreachable and endpoint final errors (#30
 
   it.each([
     [502, 'Endpoint lab (qwen3:30b) returned HTTP 502: '],
-    [404, 'Endpoint lab (qwen3:30b) returned HTTP 404: '],
     [422, 'Endpoint lab (qwen3:30b) returned HTTP 422: '],
     [0, 'Endpoint lab (qwen3:30b) sent an error inside its response stream: '],
   ] as const)(
@@ -999,6 +998,15 @@ describe('classifyAnalysisFailure — unreachable and endpoint final errors (#30
       expect(r.remediation).toContain("endpoint's server");
     },
   );
+
+  it('endpoint AnalyzerHttpError(404) → the usual message plus the Base URL hint (#4980)', () => {
+    const r = classifyAnalysisFailure(new AnalyzerHttpError('openai', 404, '404 page not found', 'raw'), 'Endpoint lab (qwen3:30b)');
+    expect(r.code).toBe('unknown');
+    expect(r.userMessage).toBe(
+      'Endpoint lab (qwen3:30b) returned HTTP 404: 404 page not found The Base URL or the model name is the likely cause: most servers need the Base URL to end in /v1, e.g. http://127.0.0.1:8080/v1, and the model name must be one the server has.',
+    );
+    expect(r.detail).toBe('transport=openai status=404');
+  });
 
   it('AnalyzerStreamIncompleteError from an endpoint → unknown naming the endpoint', () => {
     const r = classifyAnalysisFailure(new AnalyzerStreamIncompleteError('openai', 'qwen3:30b'), 'Endpoint lab (qwen3:30b)');

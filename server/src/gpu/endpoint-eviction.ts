@@ -31,6 +31,38 @@ export interface EndpointUnloadOutcome {
   busy: boolean;
 }
 
+const UNLOAD_BODY_READ_LIMIT = 8_192;
+
+/** The first UNLOAD_BODY_READ_LIMIT bytes of a body as text; never throws. */
+async function readBounded(res: Response): Promise<string> {
+  try {
+    const reader = res.body?.getReader();
+    if (!reader) return '';
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    while (size < UNLOAD_BODY_READ_LIMIT) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.byteLength;
+    }
+    await reader.cancel().catch(() => {});
+    return Buffer.concat(chunks).toString('utf8').slice(0, UNLOAD_BODY_READ_LIMIT);
+  } catch {
+    return '';
+  }
+}
+
+/** True when the text is a JSON object with a top-level `error` (anything else, non-JSON included, is not). */
+function isErrorObject(text: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) && 'error' in parsed;
+  } catch {
+    return false;
+  }
+}
+
 /** One attempt slot per (endpoint, model) per admission. `model` is undefined for an all-models URL. */
 function attemptKey(endpointId: string, model: string | undefined): string {
   return `${endpointId}::${model ?? ''}`;
@@ -128,7 +160,11 @@ export async function evictEndpointsOnDevice(
           body: JSON.stringify(model === undefined ? {} : { model }),
           signal: AbortSignal.timeout(ENDPOINT_UNLOAD_TIMEOUT_MS),
         });
-        if (res.ok) {
+        /* #4980: a 2xx whose JSON body has a top-level `error` is a failure — LM Studio answers every
+           mistyped route with HTTP 200 and `{"error": …}`. Any other body (llama-swap `OK` / `{"msg":"ok"}`,
+           llama-server `{"success":true}`, empty, not JSON) is a success. */
+        const okBody = res.ok ? await readBounded(res) : '';
+        if (res.ok && !isErrorObject(okBody)) {
           /* #4980: a 404 is a failure, not "already gone" — llama-swap answers 200 for a model that is
              not running; 404 means an unknown model or a wrong route. Only a 2xx removes the model
              from the served set; a failed one stays in it and is re-POSTed once per later admission,
@@ -139,7 +175,7 @@ export async function evictEndpointsOnDevice(
           console.info(`[gpu] analyzer endpoint "${endpoint.name}" no longer holds ${model ?? 'any model'} (HTTP ${res.status})`);
         } else {
           if (outcome) outcome.failed += 1;
-          const body = await res.text().catch(() => '');
+          const body = res.ok ? okBody : await res.text().catch(() => '');
           /* Redact BEFORE truncating, so a key the cut would halve cannot survive. */
           console.warn(`[gpu] unload request for analyzer endpoint "${endpoint.name}" returned ${res.status}: ${safe(body).slice(0, 300)}`);
         }
