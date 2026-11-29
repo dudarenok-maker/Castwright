@@ -4341,10 +4341,11 @@ def probe_capacity() -> list[dict]:
     freeMb}]. `kind` is 'cuda'/'rocm'/'mps'/'cpu'; always ends with a `cpu`
     row so a placement decision always has somewhere to fall back to.
 
-    #4995 — a `cuda` row also carries `torchFreeMb` (torch's per-process
-    reading) and `driverFreeMb` (NVML's driver-wide one, matched by UUID; null
-    when unavailable), and its `freeMb` is the lower of the two. All MiB.
-    `rocm` / `mps` / `cpu` rows are unchanged and never touch NVML.
+    #4995 — a `cuda` row also carries `driverFreeMb` (NVML's driver-wide free
+    reading in MiB, matched by UUID; null when unavailable or switched off).
+    `freeMb` is NOT affected: it stays torch's per-process figure, so placement
+    and eviction behave exactly as before. `rocm` / `mps` / `cpu` rows are
+    unchanged and never touch NVML.
 
     NEVER raises. Each CUDA/ROCm device is probed independently — a single
     poisoned context or vanished card (the 'GPU is lost' failure mode) is
@@ -4362,12 +4363,12 @@ def probe_capacity() -> list[dict]:
                 "freeMb": free_b // 1_048_576,
             }
             if kind == "cuda":
-                torch_free = row["freeMb"]
-                driver_free = _DRIVER_MEM.free_mib(_cuda_uuid(i)) if _capacity_driver_free_enabled() else None
-                if driver_free is not None:
-                    row["freeMb"] = min(torch_free, driver_free)
-                row["torchFreeMb"] = torch_free
-                row["driverFreeMb"] = driver_free
+                # #4995 — `freeMb` stays torch's per-process figure (placement,
+                # the eviction ladder and noCapacity all read it); the driver's
+                # reading rides alongside and is never substituted.
+                row["driverFreeMb"] = (
+                    _DRIVER_MEM.free_mib(_cuda_uuid(i)) if _capacity_driver_free_enabled() else None
+                )
             devices.append(row)
         except Exception:
             continue
@@ -4882,10 +4883,12 @@ def _load_pynvml():
 
 def _capacity_driver_free_enabled() -> bool:
     """#4995 — kill switch for the driver-wide free-VRAM reading in
-    `probe_capacity`. Default ON; `SIDECAR_CAPACITY_DRIVER_FREE=0` restores
-    torch's per-process figure alone (rows still carry `torchFreeMb` /
-    `driverFreeMb: null`, so the row shape never depends on the switch)."""
-    return os.environ.get("SIDECAR_CAPACITY_DRIVER_FREE", "1") != "0"
+    `probe_capacity`. Default ON; `SIDECAR_CAPACITY_DRIVER_FREE=0` turns the
+    reading off (CUDA rows still carry `driverFreeMb: null`, so the row shape
+    never depends on the switch).
+    Parsed with `_parse_bool`: `0`/`false`/`no`/`off` all disable it (a sidecar
+    started outside the server gets the raw string)."""
+    return _parse_bool(os.environ.get("SIDECAR_CAPACITY_DRIVER_FREE"), True)
 
 
 class _DriverMemReader:
@@ -4956,20 +4959,50 @@ class _DriverMemReader:
         return True
 
     def _rebuild_locked(self, now: float) -> None:
+        """Re-read NVML's card list. The map is marked stale again when the
+        build was empty or incomplete (a count error, a card whose handle or
+        UUID failed), so the next call past the throttle retries it instead of
+        trusting a short map forever."""
         handles: dict[str, Any] = {}
+        incomplete = False
         try:
-            for i in range(int(self._nvml.nvmlDeviceGetCount())):
+            count = int(self._nvml.nvmlDeviceGetCount())
+            for i in range(count):
                 try:
                     h = self._nvml.nvmlDeviceGetHandleByIndex(i)
                     handles[self._normalise(self._nvml.nvmlDeviceGetUUID(h))] = h
                 except Exception:
-                    continue  # one unreadable card must not hide the others
+                    incomplete = True  # one unreadable card must not hide the others
+            incomplete = incomplete or not handles
         except Exception:
-            pass
+            incomplete = True
         self._handles = handles
         self._built = True
-        self._stale = False
+        self._stale = incomplete
         self._last_build = now
+
+    def _handle_locked(self, uuid: Any) -> Any:
+        """The NVML handle for a torch UUID, or None. An unknown UUID marks the
+        map stale (a card added since the build) — still one rebuild per
+        throttle window. Caller holds the lock."""
+        if not uuid or str(uuid).startswith("idx-"):
+            return None
+        if not self._ensure_ready_locked():
+            return None
+        handle = self._handles.get(self._normalise(uuid))
+        if handle is None:
+            self._stale = True
+        return handle
+
+    def handle_for(self, uuid: Optional[str]) -> Any:
+        """The NVML device handle for a torch UUID (the same match
+        `free_mib` uses), or None when unknown / NVML unavailable. Never
+        raises."""
+        try:
+            with self._lock:
+                return self._handle_locked(uuid)
+        except Exception:
+            return None
 
     def warm(self) -> None:
         """Load the NVML DLL and build the map off the event loop (called via
@@ -4987,13 +5020,8 @@ class _DriverMemReader:
         """The card's driver-wide free VRAM in MiB, or None when unknown. Never
         raises."""
         try:
-            if not uuid or str(uuid).startswith("idx-"):
-                return None
-            key = self._normalise(uuid)
             with self._lock:
-                if not self._ensure_ready_locked():
-                    return None
-                handle = self._handles.get(key)
+                handle = self._handle_locked(uuid)
                 if handle is None:
                     return None
                 try:

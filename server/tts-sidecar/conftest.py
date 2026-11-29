@@ -44,7 +44,9 @@ os.environ.setdefault("SEG_CAPACITY_ADMISSION", "0")
 # every capacity-dependent test's `freeMb` depend on whatever else is holding
 # that card. Default it OFF suite-wide; test_driver_mem.py opts back in with a
 # FAKE NVML through the `_load_pynvml` seam.
-os.environ.setdefault("SIDECAR_CAPACITY_DRIVER_FREE", "0")
+# Hard-assigned (not setdefault): an exported `=1` in a developer shell must not
+# let the unpatched suite reach real NVML.
+os.environ["SIDECAR_CAPACITY_DRIVER_FREE"] = "0"
 
 
 def _qwen_weights_present() -> bool:

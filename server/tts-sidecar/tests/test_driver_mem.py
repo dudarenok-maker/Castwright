@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
+import time
 import types
 from pathlib import Path
 
@@ -32,9 +34,11 @@ class FakeNvml:
     library behaves. `cards` is a list of (uuid_without_prefix, free_mib) in
     NVML's own enumeration order."""
 
-    def __init__(self, cards, init_exc=None):
+    def __init__(self, cards, init_exc=None, sleep=0.0):
         self.cards = [list(c) for c in cards]
         self.init_exc = init_exc
+        self.sleep = sleep  # widens race windows in the concurrency test
+        self.count_exc = None  # nvmlDeviceGetCount raises while set
         self.refcount = 0
         self.init_calls = 0
         self.shutdown_calls = 0
@@ -43,6 +47,8 @@ class FakeNvml:
 
     def nvmlInit(self):
         self.init_calls += 1
+        if self.sleep:
+            time.sleep(self.sleep)
         if self.init_exc is not None:
             raise self.init_exc
         self.refcount += 1
@@ -59,6 +65,10 @@ class FakeNvml:
     def nvmlDeviceGetCount(self):
         self._live()
         self.count_calls += 1
+        if self.sleep:
+            time.sleep(self.sleep)
+        if self.count_exc is not None:
+            raise self.count_exc
         return len(self.cards)
 
     def nvmlDeviceGetHandleByIndex(self, i):
@@ -80,11 +90,32 @@ class FakeNvml:
         return []
 
 
-class RaisingNvml:
-    """Any attribute access is a failure — proves a code path never reaches NVML."""
+def _install_recorder(monkeypatch):
+    """Spy on every way into NVML: the `_load_pynvml` seam and the reader
+    singleton's `free_mib` / `handle_for` / `warm`. Returns the `touched` list;
+    a code path that must never reach NVML leaves it empty. (A raising fake
+    would not do: the reader swallows exceptions by design.)"""
+    touched: list[str] = []
 
-    def __getattr__(self, name):
-        raise AssertionError(f"NVML touched: {name}")
+    class SpyReader:
+        def free_mib(self, uuid):
+            touched.append("free_mib")
+            return None
+
+        def handle_for(self, uuid):
+            touched.append("handle_for")
+            return None
+
+        def warm(self):
+            touched.append("warm")
+
+    def spy_load():
+        touched.append("_load_pynvml")
+        return None
+
+    monkeypatch.setattr(main, "_load_pynvml", spy_load)
+    monkeypatch.setattr(main, "_DRIVER_MEM", SpyReader())
+    return touched
 
 
 class Clock:
@@ -222,11 +253,99 @@ def test_reader_never_raises_whatever_nvml_does(monkeypatch):
         def nvmlDeviceGetMemoryInfo(self, handle):
             raise ValueError("garbage")
 
-        def nvmlDeviceGetUUID(self, handle):
-            return object()  # not a str
-
+    # the UUID resolves to the queried key, so the raising call IS reached
     r = _reader(monkeypatch, Hostile([("aaaa", 1)]))
     assert r.free_mib("aaaa") is None
+
+    class BadUuid:
+        def __str__(self):
+            raise RuntimeError("no str")
+
+    assert r.free_mib(BadUuid()) is None  # raises before any NVML call
+    assert r.handle_for(BadUuid()) is None
+
+
+def test_empty_count_error_build_is_retried_after_the_throttle_window(monkeypatch):
+    nvml = FakeNvml([("aaaa", 5000)])
+    nvml.count_exc = RuntimeError("NVML_ERROR_UNKNOWN")
+    clock = Clock()
+    r = _reader(monkeypatch, nvml, clock)
+    assert r.free_mib("aaaa") is None
+    nvml.count_exc = None
+    clock.now += 5
+    assert r.free_mib("aaaa") is None  # inside the window: no rebuild yet
+    assert nvml.count_calls == 1
+    clock.now += 30
+    assert r.free_mib("aaaa") == 5000  # one rebuild, the figure appears
+    assert nvml.count_calls == 2
+
+
+def test_card_whose_handle_failed_at_build_is_retried_later(monkeypatch):
+    nvml = FakeNvml([("aaaa", 5000), ("bbbb", 3000)])
+    real = nvml.nvmlDeviceGetUUID
+    state = {"fail": True}
+
+    def flaky(handle):
+        if state["fail"] and handle[1] == 1:
+            raise RuntimeError("transient")
+        return real(handle)
+
+    nvml.nvmlDeviceGetUUID = flaky
+    clock = Clock()
+    r = _reader(monkeypatch, nvml, clock)
+    assert r.free_mib("aaaa") == 5000
+    assert r.free_mib("bbbb") is None
+    state["fail"] = False
+    clock.now += 31
+    assert r.free_mib("bbbb") == 3000
+
+
+def test_unknown_uuid_triggers_at_most_one_rebuild_per_window(monkeypatch):
+    nvml = FakeNvml([("aaaa", 5000)])
+    clock = Clock()
+    r = _reader(monkeypatch, nvml, clock)
+    assert r.free_mib("aaaa") == 5000
+    assert nvml.count_calls == 1
+    for _ in range(4):
+        assert r.free_mib("newcard") is None
+    assert nvml.count_calls == 1  # marked stale, but still inside the window
+    nvml.cards.append(["newcard", 900])  # a card appeared
+    clock.now += 31
+    assert r.free_mib("newcard") == 900
+    assert nvml.count_calls == 2
+    for _ in range(4):
+        assert r.free_mib("stillmissing") is None
+    assert nvml.count_calls == 2
+
+
+def test_concurrent_callers_init_once_and_never_raise(monkeypatch):
+    """The reader is hit from the event loop, threadpool threads (/capacity is a
+    sync def) and the warm-up thread at once: lazy init AND the rebuild sit under
+    one lock, so a slow fake sees exactly one init and one build."""
+    nvml = FakeNvml([("aaaa", 5000), ("bbbb", 3000)], sleep=0.05)
+    r = _reader(monkeypatch, nvml)
+    results: list = []
+    errors: list = []
+
+    def work():
+        try:
+            for _ in range(5):
+                results.append((r.free_mib("aaaa"), r.free_mib("bbbb")))
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    threads.append(threading.Thread(target=r.warm))
+    monkeypatch.setattr(main, "_cuda_device_count", lambda: 2)
+    monkeypatch.setattr(main, "_cuda_is_rocm", lambda: False)
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert nvml.init_calls == 1
+    assert nvml.count_calls == 1
+    assert set(results) == {(5000, 3000)}
 
 
 def test_warm_initialises_so_the_event_loop_never_pays_for_the_dll(monkeypatch):
@@ -313,19 +432,19 @@ def _cuda_rows(rows):
     return [r for r in rows if r["kind"] == "cuda"]
 
 
-def test_probe_takes_the_lower_of_torch_and_driver(monkeypatch):
+def test_probe_free_mb_stays_torch_when_driver_is_lower(monkeypatch):
     _wire_probe(monkeypatch, [7068], ["aaaa"], FakeNvml([("aaaa", 43)]))
     (row,) = _cuda_rows(main.probe_capacity())
     assert row == {
         "kind": "cuda", "index": 0, "label": "gpu0", "totalMb": 8192,
-        "freeMb": 43, "torchFreeMb": 7068, "driverFreeMb": 43,
+        "freeMb": 7068, "driverFreeMb": 43,
     }
 
 
-def test_probe_driver_higher_than_torch_keeps_torch(monkeypatch):
+def test_probe_free_mb_stays_torch_when_driver_is_higher(monkeypatch):
     _wire_probe(monkeypatch, [2000], ["aaaa"], FakeNvml([("aaaa", 7700)]))
     (row,) = _cuda_rows(main.probe_capacity())
-    assert (row["freeMb"], row["torchFreeMb"], row["driverFreeMb"]) == (2000, 2000, 7700)
+    assert (row["freeMb"], row["driverFreeMb"]) == (2000, 7700)
 
 
 def test_probe_matches_reversed_nvml_order_by_uuid(monkeypatch):
@@ -333,7 +452,7 @@ def test_probe_matches_reversed_nvml_order_by_uuid(monkeypatch):
     _wire_probe(monkeypatch, [8000, 8000], ["aaaa", "bbbb"], nvml)
     a, b = _cuda_rows(main.probe_capacity())
     assert (a["driverFreeMb"], b["driverFreeMb"]) == (6000, 100)
-    assert (a["freeMb"], b["freeMb"]) == (6000, 100)
+    assert (a["freeMb"], b["freeMb"]) == (8000, 8000)
 
 
 def test_probe_cuda_visible_devices_subset_torch_sees_one_nvml_sees_two(monkeypatch):
@@ -346,7 +465,7 @@ def test_probe_cuda_visible_devices_subset_torch_sees_one_nvml_sees_two(monkeypa
 def test_probe_idx_fallback_uuid_gets_no_nvml_figure(monkeypatch):
     _wire_probe(monkeypatch, [4000], ["idx-0"], FakeNvml([("aaaa", 10)]))
     (row,) = _cuda_rows(main.probe_capacity())
-    assert (row["freeMb"], row["torchFreeMb"], row["driverFreeMb"]) == (4000, 4000, None)
+    assert (row["freeMb"], row["driverFreeMb"]) == (4000, None)
 
 
 def test_probe_uuid_seam_returning_none_gets_no_nvml_figure(monkeypatch):
@@ -355,16 +474,16 @@ def test_probe_uuid_seam_returning_none_gets_no_nvml_figure(monkeypatch):
     assert row["driverFreeMb"] is None and row["freeMb"] == 4000
 
 
-def test_probe_pynvml_missing_gives_todays_rows_plus_null_driver(monkeypatch, caplog):
+def test_probe_pynvml_missing_gives_null_driver_and_one_log(monkeypatch, caplog):
     _wire_probe(monkeypatch, [4000], ["aaaa"], None)
     with caplog.at_level(logging.INFO, logger="sidecar"):
         main.probe_capacity()
         (row,) = _cuda_rows(main.probe_capacity())
-    assert (row["freeMb"], row["torchFreeMb"], row["driverFreeMb"]) == (4000, 4000, None)
+    assert (row["freeMb"], row["driverFreeMb"]) == (4000, None)
     assert len([m for m in caplog.messages if UNAVAILABLE_PREFIX in m]) == 1
 
 
-def test_probe_nvml_init_raising_gives_todays_rows_and_one_log(monkeypatch, caplog):
+def test_probe_nvml_init_raising_gives_null_driver_and_one_log(monkeypatch, caplog):
     nvml = FakeNvml([("aaaa", 10)], init_exc=RuntimeError("driver not loaded"))
     _wire_probe(monkeypatch, [4000], ["aaaa"], nvml)
     with caplog.at_level(logging.INFO, logger="sidecar"):
@@ -381,47 +500,85 @@ def test_probe_lost_gpu_nulls_only_that_row(monkeypatch):
     nvml.bad_handles.add(0)
     a, b = _cuda_rows(main.probe_capacity())
     assert (a["driverFreeMb"], a["freeMb"]) == (None, 8000)
-    assert (b["driverFreeMb"], b["freeMb"]) == (2000, 2000)
+    assert (b["driverFreeMb"], b["freeMb"]) == (2000, 8000)
+
+
+def test_probe_rows_minus_driver_key_identical_with_switch_on_and_off(monkeypatch):
+    """The 'admission unchanged' guarantee: placement, the preferred-hint
+    tolerance check and the eviction ladder all read `freeMb`, so the rows
+    without `driverFreeMb` must be byte-identical with the reader on and off,
+    whatever NVML says (lower, higher, missing)."""
+    states = [
+        ([7068], ["aaaa"], FakeNvml([("aaaa", 43)])),
+        ([2000], ["aaaa"], FakeNvml([("aaaa", 7700)])),
+        ([8000, 100], ["aaaa", "bbbb"], FakeNvml([("bbbb", 5), ("aaaa", 9000)])),
+        ([4000], ["idx-0"], FakeNvml([("aaaa", 10)])),
+    ]
+
+    def stripped(rows):
+        return [{k: v for k, v in r.items() if k != "driverFreeMb"} for r in rows]
+
+    for torch_free, uuids, nvml in states:
+        _wire_probe(monkeypatch, torch_free, uuids, nvml)
+        monkeypatch.setenv("SIDECAR_CAPACITY_DRIVER_FREE", "1")
+        on = main.probe_capacity()
+        monkeypatch.setenv("SIDECAR_CAPACITY_DRIVER_FREE", "0")
+        off = main.probe_capacity()
+        assert stripped(on) == stripped(off)
+        assert [r["freeMb"] for r in _cuda_rows(on)] == torch_free
 
 
 def test_probe_rocm_mps_cpu_rows_unchanged_and_never_touch_nvml(monkeypatch):
-    _wire_probe(monkeypatch, [3000], ["aaaa"], RaisingNvml(), kind_rocm=True)
+    _wire_probe(monkeypatch, [3000], ["aaaa"], None, kind_rocm=True)
+    touched = _install_recorder(monkeypatch)
     monkeypatch.setattr(main, "_mps_available", lambda: True)
     monkeypatch.setattr(main, "_host_mem_mb", lambda: (16000, 9000))
     rows = main.probe_capacity()
     assert rows[0] == {"kind": "rocm", "index": 0, "label": "gpu0", "totalMb": 8192, "freeMb": 3000}
     assert rows[1] == {"kind": "mps", "index": 0, "label": "apple-mps", "totalMb": 16000, "freeMb": 9000}
     assert rows[2] == {"kind": "cpu", "index": 0, "label": "cpu", "totalMb": 16000, "freeMb": 9000}
+    assert touched == []
 
 
 def test_probe_cpu_only_never_touches_nvml(monkeypatch):
-    _wire_probe(monkeypatch, [], [], RaisingNvml())
+    _wire_probe(monkeypatch, [], [], None)
+    touched = _install_recorder(monkeypatch)
     rows = main.probe_capacity()
     assert [r["kind"] for r in rows] == ["cpu"]
+    assert touched == []
 
 
-def test_probe_kill_switch_off_is_todays_rows_with_both_keys_and_no_nvml(monkeypatch):
-    _wire_probe(monkeypatch, [7068], ["aaaa"], RaisingNvml())
+def test_probe_kill_switch_off_never_calls_nvml(monkeypatch):
+    # NVML would report far LESS than torch: if it were read, driverFreeMb
+    # would be set; and init_calls proves no NVML call of any kind was made.
+    nvml = FakeNvml([("aaaa", 43)])
+    _wire_probe(monkeypatch, [7068], ["aaaa"], nvml)
     monkeypatch.setenv("SIDECAR_CAPACITY_DRIVER_FREE", "0")
     (row,) = _cuda_rows(main.probe_capacity())
     assert row == {
         "kind": "cuda", "index": 0, "label": "gpu0", "totalMb": 8192,
-        "freeMb": 7068, "torchFreeMb": 7068, "driverFreeMb": None,
+        "freeMb": 7068, "driverFreeMb": None,
     }
+    assert nvml.init_calls == 0 and nvml.count_calls == 0
 
 
-def test_kill_switch_defaults_on_when_unset(monkeypatch):
+def test_driver_free_default_on(monkeypatch):
+    """Precedent: test_capacity_admission_default_on — the production default is
+    ON; conftest's suite-wide 0 is cleared here."""
     monkeypatch.delenv("SIDECAR_CAPACITY_DRIVER_FREE", raising=False)
     assert main._capacity_driver_free_enabled() is True
-    monkeypatch.setenv("SIDECAR_CAPACITY_DRIVER_FREE", "0")
+
+
+@pytest.mark.parametrize("raw", ["0", "false", "FALSE", "no", "off", " Off "])
+def test_driver_free_disabled_forms(monkeypatch, raw):
+    monkeypatch.setenv("SIDECAR_CAPACITY_DRIVER_FREE", raw)
     assert main._capacity_driver_free_enabled() is False
 
 
-def test_suite_default_is_kill_switch_off(monkeypatch):
-    """conftest.py defaults the switch to 0 so no other test sees real NVML on a
-    GPU box. (This file's autouse fixture flips it on; re-read the conftest.)"""
-    src = (SIDECAR_ROOT / "conftest.py").read_text(encoding="utf-8")
-    assert 'os.environ.setdefault("SIDECAR_CAPACITY_DRIVER_FREE", "0")' in src
+@pytest.mark.parametrize("raw", ["1", "true", "yes", "on", "", "garbage"])
+def test_driver_free_enabled_forms(monkeypatch, raw):
+    monkeypatch.setenv("SIDECAR_CAPACITY_DRIVER_FREE", raw)
+    assert main._capacity_driver_free_enabled() is True
 
 
 # ------------------------------------------------- the do-not-touch regression
@@ -431,9 +588,9 @@ def test_hard_recycle_guard_paths_never_reach_nvml(monkeypatch):
     """`_sample_card`, `_enumerate_cuda_devices`, `DeviceLedger` and
     `_check_per_card_ceilings` feed the hard-recycle free-floor guard and MUST
     stay on torch: feeding them NVML would recycle a sidecar that holds nothing
-    whenever another program fills the card."""
-    monkeypatch.setattr(main, "_load_pynvml", lambda: RaisingNvml())
-    monkeypatch.setattr(main, "_DRIVER_MEM", main._DriverMemReader(clock=Clock()))
+    whenever another program fills the card. A recorder (not a raising fake -
+    the reader swallows exceptions by design) proves zero touches."""
+    touched = _install_recorder(monkeypatch)
     monkeypatch.setenv("SIDECAR_VRAM_FREE_FLOOR_MB", "1024")
 
     def props(i):
@@ -451,3 +608,4 @@ def test_hard_recycle_guard_paths_never_reach_nvml(monkeypatch):
     ledger = main.DeviceLedger(tm)
     breach = main._check_per_card_ceilings(ledger, tm)
     assert breach is not None and breach["reason"] == "driver_free_floor"
+    assert touched == []
