@@ -64,8 +64,9 @@
    5.A) and adds no state.json field.
 
    Accepted residual: an in-process edits-write failure WITHOUT a crash leaves
-   the old-keyed edits until the next restructure of that book or the next
-   server start. A client save of manuscript-edits.json in that window changes
+   the old-keyed edits until the next restructure of that book, the next
+   analysis registration of that book (`consumeRestructureEditsJournal`), or the
+   next server start. A client save of manuscript-edits.json in that window changes
    the sha, so the journal is then discarded rather than applied. */
 
 import { readFile, unlink } from 'node:fs/promises';
@@ -248,7 +249,9 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
 }
 
 /** #3506 pass 3 — why an analysis run was not registered: the book's pending
-    journal could not be consumed. Path-free, so the route may show it. */
+    journal could not be consumed. Path-free, but neither analysis route shows it: both answer the generic
+    "Could not start the analysis.", so this sentence reaches only the server
+    log. */
 export class PendingRestructureJournalError extends Error {
   constructor() {
     super("This book's last chapter change could not be finished. Try again in a moment.");
@@ -299,7 +302,7 @@ export interface ReplayAllResult {
     start. Covers the crash case: the process died between the restructure's
     state.json write and its manuscript-edits.json write. A book with a running
     job or a held restructure gate is skipped and its journal left for the next
-    start or the next restructure of that book. Lock order (CLAUDE.md):
+    start, the next restructure, or the next analysis registration of that book (`runBookJob`). Lock order (CLAUDE.md):
     book-op -> restructure-gate -> book -> state-json; a throw for one book is
     recorded and the walk continues. */
 export async function replayAllRestructureEditsJournals(): Promise<ReplayAllResult> {

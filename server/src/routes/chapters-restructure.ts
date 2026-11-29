@@ -640,7 +640,7 @@ async function applyRestructureClaimed(
     // backup) -> manuscript-edits.json -> journal cleared -> in-memory hints ->
     // audio ops -> analysis cache.
     // An interrupted restructure (a crash, or the edits write throwing) leaves the
-    // journal. The next restructure of the book, or the next server start, replays
+    // journal. The next restructure of the book, the next analysis run's registration (`runBookJob`), or the next server start, replays
     // it and redoes the edits rewrite (#4227, workspace/restructure-edits-journal.ts),
     // then rebuilds the analysis cache with the chapter-key remap the journal
     // carries (#3506). The in-memory record, audio ops and pending reconcile after
