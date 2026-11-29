@@ -12999,8 +12999,15 @@ export interface operations {
             };
             /**
              * @description Target directory already exists and onConflict='fail' (or an
-             *     overwrite's target stopped being the book it named). The body
-             *     names no path.
+             *     overwrite's target stopped being the book it named), answered as
+             *     `{ error: bundle_conflict, message }`. The body names no path.
+             *     Also `{ error, code: book_busy }` when an overwrite's target has a
+             *     long job registered, and `{ error, code: take_repair_pending }`
+             *     (#4320): before an overwrite replaces `state.json` it finishes the
+             *     target's pending chapter-take journals, and one of them has audio
+             *     files that cannot be moved into place. A fixed, path-free sentence;
+             *     nothing was replaced. Close any program using the book's folder,
+             *     check free disk space and the folder's permissions, and retry.
              */
             409: {
                 headers: {
@@ -13008,8 +13015,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        error?: string;
                         /** @enum {string} */
-                        error?: "bundle_conflict";
+                        code?: "book_busy" | "take_repair_pending";
+                        message?: string;
+                    };
+                };
+            };
+            /**
+             * @description `{ error: portable_import_failed, message }`. `message` is a fixed,
+             *     path-free sentence. For an overwrite refused because a pending
+             *     chapter-take journal could not be recorded, or because two journals
+             *     claim one chapter (#4320), it says which, and nothing was replaced.
+             */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error?: string;
                         message?: string;
                     };
                 };

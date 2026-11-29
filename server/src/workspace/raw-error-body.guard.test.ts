@@ -150,7 +150,7 @@ const ALLOWED = new Map<string, { count: number; why: string }>([
   ['routes/backup.ts', { count: 2, why: 'two sites: a status variable that is 404/409/400 only, with fixed BackupRestoreError sentences; and the BookTakesError 500, which only bookTakeFailure builds, from TAKE_JOURNAL_CONFLICT_ERROR (move and record steps never carry the raw error: a move step is TakeRepairPendingError, a record step is requestFailureMessageFs(err, FS_FAILURE_REQUEST_ERROR), all fixed path-free sentences)' }],
   ['routes/cast-link-prior.ts', { count: 1, why: '.message of a freshly built RetryableForkError carrying a literal sentence, not a caught error' }],
   ['routes/cover.ts', { count: 1, why: 'UploadError status variable is 413/415/400 only; message is a fixed validation sentence' }],
-  ['routes/exports-portable.ts', { count: 1, why: 'BookStateUnreadableError.message is deliberately path-free (#3714 review pass 4); else fixed sentence' }],
+  ['routes/exports-portable.ts', { count: 1, why: 'BookStateUnreadableError.message is deliberately path-free (#3714 review pass 4), and BookTakesError.message is a fixed or fs-curated sentence (#4320); else fixed sentence' }],
 ]);
 
 describe('raw caught-error message in a 5xx body — static guard (#3702)', () => {

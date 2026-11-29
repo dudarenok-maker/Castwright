@@ -66,6 +66,7 @@ import { canonicalDirKey } from '../workspace/book-dir-key.js';
 import {
   TAKE_JOURNAL_CONFLICT_ERROR,
   TakeRepairPendingError,
+  BookTakesError,
   classifyReplayFailure,
   listBundleTakes,
   listTakeJournals,
@@ -146,7 +147,7 @@ function replayRefusal(err: unknown): unknown {
     failure === 'conflict'
       ? TAKE_JOURNAL_CONFLICT_ERROR
       : requestFailureMessageFs(err, FS_FAILURE_REQUEST_ERROR);
-  return new Error(message, { cause: err });
+  return new BookTakesError(message, err);
 }
 
 /* #4320 (R5-5, R6-7, R8-5) -- finish the target's pending take journals before
