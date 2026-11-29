@@ -1,6 +1,8 @@
-/* #4568 — a bounded wait for any in-flight voice design or variant mint to finish, for a
-   render to take before it evicts Qwen (the sidecar's Qwen unload takes the design's
-   models with it). It only waits and reports; what to do on a timeout is the caller's. */
+/* #4568 — a bounded wait for any in-flight voice design to finish, for a render to take
+   before it evicts Qwen (the sidecar's Qwen unload takes the design's models with it).
+   A variant mint is not waited on: `/unload {engine:'qwen'}` nulls only `_base` (0.6B)
+   and `_design`, and a mint reads the 1.7B base and re-ensures the 0.6B itself. It only
+   waits and reports; what to do on a timeout is the caller's. */
 import { inFlightDesignMintCounts } from '../gpu/active-generation-gate.js';
 
 /* 180 s: a voice design is a minutes-scale op, and the Qwen evict sits inside
@@ -10,21 +12,21 @@ import { inFlightDesignMintCounts } from '../gpu/active-generation-gate.js';
 export const QWEN_EVICT_DESIGN_WAIT_MS = 180_000;
 export const QWEN_EVICT_DESIGN_POLL_MS = 1_000;
 
-export interface DesignMintWaitOpts {
+export interface DesignWaitOpts {
   signal?: AbortSignal;
   timeoutMs?: number;
   pollMs?: number;
   /** Test seam; defaults to the leaf gate's `inFlightDesignMintCounts`. A render is
-      neither a design nor a mint, so any count above zero is another op's. */
+      not a design, so any `design` count above zero is another op's. */
   counts?: () => { design: number; mint: number };
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   now?: () => number;
 }
 
-export interface DesignMintWaitResult {
-  /** True when at least one design or mint was in flight on entry. */
+export interface DesignWaitResult {
+  /** True when at least one voice design was in flight on entry. */
   waited: boolean;
-  /** True when the bound elapsed with a design or mint still in flight. */
+  /** True when the bound elapsed with a voice design still in flight. */
   timedOut: boolean;
   waitedMs: number;
 }
@@ -54,11 +56,11 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** Resolves when no voice design or variant mint is in flight, or when `timeoutMs`
+/** Resolves when no voice design is in flight, or when `timeoutMs`
     elapses, and reports which. Rejects with the signal's reason if aborted. */
-export async function waitForDesignMintIdle(
-  opts: DesignMintWaitOpts = {},
-): Promise<DesignMintWaitResult> {
+export async function waitForDesignIdle(
+  opts: DesignWaitOpts = {},
+): Promise<DesignWaitResult> {
   const {
     signal,
     timeoutMs = QWEN_EVICT_DESIGN_WAIT_MS,
@@ -67,10 +69,7 @@ export async function waitForDesignMintIdle(
     sleep = abortableSleep,
     now = Date.now,
   } = opts;
-  const busy = () => {
-    const { design, mint } = counts();
-    return design > 0 || mint > 0;
-  };
+  const busy = () => counts().design > 0;
 
   if (signal?.aborted) throw abortRejection(signal);
   if (!busy()) return { waited: false, timedOut: false, waitedMs: 0 };

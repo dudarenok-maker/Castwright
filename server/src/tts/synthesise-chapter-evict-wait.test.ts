@@ -1,11 +1,11 @@
-/* #4568 — the Coqui-phase Qwen eviction waits, bounded, for a live voice design or
-   variant mint to finish (the sidecar's Qwen unload takes the design's models with
+/* #4568 — the Coqui-phase Qwen eviction waits, bounded, for a live voice design to finish
+   (the sidecar's Qwen unload takes the design's models with
    it), and evicts anyway once the bound elapses. The helper's own timing is pinned in
    qwen-evict-wait.test.ts; here it is mocked, and what is pinned is the wiring at both
    call sites: the resolver pre-pass and the render phase. */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { synthesiseChapter, type CastCharacter } from './synthesise-chapter.js';
-import { QWEN_EVICT_DESIGN_WAIT_MS, type DesignMintWaitOpts } from './qwen-evict-wait.js';
+import { QWEN_EVICT_DESIGN_WAIT_MS, type DesignWaitOpts } from './qwen-evict-wait.js';
 import type { ResolveDesignedVoiceDeps } from './clone-voice-resolver.js';
 import type { SentenceOutput } from '../handoff/schemas.js';
 import type { SynthesizeInput, SynthesizeOutput, TtsProvider } from './index.js';
@@ -20,7 +20,7 @@ vi.mock('undici', async (importOriginal) => {
 });
 vi.mock('./qwen-evict-wait.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./qwen-evict-wait.js')>();
-  return { ...actual, waitForDesignMintIdle: waitMock };
+  return { ...actual, waitForDesignIdle: waitMock };
 });
 
 /* Every observable step, in the order it happened. */
@@ -147,7 +147,7 @@ describe.each([
   { site: 'resolver pre-pass', chapter: prePassChapter, afterUnload: 'derive' },
   { site: 'render phase', chapter: renderPhaseChapter, afterUnload: 'synth:coqui' },
 ])('synthesiseChapter — wait before the Qwen eviction, $site (#4568)', (c) => {
-  it('posts /unload only after the busy design/mint wait resolved, and logs the wait', async () => {
+  it('posts /unload only after the busy design wait resolved, and logs the wait', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     waitMock.mockImplementation(async () => {
@@ -171,7 +171,7 @@ describe.each([
     expect(order.filter((s) => s === 'unload:qwen')).toHaveLength(1);
     expect(info).toHaveBeenCalledWith(
       expect.stringContaining(
-        'qwen evict for coqui phase: waited 1234ms for an in-flight voice design/mint to finish',
+        'qwen evict for coqui phase: waited 1234ms for an in-flight voice design to finish',
       ),
     );
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('qwen evict for coqui phase'));
@@ -201,7 +201,7 @@ describe.each([
     expect(info).not.toHaveBeenCalledWith(expect.stringContaining('qwen evict for coqui phase'));
   });
 
-  it('logs nothing about the wait when no design or mint was in flight', async () => {
+  it('logs nothing about the wait when no design was in flight', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     waitMock.mockResolvedValue({ waited: false, timedOut: false, waitedMs: 0 });
@@ -220,7 +220,7 @@ describe.each([
     let seen: AbortSignal | undefined;
     /* Rejects only through the signal it is handed, as the real helper does: an
        unforwarded signal leaves `seen` unaborted. */
-    waitMock.mockImplementation(({ signal }: DesignMintWaitOpts = {}) => {
+    waitMock.mockImplementation(({ signal }: DesignWaitOpts = {}) => {
       seen = signal;
       return new Promise((_resolve, reject) => {
         signal?.addEventListener('abort', () => reject(signal.reason), { once: true });

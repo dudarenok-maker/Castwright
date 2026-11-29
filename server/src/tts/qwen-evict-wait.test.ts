@@ -1,12 +1,12 @@
-/* #4568 — the bounded wait a render performs for another op's voice design or variant
-   mint before it evicts Qwen. Clock, sleep and counts are injected; nothing here sleeps
+/* #4568 — the bounded wait a render performs for another op's voice design
+   before it evicts Qwen. Clock, sleep and counts are injected; nothing here sleeps
    for real. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   QWEN_EVICT_DESIGN_POLL_MS,
   QWEN_EVICT_DESIGN_WAIT_MS,
-  waitForDesignMintIdle,
+  waitForDesignIdle,
 } from './qwen-evict-wait.js';
 
 /** A fake clock whose `sleep` only advances time and counts the calls. */
@@ -23,7 +23,7 @@ function fakeClock() {
   };
 }
 
-describe('waitForDesignMintIdle', () => {
+describe('waitForDesignIdle', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -31,7 +31,7 @@ describe('waitForDesignMintIdle', () => {
   it('(1) does not wait when nothing is in flight', async () => {
     const clock = fakeClock();
 
-    const result = await waitForDesignMintIdle({
+    const result = await waitForDesignIdle({
       counts: () => ({ design: 0, mint: 0 }),
       sleep: clock.sleep,
       now: clock.now,
@@ -44,7 +44,7 @@ describe('waitForDesignMintIdle', () => {
   it('(2) polls until a design that is busy for 3 polls goes idle', async () => {
     const clock = fakeClock();
 
-    const result = await waitForDesignMintIdle({
+    const result = await waitForDesignIdle({
       counts: () => ({ design: clock.sleeps.length < 3 ? 1 : 0, mint: 0 }),
       sleep: clock.sleep,
       now: clock.now,
@@ -61,7 +61,7 @@ describe('waitForDesignMintIdle', () => {
   it('(3) gives up once the bound elapses while still busy', async () => {
     const clock = fakeClock();
 
-    const result = await waitForDesignMintIdle({
+    const result = await waitForDesignIdle({
       timeoutMs: 2_500,
       pollMs: 1_000,
       counts: () => ({ design: 1, mint: 0 }),
@@ -76,24 +76,24 @@ describe('waitForDesignMintIdle', () => {
     expect(clock.sleeps).toEqual([1_000, 1_000, 500]);
   });
 
-  it('(4) waits on a mint alone', async () => {
+  it('(4) does not wait on a variant mint alone: the Qwen unload leaves its models', async () => {
     const clock = fakeClock();
 
-    const result = await waitForDesignMintIdle({
-      counts: () => ({ design: 0, mint: clock.sleeps.length < 2 ? 1 : 0 }),
+    const result = await waitForDesignIdle({
+      counts: () => ({ design: 0, mint: 1 }),
       sleep: clock.sleep,
       now: clock.now,
     });
 
-    expect(result).toMatchObject({ waited: true, timedOut: false });
-    expect(clock.sleeps).toHaveLength(2);
+    expect(result).toEqual({ waited: false, timedOut: false, waitedMs: 0 });
+    expect(clock.sleeps).toEqual([]);
   });
 
   it('(5) rejects with an AbortError when aborted during the wait', async () => {
     const clock = fakeClock();
     const controller = new AbortController();
 
-    const pending = waitForDesignMintIdle({
+    const pending = waitForDesignIdle({
       signal: controller.signal,
       timeoutMs: 5_000,
       counts: () => ({ design: 1, mint: 0 }),
@@ -111,7 +111,7 @@ describe('waitForDesignMintIdle', () => {
   });
 
   it('(6) resolves at once with the real defaults when nothing is registered', async () => {
-    await expect(waitForDesignMintIdle()).resolves.toEqual({
+    await expect(waitForDesignIdle()).resolves.toEqual({
       waited: false,
       timedOut: false,
       waitedMs: 0,
@@ -123,7 +123,7 @@ describe('waitForDesignMintIdle', () => {
     controller.abort();
 
     await expect(
-      waitForDesignMintIdle({
+      waitForDesignIdle({
         signal: controller.signal,
         counts: () => ({ design: 0, mint: 0 }),
       }),
@@ -133,7 +133,7 @@ describe('waitForDesignMintIdle', () => {
   it('the default sleep rejects as soon as the signal fires, mid-poll', async () => {
     vi.useFakeTimers();
     const controller = new AbortController();
-    const pending = waitForDesignMintIdle({
+    const pending = waitForDesignIdle({
       signal: controller.signal,
       counts: () => ({ design: 1, mint: 0 }),
     });
@@ -147,7 +147,7 @@ describe('waitForDesignMintIdle', () => {
 
   it('the default sleep and clock run the wait to its default bound', async () => {
     vi.useFakeTimers();
-    const pending = waitForDesignMintIdle({ counts: () => ({ design: 1, mint: 0 }) });
+    const pending = waitForDesignIdle({ counts: () => ({ design: 1, mint: 0 }) });
 
     await vi.advanceTimersByTimeAsync(QWEN_EVICT_DESIGN_WAIT_MS);
 

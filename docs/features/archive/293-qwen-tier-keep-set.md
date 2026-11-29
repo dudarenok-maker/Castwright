@@ -469,7 +469,7 @@ the tier this run is about to keep.
 - **An unstamped pending entry's tier is an estimate** (§2.6).
 - **Other books' score passes** are skipped around, never unioned.
 - **The third evictor, outside this design** (§8): the Coqui-phase Qwen
-  eviction now waits, bounded (180 s), for another op's design or mint, then
+  eviction now waits, bounded (180 s), for another op's voice design, then
   evicts anyway and logs it (#4568, owner decision 2026-11-28).
 
 ### 3.6 Multi-sidecar and per-device
@@ -792,7 +792,7 @@ reproduced.
    `/unload { engine: 'qwen' }` with no check of other work, so by §3.0 each
    could break a live design on any book. Since #4568 (owner decision
    2026-11-28) the Coqui-phase Qwen eviction now waits, bounded (180 s), for
-   another op's design or mint, then evicts anyway and logs it.
+   another op's voice design, then evicts anyway and logs it.
 2. **That call does not unload the 1.7B base.** With no `model` it runs
    `QwenEngine.unload()` (`main.py:12214-12217`), which nulls `_base` and
    `_design` only (`:7658-7660`). A mixed Coqui + Qwen-1.7B chapter loads
