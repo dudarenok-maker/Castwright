@@ -251,6 +251,15 @@ export async function evictEndpointsOnDevice(
               }
               break;
             }
+            /* The first POST answered but ate the phase's budget: a retry would run on a 1 ms floor, abort, and
+               be recorded as a failed unload although the server answered. Send nothing, record nothing, and
+               hand the slot back like the busy case above. */
+            if (limits && postTimeoutMs() <= 0) {
+              attempted--;
+              attemptedEndpoints?.delete(key);
+              outOfTime = true;
+              break;
+            }
             console.info(`[gpu] analyzer endpoint "${endpoint.name}" wants instance_id to unload ${model}; retrying in that form`);
             res = await post({ instance_id: model });
             readBody = undefined;
