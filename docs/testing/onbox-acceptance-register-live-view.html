@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="171" data-publish-id="7c87e547474b"></div>
+  <div hidden data-published-as="171" data-publish-id="424ef21e038d"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">77</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">78</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">6</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -209,7 +209,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->48<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->49<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->8<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -225,7 +225,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">48 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">49 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -985,7 +985,24 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A135</span><span class="iname">An analyzer endpoint&#39;s Unload URL frees a router-mode llama-server&#39;s model, and a mistyped one shows as not unloaded</span><span class="risk">single GPU card, a router-mode llama-server (<code>--models-preset</code>) with a GPU-backed model, and the TTS sidecar</span><span class="chev">&#8250;</span></summary>
+      <summary><span class="num">A135</span><span class="iname">A pre-1.15 Coqui install gets its text-splitting packages at server start, before the sidecar</span><span class="risk">the GPU box (Windows), a real sidecar venv with Coqui installed; no GPU needed for the install itself</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>At server start, before it spawns the sidecar, the server runs <code>python server/tts-sidecar/text_split_deps.py</code> in the venv (a presence check of <code>spacy</code>, <code>sudachipy</code> and <code>sudachidict_core</code> via <code>find_spec</code>, plus a pip RECORD check, about 0.7 s measured and about 1 s on a loaded box; a full import would cost about 13 s on every boot; a package directory that is empty or half-extracted, or whose distribution has no pip RECORD, reads as missing). If Coqui is installed and any is missing, it runs <code>node server/tts-sidecar/scripts/install-coqui.mjs --extras-only</code> (the same pip step the full installer runs, no weights, no sidecar hold), re-checks with a real import (<code>text_split_deps.py --import</code>, reporting <code>failed</code> if anything still does not import, with the module names and the error in the log, and leaving a marker <code>&lt;venv&gt;\.coqui-extras-check-failed.json</code>; while the marker exists the next boot uses the real import check instead of the presence check, so a broken install is retried, and the marker is removed once a real import succeeds) and then starts the sidecar. The venv is resolved through <code>SIDECAR_VENV_DIR</code> when set (the versioned-directory layout). The automated tests prove the trigger with injected fakes and the notice; they cannot prove a real pip install into a real venv. Logs: <code>logs/server.log</code> (lines starting <code>[coqui-extras]</code>) and <code>logs/tts.err.log</code>.</p>
+        <ul>
+        <li><strong>Make the venv look pre-1.15.</strong> Stop the app. Run <code>server\tts-sidecar\.venv\Scripts\python.exe -m pip uninstall -y spacy sudachipy sudachidict-core</code>, then confirm <code>server\tts-sidecar\.venv\Scripts\python.exe server\tts-sidecar\text_split_deps.py</code> prints the missing names and exits 1. Coqui itself stays installed.</li>
+        <li><strong>The install runs before the sidecar, once.</strong> Start with <code>npm start</code>. <code>logs/server.log</code> must show the <code>[coqui-extras]</code> &#8220;installing before the sidecar starts&#8221; line, then &#8220;text-splitting packages installed&#8221;, and only then the sidecar&#39;s boot lines. While it runs, <code>GET /api/sidecar/health</code> must carry <code>coquiExtras.status: &quot;installing&quot;</code> and the app must show the amber &#8220;Adding the Coqui text-splitting packages&#8221; line; afterwards it reads <code>installed</code> (emerald). Record how long boot was delayed (about a minute is expected). The probe script must now exit 0.</li>
+        <li><strong>A long line now splits.</strong> Render or preview a line well past the Coqui character limit, in English and in Japanese. <code>logs/tts.err.log</code> must not show the <code>enable_text_splitting=False</code> fallback warning for it, and the audio must not be cut short.</li>
+        <li><strong>The next start does nothing.</strong> Restart: no <code>[coqui-extras]</code> install line and no boot delay (the presence probe is a fraction of a second; time <code>server\tts-sidecar\.venv\Scripts\python.exe server\tts-sidecar\text_split_deps.py</code> and record it).</li>
+        <li><strong>The versioned-directory layout installs too.</strong> Start through <code>launch.mjs</code> from an install with the venv in <code>&lt;install&gt;\venv</code> (so <code>SIDECAR_VENV_DIR</code> is set and the release folder has no <code>.venv</code>), with the packages uninstalled from that venv. The <code>[coqui-extras]</code> install line must appear and the packages must land in <code>&lt;install&gt;\venv</code>, not in a new <code>.venv</code>. Then the same restart must do nothing.</li>
+        <li><strong>A failure still starts Coqui.</strong> Uninstall the packages again and break the install (offline, or make pip fail). The server must log <code>[coqui-extras] install failed</code>, the sidecar must still start and Coqui render as before, and the app must show the amber &#8220;Could not add the Coqui text-splitting packages&#8221; alert (the raw error stays in the log). Restore the network and restart: it retries and succeeds.</li>
+        <li><strong>A package that is present but broken is retried, not forgotten.</strong> With the packages installed, rename a <code>.pyd</code> inside <code>site-packages\sudachipy\</code> so it no longer imports, then start: the presence check passes, so nothing installs and nothing is logged (the marker does not cover this, because the check never ran). Instead uninstall <code>sudachidict-core</code> and create an empty <code>site-packages\sudachidict_core\</code> directory, then start: the empty directory must read as missing and the install must run and put the real files in. For the marker itself, break the import after a successful pip run (leave <code>sudachipy</code> unimportable while pip still lists it, so pip reports &#8220;already satisfied&#8221;): the log must show <code>[coqui-extras] install finished but the text-splitting packages still cannot be imported:</code> followed by the module name and the error, the file <code>&lt;venv&gt;\.coqui-extras-check-failed.json</code> must exist and the amber alert must show. Restart: the <code>[coqui-extras]</code> install line must appear again, this time running <code>pip install --ignore-installed --no-deps spacy==&lt;v&gt; SudachiPy==&lt;v&gt; SudachiDict-core==&lt;v&gt;</code> at the versions already installed (the marker makes the retry reinstall those three in place, so pip does not stop at &#8220;already satisfied&#8221; and does not re-resolve any other package), which must replace the broken <code>sudachipy</code> and leave the packages importable; the marker must then be gone. Save <code>pip freeze</code> before and after the retry: only those three lines may differ, and numpy&#8217;s version in particular must be unchanged. Coqui must still load and render a line afterwards (<code>python -c &quot;import TTS.tts.models.xtts&quot;</code> exits 0, then render one Coqui line), which the import check on the three packages alone cannot show. If the retry cannot repair it, the marker stays. Fix the package and restart once more: the log must say the packages now import cleanly, and the marker must be gone.</li>
+        <li><strong>A server that does not auto-start the sidecar leaves the venv alone.</strong> With Auto-start sidecar off (or a sidecar already listening on the port) and the packages missing: no <code>[coqui-extras]</code> install line and the venv unchanged. Re-enable and restart to confirm it then installs.</li>
+        </ul>
+        <p class="src">the GPU box on Windows with the real sidecar venv and Coqui installed; stop every other worktree&#39;s sidecar first (the &#8220;already listening&#8221; check sees one port only, so with the venv junctioned into several worktrees it cannot see another worktree&#39;s live sidecar, and step 1&#39;s uninstall would pull packages out from under it) &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/4961">#4961</a> &#183; criteria in this row</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A136</span><span class="iname">An analyzer endpoint&#39;s Unload URL frees a router-mode llama-server&#39;s model, and a mistyped one shows as not unloaded</span><span class="risk">single GPU card, a router-mode llama-server (<code>--models-preset</code>) with a GPU-backed model, and the TTS sidecar</span><span class="chev">&#8250;</span></summary>
       <div class="body">
         <p>The automated tests prove the unload POST&#39;s shape against fakes and sockets: the JSON body <code>{"model": "&lt;id&gt;"}</code>, a 404 or a 200 with an <code>error</code> body counted as a failure, and the model staying in the served set. The measured table behind it (llama-server build 12823, llama-swap v277) was CPU-only, so nothing has watched Castwright&#39;s unload give VRAM back on a real card.</p>
         <ul>

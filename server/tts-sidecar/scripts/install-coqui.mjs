@@ -29,6 +29,15 @@
 //
 // Idempotent: from_pretrained / TTS() is a no-op when the model dir already has
 // the weights.
+//
+// `--extras-only` (#4961): run ONLY the third pip step (CJK phonemizers + spacy +
+// SudachiPy) and exit — no coqui-tts install, no clone-path verify, no ~1.8 GB
+// prefetch. The server runs this at boot, BEFORE the sidecar is spawned, on a
+// Coqui install made before 1.15 that lacks the text-splitting packages
+// (server/src/tts/coqui-extras-autoinstall.ts). With `--force-reinstall` it instead
+// reinstalls only spacy/SudachiPy/SudachiDict-core, at their installed versions,
+// `--ignore-installed --no-deps` (see coquiExtrasPipSteps): the server passes it
+// only when a previous boot's post-install check failed (a present-but-broken install).
 
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -44,13 +53,21 @@ function step(msg) {
   process.stdout.write(`[install-coqui] ${msg}\n`);
 }
 
-function findVenvPython() {
+// #4961 review S1: the versioned-directory layout keeps the venv at
+// SIDECAR_VENV_DIR (launch.mjs sets it; the server's spawn inherits it) and ships
+// no `.venv` in the release folder — the same override the server's
+// resolveSidecarVenvDir honours. When set it is authoritative: no fallback.
+export function venvDir(env = process.env) {
+  return env.SIDECAR_VENV_DIR || join(SIDECAR_DIR, '.venv');
+}
+
+export function findVenvPython(env = process.env) {
   const candidates =
     process.platform === 'win32'
-      ? ['.venv/Scripts/python.exe', '.venv/Scripts/python']
-      : ['.venv/bin/python', '.venv/bin/python3'];
+      ? ['Scripts/python.exe', 'Scripts/python']
+      : ['bin/python', 'bin/python3'];
   for (const rel of candidates) {
-    const abs = join(SIDECAR_DIR, ...rel.split('/'));
+    const abs = join(venvDir(env), ...rel.split('/'));
     if (existsSync(abs)) return abs;
   }
   return null;
@@ -181,6 +198,52 @@ export function coquiPipInstallSteps(constraints) {
   ];
 }
 
+// The three distributions the presence probe (text_split_deps.py) checks; the
+// retry below reinstalls exactly these (#4961 N5).
+export const TEXT_SPLIT_RETRY_DISTS = ['spacy', 'SudachiPy', 'SudachiDict-core'];
+
+/**
+ * #4961 — the pip steps `--extras-only` runs: just the CJK phonemizers + spacy +
+ * SudachiPy step above (the last entry of {@link coquiPipInstallSteps}, taken by
+ * reference so the two can never drift). Pure + exported for the same reason.
+ *
+ * `retryPins` (the boot retry after a failed post-install check) is the
+ * `<dist>==<version>` list `text_split_deps.py --versions` printed. The retry then
+ * reinstalls ONLY those distributions, at the versions already installed, with
+ * `--ignore-installed --no-deps`: pip never re-resolves the dependency closure
+ * (`--force-reinstall` did, and upgraded numpy past numba's ceiling, which broke
+ * Coqui, #4961 N5), and `--ignore-installed` repairs a dist-info that has no RECORD,
+ * which `--force-reinstall` cannot uninstall. A distribution with no installed
+ * version is not pinned; for it (or when nothing is installed) the retry falls back
+ * to the normal extras step, with no force flag. A first-time install passes no pins.
+ */
+export function coquiExtrasPipSteps(constraints, { retryPins } = {}) {
+  const [extras] = coquiPipInstallSteps(constraints).slice(-1);
+  if (!retryPins) return [extras];
+  const pinned = new Set(retryPins.map((p) => p.split('==')[0].toLowerCase()));
+  const steps = [];
+  if (retryPins.length > 0) {
+    steps.push({
+      label: 'Reinstalling the installed text-splitting packages in place (no dependency changes)...',
+      args: ['-m', 'pip', 'install', '--ignore-installed', '--no-deps', ...retryPins],
+      failMsg:
+        'FAIL: pip reinstall of spacy/SudachiPy/SudachiDict-core failed. Coqui and its '
+        + 'dependencies were not touched; check the sidecar venv is writable.',
+    });
+  }
+  if (TEXT_SPLIT_RETRY_DISTS.some((d) => !pinned.has(d.toLowerCase()))) steps.push(extras);
+  return steps;
+}
+
+/** Parse `text_split_deps.py --versions` stdout into the `<dist>==<version>` pins the retry accepts. */
+export function parseRetryPins(stdout) {
+  const allowed = new Set(TEXT_SPLIT_RETRY_DISTS);
+  return String(stdout)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /^[A-Za-z0-9._-]+==\S+$/.test(l) && allowed.has(l.split('==')[0]));
+}
+
 // Printed by COQUI_VERIFY_CODE immediately before it enters
 // patched_xtts_load_audio() — the last checkpoint before the code that can
 // actually detect loader drift. main() greps captured stdout for this line
@@ -223,7 +286,7 @@ export const COQUI_VERIFY_CODE = [
 function main() {
   const python = findVenvPython();
   if (!python) {
-    step(`FAIL: sidecar venv not bootstrapped at ${join(SIDECAR_DIR, '.venv')}.`);
+    step(`FAIL: sidecar venv not bootstrapped at ${venvDir()}.`);
     step('      Create it first, then re-run:');
     step('        python -m venv .venv');
     step(
@@ -250,12 +313,25 @@ function main() {
   // pull a broken coqui-tts release. torchcodec, the CJK phonemizers, and spacy
   // are required too (see coquiPipInstallSteps' rationale) — installed here, NOT
   // the base overlay.
-  for (const { label, args, failMsg } of coquiPipInstallSteps(constraints)) {
+  const extrasOnly = process.argv.includes('--extras-only');
+  // `--force-reinstall` (script flag, from the server's marker retry) never reaches
+  // pip: the retry pins the three text-split packages at their installed versions.
+  const retryPins = extrasOnly && process.argv.includes('--force-reinstall')
+    ? parseRetryPins(runCapture(python, [join(SIDECAR_DIR, 'text_split_deps.py'), '--versions'], env).stdout)
+    : undefined;
+  const pipSteps = extrasOnly
+    ? coquiExtrasPipSteps(constraints, { retryPins })
+    : coquiPipInstallSteps(constraints);
+  for (const { label, args, failMsg } of pipSteps) {
     step(label);
     if (run(python, args, env) !== 0) {
       step(failMsg);
       process.exit(1);
     }
+  }
+  if (extrasOnly) {
+    step('Done. Text-splitting packages installed (--extras-only; weights untouched).');
+    return;
   }
 
   step('Verifying the clone path can decode reference audio (#1967)...');
