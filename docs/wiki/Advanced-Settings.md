@@ -194,7 +194,7 @@ Setting up an OpenAI-compatible server, and how the analyzer fallback and chunk 
 | Phase-1 model override | Drives sentence attribution with a distinct model | (blank) | string | live | medium |
 | Phase-1 minimum lag (chapters) | Min completed Phase-0 chapters before Phase-1 dispatch starts; 0 releases lag | 10 | integer, min 0 | live | medium |
 | Analyzer keep-alive | How long Ollama holds the resident analyzer model warm | `5m` | string (Ollama keep_alive syntax) | live | medium |
-| Expected analyzer GPU | Declares the GPU (nvidia-smi index) you've pinned Ollama to via the OS-level steps: a detected split that contradicts it is called out by name in Advanced Configuration, and on a multi-GPU box it lets Castwright unload the idle Ollama model to make room for a voice model on that card when something outside Castwright is filling it (blank = never unloaded for that) | (blank) | string | live | low |
+| Expected analyzer GPU | Declares the GPU (nvidia-smi index, assumed to be the same number the voice engine uses for that card) you've pinned Ollama to via the OS-level steps: a detected split that contradicts it is called out by name in Advanced Configuration, and on a multi-GPU box it lets Castwright unload the idle Ollama model to make room for a voice model on that card when something outside Castwright is filling it (blank = never unloaded for that) | (blank) | string | live | low |
 
 ## 5. Voice engine & device
 
@@ -379,11 +379,21 @@ pinned to a single worst-case spike forever. The **GPU VRAM reserve cap
 (MB)** knob above is a ceiling, not the reserve itself: the cushion actually
 held back on any one card is 5% of *that card's* VRAM, capped at this value —
 sized to the device rather than a flat subtraction that over-provisions a
-small card and under-provisions a large one. Alongside torch's per-process free-memory
-reading, the sidecar also reports the driver's own (NVML) reading
-(`driverFreeMb`), which counts VRAM another program holds on the card;
+small card and under-provisions a large one. On Windows, torch's free-memory
+reading is per-process: it does not see VRAM another program (an Ollama or
+llama-server model, a game, a browser) holds on the card. So on an NVIDIA card
+the sidecar also reports the driver's own (NVML) reading (`driverFreeMb`)
+beside it; placement and admission still use torch's figure, and the driver
+figure is used only to notice that the card is full because of other
+programs. When a voice-model load or a Qwen book render finds that, Castwright
+first unloads what it is able to unload — the idle Ollama analyzer model (never
+while an analysis, script review or voice-design job is running) and the Unload
+URL of analyzer endpoints on that card — waits up to 3 seconds for the memory
+to show, then loads. If nothing could be freed it loads anyway, as before, and
+logs one line; it pauses these attempts for that card for 30 seconds.
 `SIDECAR_CAPACITY_DRIVER_FREE` (env only, **on by default**) set to `0` turns
-that extra reading off — restart the sidecar to apply. Setting `SEG_CAPACITY_ADMISSION`
+the driver reading, and with it all of this, off — restart the sidecar to
+apply. Setting `SEG_CAPACITY_ADMISSION`
 to `0` opts out and makes this path dormant: heavy GPU work then runs one op at
 a time (a simple serialized fallback — the earlier weighted-VRAM-budget and
 per-engine-cost knobs it replaced have been retired), and only the lifecycle

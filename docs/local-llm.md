@@ -202,7 +202,9 @@ allocates entirely outside it, so a warm forward measured that way read ~0 MB
 (silently dropped by the `<= 0` observation guard) and never accumulated real
 samples. `reservation()` measures ASR specifically via a device-wide
 free-memory DELTA instead (`PlacementController._device_free_mb`,
-`torch.cuda.mem_get_info`), which DOES see CTranslate2's allocations. Four
+`torch.cuda.mem_get_info`, a per-process reading under Windows/WDDM — it sees
+this sidecar's own CTranslate2 allocations, which is what the delta needs, but
+not another program's), which DOES see CTranslate2's allocations. Four
 guards keep that delta honest rather than optimistic: an after-reading must
 be present at all; a reading is discarded outright when any other engine
 holds a concurrent reservation on the same device (the ledger's own

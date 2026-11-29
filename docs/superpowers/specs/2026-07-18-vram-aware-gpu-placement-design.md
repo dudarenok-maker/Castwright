@@ -100,8 +100,11 @@ whole analyzer load.
 ### Sidecar (Python)
 
 - **`GET /capacity`** — vendor-abstracted `ComputeDevice[]` (`kind`, `index`,
-  `label`, `totalMb`, `freeMb`) via `torch.cuda.mem_get_info(i)` (driver-global,
-  sees Ollama; ROCm reports as `cuda`), `mps` (available system RAM), always a
+  `label`, `totalMb`, `freeMb`) via `torch.cuda.mem_get_info(i)` (a **per-process**
+  view under Windows/WDDM — it does NOT see another program's allocations, e.g. an
+  Ollama or llama-server model, as measured in #4995; a CUDA row also carries
+  `driverFreeMb`, the NVML driver-wide figure, which admission uses only to
+  recognise outside usage — see plan 296; ROCm reports as `cuda`), `mps` (available system RAM), always a
   `cpu` device. A per-device exception **omits** that device. `psutil` is already
   module-level (guarded, may be `None`) — the CPU/mps rows fall back to
   `os`-level totals when `psutil is None`, so the probe **never raises**.
