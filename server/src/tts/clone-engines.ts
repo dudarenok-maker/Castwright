@@ -13,7 +13,6 @@
 */
 
 import type { TtsEngine } from './model-keys.js';
-import type { CastCharacter } from './synthesise-chapter.js';
 
 export type CloneEngine = 'qwen' | 'coqui';
 
@@ -175,7 +174,7 @@ export function resolveClonedRetargetEngine(
     `ttsEngine` when set and eligible, otherwise the cloned retarget, otherwise
     'qwen'. Pure, so a caller can ask the question without mutating a cast. */
 export function nonEnglishEngineFor(
-  c: CastCharacter,
+  c: { id?: string; ttsEngine?: TtsEngine | null; overrideTtsVoices?: unknown },
   eligibleEngines: readonly TtsEngine[],
   defaultEngine: TtsEngine,
 ): TtsEngine {
