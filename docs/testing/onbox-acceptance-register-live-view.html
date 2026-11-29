@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="173" data-publish-id="7732d56ef16c"></div>
+  <div hidden data-published-as="174" data-publish-id="7705b98aa917"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -1002,14 +1002,15 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A136</span><span class="iname">An analyzer endpoint&#39;s Unload URL frees a router-mode llama-server&#39;s model, and a mistyped one shows as not unloaded</span><span class="risk">single GPU card, a router-mode llama-server (<code>--models-preset</code>) with a GPU-backed model, and the TTS sidecar</span><span class="chev">&#8250;</span></summary>
+      <summary><span class="num">A136</span><span class="iname">An analyzer endpoint&#39;s Unload URL frees a router-mode llama-server&#39;s or an LM Studio model, and a mistyped one shows as not unloaded</span><span class="risk">single GPU card, a router-mode llama-server (<code>--models-preset</code>) and an LM Studio server with GPU-backed models, and the TTS sidecar</span><span class="chev">&#8250;</span></summary>
       <div class="body">
         <p>The automated tests prove the unload POST&#39;s shape against fakes and sockets: the JSON body <code>{"model": "&lt;id&gt;"}</code>, a 404 or a 200 with an <code>error</code> body counted as a failure, and the model staying in the served set. The measured table behind it (llama-server build 12823, llama-swap v277) was CPU-only, so nothing has watched Castwright&#39;s unload give VRAM back on a real card.</p>
         <ul>
         <li><strong>The unload frees the card.</strong> Run llama-server in router mode with a GPU model, add it as an analyzer endpoint (GPU card set to that card, Unload URL <code>http://127.0.0.1:9931/models/unload</code>), and run a short analysis so the model is loaded. Then start a voice job that needs that card&#39;s memory. <code>nvidia-smi --query-gpu=memory.used --format=csv</code> must drop by about the model&#39;s size after Castwright&#39;s unload, <code>GET /v1/models</code> on the server must report that model&#39;s status as <code>unloaded</code>, and <code>logs/server.log</code> must show <code>no longer holds &lt;model&gt; (HTTP 200)</code>.</li>
         <li><strong>A mistyped Unload URL shows as not unloaded.</strong> First run the short analysis again, so the model is loaded and Castwright has recorded it as served by the endpoint (bullet 1 unloaded it and removed it from that record). Then change the Unload URL to a wrong route on the same server (for example <code>/models/unloadx</code>) and start a voice job that needs the card&#39;s memory. Observe both: Castwright reports the model as not unloaded (<code>logs/server.log</code> shows <code>unload request &#8230; returned 404</code>, a warning, not the <code>no longer holds</code> line; and the give-up note, if the voice job is still short of memory, says every unload request failed), AND the model is still on the card (<code>GET /v1/models</code> reports its status as <code>loaded</code>, and <code>nvidia-smi --query-gpu=memory.used --format=csv</code> still shows its VRAM held). The log line alone is not enough: without the re-run no model is loaded and the line appears anyway.</li>
+        <li><strong>An LM Studio model is unloaded by the <code>instance_id</code> retry</strong> (<a href="https://github.com/dudarenok-maker/Castwright/issues/4993">#4993</a>). On a GPU card shared with the voices, add an LM Studio endpoint with Unload URL <code>http://127.0.0.1:1234/api/v1/models/unload</code>, run a short analysis so the model is on record, then trigger a voice-model load that needs the card. The model must leave: <code>lms ps</code> shows nothing loaded (or <code>GET /api/v1/models</code> shows <code>loaded_instances: []</code>), <code>nvidia-smi --query-gpu=memory.used --format=csv</code> drops by about the model&#39;s size, and <code>logs/server.log</code> shows the retry info line (<code>wants instance_id to unload &lt;model&gt;; retrying in that form</code>) followed by <code>no longer holds &lt;model&gt; (HTTP 200)</code>, with no warning for the first 400.</li>
         </ul>
-        <p class="src">a GPU card shared by the router-mode llama-server and the TTS sidecar, with a model large enough that its VRAM is visible in <code>nvidia-smi</code> &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/4980">#4980</a> &#183; criteria in this row</p>
+        <p class="src">a GPU card shared by the router-mode llama-server (and, for the last bullet, an LM Studio server) and the TTS sidecar, with a model large enough that its VRAM is visible in <code>nvidia-smi</code> &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/4980">#4980</a>, <a href="https://github.com/dudarenok-maker/Castwright/issues/4993">#4993</a> &#183; criteria in this row</p>
       </div>
     </details>
 
