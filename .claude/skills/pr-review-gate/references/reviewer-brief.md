@@ -1277,6 +1277,37 @@ recite:
     siblings' computations and assert the stale one cannot evict.
     (Numbered 95 after #4436's 94; no other open PR holds a number.)
 
+96. **A replay guard that proves one side effect's input is unchanged, used to
+    gate a second, non-idempotent side effect whose input it never
+    fingerprinted** — PR #4975 pass 2 (#3506): the restructure edits journal's
+    replay is gated by a sha of `manuscript-edits.json`, which proves the edits
+    are the bytes the sentence remap was computed from, so re-applying that
+    remap is safe. The PR added a second effect to the same replay, the
+    analysis-cache chapter-key remap, whose input (the cache) the sha never
+    covered and which is not idempotent. The journal's clear is best-effort, so
+    a leftover after an EBUSY unlink replayed whenever the rewrite left the
+    edits byte-identical (no sentences, or sentences only in chapters whose id
+    did not change), and remapped a cache the route had already remapped:
+    reorder `[3,1,2]` left old Two's cast on new chapter 1. Checkable: for
+    every replay, retry or recovery path, list each side effect it performs,
+    and for each name the evidence that proves THAT effect's input is still
+    its pre-state; an effect gated only by another effect's evidence needs its
+    own (here a journal nonce stamped into the cache in the same write as the
+    remap, which the replay checks). Test by leaving the replay's trigger
+    behind after the effect already ran (fail the clear) on an input the
+    shared guard cannot tell apart, then replay, and assert the second effect
+    did not run again. The evidence must also survive a reset of the store it
+    lives in (entry 1 applied to a stamp): pass 3 found that a cache the route
+    never stamped (left absent) or one cleared and recreated since carries no
+    nonce either, so "no stamp" read as "the effect never ran" and the replay
+    remapped records a later run wrote on the new ids. For each stamp, list
+    every path that clears, recreates or first-writes its store, and show that
+    none can run between the effect and the replay (here: an analysis run
+    consumes the pending journal before it registers). Test each such reset
+    between the effect and the replay.
+    (Numbered 96 after #4497's 95, which is already on main; no other open PR
+    holds a number.)
+
 ### Keeping the catalogue current
 
 A catalogue written once is a snapshot that decays, and the next new shape

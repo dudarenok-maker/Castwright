@@ -445,7 +445,7 @@ export function AnalyzerEndpointsSection() {
             </select>
             {errors.gpu && <p className="mt-1 text-xs text-rose-700">{errors.gpu}</p>}
           </FieldRow>
-          <FieldRow label="Unload URL" sublabel="Optional, same host as the base URL. Castwright POSTs it to free the card for a voice model, once for each model that has answered a request from this endpoint since the server started, with the model's name as JSON in the request body (a model field). {model} in the URL is replaced by that model too, e.g. http://127.0.0.1:8080/api/models/unload/{model} for llama-swap; llama-server in router mode takes the model from the body: http://127.0.0.1:9931/models/unload.">
+          <FieldRow label="Unload URL" sublabel="Optional, same host as the base URL. Castwright POSTs it to free the card for a voice model, once for each model that has answered a request from this endpoint since the server started, with the model's name as JSON in the request body (a model field); if the server answers that it wants an instance_id instead, Castwright asks once more in that form. {model} in the URL is replaced by that model too, e.g. http://127.0.0.1:8080/api/models/unload/{model} for llama-swap; llama-server in router mode takes the model from the body: http://127.0.0.1:9931/models/unload; LM Studio: http://127.0.0.1:1234/api/v1/models/unload (no {model}).">
             <input data-testid="endpoint-unload-url" value={draft.unloadUrl} onChange={(e) => set('unloadUrl', e.target.value)} className={INPUT} />
             {errors.unloadUrl && <p className="mt-1 text-xs text-rose-700">{errors.unloadUrl}</p>}
             {draft.unloadUrl.trim() !== '' && !draft.unloadUrl.includes('{model}') && (

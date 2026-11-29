@@ -32,8 +32,10 @@ export interface DeviceTokenRecord {
   expiresAt?: string;        // ISO; absent (legacy schema-1) OR unparseable → rejected (#2144)
   /** Required. A record whose scope is absent or unrecognised does NOT
    *  authenticate (`findValidDevice` skips it) — the same fail-closed choice
-   *  as `expiresAt`. It stays listed and revocable: this is deliberately NOT
-   *  checked in `invalidDeviceField`, which would quarantine it at load. */
+   *  as `expiresAt`. This is deliberately NOT checked in `invalidDeviceField`,
+   *  which would quarantine it at load. Instead `loadSync` revokes a record
+   *  with an absent scope (#4823); one with an unrecognised scope stays
+   *  listed as live and revocable. */
   scope: DeviceScope;
   lastSeenAt?: string;
   revoked?: boolean;
@@ -271,21 +273,30 @@ function loadSync(): DeviceTokenRecord[] {
         dropped.push(d);
         return;
       }
-      const r = d as DeviceTokenRecord;
+      let r = d as DeviceTokenRecord;
       // #2183 — a bad label is coerced, not dropped: don't punish a
       // revocable, otherwise-valid device for a display fault. Deliberate
       // trade-off, not an oversight (#2204 review F5): the coerced value is
       // what `persist` round-trips on the next write, overwriting the
-      // original malformed label on disk — unlike `quarantine` six lines
-      // up, which keeps a dropped record's bytes verbatim. A label is
-      // display-only, so losing the exact original garbage costs nothing an
-      // operator would need to recover.
+      // original malformed label on disk — unlike `quarantine`, which keeps
+      // a dropped record's bytes verbatim. A label is display-only, so
+      // losing the exact original garbage costs nothing an operator would
+      // need to recover.
       if (typeof r.label !== 'string' || r.label.length === 0) {
         console.warn(`[device-tokens] device record "${r.id}" has an invalid label — coercing to "Unnamed device"`);
-        survivors.push({ ...r, label: 'Unnamed device' });
-      } else {
-        survivors.push(r);
+        r = { ...r, label: 'Unnamed device' };
       }
+      // #4823 — a record with NO scope can no longer authenticate
+      // (`findValidDevice`), so revoke it here and the Admin device list stops
+      // showing it beside its re-paired replacement. Persisted on the next
+      // write, like the label above. An unrecognised scope string is left
+      // alone. The `revoked` check keeps the warning from repeating on every
+      // later load once the revoke is on disk.
+      if (r.scope === undefined && r.revoked !== true) {
+        console.warn(`[device-tokens] device record "${r.id}" has no scope (minted before #898) — revoking it; re-pair the device`);
+        r = { ...r, revoked: true };
+      }
+      survivors.push(r);
     });
     quarantine = dropped;
     loadDegraded = false;

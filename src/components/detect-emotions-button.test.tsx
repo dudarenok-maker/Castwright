@@ -3,6 +3,8 @@ import { combineReducers, configureStore } from '@reduxjs/toolkit';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { manuscriptSlice } from '../store/manuscript-slice';
+import { loadedPair } from '../store/loaded-book-slice.test-helpers';
+import { loadedBookSlice } from '../store/loaded-book-slice';
 import { uiSlice } from '../store/ui-slice';
 import { chaptersSlice } from '../store/chapters-slice';
 import { prosodySlice } from '../store/prosody-slice';
@@ -24,12 +26,14 @@ function makeStore() {
   const store = configureStore({
     reducer: {
       manuscript: manuscriptSlice.reducer,
+      loadedBook: loadedBookSlice.reducer,
       ui: uiSlice.reducer,
       chapters: chaptersSlice.reducer,
       prosody: prosodySlice.reducer,
       scriptReview: scriptReviewSlice.reducer,
     },
     preloadedState: {
+      loadedBook: loadedPair({ bookId: 'b1' }),
       manuscript: {
         ...manuscriptSlice.getInitialState(),
         bookId: 'b1',
@@ -100,6 +104,7 @@ describe('fs-33 — DetectEmotionsButton', () => {
     function makeSwitchableStore() {
       const combined = combineReducers({
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         prosody: prosodySlice.reducer,
@@ -118,13 +123,19 @@ describe('fs-33 — DetectEmotionsButton', () => {
       const rootReducer = (state: ReturnType<typeof combined> | undefined, action: any) => {
         if (action.type === 'test/switchToY') {
           const base = combined(state, { type: 'noop' });
-          return { ...base, manuscript: yState.manuscript, ui: { ...base.ui, stage: yState.stage } };
+          return {
+            ...base,
+            manuscript: yState.manuscript,
+            loadedBook: loadedPair(yState.manuscript),
+            ui: { ...base.ui, stage: yState.stage },
+          };
         }
         return combined(state, action);
       };
       return configureStore({
         reducer: rootReducer as never,
         preloadedState: {
+          loadedBook: loadedPair({ bookId: 'bX', manuscriptId: 'mX' }),
           manuscript: {
             ...manuscriptSlice.getInitialState(),
             bookId: 'bX',
@@ -192,6 +203,48 @@ describe('fs-33 — DetectEmotionsButton', () => {
       expect(toasts.map((t) => t.message).join(' ')).toMatch(/not saved/i);
     });
 
+    /* #3519 — the pair and the manuscript slice name different books; the stage
+       names bX. */
+    function storeNaming(pairBookId: string | null, sliceBookId: string) {
+      return configureStore({
+        reducer: {
+          manuscript: manuscriptSlice.reducer, loadedBook: loadedBookSlice.reducer, ui: uiSlice.reducer,
+          chapters: chaptersSlice.reducer, prosody: prosodySlice.reducer,
+          scriptReview: scriptReviewSlice.reducer, notifications: notificationsSlice.reducer,
+        },
+        preloadedState: {
+          loadedBook: loadedPair({ bookId: pairBookId, manuscriptId: pairBookId && 'm-pair' }),
+          manuscript: {
+            ...manuscriptSlice.getInitialState(),
+            bookId: sliceBookId,
+            manuscriptId: 'm-slice',
+            sentences: [{ id: 1, chapterId: 1, characterId: 'wren', text: 'A line' } as never],
+          },
+          ui: { ...uiSlice.getInitialState(), stage: { kind: 'ready', bookId: 'bX', view: 'manuscript', currentChapterId: 1 } as never },
+        },
+      });
+    }
+
+    it('runs for the stage book the pair holds, whatever the manuscript slice names (#3519)', async () => {
+      detectEmotions.mockResolvedValue({ annotatedChapters: 0, totalAnnotations: 0 });
+      detectInstruct.mockResolvedValue({ annotatedChapters: 0, totalAnnotations: 0 });
+      render(<Provider store={storeNaming('bX', 'bB')}><DetectEmotionsButton /></Provider>);
+
+      expect(screen.getByTestId('detect-emotions-button')).not.toBeDisabled();
+      expect(screen.getByTestId('detect-emotions-menu-toggle')).not.toBeDisabled();
+      fireEvent.click(screen.getByTestId('detect-emotions-button'));
+      await waitFor(() => expect(detectEmotions).toHaveBeenCalledWith('bX', expect.anything()));
+    });
+
+    it.each([
+      ['the pair holds another book', 'bB'],
+      ['a reload left the pair empty', null],
+    ])('is disabled when %s, though the manuscript slice names the stage book (#3519)', (_name, pair) => {
+      render(<Provider store={storeNaming(pair, 'bX')}><DetectEmotionsButton /></Provider>);
+      expect(screen.getByTestId('detect-emotions-button')).toBeDisabled();
+      expect(screen.getByTestId('detect-emotions-menu-toggle')).toBeDisabled();
+    });
+
     it("does not run while the slices still hold another book (the stage's book has not loaded)", async () => {
       detectEmotions.mockImplementation((_id: string, opts?: any) => {
         if (!opts) return Promise.resolve({ annotatedChapters: 0, totalAnnotations: 0 });
@@ -203,11 +256,12 @@ describe('fs-33 — DetectEmotionsButton', () => {
          book B's sentences. A click must not bind to B. */
       const store = configureStore({
         reducer: {
-          manuscript: manuscriptSlice.reducer, ui: uiSlice.reducer,
+          manuscript: manuscriptSlice.reducer, loadedBook: loadedBookSlice.reducer, ui: uiSlice.reducer,
           chapters: chaptersSlice.reducer, prosody: prosodySlice.reducer,
           scriptReview: scriptReviewSlice.reducer,
         },
         preloadedState: {
+          loadedBook: loadedPair({ bookId: 'bB', manuscriptId: 'mB' }),
           manuscript: {
             ...manuscriptSlice.getInitialState(),
             bookId: 'bB',
@@ -572,11 +626,12 @@ describe('fs-33 — DetectEmotionsButton', () => {
   it('primary is disabled when the current chapter has no sentences', () => {
     const store = configureStore({
       reducer: {
-        manuscript: manuscriptSlice.reducer, ui: uiSlice.reducer,
+        manuscript: manuscriptSlice.reducer, loadedBook: loadedBookSlice.reducer, ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer, prosody: prosodySlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
       },
       preloadedState: {
+        loadedBook: loadedPair({ bookId: 'b1' }),
         manuscript: { ...manuscriptSlice.getInitialState(), bookId: 'b1', sentences: [
           { id: 1, chapterId: 1, characterId: 'wren', text: 'Get down!' } as never,
         ] },

@@ -8,6 +8,7 @@ import { uiSlice, uiActions, type PreviewRegenCtx } from './ui-slice';
 import { castSlice } from './cast-slice';
 import { changeLogSlice } from './change-log-slice';
 import { manuscriptSlice } from './manuscript-slice';
+import { loadedBookSlice } from './loaded-book-slice';
 import { queueSlice } from './queue-slice';
 import { analysisSlice } from './analysis-slice';
 import { chaptersSlice } from './chapters-slice';
@@ -41,7 +42,7 @@ function makeStore(active = 'A'): {
   };
   dispatch: TestDispatch;
 } {
-  const store = configureStore({ reducer: { ui: uiSlice.reducer, cast: castSlice.reducer, changeLog: changeLogSlice.reducer, queue: queueSlice.reducer, analysis: analysisSlice.reducer, chapters: chaptersSlice.reducer, manuscript: manuscriptSlice.reducer, notifications: notificationsSlice.reducer } });
+  const store = configureStore({ reducer: { ui: uiSlice.reducer, cast: castSlice.reducer, changeLog: changeLogSlice.reducer, queue: queueSlice.reducer, analysis: analysisSlice.reducer, chapters: chaptersSlice.reducer, manuscript: manuscriptSlice.reducer, notifications: notificationsSlice.reducer, loadedBook: loadedBookSlice.reducer } });
   const typed = store as unknown as {
     getState: typeof store.getState;
     dispatch: TestDispatch;
@@ -85,6 +86,18 @@ describe('approvePreviewSideEffects (plan 286)', () => {
     expect(entries.map((e: { chapterId: number }) => e.chapterId)).toEqual([3]);
     const ev = store.getState().changeLog.events.find((e) => e.type === 'regenerate');
     expect(JSON.stringify(ev)).not.toContain('3 chapters');
+  });
+  it.each([
+    ['the pair names B, the rows are set for A', 'B', 'A'],
+    ['the pair names A, the rows are set for B', 'A', 'B'],
+  ])('#3519 — reads no exclusion from the chapter rows when %s', async (_name, pair, rowsFor) => {
+    const store = makeStore('A');
+    store.dispatch(manuscriptSlice.actions.resetForBook(pair));
+    store.dispatch(chaptersSlice.actions.setCurrentBookId(rowsFor));
+    store.dispatch(chaptersSlice.actions.setChapters([{ id: 1 }, { id: 2, excluded: true }, { id: 3 }] as never));
+    await store.dispatch(approvePreviewSideEffects(PREVIEW({ remainingChapterIds: [2, 3] })));
+    const [entries] = enqueueBodies();
+    expect(entries.map((e: { chapterId: number }) => e.chapterId)).toEqual([2, 3]);
   });
   it('#3919 — does nothing past the clear when every remaining chapter is excluded', async () => {
     const store = makeStore('A');
