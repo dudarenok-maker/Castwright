@@ -175,7 +175,7 @@ describe('POST /api/analyzer/models/test', () => {
 
   it('a failed control with a long model id and a long excerpt keeps the Base URL hint and the closing sentence whole (S3)', async () => {
     h.modelTestDepsFor.mockReturnValue({});
-    const modelId = `openai:lab::${'m'.repeat(380)}`;
+    const modelId = `openai:lab::${'m'.repeat(600)}`;
     h.runModelTest.mockRejectedValue(new ModelTestControlFailedError(modelId, `${'x'.repeat(500)} ${ENDPOINT_404_BASE_URL_HINT}`));
     const res = await request(makeApp()).post('/api/analyzer/models/test').send({ modelId: 'openai:lab::m', scope: 'configured' });
     expect(res.status).toBe(502);
