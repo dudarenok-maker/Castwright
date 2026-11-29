@@ -52,7 +52,7 @@ let audioRoot: string;
 let bookId: string;
 let segPath: string;
 
-let finalizeChapterAudioWrite: typeof import('./finalize-chapter-write.js').finalizeChapterAudioWrite;
+let finalizeChapterAudioWrite: typeof import('../test-utils/finalize-chapter-audio-write.js').finalizeChapterAudioWrite;
 let scoreBook: typeof import('./render-integrity/aggregate.js').scoreBook;
 let readVerdicts: typeof import('./render-integrity/verdicts-io.js').readVerdicts;
 let readCentroids: typeof import('./render-integrity/centroids-io.js').readCentroids;
@@ -75,7 +75,7 @@ beforeEach(async () => {
     { makeBookId, castJsonPath: castJsonPathFn },
     { castIdHistoryPath: castIdHistoryPathFn },
   ] = await Promise.all([
-    import('./finalize-chapter-write.js'),
+    import('../test-utils/finalize-chapter-audio-write.js'),
     import('./render-integrity/aggregate.js'),
     import('./render-integrity/verdicts-io.js'),
     import('./render-integrity/centroids-io.js'),

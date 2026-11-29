@@ -166,7 +166,7 @@ function baseInput() {
 }
 
 const finalize = async (input = baseInput()) => {
-  const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
+  const { finalizeChapterAudioWrite } = await import('../test-utils/finalize-chapter-audio-write.js');
   return finalizeChapterAudioWrite(input);
 };
 

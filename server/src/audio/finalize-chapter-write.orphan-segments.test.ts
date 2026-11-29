@@ -153,7 +153,7 @@ async function seedBook() {
   seq += 1;
   const title = `H6 Story ${seq}`;
   const { makeBookId } = await import('../workspace/paths.js');
-  const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
+  const { finalizeChapterAudioWrite } = await import('../test-utils/finalize-chapter-audio-write.js');
   const bookId = makeBookId(AUTHOR, SERIES, title);
   const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, title);
   const audioRoot = join(bookDir, 'audio');

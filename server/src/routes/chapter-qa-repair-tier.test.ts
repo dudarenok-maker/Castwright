@@ -50,8 +50,17 @@ vi.mock('../tts/hydrate-reused-voice-workspace.js', () => ({ hydrateCastReusedVo
 vi.mock('../store/analysis-cache-rebuild.js', () => ({ refreshCacheFromEdits: vi.fn(async () => 'rebuilt') }));
 vi.mock('../audio/finalize-chapter-write.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../audio/finalize-chapter-write.js')>();
-  return { ...real, finalizeChapterAudioWrite: vi.fn(async () => ({ durationSec: 2.0, segmentCount: 1, audioPath: '/fake.mp3' })) };
+  return { ...real, prepareChapterAudio: vi.fn(async () => ({ staged: {}, audioQa: {} })) };
 });
+vi.mock('./take-commit.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./take-commit.js')>()),
+  commitRenderedTake: vi.fn(async () => ({
+    outcome: 'committed',
+    durationSec: 2.0,
+    segmentCount: 1,
+    hasPreviousAudio: true,
+  })),
+}));
 vi.mock('../audio/splice-chapter.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../audio/splice-chapter.js')>();
   return { ...real, spliceChapterSegments: vi.fn(() => ({ pcm: tone(2.0, 12000), sampleRate: SR, durationSec: 2.0, segments: [] })) };

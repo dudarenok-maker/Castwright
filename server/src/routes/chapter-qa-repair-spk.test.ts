@@ -6,7 +6,7 @@
  *      from the sibling render-integrity.json when qa.speaker.autoRepair is on.
  *   2. Non-dry-run: a mocked re-render with mocked /embed returning a high-cosine
  *      (≥ cleanMean) take is accepted and `qa_repair_complete.repaired` includes
- *      the segment. Post-finalize: the embeddings + verdict rows are rewritten.
+ *      the segment. The commit writes the new embeddings + patched verdict rows.
  *   3. A signal/ASR-only candidate (acoustic === undefined) is NOT rejected even
  *      when the mocked embed returns a cosine BELOW cleanMean — the acoustic gate
  *      must be conditional on candidate.acoustic, not applied universally.
@@ -86,55 +86,6 @@ vi.mock('../tts/hydrate-reused-voice-workspace.js', () => ({
 vi.mock('../store/analysis-cache-rebuild.js', () => ({
   refreshCacheFromEdits: vi.fn(async () => 'rebuilt'),
 }));
-
-// Mock finalizeChapterAudioWrite so it doesn't need real ffmpeg/encode.
-vi.mock('../audio/finalize-chapter-write.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../audio/finalize-chapter-write.js')>();
-  return {
-    ...real,
-    finalizeChapterAudioWrite: vi.fn(async () => ({
-      durationSec: 2.0,
-      segmentCount: 1,
-      audioPath: '/fake/path.mp3',
-    })),
-  };
-});
-
-// Mock spliceChapterSegments so it doesn't crash (returns minimal valid result).
-vi.mock('../audio/splice-chapter.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../audio/splice-chapter.js')>();
-  return {
-    ...real,
-    spliceChapterSegments: vi.fn(() => ({
-      pcm: tone(2.0, 12000),
-      sampleRate: SR,
-      durationSec: 2.0,
-      segments: [],
-    })),
-  };
-});
-
-// Mock buildSynthReplacements to just call the synth callback directly.
-vi.mock('../audio/build-synth-replacement.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../audio/build-synth-replacement.js')>();
-  return {
-    ...real,
-    buildSynthReplacements: vi.fn(async (opts: {
-      segments: unknown[];
-      targetIndices: number[];
-      chapterSampleRate: number;
-      synth: (seg: unknown) => Promise<{ pcm: Buffer; sampleRate: number }>;
-    }) => {
-      const results = [];
-      for (const idx of opts.targetIndices) {
-        const seg = opts.segments[idx];
-        const result = await opts.synth(seg);
-        results.push({ segmentIndex: idx, ...result });
-      }
-      return results;
-    }),
-  };
-});
 
 // Mock embedSegment — returns a high-cosine vector by default.
 // We use a unit vector along [1, 0, 0, ...] which will produce cosine 1.0
@@ -365,14 +316,14 @@ describe('audio-qa-repair acoustic candidate source (srv-36)', () => {
     const repaired = done!.repaired as number[];
     expect(repaired).toContain(0); // segment 0 was accepted
 
-    // Post-finalize: embeddings sibling must have been written.
+    // The commit must have written the embeddings sibling.
     const embeddingsPath = join(audioRoot, `${SLUG}.embeddings.json`);
     expect(existsSync(embeddingsPath), 'embeddings.json should be written after repair').toBe(true);
     const embeddingsRaw = JSON.parse(readFileSync(embeddingsPath, 'utf8'));
     // The file should have at least one row for the repaired segment.
     expect(Array.isArray(embeddingsRaw.rows) && embeddingsRaw.rows.length > 0).toBe(true);
 
-    // Post-finalize: verdict sibling must have been updated (cosine updated).
+    // The commit must have patched the verdict row (cosine updated).
     const verdictPath = join(audioRoot, `${SLUG}.render-integrity.json`);
     const verdicts = JSON.parse(readFileSync(verdictPath, 'utf8')) as Array<{
       sentenceIds: number[];

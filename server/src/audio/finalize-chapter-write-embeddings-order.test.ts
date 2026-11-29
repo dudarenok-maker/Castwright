@@ -87,7 +87,7 @@ afterEach(() => {
 
 describe('finalizeChapterAudioWrite embeddings write is ordered before the live-audio move (#3362 pass-7 🟡2)', () => {
   it('a failing embeddings write leaves the live audio + segments untouched (no .previous move, chapter still playable)', async () => {
-    const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
+    const { finalizeChapterAudioWrite } = await import('../test-utils/finalize-chapter-audio-write.js');
 
     const segs = Array.from({ length: 3 }, (_, i) => ({
       groupIndex: i,

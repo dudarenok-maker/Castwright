@@ -34,7 +34,7 @@ afterAll(() => {
 
 describe('finalize across a container switch', () => {
   it('exactly one live file exists, and a stale previous it cannot move fails the render untouched', async () => {
-    const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
+    const { finalizeChapterAudioWrite } = await import('../test-utils/finalize-chapter-audio-write.js');
     const { makeBookId } = await import('../workspace/paths.js');
     const { liveAudioFiles, findChapterAudio } = await import('../workspace/chapter-take.js');
     const bookId = makeBookId(AUTHOR, SERIES, TITLE);

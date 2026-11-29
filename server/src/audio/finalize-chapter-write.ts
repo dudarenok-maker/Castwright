@@ -10,25 +10,19 @@
    identically to a full regen (same loudnorm target, same segments-file shape,
    same previous-take preservation, same state.json fields). srv-29 converged
    `routes/generation.ts` onto this same helper (see its call site there) —
-   it no longer inlines its own tail. `finalizeChapterAudioWrite` is the
-   prepare-then-commit form splice and QA repair still call. */
+   it no longer inlines its own tail. */
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  TakeRepairPendingError,
   livePartPath,
-  commitTake,
   prepareTake,
-  discardStaged,
-  releaseStaging,
   type CommitTakeResult,
   type ReviewOutcome,
   type StagedTake,
   type VerdictPatch,
 } from '../workspace/chapter-take.js';
-import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import { audioDir } from '../workspace/paths.js';
 import { readJson } from '../workspace/state-io.js';
 import { measureLoudnessFile, type MeasuredLoudness } from './measure-loudness.js';
@@ -49,7 +43,6 @@ import type { CastIdHistory } from '../store/cast-id-history.js';
 import type { AudioEngineBreakdown } from './engine-breakdown.js';
 import type { CharacterSnapshot } from './segments-io.js';
 import { type EmbeddingRow, EMBEDDINGS_VERSION } from './render-integrity/embeddings-io.js';
-import { readVerdicts } from './render-integrity/verdicts-io.js';
 import { computePeaks } from './compute-peaks.js';
 
 /** Strict on-disk shape of `<slug>.segments.json` (the write view; the loose
@@ -161,13 +154,10 @@ export interface FinalizeChapterAudioInput {
       re-embed failed simply has no row here and stays unembedded. Ignored
       when `embeddings` (a full render) is passed. */
   reembeddedRows?: EmbeddingRow[];
-  /** Plan 285 (#3400) — the A/B review intent for this render.
-      `undefined` — leave revisions.json alone (a caller that passes no review).
-      `null` — a plain render: drop the chapter's pending entry (its A side was just overwritten).
-      object — a review render: upsert the chapter's single entry iff
-      preserveExistingAsPrevious actually preserved; otherwise (a first
-      render) drop any entry. Best-effort: never fails the render. */
-  review?: { characterId: string; triggeredBy: string } | null;
+  /** #4320 (OD4) — QA repair's changes to existing verdict rows. Never staged
+      as a file: they travel with the staged take, and the commit applies them to
+      the live rows they name. */
+  verdictPatches?: readonly VerdictPatch[];
 }
 
 export interface FinalizeChapterAudioResult {
@@ -201,70 +191,6 @@ export function finalizeResultOf(
     audioEngines,
     ...(reviewOutcome === undefined ? {} : { reviewOutcome }),
   };
-}
-
-// interim: removed by #4839
-/* Splice and QA repair prepare and commit in one call until each opens its own
-   base-read and commit spans (#4320 steps 12 and 13). A `withBookOp` here is
-   legal only because neither route holds book-op at its call: each runs inside a
-   `runBookJob` lease, which takes book-op for the registration alone. */
-export async function finalizeChapterAudioWrite(
-  input: FinalizeChapterAudioInput,
-): Promise<FinalizeChapterAudioResult> {
-  /* Neither route hands this write a signal: it runs to completion. */
-  const { signal } = new AbortController();
-  const { staged, audioQa } = await prepareChapterAudio(input, signal);
-  const { bookId, bookDir, chapter } = input;
-  /* False once `commitTake` has taken the staged set over: it removes or
-     installs it, or leaves it named by a journal. */
-  let ownsStaged = true;
-  try {
-    const committed = await withBookOp(
-      bookId,
-      async (book) => {
-        const verdictPatches =
-          input.resynthesizedIndices === 'all'
-            ? undefined
-            : await unchangedVerdictPatches(audioDir(book.bookDir), chapter.slug);
-        ownsStaged = false;
-        const result = await commitTake(
-          book,
-          { ...staged, verdictPatches },
-          { base: undefined, startTakeId: null, signal, review: input.review },
-        );
-        if (result.outcome === 'retry' || result.outcome === 'record-step-failed') ownsStaged = true;
-        return result;
-      },
-      { backfill: false, hintDir: bookDir },
-    );
-    if (committed === BOOK_GONE) throw new Error('Book not found.');
-    if (committed.outcome === 'committed') return finalizeResultOf(committed, audioQa);
-    /* The raw record-step error: both routes curate it (`requestFailureMessageFs`). */
-    if (committed.outcome === 'record-step-failed') throw committed.err;
-    throw new TakeRepairPendingError();
-  } finally {
-    if (ownsStaged) {
-      await discardStaged(staged).catch((err: Error) => {
-        console.warn(`[splice] failed to remove staged audio for ${chapter.slug}: ${err.message}`);
-      });
-      releaseStaging(staged.takeId);
-    }
-  }
-}
-
-// interim: removed by #4839
-/* A partial commit drops the verdict rows of the re-synthesised segments unless
-   a patch names them. QA repair still patches those rows AFTER this call returns
-   (its Edit 6b), so each live row is patched with its own values and survives. */
-async function unchangedVerdictPatches(audioRoot: string, slug: string): Promise<VerdictPatch[]> {
-  const rows = await readVerdicts(livePartPath(audioRoot, slug, 'verdicts')).catch(() => null);
-  return (rows ?? []).map(({ sentenceIds, cosine, verdict, severity, fixable }) => ({
-    sentenceIds,
-    cosine,
-    verdict,
-    severity,
-    fixable,
-  }));
 }
 
 /* plan 274 T1 — one real ebur128 measurement of the encoded bytes, taken from a
@@ -305,7 +231,7 @@ async function measureEncodedLoudness(
     an abort no staged part is left behind. The caller owns the returned staged
     set: it commits it, or removes it (`discardStaged`, `releaseStaging`). */
 export async function prepareChapterAudio(
-  input: Omit<FinalizeChapterAudioInput, 'review'>,
+  input: FinalizeChapterAudioInput,
   signal: AbortSignal,
 ): Promise<{ staged: StagedTake; audioQa: ChapterQaVerdict }> {
   const { bookId, bookDir, chapter, pcm, sampleRate, durationSec, segments, cast, defaultEngine, modelKey, audioFormat } =
@@ -781,6 +707,7 @@ export async function prepareChapterAudio(
       ...(peaks ? { peaks } : {}),
       ...(lufs ? { lufs } : {}),
       ...(freshRows ? { embeddings: { version: EMBEDDINGS_VERSION, rows: freshRows } } : {}),
+      ...(input.verdictPatches ? { verdictPatches: input.verdictPatches } : {}),
       resynthesizedIndices: input.resynthesizedIndices === 'all' ? 'all' : [...resynthesizedIndexSet],
     },
     signal,
