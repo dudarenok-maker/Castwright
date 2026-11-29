@@ -7,6 +7,8 @@
  * version pill hide below 2xl (1536), so Help / Theme / Account stay inline at
  * every width from sm up; at xl (1280+) every inline nav tab fits instead of
  * the middle strip clipping the last one. The queue chip is an icon + count.
+ * #4879 (owner decision 2026-11-28): below 412 px the chip moves into the nav
+ * drawer's "Generation queue" row, pinned mid-render at 360 / 375 / 390.
  *
  * The in-viewport check enumerates every visible interactive element in the
  * header generically (not a hard-coded 3), so a future control that overflows
@@ -394,4 +396,94 @@ test.describe('top-bar controls reachable — explicit widths 640 to 1600', () =
       expect(failures, 'widths where a header control does not fit').toEqual([]);
     });
   }
+});
+
+/* #4879 — the narrow phones where the mid-render bar had no room for the queue
+ * chip. Below 412 px the drawer row stands in for it; from 412 the chip is back
+ * inline and the row is hidden, so the queue is never offered twice. */
+const NARROW_PHONE_WIDTHS = [360, 375, 390];
+test.describe('top-bar controls reachable — narrow phones mid-render (#4879)', () => {
+  test(`queue chip moves to the drawer at ${NARROW_PHONE_WIDTHS.join(' / ')} px and is inline at 412 px`, async ({
+    page,
+  }) => {
+    test.slow();
+    // At the project's own width (all >= 412): startMidRender asserts the inline chip.
+    await openGenerate(page);
+    await startMidRender(page);
+
+    const chip = page.getByTestId('topbar-queue-chip');
+    const toggle = page.getByTestId('topbar-nav-toggle');
+    const drawer = page.getByTestId('topbar-nav-drawer');
+    const row = page.getByTestId('nav-drawer-link-queue');
+    const dialog = page.getByRole('dialog', { name: 'Generation queue' });
+
+    // Collect every failing check so one run reports them all, not just the first.
+    const failures: string[] = [];
+    const collect = async (width: number, check: () => Promise<void>) => {
+      try {
+        await check();
+      } catch (e) {
+        // Keep the headline and the measurement ("Received: ...") lines.
+        const lines = (e as Error).message.split('\n');
+        const kept = lines.filter((l, i) => i === 0 || l.trimStart().startsWith('Received'));
+        failures.push(`@${width}px: ${kept.join(' | ')}`);
+      }
+    };
+    const resize = async (width: number) => {
+      await page.setViewportSize({ width, height: 800 });
+      // Let the layout settle after the breakpoint flip before measuring.
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
+    };
+
+    for (const width of NARROW_PHONE_WIDTHS) {
+      await resize(width);
+      await collect(width, () => expectHeaderControlsInViewport(page));
+      await collect(width, async () => {
+        // Attached, so "hidden" cannot pass just because nothing is queued.
+        await expect(chip, 'queue chip is rendered').toBeAttached();
+        await expect(chip, 'inline queue chip hidden below 412').toBeHidden();
+      });
+      await collect(width, async () => {
+        await toggle.click();
+        await expect(row, 'drawer queue row visible').toBeVisible();
+        await expect
+          .poll(async () => (await row.boundingBox())?.x ?? Number.NEGATIVE_INFINITY, {
+            message: 'drawer queue row settles inside the left edge',
+          })
+          .toBeGreaterThanOrEqual(-1);
+        const box = (await row.boundingBox())!;
+        expect(box.x + box.width, 'drawer queue row not off the right').toBeLessThanOrEqual(
+          width + 1,
+        );
+        expect(box.y, 'drawer queue row not off the top').toBeGreaterThanOrEqual(-1);
+        expect(box.y + box.height, 'drawer queue row not off the bottom').toBeLessThanOrEqual(801);
+        expect(box.height, 'drawer queue row height >= 44').toBeGreaterThanOrEqual(43.5);
+        expect(box.width, 'drawer queue row width >= 44').toBeGreaterThanOrEqual(43.5);
+        await expect(row).toHaveAccessibleName('Generation queue — 12 pending');
+
+        await row.click();
+        await expect(dialog, 'queue modal opens from the drawer row').toBeVisible();
+        await expect(drawer, 'drawer closes when the row is used').toBeHidden();
+        await dialog.getByRole('button', { name: 'Close queue' }).click();
+        await expect(dialog, 'queue modal closes').toBeHidden();
+      });
+      // A failed check can leave the modal or the drawer open over the next width.
+      if (await dialog.isVisible()) {
+        await dialog.getByRole('button', { name: 'Close queue' }).click();
+      }
+      if (await drawer.isVisible()) await page.keyboard.press('Escape');
+    }
+
+    await resize(412);
+    await collect(412, async () => {
+      await expect(chip, 'inline queue chip visible from 412').toBeVisible();
+      await expectHeaderControlsInViewport(page);
+      await toggle.click();
+      await expect(drawer).toBeVisible();
+      await expect(row, 'drawer queue row is rendered').toBeAttached();
+      await expect(row, 'drawer queue row hidden from 412').toBeHidden();
+    });
+
+    expect(failures, 'narrow-phone queue checks that failed').toEqual([]);
+  });
 });

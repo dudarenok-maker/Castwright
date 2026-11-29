@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="172" data-publish-id="1d218f1b027a"></div>
+  <div hidden data-published-as="169" data-publish-id="48cc204de27b"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -505,6 +505,7 @@
           <li>Trigger the in-app upgrade (Account, Check for updates, Install, or the equivalent CLI path) to a release whose sidecar requirements changed enough to re-run <code>pipInstall</code>. Confirm the marker is deleted before the overlay install and rewritten at the freshly installed version only after the swap steps succeed (inspect the METADATA of <code>onnxruntime-&lt;version&gt;.dist-info</code> before and after, or use a log or timestamp check). Confirm <code>pip check</code> is clean afterward.</li>
           <li>If practical, force a swap-step failure and confirm the marker is deleted rather than left describing a runtime that was never reinstalled.</li>
         </ul>
+        <div class="flag"><b>Known limitation (#2583, 2026-11-28).</b> <code>ensureOrtMarker</code>'s (<code>server/tts-sidecar/scripts/install-ort.mjs</code>) <code>owner === 'plain'</code> and <code>owner === 'none'</code> branches have no on-box acceptance and are covered only by the automated tests (<code>server/src/tts/ort-ensure-marker.test.ts</code>), by owner decision (no row added).</div>
         <div class="flag"><b>Blocked, nothing proven.</b> Not run on 2026-08-20 or 2026-08-23 (<a href="https://github.com/dudarenok-maker/Castwright/issues/2619">Castwright#2619</a>, closed). As of 2026-08-23 no real installed release directory (a <code>vX.Y.Z</code> directory under a <code>releases/</code> parent) existed on the box, and a hand-assembled one would not exercise <code>applyUpgrade</code> against real packaging output. Evidence: <code>onbox-wave3-results/step-2-ort-marker.md</code>, <code>onbox-wave5-results/step-ort-c-a40.md</code>.</div>
 
         <p class="src">A real installed release directory + a way to trigger its upgrade path; an NVIDIA box · <a href="https://github.com/dudarenok-maker/Castwright/issues/2192">#2192</a> · plan 282 · run sheet <code>ort-marker-onbox-acceptance.md</code> section 9</p>
