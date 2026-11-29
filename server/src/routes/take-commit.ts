@@ -175,7 +175,8 @@ export async function openBaseReadSpan(input: {
 }): Promise<BaseRead> {
   const { bookId, bookDir, slug, noAudioError } = input;
   /* Lock order in the base-read span: `book-op` → `book` → `state-json`, and `book-op` → `revisions`; never nested. */
-  /* Nothing aborts this span: the job registers its controller after it. */
+  /* This span's own retries are never aborted. A job displaced while it runs
+     learns that from its own controller afterwards. */
   const { signal } = new AbortController();
   try {
     const result = await runWithRecordStepBudget(

@@ -183,6 +183,10 @@ chapterSpliceRouter.post(
        registers as `audio-fix`, which an analysis start ignores. The book and its
        CURRENT folder come from the lease, resolved under book-op. Headers are already
        flushed, so a registration failure is the route's own `chapter_failed` frame. */
+    /* Aborted when a newer splice or a render reaches this chapter. The slot is
+       taken inside the job, before the base read, and released on every exit. */
+    const controller = new AbortController();
+    let releaseSlot: () => void = () => {};
     let registered;
     try {
       registered = await runBookJob(bookId, mode === 'rerecord' ? 'render' : 'audio-fix', async (lease) => {
@@ -191,6 +195,10 @@ chapterSpliceRouter.post(
 
     const chapter = state.chapters.find((c) => c.id === chapterId);
     if (!chapter) return fail(`No chapter ${chapterId} in book "${bookId}".`);
+
+    /* #4320 (H7) — register first: a render reaching the chapter from here on
+       displaces this splice instead of running unseen under its reads. */
+    releaseSlot = registerSplice(bookId, chapterId, controller);
 
     /* #4320 — the base take: replayed, given an id and read in one book-op span
        right after registration. The commit refuses to land on any other take. */
@@ -345,11 +353,11 @@ chapterSpliceRouter.post(
       rerecordSentences = sentences;
     }
 
-    /* Concurrency: displace any in-flight regen of this chapter, and register
-       so a later regen displaces us — the two never race the same files. */
-    const controller = new AbortController();
+    /* Concurrency: displace any in-flight regen of this chapter — only now that
+       the splice is validated (M2: a refused splice kills no render). A splice
+       that a newer render has already reached ends here and leaves it running. */
+    if (controller.signal.aborted) return fail(SPLICE_DISPLACED_ERROR);
     abortInFlightChapterJob(bookId, chapterId);
-    const releaseSlot = registerSplice(bookId, chapterId, controller);
     const attempt: CommitAttempt = { committed: 'no' };
     /* Set once the new take is known to be live, whatever fails after that. */
     let takeLanded = false;
@@ -683,6 +691,10 @@ chapterSpliceRouter.post(
         .status(409)
         .json({ error: busySentence(registered.busy, 'render'), code: 'book_busy' });
     }
-    await registered.done;
+    try {
+      await registered.done;
+    } finally {
+      releaseSlot();
+    }
   },
 );

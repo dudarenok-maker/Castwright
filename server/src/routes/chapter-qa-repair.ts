@@ -165,6 +165,11 @@ chapterQaRepairRouter.post(
        `audio-fix`, which an analysis start ignores. The book and its
        CURRENT folder come from the lease, resolved under book-op. Headers are already
        flushed, so a registration failure is the route's own `chapter_failed` frame. */
+    /* Aborted when a newer splice or a render reaches this chapter. A writing
+       repair takes the slot inside the job, before the base read, and releases it
+       on every exit; a dry run writes nothing and displaces nobody. */
+    const controller = new AbortController();
+    let releaseSlot: () => void = () => {};
     let registered;
     try {
       registered = await runBookJob(bookId, dryRun ? 'audio-fix' : 'render', async (lease) => {
@@ -173,6 +178,10 @@ chapterQaRepairRouter.post(
 
     const chapter = state.chapters.find((c) => c.id === chapterId);
     if (!chapter) return fail(`No chapter ${chapterId} in book "${bookId}".`);
+
+    /* #4320 (H7) — register first: a render reaching the chapter from here on
+       displaces this repair instead of running unseen under its scan. */
+    if (!dryRun) releaseSlot = registerSplice(bookId, chapterId, controller);
 
     /* #4320 — the base take: replayed, given an id and read in one book-op span
        right after registration. The commit refuses to land on any other take. */
@@ -185,8 +194,6 @@ chapterQaRepairRouter.post(
     if (!baseRead.ready) return fail(baseRead.errorReason, baseRead.code);
     const { base, segFile } = baseRead;
 
-    const controller = new AbortController();
-    let releaseSlot: (() => void) | null = null;
     const attempt: CommitAttempt = { committed: 'no' };
     /* Set once the new take is known to be live, whatever fails after that. */
     let takeLanded = false;
@@ -361,10 +368,11 @@ chapterQaRepairRouter.post(
       const castIdHistory = await loadCastIdHistory(bookDir);
       const castResolver = buildCastResolver(cast.characters, castIdHistory);
 
-      /* Displace any in-flight regen of this chapter, and register so a later
-         regen displaces us — the two never race the same files. */
+      /* Displace any in-flight regen of this chapter, only now that the repair
+         has work to do. One that a newer render has already reached ends here and
+         leaves it running. */
+      if (controller.signal.aborted) return fail(REPAIR_DISPLACED_ERROR);
       abortInFlightChapterJob(bookId, chapterId);
-      releaseSlot = registerSplice(bookId, chapterId, controller);
 
       send({ type: 'splice_start', chapterId, mode: 'qa-repair' });
 
@@ -957,7 +965,7 @@ chapterQaRepairRouter.post(
       /* #4233 -- as the splice route: no absolute path in the SSE frame. */
       fail(requestFailureMessageFs(err, `Audio-QA repair failed: ${(err as Error).message}`));
     } finally {
-      releaseSlot?.();
+      releaseSlot();
       /* #4320 (E5, E7) — score the new take: from the exit path, after deregistering and
          outside any book-op span (the scoring job's registration takes book-op). A
          partial pass never reconciles the Qwen tiers. */
@@ -986,6 +994,10 @@ chapterQaRepairRouter.post(
         .status(409)
         .json({ error: busySentence(registered.busy, 'render'), code: 'book_busy' });
     }
-    await registered.done;
+    try {
+      await registered.done;
+    } finally {
+      releaseSlot();
+    }
   },
 );
