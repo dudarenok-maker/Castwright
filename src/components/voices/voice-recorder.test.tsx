@@ -1,4 +1,4 @@
-import { it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { VoiceRecorder } from './voice-recorder';
 
@@ -32,4 +32,42 @@ it('shows a permission-denied fallback', async () => {
   render(<VoiceRecorder onRecorded={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: /record/i }));
   await waitFor(() => expect(screen.getByText(/mic/i)).toBeInTheDocument());
+});
+
+/* #4874 pass-2 — a recorder that is no longer on screen holds no mic and emits nothing. */
+describe('VoiceRecorder unmount', () => {
+  function mockStream() {
+    const track = { stop: vi.fn() };
+    const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => [track] });
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    return { track, getUserMedia };
+  }
+
+  it('stops the mic and emits nothing when unmounted mid-recording', async () => {
+    const { track } = mockStream();
+    const onRecorded = vi.fn();
+    const { unmount } = render(<VoiceRecorder onRecorded={onRecorded} />);
+    fireEvent.click(screen.getByRole('button', { name: /record/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /stop/i })).toBeInTheDocument());
+    unmount();
+    expect(track.stop).toHaveBeenCalled();
+    expect(onRecorded).not.toHaveBeenCalled();
+  });
+
+  it('leaves nothing recording when unmounted before the permission prompt is answered', async () => {
+    const { track, getUserMedia } = mockStream();
+    let grant: (s: unknown) => void = () => {};
+    getUserMedia.mockImplementationOnce(() => new Promise((r) => { grant = r; }));
+    const started: FakeRecorder[] = [];
+    (globalThis as any).MediaRecorder = class extends FakeRecorder { constructor() { super(); started.push(this); } };
+    const onRecorded = vi.fn();
+    const { unmount } = render(<VoiceRecorder onRecorded={onRecorded} />);
+    fireEvent.click(screen.getByRole('button', { name: /record/i }));
+    unmount();
+    grant({ getTracks: () => [track] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(track.stop).toHaveBeenCalled();
+    expect(started.every((r) => r.state !== 'recording')).toBe(true);
+    expect(onRecorded).not.toHaveBeenCalled();
+  });
 });

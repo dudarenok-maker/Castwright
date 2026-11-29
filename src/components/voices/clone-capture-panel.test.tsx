@@ -79,6 +79,78 @@ describe('CloneCapturePanel', () => {
     expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ candidateId: 'cand-b', transcript: 'bee' }));
   });
 
+  /* #4874 pass-2 — switching tab unmounts the recorder; it must not later ingest. */
+  describe('recorder lifecycle', () => {
+    class FakeRecorder {
+      static all: FakeRecorder[] = [];
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      state = 'inactive';
+      constructor() { FakeRecorder.all.push(this); }
+      start() { this.state = 'recording'; }
+      stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob(['x']) }); this.onstop?.(); }
+    }
+    beforeEach(() => {
+      FakeRecorder.all = [];
+      (globalThis as any).MediaRecorder = FakeRecorder;
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: vi.fn() }] }) },
+      });
+    });
+
+    it('ignores a stale recorder stopped after the user switched to Upload', async () => {
+      render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
+      fireEvent.click(screen.getByRole('tab', { name: 'Record' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('tab', { name: 'Upload' }));
+      cloneVoiceSample.mockResolvedValueOnce({ candidateId: 'cand-u', transcript: 'uploaded', durationSeconds: 1, sampleRate: 24_000, qualityWarnings: [] });
+      fireEvent.change(screen.getByLabelText('Upload audio'), { target: { files: [new File([new Uint8Array([1])], 'u.wav', { type: 'audio/wav' })] } });
+      await waitFor(() => expect(screen.getByLabelText('transcript')).toHaveValue('uploaded'));
+      FakeRecorder.all[0].stop();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(cloneVoiceSample).toHaveBeenCalledTimes(1);
+      expect(screen.getByLabelText('transcript')).toHaveValue('uploaded');
+    });
+
+    it('disables Re-record until the ingest of the take settles', async () => {
+      let finish!: (v: unknown) => void;
+      cloneVoiceSample.mockReturnValueOnce(new Promise((r) => { finish = r; }));
+      render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
+      fireEvent.click(screen.getByRole('tab', { name: 'Record' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+      const again = () => screen.getByRole('button', { name: 'Re-record' });
+      await waitFor(() => expect(again()).toBeDisabled());
+      finish({ candidateId: 'cand-r', transcript: 'rec', durationSeconds: 1, sampleRate: 24_000, qualityWarnings: [] });
+      await waitFor(() => expect(again()).toBeEnabled());
+    });
+  });
+
+  it('shows no error when a stale ingest rejects after the latest one resolved', async () => {
+    const resolvers: Array<(v: unknown) => void> = [];
+    const rejecters: Array<(e: unknown) => void> = [];
+    for (let i = 0; i < 2; i++) cloneVoiceSample.mockImplementationOnce(() => new Promise((res, rej) => { resolvers.push(res); rejecters.push(rej); }));
+    render(wrap(<CloneCapturePanel onReady={vi.fn()} />));
+    const input = screen.getByLabelText(/upload audio/i);
+    const pick = (n: string) => fireEvent.change(input, { target: { files: [new File([new Uint8Array([1])], n, { type: 'audio/wav' })] } });
+    pick('a.wav');
+    await waitFor(() => expect(resolvers).toHaveLength(1));
+    (input as HTMLInputElement).disabled = false;
+    pick('b.wav');
+    await waitFor(() => expect(resolvers).toHaveLength(2));
+    fireEvent.change(screen.getByLabelText(/person/i), { target: { value: 'Mum' } });
+    fireEvent.click(screen.getByLabelText(/i attest/i));
+    resolvers[1]({ candidateId: 'cand-b', transcript: 'bee', durationSeconds: 1, sampleRate: 24_000, qualityWarnings: [] });
+    await waitFor(() => expect(screen.getByLabelText('transcript')).toHaveValue('bee'));
+    rejecters[0](new Error('stale boom'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /continue/i })).toBeEnabled());
+    expect(screen.queryByText(/stale boom/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('transcript')).toHaveValue('bee');
+  });
+
   it('keeps Continue disabled while any ingest is outstanding', async () => {
     const resolvers: Array<(v: unknown) => void> = [];
     for (let i = 0; i < 2; i++) cloneVoiceSample.mockImplementationOnce(() => new Promise((r) => { resolvers.push(r); }));
