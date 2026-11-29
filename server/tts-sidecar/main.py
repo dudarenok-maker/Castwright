@@ -5586,8 +5586,8 @@ class PlacementController:
         unchanged path) unless K exists, its row has a driver figure, the op
         does NOT fit on that figure under the same credit / reservation /
         reserve rules, and the outside share (`freeMb - driverFreeMb`) is at
-        least `max(_FOREIGN_NOISE_FLOOR_MB, shortfall)` — the two readings are
-        taken at different instants while our own ops allocate."""
+        least `_FOREIGN_NOISE_FLOOR_MB` — the two readings are taken at
+        different instants while our own ops allocate."""
         k: Optional[str] = None
         if preferred is not None and constraint is None:
             k = self.ledger.best_fit([c for c in candidates if c[0] == preferred], peak, reserve_cap)
@@ -5607,8 +5607,13 @@ class PlacementController:
         headroom = self.ledger.get_headroom(k, driver_view[0][1], row["totalMb"], reserve_cap)
         if headroom >= peak:
             return None
+        # The bare noise floor is the whole test: K fitting on the per-process
+        # figure already implies `freeMb - driverFreeMb >= peak - headroom`
+        # (min(free, x) - min(drv, x) <= free - drv, and any credit is added to
+        # both views), so a "shortfall on the driver figure" clause could never
+        # bind. Do not add one.
         foreign_mb = row["freeMb"] - drv
-        if foreign_mb < max(_FOREIGN_NOISE_FLOOR_MB, peak - headroom):
+        if foreign_mb < _FOREIGN_NOISE_FLOOR_MB:
             return None
         return {"deviceKey": k, "foreignMb": foreign_mb}
 

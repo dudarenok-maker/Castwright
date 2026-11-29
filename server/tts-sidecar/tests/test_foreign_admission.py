@@ -29,6 +29,7 @@ import main  # noqa: E402
 
 # Fixtures / helpers of the existing route-admission suites, reused so the 11
 # call sites are driven exactly the way those suites drive them.
+from test_driver_mem import FakeNvml, _wire_probe  # noqa: E402
 from test_design_mint_admission import (  # noqa: E402,F401
     design_client, _design_body, _mint_body,
 )
@@ -74,7 +75,7 @@ class Box:
     """A controller over a mutable device table, with spies on every ladder
     stage (evict steps, reclaim, the ledger's hold)."""
 
-    def __init__(self, devs, peak=PEAK, resident=None, tier=None):
+    def __init__(self, devs, peak=PEAK, resident=None, tier=None, probe=None):
         self.devs = devs
         self.steps_called: list[str] = []
         self.reclaims: list[str] = []
@@ -90,7 +91,7 @@ class Box:
             return False
 
         self.pc = main.PlacementController(
-            probe=lambda: self.devs,
+            probe=probe or (lambda: self.devs),
             footprints=fp,
             ledger=self.ledger,
             reserve_mb=lambda: 500,
@@ -284,12 +285,77 @@ def test_non_cuda_rows_fall_through():
     assert _admits(Box([rocm])) == "rocm:0"
 
 
-def test_kill_switch_off_probe_rows_fall_through(monkeypatch):
-    # With SIDECAR_CAPACITY_DRIVER_FREE=0 the real probe reports driverFreeMb
-    # None for every CUDA row (T1) — and None falls through.
+def test_end_to_end_real_probe_rows_drive_the_advisory_refusal(monkeypatch):
+    """The real `probe_capacity` (fake NVML through the `_load_pynvml` seam) ->
+    `reservation(foreign=refuse)`: the `driverFreeMb` key is produced by one and
+    consumed by the other, so a rename in either breaks THIS test."""
+    _wire_probe(monkeypatch, [7800], ["aaaa"], FakeNvml([("aaaa", 1000)]))
+    monkeypatch.setenv("SIDECAR_CAPACITY_DRIVER_FREE", "1")
+    box = Box([], probe=main.probe_capacity)
+    adm, reserved = box.run(foreign=REFUSE)
+    assert adm == {
+        "noCapacity": {"neededMb": PEAK, "deviceKey": "cuda:0", "foreignOnly": True, "foreignMb": 6800}
+    }
+    assert reserved == {} and box.ledger.hold_calls == 0 and not box.ladder_ran
+    # the same request without the opt-in is admitted exactly as today
+    adm, _ = Box([], probe=main.probe_capacity).run()
+    assert adm == {"device": "cuda:0"}
+
+
+def test_end_to_end_kill_switch_off_admits_as_today(monkeypatch):
+    nvml = FakeNvml([("aaaa", 1000)])
+    _wire_probe(monkeypatch, [7800], ["aaaa"], nvml)
     monkeypatch.setenv("SIDECAR_CAPACITY_DRIVER_FREE", "0")
-    assert main._capacity_driver_free_enabled() is False
-    assert _admits(Box([dev(0, free=7800, driver=None)])) == "cuda:0"
+    adm, _ = Box([], probe=main.probe_capacity).run(foreign=REFUSE)
+    assert adm == {"device": "cuda:0"}
+    assert nvml.init_calls == 0  # the reader was never consulted
+
+
+def test_pinned_engine_k_is_restricted_to_the_pinned_card():
+    # cuda:0 is own-short; cuda:1 is roomy per-process but filled by others.
+    # A pinned engine can only use cuda:0, so today's path (the ladder on the
+    # pinned card) runs — NOT an advisory refusal naming cuda:1.
+    devs = [dev(0, free=3000, driver=3000), dev(1, free=7800, driver=500)]
+    box = Box(devs)
+    adm, _ = box.run(pinned="cuda:0", foreign=REFUSE)
+    assert adm == {"noCapacity": {"neededMb": PEAK, "deviceKey": "cuda:0"}}
+    assert box.steps_called == ["cuda:0"]
+    # pinned to the outside-filled card: refused, naming it
+    adm, _ = Box(devs).run(pinned="cuda:1", foreign=REFUSE)
+    assert adm["noCapacity"]["deviceKey"] == "cuda:1" and adm["noCapacity"]["foreignOnly"] is True
+
+
+def test_resident_engine_k_is_restricted_to_its_resident_card():
+    devs = [dev(0, free=3000, driver=3000), dev(1, free=7800, driver=500)]
+    box = Box(devs, resident=lambda e: "cuda:0")
+    adm, _ = box.run(foreign=REFUSE)
+    assert adm == {"noCapacity": {"neededMb": PEAK, "deviceKey": "cuda:0"}}
+    assert box.steps_called == ["cuda:0"]
+
+
+def test_hint_failing_the_tolerance_check_is_dropped_before_classification():
+    # cuda:1 (the hint) fits per-process but is outside-filled; cuda:0 is far
+    # roomier, so the hint fails the 75% tolerance and is dropped: today's path
+    # holds cuda:0, so K is cuda:0 (fits the driver figure) -> admitted there.
+    devs = [dev(0, total=24000, free=23000, driver=23000), dev(1, free=7800, driver=500)]
+    assert Box(devs).run(preferred="cuda:1")[0] == {"device": "cuda:0"}
+    box = Box(devs)
+    adm, _ = box.run(preferred="cuda:1", foreign=REFUSE)
+    assert adm == {"device": "cuda:0"}
+    assert not box.ladder_ran
+
+
+def test_live_reservation_moves_k_to_the_card_that_still_fits():
+    # A live hold on cuda:0 leaves it unable to fit the op, so K is cuda:1 —
+    # K comes from the ledger-aware `best_fit`, not raw free memory. (A
+    # reservation can never decide the DRIVER-figure fit on its own: it enters
+    # both views through the same `total - reserved` term, and K existing means
+    # that term already clears the op.)
+    devs = [dev(0, free=7800, driver=7800), dev(1, free=7000, driver=500)]
+    box = Box(devs)
+    box.ledger.hold("cuda:0", 5000, "other")
+    adm, _ = box.run(foreign=REFUSE)
+    assert adm["noCapacity"]["deviceKey"] == "cuda:1" and adm["noCapacity"]["foreignOnly"] is True
 
 
 def test_two_cards_figures_disagree_card_choice_is_not_moved():
@@ -371,7 +437,7 @@ def test_no_log_when_the_driver_figure_fits_or_request_is_unopted(caplog):
 
 
 def _req(**headers):
-    raw = [(k.lower().replace("_", "-").encode(), v.encode()) for k, v in headers.items()]
+    raw = [(k.lower().replace("_", "-").encode(), v.encode("latin-1")) for k, v in headers.items()]
     return main.Request({"type": "http", "headers": raw})
 
 
@@ -397,7 +463,10 @@ def test_policy_refuse_is_an_exact_case_insensitive_match(value, expected):
     ("cuda:-1", set()),
     ("CUDA:0", set()),
     ("cuda:0\n", {"cuda:0"}),  # surrounding whitespace is stripped
-    ("cuda:٣", set()),  # non-ASCII digit
+    # Starlette decodes header bytes as latin-1, so a Unicode Nd digit (what
+    # `\d` would add over `[0-9]`) cannot reach the server; the closest thing a
+    # header can carry is a digit-like char such as superscript two.
+    ("cuda:²", set()),
     ("cpu,mps:0,cuda-uuid:abc", set()),
     ("", set()),
     ("cuda:0," * 40, set()),  # oversized value ignored wholesale
