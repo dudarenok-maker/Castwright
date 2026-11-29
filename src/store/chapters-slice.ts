@@ -79,8 +79,10 @@ export interface ChaptersState {
       the matching variant on the global header pill. Cleared on idle so a
       drained queue isn't reported as stalled. */
   lastTickAt: number | null;
-  /** Which book the `chapters` array currently reflects. Maintained by
-      `setChapters` / `hydrateFromBookState` / `hydrateFromAnalysis`. The
+  /** Which book the `chapters` array currently reflects. Set by
+      `hydrateFromBookState` / `hydrateFromAnalysis` (when they carry a book
+      id) and `setCurrentBookId`; `setChapters` and leaving a book leave it
+      (the rows stay that book's until another hydrate replaces them). The
       middleware compares this with the open handle's bookId before applying
       per-chapter ticks — when the user navigates into a different book
       mid-run the slice gets repopulated with that book's rows, and ticks
@@ -248,11 +250,11 @@ export const chaptersSlice = createSlice({
       ch.audioRenderedAt = a.payload.renderedAt;
     },
 
-    /** Records which book's rows `chapters` currently reflects. Dispatched
-        by Layout's per-book hydration effect (immediately after
-        hydrateFromBookState/hydrateFromAnalysis seed the slice) and on
-        goHome (with null) so the middleware's tick guard can detect when
-        the slice has drifted from the still-streaming book. */
+    /** Records which book's rows `chapters` currently reflects, for a caller
+        that names a book without replacing the rows: Layout's empty read of a
+        book while nothing is held. The hydrates set it themselves, and
+        nothing clears it, so the middleware's tick guard can detect when the
+        slice has drifted from the still-streaming book. */
     setCurrentBookId: (s, a: PayloadAction<string | null>) => {
       s.currentBookId = a.payload;
     },

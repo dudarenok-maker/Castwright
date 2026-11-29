@@ -1290,6 +1290,25 @@ describe('chaptersSlice — misc reducers', () => {
      generation-stream-middleware.test.ts's open-side assertions. */
 });
 
+describe('chaptersSlice — which book the rows are (currentBookId)', () => {
+  it('moves on the hydrates and setCurrentBookId, not on setChapters', () => {
+    let s = chaptersSlice.reducer(
+      baseState([]),
+      chaptersActions.hydrateFromBookState({
+        bookId: 'book-A',
+        chapters: [{ id: 1, title: 'One', slug: '1-one' }],
+        completedSlugs: [],
+        characters: [],
+      }),
+    );
+    expect(s.currentBookId).toBe('book-A');
+    s = chaptersSlice.reducer(s, chaptersActions.setChapters([]));
+    expect(s.currentBookId).toBe('book-A');
+    s = chaptersSlice.reducer(s, chaptersActions.setCurrentBookId('book-B'));
+    expect(s.currentBookId).toBe('book-B');
+  });
+});
+
 describe('chaptersSlice — setChapterHeld ("Not queued", Bug 1)', () => {
   it('sets held=true and resets transient generation state', () => {
     const start = baseState([

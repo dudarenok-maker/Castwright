@@ -13,6 +13,7 @@
 
 import { useCallback, useState } from 'react';
 import { useAppDispatch, useAppSelector, store } from '../store';
+import { selectHoldsBook } from '../store/open-book';
 import { uiActions } from '../store/ui-slice';
 import { chaptersActions } from '../store/chapters-slice';
 import { manuscriptActions } from '../store/manuscript-slice';
@@ -141,6 +142,9 @@ export function RestructureView({ bookId }: Props) {
            adopt its revisions through the same sequence-guarded hydrate book
            open uses; otherwise the dropped entries linger until the next poll. */
         dispatch(revisionsActions.hydrate({ bookId, state: fresh.revisions ?? null, requestSeq }));
+      }
+      /* #3519 — the stage names a book before the slices hold it. */
+      if (fresh && adoptedFresh && selectHoldsBook(store.getState(), bookId)) {
         dispatch(
           chaptersActions.hydrateFromBookState({
             bookId,
@@ -161,7 +165,12 @@ export function RestructureView({ bookId }: Props) {
          those ids again and swallow the next chapter. Adopt the response's list
          (audio on disk is what `audioRenderedAt` records) and mark the book so
          Layout's retrying full read repairs the rest of its state. */
-      if (!fresh && res.chapters && activeBookId(store.getState()) === bookId) {
+      if (
+        !fresh &&
+        res.chapters &&
+        activeBookId(store.getState()) === bookId &&
+        selectHoldsBook(store.getState(), bookId)
+      ) {
         dispatch(
           chaptersActions.hydrateFromBookState({
             bookId,
@@ -185,7 +194,7 @@ export function RestructureView({ bookId }: Props) {
       const after = store.getState();
       const remapped =
         activeBookId(after) === bookId &&
-        after.manuscript.bookId === bookId &&
+        selectHoldsBook(after, bookId) &&
         (after.manuscript.hydrateSeq ?? 0) === hydrateSeqAtStart;
       /* #4227 — the route replayed an interrupted restructure's journal (in this request,
          or at server start), so the edits on disk moved away from this copy and the remap
@@ -201,7 +210,7 @@ export function RestructureView({ bookId }: Props) {
             sentenceRemap: res.sentenceRemap ?? [],
           }),
         );
-      } else if (adoptedFresh && fresh && activeBookId(after) === bookId && after.manuscript.bookId === bookId) {
+      } else if (adoptedFresh && fresh && activeBookId(after) === bookId && selectHoldsBook(after, bookId)) {
         /* #3967 — a hydrate landed mid-request, so the slice holds sentences keyed to the
            old chapters and the remap does not apply. The adopted re-read is a full
            book-state read: its sentences are the route's rewrite, so take them (as
