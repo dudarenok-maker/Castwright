@@ -1,0 +1,10 @@
+# run at 2026-11-29 12:52:06 +11:00 against C:\Claude\Projects\wt-onbox-b101-clean\logs\server.log (the whole log of run 4)
+PS> (Select-String -LiteralPath C:\Claude\Projects\wt-onbox-b101-clean\logs\server.log -SimpleMatch -Pattern '[gemini] generate failed' | Measure-Object).Count
+0
+PS> (Get-Content C:\Claude\Projects\wt-onbox-b101-clean\logs\server.log | Measure-Object -Line).Lines
+52
+PS> Select-String -LiteralPath C:\Claude\Projects\wt-onbox-b101-clean\logs\server.log -SimpleMatch -Pattern '[gemini]' | ForEach-Object Line
+2026-11-29 12:49:09.242 [gemini] stream-timing model=gemma-4-26b-a4b-it firstChunkMs=2553 firstAnswerMs=2560 thoughtPartsBeforeAnswer=1
+2026-11-29 12:51:19.959 [gemini] stream-timing model=gemma-4-26b-a4b-it firstChunkMs=2875 firstAnswerMs=2885 thoughtPartsBeforeAnswer=1
+2026-11-29 12:51:30.574 [gemini] stream-timing model=gemma-4-26b-a4b-it firstChunkMs=1394 firstAnswerMs=1396 thoughtPartsBeforeAnswer=1
+2026-11-29 12:51:30.577 [gemini] gemma-4-26b-a4b-it escalation-ch1-w0 failed to parse: schema-validation

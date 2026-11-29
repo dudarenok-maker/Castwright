@@ -1,0 +1,285 @@
+// B101 current-side driver (#4922). Usage: node drive.mjs <clean|throttle> [book: knock|full]
+// Starts this worktree's server + Vite, starts each analysis from the UI (Playwright chromium, headless),
+// and observes the analysis stream the page itself reads (fetch tee in the page; nothing is altered).
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, openSync, copyFileSync, existsSync, closeSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+const WT = 'C:/Claude/Projects/wt-onbox-b101-clean';
+const S = process.env.OE_RUN_SCRATCH.replace(/\\/g, '/');
+const MODE = process.argv[2];
+const BOOK = process.argv[3] ?? 'knock';
+const EV = `${S}/ev-${MODE}${BOOK === 'knock' ? '' : '-' + BOOK}`;
+mkdirSync(EV, { recursive: true });
+const MODEL = 'gemma-4-26b-a4b-it';
+const API = 'http://127.0.0.1:8290';
+const UI = 'http://localhost:5383';
+const DEADLINE = Date.parse(process.env.B101_DEADLINE); // no new attempt after this
+const require = createRequire(`${WT}/package.json`);
+const { chromium } = require('@playwright/test');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stamp = (d = new Date()) => {
+  const p = (n) => String(n).padStart(2, '0');
+  const off = -d.getTimezoneOffset();
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${off >= 0 ? '+' : '-'}${p(Math.floor(Math.abs(off) / 60))}:${p(Math.abs(off) % 60)}`;
+};
+const progress = (m) => appendFileSync(`${S}/progress-${MODE}.log`, `${stamp()} ${m}\n`);
+
+const key = readFileSync(`${WT}/server/.env`, 'utf8').split(/\r?\n/).find((l) => l.startsWith('GEMINI_API_KEY=')).slice('GEMINI_API_KEY='.length).trim().replace(/^["']|["']$/g, '');
+const scrub = (t) => String(t).split(key).join('<key>').replace(new RegExp(['AI', 'za[0-9A-Za-z_-]+'].join(''), 'g'), '<key>');
+
+async function probeOnce(label) {
+  const t0 = Date.now();
+  let status = 'fetch-error', detail = '';
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK.' }] }], generationConfig: { maxOutputTokens: 16, thinkingConfig: { thinkingLevel: 'MINIMAL' } } }),
+      signal: AbortSignal.timeout(90_000),
+    });
+    status = res.status;
+    if (res.status !== 200) detail = scrub((await res.text()).replace(/\s+/g, ' ').slice(0, 500));
+    else await res.text();
+  } catch (e) { detail = scrub(e.message); }
+  appendFileSync(`${S}/capacity-probes.txt`, `${stamp()} ${label} ${MODEL} HTTP ${status} ${Date.now() - t0} ms ${detail}\n`);
+  return { status, detail };
+}
+// Capacity rule: re-probe after 10, 20, 40, 60 min, never past the deadline.
+async function probe(label) {
+  const waits = [10, 20, 40, 60];
+  let i = 0, perMinute = 0;
+  for (;;) {
+    const r = await probeOnce(label);
+    progress(`probe ${label}: ${r.status} ${r.detail.slice(0, 160)}`);
+    if (r.status === 200) return 'ok';
+    if (r.status === 429) {
+      if (/PerDay|per day|daily/i.test(r.detail)) return 'daily';
+      if (perMinute++ < 5) { await sleep(90_000); continue; }
+    }
+    if (i >= waits.length || Date.now() + waits[i] * 60_000 > DEADLINE) return 'unavailable';
+    progress(`waiting ${waits[i]} min before re-probe`);
+    await sleep(waits[i] * 60_000);
+    i++;
+  }
+}
+
+const killTree = (pid) => pid && spawnSync('taskkill', ['/PID', String(pid), '/T', '/F']);
+async function waitHttp(url, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try { const r = await fetch(url, { signal: AbortSignal.timeout(3000) }); if (r.status < 500) return true; } catch {}
+    await sleep(1000);
+  }
+  return false;
+}
+const listening = async (url) => { try { await fetch(url, { signal: AbortSignal.timeout(2000) }); return true; } catch { return false; } };
+
+function startProc(name, command, logFile, extraEnv) {
+  const fd = openSync(logFile, 'w');
+  const child = spawn(command, { shell: true, cwd: S, env: { ...process.env, ...extraEnv }, stdio: ['ignore', fd, fd], windowsHide: true });
+  closeSync(fd);
+  writeFileSync(`${S}/${name}.pid`, String(child.pid));
+  progress(`started ${name} pid ${child.pid}: ${command}`);
+  return child.pid;
+}
+const startServer = async (logFile, n) => {
+  if (await listening(`${API}/api/health`)) throw new Error('port 8290 already answering');
+  const pid = startProc('server', `npm --prefix C:\\Claude\\Projects\\wt-onbox-b101-clean\\server run dev`, logFile, {
+    USER_SETTINGS_FILE: `${S}/settings.json`,
+    DISABLE_AUTOSTART_SIDECAR: '1',
+    NODE_OPTIONS: `--import ${pathToFileURL(`${S}/wiretap.mjs`).href}`,
+    E114_WIRETAP_LOG: `${EV}/wire-run${n}.jsonl`,
+  });
+  if (!(await waitHttp(`${API}/api/health`, 90_000))) { killTree(pid); throw new Error('server did not answer'); }
+  await sleep(4000);
+  return pid;
+};
+
+const fixture = readFileSync(`${WT}/server/src/__fixtures__/the-coalfall-commission.md`, 'utf8').split(/\r?\n/);
+const text = BOOK === 'full' ? fixture.join('\n') : fixture.slice(6, 62).join('\n') + '\n';
+const post = async (path, body) => {
+  const res = await fetch(`${API}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await res.json();
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status} ${JSON.stringify(j).slice(0, 300)}`);
+  return j;
+};
+
+const TEE = () => {
+  const orig = window.fetch;
+  let seq = 0;
+  window.fetch = async function (input, init) {
+    const url = typeof input === 'string' ? input : input?.url ?? String(input);
+    const res = await orig.call(this, input, init);
+    if (!/\/api\/manuscripts\/[^/]+\/analysis(\?|$)/.test(url) || (init?.method ?? 'GET') !== 'POST' || !res.body) return res;
+    const n = ++seq;
+    const [a, b] = res.body.tee();
+    window.__obs({ type: 'open', n, url, body: String(init.body ?? ''), status: res.status, at: Date.now() });
+    (async () => {
+      const reader = b.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, i).replace(/\r$/, '');
+            buf = buf.slice(i + 1);
+            if (line.startsWith('data:')) window.__obs({ type: 'sse', n, line, at: Date.now() });
+          }
+        }
+      } catch {}
+      window.__obs({ type: 'close', n, at: Date.now() });
+    })();
+    return new Response(a, { status: res.status, statusText: res.statusText, headers: res.headers });
+  };
+  // Every time the throttle row enters or leaves the DOM.
+  let last = false;
+  new MutationObserver(() => {
+    const span = [...document.querySelectorAll('span')].find((e) => /^Throttling /.test(e.textContent ?? ''));
+    const now = !!span;
+    if (now !== last) { last = now; window.__obs({ type: 'chip', present: now, text: span?.parentElement?.textContent ?? '', at: Date.now() }); }
+  }).observe(document, { subtree: true, childList: true });
+};
+
+async function attempt(browser, n) {
+  const logFile = MODE === 'clean' ? `${WT}/logs/server.log` : `${WT}/logs/server-throttle.log`;
+  const serverPid = await startServer(logFile, n);
+  const rec = { mode: MODE, book: BOOK, run: n, outcome: 'no-result', throttle: [], chip: [], shots: [], viewStreams: [] };
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
+  try {
+    const imp = await post('/api/import', { text, fileName: 'b101-knock.md' });
+    const made = await post('/api/books', { tempId: imp.tempId, author: 'Castwright', title: `B101 Knock ${MODE} ${BOOK} ${n}`, isStandalone: true, language: 'en' });
+    const bookId = made.bookId ?? made.book?.bookId ?? made.state?.bookId;
+    progress(`imported chapters=${imp.candidate?.chapters?.length} bookId=${bookId} keys=${Object.keys(made).join(',')}`);
+    const page = await context.newPage();
+    const sse = `${EV}/sse-run${n}.txt`;
+    writeFileSync(sse, '');
+    let done = null;
+    const pending = [];
+    const shot = async (name) => {
+      const file = `run${n}-${name}.png`;
+      const chipVisible = await page.getByText(/^Throttling /).first().isVisible().catch(() => false);
+      await page.screenshot({ path: `${EV}/${file}`, fullPage: true });
+      const entry = { file, at: stamp(), chipVisible, chipText: chipVisible ? await page.getByText(/^Throttling /).first().locator('..').innerText().catch(() => '') : '' };
+      rec.shots.push(entry);
+      progress(`shot ${file} chipVisible=${chipVisible}`);
+      return entry;
+    };
+    await page.exposeFunction('__obs', (o) => {
+      if (o.type === 'open') {
+        appendFileSync(sse, `# ${stamp(new Date(o.at))} stream ${o.n} POST ${o.url.replace(/^https?:\/\/[^/]+/, '')} ${o.body} -> HTTP ${o.status}\n`);
+        if (o.body.includes('"model"')) rec.viewStreams.push(o.n);
+      } else if (o.type === 'chip') {
+        rec.chip.push({ at: stamp(new Date(o.at)), present: o.present, text: o.text });
+        appendFileSync(sse, `# ${stamp(new Date(o.at))} DOM throttle row ${o.present ? 'appeared: ' + o.text : 'gone'}\n`);
+      } else if (o.type === 'close') {
+        appendFileSync(sse, `# ${stamp(new Date(o.at))} stream ${o.n} closed\n`);
+      } else if (o.type === 'sse') {
+        let ev;
+        try { ev = JSON.parse(o.line.slice(5)); } catch { return; }
+        if (ev.kind === 'result') {
+          const r = ev.response;
+          if (!done) {
+            done = 'completed';
+            rec.characters = r.characters.length;
+            rec.names = r.characters.map((c) => c.name);
+            rec.sentences = r.sentences.length;
+            writeFileSync(`${EV}/stage2-run${n}-${r.sentences.length}.json`, JSON.stringify({ characters: r.characters.map((c) => ({ id: c.id, name: c.name, aliases: c.aliases })), sentences: r.sentences }, null, 2) + '\n');
+            appendFileSync(sse, `# ${stamp(new Date(o.at))} stream ${o.n} result: characters=${r.characters.length} sentences=${r.sentences.length}\n`);
+          }
+        } else if (ev.kind === 'throttle') {
+          appendFileSync(sse, `# ${stamp(new Date(o.at))} stream ${o.n}\n${o.line}\n`);
+          const mine = rec.viewStreams.includes(o.n);
+          rec.throttle.push({ ...ev, stream: o.n, viewStream: mine, at: stamp(new Date(o.at)) });
+          progress(`throttle stream ${o.n} ${o.line}`);
+          if (mine && MODE === 'throttle') {
+            const k = rec.throttle.filter((t) => t.viewStream).length;
+            pending.push(sleep(Math.min(700, ev.waitMs / 3)).then(() => shot(`throttle${k}-${ev.reason}-wait${Math.round(ev.waitMs / 1000)}s`)).catch((e) => progress(`shot failed ${e.message}`)));
+          }
+        } else if (!['heartbeat', 'eta', 'cast-update'].includes(ev.kind)) {
+          appendFileSync(sse, `${o.line.slice(0, 600)}\n`);
+          if (ev.kind === 'error') { done = `error: ${ev.code ?? ''} ${String(ev.message).slice(0, 200)}`; }
+          if (ev.kind === 'phase') rec.lastPhase = ev.phaseId ?? ev.id;
+        }
+      }
+    });
+    await page.addInitScript(TEE);
+    await page.goto(`${UI}/#/books/${bookId}/analysing`, { waitUntil: 'domcontentloaded', timeout: 120_000 });
+    // This worktree has no voice-engine runtime, so the once-per-load readiness gate redirects to #/setup.
+    // Let it fire, then go back by hash (no reload, no request interception).
+    const redirected = await page.waitForURL(/#\/setup/, { timeout: 60_000 }).then(() => true).catch(() => false);
+    if (redirected) await page.evaluate((h) => { window.location.hash = h; }, `#/books/${bookId}/analysing`);
+    progress(`readiness gate redirected=${redirected}; url=${page.url()}`);
+    const button = page.getByRole('button', { name: /Start analysis/i }).first();
+    try { await button.waitFor({ timeout: 90_000 }); }
+    catch (e) { await shot('no-start-button'); throw e; }
+    await shot('before-start');
+    const t0 = Date.now();
+    rec.start = stamp();
+    await button.click();
+    let nextShot = t0 + 10_000;
+    while (!done && Date.now() - t0 < 9 * 60_000) {
+      await sleep(500);
+      if (Date.now() >= nextShot) { await shot(`mid-${String(Math.round((Date.now() - t0) / 1000)).padStart(3, '0')}s`); nextShot += 20_000; }
+      // Forced-wait run: two photographed waits are enough.
+      if (MODE === 'throttle' && rec.shots.filter((s) => s.chipVisible && s.chipText.includes('requests-per-minute')).length >= 2) break;
+    }
+    await Promise.allSettled(pending);
+    rec.wallSeconds = Math.round((Date.now() - t0) / 1000);
+    rec.end = stamp();
+    rec.outcome = done ?? (MODE === 'throttle' && rec.shots.some((s) => s.chipVisible) ? 'stopped-after-chip-captured' : 'no-result');
+    if (!done) await fetch(`${API}/api/books`).then(async () => {
+      const mid = made.manuscriptId ?? made.state?.manuscriptId ?? made.book?.manuscriptId;
+      if (mid) await fetch(`${API}/api/manuscripts/${mid}/analysis/pause`, { method: 'POST' });
+    }).catch(() => {});
+    await sleep(5000);
+    if (done) await shot('after-end');
+  } catch (e) {
+    rec.outcome = `driver-failed: ${scrub(e.message).slice(0, 300)}`;
+  } finally {
+    await context.close().catch(() => {});
+    killTree(serverPid);
+    await sleep(3000);
+  }
+  const log = readFileSync(logFile, 'utf8');
+  rec.generateFailed = log.split(/\r?\n/).filter((l) => l.includes('[gemini] generate failed')).length;
+  copyFileSync(logFile, `${EV}/server-run${n}.log`);
+  appendFileSync(`${EV}/runs.jsonl`, JSON.stringify(rec) + '\n');
+  progress(`run ${n}: ${rec.outcome} chars=${rec.characters} sentences=${rec.sentences} wall=${rec.wallSeconds}s genFailed=${rec.generateFailed} throttle=${rec.throttle.length} chipEvents=${rec.chip.length}`);
+  return rec;
+}
+
+let vitePid, browser, stop = 'max-attempts';
+try {
+  if (await listening(UI)) throw new Error('port 5383 already answering');
+  vitePid = startProc('vite', `npm --prefix C:\\Claude\\Projects\\wt-onbox-b101-clean run dev:frontend`, `${S}/vite-${MODE}.log`, {});
+  if (!(await waitHttp(UI, 90_000))) throw new Error('vite did not answer');
+  browser = await chromium.launch({ headless: true });
+  const first = Number(process.env.B101_FIRST ?? 1);
+  const max = MODE === 'clean' ? 14 : 3;
+  for (let n = first; n < first + max; n++) {
+    if (Date.now() > DEADLINE) { stop = 'deadline'; break; }
+    const p = await probe(`${MODE}-${BOOK}-run${n}`);
+    if (p !== 'ok') { stop = p; break; }
+    const rec = await attempt(browser, n);
+    if (MODE === 'clean' && rec.outcome === 'completed' && rec.generateFailed === 0 && rec.throttle.length === 0 && rec.chip.length === 0) { stop = 'clean-run'; break; }
+    if (MODE === 'throttle' && rec.shots.some((s) => s.chipVisible && s.chipText.includes('requests-per-minute'))) { stop = 'rpm-chip-captured'; break; }
+    if (MODE === 'throttle' && rec.outcome === 'completed' && rec.throttle.length === 0) { stop = 'no-wait'; break; }
+    if (rec.outcome.startsWith('driver-failed')) { stop = 'driver-failed'; break; }
+    await sleep(40_000); // keep clear of the per-minute input-token limit
+  }
+} catch (e) {
+  stop = `fatal: ${scrub(e.stack ?? e.message).slice(0, 500)}`;
+} finally {
+  await browser?.close().catch(() => {});
+  killTree(vitePid);
+  progress(`done stop=${stop}`);
+  writeFileSync(`${S}/sentinel-${MODE}-${BOOK}`, `EXIT stop=${stop}\n`);
+  process.exit(0);
+}

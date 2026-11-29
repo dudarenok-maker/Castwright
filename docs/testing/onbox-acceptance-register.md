@@ -59,7 +59,7 @@ A row another lane published to the live view has to be carried by every later p
 | Group | Setup | Rows |
 |---|---|---|
 | **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 49 |
-| **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
+| **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 19 |
@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**79 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**78 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -957,21 +957,6 @@ The analysing view's chip, ticker, ETA and log must tell the truth for local ana
 **Setup:** Local Ollama and a `GEMINI_API_KEY` from the primary checkout (isolated worktrees carry no key). The book is *Ночной дозор* (Night Watch): it has the 110,000-character paragraph and is the book the original issue came from. Run on current `main`, which includes PR [#2518](https://github.com/dudarenok-maker/Castwright/pull/2518) (merged 2026-08-20).
 
 **Criteria:** [plan 216 "Manual acceptance (live GPU, owed)"](../features/216-analysing-local-analyzer-honesty.md), steps 1 to 6. Earlier attempt notes: [`onbox-wave3-results/step-5-group-b.md`](onbox-wave3-results/step-5-group-b.md).
-
-### B101 · Stage-runner extraction behaves identically on a real Ollama daemon and a real Gemini key ([#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), PR [#3349](https://github.com/dudarenok-maker/Castwright/pull/3349)) · **local Ollama; the Gemini half needs the `GEMINI_API_KEY` from the primary checkout**
-
-The stage-runner extraction must give the same result on a real Gemini model as before the PR. Only parts of the Gemini half are still owed.
-
-**Owed:**
-
-- **No `[gemini] generate failed` line on the current side.** A completed current-side run has no `[gemini] generate failed` line in `logs/server.log`. On 2026-11-28 every one of the 9 completed current runs had 1 to 3 (all status 503, Google capacity), while two base runs had none.
-- **Throttle chip on screen.** The analysing view shows the throttle chip only when the limiter actually waits. On 2026-11-28 the stream's `throttle` events fired only on real waits (1.1 s to 56 s) and not on the two base runs that had none, but four browser attempts never caught the chip on screen.
-
-**Proven so far:** On 2026-11-26 the local half passed on `qwen3.5:4b`: 5 characters and 55 attributed sentences on both sides (base 55 or 56), per-pass tokens per second recorded, `server/handoff/outbox/<id>-stage1-ch1.json` written, no `*attempt1.raw.txt`. Evidence: [`onbox-batch-2-results/B101/`](onbox-batch-2-results/B101/). On 2026-11-28 (#4728) the Gemini character count matched: 6 characters, with the same names, in all 14 completed `gemma-4-26b-a4b-it` runs (9 current, 5 base). The attributed-sentence count on Chapter 1 (reasoning `off`) was base 77 or 78 in five runs and current 78 in four runs and 59 or 60 in five; the owner accepted that spread as model noise on 2026-11-28 ([#4953](https://github.com/dudarenok-maker/Castwright/issues/4953)). Evidence: [`onbox-gemini-rerun-results/B101/`](onbox-gemini-rerun-results/B101/) (start with its `README.md`).
-
-**Setup:** Local Ollama and a Gemini key (copy the key as one line into the base worktree's `server/.env`). At Gemma's default level the run stops with `analyzer-reasoning-overflow` (by design, [#4723](https://github.com/dudarenok-maker/Castwright/issues/4723)), so run both sides with reasoning `off`: current through the saved setting; base `802bab81` has no reasoning setting, so on 2026-11-28 the same wire field (`thinkingConfig.thinkingLevel = MINIMAL`) was added to its requests by a fetch preload outside the repo (`inject-off.mjs.txt` in the evidence), which means the base side is not the unmodified app's request. `gemma-4-31b-it` answered 503 when probed, so `gemma-4-26b-a4b-it` was used; expect 503s either way. Import only "Chapter One — The Knock" (lines 7-62 of the fixture, 3,445 characters) as a scratch book per side: in the whole fixture the parser's "Chapter 1" is a 38-character title stub. Run the base side from a throwaway detached worktree at `802bab81` with its own port and workspace (remove its junctions before removing the worktree). Start the current server so that `logs/server.log` is written; on 2026-11-28 server output went to scratch files instead.
-
-**Criteria:** [`onbox-batch-2-results/B101/README.md`](onbox-batch-2-results/B101/README.md) and [`onbox-gemini-rerun-results/B101/README.md`](onbox-gemini-rerun-results/B101/README.md); issue [#3084](https://github.com/dudarenok-maker/Castwright/issues/3084) and PR [#3349](https://github.com/dudarenok-maker/Castwright/pull/3349); re-run [#4728](https://github.com/dudarenok-maker/Castwright/issues/4728), PR [#4888](https://github.com/dudarenok-maker/Castwright/pull/4888) (merged).
 
 ### B102 · Capacity recalibration measured before any capacity default changes ([#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), wave 2) · **the 16 GB card, Ollama only**
 
