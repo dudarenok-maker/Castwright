@@ -7098,6 +7098,8 @@ export interface components {
             label: string;
             totalMb: number;
             freeMb: number;
+            /** @description #4995 — the driver-wide (NVML) free VRAM of a CUDA card, in MiB; null when unreadable or switched off, absent on older sidecars and on non-CUDA rows. freeMb stays torch's per-process figure. */
+            driverFreeMb?: number | null;
         };
         GpuQueueState: {
             /** @description Number of sidecar synth ops currently parked behind a no-capacity 503, waiting for VRAM to free up. The frontend pill renders 'GPU busy · N waiting ·' when this is > 0. */
