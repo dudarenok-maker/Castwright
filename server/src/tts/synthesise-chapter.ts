@@ -56,6 +56,7 @@ import {
   entryDir,
   type VoiceLibraryEntry,
 } from '../workspace/voice-library.js';
+import { masterOwnerUuid } from '../workspace/clone-master.js';
 import { purgeCloneArtifacts, evictSidecarVoice } from '../workspace/purge-clone-artifacts.js';
 import { deriveEngineArtifact } from './derive-engine-artifact.js';
 import { currentQwenBaseModel } from './model-paths.js';
@@ -1089,7 +1090,8 @@ async function readMasterPcmDefault(
      gets the same throwing safeSegment() pre-filter + sanitizeIdSegment()
      CodeQL-recognized transform + assertContained() containment check
      before it's joined onto disk. */
-  const dir = entryDir(uuid);
+  // #4952 — a linked copy's `master` is its original clone's: the clip is in the clone's folder.
+  const dir = entryDir(masterOwnerUuid(entry, uuid));
   const clipPath = join(dir, sanitizeIdSegment(safeSegment(entry.master.clipFile)));
   assertContained(dir, clipPath);
   const raw = await readFile(clipPath);

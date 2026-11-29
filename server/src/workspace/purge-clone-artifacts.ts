@@ -10,6 +10,7 @@
    round risks the sidecar lazily reloading a "deleted" voice from disk
    between the evict and the unlink. */
 
+import { existsSync } from 'node:fs';
 import { readdir, rm } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative } from 'node:path';
 // Review I5 — qwenVoicePtPath now comes from paths.js, its actual home
@@ -29,7 +30,14 @@ import {
   xttsVoicesDir,
   WORKSPACE_ROOT,
 } from './paths.js';
-import { entryDir, removeEntryDir, updateEntry } from './voice-library.js';
+import {
+  entryDir,
+  listEntries,
+  readEntry,
+  removeEntryDir,
+  updateEntry,
+  type VoiceLibraryEntry,
+} from './voice-library.js';
 import { djb2, purgeVoiceSamples } from '../tts/voice-sample-cache.js';
 import { CLONE_ENGINE_LIST, cloneStorageKey } from '../tts/clone-engines.js';
 import { getResolvedSidecarUrl } from './user-settings.js';
@@ -51,7 +59,7 @@ export function toClientPurgePaths(failed: readonly string[]): string[] {
     return basename(p);
   };
   return failed.map((entry) => {
-    if (entry.startsWith('sidecar:')) return entry;
+    if (entry.startsWith('sidecar:') || entry.startsWith('cascade:')) return entry;
     if (entry.startsWith('sweep:')) return `sweep:${toRelative(entry.slice('sweep:'.length))}`;
     return toRelative(entry);
   });
@@ -475,6 +483,53 @@ export async function purgeCloneArtifacts(
         'the voice until the sidecar process restarts:',
       xttsEvictResult.detail,
     );
+  }
+  /* #4952 — cascade to saved copies of this clone that the start-up
+     auto-link (`clone-copy-autolink.ts`) re-labelled `clonedFrom`
+     this uuid: stamp each copy revoked (so the consent gates read it as
+     revoked, exactly like the clone) and erase its artifacts. The copy's
+     manifest is kept — only the clone's own delete removes a manifest. A copy
+     never has copies of its own, so this recursion is one level. Runs BEFORE
+     the C3 manifest-removal decision below so a copy that could not be erased
+     keeps the clone's manifest, and its consent record, on disk. Copies are a
+     different uuid from the one a caller may already hold the entry lock for. */
+  /* This function never throws: a listing or per-copy failure is recorded into
+     `failed` (as `cascade:<uuid>`, a marker not a path) and the loop moves on,
+     so the clone's own purge outcome still reaches the revoke route. */
+  let copies: VoiceLibraryEntry[] = [];
+  try {
+    /* A clone whose voice.json EXISTS but cannot be read (held open, truncated) is
+       not a deleted clone: skip the cascade rather than revoking and erasing the
+       copies of a live, consented voice. (A missing manifest still cascades: the
+       resolver's revoked/gone arm reaches here for a deleted clone.) */
+    const unreadable =
+      existsSync(join(entryDir(voiceUuid), 'voice.json')) && (await readEntry(voiceUuid)) === null;
+    if (unreadable) {
+      console.warn(
+        `[purge-clone-artifacts] manifest of clone "${voiceUuid}" is unreadable; not cascading to its linked copies.`,
+      );
+    } else {
+      copies = (await listEntries()).filter((e) => e.clonedFrom === voiceUuid);
+    }
+  } catch (err) {
+    failed.push(`cascade:${voiceUuid}`);
+    console.warn(`[purge-clone-artifacts] could not list copies of clone "${voiceUuid}":`, err);
+  }
+  for (const copy of copies) {
+    try {
+      await updateEntry(copy.voiceUuid, (fresh) =>
+        fresh?.consent && !fresh.consent.revokedAt
+          ? { ...fresh, consent: { ...fresh.consent, revokedAt: new Date().toISOString() } }
+          : null,
+      );
+      failed.push(...(await purgeCloneArtifacts(copy.voiceUuid, {})).failed);
+    } catch (err) {
+      failed.push(`cascade:${copy.voiceUuid}`);
+      console.warn(
+        `[purge-clone-artifacts] could not revoke/erase copy "${copy.voiceUuid}" of clone "${voiceUuid}":`,
+        err,
+      );
+    }
   }
   /* GATE 1 fix (C3) — the manifest dir comes off LAST, and ONLY when every
      other step came back clean. Repo-owner ruling, settled; do not

@@ -110,13 +110,18 @@ function rank(state: ClonedVoiceState): number {
 }
 
 export function deriveClonedVoiceState(entry: VoiceLibraryEntry): ClonedVoiceState {
-  if (entry.consent?.revokedAt || !entry.master) {
+  /* #4952 — a linked copy (`clonedFrom`) has no `master` of its own: it borrows the
+     original clone's recording, so a missing master is not "broken" for it. Revoked
+     still is. */
+  if (entry.consent?.revokedAt || (!entry.master && !entry.clonedFrom)) {
     return 'broken';
   }
   const qwenState = qwenEngineState(entry.engines.qwen?.status);
   const coquiState = coquiEngineState(entry.engines.xtts?.status);
   return rank(qwenState) >= rank(coquiState) ? qwenState : coquiState;
 }
+
+const CLONED_EDIT_HINT = "A cloned voice can't be redesigned. To use a different recording, clone a new voice.";
 
 export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
   const dispatch = useAppDispatch();
@@ -131,6 +136,11 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
   const engineChips: { key: EngineKey; status: EngineStatus }[] = [];
   if (entry.engines.qwen?.status) engineChips.push({ key: 'qwen', status: entry.engines.qwen.status });
   if (entry.engines.xtts?.status) engineChips.push({ key: 'coqui', status: entry.engines.xtts.status });
+  /* #4957 — the server always refuses a redesign of a clone (and of a linked copy,
+     which is cloned-provenance too), so Edit stays in place but is aria-disabled
+     (still focusable) and the reason is a visible line, not a hover tooltip. */
+  const editLocked = entry.provenance === 'cloned';
+  const editHintId = `voice-library-edit-hint-${entry.voiceUuid}`;
   const playing = playback.isPlaying && !!sampleUrl && playback.currentUrl === sampleUrl;
 
   function addTag() {
@@ -300,9 +310,11 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
         {onEdit && (
           <button
             type="button"
-            onClick={() => onEdit(entry)}
+            onClick={editLocked ? undefined : () => onEdit(entry)}
+            aria-disabled={editLocked || undefined}
+            aria-describedby={editLocked ? editHintId : undefined}
             data-testid={`voice-library-edit-${entry.voiceUuid}`}
-            className="px-3 py-1.5 rounded-full text-xs font-semibold text-ink/70 hover:text-ink hover:bg-ink/6 transition-colors min-h-[44px] fine-pointer:min-h-0"
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors min-h-[44px] fine-pointer:min-h-0 ${editLocked ? 'text-ink/30 cursor-not-allowed' : 'text-ink/70 hover:text-ink hover:bg-ink/6'}`}
           >
             Edit
           </button>
@@ -328,6 +340,15 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
           </button>
         )}
       </div>
+      {onEdit && editLocked && (
+        <p
+          id={editHintId}
+          data-testid={`voice-library-edit-hint-${entry.voiceUuid}`}
+          className="text-[11px] text-ink/60"
+        >
+          {CLONED_EDIT_HINT}
+        </p>
+      )}
       {sampleError && (
         <p
           className="text-[11px] text-red-600/90 font-medium"
@@ -393,6 +414,11 @@ const RELATIONSHIP_LABEL: Record<
    Task 13 (badge + consent summary); `imported` still arrives with
    import. */
 function ProvenanceMarker({ entry }: { entry: VoiceLibraryEntry }) {
+  const cloneName = useAppSelector((s) =>
+    entry.clonedFrom
+      ? s.voiceLibrary.entries.find((e) => e.voiceUuid === entry.clonedFrom)?.name
+      : undefined,
+  );
   switch (entry.provenance) {
     case 'designed':
       return (
@@ -411,10 +437,16 @@ function ProvenanceMarker({ entry }: { entry: VoiceLibraryEntry }) {
           className="inline-flex items-center gap-2 text-xs text-ink/70"
         >
           <VoiceProvenanceBadge slot={{ name: '', provenance: 'cloned' }} />
-          {entry.consent && (
-            <span>
-              {entry.consent.personName} · {RELATIONSHIP_LABEL[entry.consent.relationship]}
+          {entry.clonedFrom ? (
+            <span data-testid={`voice-library-copyof-${entry.voiceUuid}`}>
+              {cloneName ? `Copy of ${cloneName}` : 'Copy of a cloned voice'}
             </span>
+          ) : (
+            entry.consent && (
+              <span>
+                {entry.consent.personName} · {RELATIONSHIP_LABEL[entry.consent.relationship]}
+              </span>
+            )
           )}
           {clonedState && (
             <Pill color={clonedState === 'broken' ? 'danger' : 'warning'}>
