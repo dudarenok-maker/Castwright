@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 47 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 48 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 8 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**76 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**77 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A135 -->
+<!-- next-id: A136 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -379,6 +379,7 @@ The marker handling in `pipInstall` inside `server/src/upgrade/apply.ts` (delete
 - Take a real installed Castwright release (the packaged `release/` layout `upgrade/apply.ts` targets, not the dev checkout) on NVIDIA, with an ORT marker already present from a prior bootstrap or self-heal.
 - Trigger the in-app upgrade (Account, Check for updates, Install, or the equivalent CLI path) to a release whose sidecar requirements changed enough to re-run `pipInstall`. Confirm the marker is deleted before the overlay install fires, and rewritten at the freshly installed version only after the swap steps succeed. Inspect the METADATA of `onnxruntime-<version>.dist-info` before and after, or use a log or timestamp check if the window is too fast to catch by hand. Confirm `pip check` is clean afterward.
 - If practical, force a swap-step failure (for example an interrupted network mid-swap) and confirm the marker is deleted rather than left describing a runtime that was never reinstalled.
+> **Known limitation (#2583, 2026-11-28):** `ensureOrtMarker`'s (`server/tts-sidecar/scripts/install-ort.mjs`) `owner === 'plain'` and `owner === 'none'` branches have no on-box acceptance and are covered only by the automated tests (`server/src/tts/ort-ensure-marker.test.ts`), by owner decision (no row added).
 
 **Proven so far:** Nothing. Not run on 2026-08-20 or 2026-08-23 (Castwright#2619, closed). Evidence: `onbox-wave3-results/step-2-ort-marker.md` and `onbox-wave5-results/step-ort-c-a40.md`.
 
@@ -901,6 +902,25 @@ The automated tests prove the keep set `evictIdleQwenBase` hands the tier reconc
 **Setup:** The single 8 GB GPU box with the real Qwen sidecar, both Qwen weights, and Coqui.
 
 **Criteria:** This row. Clears when each bullet is recorded with the log line it produced. Issue [#4533](https://github.com/dudarenok-maker/Castwright/issues/4533) (closed 2026-11-20).
+
+### A135 · A pre-1.15 Coqui install gets its text-splitting packages at server start, before the sidecar ([#4961](https://github.com/dudarenok-maker/Castwright/issues/4961)) · **the GPU box (Windows), a real sidecar venv with Coqui installed; no GPU needed for the install itself**
+
+At server start, before it spawns the sidecar, the server runs `python server/tts-sidecar/text_split_deps.py` in the venv (a presence check of `spacy`, `sudachipy` and `sudachidict_core` via `find_spec`, plus a pip RECORD check, about 0.7 s measured and about 1 s on a loaded box; a full import would cost about 13 s on every boot; a package directory that is empty or half-extracted, or whose distribution has no pip RECORD, reads as missing). If Coqui is installed and any is missing, it runs `node server/tts-sidecar/scripts/install-coqui.mjs --extras-only` (the same pip step the full installer runs, no weights, no sidecar hold), re-checks with a real import (`text_split_deps.py --import`, reporting `failed` if anything still does not import, with the module names and the error in the log, and leaving a marker `<venv>\.coqui-extras-check-failed.json`; while the marker exists the next boot uses the real import check instead of the presence check, so a broken install is retried, and the marker is removed once a real import succeeds) and then starts the sidecar. The venv is resolved through `SIDECAR_VENV_DIR` when set (the versioned-directory layout). The automated tests prove the trigger with injected fakes (fires once when missing, not when present, not without auto-start, not with a sidecar already listening, a failure still starts the sidecar) and the notice. They cannot prove a real pip install into a real venv. Logs: `logs/server.log` (lines starting `[coqui-extras]`) and `logs/tts.err.log`.
+
+**Owed:**
+
+- **Make the venv look pre-1.15.** Stop the app. Run `server\tts-sidecar\.venv\Scripts\python.exe -m pip uninstall -y spacy sudachipy sudachidict-core`, then confirm `server\tts-sidecar\.venv\Scripts\python.exe server\tts-sidecar\text_split_deps.py` prints the missing names and exits 1. Coqui itself (`TTS`, the weights) stays installed.
+- **The install runs before the sidecar, once.** Start with `npm start`. `logs/server.log` must show `[coqui-extras] Coqui is installed but its text-splitting packages ... missing; installing before the sidecar starts.`, then `[coqui-extras] text-splitting packages installed.`, and only then the sidecar's boot lines. While it runs, `GET /api/sidecar/health` must carry `coquiExtras.status: "installing"` and the app must show the amber "Adding the Coqui text-splitting packages" line under the top bar; afterwards it must read `installed` (emerald). Record how long boot was delayed (about a minute is expected). The probe script must now exit 0.
+- **A long line now splits.** Render, or preview, a line well past the Coqui character limit for its language, in English and in Japanese. `logs/tts.err.log` must not show the `enable_text_splitting=False` fallback warning for it, and the audio must not be cut short.
+- **The next start does nothing.** Restart. `logs/server.log` must have no `[coqui-extras]` install line, and boot must not be delayed (the presence probe is a fraction of a second; time `server\tts-sidecar\.venv\Scripts\python.exe server\tts-sidecar\text_split_deps.py` and record it).
+- **The versioned-directory layout installs too.** Start through `launch.mjs` from an install with the venv in `<install>\venv` (so `SIDECAR_VENV_DIR` is set and the release folder has no `.venv`), with the packages uninstalled from that venv. The `[coqui-extras]` install line must appear and the packages must land in `<install>\venv`, not in a new `.venv`. Then the same restart must do nothing.
+- **A failure still starts Coqui.** Uninstall the packages again and break the install (go offline, or make pip fail). The server must log `[coqui-extras] install failed: ...`, the sidecar must still start, Coqui must still load and render as before, and the app must show the amber "Could not add the Coqui text-splitting packages" alert (its raw error stays in the log, not the UI). Then restore network and restart: it must retry and succeed.
+- **A package that is present but broken is retried, not forgotten.** With the packages installed, rename a `.pyd` inside `site-packages\sudachipy\` so it no longer imports, then start: the presence check passes, so nothing installs and nothing is logged (this is the case the marker does not cover, because the check never ran). Instead uninstall `sudachidict-core` and create an empty `site-packages\sudachidict_core\` directory, then start: the empty directory must read as missing and the install must run and put the real files in. For the marker itself, break the import after a successful pip run (leave `sudachipy` unimportable while pip still lists it, so pip reports "already satisfied"): the log must show `[coqui-extras] install finished but the text-splitting packages still cannot be imported:` followed by the module name and the error, the file `<venv>\.coqui-extras-check-failed.json` must exist and the amber alert must show. Restart: the `[coqui-extras]` install line must appear again, this time running `pip install --ignore-installed --no-deps spacy==<v> SudachiPy==<v> SudachiDict-core==<v>` at the versions already installed (the marker makes the retry reinstall those three in place, so pip does not stop at "already satisfied" and does not re-resolve any other package), which must replace the broken `sudachipy` and leave the packages importable; the marker must then be gone. Save `pip freeze` before and after the retry: only those three lines may differ, and numpy's version in particular must be unchanged. Coqui must still load and render a line afterwards (`python -c "import TTS.tts.models.xtts"` exits 0, then render one Coqui line), which the import check on the three packages alone cannot show. If the retry cannot repair it, the marker stays. Fix the package and restart once more: the log must say the packages now import cleanly, and the marker must be gone.
+- **A server that does not auto-start the sidecar leaves the venv alone.** With the Auto-start sidecar preference off (or with a sidecar already listening on the port), start the server with the packages missing: no `[coqui-extras]` install line, and the venv is unchanged. Re-enable and restart to confirm it then installs.
+
+**Setup:** The GPU box on Windows with the real sidecar venv and Coqui installed. Restore the packages afterwards if a bullet leaves them out. Stop every other worktree's sidecar first: the server's "already listening" check looks at one port only, so with the venv junctioned into several worktrees it cannot see another worktree's live sidecar, and step 1's uninstall would pull packages out from under it.
+
+**Criteria:** This row. Clears when each bullet is recorded with the log line it produced. Issue [#4961](https://github.com/dudarenok-maker/Castwright/issues/4961).
 
 ## Group B — local Ollama analyzer only
 

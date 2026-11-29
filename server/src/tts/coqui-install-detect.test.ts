@@ -90,3 +90,40 @@ describe('detectCoquiInstallStateOnDisk', () => {
     expect(detectCoquiInstallStateOnDisk(repoRoot)).toBe('ready');
   });
 });
+
+/* #4961 review S1 — on the versioned-directory layout launch.mjs sets
+   SIDECAR_VENV_DIR=<install>/venv and the release folder has no `.venv`. The
+   package probe must follow the same resolver the sidecar spawn uses. */
+describe('SIDECAR_VENV_DIR override (versioned-install layout)', () => {
+  function seedOverrideVenv(): string {
+    const venv = mkdtempSync(join(tmpdir(), 'coqui-venv-'));
+    mkdirSync(join(venv, 'Lib', 'site-packages', 'TTS'), { recursive: true });
+    process.env.SIDECAR_VENV_DIR = venv;
+    return venv;
+  }
+
+  it('coquiPackageInstalled finds TTS in the override venv although <repo>/.venv does not exist', () => {
+    const venv = seedOverrideVenv();
+    try {
+      expect(coquiPackageInstalled(repoRoot)).toBe(true);
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
+  });
+
+  it('detectCoquiInstallStateOnDisk reads the override venv too', () => {
+    const venv = seedOverrideVenv();
+    try {
+      seedWeights('model.pth');
+      expect(detectCoquiInstallStateOnDisk(repoRoot)).toBe('ready');
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
+  });
+
+  it('does not fall back to <repo>/.venv when the override is set and empty', () => {
+    seedVenvPackage(); // a TTS package under the default venv only
+    process.env.SIDECAR_VENV_DIR = join(repoRoot, 'elsewhere');
+    expect(coquiPackageInstalled(repoRoot)).toBe(false);
+  });
+});

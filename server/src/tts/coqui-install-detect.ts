@@ -19,6 +19,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { resolveSidecarVenvDir } from '../diagnostics/venv.js';
 
 export type CoquiInstallState = 'not-installed' | 'weights-missing' | 'ready' | 'loaded';
 
@@ -58,7 +59,9 @@ export function coquiWeightsPresent(): boolean {
 /** True if the `TTS` package (pip `coqui-tts`) is present in the sidecar venv's
     site-packages (Windows `Lib\` + posix `lib\pythonX.Y\`). */
 export function coquiPackageInstalled(repoRoot: string): boolean {
-  const venv = join(repoRoot, 'server', 'tts-sidecar', '.venv');
+  // #4961 review S1: the same resolver the sidecar spawn uses, so the versioned
+  // layout's SIDECAR_VENV_DIR is honoured (no `.venv` in a release folder).
+  const venv = resolveSidecarVenvDir(repoRoot);
   const candidates = [join(venv, 'Lib', 'site-packages', 'TTS')];
   const libDir = join(venv, 'lib');
   try {
