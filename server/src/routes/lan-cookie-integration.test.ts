@@ -27,7 +27,7 @@ afterEach(() => {
 
 describe('LAN cookie integration', () => {
   it('a redeem-browser cookie authorizes a subsequent guarded GET from a LAN IP', async () => {
-    const { code } = createPairingSession('Phone', undefined, 10);
+    const { code } = createPairingSession('browser', 'Phone', undefined, 10);
     const redeem = await request(app).post('/api/pair/redeem-browser').send({ code });
     expect(redeem.status).toBe(201);
     const cookie = redeem.headers['set-cookie'];
@@ -38,7 +38,7 @@ describe('LAN cookie integration', () => {
   });
 
   it('a cookie-bearing write with a foreign Origin is 403 (CSRF)', async () => {
-    const { code } = createPairingSession('Phone', undefined, 10);
+    const { code } = createPairingSession('browser', 'Phone', undefined, 10);
     const cookie = (await request(app).post('/api/pair/redeem-browser').send({ code })).headers['set-cookie'];
     const res = await request(app).post('/api/devices') // a guarded state-changing route
       .set('Cookie', cookie).set('Origin', 'https://evil.example:8443').send({ label: 'x' });
