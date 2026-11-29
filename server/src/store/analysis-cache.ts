@@ -129,8 +129,9 @@ export interface AnalysisCache {
       the running roster on resume when stage1 isn't yet present. */
   chapterCast?: Record<number, CharacterOutput[]>;
   /** Phase 0b output — finalised, sorted, palette-coloured roster. Set
-      once Phase 0 completes; on resume the route skips Phase 0a entirely
-      when this is present. */
+      once Phase 0 completes; on resume the route skips Phase 0a when this is
+      present, except for the pending chapters with no cast entry (a merge or
+      split reset theirs, #3506), which it runs again. */
   stage1?: Stage1Output;
   /** chapterId → sentences. Keyed by number-as-string per JSON convention. */
   chapters: Record<number, SentenceOutput[]>;
@@ -169,6 +170,17 @@ export interface AnalysisCache {
       stood). A pending take is kept, never deleted, until it is replaced.
       Absent means empty. */
   pendingAttributionChapterIds?: number[];
+  /** #3506 — the members of P that a merge or split reset. Their take is the
+      user's script carried through the restructure, not one made against a
+      non-final roster, so the subset stitch keeps it until the chapter is
+      re-analysed (`setPendingAttribution` drops the mark). Absent means empty. */
+  restructureResetChapterIds?: number[];
+  /** #3506 — the nonce of the restructure edits journal whose chapter-key remap
+      this cache already carries. A replay of that journal skips the whole
+      rebuild, its takes and its remap (which is not idempotent). Absent means no
+      remap is stamped, which a cleared or recreated cache shares, so an analysis
+      run consumes a pending journal before it writes the cache (#3506 pass 3). */
+  restructureRemapNonce?: string;
   /** plan 287 spec 2.2 — false means a take was written after the last
       authoritative persist (state.json). Absent (legacy caches) means
       persisted. */
@@ -260,6 +272,8 @@ function coerceLoadedCache(cache: AnalysisCache | null, manuscriptId: string): A
     failedChapterIds: cache.failedChapterIds ?? undefined,
     failedChapterErrors: cache.failedChapterErrors ?? undefined,
     pendingAttributionChapterIds: cache.pendingAttributionChapterIds ?? undefined,
+    restructureResetChapterIds: cache.restructureResetChapterIds ?? undefined,
+    restructureRemapNonce: cache.restructureRemapNonce ?? undefined,
     takesPersisted: cache.takesPersisted ?? undefined,
     confirmReached: cache.confirmReached ?? undefined,
     updatedAt: cache.updatedAt,
@@ -323,6 +337,7 @@ export interface CachePatch {
       | 'failedChapterIds'
       | 'failedChapterErrors'
       | 'pendingAttributionChapterIds'
+      | 'restructureResetChapterIds'
       | 'takesPersisted'
       | 'confirmReached'
       | 'castDurationsEngine'

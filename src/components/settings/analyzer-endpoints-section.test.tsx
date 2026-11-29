@@ -242,6 +242,9 @@ describe('AnalyzerEndpointsSection (#3084)', () => {
     const field = screen.getByTestId('endpoint-unload-url').closest('div') as HTMLElement;
     expect(field.parentElement).toHaveTextContent(/request body \(a model field\)/);
     expect(field.parentElement).toHaveTextContent('http://127.0.0.1:9931/models/unload');
+    /* #4993: LM Studio takes instance_id; the help says Castwright retries in that form and gives its URL. */
+    expect(field.parentElement).toHaveTextContent(/instance_id/);
+    expect(field.parentElement).toHaveTextContent('http://127.0.0.1:1234/api/v1/models/unload');
   });
 
   it('a llama.cpp Detect that the server says needs the model loaded asks first, then sends allowModelLoad (#4980)', async () => {
