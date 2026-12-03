@@ -3240,7 +3240,7 @@ void main() {
       expect(emitted, isEmpty);
     });
 
-    test('auto-advance into a needs-download chapter halts quietly (no play/stream)', () async {
+    test('auto-advance into a needs-download chapter halts (no play/stream)', () async {
       // ch1 downloaded, ch2 not; streaming OFF so ch2 resolves to needsDownload.
       final engine = FakeAudioEngine();
       final proxy = FakeProxy();
@@ -3331,6 +3331,222 @@ void main() {
       );
       await pc.dispose();
       expect(proxy.disposed, isTrue);
+    });
+  });
+
+  group('a pick that cannot load is refused (#4991)', () {
+    const chapters = [
+      PlayableChapter(uuid: 'u1', path: '/b1/u1.mp3'),
+      PlayableChapter(uuid: 'u2', path: '/b1/u2.mp3'),
+      PlayableChapter(uuid: 'u3', path: '/b1/u3.mp3'),
+    ];
+
+    // u1 downloaded unless said otherwise; streaming is off unless [streamOn].
+    Future<PlayerController> player(
+      FakeAudioEngine engine,
+      MemPlaybackStore store, {
+      Set<String> downloaded = const {'/b1/u1.mp3'},
+      bool streamOn = false,
+      Future<bool> Function()? onHomeLan,
+      InMemoryFileStore? files,
+    }) async {
+      final fs = files ?? InMemoryFileStore();
+      for (final p in downloaded) {
+        await fs.writeBytes(p, const [0]);
+      }
+      return PlayerController(
+        audioEngine: engine,
+        playbackStore: store,
+        playlistLoader: (_) async => chapters,
+        clock: () => DateTime.utc(2026, 6, 6, 12),
+        skipBehavior: SkipButtonBehavior.chapter,
+        streaming: StreamingConfig(
+          fileStore: fs,
+          streamOverLan: () => streamOn,
+          onHomeLan: onHomeLan ?? () async => true,
+          urlResolver: (path) => Uri.parse('https://lan:8443$path'),
+          proxy: FakeProxy(),
+          onRepairNeeded: () {},
+        ),
+      );
+    }
+
+    Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+    // u1 is playing at 42 s; the logs are empty from here.
+    Future<({PlayerController pc, List<String> prompts, List<String> shown})>
+        playingU1(FakeAudioEngine engine, MemPlaybackStore store) async {
+      final pc = await player(engine, store);
+      await pc.openBook('b1');
+      await pc.play();
+      engine.emit(const Duration(seconds: 42));
+      await settle();
+      final prompts = <String>[];
+      final shown = <String>[];
+      pc.needsDownloadStream.listen(prompts.add);
+      pc.nowPlayingStream.listen((n) => shown.add(n!.id));
+      engine.calls.clear();
+      return (pc: pc, prompts: prompts, shown: shown);
+    }
+
+    String row(MemPlaybackStore store) {
+      final p = store.map['b1']!;
+      return '${p.chapterUuid}/${p.positionMs}';
+    }
+
+    test('a tap: the playing chapter stays and its position is saved', () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore();
+      final p = await playingU1(engine, store);
+
+      await p.pc.playChapter('u2');
+      await settle();
+
+      expect(p.pc.currentChapterUuid, 'u1');
+      expect(engine.calls, isEmpty);
+      expect(p.shown, isEmpty);
+      expect(engine.playing, isTrue);
+      engine.emit(const Duration(seconds: 1700));
+      await p.pc.saveNow();
+      expect(row(store), 'u1/1700000');
+      await p.pc.dispose();
+    });
+
+    test('a tap emits the refused chapter once on needsDownloadStream',
+        () async {
+      final p = await playingU1(FakeAudioEngine(), MemPlaybackStore());
+
+      await p.pc.playChapter('u2');
+      await settle();
+
+      expect(p.prompts, ['u2']);
+      await p.pc.dispose();
+    });
+
+    test('Next onto a chapter that cannot load is refused the same way',
+        () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore();
+      final p = await playingU1(engine, store);
+
+      await p.pc.skip(forward: true);
+      await settle();
+
+      expect(p.pc.currentChapterUuid, 'u1');
+      expect(engine.calls, isEmpty);
+      expect(engine.playing, isTrue);
+      expect(p.prompts, ['u2']);
+      await p.pc.saveNow();
+      expect(row(store), 'u1/42000');
+      await p.pc.dispose();
+    });
+
+    test('auto-advance stays on the finished chapter and emits', () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore();
+      final p = await playingU1(engine, store);
+
+      engine.emitCompletion();
+      await settle();
+
+      expect(p.pc.currentChapterUuid, 'u1');
+      expect(engine.calls, isEmpty);
+      expect(p.shown, isEmpty);
+      expect(p.prompts, ['u2']);
+      await p.pc.saveNow();
+      expect(row(store), 'u1/42000');
+      await p.pc.dispose();
+    });
+
+    test('a paused pick is refused too: the engine keeps the held chapter',
+        () async {
+      final engine = FakeAudioEngine();
+      final store = MemPlaybackStore();
+      final p = await playingU1(engine, store);
+      await p.pc.pause();
+      engine.calls.clear();
+
+      await p.pc.playChapter('u2');
+      await settle();
+
+      expect(p.pc.currentChapterUuid, 'u1');
+      expect(engine.calls, isEmpty);
+      expect(p.prompts, ['u2']);
+      engine.emit(const Duration(seconds: 50));
+      await p.pc.saveNow();
+      expect(row(store), 'u1/50000');
+      await p.pc.dispose();
+    });
+
+    test('two quick Next presses still step two chapters', () async {
+      final engine = FakeAudioEngine();
+      final pc = await player(engine, MemPlaybackStore(),
+          downloaded: {'/b1/u1.mp3', '/b1/u2.mp3', '/b1/u3.mp3'});
+      await pc.openBook('b1');
+
+      await Future.wait([pc.skip(forward: true), pc.skip(forward: true)]);
+
+      expect(pc.currentChapterUuid, 'u3');
+      expect(engine.loadedPath, '/b1/u3.mp3');
+      await pc.dispose();
+    });
+
+    test('a slow check of an older pick does not override a newer pick',
+        () async {
+      final engine = FakeAudioEngine();
+      Completer<bool>? lan;
+      final pc = await player(engine, MemPlaybackStore(),
+          downloaded: {'/b1/u1.mp3', '/b1/u3.mp3'},
+          streamOn: true, onHomeLan: () {
+        final held = lan;
+        lan = null;
+        return held?.future ?? Future.value(false);
+      });
+      await pc.openBook('b1');
+      final held = Completer<bool>();
+      lan = held;
+      final older = pc.playChapter('u2');
+      await settle();
+      await pc.playChapter('u3');
+      final prompts = <String>[];
+      pc.needsDownloadStream.listen(prompts.add);
+
+      held.complete(false);
+      await older;
+      await settle();
+
+      expect(pc.currentChapterUuid, 'u3');
+      expect(prompts, isEmpty);
+      await pc.dispose();
+    });
+
+    test('an auto-advance check overtaken by a pick does nothing', () async {
+      final engine = FakeAudioEngine();
+      Completer<bool>? lan;
+      final pc = await player(engine, MemPlaybackStore(),
+          downloaded: {'/b1/u1.mp3', '/b1/u3.mp3'},
+          streamOn: true, onHomeLan: () {
+        final held = lan;
+        lan = null;
+        return held?.future ?? Future.value(false);
+      });
+      await pc.openBook('b1');
+      final held = Completer<bool>();
+      lan = held;
+      engine.emitCompletion();
+      await settle();
+      await pc.playChapter('u3');
+      final prompts = <String>[];
+      pc.needsDownloadStream.listen(prompts.add);
+      engine.calls.clear();
+
+      held.complete(true);
+      await settle();
+
+      expect(pc.currentChapterUuid, 'u3');
+      expect(engine.calls, isEmpty);
+      expect(prompts, isEmpty);
+      await pc.dispose();
     });
   });
 }
