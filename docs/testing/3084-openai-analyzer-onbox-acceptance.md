@@ -166,7 +166,7 @@ Run by / date / SHA: claude lane (#4729, Gemma split only) / 2026-11-28 / main d
 
 > **2026-11-28 — criterion amended (#4851, owner decision, second round):** an
 > empty `thought: true` part no longer counts as reasoning evidence (fixed on
-> branch `fix/server-4851-empty-thought-part`), and the
+> main, PR #4996), and the
 > at-least-one-`bytes=0` requirement is dropped at reasoning `off`: all three
 > 64-token truncations captured at `off` on 2026-11-28 (two in the app, one
 > direct) carried answer text (`onbox-gemini-rerun-results/E111/`). The Gemma
