@@ -76,6 +76,26 @@ export function realHomeNameLengths(text) {
   return out;
 }
 
+/**
+ * Lengths of every non-placeholder account name in a file's raw bytes. A file is
+ * never skipped for carrying a NUL: UTF-16 text (a Windows PowerShell 5.1 `>`
+ * capture) is full of them, and one stray NUL must not exempt a whole doc. A
+ * UTF-16 BOM selects the decoder; anything else is scanned as UTF-8 with the
+ * NULs left in, so a binary file is read as noise rather than trusted as clean.
+ * @param {Buffer} bytes
+ * @returns {number[]}
+ */
+export function realHomeNameLengthsInBytes(bytes) {
+  let text;
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) text = bytes.subarray(2).toString('utf16le');
+  else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    // Node has no utf16be decoder: swap16 needs an even length, so drop a trailing odd byte.
+    const body = bytes.subarray(2, 2 + ((bytes.length - 2) & ~1));
+    text = Buffer.from(body).swap16().toString('utf16le');
+  } else text = bytes.toString('utf8');
+  return realHomeNameLengths(text);
+}
+
 function walk(dir, keep) {
   return readdirSync(dir).flatMap((name) => {
     const p = join(dir, name);
@@ -105,7 +125,10 @@ export function mockLayerFiles(root) {
  * @param {string} root repo root
  */
 export function docsFiles(root) {
-  return [...walk(join(root, 'docs'), () => true), join(root, 'server', 'tts-sidecar', 'README.md')];
+  return [
+    ...walk(join(root, 'docs'), () => true),
+    join(root, 'server', 'tts-sidecar', 'README.md'),
+  ];
 }
 
 /** Offender lines for the mock layer under `root`. */
@@ -122,9 +145,7 @@ export function scanMockLayer(root) {
 export function scanDocs(root) {
   const offenders = [];
   for (const f of docsFiles(root)) {
-    const bytes = readFileSync(f);
-    if (bytes.includes(0)) continue; // binary
-    for (const len of realHomeNameLengths(bytes.toString('utf8')))
+    for (const len of realHomeNameLengthsInBytes(readFileSync(f)))
       offenders.push(`${f}: home path, name of ${len} chars`);
   }
   return offenders;

@@ -5,6 +5,7 @@ import {
   docsFiles,
   mockLayerFiles,
   realHomeNameLengths,
+  realHomeNameLengthsInBytes,
   scanDocs,
   scanMockLayer,
 } from '../../scripts/lib/home-path.mjs';
@@ -61,6 +62,39 @@ describe('home-path matcher spellings', () => {
     ['Claude projects folder name, fake name', 'C--Users-you-AppData'],
   ])('allows %s', (_label, text) => {
     expect(realHomeNameLengths(text)).toEqual([]);
+  });
+});
+
+describe('home-path scan of raw file bytes', () => {
+  const win = String.raw`C:\Users\bob\x`;
+  const utf16be = (s: string) => Buffer.from(s, 'utf16le').swap16();
+  const bom = (...b: number[]) => Buffer.from(b);
+
+  it.each([
+    ['UTF-16LE with BOM', Buffer.concat([bom(0xff, 0xfe), Buffer.from(win, 'utf16le')])],
+    ['UTF-16BE with BOM', Buffer.concat([bom(0xfe, 0xff), utf16be(win)])],
+    ['UTF-8 text with one stray NUL', Buffer.from(`# plan\n\0\nsee ${win}\n`, 'utf8')],
+    ['UTF-8 text with a NUL inside the path', Buffer.from(`${win}\0`, 'utf8')],
+    [
+      'non-ASCII name in UTF-16LE',
+      Buffer.concat([bom(0xff, 0xfe), Buffer.from('C:\\Users\\Ünal\\x', 'utf16le')]),
+    ],
+  ])('flags %s', (_label, bytes) => {
+    expect(realHomeNameLengthsInBytes(bytes).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    [
+      'UTF-16LE placeholder',
+      Buffer.concat([bom(0xff, 0xfe), Buffer.from(String.raw`C:\Users\you\x`, 'utf16le')]),
+    ],
+    ['UTF-16BE placeholder', Buffer.concat([bom(0xfe, 0xff), utf16be(String.raw`C:\Users\you\x`)])],
+    [
+      'NUL-carrying binary with no path',
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0x0d, 0xff, 0xfe, 0]),
+    ],
+  ])('allows %s', (_label, bytes) => {
+    expect(realHomeNameLengthsInBytes(bytes)).toEqual([]);
   });
 });
 
