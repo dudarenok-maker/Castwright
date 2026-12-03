@@ -1,0 +1,25 @@
+"""Scratch pytest plugin (A20 bullet 2): prints per-phase rtf of the instruct golden without editing any repo file."""
+import sys, time, pytest
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_call(item):
+    if item.name == "test_live_instruct_golden":
+        import main, torch
+        orig = main.QwenEngine.synthesize_batch
+        def wrapped(self, *a, **k):
+            free0, total = torch.cuda.mem_get_info()
+            c0 = time.process_time()
+            r = orig(self, *a, **k)
+            cpu = time.process_time() - c0
+            longest = max(len(p) for p in r.pcms) / 2 / r.sample_rate
+            print("\nA20RTF n=%d gen_ms=%.0f audio_ms=%.0f rtf=%.4f longest_item_s=%.2f gen_s_per_longest_s=%.2f proc_cpu_s=%.1f free_before_MiB=%d whisper_loaded=%s ort_loaded=%s at=%s" % (
+                len(r.pcms), r.gen_ms, r.audio_ms, r.gen_ms / r.audio_ms, longest, r.gen_ms / 1000 / longest, cpu, free0 // 2**20,
+                "faster_whisper" in sys.modules, "onnxruntime" in sys.modules, time.strftime("%H:%M:%S")), flush=True)
+            return r
+        main.QwenEngine.synthesize_batch = wrapped
+        try:
+            yield
+        finally:
+            main.QwenEngine.synthesize_batch = orig
+    else:
+        yield
