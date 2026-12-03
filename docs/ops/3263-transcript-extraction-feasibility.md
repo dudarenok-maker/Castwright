@@ -561,7 +561,9 @@ reproduced here verbatim. #3339's own revision of the same file — the one whos
 `…\open-engine-scratch\cline-3339-20260920-105131\parse-transcripts.mjs`, and it
 is the revision that printed the four counts corrected under
 **Re-verification after #3340**. The paste below was re-extracted from this doc
-and run on its own, and it reproduces every number in this doc.
+and run on its own, and it reproduces every number in this doc. The home-path
+segment of the paths here and in the paste was replaced with `you` per #4915, so
+the sha256 above is of the original file, not of this paste.
 
 ```javascript
 // Castwright#3340 - same throwaway spike tooling as #3339, with the path-shape
