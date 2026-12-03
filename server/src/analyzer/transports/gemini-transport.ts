@@ -269,8 +269,10 @@ export class GeminiTransport implements ChatTransport {
       req.reasoning === undefined
         ? config
         : mergeGeminiThinkingConfig(config, reasoningWireFragment('gemini', { model: this.model }, req.reasoning));
-    /* #3084 P27, A3 — one flag, read from the thinkingConfig this request actually sends: a
-       thoughtsTokenCount is reasoning evidence only when the wire asked for thoughts. */
+    /* #3084 P27, A3 — one flag, read from the thinkingConfig this request actually sends. It gates
+       only the usage.reasoningTokens we report; whether a reported thoughtsTokenCount makes an empty
+       finish a reasoning overflow does not depend on it (#4851: if the model reports thought tokens,
+       it thought, whatever level was requested — see usageReportsThoughts). */
     const includeThoughts =
       (sentConfig.thinkingConfig as { includeThoughts?: unknown } | undefined)?.includeThoughts === true;
 
@@ -476,9 +478,12 @@ export class GeminiTransport implements ChatTransport {
       const resultUsage: TransportResult['usage'] = {};
       if (promptTokenCount !== undefined) resultUsage.inputTokens = promptTokenCount;
       if (candidatesTokenCount !== undefined) resultUsage.outputTokens = candidatesTokenCount;
-      /* #3084 P27 — a thoughtsTokenCount is reasoning evidence only on a request
-         whose wire asked for thoughts (Gemma at its default or `off` asks for none,
-         so its empty MAX_TOKENS keeps the #528 split recovery). */
+      /* #3084 P27 — usage.reasoningTokens is reported only on a request whose wire asked
+         for thoughts. That is a reporting gate, not the overflow gate (#4851): at the default
+         or `off` Gemma still sends an empty thought placeholder first, and a reported
+         thoughtsTokenCount alongside it is reasoning evidence (reasoningSeen below), so its
+         empty MAX_TOKENS is an overflow. Without the placeholder (or without a count) it
+         keeps the #528 split recovery. */
       if (includeThoughts && thoughtsTokenCount !== undefined) {
         resultUsage.reasoningTokens = thoughtsTokenCount;
       }
