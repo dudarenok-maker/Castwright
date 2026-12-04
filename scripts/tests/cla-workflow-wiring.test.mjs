@@ -23,10 +23,11 @@ test('cla.yml has a job named cla (anti-vacuity)', () => {
 test('the cla job carries the comment condition at job level', () => {
   const jobLines = lines.filter((l) => /^ {4}if:/.test(l));
   assert.equal(jobLines.length, 1, 'expected one job-level `if:` (4 spaces)');
-  const cond = jobLines[0];
-  assert.match(cond, /github\.event\.issue\.pull_request/);
-  assert.match(cond, /'recheck'/);
-  assert.match(cond, /I have read the CLA Document and I hereby sign the CLA/);
+  const cond = jobLines[0].replace(/^ {4}if:\s*/, '').trim();
+  assert.equal(
+    cond,
+    "github.event.issue.pull_request && (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA')",
+  );
 });
 
 test('no step-level if: remains on the action step', () => {
