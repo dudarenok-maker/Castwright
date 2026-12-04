@@ -84,10 +84,12 @@ release archive bundles nothing whose licence is unverified.
 - [~] **CLA collection** wired in-repo via the **`contributor-assistant/github-action`**
   workflow (`.github/workflows/cla.yml`), with the agreement text at
   [`CLA.md`](CLA.md) and signatures stored in `signatures/version1/cla.json`
-  on a `cla-signatures` branch. **One step left:** add a repo secret
-  **`CLA_SIGNATURES_TOKEN`** (a PAT with `repo` scope) so the action can
-  commit signatures — until then the check posts the sign prompt but can't
-  persist the signature. Lower urgency while PRs are by-invitation (README).
+  on a `cla-signatures` branch. The repo secret **`CLA_SIGNATURES_TOKEN`** (a
+  PAT with `repo` scope) was added 2026-06-17. Signing is by PR comment. The
+  workflow no longer runs when a PR opens, because GitHub blocks the
+  `pull_request_target` trigger on public repos by default (#5233). A
+  maintainer can comment `recheck` on a PR to get the status. Lower urgency
+  while PRs are by-invitation (README).
 - [ ] **Licence-key seam (Cast Pass)** — needs an `fs-` plan (server settings +
       companion pairing + series matcher). Not a blocker for a free-tier-only
       public release.

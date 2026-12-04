@@ -4,6 +4,10 @@ PR title MUST match the commit convention: <type>(<scope>): <subject>
   - fix(server): patch retry budget
   - chore: tidy gitignore        (chore is the only no-scope catch-all)
 See CONTRIBUTING.md "Pull requests" for the full spec.
+
+Outside contributors: sign the CLA by commenting
+`I have read the CLA Document and I hereby sign the CLA` on this PR once it is
+open (see docs/legal/CLA.md). The maintainer and bots are exempt.
 -->
 
 ## Summary
