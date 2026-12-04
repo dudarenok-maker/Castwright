@@ -1,0 +1,56 @@
+== E0: after re-pair, shelf 'finished' cleared from loopback  2026-12-04T16:17:43.7569467+11:00
+listen-progress.json: {
+  "chapterId": 3,
+  "chapterUuid": "1017f4fa-5728-431e-8c60-a784def0fa3e",
+  "currentSec": 30.941,
+  "updatedAt": "2026-12-04T05:08:14.790Z"
+}
+listen-stats.json: {
+  "schema": 1,
+  "perDay": [
+    {
+      "date": "2026-12-04",
+      "sessions": [
+        {
+          "sessionId": "MX8I60YH",
+          "seconds": 171
+        }
+      ]
+    }
+  ]
+}
+== E1: played chapter 3 on the re-paired app, paused, left player, one Wi-Fi off/on  2026-12-04T16:19:49.8613995+11:00
+phone: state=PlaybackState {state=PAUSED(2), position=34130, buffered position=0, speed=1.0, updated=2056893, actions=3670015, custom actions=[], active item id=-1, error=null}
+listen-progress.json: {
+  "chapterId": 3,
+  "chapterUuid": "1017f4fa-5728-431e-8c60-a784def0fa3e",
+  "currentSec": 34.13,
+  "updatedAt": "2026-12-04T05:18:41.575Z"
+}
+listen-stats.json: {
+  "schema": 1,
+  "perDay": [
+    {
+      "date": "2026-12-04",
+      "sessions": [
+        {
+          "sessionId": "MX8I60YH",
+          "seconds": 171
+        },
+        {
+          "sessionId": "MX8J71K7",
+          "seconds": 30
+        }
+      ]
+    }
+  ]
+}
+== E2: chapter 4 sought to the end on the re-paired app  2026-12-04T16:20:56.6550271+11:00
+listen-progress.json: {
+  "chapterId": 3,
+  "chapterUuid": "1017f4fa-5728-431e-8c60-a784def0fa3e",
+  "currentSec": 34.13,
+  "updatedAt": "2026-12-04T05:18:41.575Z",
+  "finished": true,
+  "finishedAt": "2026-12-04T05:20:28.380Z"
+}
