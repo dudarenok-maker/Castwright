@@ -49,7 +49,12 @@ import { enumerateLanUrls, isLanHttpsEnabled } from './routes/export-lan.js';
 import { allowSleep } from './system/prevent-sleep.js';
 import { runCatalogAudit } from './tts/coqui-catalog-audit.js';
 import { auditEngineCatalog } from './tts/voice-mapping.js';
-import { WORKSPACE_ROOT, BOOKS_ROOT, ensureWorkspace } from './workspace/paths.js';
+import {
+  WORKSPACE_ROOT,
+  WORKSPACE_OVERRIDE_COLLISION,
+  BOOKS_ROOT,
+  ensureWorkspace,
+} from './workspace/paths.js';
 import { migrateLegacyChangeLogs } from './workspace/changelog-migrate.js';
 import { runAutolinkAtBoot } from './workspace/clone-copy-autolink.js';
 import { runUpgradeCoordinator } from './workspace/upgrade-coordinator.js';
@@ -390,6 +395,7 @@ async function main(): Promise<void> {
     console.log(`[server] listening on ${protocol}://localhost:${listenPort}`);
 
     console.log(`[server] workspace root: ${WORKSPACE_ROOT}`);
+    if (WORKSPACE_OVERRIDE_COLLISION) console.warn(`[server] ${WORKSPACE_OVERRIDE_COLLISION}`);
 
     /* Log the LAN URLs so the user can spot which IP to point their phone's
        browser at for the audiobook export sideload flow. Node's listen

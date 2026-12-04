@@ -31,7 +31,10 @@ const SERVER_ROOT = resolve(__dirname, '..', '..');
      3. built-in `../castwright-workspace` default
    This is read once at module load — `WORKSPACE_ROOT` is a const export
    the rest of the server caches via destructuring, so mutating it mid-process
-   would corrupt path resolution. The UI flags edits as "restart required". */
+   would corrupt path resolution. The UI flags edits as "restart required".
+
+   A saved override that displaces a different WORKSPACE_DIR is warned about
+   at boot (#2347). */
 const ENV_DIR = process.env.WORKSPACE_DIR?.trim();
 const OVERRIDE_DIR = readBootOverride();
 const RESOLVED_DIR =
@@ -43,6 +46,28 @@ export const WORKSPACE_SOURCE: 'env' | 'default' | 'override' = OVERRIDE_DIR
   : ENV_DIR && ENV_DIR.length > 0
     ? 'env'
     : 'default';
+
+/** The warning to log when the saved folder displaces a different
+    WORKSPACE_DIR, or null when there is nothing to warn about. */
+export function describeWorkspaceOverrideCollision(
+  overrideDir: string | null,
+  envDir: string | undefined,
+  serverRoot: string,
+): string | null {
+  const env = envDir?.trim();
+  if (!overrideDir || !env) return null;
+  const saved = resolve(serverRoot, overrideDir);
+  const fromEnv = resolve(serverRoot, env);
+  const fold = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  if (fold(saved) === fold(fromEnv)) return null;
+  return `the workspace folder saved in Settings (${saved}) is in use; it overrides WORKSPACE_DIR (${fromEnv}) set for this checkout. Clear the saved folder in Settings to use WORKSPACE_DIR.`;
+}
+
+export const WORKSPACE_OVERRIDE_COLLISION = describeWorkspaceOverrideCollision(
+  OVERRIDE_DIR,
+  ENV_DIR,
+  SERVER_ROOT,
+);
 
 function readWorkspaceOverrideFrom(path: string): string | null {
   try {
