@@ -1,0 +1,7 @@
+2026-12-04 11:11:43.482 prep: /unload qwen -> 200
+2026-12-04 11:11:45.835 prep: /load kokoro -> 200 b'{"status":"ready"}'
+2026-12-04 11:11:45.865 prep state: {'kokoro_loaded': True, 'qwen_design_resident': False, 'qwen_loaded': False, 'qwen_base17_loaded': False, 'inflight_synth': 0}
+2026-12-04 11:11:48.867 A design POST sidecar /qwen/design-voice voiceId=a105-4940-A-overlap1 send
+2026-12-04 11:11:49.228 A design -> HTTP 503, 56 bytes after 0.36s body=b'{"noCapacity":true,"neededMb":6144,"deviceKey":"cuda:0"}'
+2026-12-04 11:18:28.869 TIMEOUT waiting for design A models loaded
+2026-12-04 11:18:28.961 probe done

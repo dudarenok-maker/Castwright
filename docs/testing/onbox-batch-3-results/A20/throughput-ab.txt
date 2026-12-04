@@ -1,0 +1,38 @@
+SMIPID=24868 CPUPID=39220
+=== new-A start 09:43:24
+main from C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\main.py torch 2.11.0+cu128 transformers 4.57.3
+RESULT new-A probe  n=5 gen_ms=23646 audio_ms=26560 rtf=0.8903 wall_s=42.3 proc_cpu_s=89.7 longest_item_s=5.60 at=09:44:14
+attn sdpa device cuda:0 alloc_MiB 3689 peak_reserved_MiB 3982
+RESULT new-A passage1  n=15 gen_ms=35737 audio_ms=56560 rtf=0.6318 wall_s=35.7 proc_cpu_s=157.1 longest_item_s=5.36 at=09:44:50
+RESULT new-A passage2  n=15 gen_ms=35308 audio_ms=56080 rtf=0.6296 wall_s=35.3 proc_cpu_s=153.5 longest_item_s=5.36 at=09:45:26
+RESULT new-A passage3  n=15 gen_ms=35735 audio_ms=56640 rtf=0.6309 wall_s=35.7 proc_cpu_s=153.2 longest_item_s=5.44 at=09:46:01
+peak_alloc_MiB 4431 peak_reserved_MiB 4632
+=== new-A exit 0
+=== old-A start 09:46:03
+main from ~\AppData\Local\Temp\open-engine-scratch\claude-4938-20261203-223814\old\server\tts-sidecar\main.py torch 2.11.0+cu128 transformers 4.57.3
+RESULT old-A probe  n=5 gen_ms=25508 audio_ms=26560 rtf=0.9604 wall_s=43.1 proc_cpu_s=91.0 longest_item_s=5.68 at=09:46:54
+attn sdpa device cuda:0 alloc_MiB 3689 peak_reserved_MiB 3982
+RESULT old-A passage1  n=15 gen_ms=33079 audio_ms=56080 rtf=0.5898 wall_s=33.1 proc_cpu_s=145.3 longest_item_s=4.88 at=09:47:27
+RESULT old-A passage2  n=15 gen_ms=36600 audio_ms=58160 rtf=0.6293 wall_s=36.6 proc_cpu_s=158.4 longest_item_s=5.36 at=09:48:03
+RESULT old-A passage3  n=15 gen_ms=34709 audio_ms=58240 rtf=0.5960 wall_s=34.7 proc_cpu_s=145.7 longest_item_s=4.88 at=09:48:38
+peak_alloc_MiB 4428 peak_reserved_MiB 4558
+=== old-A exit 0
+=== new-B start 09:48:40
+main from C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\main.py torch 2.11.0+cu128 transformers 4.57.3
+RESULT new-B probe  n=5 gen_ms=26103 audio_ms=29200 rtf=0.8940 wall_s=43.9 proc_cpu_s=91.6 longest_item_s=6.08 at=09:49:31
+attn sdpa device cuda:0 alloc_MiB 3689 peak_reserved_MiB 4004
+RESULT new-B passage1  n=15 gen_ms=38104 audio_ms=59120 rtf=0.6445 wall_s=38.1 proc_cpu_s=159.3 longest_item_s=5.76 at=09:50:09
+RESULT new-B passage2  n=15 gen_ms=34234 audio_ms=58640 rtf=0.5838 wall_s=34.2 proc_cpu_s=147.5 longest_item_s=5.12 at=09:50:44
+RESULT new-B passage3  n=15 gen_ms=35560 audio_ms=59200 rtf=0.6007 wall_s=35.6 proc_cpu_s=157.8 longest_item_s=5.20 at=09:51:19
+peak_alloc_MiB 4445 peak_reserved_MiB 4708
+=== new-B exit 0
+=== old-B start 09:51:22
+main from ~\AppData\Local\Temp\open-engine-scratch\claude-4938-20261203-223814\old\server\tts-sidecar\main.py torch 2.11.0+cu128 transformers 4.57.3
+RESULT old-B probe  n=5 gen_ms=25815 audio_ms=27920 rtf=0.9246 wall_s=43.6 proc_cpu_s=90.1 longest_item_s=5.92 at=09:52:13
+attn sdpa device cuda:0 alloc_MiB 3689 peak_reserved_MiB 4004
+RESULT old-B passage1  n=15 gen_ms=37005 audio_ms=57440 rtf=0.6442 wall_s=37.0 proc_cpu_s=160.5 longest_item_s=5.68 at=09:52:50
+RESULT old-B passage2  n=15 gen_ms=36813 audio_ms=58240 rtf=0.6321 wall_s=36.8 proc_cpu_s=157.0 longest_item_s=5.36 at=09:53:26
+RESULT old-B passage3  n=15 gen_ms=35178 audio_ms=59360 rtf=0.5926 wall_s=35.2 proc_cpu_s=151.1 longest_item_s=5.28 at=09:54:02
+peak_alloc_MiB 4442 peak_reserved_MiB 4706
+=== old-B exit 0
+EXIT=0

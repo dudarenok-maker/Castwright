@@ -1,0 +1,44 @@
+=== Run B: Qwen audition refused for capacity while Coqui is resident and in use ===
+--- pre-warm: learn Coqui's per-synth footprint (below 5 samples the 3584 MB seed would refuse the keep-alive synths too)
+17:47:54.448 [B prewarm 1] POST /api/voices/raw-coqui-prewarm/sample
+17:48:07.438 [B prewarm 1] status=200 secs=13
+response body: {"url":"/audio/voices/raw-coqui-okhby9-coqui-xtts-v2-d2qur1.mp3","durationSec":6.592666666666666,"cached":false,"modelKey":"coqui-xtts-v2"}
+17:48:07.471 [B prewarm 2] POST /api/voices/raw-coqui-prewarm/sample
+17:48:18.870 [B prewarm 2] status=200 secs=11.4
+response body: {"url":"/audio/voices/raw-coqui-okhby9-coqui-xtts-v2-ecqp2z.mp3","durationSec":7.8406666666666665,"cached":false,"modelKey":"coqui-xtts-v2"}
+17:48:18.874 [B prewarm 3] POST /api/voices/raw-coqui-prewarm/sample
+17:48:31.888 [B prewarm 3] status=200 secs=13
+response body: {"url":"/audio/voices/raw-coqui-okhby9-coqui-xtts-v2-gf15xf.mp3","durationSec":6.123333333333333,"cached":false,"modelKey":"coqui-xtts-v2"}
+17:48:31.893 [B prewarm 4] POST /api/voices/raw-coqui-prewarm/sample
+17:48:47.315 [B prewarm 4] status=200 secs=15.4
+response body: {"url":"/audio/voices/raw-coqui-okhby9-coqui-xtts-v2-ceyomg.mp3","durationSec":7.147333333333333,"cached":false,"modelKey":"coqui-xtts-v2"}
+footprints: {"coqui":{"seed_mb":3584,"learned_mb":0,"sample_count":2},"qwen":{"seed_mb":3072,"learned_mb":0,"sample_count":0}}
+--- reload Coqui so its cached VRAM is back at the just-loaded figure
+unload: {"status":"idle"}
+load:   {"status":"ready"}
+footprints: {"coqui":{"seed_mb":3584,"learned_mb":0,"sample_count":3},"qwen":{"seed_mb":3072,"learned_mb":0,"sample_count":0}}
+17:49:21.138 [B baseline, Coqui loaded, no ballast] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=5327 torch_reserved_mb=1984 | nvidia-smi used,free=2101 MiB, 5848 MiB | pytest_procs=0
+ballast launcher pid=64728 :: 17:49:54 allocated pid=45224 held_MiB=5100 own_view_free_MiB=102 total_MiB=8187
+17:49:57.748 [B ballast held] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=3392 torch_reserved_mb=1984 | nvidia-smi used,free=7335 MiB, 614 MiB | pytest_procs=2
+first keep-alive result:
+Get-Content: C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4934-20261129-062200\run-B.ps1:32
+Line |
+  32 |      "first keep-alive result:"; Get-Content "$S\keepaliveB.log"
+     |                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     | Cannot find path
+     | 'C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4934-20261129-062200\keepaliveB.log' because it
+     | does not exist.
+
+17:50:41.725 [B before Qwen audition] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=3392 torch_reserved_mb=1984 | nvidia-smi used,free=7335 MiB, 614 MiB | pytest_procs=2
+17:50:41.774 [B pressure] POST /api/voices/a4-audition/sample
+request body: {"text":"A four pressure line, Qwen audition while Coqui is resident.","voice":{"voiceUuid":"xcDKrT1O1GYHG9W7Ixo0Z","id":"a4-audition","overrideTtsVoices":{"qwen":{"name":"qwen-xcDKrT1O1GYHG9W7Ixo0Z"}}},"modelKey":"qwen3-tts-0.6b"}
+17:51:46.912 [B pressure] status=200 secs=65.1
+response body: {"url":"/audio/voices/a4-audition-qwen3-tts-0.6b-8p1lq.mp3","durationSec":4.72,"cached":false,"modelKey":"qwen3-tts-0.6b"}
+17:51:48.385 [B right after refusal] coqui_loaded=False qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=3639 torch_reserved_mb=109 | nvidia-smi used,free=5555 MiB, 2394 MiB | pytest_procs=2
+ballast 'ballastB' processes remaining=0
+17:52:37.706 [B ballast released] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=5176 torch_reserved_mb=2118 | nvidia-smi used,free=2245 MiB, 5704 MiB | pytest_procs=2
+17:52:37.708 [B control (ballast released, Coqui still resident)] POST /api/voices/a4-audition/sample
+request body: {"text":"A four pressure line, Qwen audition while Coqui is resident.","voice":{"voiceUuid":"xcDKrT1O1GYHG9W7Ixo0Z","id":"a4-audition","overrideTtsVoices":{"qwen":{"name":"qwen-xcDKrT1O1GYHG9W7Ixo0Z"}}},"modelKey":"qwen3-tts-0.6b"}
+17:52:37.724 [B control (ballast released, Coqui still resident)] status=200 secs=0
+response body: {"url":"/audio/voices/a4-audition-qwen3-tts-0.6b-8p1lq.mp3","durationSec":null,"cached":true,"modelKey":"qwen3-tts-0.6b"}
+17:52:38.516 [B after control] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=5176 torch_reserved_mb=2118 | nvidia-smi used,free=2245 MiB, 5704 MiB | pytest_procs=2

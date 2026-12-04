@@ -11,7 +11,7 @@
 import { normaliseNameKey } from '../util/safe-id.js';
 import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
 import { notLinkedToId } from './not-linked-to-scope.js';
-import { declinesLinkOf, unionNotLinkedTo } from './cast-name-match.js';
+import { declinesLinkOf, unionKeepingUserMarks } from './cast-name-match.js';
 import type { NotSamePersonRecord, StoredSuggestion } from './reanalysis-types.js';
 
 /** Per-character fields owned by voice design / reuse, not by the analyzer. */
@@ -260,7 +260,7 @@ export function dedupePriorCastByName<T extends CastRecord>(
       ];
       aliases = unionAliases(aliases, add);
       if (Array.isArray(row.notLinkedTo)) {
-        notLinkedTo = unionNotLinkedTo(notLinkedTo, row.notLinkedTo as unknown[]);
+        notLinkedTo = unionKeepingUserMarks(notLinkedTo, row.notLinkedTo as unknown[]); // #4988
       }
       declinedVoiceFrom = unionStrings(declinedVoiceFrom, row.declinedVoiceFrom);
       declinedVoiceUuids = unionStrings(declinedVoiceUuids, row.declinedVoiceUuids);

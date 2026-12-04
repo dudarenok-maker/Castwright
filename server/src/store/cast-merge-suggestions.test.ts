@@ -142,10 +142,13 @@ describe('cast-merge-suggestions store', () => {
   });
 
   /* #4101 — a plan-origin dismissal takes back the declines the new row inherited
-     from the candidate the user has just called a different person. */
+     from the candidate the user has just called a different person; #4988 narrows
+     that to entries recorded as `origin: 'inherited'` — an `origin: 'user'`
+     entry, or an origin-less entry (legacy, or another writer's — treated as
+     user-made), is kept. */
   describe('dismissSuggestionDurably drops inherited cross-book declines', () => {
     const BOOK = 'this-book';
-    const x = { bookId: 'other-book-1', characterId: 'wren' };
+    const x = { bookId: 'other-book-1', characterId: 'wren', origin: 'inherited' as const };
     // y shares x's character id and z shares x's book id: an entry matches on both.
     const y = { bookId: 'other-book-2', characterId: 'wren' };
     const z = { bookId: 'other-book-1', characterId: 'sparrow' };
@@ -192,7 +195,7 @@ describe('cast-merge-suggestions store', () => {
       candidate: 'cand',
     };
 
-    it('plan origin: removes from newRow only the cross-book entries the candidate also holds', async () => {
+    it('plan origin: removes from newRow only the inherited cross-book entries the candidate also holds', async () => {
       const { newRow, candRow } = await dismiss({
         newDeclines: [x, y, z],
         candDeclines: [x],
@@ -232,6 +235,40 @@ describe('cast-merge-suggestions store', () => {
         suggestion: planSuggestion,
       });
       expect(newRow.notLinkedTo).toEqual(shared);
+    });
+
+    it('#4988 repro: a user-made cross-book entry the candidate also holds survives the dismissal', async () => {
+      // the issue's repro: the user marked A/wren-2 neq B/wren themselves; the
+      // candidate wren holds the same edge; the overlay copied it as data, not intent
+      const userEdge = { bookId: 'other-book-1', characterId: 'wren' };
+      const { newRow, candRow } = await dismiss({
+        newDeclines: [userEdge],
+        candDeclines: [userEdge],
+        suggestion: planSuggestion,
+      });
+      expect(newRow.notLinkedTo).toEqual([userEdge, newEdge]);
+      expect(candRow.notLinkedTo).toEqual([userEdge, candEdge]);
+    });
+
+    it("#4988: an origin 'user' cross-book entry the candidate also holds is kept", async () => {
+      const marked = { bookId: 'other-book-1', characterId: 'wren', origin: 'user' as const };
+      const { newRow, candRow } = await dismiss({
+        newDeclines: [marked],
+        candDeclines: [marked],
+        suggestion: planSuggestion,
+      });
+      expect(newRow.notLinkedTo).toEqual([marked, newEdge]);
+      expect(candRow.notLinkedTo).toEqual([marked, candEdge]);
+    });
+
+    it('#4988: a legacy cross-book entry recorded before the field is kept', async () => {
+      const legacy = { bookId: 'other-book-2', characterId: 'wren' };
+      const { newRow } = await dismiss({
+        newDeclines: [legacy],
+        candDeclines: [legacy],
+        suggestion: planSuggestion,
+      });
+      expect(newRow.notLinkedTo).toEqual([legacy, newEdge]);
     });
 
     it('a malformed suggestions file does not stop the dismissal: record and edges still written', async () => {

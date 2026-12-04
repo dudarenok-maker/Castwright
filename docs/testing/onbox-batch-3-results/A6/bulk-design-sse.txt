@@ -1,0 +1,25 @@
+data: {"type":"progress","characterId":"coalfall-dragon","name":"Coalfall","done":0,"total":12}
+data: {"type":"character_designed","characterId":"coalfall-dragon","voiceId":"qwen-0LXNt8udcbNpuxArEx0sk"}
+data: {"type":"progress","characterId":"master-oduvan","name":"Master Oduvan","done":1,"total":12}
+data: {"type":"character_designed","characterId":"master-oduvan","voiceId":"qwen-CfWa7-c06HSoRm3XnKPDL"}
+data: {"type":"progress","characterId":"wren","name":"Wren","done":2,"total":12}
+data: {"type":"character_designed","characterId":"wren","voiceId":"qwen-Yf9Az93C-7piDUkZByxMa"}
+data: {"type":"progress","characterId":"sela","name":"Sela","done":3,"total":12}
+data: {"type":"character_designed","characterId":"sela","voiceId":"qwen-lTt50HWk5aBulSD-cdyK7"}
+data: {"type":"progress","characterId":"tam-hollis","name":"Tam Hollis","done":4,"total":12}
+data: {"type":"character_designed","characterId":"tam-hollis","voiceId":"qwen-33CakP6PYpO7Fx1onLocy"}
+data: {"type":"progress","characterId":"ivo","name":"Ivo","done":5,"total":12}
+data: {"type":"character_designed","characterId":"ivo","voiceId":"qwen-YIgNcZR8eM36psI9RTxq1"}
+data: {"type":"progress","characterId":"widow-casper","name":"Widow Casper","done":6,"total":12}
+data: {"type":"character_designed","characterId":"widow-casper","voiceId":"qwen-BuMkMAZFUMmdQEJ6Y5mb3"}
+data: {"type":"progress","characterId":"maerin","name":"Maerin","done":7,"total":12}
+data: {"type":"character_designed","characterId":"maerin","voiceId":"qwen-zXbGwORb9VAQ5trm0dApc"}
+data: {"type":"progress","characterId":"brann-weir","name":"Brann Weir","done":8,"total":12}
+data: {"type":"character_designed","characterId":"brann-weir","voiceId":"qwen-Xh_KH1a_L0c6FA5-jOEir"}
+data: {"type":"progress","characterId":"father-lessom","name":"Father Lessom","done":9,"total":12}
+data: {"type":"character_designed","characterId":"father-lessom","voiceId":"qwen-yv6AXFtr9M20xypceLfMU"}
+data: {"type":"progress","characterId":"hart","name":"Hart","done":10,"total":12}
+data: {"type":"character_designed","characterId":"hart","voiceId":"qwen-INvmcHPuey_0N8b_4QEKc"}
+data: {"type":"progress","characterId":"berrin-weir","name":"Berrin Weir","done":11,"total":12}
+data: {"type":"character_designed","characterId":"berrin-weir","voiceId":"qwen-dAUan2oO7VSuE3BEXIfuP"}
+data: {"type":"idle","done":12,"total":12,"skipped":0,"clonedSkips":[],"failures":[]}

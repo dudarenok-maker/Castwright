@@ -492,7 +492,7 @@ test('#3529 pass 2 CLI: real provenance, merge-base, ever-carried, owner and gh 
     assert.match(r.stderr, /retired-row-warning: B109 .*\(gh (is not installed|is not authenticated|could not run)/);
     assert.equal(r.status, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
     assert.ok(!/WARNING: .*injected/.test(r.stderr), 'no test override in play');
-    assert.ok(r.stderr.includes('unmerged-lane-row: B104:'), r.stderr);
+    assert.ok(r.stderr.includes('unmerged-lane-row: B104:'), r.stderr); // synthetic fixture id; the real B104 was discharged 2026-12-04 (#4926), removed from the register
     assert.ok(r.stderr.includes(`(on fix/server-x)`), `names the owning lane: ${r.stderr}`);
     assert.ok(r.stderr.includes(`gh pr list --state all --search ${xCommit}`), `finds its PR by commit: ${r.stderr}`);
     assert.ok(r.stderr.includes('row-id-collision: B103:'), `merged-lane collision via the merge-base: ${r.stderr}`);

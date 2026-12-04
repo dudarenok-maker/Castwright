@@ -1,0 +1,5 @@
+222  INFO:     127.0.0.1 - "POST /transcribe HTTP/1.1" 200 OK
+194  INFO:     127.0.0.1 - "GET /health HTTP/1.1" 200 OK
+9  INFO:     127.0.0.1 - "POST /synthesize-batch HTTP/1.1" 200 OK
+6  INFO:     127.0.0.1 - "GET /speakers HTTP/1.1" 200 OK
+5  INFO:     127.0.0.1 - "POST /synthesize HTTP/1.1" 200 OK

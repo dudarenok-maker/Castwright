@@ -8,7 +8,7 @@
 > Regression plan: [`docs/features/284-openai-compatible-analyzer.md`](../features/284-openai-compatible-analyzer.md)
 > Issue: [#3084](https://github.com/dudarenok-maker/Castwright/issues/3084)
 >
-> Register rows: A113 (§6), A116 (§9), E110 (§1), E111 (§2), E112 (discharged 2026-11-28 (#4728), removed from the register; §5), A109 (§10 below, rewritten by #3777; the id is unchanged), A118 (§11, endpoint reasoning styles on llama-swap), A119 (§14, custom payload on real servers), B107 (discharged 2026-11-26 (#4699), removed from the register; §12, Ollama reasoning levels and Test attribution), E114 (§13, Gemini reasoning levels) and E115 (discharged 2026-11-28 (#4738), removed from the register; §15, Gemini config payload).
+> Register rows: A113 (§6), A116 (§9), E110 (§1), E111 (§2), E112 (discharged 2026-11-28 (#4728), removed from the register; §5), A109 (§10 below, rewritten by #3777; the id is unchanged), A118 (§11, endpoint reasoning styles on llama-swap), A119 (§14, custom payload on real servers) (discharged 2026-12-04 (#4926), removed from the register), B107 (discharged 2026-11-26 (#4699), removed from the register; §12, Ollama reasoning levels and Test attribution), E114 (§13, Gemini reasoning levels) and E115 (discharged 2026-11-28 (#4738), removed from the register; §15, Gemini config payload).
 
 ---
 
@@ -73,13 +73,13 @@ For each model in turn — `gemini-3.5-flash-lite`, `gemini-3.6-flash`,
 
 ### Result
 
-`gemini-3.5-flash-lite` — Result:
+`gemini-3.5-flash-lite` — Result: stage 1: 2 attempts, firstChunkMs/firstAnswerMs largest 5631, median 5116.5, thoughts 0. Stage 2: 19 attempts, largest 7299, median 2844, thoughts 0, one none. No idle or timeout line. Evidence: onbox-batch-3-results/E110/.
 
-`gemini-3.6-flash` — Result:
+`gemini-3.6-flash` — Result: stage 1: 1 attempt, 42723 / 56468, thoughts 11. Stage 2: 16 attempts, firstChunkMs largest 101683, median 32573.5; firstAnswerMs largest 116669, median 52732.5; thoughts 25; no none, idle or timeout line. Evidence: onbox-batch-3-results/E110/.
 
-`gemma-4-31b-it` — Result:
+`gemma-4-31b-it` — Result: stage 1: 6 attempts, firstChunkMs largest 38185, firstAnswerMs 81381 (one answer), thoughts 75, five none. Stage 2 INCOMPLETE: 12 attempts, firstChunkMs largest 28148, firstAnswerMs 192639 (one answer), thoughts 266, eleven none, one stream idle. Evidence: onbox-batch-3-results/E110/.
 
-Recommendation (keep / lower to … / raise to …, at most 290000):
+Recommendation (keep / lower to … / raise to …, at most 290000): keep (120000). Run 2026-11-29, claude lane (#4933), 4b2b3de8.
 
 Run by / date / SHA: claude lane (#4705) / 2026-11-26 / see commit `docs(docs): on-box B107 result (#4699)` claude lane / 2026-11-26 / main a3a0ff6e
 
@@ -347,6 +347,24 @@ Run by / date / SHA:
     "busy; not unloading" line for B. B's run ends while the admission polls → B unloaded within
     the same admission; or, if it gave up first, the failure names B as busy for the whole wait.
     Timestamps of A's POST / B's run end / B's POST: ___ Result: PARTLY RUN (2026-12-04) — A unloaded at once (17:07:03.129), B `busy; not unloading` (17:07:03.130), no further line; B's run ending during the admission was not run. Evidence: a138-a116-a136-onbox-2026-12-04.md.
+11. Compound case (#5026): the never-answering Unload URL with two served models, plus another
+    program reloading an Ollama model on the same card each time it is evicted, logging a timestamp
+    per reload (Castwright logs no line for its own Ollama eviction; on a 2-card boot
+    `analyzer.ollama.expectedDevice` must be that card's `nvidia-smi` index, and no analysis job may
+    be running). Render a Kokoro or Coqui chapter (per-sentence `/synthesize`; a Qwen render runs
+    the outside-usage phase once per chapter, so it cannot show this) that runs for at least about 280 s of wall time, with the outside reloader active throughout (a long Coqui chapter, or several Kokoro chapters rendered back to back; the playing time of the audio does not count)
+    on that card. From `logs/server.err.log` count the
+    `unload request … failed` lines per model (the line names only the endpoint; take the model from
+    the hanging server's own record of request bodies) and add up the total phase time. Expect
+    at most 5 failed requests per model over 10 minutes, with growing gaps (about 54 s, 86 s,
+    150 s (at least about 130 s), ... and never under the pause of 30 s, 60 s, 120 s, ... up to 10 minutes; a request goes
+    out only in a phase after its pause ends, so a gap can run longer), against about 12 per model
+    at roughly 50 s spacing on `main` (#5026), while the Ollama eviction keeps happening about once
+    per 30 s. A render that ran under about 280 s of wall time with fewer than 3 failed requests per model is too short to tell this build from `main` (which fails at about 10 s, 63 s, 116 s, 169 s, 222 s and 275 s): run it again for longer. At 280 s or more, fewer than 3 failed requests per model means the requests are not being sent (for example the endpoint was skipped: check its GPU binding and settings) or the build is wrong. That is a setup problem or a failure, not a reason to run longer; record it. A `loading anyway, as before` line from a phase that skipped both models (for example one
+    whose re-check after the Ollama eviction was refused) names the endpoint with "its unload
+    requests failed recently, so Castwright did not send them again this time"; if the render prints
+    no such line, record that. Failed lines per model: ___ Gaps: ___ Wall time: ___ Total phase time: ___
+    Ollama reload timestamps: ___ Result:
 
 Run by / date / SHA:
 
@@ -411,13 +429,13 @@ Run by / date / SHA:
 - At `none` (and `off`) no reasoning deltas stream; at `high` (and `on`) they do.
 - The run label shows "schema (not enforced)" only for a level whose probe was recorded `ignored`.
 
-`reasoning_effort` `none` / `high`: deltas ___ / ___ Result:
+`reasoning_effort` `none` / `high`: deltas 0, 0, 0 / 4892, 2626, 318, 245 Result: PASS
 
-`enable_thinking` `off` / `on`: deltas ___ / ___ Result:
+`enable_thinking` `off` / `on`: deltas 0, 0, 0 / 4137, 4474, 1882 Result: PASS
 
-Probe at `on`: ___ label: ___ Result:
+Probe at `on`: no verdict in 2 real Tests (both inconclusive) label: "schema (not enforced)" seen only for an `ignored` record made with a stand-in server Result: FAIL (#5048). Evidence: onbox-batch-3-results/A118/.
 
-Run by / date / SHA:
+Run by / date / SHA: claude lane (#4942) / 2026-12-04 / 95b175f9
 
 ## 12. Ollama reasoning levels and Test attribution — register row B107 (discharged 2026-11-26 (#4699), removed from the register)
 
@@ -509,7 +527,7 @@ Run by / date / SHA: claude lane (#4702) / 2026-11-26 / main 035ff80a; evidence 
 
 Run by / date / SHA (re-run): claude lane (#4732) / 2026-11-28 / 2d6dcd62 (docs-only over main ddf1b3f0; evidence commit on chore/ops-onbox-gemini-rerun); evidence docs/testing/onbox-gemini-rerun-results/E114/. Step 5: an isolated settings file was used and restored.
 
-## 14. Custom payload on real servers — register row A119
+## 14. Custom payload on real servers — register row A119 (discharged 2026-12-04 (#4926), removed from the register)
 
 **Hardware:** the GPU box with llama-swap and Ollama; one thinking model on an endpoint. Follow the
 endpoint's request log and `logs/server.log`.
@@ -545,17 +563,17 @@ endpoint's request log and `logs/server.log`.
   `Read: Custom payload`, and offer no `Lower <name>'s max output tokens`. With `{"max_tokens": null}` the
   wording is "Set a value for the custom parameter …".
 
-Fields in the request log (step 1): ___ label: ___ Result:
+Fields in the request log (step 1): top_k 20, min_p 0.05, presence_penalty 1.5 label: "+ custom params" Result: PASS
 
-Ollama payload chapter: ___ Result:
+Ollama payload chapter: completed, each request carried min_p 0.05 Result: PASS
 
-Redaction, screen / `server.log`: ___ / ___ Result:
+Redaction, screen / `server.log`: [redacted] / [redacted], raw value 0 hits Result: PASS (rejection produced by llama-server with a scratch chat template)
 
-Max output tokens read-only and note: ___ Result:
+Max output tokens read-only and note: read-only, "Ignored while custom parameters set the output cap.", stored 8192 kept Result: PASS
 
-Overflow wording and fixes, `max_tokens` 64 / null: ___ / ___ Result:
+Overflow wording and fixes, `max_tokens` 64 / null: "Raise the custom parameter" / "Set a value for"; Read: Custom payload offered, no Lower max output tokens Result: PASS. Evidence: onbox-batch-3-results/A119/.
 
-Run by / date / SHA:
+Run by / date / SHA: claude lane (#4943) / 2026-12-04 / 0a0d8dcd
 
 ## 15. Gemini config payload — register row E115 (discharged 2026-11-28 (#4738), removed from the register)
 

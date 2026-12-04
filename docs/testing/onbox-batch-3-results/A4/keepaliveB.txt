@@ -1,0 +1,6 @@
+17:50:00.658 [keepaliveB #1] POST /api/voices/raw-coqui-keepalive/sample
+17:51:01.719 [keepaliveB #1] status=502 secs=61
+response body: {"code":"tts_failed","message":"Local voice engine returned 500: {\"detail\":\"Internal error.\"}"}
+17:51:07.762 [keepaliveB #2] POST /api/voices/raw-coqui-keepalive/sample
+17:52:26.959 [keepaliveB #2] status=200 secs=79.2
+response body: {"url":"/audio/voices/raw-coqui-okhby9-coqui-xtts-v2-54yk9z.mp3","durationSec":6.678,"cached":false,"modelKey":"coqui-xtts-v2"}

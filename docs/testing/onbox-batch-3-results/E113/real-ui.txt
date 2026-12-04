@@ -1,0 +1,29 @@
+chromium 159.0.8154.6 pid-owner node 46920
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+CAST url=http://127.0.0.1:5303/#/books/derek-landy__skulduggery-pleasant__playing-with-fire/cast
+CAST cast-row-the_torment count=1
+CAST row text="T Torment 1.7B character Torment Qwen · qwen-YaC5ot82IqTLpeDbHd77F · Designed voice 67 Designed Play 12s"
+MODAL (opened) text="FIX AUDIO Torment WHAT TO FIX Loudness Boost a too-quiet voice. No re-synthesis — fast. Re-record Re-synthesise the lines. For wrong tone or voice. LOUDNESS BOOST +3 dB The boost is relative to the current audio — applying it again stacks on top. Tip: apply to one chapter first and audition it in the revisions panel before doing the rest. CHAPTERS (5/5) Clear all CH 17 · Roarhaven CH 19 · Point Blank CH 20 · The Switch CH 38 · Unfinished Business CH 40 · Giant Spider Madness Cancel Apply to 5 chapters"
+MODAL Re-record mode button enabled=true
+MODAL run button="Re-record 5 chapters" enabled=true
+MODAL chapter rows=5
+MODAL after Clear all: run button="Re-record 0 chapters" enabled=false
+MODAL only "CH 17 · Roarhaven": checkbox enabled=true -> run button="Re-record 1 chapter" enabled=true
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+MODAL only "CH 19 · Point Blank": checkbox enabled=true -> run button="Re-record 1 chapter" enabled=true
+MODAL only "CH 20 · The Switch": checkbox enabled=true -> run button="Re-record 1 chapter" enabled=true
+MODAL only "CH 38 · Unfinished Business": checkbox enabled=true -> run button="Re-record 1 chapter" enabled=true
+MODAL only "CH 40 · Giant Spider Madness": checkbox enabled=true -> run button="Re-record 1 chapter" enabled=true
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+GENERATE url=http://127.0.0.1:5303/#/books/derek-landy__skulduggery-pleasant__playing-with-fire/generate
+GENERATE chapter rows in view=42
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+GENERATE ch 17 header="CH 17 Roarhaven ⚠ Sentences reassigned · regenerate to refresh 09:25 Done" torment-row="Torment 17 lines · 97 words Done" rows=1
+GENERATE ch 19 header="CH 19 Point Blank ⚠ Generated with Qwen3-TTS 1.7B · current engine is Kokoro v1 11:39 Done" torment-row="Torment 37 lines · 262 words Done" rows=1
+GENERATE ch 20 header="CH 20 The Switch ⚠ Generated with Qwen3-TTS 1.7B · current engine is Kokoro v1 08:25 Done" torment-row="Torment 4 lines · 10 words Done" rows=1
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+GENERATE ch 38 header="CH 38 Unfinished Business ⚠ Generated with Qwen3-TTS 1.7B · current engine is Kokoro v1 06:30 Done" torment-row="Torment 8 lines · 54 words Done" rows=1
+GENERATE ch 40 header="CH 40 Giant Spider Madness ⚠ Generated with Qwen3-TTS 1.7B · current engine is Kokoro v1 04:52 Done" torment-row="Torment 1 line · 2 words Done" rows=1
+GENERATE chapters with a Torment row=[17,19,20,38,40] summed lines=67

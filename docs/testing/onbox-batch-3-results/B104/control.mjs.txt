@@ -1,0 +1,46 @@
+// B104 negative control: make THROWAWAY tampered copies of the before-file / voices folder, run
+// diff-designed-voices.mjs against each, and require it to fail (exit 1) every time.
+// usage: node control.mjs <scratchDir>
+import { readFileSync, writeFileSync, cpSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+
+const S = process.argv[2];
+const before = join(S, 'cast.01-before-resume.json');
+const voices = join(S, 'voices-before');
+const C = join(S, 'control');
+rmSync(C, { recursive: true, force: true });
+cpSync(voices, join(C, 'voices'), { recursive: true });
+
+const tamper = (name, fn) => {
+  const j = JSON.parse(readFileSync(before, 'utf8'));
+  fn(j);
+  const p = join(C, `${name}.json`);
+  writeFileSync(p, JSON.stringify(j, null, 2));
+  return p;
+};
+const cases = [
+  ['A: one character appended to wren.voiceStyle',
+    tamper('a', (j) => { j.characters.find((c) => c.id === 'wren').voiceStyle += '.'; }), voices],
+  ['B: maerin.overrideTtsVoices deleted (the voice-strip class)',
+    tamper('b', (j) => { delete j.characters.find((c) => c.id === 'maerin').overrideTtsVoices; }), voices],
+  ['C: one byte flipped in a copy of qwen-dcf959bc701d4e90acd84.pt', before, join(C, 'voices')],
+];
+const pt = join(C, 'voices', 'qwen', 'qwen-dcf959bc701d4e90acd84.pt');
+const bytes = readFileSync(pt);
+bytes[bytes.length - 1] ^= 1;
+writeFileSync(pt, bytes);
+
+let ok = true;
+for (const [label, cast, v] of cases) {
+  const r = spawnSync(process.execPath, [join(S, 'diff-designed-voices.mjs'), before, cast, voices, v], { encoding: 'utf8' });
+  console.log(`--- control ${label}: exit=${r.status}`);
+  console.log(r.stdout.split('\n').filter((l) => /^(DIFF|RESULT)/.test(l)).join('\n'));
+  if (r.status !== 1) ok = false;
+}
+// Positive side of the same instrument: the untouched file against itself.
+const same = spawnSync(process.execPath, [join(S, 'diff-designed-voices.mjs'), before, before, voices, voices], { encoding: 'utf8' });
+console.log(`--- baseline before vs before: exit=${same.status}`);
+console.log(same.stdout.split('\n').filter((l) => /^(DIFF|RESULT)/.test(l)).join('\n'));
+console.log(ok && same.status === 0 ? 'CONTROL: the diff can fail (3/3 flagged) and passes on identical input' : 'CONTROL FAILED');
+process.exit(ok && same.status === 0 ? 0 : 1);

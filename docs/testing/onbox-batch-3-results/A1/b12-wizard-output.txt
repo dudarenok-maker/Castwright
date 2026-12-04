@@ -1,0 +1,9 @@
+15:25:36 RESPONSE POST /api/voice-library/clone-sample 202 {"candidateId":"b8643ea2-99c1-465e-86ab-3279345f5ffe","transcript":"The other publisher he ever met with before, for he never grumbles at any alterations writers choose to make. At least he never says anything, although it costs a great deal to shift the types again after they are once set up. The other part of my excuse for attempting to write","durationSeconds":20,"sampleRate":24000,"qualityWarnings":[],"detectedLanguage":"en"}
+15:25:36 READY (candidate ingested, waiting for go)
+15:25:50 SAVE clicked
+15:26:47 RESPONSE POST /api/voice-library/clone 503 {"error":"GPU has no capacity for voice cloning right now — free VRAM and retry."}
+15:26:50 clone status 503
+15:26:50 wizard text: "MY VOICES\n\nClone a voice\nNAME\n\n⚠ Voice clone failed (503): {\"error\":\"GPU has no capacity for voice cloning right now — free VRAM and retry.\"}\n\nCancel\nSave"
+15:26:50 Save button enabled: true
+15:26:50 Done button present: 0
+15:26:50 END
