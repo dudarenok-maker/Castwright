@@ -734,10 +734,12 @@ for (const path of new Set([...COMPOSITE_CALLERS, ...WINDOWS_FFMPEG_WORKFLOWS]))
 // #3696: the macOS + Windows cross-os-verify matrix runs the full
 // verify:quick (test:all) + build (cross-os.yml also audits). Windows' Verify
 // step grew from 10.8 to 17.8 min (job 12.8 -> ~20.3 min); run 38498989695 was
-// cancelled at 20m07s by the old 20-min cap. 30 is the #3696 floor for these
-// legs (measured ~20 min); it is no longer tied to verify.yml's windows-tests
-// (raised to 45 by #5227).
-const CROSS_OS_VERIFY_MIN_TIMEOUT = 30;
+// cancelled at 20m07s by the old 20-min cap, so #3696 set a 30 floor. Recent
+// Windows legs took 23.5-29.5 min (cross-os runs 45251407737 at 29.5,
+// 45363565984 at 29.0; release v1.15.0 run 43375535330 at 28.4), within 30 s
+// of that cap, and they run verify:quick, more than verify.yml's windows-tests,
+// so #5227 raised the floor to 45.
+const CROSS_OS_VERIFY_MIN_TIMEOUT = 45;
 
 // Parsed (not text-sliced) so a comment or reordering near a job key can never
 // make the cap be read from a neighbouring job.
@@ -766,7 +768,9 @@ for (const path of WORKFLOWS) {
 // (incl. e2e/a11y/build) serially. v1.14.0 (run 30049534151) took 25m14s and
 // the Ubuntu work has grown ~34% since, so a 30-min cap would cancel the next
 // release after the tag is pushed, skipping companion-apk-build + publish.
-const RELEASE_VERIFY_MIN_TIMEOUT = 45;
+// #5227: v1.15.0 (run 43375535330) took 43.3 min against the 45 cap, so the
+// floor is 60.
+const RELEASE_VERIFY_MIN_TIMEOUT = 60;
 
 test(`release.yml: verify job timeout-minutes is >= ${RELEASE_VERIFY_MIN_TIMEOUT} (#3696)`, () => {
   const cap = jobTimeout(resolve(repoRoot, '.github', 'workflows', 'release.yml'), 'verify');
@@ -777,8 +781,8 @@ test(`release.yml: verify job timeout-minutes is >= ${RELEASE_VERIFY_MIN_TIMEOUT
 });
 
 // #5227: verify.yml's windows-tests leg ran the 30-min cap too close. Over the
-// last 56 PR Verify runs the successful legs took p50 23.0, p90 28.2, max 29.9
-// min; PR #5220 was cancelled at 30 min twice. 45 leaves headroom over the
+// newest 100 PR Verify runs, the legs where both Frontend and Server tests ran
+// (n=33) took p50 26.5, p90 28.8, max 29.9 min; PR #5220 was cancelled at 30 min twice. 45 leaves headroom over the
 // observed max without hiding a genuine hang.
 const VERIFY_WINDOWS_MIN_TIMEOUT = 45;
 
