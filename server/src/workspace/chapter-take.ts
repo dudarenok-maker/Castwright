@@ -2355,6 +2355,133 @@ export async function takeCommitted(
 }
 
 /* ------------------------------------------------------------------ *
+ * Reject (§5.A "Reject"): the previous take becomes the live one
+ * ------------------------------------------------------------------ */
+
+/* The decoded length of a previous take that has no segments file, for the
+   journal (R7-7): the stamp of such a take has nothing else to take `duration`
+   from. `null` for an indexed take, which is not decoded, and for a failed
+   decode, which clears `duration`. Never called while `book` is held (R8-3). */
+async function unindexedPreviousSec(root: string, slug: string, audioPath: string): Promise<number | null> {
+  if (existsSync(previousPartPath(root, slug, 'segments'))) return null;
+  const seconds = await decodeDurationSec(audioPath);
+  if (seconds === null) {
+    console.warn(`[take] ${slug}: the previous take could not be decoded; its duration will be cleared`);
+  }
+  return seconds;
+}
+
+/* A restore that failed before `promote` finished: undo this span's renames,
+   then unlink the journal. The promoted parts go back first, with the journal
+   still at `promote`, so one that cannot leaves the live take wholly discarded
+   and a replay finishes the restore. Only then is `discard-live` journalled
+   again, so a live part that cannot come back leaves a journal a replay rolls
+   back. */
+async function rollBackRestore(
+  handle: AnyBookHandle,
+  journal: RestoreTakeJournal,
+  journalPath: string,
+  discarded: readonly Move[],
+  promoted: readonly Move[],
+): Promise<void> {
+  for (const { from, to } of [...promoted].reverse()) await moveRefusing(to, from, []);
+  if (discarded.length > 0 && journal.phase !== 'discard-live') {
+    journal.phase = 'discard-live';
+    await writeTakeJournal(handle, journal.chapter.slug, journal);
+  }
+  for (const { from, to } of [...discarded].reverse()) await moveRefusing(to, from, []);
+  await unlinkTakeJournal(handle, journalPath);
+}
+
+/** REJECT — the previous take wins (§5.A "Reject"), inside the caller's
+    `withBookOp` span, over a slug the caller has settled (`reconcileSlug`).
+    Journalled: `discard-live` -> `promote` -> `stamp` -> `cleanup`. `state.json`
+    is stamped from the restored take. A previous take with no segments file is
+    full-decoded first, under no `book` lock.
+
+    `promotion: true` (R3-5): the chapter has no live audio, so there is no
+    `discard-live` phase and no live part is moved; live audio is refused.
+
+    'none' when there is no previous take. A failure before `promote` has
+    finished rolls back and throws; a rollback that cannot finish leaves the
+    journal for the next `reconcileSlug` and throws the original error. From
+    then on the take is restored: a failed stamp or unlink is parked, the
+    remaining steps run, and the first parked error is thrown. A failed stamp
+    keeps the journal at `stamp`. */
+export async function restoreTake(
+  handle: AnyBookHandle,
+  slug: string,
+  { promotion }: { promotion: boolean },
+): Promise<'restored' | 'none'> {
+  assertHeld(handle, 'restoreTake');
+  const root = audioDir(handle.bookDir);
+  const previous = findPreviousAudio(root, slug);
+  if (!previous) return 'none';
+  const hasLive = chapterAudioExists(root, slug);
+  if (promotion && hasLive) throw new Error(`[take] ${slug}: a promotion over live audio is refused`);
+
+  const state = await readBookStateOrThrow(handle.bookDir);
+  const chapter = state?.chapters.find((c) => c.slug === slug) as { id: number; uuid?: string } | undefined;
+  if (!chapter) throw new Error(`[take] state.json names no chapter for ${slug}`);
+  const liveSegments = await readJsonTolerant<TakeSegmentsView>(livePartPath(root, slug, 'segments'));
+  const previousSegments = await readJsonTolerant<TakeSegmentsView>(previousPartPath(root, slug, 'segments'));
+
+  const journal: RestoreTakeJournal = {
+    op: 'restore',
+    jid: mintJournalId(),
+    phase: promotion ? 'promote' : 'discard-live',
+    promotion,
+    chapter: { id: chapter.id, slug, ...(chapter.uuid ? { uuid: chapter.uuid } : {}) },
+    liveTakeId: hasLive ? takeIdOf(liveSegments) : null,
+    prevTakeId: takeIdOf(previousSegments),
+    parts: {
+      /* Every live audio file: a second one would stay live beside the restored take. */
+      live: promotion ? [] : await probeSlugParts(root, slug, 'live', { everyLiveAudio: true }),
+      previous: await probeSlugParts(root, slug, 'previous'),
+    },
+    previousRenderedAt: previousSegments?.synthesizedAt ?? null,
+    restoredDurationSec: await unindexedPreviousSec(root, slug, previous.path),
+    lost: [],
+  };
+  const journalPath = await writeTakeJournal(handle, slug, journal);
+
+  const discarded: Move[] = [];
+  const promoted: Move[] = [];
+  try {
+    /* `parts.live` and `parts.previous` list the audio first (E15). */
+    for (const ref of journal.parts.live) {
+      await moveRefusing(
+        slugPartPath(root, slug, 'live', ref),
+        discardPath(root, slug, journal.jid, 'live', partSuffix(ref)),
+        discarded,
+      );
+    }
+    if (!promotion) {
+      journal.phase = 'promote';
+      await writeTakeJournal(handle, slug, journal);
+    }
+    for (const ref of journal.parts.previous) {
+      await moveRefusing(slugPartPath(root, slug, 'previous', ref), slugPartPath(root, slug, 'live', ref), promoted);
+    }
+    journal.phase = 'stamp';
+    await writeTakeJournal(handle, slug, journal);
+  } catch (err) {
+    /* The phase in memory may be ahead of the one on disk. */
+    if (journal.phase === 'stamp') journal.phase = 'promote';
+    try {
+      await rollBackRestore(handle, journal, journalPath, discarded, promoted);
+    } catch (rollbackErr) {
+      console.error(`[take] ${slug}: rollback failed; the journal is left for the next reconcile:`, rollbackErr);
+    }
+    throw err;
+  }
+
+  const { parked } = await finishRestoredTake(handle, journal, journalPath);
+  if (parked.length > 0) throw parked[0];
+  return 'restored';
+}
+
+/* ------------------------------------------------------------------ *
  * Replay: the per-part decider (§5.A "Journal rules": the idempotence table,
  * R8-1, R9-1, R9-2, E15)
  *
@@ -2969,8 +3096,24 @@ async function replayRestore(
     journal.phase = 'stamp';
     await writeTakeJournal(handle, slug, journal);
   }
+  const { gone, parked } = await finishRestoredTake(handle, journal, journalPath);
+  return forwardOutcome(gone, parked);
+}
+
+/* The `stamp` and `cleanup` of a restore whose previous take is live, for
+   `restoreTake` and for its replay: every step runs, and what failed is
+   returned, first first, for the caller to raise last. */
+async function finishRestoredTake(
+  handle: AnyBookHandle,
+  journal: RestoreTakeJournal,
+  journalPath: string,
+): Promise<{ gone: boolean; parked: unknown[] }> {
+  const { slug } = journal.chapter;
   const parked: unknown[] = [];
-  const park = parker(slug, parked);
+  const park = (err: unknown): void => {
+    console.warn(`[take] ${slug}: the previous take is restored; a later step failed:`, err);
+    parked.push(err);
+  };
   let stamped = true;
   if (journal.phase === 'stamp') {
     /* Never a new decode (R7-7). A previous take with no segments takes the
@@ -2993,7 +3136,7 @@ async function replayRestore(
   /* TODO(#5097): a promotion journal's owed `dropEntry` lands here, after the
      stamp and before the cleanup. */
   const gone = await cleanUpJournal(handle, journal, journalPath, stamped, park);
-  return forwardOutcome(gone, parked);
+  return { gone, parked };
 }
 
 /* An accept journal (§5.A "Accept"; E18, R11-1). Back at `discard-prev`; from
