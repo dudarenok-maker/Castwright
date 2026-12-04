@@ -736,7 +736,7 @@ for (const path of new Set([...COMPOSITE_CALLERS, ...WINDOWS_FFMPEG_WORKFLOWS]))
 // step grew from 10.8 to 17.8 min (job 12.8 -> ~20.3 min); run 38498989695 was
 // cancelled at 20m07s by the old 20-min cap. These legs stay level with
 // verify.yml's windows-tests cap, now 45 (#5225).
-const CROSS_OS_VERIFY_MIN_TIMEOUT = 45;
+const WINDOWS_TESTS_MIN_TIMEOUT = 45;
 
 // Parsed (not text-sliced) so a comment or reordering near a job key can never
 // make the cap be read from a neighbouring job.
@@ -749,14 +749,27 @@ function jobTimeout(path, job) {
   return cap;
 }
 
+const VERIFY_WORKFLOW = resolve(repoRoot, '.github', 'workflows', 'verify.yml');
+
+// #5225: PR #5220's windows-tests run 47398091143 was cancelled at the old
+// 30-min cap, so the cap the cross-os-verify floor follows must itself stay put.
+test(`verify.yml: windows-tests job timeout-minutes is >= ${WINDOWS_TESTS_MIN_TIMEOUT} (#5225)`, () => {
+  const cap = jobTimeout(VERIFY_WORKFLOW, 'windows-tests');
+  assert.ok(
+    cap >= WINDOWS_TESTS_MIN_TIMEOUT,
+    `verify.yml windows-tests timeout-minutes is ${cap}, below the ${WINDOWS_TESTS_MIN_TIMEOUT}-min floor (run 47398091143 was cancelled at 30, #5220/#5225)`,
+  );
+});
+
 for (const path of WORKFLOWS) {
   const rel = path.slice(repoRoot.length + 1).replace(/\\/g, '/');
 
-  test(`${rel}: cross-os-verify job timeout-minutes is >= ${CROSS_OS_VERIFY_MIN_TIMEOUT} (#3696)`, () => {
+  test(`${rel}: cross-os-verify job timeout-minutes is >= verify.yml's windows-tests cap (#3696)`, () => {
     const cap = jobTimeout(path, 'cross-os-verify');
+    const floor = jobTimeout(VERIFY_WORKFLOW, 'windows-tests');
     assert.ok(
-      cap >= CROSS_OS_VERIFY_MIN_TIMEOUT,
-      `cross-os-verify timeout-minutes is ${cap}, below the ${CROSS_OS_VERIFY_MIN_TIMEOUT}-min floor (level with verify.yml's windows-tests cap) (#3696, #5225)`,
+      cap >= floor,
+      `cross-os-verify timeout-minutes is ${cap}, below verify.yml's windows-tests cap of ${floor} (#3696, #5225)`,
     );
   });
 }
