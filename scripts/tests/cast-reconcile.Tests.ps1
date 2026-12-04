@@ -201,6 +201,12 @@ Describe 'Resolve-WorkspaceDir' {
         Resolve-Under @{ UserSettingsFile = $custom } | Should -Be (Resolve-Path $script:saved).Path
     }
 
+    It 'prefers the shared file over the legacy file when both hold an override (migration leaves the legacy file in place)' {
+        Set-Settings $script:sharedFile $script:saved
+        Set-Settings $script:legacyFile (Join-Path $script:root 'legacy-lib')
+        Resolve-Under | Should -Be (Resolve-Path $script:saved).Path
+    }
+
     It 'falls back to the legacy server\user-settings.json when the shared file has no override' {
         Set-Settings $script:legacyFile (Join-Path $script:root 'legacy-lib')
         Resolve-Under | Should -Be (Resolve-Path (Join-Path $script:root 'legacy-lib')).Path
