@@ -689,9 +689,11 @@ export async function migrateSlugFiles(handle: AnyBookHandle, slug: string): Pro
  * The per-slug take journal: the file layer (§5.A "Commit" step 3,
  * "Journal rules")
  *
- * `<slug>.take-journal.<jid>.json` in `audio/`. Phase 2's two per-slug
- * journals are `commit` and `replace` (the bundle overwrite: the commit's
- * shape with both local takes discarded). Any other `op` fails the schema.
+ * `<slug>.take-journal.<jid>.json` in `audio/`. The per-slug journals are
+ * `commit`, `replace` (the bundle overwrite: the commit's shape with both
+ * local takes discarded), `restore` (Reject, restore-unrecorded and R3-5's
+ * promotion) and `accept`. Any other `op` fails the schema, as does a phase
+ * of another op.
  * ------------------------------------------------------------------ */
 
 const TAKE_JOURNAL_OPS = ['commit', 'replace'] as const;
@@ -705,7 +707,16 @@ const TAKE_JOURNAL_PHASES = [
   'cleanup',
 ] as const;
 
+/** A commit or `replace` journal's phases. */
 export type TakeJournalPhase = (typeof TAKE_JOURNAL_PHASES)[number];
+
+const RESTORE_JOURNAL_PHASES = ['discard-live', 'promote', 'stamp', 'cleanup'] as const;
+
+export type RestoreTakeJournalPhase = (typeof RESTORE_JOURNAL_PHASES)[number];
+
+const ACCEPT_JOURNAL_PHASES = ['discard-prev', 'installed', 'record', 'cleanup'] as const;
+
+export type AcceptTakeJournalPhase = (typeof ACCEPT_JOURNAL_PHASES)[number];
 
 const TAKE_JOURNAL_ROLES = ['live', 'previous', 'staged'] as const;
 
@@ -779,6 +790,71 @@ export interface TakeJournal {
   undoDone?: TakeJournalUndoStep[];
 }
 
+/** Reject's and restore-unrecorded's journal, and R3-5's promotion's (§5.A
+    "Reject"): the previous take becomes the live one. */
+export interface RestoreTakeJournal {
+  op: 'restore';
+  /** The id in the journal's file name. */
+  jid: JournalId;
+  phase: RestoreTakeJournalPhase;
+  /** R3-5: there is no live take to discard, so no `discard-live` phase, and the
+      chapter's pending entry drop is owed. */
+  promotion: boolean;
+  chapter: { id: number; slug: string; uuid?: string };
+  liveTakeId: TakeId | null;
+  prevTakeId: TakeId | null;
+  parts: Record<'live' | 'previous', TakeJournalPart[]>;
+  /** The restored take's `synthesizedAt`. */
+  previousRenderedAt: string | null;
+  /** The decoded length of an unindexed previous take, so a replay stamps from
+      it and never decodes again. */
+  restoredDurationSec: number | null;
+  lost: TakeJournalLostPart[];
+  undoDone?: TakeJournalUndoStep[];
+}
+
+/** Accept's journal (§5.A "Accept"; E18): the previous take is discarded. */
+export interface AcceptTakeJournal {
+  op: 'accept';
+  /** The id in the journal's file name. */
+  jid: JournalId;
+  phase: AcceptTakeJournalPhase;
+  chapter: { id: number; slug: string; uuid?: string };
+  liveTakeId: TakeId | null;
+  prevTakeId: TakeId | null;
+  parts: Record<'previous', TakeJournalPart[]>;
+  /** The review entry being accepted, and the user's per-segment choice. */
+  revisionId: string;
+  selection: Record<string, 'A' | 'B'>;
+  lost: TakeJournalLostPart[];
+  undoDone?: TakeJournalUndoStep[];
+}
+
+/** Every per-slug journal, discriminated on `op`. `TakeJournal` is the
+    `commit` and `replace` member. */
+export type AnyTakeJournal = TakeJournal | RestoreTakeJournal | AcceptTakeJournal;
+
+/* Whether `journal` has the commit's shape. Exhaustive: a new `op` does not
+   compile until it is placed here. */
+function isCommitShaped(journal: AnyTakeJournal): journal is TakeJournal {
+  switch (journal.op) {
+    case 'commit':
+    case 'replace':
+      return true;
+    case 'restore':
+    case 'accept':
+      return false;
+  }
+}
+
+/* The commit-shaped journal a replay step needs. Nothing writes a `restore` or
+   `accept` journal yet; until step 2 of #4321 replays them, meeting one is a
+   record-step failure. */
+function commitShaped(journal: AnyTakeJournal): TakeJournal {
+  if (isCommitShaped(journal)) return journal;
+  throw new Error(`[take] ${journal.chapter.slug}: replay of this ${journal.op} journal lands in step 2`);
+}
+
 type Check = (value: unknown) => boolean;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -819,7 +895,16 @@ const isLostPart: Check = (v) =>
     undecided: (u) => u === undefined || u === true,
   })(v);
 
-const TAKE_JOURNAL_SCHEMA: Record<keyof TakeJournal, Check> = {
+const isJournalChapter: Check = hasShape({
+  id: Number.isInteger,
+  slug: isFileName,
+  uuid: (v) => v === undefined || typeof v === 'string',
+});
+const isUndoDone: Check = (v) => v === undefined || isListOf(isOneOf(TAKE_JOURNAL_UNDO_STEPS))(v);
+const isDurationOrNull: Check = (v) => v === null || (Number.isFinite(v) && (v as number) >= 0);
+const isSelection: Check = (v) => isObject(v) && Object.values(v).every(isOneOf(['A', 'B']));
+
+const COMMIT_JOURNAL_SCHEMA: Record<keyof TakeJournal, Check> = {
   op: isOneOf(TAKE_JOURNAL_OPS),
   jid: isTakeId,
   phase: isOneOf(TAKE_JOURNAL_PHASES),
@@ -832,11 +917,7 @@ const TAKE_JOURNAL_SCHEMA: Record<keyof TakeJournal, Check> = {
     previous: isListOf(isJournalPart),
     staged: isListOf(isJournalPart),
   }),
-  chapter: hasShape({
-    id: Number.isInteger,
-    slug: isFileName,
-    uuid: (v) => v === undefined || typeof v === 'string',
-  }),
+  chapter: isJournalChapter,
   clearGenerationState: (v) => v === true,
   review: (v) =>
     v === undefined || v === null || hasShape({ characterId: isString, triggeredBy: isString })(v),
@@ -855,13 +936,52 @@ const TAKE_JOURNAL_SCHEMA: Record<keyof TakeJournal, Check> = {
     hasShape({ jid: isTakeId, discards: isListOf(isFileName), dropEntry: isBoolean }),
   ),
   lost: isListOf(isLostPart),
-  undoDone: (v) => v === undefined || isListOf(isOneOf(TAKE_JOURNAL_UNDO_STEPS))(v),
+  undoDone: isUndoDone,
+};
+
+const RESTORE_JOURNAL_SCHEMA: Record<keyof RestoreTakeJournal, Check> = {
+  op: isOneOf(['restore']),
+  jid: isTakeId,
+  phase: isOneOf(RESTORE_JOURNAL_PHASES),
+  promotion: isBoolean,
+  chapter: isJournalChapter,
+  liveTakeId: isStringOrNull,
+  prevTakeId: isStringOrNull,
+  parts: hasShape({ live: isListOf(isJournalPart), previous: isListOf(isJournalPart) }),
+  previousRenderedAt: isStringOrNull,
+  restoredDurationSec: isDurationOrNull,
+  lost: isListOf(isLostPart),
+  undoDone: isUndoDone,
+};
+
+const ACCEPT_JOURNAL_SCHEMA: Record<keyof AcceptTakeJournal, Check> = {
+  op: isOneOf(['accept']),
+  jid: isTakeId,
+  phase: isOneOf(ACCEPT_JOURNAL_PHASES),
+  chapter: isJournalChapter,
+  liveTakeId: isStringOrNull,
+  prevTakeId: isStringOrNull,
+  parts: hasShape({ previous: isListOf(isJournalPart) }),
+  revisionId: isString,
+  selection: isSelection,
+  lost: isListOf(isLostPart),
+  undoDone: isUndoDone,
+};
+
+const TAKE_JOURNAL_SCHEMAS: Record<AnyTakeJournal['op'], Record<string, Check>> = {
+  commit: COMMIT_JOURNAL_SCHEMA,
+  replace: COMMIT_JOURNAL_SCHEMA,
+  restore: RESTORE_JOURNAL_SCHEMA,
+  accept: ACCEPT_JOURNAL_SCHEMA,
 };
 
 /* Why `value` is not a take journal, or `null` when it is one. */
 function takeJournalSchemaError(value: unknown): string | null {
   if (!isObject(value)) return 'not a JSON object';
-  const bad = Object.entries(TAKE_JOURNAL_SCHEMA).find(([key, check]) => !check(value[key]));
+  const { op } = value;
+  if (typeof op !== 'string' || !Object.hasOwn(TAKE_JOURNAL_SCHEMAS, op)) return 'invalid or missing "op"';
+  const schema = TAKE_JOURNAL_SCHEMAS[op as AnyTakeJournal['op']];
+  const bad = Object.entries(schema).find(([key, check]) => !check(value[key]));
   return bad ? `invalid or missing "${bad[0]}"` : null;
 }
 
@@ -872,7 +992,7 @@ function takeJournalSchemaError(value: unknown): string | null {
 export async function writeTakeJournal(
   handle: AnyBookHandle,
   slug: string,
-  journal: TakeJournal,
+  journal: AnyTakeJournal,
 ): Promise<string> {
   assertHeld(handle, 'writeTakeJournal');
   const invalid =
@@ -885,7 +1005,7 @@ export async function writeTakeJournal(
 }
 
 export type TakeJournalRead =
-  | { kind: 'ok'; journal: TakeJournal }
+  | { kind: 'ok'; journal: AnyTakeJournal }
   | { kind: 'unparseable'; reason: string };
 
 /** Read one journal, keeping "unreadable" apart from "unparseable" (R6-3,
@@ -906,7 +1026,7 @@ export async function readTakeJournal(path: string): Promise<TakeJournalRead> {
   }
   const invalid = takeJournalSchemaError(value);
   if (invalid) return { kind: 'unparseable', reason: invalid };
-  const journal = value as TakeJournal;
+  const journal = value as AnyTakeJournal;
   const named = parseTakeJournalName(basename(path));
   if (named && (named.jid !== journal.jid || named.slug !== journal.chapter.slug)) {
     return { kind: 'unparseable', reason: 'the file name disagrees with "jid" or "chapter.slug"' };
@@ -2230,9 +2350,8 @@ export async function takeCommitted(
   const { journals } = await listTakeJournals(handle);
   for (const { path } of journals.get(slug) ?? []) {
     const read = await readTakeJournal(path);
-    if (read.kind === 'ok' && read.journal.newTakeId === newTakeId && isCommittedPhase(read.journal.phase)) {
-      return true;
-    }
+    if (read.kind !== 'ok' || !isCommitShaped(read.journal)) continue;
+    if (read.journal.newTakeId === newTakeId && isCommittedPhase(read.journal.phase)) return true;
   }
   return false;
 }
@@ -2304,11 +2423,12 @@ function isJournalUnique(path: string, journal: TakeJournal): boolean {
 }
 
 /** The row `probe` puts `move` in. Pure: reads no disk. */
-export function decidePartRow(probe: PartProbe, move: PartMove, journal: TakeJournal): PartRow {
+export function decidePartRow(probe: PartProbe, move: PartMove, journal: AnyTakeJournal): PartRow {
+  const commit = commitShaped(journal);
   if (!probe.source) return probe.target ? 'done' : 'absent';
   if (!probe.target) return 'rename';
-  if (isJournalUnique(move.to, journal)) return 'foreign-source';
-  if (isJournalUnique(move.from, journal)) return 'foreign-target';
+  if (isJournalUnique(move.to, commit)) return 'foreign-source';
+  if (isJournalUnique(move.from, commit)) return 'foreign-target';
   return 'two-slug-names';
 }
 
@@ -2371,7 +2491,7 @@ async function decideTwoSlugNames(move: PartMove): Promise<'source' | 'target' |
 
 interface PartRun {
   handle: AnyBookHandle;
-  journal: TakeJournal;
+  journal: AnyTakeJournal;
   sleep: (ms: number) => Promise<void>;
   /** `<iso-date>-<jid>`, one per step. */
   eventFolder: string;
@@ -2415,7 +2535,7 @@ function recordLost(run: PartRun, move: PartMove, why: string): void {
 }
 
 /* Whether the journal already holds the "neither copy" decision for this move. */
-function isUndecided(journal: TakeJournal, move: PartMove): boolean {
+function isUndecided(journal: AnyTakeJournal, move: PartMove): boolean {
   const names = lostPartOf(move).basenames.join('/');
   return journal.lost.some(
     (l) => l.undecided && l.take === move.take && l.basenames.join('/') === names,
@@ -2519,7 +2639,7 @@ async function renamePart(run: PartRun, move: PartMove): Promise<void> {
     a rename; a probe or a comparison read that fails throws its own error. */
 export async function applyPartMoves(
   handle: AnyBookHandle,
-  journal: TakeJournal,
+  journal: AnyTakeJournal,
   moves: PartMove[],
   opts: { sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<{ lost: LostPart[]; quarantined: string[] }> {
@@ -2573,7 +2693,7 @@ export class TakeJournalConflictError extends Error {
 
 interface FoundJournal {
   path: string;
-  journal: TakeJournal;
+  journal: AnyTakeJournal;
 }
 
 /* Read EVERY journal of a slug before any is acted on (R9-3): which one is in
@@ -2594,7 +2714,9 @@ async function readSlugJournals(
 /* The journals no other one names. Journals that only name each other all claim
    the slug. */
 function journalsInCharge(found: readonly FoundJournal[]): readonly FoundJournal[] {
-  const named = new Set(found.flatMap(({ journal }) => journal.supersedes.map((s) => s.jid)));
+  const named = new Set(
+    found.flatMap(({ journal }) => (isCommitShaped(journal) ? journal.supersedes.map((s) => s.jid) : [])),
+  );
   const free = found.filter(({ journal }) => !named.has(journal.jid));
   return free.length > 0 ? free : found;
 }
@@ -2803,7 +2925,8 @@ export async function replaySlugJournals(
   if (found.length === 0) return { result: 'none', gone: true };
   const claiming = journalsInCharge(found);
   if (claiming.length > 1) throw new TakeJournalConflictError(slug, claiming.length);
-  const [{ path, journal }] = claiming;
+  const [{ path }] = claiming;
+  const journal = commitShaped(claiming[0].journal);
   if (!isCommittedPhase(journal.phase)) {
     await rollBackJournal(handle, path, journal);
     return { result: 'rolled-back', gone: true };
@@ -2830,7 +2953,8 @@ export async function quarantineConflictingJournals(
   if (claiming.length < 2) return null;
   const files = new Set<string>();
   for (const { journal } of claiming) {
-    for (const prefix of [discardPrefix(slug, journal.jid), `${slug}.next-${journal.newTakeId}.`]) {
+    const staged = isCommitShaped(journal) ? [`${slug}.next-${journal.newTakeId}.`] : [];
+    for (const prefix of [discardPrefix(slug, journal.jid), ...staged]) {
       for (const path of await pathsStartingWith(root, prefix)) files.add(path);
     }
   }
@@ -3232,8 +3356,8 @@ export async function runWithRecordStepBudget<T, S, H extends AnyBookHandle = Bo
 /* E12's list as widened by E14, for Phase 2's per-slug journals: past every
    move, so the next commit's own stamp, record and cleanup dominate what it
    still owes. Any other `op` is off the list. */
-const isSupersedable = (journal: TakeJournal): boolean =>
-  (journal.op === 'commit' || journal.op === 'replace') && isCommittedPhase(journal.phase);
+const isSupersedable = (journal: AnyTakeJournal): journal is TakeJournal =>
+  isCommitShaped(journal) && isCommittedPhase(journal.phase);
 
 /* What the superseding journal records for `journal`: the chain it had itself
    superseded, oldest first (R9-3), then `journal` with the discards it still
