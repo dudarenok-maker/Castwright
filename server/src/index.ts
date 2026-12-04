@@ -257,6 +257,16 @@ export async function bootRepairDuplicateBookIds(
   }
 }
 
+/** #2347 — log the worktree-only warning that a folder saved in Settings is
+    displacing WORKSPACE_DIR. Extracted from main() so a test can pin the
+    wiring (main() itself binds a port and cannot run under vitest). */
+export function bootWarnWorkspaceOverride(
+  collision: string | null = WORKSPACE_OVERRIDE_COLLISION,
+  warn: (message: string) => void = console.warn,
+): void {
+  if (collision) warn(`[server] ${collision}`);
+}
+
 async function main(): Promise<void> {
   /* #4054 — leave a node diagnostic report if V8 dies of a fatal error. In main(),
      not at module scope, so importing this module (index.test.ts) creates no folder. */
@@ -395,7 +405,7 @@ async function main(): Promise<void> {
     console.log(`[server] listening on ${protocol}://localhost:${listenPort}`);
 
     console.log(`[server] workspace root: ${WORKSPACE_ROOT}`);
-    if (WORKSPACE_OVERRIDE_COLLISION) console.warn(`[server] ${WORKSPACE_OVERRIDE_COLLISION}`);
+    bootWarnWorkspaceOverride();
 
     /* Log the LAN URLs so the user can spot which IP to point their phone's
        browser at for the audiobook export sideload flow. Node's listen
