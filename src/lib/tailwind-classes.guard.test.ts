@@ -150,21 +150,30 @@ function collectTokensFromSourceText(sourceText: string, relPath: string): Token
     }
   };
 
+  // A template segment's tokens, each at its own line: the segment's start (past
+  // its opening backtick or `}`) plus the newlines before the token in its text.
+  const addSegment = (segment: ts.Node, text: string, gluedLeft: boolean, gluedRight: boolean) => {
+    const startLine = source.getLineAndCharacterOfPosition(segment.getStart(source) + 1).line + 1;
+    let cursor = 0;
+    for (const token of tokensFromTemplateSegment(text, gluedLeft, gluedRight)) {
+      const offset = text.indexOf(token, cursor);
+      cursor = offset + token.length;
+      add([token], startLine + (text.slice(0, offset).match(/\n/g)?.length ?? 0));
+    }
+  };
+
   // Everything lexically inside a className (or *ClassName) expression: nested
   // ternaries, && chains, and the holes of template literals.
   const visitClassExpression = (node: ts.Node): void => {
     if (ts.isTemplateExpression(node)) {
       const headText = node.head.text;
-      add(
-        tokensFromTemplateSegment(headText, false, headText.length > 0 && !/\s$/.test(headText)),
-        lineOf(node),
-      );
+      addSegment(node.head, headText, false, headText.length > 0 && !/\s$/.test(headText));
       const lastSpan = node.templateSpans.length - 1;
       node.templateSpans.forEach((span, index) => {
         const text = span.literal.text;
         const gluedLeft = text.length > 0 && !/^\s/.test(text);
         const gluedRight = index < lastSpan && text.length > 0 && !/\s$/.test(text);
-        add(tokensFromTemplateSegment(text, gluedLeft, gluedRight), lineOf(node));
+        addSegment(span.literal, text, gluedLeft, gluedRight);
         visitClassExpression(span.expression);
       });
       return;
@@ -392,6 +401,24 @@ describe('tailwind-classes guard: fixture self-tests', () => {
       '}',
     ].join('\n');
     expect(scanFixture(fixture).map((use) => use.token)).toEqual(['p-2', 'mt-1']);
+  });
+
+  it('reports a template-literal token at its own line, not the template start', () => {
+    const fixture = [
+      'function Demo(open) {',
+      '  return (',
+      '    <div',
+      '      className={`p-2',
+      '        ${open ? "bg-ink" : "text-ink"}',
+      '        text-inc`}',
+      '    />',
+      '  );',
+      '}',
+    ].join('\n');
+    const uses = scanFixture(fixture);
+    expect(uses.find((use) => use.token === 'p-2')?.line).toBe(4);
+    expect(uses.find((use) => use.token === 'text-inc')?.line).toBe(6);
+    expect(undefinedIn(fixture)).toEqual(['text-inc <- fixture.tsx:6']);
   });
 
   it('drops the fragment glued to a ${} hole but keeps the separated token', () => {
