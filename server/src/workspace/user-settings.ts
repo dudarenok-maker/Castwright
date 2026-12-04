@@ -640,7 +640,7 @@ export function isUserSettingsFileUnreadable(): boolean {
    an earlier id, is dropped from the loaded settings. Because every writer
    writes the whole merged object, the next write would delete it from disk, so
    readUserSettings appends it to the archive first, and while that append is
-   failing every writer puts it back (withUnarchivedEntries). */
+   failing every writer puts it back (toDiskShape). */
 interface DroppedEndpointEntry {
   droppedAt: string;
   field: 'analyzerEndpoints' | 'analyzerEndpointKeys';
@@ -1001,7 +1001,7 @@ async function archiveDroppedEndpointEntries(dropped: DroppedEndpointEntry[], ar
 }
 
 /* #3084 P25 — dropped entries whose append failed. The next read retries them. Until
-   that succeeds, every writer writes them back into the file raw (withUnarchivedEntries):
+   that succeeds, every writer writes them back into the file raw (toDiskShape):
    each writer writes the whole merged object, which no longer holds them, so without
    that a write would delete them from disk before they are saved anywhere. */
 let unarchivedDrops: DroppedEndpointEntry[] = [];
@@ -1043,7 +1043,7 @@ function retryUnarchivedDrops(): Promise<void> {
       that id: the new key replaces it, and the dropped entry stays pending for the archive.
     - A whole field that was not a list or map goes back only while the merged field is
       still empty. */
-function withUnarchivedEntries(merged: UserSettings): Record<string, unknown> {
+function toDiskShape(merged: UserSettings): Record<string, unknown> {
   if (unarchivedDrops.length === 0) return merged;
   const endpoints: unknown[] = [...merged.analyzerEndpoints];
   const keys: Record<string, unknown> = { ...merged.analyzerEndpointKeys };
@@ -1398,7 +1398,7 @@ async function performUserSettingsRead(): Promise<UserSettings> {
        resolves, so no writer (they all read first, inside writeChain) can persist the
        drop before the entry is saved. A failed append keeps the entries pending: the
        next read retries it, and until it lands every writer writes them back into the
-       file raw (withUnarchivedEntries) instead of refusing. The migration write above
+       file raw (toDiskShape) instead of refusing. The migration write above
        writes `migrated`, which still holds the entries. */
     await archiveOrKeepPending(dropped);
     const archive = invalidEndpointsArchivePath();
@@ -1556,7 +1556,7 @@ export async function writeUserSettings(patch: unknown): Promise<UserSettings> {
     ) {
       merged.defaultTtsModelKeyExplicit = true;
     }
-    const written = withUnarchivedEntries(merged);
+    const written = toDiskShape(merged);
     await snapshotCorruptBytesBeforeWrite();
     await writeJsonAtomic(USER_SETTINGS_PATH, written, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
     clearCorruptFlagAfterWrite();
@@ -1945,7 +1945,7 @@ export async function writeGeminiApiKey(key: string | null): Promise<UserSetting
   const next = writeChain.then(async () => {
     const current = await readUserSettings();
     const merged: UserSettings = { ...current, geminiApiKey: normalised };
-    const written = withUnarchivedEntries(merged);
+    const written = toDiskShape(merged);
     await snapshotCorruptBytesBeforeWrite();
     await writeJsonAtomic(USER_SETTINGS_PATH, written, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
     clearCorruptFlagAfterWrite();
@@ -1977,7 +1977,7 @@ export async function mutateUserSettings(
        snapshot so an endpoint write is recoverable like any other, preserve any corrupt
        bytes first, clear the flag on success, and stamp the cache from what was actually
        written so the next read doesn't mistake our own write for an out-of-band change. */
-    const written = withUnarchivedEntries(merged);
+    const written = toDiskShape(merged);
     await snapshotCorruptBytesBeforeWrite();
     await writeJsonAtomic(USER_SETTINGS_PATH, written, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
     clearCorruptFlagAfterWrite();
@@ -2073,7 +2073,7 @@ export async function writeUpgradeMeta(patch: {
   const next = writeChain.then(async () => {
     const current = await readUserSettings();
     const merged: UserSettings = { ...current, ...patch };
-    const written = withUnarchivedEntries(merged);
+    const written = toDiskShape(merged);
     await snapshotCorruptBytesBeforeWrite();
     await writeJsonAtomic(USER_SETTINGS_PATH, written, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
     clearCorruptFlagAfterWrite();
@@ -2100,7 +2100,7 @@ export async function writeSetupCompletedAt(ts: string | null): Promise<UserSett
   const next = writeChain.then(async () => {
     const current = await readUserSettings();
     const merged: UserSettings = { ...current, setupCompletedAt: ts };
-    const written = withUnarchivedEntries(merged);
+    const written = toDiskShape(merged);
     await snapshotCorruptBytesBeforeWrite();
     await writeJsonAtomic(USER_SETTINGS_PATH, written, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
     clearCorruptFlagAfterWrite();
@@ -2124,7 +2124,7 @@ export async function writeTourCompletedAt(ts: string | null): Promise<UserSetti
   const next = writeChain.then(async () => {
     const current = await readUserSettings();
     const merged: UserSettings = { ...current, tourCompletedAt: ts };
-    const written = withUnarchivedEntries(merged);
+    const written = toDiskShape(merged);
     await snapshotCorruptBytesBeforeWrite();
     await writeJsonAtomic(USER_SETTINGS_PATH, written, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
     clearCorruptFlagAfterWrite();
