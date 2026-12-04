@@ -6,14 +6,14 @@ owner: null
 
 # Analysis model precedence: "not chosen" becomes a value `defaultAnalysisModel` can hold (#5127)
 
-> Status: draft, revision 2 (design for #5127; both rounds of owner decisions of 2026-12-04 and the adversarial review applied; no code yet)
+> Status: draft, revision 3 (design for #5127; all three rounds of owner decisions of 2026-12-04 and the adversarial review applied; no code yet)
 > Key files: `server/src/config/ollama-resolved.ts`, `server/src/workspace/user-settings.ts`, `server/src/routes/user-settings.ts`, `server/src/analyzer/index.ts`, `server/src/analyzer/preflight.ts`, `server/src/config/registry.ts`, `openapi.yaml`, `src/lib/api-types.ts` (generated), `src/lib/models.ts`, `src/lib/account-defaults.ts`, `src/store/ui-slice.ts`, `src/store/config-slice.ts`, `src/views/analysing.tsx`, `src/components/model-settings-form.tsx`, `src/components/setup/step-defaults.tsx`, `src/lib/api.ts` (mock), `server/.env.example`
 > URL surface: Admin → Model Manager → Defaults for new books → "Analysis model"; the first-run Defaults step; the analysing view
 > OpenAPI ops: `GET /api/user/settings`, `PUT /api/user/settings`
 
 Issue: #5127. Found while planning #2639 (`docs/features/299-nullable-sidecar-url.md`).
 
-All `file:line` citations are against `origin/main` at `c895a7a5`. `server/src/workspace/user-settings.ts` changes often and plan 299's chain will move its lines; an implementer re-anchors by symbol name where a line has moved.
+All `file:line` citations are against `origin/main` at `c895a7a5`, which is before plan 299 (#2639). This chain runs only after plan 299 has merged (round 3 decision 8), and plan 299 rewrites parts of `server/src/workspace/user-settings.ts`, `server/src/routes/user-settings.ts`, `src/components/model-settings-form.tsx` and their tests. So every line number in those files will have moved: an implementer finds each site by the symbol or text named beside the citation. "Ordering with plan 299" lists what a brief must re-check.
 
 ## Owner decisions (2026-12-04), binding
 
@@ -32,6 +32,12 @@ All `file:line` citations are against `origin/main` at `c895a7a5`. `server/src/w
 > 4. **Stale tab** that sends the factory model on a save after the upgrade: accepted as a pick. Documented as a known limit.
 > 5. **First-run Defaults step** preselects Automatic.
 > 6. **Gemini gets the same two rules, in the same plan:** a picked Gemini model beats `GEMINI_MODEL`; with nothing picked, `GEMINI_MODEL` wins. Covers the runs that send no model (script review with an empty model, a blank phase in a split).
+
+**Round 3 (issue comment "Owner decisions, round 3"), quoted.** Plan PR: #5157.
+
+> 7. **Cross-tab:** the Model Manager form sends `defaultAnalysisModel` only when the user changed the picker.
+> 8. **Ordering:** the #5127 chain is decomposed only after the #2639 PR (chain #5135 to #5143) merges.
+> 9. **Colon-less tag** (`OLLAMA_MODEL=llama2` read as a Gemini id by the browser): fixed in plan 301, by the server normalising a colon-less `OLLAMA_MODEL` or `analyzer.ollama.model` value to `<tag>:latest` everywhere it resolves the model.
 
 ## The bug, observed
 
@@ -88,7 +94,7 @@ Round 2 decision 1. `ui.selectedModel` becomes `string | null`. `null` means "no
 | a model chosen in the picker, no per-run pick | that model | that model | `run-pick`, as today |
 | a per-run pick | the pick | the pick | `run-pick`, as today |
 
-A chosen model is still sent, as today; changing that is out of scope (open question 3).
+A chosen model is still sent, as today; changing that is out of scope (see "Out of scope").
 
 **Display and the Start gate** use a separate value: the model in effect, `selectedModel || account.automaticAnalysisModel || FALLBACK_ANALYSIS_MODEL`. The server reports `automaticAnalysisModel` in the settings response: what "not chosen" resolves to for the saved engine. It is never sent on a request and never put in a picker's value.
 
@@ -118,6 +124,37 @@ Not changed, because they are not "a Gemini run with no model": the fallback tar
 
 Gemini needs no marker: no build fills in a Gemini model for an absent key since `v1.14.0`.
 
+### A colon-less Ollama tag becomes `<tag>:latest`
+
+Round 3 decision 9. The shared model-id rule reads any id without a `:` as a Gemini id (`server/src/analyzer/model-id.ts:24-27`, mirrored in `src/lib/model-id.ts`). So `OLLAMA_MODEL=llama2` reaches the browser as a model it classifies as cloud: no residency check, no warm, wrong chip. Ollama itself treats `llama2` and `llama2:latest` as one model.
+
+**The rule.** When the server resolves the Ollama model from the knob, a value whose last path segment (the text after the final `/`) has no `:` gets `:latest` appended. Everything that reads the resolved model then sees a `:`-tagged id.
+
+| Value in `OLLAMA_MODEL` or the `analyzer.ollama.model` override | Resolved as | Why |
+|---|---|---|
+| `llama2` | `llama2:latest` | bare name |
+| `library/llama2` | `library/llama2:latest` | namespace, no tag |
+| `hf.co/org/model` | `hf.co/org/model:latest` | host and path, no tag |
+| `localhost:5000/ns/model` | `localhost:5000/ns/model:latest` | the `:` is a registry port, not a tag; the last segment has none |
+| `qwen3.5:4b`, `llama2:latest`, `hf.co/org/model:Q4_K_M` | unchanged | already tagged |
+| `llama2@sha256:abc…` | unchanged | the last segment already holds a `:`; a digest reference is passed through as typed |
+| `openai:lab::m` (an endpoint id) | the registry default | unchanged existing rule (`ollama-resolved.ts:52-54`), applied before this one |
+| surrounding spaces | trimmed first | |
+
+**The single choke point** is `getAutomaticOllamaModel()` in `server/src/config/ollama-resolved.ts` (created by Task 4 from today's `:47-54`). It is the only place the `analyzer.ollama.model` knob is resolved for use: `git grep -n "analyzer\.ollama\.model" -- server/src ":!*.test.ts"` finds no other `getKnob`, `resolveKnob` or `configValue` call for that key (the other hits are the registry entry, comments, and the endpoint-id refusal list). `getResolvedOllamaModel()` and `getAutomaticAnalysisModel('local')` both go through it, so the run, `automaticAnalysisModel`, the health check's expected model (`routes/ollama-health.ts:165`), the inventory's `resolvedOllamaModel` (`routes/models-inventory.ts:539`, `:594`), persona generation's inherited model (`analyzer/voice-style.ts:116`), the fallback target (`analyzer/fallback-target.ts:48`) and every log line built from them get the tagged form.
+
+**Why not in the config resolver or the registry.** `resolveKnob` (`server/src/config/resolver.ts:16-58`) is generic and also feeds `GET /api/config`. Normalising there would change what the Advanced Settings field shows and could write a value back that the user did not type.
+
+**What the Advanced Settings field shows:** the typed value, `llama2`. Its help text says a name without a tag means its `:latest` tag (Task 8). The stored override is not rewritten.
+
+**The per-model maps already agree.** The keep-alive map (`server/src/analyzer/ollama-settings.ts:56`, `:65`), the capability records (`capabilityRecordKey`, `server/src/analyzer/ollama-tag.ts:24-26`), the reasoning map (`entryForModelTag`, `ollama-tag.ts:14-20`), the installed-digest lookup (`ollama-digest.ts:18-19`) and the inventory's tag match (`routes/models-inventory.ts:134-137`) all compare through a normaliser that treats `x` and `x:latest` as one model. So an entry saved under `llama2` is still found for the resolved `llama2:latest`. Note the direction: `normalizeModelTag` strips `:latest` to make a map key; the new function adds it to make a model id. They do not conflict, and the new one must not be used as a map key.
+
+**What Ollama reports.** The repo's own fixtures and comments treat `/api/tags` and `/api/ps` as listing a bare-pulled model with `:latest` (`server/src/analyzer/ollama-digest.test.ts:29-35`; `routes/models-inventory.ts:128-133`; `src/lib/models.ts:119-123`; `__fixtures__/ollama-tag-cases.json`). The browser's residency match already tolerates either form (`isOllamaModelResident`, `src/lib/models.ts:117-131`). Ollama's own documentation was not re-read for this plan; see "Not verified" and the on-box row.
+
+**A chosen `defaultAnalysisModel` without a colon** can exist: it is what a Gemini model is (`gemini-3.6-flash`). By the same grammar a hand-typed `llama2` in that field is a Gemini id to the server and the browser alike, and it stays one. It is not normalised, because nothing can tell it from a Gemini model. The pickers cannot produce it for an Ollama model: their local options come from Ollama's tag list. The same holds for a per-run pick and the per-phase models. Out of scope here.
+
+**Not touched:** the `analyzer.personaGeneration.localModel` knob (`analyzer/voice-style.ts:112-117`), which keeps a bare tag as typed and is only ever sent to Ollama.
+
 ## The new contract
 
 1. **Type.** `defaultAnalysisModel: string | null` in the stored settings, in `UserSettings` (still under `required`, now `nullable: true`) and in `UserSettingsPatch` (`nullable: true`).
@@ -128,7 +165,7 @@ Gemini needs no marker: no build fills in a Gemini model for an absent key since
    3. the saved `analyzer.ollama.model` override;
    4. the registry default.
 
-   Steps 2-4 are the knob's own chain (`resolveKnob`), unchanged, including the rule that an endpoint id found there falls back to the registry default (`ollama-resolved.ts:52-54`). A per-request `model` still beats all four.
+   Steps 2-4 are the knob's own chain (`resolveKnob`), unchanged, including the rule that an endpoint id found there falls back to the registry default (`ollama-resolved.ts:52-54`). The value they yield is given `:latest` when it has no tag ("A colon-less Ollama tag", above). A per-request `model` still beats all four.
 
    | Stored model | `OLLAMA_MODEL` | Override | Ollama tag |
    |---|---|---|---|
@@ -190,12 +227,28 @@ That build's two raw write-backs (the stranded-backup restore, `user-settings.ts
 
 ## Ordering with plan 299 (#2639)
 
-Plan 299's chain is tickets #5135-#5143. Its branch `fix/server-2639-nullable-sidecar-url` does not exist on the remote as of 2026-12-04 (`git ls-remote --heads origin "fix/server-2639*"` prints nothing), so nothing of it can be assumed present.
+**Round 3 decision 8: this chain is decomposed only after the #2639 PR (tickets #5135 to #5143) has merged.** Every task below is written for the code as plan 299 leaves it. There is no "plan 301 first" path.
 
-The two changes share no mechanism: this plan does not read, write or bump `schemaVersion`. They edit the same files (`user-settings.ts`, `routes/user-settings.ts`, `openapi.yaml`, `model-settings-form.tsx`, `account-defaults.ts`, the mock in `src/lib/api.ts`), so they should not run at the same time. Recommended: start this chain after the #2639 PR has merged, and cut the branch from `main` then. Two points depend on which merges first, and Task 6 handles both:
+The two changes share no mechanism: this plan does not read, bump or interpret `schemaVersion`. They edit the same files, which is why they run one after the other.
 
-- **The disk-shape function's name.** The function all six settings writers pass their object through is `withUnarchivedEntries` at `c895a7a5` (`user-settings.ts:1046-1063`) and `toDiskShape` once plan 299's Task 1 has merged. This plan calls it "the disk-shape function".
-- **Plan 299's test fixture helper.** Its Task 3 adds `settingsFile(overrides)` to `user-settings.test.ts`, which spreads `DEFAULT_USER_SETTINGS` (`docs/features/299-nullable-sidecar-url.md:284`). Once this plan makes the default `null`, that helper would write `"defaultAnalysisModel": null` into fixture files, a shape Rule 1 forbids. If the helper exists when Task 6 runs, Task 6 extends it. If this plan merges first, the brief for plan 299's Task 3 (#5135-#5143) must say the helper also drops a `null` `defaultAnalysisModel`; that is a note for whoever runs that chain.
+Plan 299's code did not exist when this plan was written (its branch `fix/server-2639-nullable-sidecar-url` was not on the remote on 2026-12-04). The names below come from `docs/features/299-nullable-sidecar-url.md`, not from code. **Whoever writes the briefs re-checks each one against `main` after #2639 merges, and each task's first step repeats the check. If a check prints nothing, stop and report: do not guess a replacement.**
+
+| What this plan relies on | Where plan 299 says it is | Check |
+|---|---|---|
+| `toDiskShape(merged)`: the one function all six settings writers pass their object through; it always returns a new object, deletes a `null` `sidecarUrl`, and sets `schemaVersion: 2` | its "On-disk shape", Rule 4; Tasks 1 and 3 | `git grep -n "function toDiskShape" -- server/src/workspace/user-settings.ts` |
+| `user-settings.disk-shape.guard.test.ts`: fails when a writer writes without `toDiskShape` | its Task 1 | `git ls-files server/src/workspace/user-settings.disk-shape.guard.test.ts` |
+| `settingsFile(overrides)`: the test helper that builds fixture files in the shape production writes; it spreads `DEFAULT_USER_SETTINGS`, drops a `null` `sidecarUrl`, adds `schemaVersion: 2` | its Global constraints; Task 3 | `git grep -n "settingsFile" -- server/src/workspace/user-settings.test.ts` |
+| Every writer write carries `schemaVersion: 2`, and `envDerived` deletes `schemaVersion` from the response | its Rule 2; "The response" | `git grep -n "USER_SETTINGS_SCHEMA_VERSION" -- server/src` |
+| The read-time migration chain in `deriveSettingsFromRaw` now also runs `migrateSidecarUrlChoice`, and its output feeds the write-back | its "Migration of existing files" | `git grep -n "migrateSidecarUrlChoice" -- server/src/workspace/user-settings.ts` |
+| `explicitlySetKeys`, `wasKeyExplicitlySet` and the `explicitKeys` half of `deriveSettingsFromRaw` are gone | its Task 4 | `git grep -n "explicitKeys\|wasKeyExplicitlySet" -- server/src` prints nothing |
+| `envDerived` returns `resolvedSidecarUrl`; the form's voice engine URL field shows an `Automatic (…)` hint and sends `null` when blank | its Tasks 5 and 6 | `git grep -n "resolvedSidecarUrl" -- server/src/routes/user-settings.ts src/components/model-settings-form.tsx` |
+
+What follows from that for this plan:
+
+- **`schemaVersion`.** This plan's read rule does not look at it. Raw-file assertions in this plan's tests must expect `schemaVersion: 2` to be present after any write and must not assert the whole file's content by equality.
+- **The `settingsFile` helper would break Rule 1.** Once this plan makes the default model `null`, a helper that spreads `DEFAULT_USER_SETTINGS` writes `"defaultAnalysisModel": null` into fixture files. Task 7 extends it.
+- **The read rule runs after plan 299's migrations and stays out of the write-back.** `normalizeAnalysisModelChoice` is applied to the object that is about to be merged with the defaults, not added to the migration chain whose output is written back.
+- **The word "Automatic" is already on the page** for the voice engine URL. This plan's option uses the same word on purpose.
 
 ## Every reader of `defaultAnalysisModel`
 
@@ -241,16 +294,17 @@ Found with `git grep -n "defaultAnalysisModel"` over `server/src`, `src`, `apps`
 
 ## Choices this plan makes that the owner can still overrule
 
-1. **The Model Manager form sends `defaultAnalysisModel` only when the user changed it** (open question 1).
-2. **A `PUT` that would leave engine `openai` with a `null` model is a 400,** rather than accepted and refused at run time only.
-3. **`null` under `openai` is refused at run time with a new reason, `none-chosen`,** rather than reusing `not-an-endpoint` with a made-up model name.
-4. **The Automatic option reads `Automatic (<model label>)`,** and plain `Automatic` while the form's unsaved engine differs from the saved one (the server's answer is for the saved engine).
-5. **Choosing Automatic leaves the Analyzer engine setting alone.**
-6. **The read does not rewrite the file** to remove a stale factory model.
-7. **A chosen model is still sent with a UI run** and still stamped `run-pick` (open question 3).
-8. **The override badge keeps its wording** ("overrides your saved default (X)") when X is the automatic model.
-9. **`gemini-3.1-flash-lite` (the factory value before `v1.14.0`) stays a choice.**
-10. **An on-box register row is added** (see "On-box acceptance").
+1. **A `PUT` that would leave engine `openai` with a `null` model is a 400,** rather than accepted and refused at run time only.
+2. **`null` under `openai` is refused at run time with a new reason, `none-chosen`,** rather than reusing `not-an-endpoint` with a made-up model name.
+3. **The Automatic option reads `Automatic (<model label>)`,** and plain `Automatic` while the form's unsaved engine differs from the saved one (the server's answer is for the saved engine).
+4. **Choosing Automatic leaves the Analyzer engine setting alone.**
+5. **The read does not rewrite the file** to remove a stale factory model.
+6. **A chosen model is still sent with a UI run** and still stamped `run-pick` (out of scope, stated under "Out of scope").
+7. **The override badge keeps its wording** ("overrides your saved default (X)") when X is the automatic model.
+8. **`gemini-3.1-flash-lite` (the factory value before `v1.14.0`) stays a choice.**
+9. **An on-box register row is added** (see "On-box acceptance").
+10. **A colon-less tag is normalised by the last path segment,** so `localhost:5000/ns/model` gains `:latest` and `name@sha256:…` is left alone; and **the Advanced Settings field keeps showing the typed value.**
+11. **The colon-less task sits at position 5,** right after the function it changes is created, and before the storage change.
 
 ## Benefit / Rationale
 
@@ -260,7 +314,7 @@ Found with `git grep -n "defaultAnalysisModel"` over `server/src`, `src`, `apps`
 
 ## Architectural impact
 
-- **New seams:** `getAutomaticOllamaModel()`, `getAutomaticAnalysisModel(engine)` and `getResolvedGeminiAnalysisModel()` in `config/ollama-resolved.ts`; `normalizeAnalysisModelChoice(raw)` and `OLDER_BUILD_ANALYSIS_MODEL_FILL` in `workspace/user-settings.ts`; the marker step in the disk-shape function; `AnalyzerEndpointMissingError` reason `none-chosen`; response field `automaticAnalysisModel`; frontend helpers `effectiveAnalysisModel`, `displayRunModel`, `automaticOptionLabel`.
+- **New seams:** `getAutomaticOllamaModel()`, `getAutomaticAnalysisModel(engine)` and `getResolvedGeminiAnalysisModel()` in `config/ollama-resolved.ts`; `withLatestTag(model)` in `analyzer/ollama-tag.ts`; `normalizeAnalysisModelChoice(raw)` and `OLDER_BUILD_ANALYSIS_MODEL_FILL` in `workspace/user-settings.ts`; the marker step in the disk-shape function; `AnalyzerEndpointMissingError` reason `none-chosen`; response field `automaticAnalysisModel`; frontend helpers `effectiveAnalysisModel`, `displayRunModel`, `automaticOptionLabel`.
 - **Invariants preserved:** OpenAPI stays the type source (`src/lib/api-types.ts` is regenerated, never hand-edited); the `server/src/gpu/` import rule is untouched; `config/ollama-resolved.ts` stays a leaf (`ollama-resolved.ts:1-18`); no direct env read is added (`direct-env-reader-guard`); the cloud-run no-probe rule on the analysing view is untouched.
 - **Migration:** none on disk. The read rule covers old files.
 - **Reversibility:** rolling back to the previous build is safe for the file (Rule 1); rolling forward again reads what that build wrote as "not chosen".
@@ -275,6 +329,8 @@ Found with `git grep -n "defaultAnalysisModel"` over `server/src`, `src`, `apps`
 6. `automaticAnalysisModel`, `effectiveAnalysisModel(...)` and `displayRunModel(...)` are never sent on a request and never stored.
 7. A request carries `model` only when `ui.selectedModel` is a string; a blank phase and script review carry a model only when one is chosen.
 8. The Automatic option is never rendered while the form's engine is `openai`.
+9. `getAutomaticOllamaModel()` is the only place the `analyzer.ollama.model` knob is resolved for use, and it never returns an id without a `:`. `GET /api/config` and the stored override keep the typed value.
+10. `withLatestTag` is never used as a map key; `normalizeModelTag` is never used to build a model id.
 
 ## Task breakdown
 
@@ -284,15 +340,16 @@ Each task is one commit: one change, its tests, and its mutation checks (apply t
 
 **Two intermediate states are not "behaves as before", and are stated here so nobody is surprised:**
 
-- After Task 3 and before Task 6, the Automatic option can be selected by hand, and saving it against the real server answers 400 ("Invalid user settings"), because the server schema is still a required string. Mock mode is unaffected. Nothing preselects Automatic in that window, because the real server never returns `null` yet.
-- After Task 2 and before Task 6, a run started before the boot settings fetch has landed sends no model instead of the literal `qwen3.5:4b`. The server then resolves the model itself, which is the intended end state.
+- After Task 3 and before Task 7, the Automatic option can be selected by hand, and saving it against the real server answers 400 ("Invalid user settings"), because the server schema is still a required string. Mock mode is unaffected. Nothing preselects Automatic in that window, because the real server never returns `null` yet.
+- After Task 2 and before Task 7, a run started before the boot settings fetch has landed sends no model instead of the literal `qwen3.5:4b`. The server then resolves the model itself, which is the intended end state.
 
 ### Global constraints (every task, every implementer and reviewer run)
 
 - **The real settings file is never touched.** Before and after every run take the sha256 of the real `~/.castwright/user-settings.json` (PowerShell: `Get-FileHash $HOME\.castwright\user-settings.json -Algorithm SHA256`). The two must match; a mismatch fails the run and is reported.
 - **Every manual server start sets `USER_SETTINGS_FILE`** to a scratch file first.
 - **Tests** run under `server/src/test-setup.ts:16-19`, which points `USER_SETTINGS_FILE` at a temp file before any module loads; tests use `USER_SETTINGS_PATH` from the module and never build a home-directory path. A test that writes that file removes it in its own cleanup.
-- **The disk-shape function** is `toDiskShape` if `git grep -n "function toDiskShape" -- server/src/workspace/user-settings.ts` prints a line (plan 299 merged), otherwise `withUnarchivedEntries`.
+- **Plan 299 must be on `main`.** First step of every task: `git grep -n "function toDiskShape" -- server/src/workspace/user-settings.ts` prints a line. If it prints nothing, stop and report; do not start. "The disk-shape function" in this plan is `toDiskShape`. The other names this plan takes from plan 299 are in the table under "Ordering with plan 299"; a task that uses one re-runs that row's check.
+- **Line numbers are from before plan 299** (`c895a7a5`). In `user-settings.ts`, `routes/user-settings.ts`, `model-settings-form.tsx` and their tests, find each site by the symbol or text named beside the citation.
 - Server test command form: `npm --prefix server run test -- <path relative to server/>`. Frontend: `npm test -- <path>`.
 - Work only in the implementation worktree. Do not edit the primary checkout.
 
@@ -305,10 +362,10 @@ Each task is one commit: one change, its tests, and its mutation checks (apply t
   - P1 (fails today): cache seeded with `{ ...DEFAULT_USER_SETTINGS }`, `OLLAMA_MODEL=some:tag` → `some:tag`.
   - P2 (fails today): defaults plus `configOverrides: { 'analyzer.ollama.model': 'override:tag' }`, no env → `override:tag`.
   - P3 (fails today): defaults, env `some:tag` and the override `override:tag` → `some:tag`.
-  - P4: defaults, no env, no override → the knob's registry default (`getKnob('analyzer.ollama.model')!.default`). **P4 cannot tell the two sources apart today:** the factory field and the registry default are both `qwen3.5:4b` (`user-settings.ts:477`, `registry.ts:1115`). It becomes a real check in Task 6, when the field is `null`; Task 4 gives it its mutation.
+  - P4: defaults, no env, no override → the knob's registry default (`getKnob('analyzer.ollama.model')!.default`). **P4 cannot tell the two sources apart today:** the factory field and the registry default are both `qwen3.5:4b` (`user-settings.ts:477`, `registry.ts:1115`). It becomes a real check in Task 7, when the field is `null`.
   - P5: `defaultAnalysisModel: 'gemma3:12b'`, env and override both set → `gemma3:12b`.
   - P6 (fails today), through a real read: write `{ "displayName": "Scratch" }` to `USER_SETTINGS_PATH`, reset the cache, `await readUserSettings()`, `OLLAMA_MODEL=some:tag` → `some:tag`.
-  - P7, the deliberate factory pick, through the real writer and a real re-read: `await writeUserSettings({ defaultAnalysisModel: 'qwen3.5:4b' })`, reset the cache, `await readUserSettings()`, `OLLAMA_MODEL=some:tag` → `qwen3.5:4b`. It passes today for the wrong reason and must still pass after Task 6; it catches a fix that only compares with the factory value.
+  - P7, the deliberate factory pick, through the real writer and a real re-read: `await writeUserSettings({ defaultAnalysisModel: 'qwen3.5:4b' })`, reset the cache, `await readUserSettings()`, `OLLAMA_MODEL=some:tag` → `qwen3.5:4b`. It passes today for the wrong reason and must still pass after Task 7; it catches a fix that only compares with the factory value.
 - **Mutation check, for each of P1, P2, P3 and P6 separately:** change its `it.fails` to `it`, run the file, and paste the failure. Each paste must show an assertion failure with the received value `qwen3.5:4b`, not a thrown error. Restore `it.fails`.
 - **Acceptance:**
   - `npm --prefix server run test -- src/config/ollama-resolved.precedence.test.ts` passes with 7 tests.
@@ -354,7 +411,7 @@ Each task is one commit: one change, its tests, and its mutation checks (apply t
 
 *Benefit (user):* "not chosen" can be seen, picked and left, and cannot be picked where it has no meaning.
 
-- **Background.** After Task 2 the frontend can hold `defaultAnalysisModel: null` but neither picker can show or choose it. The Model Manager form keeps the model in a `<select>` (`src/components/model-settings-form.tsx:285-305`), keeps the engine in separate local state that the model pick drives (`:155`, `:183`, `:291-292`) and that a second select edits directly (`:480-488`), and sends both on every save (`:252-266`). The first-run Defaults step saves on every pick (`src/components/setup/step-defaults.tsx:96-107`). Round 2 decisions: Automatic is offered for the local and Gemini engines only; the first-run step preselects it. The real server still rejects `null` until Task 6 (see "Two intermediate states"); mock mode accepts it from this task on.
+- **Background.** After Task 2 the frontend can hold `defaultAnalysisModel: null` but neither picker can show or choose it. The Model Manager form keeps the model in a `<select>` (`src/components/model-settings-form.tsx:285-305`), keeps the engine in separate local state that the model pick drives (`:155`, `:183`, `:291-292`) and that a second select edits directly (`:480-488`), and sends both on every save (`:252-266`). The first-run Defaults step saves on every pick (`src/components/setup/step-defaults.tsx:96-107`). Round 2 decisions: Automatic is offered for the local and Gemini engines only; the first-run step preselects it. The real server still rejects `null` until Task 7 (see "Two intermediate states"); mock mode accepts it from this task on.
 - **What:**
   - `src/lib/models.ts`: `export function automaticOptionLabel(engine, account, catalog): string | null`. Returns `null` when `engine === 'openai'`. Otherwise returns `Automatic (<label>)`, where the label is `modelLabel(account.automaticAnalysisModel, catalog)`, but only when `account.automaticAnalysisModel` is present and `engine === account.analysisEngine`; otherwise plain `Automatic`. (The server's automatic model is for the saved engine; while the form's unsaved engine differs it would name the wrong model.)
   - `src/components/model-settings-form.tsx`:
@@ -362,7 +419,7 @@ Each task is one commit: one change, its tests, and its mutation checks (apply t
     - `onChange`: for `''` set the model state only and leave the engine state alone; for any other value keep today's two calls (`:291-292`).
     - A new `const analysisModelMissing = analysisEngine === 'openai' && defaultAnalysisModel === ''`. While true, `onSave` returns early (beside the existing `sidecarUrlInvalid` check, `:251`), the Save button is disabled the same way, and one line with `data-testid="analysis-model-required"` reads "Pick an endpoint model, or change the Analyzer engine."
     - Dirty check (`:222`): `(defaultAnalysisModel || null) !== account.defaultAnalysisModel`.
-    - Save payload (`:252-266`): include `defaultAnalysisModel: defaultAnalysisModel || null` only when that dirty comparison is true. `analysisEngine` is sent as today.
+    - Save payload (`:252-266`): include `defaultAnalysisModel: defaultAnalysisModel || null` only when that dirty comparison is true (round 3 decision 7: the form sends the model only when the user changed the picker, so a second tab still showing an older choice cannot re-choose it by saving something else). `analysisEngine` is sent as today.
     - The "both phases run on" label (`:354-360`): when the model state is a string, as today; when it is `''`, the same text as the Automatic option.
   - `src/components/setup/step-defaults.tsx`: the same first option, built with `automaticOptionLabel(account.analysisEngine, account, catalog)` and the same disabled placeholder rule; `handleAnalysisModelChange` (`:96-107`) sends `{ defaultAnalysisModel: null }` for `''` and today's payload otherwise.
   - `src/lib/account-defaults.ts:47`: `defaultAnalysisModel: null`; rewrite the comment above it (the lockstep rule now concerns `analysisEngine` and `FALLBACK_ANALYSIS_MODEL`).
@@ -401,16 +458,43 @@ Each task is one commit: one change, its tests, and its mutation checks (apply t
 - **Tests:**
   - `server/src/config/ollama-resolved.test.ts`: `getAutomaticAnalysisModel('local')` follows `OLLAMA_MODEL`, then the override, then the default, and ignores a chosen `defaultAnalysisModel`; `('gemini')` returns the `analyzer.gemini.model` value; `('openai')` returns `null`; an endpoint id in `OLLAMA_MODEL` gives the registry default.
   - `server/src/routes/user-settings.test.ts`: with `OLLAMA_MODEL=some:tag`, `GET` returns `automaticAnalysisModel: 'some:tag'`; after `PUT { analysisEngine: 'gemini' }` the response's value equals the `analyzer.gemini.model` value; with engine `openai` and an endpoint model saved, the response has no `automaticAnalysisModel` key; `PUT { automaticAnalysisModel: 'x:y' }` answers 200 and the next `GET` does not return `x:y`.
-- **Mutations, each alone:** return `settings.defaultAnalysisModel` from `envDerived` for the new field → the `some:tag` route test; make `getAutomaticOllamaModel` return the literal `'x:y'` → the `('local')` cases in `ollama-resolved.test.ts`. (Task 1's P4 does not go red until Task 6: the factory field still answers first.)
+- **Mutations, each alone:** return `settings.defaultAnalysisModel` from `envDerived` for the new field → the `some:tag` route test; make `getAutomaticOllamaModel` return the literal `'x:y'` → the `('local')` cases in `ollama-resolved.test.ts`. (Task 1's P4 does not go red until Task 7: the factory field still answers first.)
 - **Acceptance:** `npm --prefix server run test -- src/config/ollama-resolved src/routes/user-settings.test.ts` passes; `npm run typecheck` passes; `npm run check:cycles` passes; both mutations' failing output is pasted.
 - **Key files:** `server/src/config/ollama-resolved.ts`, `server/src/config/ollama-resolved.test.ts`, `server/src/routes/user-settings.ts`, `server/src/routes/user-settings.test.ts`.
-- **NOT in scope:** the schema, the defaults, any disk write, `openapi.yaml` (Task 2), the Gemini run path (Task 5).
+- **NOT in scope:** the schema, the defaults, any disk write, `openapi.yaml` (Task 2), the Gemini run path (Task 6).
 
-### Task 5. Gemini: a picked Gemini model beats `GEMINI_MODEL` on runs that send no model
+### Task 5. A colon-less Ollama model resolves as `<tag>:latest`
+
+*Benefit (user):* `OLLAMA_MODEL=llama2` is shown, warmed and gated as the local model it is, instead of being read as a cloud model by the browser.
+
+- **Background.** Round 3 decision 9. The shared model-id rule classifies any id without a `:` as Gemini (`server/src/analyzer/model-id.ts:24-27`; `src/lib/model-id.ts`). The Ollama model the server resolves from the `analyzer.ollama.model` knob (env `OLLAMA_MODEL`, then the Advanced Settings override, then the default) is returned as typed, so a bare `llama2` reaches the settings response's `automaticAnalysisModel`, the health check and the inventory without a tag, and the analysing view treats it as a cloud run: no residency check and no warm. Ollama treats `llama2` and `llama2:latest` as the same model, and the repo's per-model maps already compare the two forms as one (`normalizeModelTag` and `entryForModelTag` in `server/src/analyzer/ollama-tag.ts`). After Task 4 the knob is resolved in exactly one function, `getAutomaticOllamaModel()` in `server/src/config/ollama-resolved.ts`; confirm with `git grep -n "getKnob('analyzer.ollama.model')\|configValue<string>('analyzer.ollama.model')" -- server/src ":!*.test.ts"`, which must list that function only.
+- **What:**
+  - `server/src/analyzer/ollama-tag.ts`: `export function withLatestTag(model: string): string`. Trim the input. Take the last path segment (the text after the final `/`, or the whole string). When that segment contains no `:`, return the trimmed input plus `:latest`; otherwise return the trimmed input. Its doc comment says: this makes a model id, `normalizeModelTag` makes a map key, and the two go in opposite directions on purpose.
+  - `server/src/config/ollama-resolved.ts`, in `getAutomaticOllamaModel()`: keep the existing endpoint-id fallback first (an endpoint id returns the registry default), then return `withLatestTag(resolved)`. Import from `../analyzer/ollama-tag.js` (a leaf whose one import is `model-id.ts`).
+  - Nothing in the config resolver, the registry, `GET /api/config` or any stored value changes. No frontend file changes.
+- **Tests:**
+  - `server/src/analyzer/ollama-tag.test.ts` (create it if absent; `git ls-files server/src/analyzer/ollama-tag.test.ts`), one table, one row per line of the table under "A colon-less Ollama tag becomes `<tag>:latest`" in this plan, except the endpoint-id row: `llama2`, `library/llama2`, `hf.co/org/model`, `localhost:5000/ns/model`, `qwen3.5:4b`, `llama2:latest`, `hf.co/org/model:Q4_K_M`, `llama2@sha256:abc`, and `'  llama2  '`.
+  - `server/src/config/ollama-resolved.test.ts`:
+    - N1: `OLLAMA_MODEL=llama2`, cache reset → `getResolvedOllamaModel()` is `llama2:latest`, and `inferEngineFromModelId` of it is `'local'`.
+    - N2: no env, `configOverrides: { 'analyzer.ollama.model': 'llama2' }`, `defaultAnalysisModel: ''` → `llama2:latest`.
+    - N3: `OLLAMA_MODEL=openai:lab::m` → still the registry default, unchanged.
+    - N4: `getAutomaticAnalysisModel('local')` with `OLLAMA_MODEL=llama2` → `llama2:latest`.
+    - N5: a chosen `defaultAnalysisModel: 'gemma3:12b'` with `OLLAMA_MODEL=llama2` → `gemma3:12b` (the chosen branch is not touched).
+    - One existing assertion changes: the test "ignores an endpoint id in the saved Advanced Settings override" ends by expecting an override of `llama2` to resolve as `llama2`; it now expects `llama2:latest`.
+  - `server/src/routes/user-settings.test.ts`: with `OLLAMA_MODEL=llama2`, `GET` returns `automaticAnalysisModel: 'llama2:latest'`.
+  - The config route's test file (find it with `git grep -l "/api/config" -- "server/src/routes/*.test.ts"`): after saving the override `analyzer.ollama.model = 'llama2'`, the value the config response reports for that key is still `llama2` (the field shows what was typed).
+  - The keep-alive test file (find it with `git grep -l "analyzerKeepAliveByModel" -- "server/src/analyzer/*.test.ts" "server/src/routes/*.test.ts"`): with `analyzerKeepAliveByModel: { llama2: 1800 }`, the keep-alive looked up for the model `llama2:latest` is 1800. This pins existing behaviour that the change now depends on; it should pass before the production edit.
+  - `src/lib/models.test.ts`: `engineForModelId('llama2:latest')` is `'local'` and `isOllamaModelResident('llama2:latest', ['llama2:latest'])` is `true`. Also existing behaviour, pinned because the fix relies on it.
+- **Mutations, each alone, with the test that must go red:** remove the `withLatestTag` call from `getAutomaticOllamaModel` → N1, N2, N4 and the route test; test the whole string for a `:` instead of the last segment → the `localhost:5000/ns/model` row; apply `withLatestTag` in the config resolver instead → the config route test; swap the order so `withLatestTag` runs before the endpoint-id fallback and the fallback is skipped → N3.
+- **Acceptance:** `npm --prefix server run test -- src/analyzer/ollama-tag src/config/ollama-resolved src/routes/user-settings.test.ts` passes, plus the two files found by grep; `npm test -- src/lib/models.test.ts` passes; `npm run typecheck` and `npm run check:cycles` pass; `git diff --stat` shows no file under `src/` other than `src/lib/models.test.ts`; the four mutations' failing output is pasted.
+- **Key files:** `server/src/analyzer/ollama-tag.ts`, `server/src/analyzer/ollama-tag.test.ts`, `server/src/config/ollama-resolved.ts`, `server/src/config/ollama-resolved.test.ts`, `server/src/routes/user-settings.test.ts`, `src/lib/models.test.ts`, and the two test files found by grep.
+- **NOT in scope:** a chosen `defaultAnalysisModel`, a per-run pick or a per-phase model without a colon (the grammar reads those as Gemini ids and nothing can tell them apart); the `analyzer.personaGeneration.localModel` knob; rewriting a stored override; changing `normalizeModelTag` or the model-id grammar; the help text (Task 8).
+
+### Task 6. Gemini: a picked Gemini model beats `GEMINI_MODEL` on runs that send no model
 
 *Benefit (user):* the picked Gemini model is used by script review and by a blank phase in a split, not only by runs where the browser happens to send it.
 
-- **Background.** Round 2 decision 6. With engine `gemini` and no request model, `selectAnalyzer` uses `opts.model ?? configValue<string>('analyzer.gemini.model')` (`server/src/analyzer/index.ts:157`) and the pre-run check uses the same knob (`server/src/analyzer/preflight.ts:30`). Neither reads the model picked in Model Manager. The knob resolves `GEMINI_MODEL`, then the saved override, then the registry default (`server/src/config/registry.ts:1119-1136`). A Gemini model id is a string with no `:` (`inferEngineFromModelId`, `server/src/analyzer/model-id.ts`). This task does not depend on the field being nullable: before Task 6 "nothing picked" is the factory `qwen3.5:4b`, which is not a Gemini id, so the knob still wins.
+- **Background.** Round 2 decision 6. With engine `gemini` and no request model, `selectAnalyzer` uses `opts.model ?? configValue<string>('analyzer.gemini.model')` (`server/src/analyzer/index.ts:157`) and the pre-run check uses the same knob (`server/src/analyzer/preflight.ts:30`). Neither reads the model picked in Model Manager. The knob resolves `GEMINI_MODEL`, then the saved override, then the registry default (`server/src/config/registry.ts:1119-1136`). A Gemini model id is a string with no `:` (`inferEngineFromModelId`, `server/src/analyzer/model-id.ts`). This task does not depend on the field being nullable: before Task 7 "nothing picked" is the factory `qwen3.5:4b`, which is not a Gemini id, so the knob still wins.
 - **What:**
   - `config/ollama-resolved.ts`: `export function getResolvedGeminiAnalysisModel(): string`: when the cached `defaultAnalysisModel` is a non-empty string and `inferEngineFromModelId` says `'gemini'`, return it; otherwise `configValue<string>('analyzer.gemini.model')`. Read the cached value with `getCachedDefaultAnalysisModelIfSet()`, as `getResolvedOllamaModel` does.
   - `analyzer/index.ts:157`: `opts.model ?? getResolvedGeminiAnalysisModel()`.
@@ -426,9 +510,9 @@ Each task is one commit: one change, its tests, and its mutation checks (apply t
 - **Mutations, each alone:** restore the knob read at `index.ts:157` → G4; restore it at `preflight.ts:30` → G5; drop the "is a Gemini id" condition in the new function → G2.
 - **Acceptance:** `npm --prefix server run test -- src/config/ollama-resolved src/analyzer` passes; `npm run test:server-slow` passes (`src/analyzer/gemini.test.ts` is in the slow list, `server/vitest.config.slow.ts:45-57`); `npm run typecheck` and `npm run check:cycles` pass; the three mutations' failing output is pasted.
 - **Key files:** `server/src/config/ollama-resolved.ts`, `server/src/config/ollama-resolved.test.ts`, `server/src/analyzer/index.ts`, `server/src/analyzer/preflight.ts`, and the `selectAnalyzer` and preflight test files.
-- **NOT in scope:** the fallback target, cloud escalation, the eval tool; the wording of the `analyzer.gemini.model` help text (Task 7); any frontend file.
+- **NOT in scope:** the fallback target, cloud escalation, the eval tool; the wording of the `analyzer.gemini.model` help text (Task 8); any frontend file.
 
-### Task 6. Nullable storage, the read rule, the marker, the resolver, and `openai` with nothing chosen
+### Task 7. Nullable storage, the read rule, the marker, the resolver, and `openai` with nothing chosen
 
 *Benefit (user / technical):* both halves of round 1: with nothing chosen `OLLAMA_MODEL` and the override apply, and a chosen model, the factory one included, beats them.
 
@@ -437,7 +521,7 @@ Each task is one commit: one change, its tests, and its mutation checks (apply t
   - Schema: `defaultAnalysisModel: z.string().min(1).max(120).nullable()`. `DEFAULT_USER_SETTINGS.defaultAnalysisModel = null`; rewrite the comment above it (`:470-476`): the shipped model now lives in the `analyzer.ollama.model` registry default.
   - `export const OLDER_BUILD_ANALYSIS_MODEL_FILL = 'qwen3.5:4b';` with this comment: "What builds before #5127 write for an absent defaultAnalysisModel. Fixed: builds from #5127 on never write a model for an absent key, so this value never changes and nothing is ever added to it, whatever the shipped default becomes."
   - `export function normalizeAnalysisModelChoice(raw: unknown): unknown`: pure, never throws, returns `raw` itself when it is not an object or has nothing to change. It implements the table under "Rule 3" in this plan: delete `defaultAnalysisModel` when it is not a non-empty string; delete it when it equals `OLDER_BUILD_ANALYSIS_MODEL_FILL` and `defaultAnalysisModelChosen` is not `true`. Call it in `deriveSettingsFromRaw` on `loaded`, after `dropInvalidEndpointEntries` and before the default merge. Do NOT feed its output into `migrated`: the read must not rewrite the file.
-  - The disk-shape function: when the model is a string, the written object also carries `defaultAnalysisModelChosen: true`; otherwise it carries neither `defaultAnalysisModel` nor `defaultAnalysisModelChosen`. It must not mutate `merged` (the cache keeps that object); when it is still `withUnarchivedEntries`, its early `return merged` (`:1047`) becomes a copy with this step applied.
+  - `toDiskShape`: when the model is a string, the written object also carries `defaultAnalysisModelChosen: true`; otherwise it carries neither `defaultAnalysisModel` nor `defaultAnalysisModelChosen`. Add the step beside plan 299's `sidecarUrl` step. The function already returns a new object and must keep doing so (the cache keeps `merged`). Plan 299's guard test `user-settings.disk-shape.guard.test.ts` must still pass unchanged.
   - `getCachedDefaultAnalysisModelIfSet` (`:1452-1460`): return type `string | null | undefined`; rewrite its comment.
 - **What, elsewhere:**
   - `server/src/config/ollama-resolved.ts`: the saved-model check already skips a falsy value; rewrite the doc comment at `:28-41` to the four-step order in "The new contract", point 3.
@@ -449,15 +533,15 @@ Each task is one commit: one change, its tests, and its mutation checks (apply t
   - `server/src/workspace/analyzer-endpoints.ts:68`: `defaultAnalysisModel: string | null`; make its reader skip `null`.
   - `server/src/routes/user-settings.ts`, `PUT` handler, after `const stored = await readUserSettings()` (`:207`): when the body has an own `defaultAnalysisModel` or `analysisEngine` key, compute the engine and the model the save would leave (the body's value when the key is present, else the stored one); when the engine is `openai` and the model is `null`, answer 400 `{ error: 'Invalid user settings.', issues: [{ path: ['defaultAnalysisModel'], message: 'Automatic is not available for the OpenAI-compatible engine. Pick an endpoint model.' }] }` and write nothing.
   - `server/src/config/ollama-resolved.precedence.test.ts`: change every `it.fails` to `it`.
-  - **Plan 299's fixture helper.** Run `git grep -n "function settingsFile" -- server/src/workspace/user-settings.test.ts`. If it prints a line, extend the helper: it drops a `null` `defaultAnalysisModel`, and adds `defaultAnalysisModelChosen: true` when the resulting object holds a string model. If it prints nothing, plan 299 has not merged: leave the existing `JSON.stringify(DEFAULT_USER_SETTINGS …)` fixture writes alone (the read rule tolerates their `null`), and say in the PR body that plan 299's Task 3 helper must drop a `null` `defaultAnalysisModel`.
+  - **Plan 299's fixture helper.** `git grep -n "settingsFile" -- server/src/workspace/user-settings.test.ts` shows the helper plan 299 added (it spreads `DEFAULT_USER_SETTINGS`, drops a `null` `sidecarUrl` and adds `schemaVersion: 2`). Extend it: it also drops a `null` `defaultAnalysisModel`, and adds `defaultAnalysisModelChosen: true` when the resulting object holds a string model. Then `git grep -n "JSON.stringify(DEFAULT_USER_SETTINGS" -- "server/src/**/*.test.ts"`: any hit that writes a settings file now writes a `null` model, a shape no writer produces; move it onto the helper. If the helper's name or shape differs from this description, stop and report what is there.
 - **Tests,** new unless stated, in `server/src/workspace/user-settings.test.ts`:
   - **S1, six writers, nothing chosen.** Table over the six writers, each starting with no file: `writeUserSettings({ displayName: 'Scratch' })`, `writeGeminiApiKey('k')`, `mutateUserSettings(() => ({ displayName: 'Scratch' }))`, `writeUpgradeMeta({ showWhatsNew: true })`, `writeSetupCompletedAt(...)`, `writeTourCompletedAt(...)` (give the last two the argument their existing tests give them). Assert the raw file has no own `defaultAnalysisModel` key and no `defaultAnalysisModelChosen` key; reset the cache, read, assert `defaultAnalysisModel === null`.
   - **S2, six writers, a model chosen.** `writeUserSettings({ defaultAnalysisModel: 'gemma3:12b' })`, then each of the other five writers: the raw file still holds `gemma3:12b` and `defaultAnalysisModelChosen: true`.
-  - **S3, the read table.** One case per row of "Rule 3": write the bytes, read, assert the in-memory value, and assert the file's bytes are unchanged by the read.
+  - **S3, the read table.** One case per row of "Rule 3": write the bytes, read, assert the in-memory value, and assert the file's bytes are unchanged by the read. Write each fixture stamped (`"schemaVersion": 2`) and without a `sidecarUrl` key, so plan 299's own read-time migration has nothing to rewrite and any rewrite seen is this plan's.
   - **S4, the file another build leaves.** Write `{ "defaultAnalysisModel": "qwen3.5:4b", "schemaVersion": 2, "displayName": "Scratch" }`. Read. `defaultAnalysisModel === null`, `displayName === 'Scratch'`, and with `OLLAMA_MODEL=some:tag`, `getResolvedOllamaModel() === 'some:tag'`.
   - **S5, clearing.** After a chosen model, `writeUserSettings({ defaultAnalysisModel: null })`: the returned value is `null` and the raw file has neither key.
   - **S6, the marker stays out of memory.** After choosing a model, `getCachedUserSettings()` has no `defaultAnalysisModelChosen` key.
-  - **S7, only if the `settingsFile` helper exists:** `settingsFile()` output has no own `defaultAnalysisModel` key; `settingsFile({ defaultAnalysisModel: 'gemma3:12b' })` has the model and the marker.
+  - **S7, the fixture helper:** `settingsFile()` output has no own `defaultAnalysisModel` key; `settingsFile({ defaultAnalysisModel: 'gemma3:12b' })` has the model and the marker.
   - `server/src/routes/user-settings.test.ts`:
     - a fresh `GET` returns `defaultAnalysisModel: null`;
     - `PUT { defaultAnalysisModel: null }` under engine `local` → 200;
@@ -489,15 +573,15 @@ Each task is one commit: one change, its tests, and its mutation checks (apply t
   - `npm run typecheck` and `npm run check:cycles` pass.
   - Each of the eight mutations' failing output is pasted.
 - **Key files:** `server/src/workspace/user-settings.ts`, `server/src/workspace/user-settings.test.ts`, `server/src/config/ollama-resolved.ts`, `server/src/config/ollama-resolved.precedence.test.ts`, `server/src/analyzer/errors.ts`, `server/src/analyzer/index.ts`, `server/src/analyzer/preflight.ts`, `server/src/routes/failure-taxonomy.ts`, `server/src/routes/setup-readiness.ts`, `server/src/workspace/analyzer-endpoints.ts`, `server/src/routes/user-settings.ts`, and the paired test files.
-- **NOT in scope:** `schemaVersion`; a file rewrite on read; `sidecarUrl`; `defaultTtsModelKeyExplicit`; replacing the `JSON.stringify(DEFAULT_USER_SETTINGS …)` fixture writes; any frontend file.
+- **NOT in scope:** a file rewrite on read; `sidecarUrl`; `defaultTtsModelKeyExplicit`; reading or changing `schemaVersion`'s meaning; any frontend file.
 
-### Task 7. Wording: the registry descriptions, `.env.example`, the wiki, release notes
+### Task 8. Wording: the registry descriptions, `.env.example`, the wiki, release notes
 
 *Benefit (user / technical):* the documented precedence matches the code (the issue's acceptance).
 
-- **Background.** Three registry help texts describe the old order, and each is generated into `server/.env.example` by `npm run config:sync`: `analyzer.ollama.model` (`server/src/config/registry.ts:1113`: "the last-resort fallback. The Model Manager model picker takes precedence"), `analyzer.gemini.model` (`:1123`: "Gemini model used directly (engine=gemini)…"), and `analyzer.fallback.target` (`:1143`: its `"local"` clause reads "the saved Ollama model; when the saved default is an endpoint, OLLAMA_MODEL, else the Advanced Settings analyzer.ollama.model override, else the shipped default"). The hand-written block at `server/.env.example:21-28` says `OLLAMA_MODEL` "is only consulted as a last-resort fallback (no UI pick, no Ollama-shape default)". After Tasks 5-6 the order is: a model chosen in the picker, then the env var, then the Advanced Settings override, then the shipped default, for both the Ollama and the Gemini model.
+- **Background.** Three registry help texts describe the old order, and each is generated into `server/.env.example` by `npm run config:sync`: `analyzer.ollama.model` (`server/src/config/registry.ts:1113`: "the last-resort fallback. The Model Manager model picker takes precedence"), `analyzer.gemini.model` (`:1123`: "Gemini model used directly (engine=gemini)…"), and `analyzer.fallback.target` (`:1143`: its `"local"` clause reads "the saved Ollama model; when the saved default is an endpoint, OLLAMA_MODEL, else the Advanced Settings analyzer.ollama.model override, else the shipped default"). The hand-written block at `server/.env.example:21-28` says `OLLAMA_MODEL` "is only consulted as a last-resort fallback (no UI pick, no Ollama-shape default)". After Tasks 6-7 the order is: a model chosen in the picker, then the env var, then the Advanced Settings override, then the shipped default, for both the Ollama and the Gemini model.
 - **What:**
-  - `registry.ts:1113` help: `Ollama model tag used for local analysis when no analysis model is chosen in Model Manager (the picker reads "Automatic"). OLLAMA_MODEL beats this setting; a model chosen in the picker beats both.` Rewrite the trailing comment at `:1115`: it cites "`.env.example` (line 23)" and `DEFAULT_USER_SETTINGS.defaultAnalysisModel`, both now wrong; say this default is the shipped local analysis model.
+  - `registry.ts:1113` help: `Ollama model tag used for local analysis when no analysis model is chosen in Model Manager (the picker reads "Automatic"). OLLAMA_MODEL beats this setting; a model chosen in the picker beats both. A name without a tag (llama2) means its :latest tag.` Rewrite the trailing comment at `:1115`: it cites "`.env.example` (line 23)" and `DEFAULT_USER_SETTINGS.defaultAnalysisModel`, both now wrong; say this default is the shipped local analysis model.
   - `registry.ts:1123` help: keep its text and change the opening sentence to `Gemini model used when the analyzer engine is Gemini and no Gemini model is chosen in Model Manager, and as the fallback when Analyzer fallback is gemini. GEMINI_MODEL beats this setting; a Gemini model chosen in the picker beats both for a Gemini run.`
   - `registry.ts:1143` help, the `"local"` clause only: `"local": the Ollama model a local run uses (the Ollama model chosen in Model Manager; when none is chosen, or the chosen model is not an Ollama model, OLLAMA_MODEL, else the Advanced Settings analyzer.ollama.model override, else the shipped default).`
   - Run `npm run config:sync`; commit the regenerated `server/.env.example`.
@@ -510,22 +594,23 @@ Each task is one commit: one change, its tests, and its mutation checks (apply t
 - **Mutation that must turn it red:** put the old `analyzer.ollama.model` help sentence back.
 - **Acceptance:** `npm run config:check` passes; `git grep -n "last-resort fallback" -- server/.env.example server/src/config/registry.ts` returns only the unrelated comment about `gemma-4-31b-it` (`registry.ts:1127`); `git grep -n "the saved Ollama model;" -- server/.env.example server/src/config/registry.ts` returns nothing; both release-notes files hold the new entries; `npm run verify:fast:branch` passes on the finished branch; the mutation's failing output is pasted.
 - **Key files:** `server/src/config/registry.ts`, `server/.env.example`, `src/components/model-settings-form.tsx`, `docs/wiki/Model-Manager.md`, `docs/release-notes-next.md`, `RELEASE_NOTES.md`, `docs/features/INDEX.md`, this plan.
-- **NOT in scope:** the on-box register (Task 8); CLAUDE.md.
+- **NOT in scope:** the on-box register (Task 9); CLAUDE.md.
 
-### Task 8. Record the on-box acceptance that is owed
+### Task 9. Record the on-box acceptance that is owed
 
 *Benefit (technical):* the one thing no test here can prove is on the register before the PR merges (CLAUDE.md, Before-shipping step 3).
 
 - **Background.** The analysing view enables Start only when Ollama is reachable and the run's model is resident (`src/views/analysing.tsx:530-531`, `:562-565`, `:1677`), and it warms the model it expects (`:1471`). After this change that expected model, for a run with nothing chosen, is the server's `automaticAnalysisModel`, while the model actually run is resolved by the server when the request arrives. Unit tests pin each half against mocks. Only a real Ollama daemon with a second model pulled can show that the gate warms the same model the run then uses, and that the run starts. The register is `docs/testing/onbox-acceptance-register.md`; its styled live view is the hand-authored `docs/testing/onbox-acceptance-register-live-view.html`; the rules for adding a row are in the register's own "How this register works" section (`:9-26`) and its "Live view" section (`:28-46`).
 - **What:**
   - Add one row to **Group B** ("Local Ollama analyzer only, no TTS sidecar"). Take its ID from the group's `<!-- next-id: … -->` marker (`B111` at `c895a7a5`; re-read it, it may have moved) and bump the marker in the same commit. Copy the shape of the newest existing Group B row (its Owed / Proven / Setup / Criteria parts).
-  - Row title: "The env and Advanced Settings analysis models reach a real run when nothing is chosen (#5127, plan 301)". Setup: a box with Ollama running and two models pulled, `qwen3.5:4b` and one other (called X below); no TTS sidecar needed; a Gemini key for criterion 5 only.
+  - Row title: "The env and Advanced Settings analysis models reach a real run when nothing is chosen (#5127, plan 301)". Setup: a box with Ollama running and two models pulled, `qwen3.5:4b` and one other (called X below); no TTS sidecar needed; a third model pulled without a tag for criterion 5; a Gemini key for criterion 6 only.
   - Criteria, each with what to observe:
     1. `OLLAMA_MODEL=X` in `server/.env`, the Analysis model picker on Automatic. The picker reads `Automatic (X)`. On the analysing view of any small book the analyzer pill warms X, Start becomes enabled, and after Start the phase chip names X, the server log's `[analysis] request received` line shows `model="(saved/default)"`, and `ollama ps` lists X.
     2. Remove `OLLAMA_MODEL`, restart, set Advanced Settings → "Ollama model" to X and save. Without reloading the page, the analysing view warms X and a run uses X.
     3. With `OLLAMA_MODEL=X` back, pick "Qwen3.5 4B" in the picker and save. A run uses `qwen3.5:4b` and the log line shows `model="qwen3.5:4b"`.
     4. Choose Automatic again and save. A run uses X again.
-    5. With a Gemini key: set the Analyzer engine to Gemini with the picker on Automatic. The picker names the `GEMINI_MODEL` model and a run uses it. Pick a different Gemini model, save, and start script review on one chapter: the review runs on the picked model.
+    5. With a model that was pulled without a tag (for example `ollama pull llama2`): set `OLLAMA_MODEL` to the bare name, restart. `ollama list` and `ollama ps` show the model as `<name>:latest`; the picker reads `Automatic (<name>:latest)`; the analysing view warms it, Start becomes enabled and the run completes its first phase. Advanced Settings → "Ollama model" still shows the bare name if it was typed there.
+    6. With a Gemini key: set the Analyzer engine to Gemini with the picker on Automatic. The picker names the `GEMINI_MODEL` model and a run uses it. Pick a different Gemini model, save, and start script review on one chapter: the review runs on the picked model.
   - Mirror the row in the live view HTML, in Group B, copying the markup of the newest Group B row there. Bump Group B's count in "At a glance" and the owed total in the markdown, then run `npm run register:build` (it regenerates the live view's derived figures) and `npm run stamp:publish-token`.
   - There is no per-feature run sheet for this plan: the criteria live in the row. Say so in the row's "criteria live in" pointer by naming this plan.
 - **Acceptance:** `npm run check:onbox-register` passes; `npm run register:build` leaves `git status` clean when run a second time; `git diff --stat` for this commit shows exactly the register, the live view, and (if `stamp:publish-token` writes one) its token file; the PR body states that the live view must be published by the session that owns the PR, following `docs/testing/onbox-acceptance-register-publishing.md`, and that this task did not publish it.
@@ -537,13 +622,14 @@ Each task is one commit: one change, its tests, and its mutation checks (apply t
 ### Automated coverage
 
 - Vitest server `server/src/config/ollama-resolved.precedence.test.ts`: P1-P7.
-- Vitest server `server/src/config/ollama-resolved.test.ts`: `getAutomaticAnalysisModel`, G1-G3.
+- Vitest server `server/src/config/ollama-resolved.test.ts`: `getAutomaticAnalysisModel`, N1-N5, G1-G3.
+- Vitest server `server/src/analyzer/ollama-tag.test.ts`: the `withLatestTag` table; plus the config-route and keep-alive pins of Task 5.
 - Vitest server, `selectAnalyzer` and preflight tests: G4-G6, the `none-chosen` refusal, the source stamp for a run with no model.
 - Vitest server `server/src/workspace/user-settings.test.ts`: S1-S7.
 - Vitest server `server/src/routes/user-settings.test.ts`: `null` round-trip, 400 on an empty string, `automaticAnalysisModel`, no marker in a response, the stale-tab case, the three `openai` cases.
 - Vitest frontend: the two helpers and `automaticOptionLabel`; the `ui.selectedModel` seed; "no model sent" for the analysis request, a blank phase and script review; the residency gate on the automatic model; the refetch after a config write; both pickers.
 - Playwright: one case in `e2e/model-manager-dual-model.spec.ts`.
-- Not covered by an automated test: a real build without this change reading and rewriting the file (S4 pins this build's side; the other side was observed once on `c895a7a5` and is step 6 below), and a real Ollama run (Task 8's row).
+- Not covered by an automated test: a real build without this change reading and rewriting the file (S4 pins this build's side; the other side was observed once on `c895a7a5` and is step 6 below), and a real Ollama run (Task 9's row).
 
 ### Manual acceptance walkthrough
 
@@ -564,13 +650,13 @@ New build: `npm run dev` in the implementation worktree, with `OLLAMA_MODEL=some
 
 ### On-box acceptance
 
-**One row is owed, in Group B (real Ollama, no TTS sidecar). Task 8 adds it.** What only hardware can show: with nothing chosen, the analysing view warms the model the server will actually run, Start becomes enabled, and the run uses that model, for an env value, for an Advanced Settings value saved without a reload, and for the Gemini rules with a real key. The walkthrough above cannot reach a run at all, and the unit tests judge the gate against a mocked Ollama. The row does not block the merge; recording it does.
+**One row is owed, in Group B (real Ollama, no TTS sidecar). Task 9 adds it.** What only hardware can show: with nothing chosen, the analysing view warms the model the server will actually run, Start becomes enabled, and the run uses that model, for an env value, for an Advanced Settings value saved without a reload, for a model named without a tag, and for the Gemini rules with a real key. The walkthrough above cannot reach a run at all, and the unit tests judge the gate against a mocked Ollama. The row does not block the merge; recording it does.
 
 ## Release notes
 
 `docs/release-notes-next.md` (technical):
 
-> - **`OLLAMA_MODEL`, `GEMINI_MODEL` and the Advanced Settings analysis models now apply when no analysis model is chosen** (#5127, PR #NNNN). `defaultAnalysisModel` is nullable: `GET /api/user/settings` returns `null` until a model is picked, plus a read-only `automaticAnalysisModel` (what `null` resolves to for the saved engine; absent for the OpenAI-compatible engine). `PUT` accepts `null` to clear the choice; an empty string is a 400, and so is `null` under the OpenAI-compatible engine. Order, for the Ollama tag and for the Gemini model alike: a chosen model, then the env var, then the Advanced Settings override, then the shipped default. With nothing chosen the browser sends no `model` on a run and the server resolves it when the request arrives. Before, the factory `qwen3.5:4b` filled the field on every read and shadowed `OLLAMA_MODEL` and the override, the UI sent it as a per-run pick, and a picked Gemini model was ignored by runs that sent no model. A settings file holding `qwen3.5:4b` from before this change is read as "not chosen"; pick the model again in Model Manager to pin it against `OLLAMA_MODEL`. `null` is never written to the file, so other builds sharing it keep reading it; a chosen model is written with a disk-only `defaultAnalysisModelChosen` key. Known limits: a deliberate pick of `qwen3.5:4b` is forgotten when a build without this change rewrites the shared settings file; a browser tab left open across the upgrade pins `qwen3.5:4b` on its next Model Manager save until it is reloaded.
+> - **`OLLAMA_MODEL`, `GEMINI_MODEL` and the Advanced Settings analysis models now apply when no analysis model is chosen** (#5127, PR #NNNN). `defaultAnalysisModel` is nullable: `GET /api/user/settings` returns `null` until a model is picked, plus a read-only `automaticAnalysisModel` (what `null` resolves to for the saved engine; absent for the OpenAI-compatible engine). `PUT` accepts `null` to clear the choice; an empty string is a 400, and so is `null` under the OpenAI-compatible engine. Order, for the Ollama tag and for the Gemini model alike: a chosen model, then the env var, then the Advanced Settings override, then the shipped default. With nothing chosen the browser sends no `model` on a run and the server resolves it when the request arrives. Before, the factory `qwen3.5:4b` filled the field on every read and shadowed `OLLAMA_MODEL` and the override, the UI sent it as a per-run pick, and a picked Gemini model was ignored by runs that sent no model. A settings file holding `qwen3.5:4b` from before this change is read as "not chosen"; pick the model again in Model Manager to pin it against `OLLAMA_MODEL`. `null` is never written to the file, so other builds sharing it keep reading it; a chosen model is written with a disk-only `defaultAnalysisModelChosen` key. An `OLLAMA_MODEL` or Advanced Settings Ollama model without a tag (`llama2`) now resolves as `llama2:latest`, so the browser treats it as the local model it is. Known limits: a deliberate pick of `qwen3.5:4b` is forgotten when a build without this change rewrites the shared settings file; a browser tab left open across the upgrade pins `qwen3.5:4b` on its next Model Manager save until it is reloaded.
 
 `RELEASE_NOTES.md` (user-facing):
 
@@ -578,7 +664,9 @@ New build: `npm run dev` in the implementation worktree, with `OLLAMA_MODEL=some
 
 ## Out of scope
 
-- Sending a chosen model with a UI run (it still is, stamped `run-pick`).
+- **A chosen model is still sent with a UI run and stamped `run-pick`.** Round 2 decision 1 covers "nothing chosen" only. Sending nothing for a chosen model too would change behaviour when the saved engine and the chosen model disagree (today the model's own engine wins because it is sent). Not part of this plan; its own issue if wanted.
+- A chosen `defaultAnalysisModel`, a per-run pick or a per-phase model without a colon: the grammar reads it as a Gemini id and it stays one.
+- The `analyzer.personaGeneration.localModel` knob's bare tags.
 - Broadcasting account settings to other tabs, or refreshing them on any trigger other than a config write.
 - A sign on the Advanced Settings model rows that a chosen model is overriding them.
 - Removing a stale `qwen3.5:4b` from the file on read.
@@ -590,20 +678,20 @@ New build: `npm run dev` in the implementation worktree, with `OLLAMA_MODEL=some
 
 ## Open questions
 
-1. **Should the Model Manager form send `defaultAnalysisModel` only when the user changed it?** Account actions are not broadcast between tabs (`src/store/broadcast-middleware.ts:168-192`), and the form sends every field on every save. So a second tab still showing a chosen model re-chooses it on any save after the first tab went back to Automatic. Options: (a) send the field only when changed, which is what Task 3 does (recommended: a save of an unrelated field should not make or unmake a choice, and it matches how `defaultTtsModelKeyExplicit` is only set on a real change, `model-settings-form.tsx:256-260`); (b) keep sending it always and document the second-tab case as a known limit, like the stale tab. With (a) the second tab's form still shows its stale model until its next save response re-syncs it.
-2. **Should this chain wait for the #2639 PR to merge?** Recommended yes: same files, no shared mechanism, and Task 6 is simpler when the `settingsFile` helper already exists.
-3. **Should a chosen model stop being sent with a UI run,** so only a per-run pick is ever a `run-pick`? Not asked for by round 2 decision 1, which covers "nothing chosen". It would change behaviour when the saved engine and the chosen model disagree (today the model's own engine wins because it is sent). Recommendation: leave as is; its own issue if wanted.
+None for the owner. Rounds 1 to 3 settled every question this plan raised; the choices the plan made on its own are listed under "Choices this plan makes that the owner can still overrule".
+
+What is still unsettled is factual, not a decision: the items under "Not verified", first among them the names plan 299 will leave in the code.
 
 ## Findings made in passing
 
 Reported, not fixed here unless a task says so.
 
 1. The UI sends the factory model as a per-run pick on every ordinary analysis (layer 2 above). Fixed by Task 2.
-2. Engine `gemini` ignored the picked model on runs that sent none (layer 3). Fixed by Task 5, by owner decision.
+2. Engine `gemini` ignored the picked model on runs that sent none (layer 3). Fixed by Task 6, by owner decision.
 3. `setDefaultAnalysisModel` (`src/store/account-slice.ts:186-188`) has no caller. Removed in Task 2.
-4. `server/src/config/registry.ts:1115` cites "`server/.env.example` (line 23)" for the `OLLAMA_MODEL` line; it is at `:28` (hand-written) and `:582` (generated). Rewritten in Task 7.
+4. `server/src/config/registry.ts:1115` cites "`server/.env.example` (line 23)" for the `OLLAMA_MODEL` line; it is at `:28` (hand-written) and `:582` (generated). Rewritten in Task 8.
 5. The OpenAPI description of `defaultAnalysisModel` (`openapi.yaml:6398-6402`) calls it "seed-only" and cites `MODEL_OPTIONS`; the server has read it for routing since #3084. Rewritten in Task 2.
-6. An `OLLAMA_MODEL` with no colon (for example `llama2`) is classified as a Gemini id by the shared model-id rule (`engineForModelId`), so with nothing chosen the analysing view would display and gate it as a cloud run while the server runs it on Ollama. The same misreading exists today for any colonless Ollama tag a user picks; this plan makes it reachable through the env var's display. Not fixed; no issue filed.
+6. An `OLLAMA_MODEL` with no colon (for example `llama2`) is classified as a Gemini id by the shared model-id rule, so the analysing view would display and gate it as a cloud run while the server runs it on Ollama. Fixed by Task 5, by owner decision (round 3, 9). A colon-less model typed into the picker field, a per-run pick or a phase model is still read as Gemini; not fixed, no issue filed.
 7. Account settings are fetched once per boot and never refreshed by a config write (`src/components/layout.tsx:636-639`, `src/store/config-slice.ts:46-76`), so the read-only effective fields already on that response (`ollamaUrl`, `analyzerPhase0Model`, `analyzerPhase1Model`, `analyzerPhase1MinLagChapters`) go stale after an Advanced Settings save today. Task 2's refetch fixes that as a side effect; declare it in the PR body.
 
 ## Not verified
@@ -615,13 +703,17 @@ Reported, not fixed here unless a task says so.
 5. Whether the residency gate in test (c) of Task 2 can be driven from the existing analysing test harness without new mocks.
 6. Whether a visual baseline covers the Model Manager or the first-run Defaults step. `e2e/responsive/visual.spec.ts` was grepped for `models`, `setup` and `account` and showed no match; it was not read in full.
 7. The names of the test files that tasks point at by `git grep` (the step-defaults test, the `selectAnalyzer` and preflight tests, the script-review test, the registry help test).
-8. That `analyzer-endpoints.test.ts`'s classification of model-id fields (`server/src/workspace/analyzer-endpoints.ts:73-78`) still recognises the field once its zod type is nullable. Task 6's full server run will show it.
+8. That `analyzer-endpoints.test.ts`'s classification of model-id fields (`server/src/workspace/analyzer-endpoints.ts:73-78`) still recognises the field once its zod type is nullable. Task 7's full server run will show it.
 9. Every consumer of `AnalyzerEndpointMissingError.reason`. `git grep "not-an-endpoint"` found `errors.ts`, `index.ts`, `capabilities.ts:250` and `failure-taxonomy.ts`; a frontend mapping keyed on the reason was not searched for beyond that grep over `src`.
 10. That `DISABLE_AUTOSTART_SIDECAR=1` alone keeps the other build in walkthrough step 6 from touching a sidecar (taken from plan 299's walkthrough, which lists the same doubt).
 11. That `GET /api/models/inventory` is the mounted path of `modelsInventoryRouter.get('/inventory')` (`server/src/routes/models-inventory.ts:580`).
-12. The exact shape of a Group B register row and of its live-view markup; Task 8 says to copy the newest one.
-13. Whether plan number 301 is claimed by an unpushed branch. No `301-*.md` exists on any remote branch as of 2026-12-04.
-14. This revision has not had an `assumption-checker` pass of its own.
+12. The exact shape of a Group B register row and of its live-view markup; Task 9 says to copy the newest one.
+13. **Everything this plan says about plan 299's code.** It was read from `docs/features/299-nullable-sidecar-url.md`; the code did not exist. The table under "Ordering with plan 299" gives a check for each name.
+14. **That Ollama lists a model pulled as `llama2` under the name `llama2:latest` in `/api/tags` and `/api/ps`, and accepts `llama2:latest` in `/api/chat` for it.** Supported by the repo's fixtures and comments (`server/src/analyzer/ollama-digest.test.ts:29-35`, `server/src/routes/models-inventory.ts:128-133`, `src/lib/models.ts:119-123`), which are themselves written from that assumption. Ollama's documentation was not re-read and no daemon was queried. The on-box row's criterion 5 checks it.
+15. That Ollama accepts a digest reference (`name@sha256:…`) at all. The rule passes it through as typed either way.
+16. That no caller compares the resolved Ollama model with a saved string by plain equality. The per-model maps named in "A colon-less Ollama tag" were read; the 10 call sites of `getResolvedOllamaModel()` were listed, not each read to the end.
+17. That the keep-alive lookup and the config route have test files where Task 5's two pins fit; the task finds them by `git grep`.
+18. This revision has not had an `assumption-checker` pass of its own.
 
 ## Ship notes
 
