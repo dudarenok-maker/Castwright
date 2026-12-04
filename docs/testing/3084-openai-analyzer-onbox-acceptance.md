@@ -351,13 +351,16 @@ Run by / date / SHA:
     program reloading an Ollama model on the same card each time it is evicted, logging a timestamp
     per reload (Castwright logs no line for its own Ollama eviction; on a 2-card boot
     `analyzer.ollama.expectedDevice` must be that card's `nvidia-smi` index, and no analysis job may
-    be running). Render a chapter on that card. From `logs/server.err.log` count the
+    be running). Render a Kokoro or Coqui chapter (per-sentence `/synthesize`; a Qwen render runs
+    the outside-usage phase once per chapter, so it cannot show this) of at least about 5 minutes
+    on that card. From `logs/server.err.log` count the
     `unload request … failed` lines per model (the line names only the endpoint; take the model from
-    the hanging server's own record of request bodies) and add up the total phase time. Expect each
-    model's failures spaced at least 30 s, then 60 s, 120 s, ... up to 10 minutes apart (the
-    per-(endpoint, model) pause; a request goes out only in a phase after its pause ends, so a gap
-    can run longer), not one pair per 30 s, while the Ollama eviction keeps happening about once per
-    30 s. A `loading anyway, as before` line from a phase that skipped both models (for example one
+    the hanging server's own record of request bodies) and add up the total phase time. Expect
+    at most 5 failed requests per model over 10 minutes, with growing gaps (about 54 s, 86 s,
+    130 s, ... and never under the pause of 30 s, 60 s, 120 s, ... up to 10 minutes; a request goes
+    out only in a phase after its pause ends, so a gap can run longer), against about 12 per model
+    at roughly 50 s spacing on `main` (#5026), while the Ollama eviction keeps happening about once
+    per 30 s. A `loading anyway, as before` line from a phase that skipped both models (for example one
     whose re-check after the Ollama eviction was refused) names the endpoint with "its unload
     requests failed recently, so Castwright did not send them again this time"; if the render prints
     no such line, record that. Failed lines per model: ___ Gaps: ___ Total phase time: ___
