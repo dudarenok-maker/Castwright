@@ -516,6 +516,7 @@ describe('#4066 run-start reconcile on a Quality chapter render', () => {
     const spy = vi.spyOn(cfg, 'configValue').mockReturnValue(true);
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: 'scoring-other-book',
         bookDir: '/scoring-other-book',
         chapters: [{ id: 1, slug: 'ch1' }],
@@ -1334,6 +1335,7 @@ describe('#4556 run needs: the reconcile keeps only the tiers the unfinished cha
     const spy = vi.spyOn(cfg, 'configValue').mockReturnValue(true);
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: needsBookId,
         bookDir: needsDir,
         chapters: [{ id: 1, slug: 'chapter-1' }],

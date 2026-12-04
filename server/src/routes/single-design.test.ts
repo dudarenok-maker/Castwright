@@ -470,7 +470,10 @@ describe('single-design job — progress token (task-5)', () => {
     // Wire resolveDesignCall so we can capture the token resolution state from
     // inside the mock, before endJob cleans the token up.
     let tokenLiveDuringDesign: boolean | null = null;
+    let busyKindDuringDesign: string | undefined;
     resolveDesignCall = () => {
+      /* #5001 — the drawer design records itself as 'single' (names the right sentence). */
+      busyKindDuringDesign = designLock.designBusyKind(bookDir);
       const token = (capturedDesignArgs as Record<string, unknown> | null)?.progressToken;
       tokenLiveDuringDesign = typeof token === 'string' ? resolveProgressToken(token) !== undefined : false;
     };
@@ -494,6 +497,7 @@ describe('single-design job — progress token (task-5)', () => {
 
     // (b) Token was live inside the design call (before endJob), and gone after.
     expect(tokenLiveDuringDesign).toBe(true);
+    expect(busyKindDuringDesign).toBe('single');
     const tokenAfter = resolveProgressToken(progressToken as string);
     expect(tokenAfter).toBeUndefined();
 

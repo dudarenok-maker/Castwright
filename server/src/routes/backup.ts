@@ -10,6 +10,7 @@ import { findBookByBookId } from '../workspace/scan.js';
 import { BOOK_GONE, BookBusyError, bookJobKinds, withBookOp } from '../workspace/book-op-lock.js';
 import { listBackups, backupBook, restoreBackup, BackupRestoreError } from '../workspace/auto-backup.js';
 import { getResolvedBackupConfig } from '../workspace/user-settings.js';
+import { BookTakesError, TakeRepairPendingError } from '../workspace/chapter-take.js';
 import { busySentence } from './book-state.js';
 
 export const backupRouter = Router();
@@ -40,9 +41,9 @@ backupRouter.post('/:bookId/backups/restore', async (req: Request, res: Response
   if (typeof file !== 'string') return res.status(400).json({ error: 'backupFile required' });
   try {
     /* #3711 — the restore overwrites state.json, so it runs under the book's
-       `book-op` lock and a folder rename can't interleave (`restoreBackup`
-       resolves the folder itself, now under the lock). */
-    const outcome = await withBookOp(bookId, () => {
+       `book-op` lock and a folder rename can't interleave; `restoreBackup`
+       writes the folder of the handle that lock resolved (#4320, R6-6). */
+    const outcome = await withBookOp(bookId, (book) => {
       /* PR #3966 review pass 2 -- refused while ANY long job is registered, as
          the bundle overwrite is (scan-import-folder.ts): a running analysis
          re-saves the cache this restore clears, rebuilds the chapters from the
@@ -50,7 +51,7 @@ backupRouter.post('/:bookId/backups/restore', async (req: Request, res: Response
          registers inside `withBookOp`, so this check cannot race one. */
       const kinds = bookJobKinds(bookId);
       if (kinds.length > 0) throw new BookBusyError(kinds);
-      return restoreBackup(bookId, file);
+      return restoreBackup(book, file);
     });
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'book not found' });
     res.json({ ok: true });
@@ -67,6 +68,12 @@ backupRouter.post('/:bookId/backups/restore', async (req: Request, res: Response
             : 400;
       return res.status(status).json({ error: err.message });
     }
+    /* #4320 (R5-5) -- fixed, path-free sentences. A refused move step is the
+       user's to clear. */
+    if (err instanceof TakeRepairPendingError) {
+      return res.status(409).json({ error: err.message, code: err.code });
+    }
+    if (err instanceof BookTakesError) return res.status(500).json({ error: err.message });
     throw err;
   }
 });

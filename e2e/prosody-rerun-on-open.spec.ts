@@ -12,7 +12,7 @@
  * (the mock run lasts only ~2.5 s, so polling the final state could miss it).
  *
  * What this cannot show: mock mode has no real analyzer, so "the requests
- * stop" is the on-box register row (B106), not this spec. */
+ * stop" is the on-box register row (B106, discharged 2026-12-04 (#4926), removed from the register), not this spec. */
 
 import { test, expect, type Page } from '@playwright/test';
 

@@ -1231,8 +1231,12 @@ export interface paths {
          *     `(sourceId, targetId)` pair from the suggestions file, so a later
          *     re-analysis never re-suggests or joins it. For a plan-origin pair it also
          *     removes from `newRow` the cross-book `notLinkedTo` entries that the
-         *     candidate also holds (the new row inherited them as that candidate's
-         *     namesake). When the history file cannot
+         *     candidate also holds and that carry `origin: "inherited"` — the ones
+         *     the plan overlay recorded as the re-minted row's inherited copy (#4988).
+         *     An entry with `origin: "user"` (written by the not-linked-to route) is
+         *     kept, as is one with no origin (a legacy entry or another writer's,
+         *     treated as user-made).
+         *     When the history file cannot
          *     be read the record is skipped (the edges and the removal still apply).
          *     Does NOT perform any merge.
          */
@@ -3135,8 +3139,9 @@ export interface paths {
          *     Wren vs adult Wren)." Writes a symmetric `notLinkedTo` pair to BOTH
          *     books' cast.json so the duplicate-candidate predicate stops surfacing
          *     the pair on either side. Cross-book only (same author + series, neither
-         *     standalone); self-pair and same-book pairs are rejected. Idempotent — an
-         *     already-present pair is a no-op on that side.
+         *     standalone); self-pair and same-book pairs are rejected. Idempotent — a
+         *     pair already present on that side with `origin: 'user'` is a no-op; an
+         *     inherited or origin-less entry for the pair is rewritten to `'user'`.
          */
         post: operations["markNotLinkedTo"];
         /**
@@ -5365,7 +5370,7 @@ export interface components {
          *     classifier can name something actionable); the route's own terminal
          *     codes (`language_unset`, `cast_incomplete`, `stage1_shrink_refused`,
          *     `resume_required`, `aborted`, `STALE_BOOK_DIR`, `unknown_manuscript`,
-         *     `design_in_progress`, `bad_request`, `chapter_excluded`,
+         *     `bad_request`, `chapter_excluded`,
          *     `main_analysis_running`, `subset_analysis_running`,
          *     `chapters_restructuring`, `analysis_cache_legacy`) carry `code`
          *     and `message` only — `main_analysis_running` also carries
@@ -5637,10 +5642,21 @@ export interface components {
              */
             remediation?: string;
             /**
-             * @description Only on `warning` — a stable machine-readable warning code
+             * @description On `warning`, a stable machine-readable warning code
              *     (e.g. `qwen_unavailable_kokoro_fallback`,
              *     `dual_model_off_multi_engine`). Lets the frontend dedupe and
              *     route warnings without parsing `message`.
+             *
+             *     On `chapter_failed` (#4320), present only for a take failure, and
+             *     `errorReason` then carries a fixed, path-free sentence (the
+             *     run-stopping suffix may follow it). `take_repair_pending`: some of
+             *     the chapter's audio files could not be moved into place, so the new
+             *     render was not installed; close any program using the book's
+             *     folder, check free disk space and folder permissions, and retry.
+             *     `take_details_pending`: the new take WAS saved and is live, but a
+             *     later step of its commit failed; the chapter is not recorded as a
+             *     failed render, and `errorCode` / `remediation` do not mean the audio
+             *     was lost.
              */
             code?: string;
             /**
@@ -6059,6 +6075,11 @@ export interface components {
             notLinkedTo?: {
                 bookId: string;
                 characterId: string;
+                /**
+                 * @description #4988 — who made the entry. `inherited`: the analysis plan overlay copied it onto a re-minted row as its candidate's namesake. `user`: the not-linked-to route wrote it. Absent on entries predating the field or written by another writer; those are treated as user-made. A plan-origin merge-suggestion dismissal removes only cross-book entries carrying `inherited`.
+                 * @enum {string}
+                 */
+                origin?: "inherited" | "user";
             }[];
         };
         VoiceLibraryResponse: {
@@ -6485,8 +6506,8 @@ export interface components {
              *     `not_found`, `revision_not_found`, `chapter_busy`,
              *     `no_previous_audio`, `has_revision`, `live_audio_missing`,
              *     `revision_gone`, `lock_contention`, `restore_failed`, `moved`
-             *     (410, legacy routes only) — or, on an unexpected 500, the
-             *     curated failure message.
+             *     (410, legacy routes only), `take_repair_pending` — or, on an
+             *     unexpected 500, the curated failure message.
              */
             error: string;
             message?: string;
@@ -6587,6 +6608,11 @@ export interface components {
             notLinkedTo?: {
                 bookId: string;
                 characterId: string;
+                /**
+                 * @description #4988 — who made the entry. `inherited`: the analysis plan overlay copied it onto a re-minted row as its candidate's namesake. `user`: the not-linked-to route wrote it. Absent on entries predating the field or written by another writer; those are treated as user-made. A plan-origin merge-suggestion dismissal removes only cross-book entries carrying `inherited`.
+                 * @enum {string}
+                 */
+                origin?: "inherited" | "user";
             }[];
             /**
              * @description Ids of the earlier books whose series voice link this character was
@@ -8656,7 +8682,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Snapshot is corrupt / unparseable (`{ error }`). Also `{ error, code: book_busy }` (PR #3966) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: a curated sentence naming what is running; stop it or wait for it to finish, then restore the backup. Checked first, before the snapshot is read; nothing was written. */
+            /** @description Snapshot is corrupt / unparseable (`{ error }`). Also `{ error, code: book_busy }` (PR #3966) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: a curated sentence naming what is running; stop it or wait for it to finish, then restore the backup. Checked first, before the snapshot is read; nothing was written. Also `{ error, code: take_repair_pending }` (#4320): before the restore replaces `state.json` it finishes the book's pending chapter-take journals, and one of them has audio files that cannot be moved into place. A fixed, path-free sentence; the snapshot was not restored. Close any program using the book's folder, check free disk space and the folder's permissions, and retry. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9062,6 +9088,9 @@ export interface operations {
              *     `error` event with `code: book_busy` and the sentence in `message`. A
              *     request that joins a running analysis is never refused. Wait for the
              *     render to finish, then try again.
+             *     `design_in_progress` (#5001): a start is refused while a "Design full cast" run or a single
+             *     voice design from the drawer (`design-voice/stream`) is live for the book (body `{ error: <curated sentence>, code: design_in_progress }`; a 409 only, never
+             *     an SSE event).
              */
             409: {
                 headers: {
@@ -9071,10 +9100,10 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /**
-                         * @description Present only on `hints_out_of_sync` (#3829) and `book_busy` (#3436); then `error` holds the curated sentence rather than a code.
+                         * @description Present only on `hints_out_of_sync` (#3829), `book_busy` (#3436) and `design_in_progress` (#5001); then `error` holds the curated sentence rather than a code.
                          * @enum {string}
                          */
-                        code?: "hints_out_of_sync" | "book_busy";
+                        code?: "hints_out_of_sync" | "book_busy" | "design_in_progress";
                         /** @description User-facing reason (both #3435 refusals). */
                         message?: string;
                         /** @description Present on `main_analysis_running`: always true here. */
@@ -9148,7 +9177,9 @@ export interface operations {
              *     splice remix or a dry-run scan), so the run was not started (body `{ error: <curated sentence>,
              *     code: book_busy }`; arrives as a terminal SSE `error` event with
              *     `code: book_busy` and the sentence in `message` when the render registered
-             *     after the stream opened). Nothing was written.
+             *     after the stream opened). Nothing was written. `design_in_progress` (#5001): a start is
+             *     refused while a "Design full cast" run or a single voice design from the drawer (`design-voice/stream`) is live for the book
+             *     (body `{ error: <curated sentence>, code: design_in_progress }`; a 409 only, never an SSE event).
              */
             409: {
                 headers: {
@@ -9162,10 +9193,10 @@ export interface operations {
                         draining?: boolean;
                         message: string;
                     } | {
-                        /** @description Curated sentence: re-parse the book from its Library menu. */
+                        /** @description Curated sentence for the refusal; for `hints_out_of_sync` it says to re-parse the book from its Library menu. */
                         error: string;
                         /** @enum {string} */
-                        code: "hints_out_of_sync" | "book_busy";
+                        code: "hints_out_of_sync" | "book_busy" | "design_in_progress";
                     };
                 };
             };
@@ -11123,10 +11154,20 @@ export interface operations {
                         progress?: number;
                         errorReason?: string;
                         /**
-                         * @description Only on `warning` — a stable machine-readable warning code
+                         * @description On `warning`, a stable machine-readable warning code
                          *     (today only `voice_language_mismatch`), matching the
                          *     GenerationTick field of the same name so a caller can
                          *     dedupe and route warnings without parsing `message`.
+                         *
+                         *     On `chapter_failed` (#4320), present only for a take
+                         *     failure, and `errorReason` is then a fixed, path-free
+                         *     sentence. `take_repair_pending`: some of the chapter's
+                         *     audio files could not be moved into place, so no new take
+                         *     was installed; close any program using the book's folder,
+                         *     check free disk space and folder permissions, and retry.
+                         *     `take_details_pending`: the new take WAS saved and is
+                         *     live, but a later step of its commit failed; do not report
+                         *     the splice as lost.
                          */
                         code?: string;
                         /**
@@ -11225,10 +11266,20 @@ export interface operations {
                         progress?: number;
                         errorReason?: string;
                         /**
-                         * @description Only on `warning` — a stable machine-readable warning code
+                         * @description On `warning`, a stable machine-readable warning code
                          *     (today only `voice_language_mismatch`), matching the
                          *     GenerationTick field of the same name so a caller can
                          *     dedupe and route warnings without parsing `message`.
+                         *
+                         *     On `chapter_failed` (#4320), present only for a take
+                         *     failure, and `errorReason` is then a fixed, path-free
+                         *     sentence. `take_repair_pending`: some of the chapter's
+                         *     audio files could not be moved into place, so no new take
+                         *     was installed; close any program using the book's folder,
+                         *     check free disk space and folder permissions, and retry.
+                         *     `take_details_pending`: the new take WAS saved and is
+                         *     live, but a later step of its commit failed; do not report
+                         *     the repair as lost.
                          */
                         code?: string;
                         /**
@@ -11534,7 +11585,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `chapter_busy` or `has_revision`. */
+            /** @description `chapter_busy`, `has_revision`, or `take_repair_pending` (#4320: a pending chapter-take journal has audio files that cannot be moved into place; `message` says what to do). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11543,7 +11594,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `restore_failed`, `lock_contention`, or a fixed failure sentence. */
+            /** @description `restore_failed` (its `message` is fixed and path-free, and names a failed or conflicting take journal), `lock_contention`, or a fixed failure sentence. */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -12548,7 +12599,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `live_audio_missing` or `revision_gone`; the body carries the current state. */
+            /** @description `live_audio_missing` or `revision_gone`; the body carries the current state. Also `take_repair_pending` (#4320, no state): a pending chapter-take journal has audio files that cannot be moved into place; nothing was changed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12557,7 +12608,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description Unexpected failure (a lock-acquisition timeout carries the curated contention message). */
+            /** @description Unexpected failure (a lock-acquisition timeout carries the curated contention message). A chapter-take journal that cannot be recorded, or two that claim the chapter, answer a fixed, path-free sentence in `error`. */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -12598,7 +12649,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `chapter_busy`, `no_previous_audio` or `revision_gone`; the body carries the current state. */
+            /** @description `chapter_busy`, `no_previous_audio` or `revision_gone`; the body carries the current state. Also `take_repair_pending` (#4320, no state): a pending chapter-take journal has audio files that cannot be moved into place; nothing was restored. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12607,7 +12658,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `restore_failed` (the audio step threw — retry Reject), or an unexpected failure. */
+            /** @description `restore_failed` (the audio step threw — retry Reject), or an unexpected failure. A chapter-take journal that cannot be recorded, or two that claim the chapter, answer a fixed, path-free sentence in `error`. */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -12987,8 +13038,15 @@ export interface operations {
             };
             /**
              * @description Target directory already exists and onConflict='fail' (or an
-             *     overwrite's target stopped being the book it named). The body
-             *     names no path.
+             *     overwrite's target stopped being the book it named), answered as
+             *     `{ error: bundle_conflict, message }`. The body names no path.
+             *     Also `{ error, code: book_busy }` when an overwrite's target has a
+             *     long job registered, and `{ error, code: take_repair_pending }`
+             *     (#4320): before an overwrite replaces `state.json` it finishes the
+             *     target's pending chapter-take journals, and one of them has audio
+             *     files that cannot be moved into place. A fixed, path-free sentence;
+             *     nothing was replaced. Close any program using the book's folder,
+             *     check free disk space and the folder's permissions, and retry.
              */
             409: {
                 headers: {
@@ -12996,8 +13054,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        error?: string;
                         /** @enum {string} */
-                        error?: "bundle_conflict";
+                        code?: "book_busy" | "take_repair_pending";
+                        message?: string;
+                    };
+                };
+            };
+            /**
+             * @description `{ error: portable_import_failed, message }`. `message` is a fixed,
+             *     path-free sentence. For an overwrite refused because a pending
+             *     chapter-take journal could not be recorded, or because two journals
+             *     claim one chapter (#4320), it says which, and nothing was replaced.
+             */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error?: string;
                         message?: string;
                     };
                 };
@@ -13506,6 +13582,13 @@ export interface operations {
              *     omits a disk chapter that has a take on disk (live or previous).
              *     Chapters match by `uuid`, else `id`. Chapter files move only through
              *     the chapter restructure tools. The message names no path.
+             *
+             *     #4320 — `take_repair_pending` (`{ error, code }`): a save carrying
+             *     `chapters` first finishes the book's pending book-wide take
+             *     journals, and one of them has audio files that cannot be moved.
+             *     `error` is a fixed, path-free sentence to show as is; nothing was
+             *     written. Close any program using the book's folder, check free disk
+             *     space and the folder's permissions, and retry.
              */
             409: {
                 headers: {
@@ -13517,7 +13600,7 @@ export interface operations {
                         /** @description Present with `error: slug_bound`; a fixed, path-free sentence. */
                         message?: string;
                         /** @enum {string} */
-                        code?: "book_busy" | "book_path_taken" | "book_folder_in_use" | "stale_revision";
+                        code?: "book_busy" | "book_path_taken" | "book_folder_in_use" | "stale_revision" | "take_repair_pending";
                         /** @description Present only with `code: stale_revision`: the carried fields whose base revision is stale (names from the slice's fixed field list). Never a path or lock text. */
                         fields?: string[];
                     };

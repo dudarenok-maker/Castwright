@@ -147,6 +147,14 @@ export async function removeSuggestionPairsLocked(
 }
 
 
+/** #4988 — an entry the plan overlay recorded as inherited on a re-minted row
+    (see `reanalysis-types.ts`). Only these are removable by a plan-origin
+    dismissal; every other entry — the user's own mark, or a legacy entry
+    predating the field — stays. */
+function isInheritedDecline(entry: NotLinkedEntry): boolean {
+  return typeof entry === 'object' && entry !== null && entry.origin === 'inherited';
+}
+
 /** A cross-book decline the candidate row also holds. Bare strings and this
     book's own entries never match. */
 function isSharedCrossBookDecline(
@@ -168,8 +176,11 @@ function isSharedCrossBookDecline(
       2. write the dismissal record, unless the history is degraded (it cannot
          be read, so nothing may be written over it) — skipped and logged;
       3. on each row that exists, write the `notLinkedTo` edge; for a plan-origin
-         pair also drop from `newRow` the cross-book declines `candidate` holds
-         (#4101: the new row inherited them as that candidate's namesake);
+         pair also drop from `newRow` the inherited cross-book declines
+         `candidate` holds (#4101: the new row inherited them as that candidate's
+         namesake; #4988: only `origin: 'inherited'` entries are dropped - an
+         `origin: 'user'` entry and an origin-less entry (legacy, or another
+         writer's, treated as user-made) are both kept);
       4. remove the pair. */
 export async function dismissSuggestionDurably(
   bookDir: string,
@@ -213,7 +224,9 @@ export async function dismissSuggestionDurably(
         const held = c.notLinkedTo ?? [];
         const edges =
           c.id === planned?.newRow
-            ? held.filter((e) => !isSharedCrossBookDecline(e, candidateDeclines, bookId))
+            ? held.filter(
+                (e) => !(isInheritedDecline(e) && isSharedCrossBookDecline(e, candidateDeclines, bookId)),
+              )
             : held;
         const hasEdge = edges.some(
           (e) => typeof e === 'object' && e.bookId === bookId && e.characterId === other,

@@ -1,0 +1,42 @@
+// Logging pass-through between the Castwright server and the local Ollama daemon.
+// usage: node proxy.mjs <listenPort> <upstreamPort> <logFile>
+import http from 'node:http';
+import { appendFileSync } from 'node:fs';
+const [listen, upstream, logFile] = process.argv.slice(2);
+const log = (o) => appendFileSync(logFile, JSON.stringify(o) + '\n');
+let n = 0;
+http
+  .createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks);
+      const isChat = req.method === 'POST' && /\/api\/(chat|generate)/.test(req.url);
+      const id = isChat ? ++n : 0;
+      if (isChat) {
+        const j = JSON.parse(body.toString('utf8'));
+        log({ kind: 'request', id, at: new Date().toISOString(), path: req.url, model: j.model, options: j.options, think: j.think, keep_alive: j.keep_alive });
+      }
+      const up = http.request(
+        { host: '127.0.0.1', port: Number(upstream), method: req.method, path: req.url, headers: { ...req.headers, host: `127.0.0.1:${upstream}` } },
+        (r) => {
+          res.writeHead(r.statusCode, r.headers);
+          let tail = '';
+          r.on('data', (d) => {
+            res.write(d);
+            if (isChat) tail = (tail + d.toString('utf8')).slice(-600);
+          });
+          r.on('end', () => {
+            res.end();
+            if (isChat) log({ kind: 'response', id, status: r.statusCode, tail });
+          });
+        },
+      );
+      up.on('error', (e) => {
+        res.writeHead(502);
+        res.end(String(e));
+      });
+      up.end(body);
+    });
+  })
+  .listen(Number(listen), '127.0.0.1');

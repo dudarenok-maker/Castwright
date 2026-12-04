@@ -51,8 +51,8 @@ book and dispatches `resubscribe` when a job is live.
 - **Per-book design mutex** (`withDesignLock`) shared by the bulk loop AND the single-design
   route → two designs for the same stable `voiceId` can't corrupt the sidecar `.pt`/audition cache.
 - **Mutual exclusion:** the bulk start 409s while analysis is live (and the single-design route
-  409s while a bulk job is live); the analysis route emits a `design_in_progress` error while a
-  bulk job is live. Keyed on `bookDir` (the busy registry, ref-counted for analysis main+subset).
+  409s while a bulk job is live); the analysis start routes answer HTTP 409 with code `design_in_progress`
+  before any stream opens while a bulk job OR a single drawer voice design (`design-voice/stream`) is live (the sentence names whichever one it is); after the run ends re-analysis is allowed again, designed voices preserved. (A start that passes the early check can still race a design that registers before `markAnalysisBusy`: #5154.) Keyed on `bookDir` (the busy registry, ref-counted for analysis main+subset).
 - **Freshness-skip + minimal-patch writes** shrink the generic lost-update window. A full
   `serializeCastMutation` across all 15 cast.json writers is an explicit **follow-up**, not here.
 - **UI defense-in-depth:** the drawer's "Design a Qwen voice" button is disabled while a bulk run
@@ -68,6 +68,7 @@ book and dispatches `resubscribe` when a job is live.
 - `server/src/routes/cast-design.test.ts` — full SSE loop (real ffmpeg), series-scope persist,
   persona fallback, freshness-skip, failure-continues, mutual-exclusion 409s, status/pause/bare-idle.
 - `server/src/tts/design-lock.test.ts` — mutex serialization + busy ref-counting.
+- `server/src/routes/analysis.design-busy.test.ts` — analysis start (main + subset) while a bulk or single design is live → plain 409 `design_in_progress` naming the live kind; cast/state untouched; allowed after the run ends.
 - `e2e/design-full-cast.spec.ts` — confirm → ready cast (Qwen project) → click → pill "Designing"
   → rows flip to "Designed" → button clears.
 
@@ -79,7 +80,7 @@ book and dispatches `resubscribe` when a job is live.
   chars): pill ticks + survives navigation; **reload mid-run resumes** the pill; rows flip; terminal
   "Designed N · M failed · K skipped" summary; series propagation to a sibling book; VRAM headroom
   across a long run (VoiceDesign 1.7B + resident Ollama is the plan-108 OOM); a 2nd-tab single design
-  is serialized (no garbled audition); designed voices survive an attempted re-analysis (409).
+  is serialized (no garbled audition); designed voices survive a re-analysis attempted mid-run (HTTP 409, code `design_in_progress`) and one accepted after the run has ended.
 
 ## Follow-ups
 

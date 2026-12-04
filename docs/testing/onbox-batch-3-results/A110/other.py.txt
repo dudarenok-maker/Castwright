@@ -1,0 +1,10 @@
+import subprocess, torch
+free, total = torch.cuda.mem_get_info(0)
+print('separate process torch.cuda.mem_get_info: free_MiB=%d total_MiB=%d' % (free // 1048576, total // 1048576))
+try:
+    import pynvml
+    pynvml.nvmlInit(); m = pynvml.nvmlDeviceGetMemoryInfo(pynvml.nvmlDeviceGetHandleByIndex(0))
+    print('separate process NVML: free_MiB=%d used_MiB=%d' % (m.free // 1048576, m.used // 1048576))
+except Exception as e:
+    print('pynvml unavailable:', type(e).__name__)
+print('nvidia-smi used,free:', subprocess.check_output(['nvidia-smi', '--query-gpu=memory.used,memory.free', '--format=csv,noheader']).decode().strip())

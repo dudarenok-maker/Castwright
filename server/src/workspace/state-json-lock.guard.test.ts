@@ -179,7 +179,6 @@ describe('state.json write lock — static guard (#3700)', () => {
       return seen > 0;
     };
     for (const rel of [
-      'audio/finalize-chapter-write.ts',
       'routes/generation.ts',
       'routes/book-state.ts',
       'workspace/state-migrate.ts',

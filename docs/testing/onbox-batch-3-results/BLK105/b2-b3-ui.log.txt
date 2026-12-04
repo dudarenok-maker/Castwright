@@ -1,0 +1,54 @@
+2026-11-29T03:56:39.511Z chromium 159.0.8154.6 headless
+2026-11-29T03:56:43.403Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:56:45.179Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:56:46.860Z net GET /api/diagnostics 200 overall=warn ffmpeg=warn notOk=[ffmpeg=warn]
+2026-11-29T03:56:47.338Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:56:47.715Z B2 guided url=http://127.0.0.1:5303/#/setup testid step-ffmpeg-outdated=1 step-ffmpeg-ready=0 step-ffmpeg-missing=0
+2026-11-29T03:56:47.722Z B2 card text: ffmpeg 4.4 is older than Castwright supports (6.0+). Castwright can still assemble audiobooks with this version — it just isn’t one we test against, and chapter loudness may differ. Upgrading is recommended. WINDOWS winget upgrade Gyan.FFmpeg MACOS brew upgrade ffmpeg LINUX sudo apt install ffmpeg Ubuntu 24.04+ and Debian 13+ ship a supported build. Ubuntu 22.04 tops out at 4.4 — you’ll need to upgrade the OS, or install a newer ffmpeg yourself. Still showing the old version afterwards? Run ffmpeg -version — if it hasn’t changed, an older copy earlier on your PATH is shadowing the new one. Re-check Prerequisites — supported versions
+2026-11-29T03:56:47.761Z B2 card style: {"cls":"rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-4","bg":"oklch(0.987 0.022 95.277)","border":"oklch(0.924 0.12 95.746)"}
+2026-11-29T03:56:47.970Z B2 wizard Next enabled on ffmpeg step: true
+2026-11-29T03:56:48.039Z B2 wizard advanced past the amber card to "Step 3 of 8"
+2026-11-29T03:56:48.247Z POST /api/setup/complete 200 {"completedAt":"2026-11-29T03:56:48.189Z","corruptSettingsFile":false}
+2026-11-29T03:56:50.152Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:56:51.425Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:56:53.071Z net GET /api/diagnostics 200 overall=warn ffmpeg=warn notOk=[ffmpeg=warn]
+2026-11-29T03:56:53.860Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:56:54.266Z B2 summary row data-status=warn text="Audio assembly ffmpeg 4.4 is older than Castwright supports (6.0+). Review ›" aria="Audio assembly: installed, but older than we support"
+2026-11-29T03:56:54.274Z B2 summary board headline: Everything’s ready — Castwright is set up on this machine.
+2026-11-29T03:56:56.046Z net GET /api/diagnostics 200 overall=warn ffmpeg=warn notOk=[ffmpeg=warn]
+2026-11-29T03:56:56.237Z B3 first load: url=http://127.0.0.1:5303/#/admin row={"status":"warn","text":"ffmpeg / ffprobe both present · ffmpeg 4.4 — older than the supported 6.0+"}
+2026-11-29T03:56:56.265Z B3 first load: dot={"status":"warn","bg":"oklch(0.769 0.188 70.08)","cls":"inline-block w-2 h-2 rounded-full bg-amber-500","visible":true,"label":"Admin — warnings present"}
+2026-11-29T03:56:56.371Z B3 reloading the page
+2026-11-29T03:56:57.541Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:56:58.144Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:56:59.113Z net GET /api/diagnostics 200 overall=warn ffmpeg=warn notOk=[ffmpeg=warn]
+2026-11-29T03:57:00.643Z net GET /api/diagnostics 200 overall=warn ffmpeg=warn notOk=[ffmpeg=warn]
+2026-11-29T03:57:00.884Z B3 after reload: row={"status":"warn","text":"ffmpeg / ffprobe both present · ffmpeg 4.4 — older than the supported 6.0+"}
+2026-11-29T03:57:00.935Z B3 after reload: dot={"status":"warn","bg":"oklch(0.769 0.188 70.08)","cls":"inline-block w-2 h-2 rounded-full bg-amber-500","visible":true,"label":"Admin — warnings present"}
+2026-11-29T03:57:01.038Z B3 sample t=+0s dot=warn bg=oklch(0.769 0.188 70.08) row=warn
+2026-11-29T03:57:08.689Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:57:11.469Z B3 sample t=+10s dot=warn bg=oklch(0.769 0.188 70.08) row=warn
+2026-11-29T03:57:18.892Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:57:21.834Z B3 sample t=+21s dot=warn bg=oklch(0.769 0.188 70.08) row=warn
+2026-11-29T03:57:27.914Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:57:29.478Z net GET /api/diagnostics 200 overall=warn ffmpeg=warn notOk=[ffmpeg=warn]
+2026-11-29T03:57:30.843Z net GET /api/diagnostics 200 overall=warn ffmpeg=warn notOk=[ffmpeg=warn]
+2026-11-29T03:57:33.642Z B3 sample t=+33s dot=warn bg=oklch(0.769 0.188 70.08) row=warn
+2026-11-29T03:57:39.126Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:57:43.976Z B3 sample t=+43s dot=warn bg=oklch(0.769 0.188 70.08) row=warn
+2026-11-29T03:57:47.857Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:57:54.813Z B3 sample t=+54s dot=warn bg=oklch(0.769 0.188 70.08) row=warn
+2026-11-29T03:57:58.080Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:57:59.378Z net GET /api/diagnostics 200 overall=warn ffmpeg=warn notOk=[ffmpeg=warn]
+2026-11-29T03:58:00.544Z net GET /api/diagnostics 200 overall=warn ffmpeg=warn notOk=[ffmpeg=warn]
+2026-11-29T03:58:05.283Z B3 sample t=+64s dot=warn bg=oklch(0.769 0.188 70.08) row=warn
+2026-11-29T03:58:09.517Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:58:15.982Z B3 sample t=+75s dot=warn bg=oklch(0.769 0.188 70.08) row=warn
+2026-11-29T03:58:18.394Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:58:26.635Z B3 sample t=+86s dot=warn bg=oklch(0.769 0.188 70.08) row=warn
+2026-11-29T03:58:28.036Z net GET /api/setup/readiness 200 ready=true ffmpeg=warn/ffmpeg-too-old
+2026-11-29T03:58:29.395Z net GET /api/diagnostics 200 overall=warn ffmpeg=warn notOk=[ffmpeg=warn]
+2026-11-29T03:58:30.444Z net GET /api/diagnostics 200 overall=warn ffmpeg=warn notOk=[ffmpeg=warn]
+2026-11-29T03:58:36.741Z B3 held 96s after reload: 45 samples, distinct states = ["dot=warn,row=warn"]
+2026-11-29T03:58:36.753Z B3 end: dot={"status":"warn","bg":"oklch(0.769 0.188 70.08)","cls":"inline-block w-2 h-2 rounded-full bg-amber-500","visible":true,"label":"Admin — warnings present"}
+2026-11-29T03:58:37.107Z browser closed

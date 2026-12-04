@@ -804,8 +804,8 @@ describe('POST /api/sidecar/load', () => {
       const armed: Array<{ ms: number; cb: (...cbArgs: unknown[]) => void; handle: ReturnType<typeof setTimeout> }> = [];
       const cleared: unknown[] = [];
       let offset = 0;
-      const realNow = Date.now.bind(Date);
-      vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+      const base = Date.now(); // frozen, so real elapsed ms can't leak into the fake offset
+      vi.spyOn(Date, 'now').mockImplementation(() => base + offset);
       vi.spyOn(globalThis, 'setTimeout').mockImplementation(((cb: (...cbArgs: unknown[]) => void, ms?: number, ...args: unknown[]) => {
         if (ms === 90_000 || ms === 80_000) {
           const handle = realSetTimeout(() => {}, 0);

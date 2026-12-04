@@ -1,0 +1,350 @@
+pair-session 200 {"url":"https://192.168.86.55:8443/#/pair?c=4C3P8XAQEQ6H4CKC","code":"4C3P8XAQEQ6H4CKC","expiresAt":1796362300442,"friendlyUrl":"https://castwright.local/#/pair?c=4C3P8XAQEQ6H4CKC"}
+ignoreHTTPSErrors = false
+unpaired LAN GET /api/library -> 401
+== after redeem https://castwright.local/#/
+Books
+Voices
+Change log
+Halted
+Admin
+?
+C
+Your audiobooks
+Welcome back, Castwright
+
+Pick up where you left off, or start a new book. Voices stay consistent across a series — characters who appear in book one carry through, book after book.
+
+C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace
+COPY
+
+Import portable bundle
+Start a new book
+
+BOOKS
+
+7
+
+TOTAL RUNTIME
+
+16m
+
+VOICES
+
+21
+
+IN PROGRESS
+
+6
+
+All (7)
+In progress (6)
+Complete (1)
+Cards
+Table
+Continue listening
+
+The Coalfall Commission
+
+Ch 3 · 15:34 left
+
+Castwright
+COALFALL SAGA
+2 books
+
+AUDIOBOOK
+
+The Coalfall Commission
+
+Coalfall Saga · Book 1
+
+ENGLISH
+Complete
+3 min ago
+
+16m · ready to listen and share.
+
+CHAPTERS
+
+2
+
+VOICES
+
+16
+
+RUNT
+GET /api/info 401
+POST /api/pair/redeem-browser 201
+GET /api/user/settings 200
+GET /api/tour/status 200
+GET /api/config 200
+GET /api/queue 200
+GET /api/voices/base 200
+GET /api/gpu/trip-status 200
+GET /api/sidecar/health 200
+GET /api/gpu/queue 200
+GET /api/library/active-analyses 200
+GET /api/library 200
+GET /api/voices 200
+GET /api/voices 200
+GET /api/analyzer/models 200
+GET /api/revisions 200
+GET /api/setup/readiness 200
+GET /api/setup/readiness 200
+GET /api/books/e110-measurement__standalones__e110-timing-gemini-3-5-flash-lite/cover 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/cover 200
+GET /api/books/e110-measurement__standalones__e110-timing-gemini-3-6-flash-measured/cover 200
+GET /api/generation/stats 200
+GET /api/books/e110-measurement__standalones__e110-timing-gemma-4-31b-it/cover 200
+GET /api/books/e110-measurement__standalones__e110-timing-gemma-4-31b-it-attempt2/cover 200
+GET /api/info 200
+GET /api/info 200
+GET /api/info 200
+GET /api/workspace 200
+GET /api/books/e110-measurement__standalones__e110-timing-gemma-4-31b-it-measured/cover 200
+GET /api/info 200
+GET /api/diagnostics 200
+GET /api/library/continue-listening 200
+cookies [{"name":"__Host-cw_lan","secure":true,"httpOnly":true,"sameSite":"Strict","domain":"castwright.local"}]
+== browser-2-library https://castwright.local/#/
+Books
+Voices
+Change log
+Halted
+Admin
+?
+C
+Your audiobooks
+Welcome back, Castwright
+
+Pick up where you left off, or start a new book. Voices stay consistent across a series — characters who appear in book one carry through, book after book.
+
+C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace
+COPY
+
+Import portable bundle
+Start a new book
+
+BOOKS
+
+7
+
+TOTAL RUNTIME
+
+16m
+
+VOICES
+
+21
+
+IN PROGRESS
+
+6
+
+All (7)
+In progress (6)
+Complete (1)
+Cards
+Table
+Continue listening
+
+The Coalfall Commission
+
+Ch 3 · 15:34 left
+
+Castwright
+COALFALL SAGA
+2 books
+
+AUDIOBOOK
+
+The Coalfall Commission
+
+Coalfall Saga ·
+GET /api/config 200
+GET /api/info 200
+GET /api/tour/status 200
+GET /api/setup/readiness 200
+GET /api/queue 200
+GET /api/user/settings 200
+GET /api/analyzer/models 200
+GET /api/voices/base 200
+GET /api/sidecar/health 200
+GET /api/gpu/trip-status 200
+GET /api/setup/readiness 200
+GET /api/generation/stats 200
+GET /api/library/active-analyses 200
+GET /api/info 200
+GET /api/info 200
+GET /api/gpu/queue 200
+GET /api/info 200
+GET /api/workspace 200
+GET /api/info 200
+GET /api/diagnostics 200
+GET /api/library/continue-listening 200
+GET /api/library 200
+GET /api/voices 200
+GET /api/books/e110-measurement__standalones__e110-timing-gemini-3-5-flash-lite/cover 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/cover 200
+GET /api/books/e110-measurement__standalones__e110-timing-gemini-3-6-flash-measured/cover 200
+GET /api/books/e110-measurement__standalones__e110-timing-gemma-4-31b-it/cover 200
+GET /api/revisions 200
+GET /api/books/e110-measurement__standalones__e110-timing-gemma-4-31b-it-attempt2/cover 200
+GET /api/books/e110-measurement__standalones__e110-timing-gemma-4-31b-it-measured/cover 200
+GET /api/generation/stats 200
+== browser-3-listen https://castwright.local/#/books/castwright__coalfall-saga__the-coalfall-commission/listen
+/
+The Coalfall Commission
+Cast
+Manuscript
+Generate
+Listen
+Log
+Voices
+Halted
+Admin
+?
+C
+
+AUDIOBOOK
+
+Change cover
+Audiobook · ready to listen
+The Coalfall Commission
+
+By Castwright · narrated by Castwright with a cast of 15 voices
+
+Full-cast audiobook · made with Castwright
+
+16:03 total runtime
+·
+2 chapters
+·
+FLAC + MP3
+·
+2 chapters voiced
+Play from the start
+Export audiobook
+Restructure chapters
+Replace manuscript
+Share
+SOON
+Chapters
+Click any chapter to play from there
+CH 03
+The Knock
+Resume at 0:29
+−16.3 LUFS
+With Narrator, Master Oduvan, Maerin the reeve, Unknown male
+03:10
+CH 04
+The Pour
+−16
+GET /api/info 200
+GET /api/user/settings 200
+GET /api/tour/status 200
+GET /api/queue 200
+GET /api/analyzer/models 200
+GET /api/config 200
+GET /api/voices/base 200
+GET /api/gpu/trip-status 200
+GET /api/sidecar/health 200
+GET /api/library/active-analyses 200
+GET /api/library 200
+GET /api/gpu/queue 200
+GET /api/voices 200
+GET /api/revisions 200
+GET /api/setup/readiness 200
+GET /api/setup/readiness 200
+GET /api/generation/stats 200
+GET /api/info 200
+GET /api/info 200
+GET /api/info 200
+GET /api/diagnostics 200
+GET /api/info 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/cast/design-single/status 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/cast/design/status 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/revisions 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/series-roster 200
+GET /api/voices 200
+GET /api/generation/stats 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/state 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/state 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/analysis/state 404
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/listen-progress 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/cover 200
+HEAD /api/companion/apk 404
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/exports 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/state 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/chapters/3/audio 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/chapters/4/audio 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/qa-report 200
+== browser-4-account https://castwright.local/#/account
+Halted
+Admin
+?
+C
+Account
+Your defaults
+
+Workspace-wide preferences. Defaults seed new books — once you pick a model for a specific book, that choice sticks for that book.
+
+Application updates
+
+Apply a release package (.zip) to upgrade in place. Your library, settings, and voices are preserved, and every book is backed up before any data migration.
+
+You're running v1.15.0.
+
+You're up to date.
+
+See what's new
+
+Apply a package manually…
+Profile
+Cast analysis
+Covers
+Appearance
+Backups
+Workspace
+Device-local
+Models & engines
+Advanced configuration
+Help & troubleshooting
+Listening stats
+First-run se
+GET /api/info 200
+GET /api/user/settings 200
+GET /api/tour/status 200
+GET /api/config 200
+GET /api/analyzer/models 200
+GET /api/queue 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/cast/design/status 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/cast/design-single/status 200
+GET /api/library/active-analyses 200
+GET /api/sidecar/health 200
+GET /api/voices/base 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/revisions 200
+GET /api/gpu/trip-status 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/series-roster 200
+GET /api/voices 200
+GET /api/library 200
+GET /api/gpu/queue 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/state 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/analysis/state 404
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/listen-progress 200
+GET /api/books/castwright__coalfall-saga__the-coalfall-commission/state 200
+GET /api/setup/readiness 200
+GET /api/setup/readiness 200
+GET /api/generation/stats 200
+GET /api/info 200
+GET /api/info 200
+GET /api/info 200
+GET /api/info 200
+GET /api/updates/latest 200
+GET /api/diagnostics 200
+GET /api/info 200
+GET /api/revisions 200
+GET /api/voices 200
+GET /api/generation/stats 200
+in-page fetches {"/api/library":200,"/api/user/settings":200,"/api/devices":200,"/api/info":200}
+record: id=8015ee0080143757 label=E120 LAN browser scope=full
+scope-denied in cur-3: 0

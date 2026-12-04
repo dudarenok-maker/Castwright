@@ -1,0 +1,30 @@
+2026-11-29T05:32:35.510Z settings: analysisEngine=gemini defaultAnalysisModel=gemma-4-31b-it
+2026-11-29T05:32:35.569Z import: chapters=1 [{"id":1,"title":"Chapter One","words":3720}] language=en
+2026-11-29T05:32:35.599Z book: bookId=e110-measurement__standalones__e110-timing-gemma-4-31b-it manuscriptId=mns_1O_1tsaB47 chapter title=E110 timing gemma-4-31b-it
+2026-11-29T05:32:35.601Z server.log offset at start: 8396
+2026-11-29T05:32:35.603Z POST /manuscripts/mns_1O_1tsaB47/analysis {"fresh":true}
+2026-11-29T05:32:35.625Z response 200 text/event-stream
+2026-11-29T05:32:35.674Z sse log p0: Discarded cached progress — starting from scratch.
+2026-11-29T05:32:35.714Z sse log p0: Manuscript: 3,720 words, 19,911 characters, 1 chapter
+2026-11-29T05:32:35.716Z sse log p0: Estimated total time: ~1m 59s (refined after stage 1)
+2026-11-29T05:32:35.764Z sse log p0: Detecting cast chapter-by-chapter across 1 chapter via Gemini 3.5 Flash Lite…
+2026-11-29T05:32:35.768Z first phase frame for phaseId 0 (progress 0.02) logSize=9730
+2026-11-29T05:32:35.776Z sse log p0: Running 1 chapter cast-detection with up to 2 in parallel.
+2026-11-29T05:32:35.780Z sse log p0: Chapter 1/1 cast — Chapter One (19,911 chars) via Gemini 3.5 Flash Lite…
+2026-11-29T05:32:35.786Z first phase frame for phaseId 1 (progress 0.02) logSize=9730
+2026-11-29T05:32:35.790Z sse log p1: Attributing 1 chapter with Gemini 3.5 Flash Lite…
+2026-11-29T05:32:35.796Z sse log p1: Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+2026-11-29T05:32:35.801Z sse log p1: Running 1 chapter with up to 2 in parallel.
+2026-11-29T05:32:41.470Z sse log p0: Chapter 1: stage-1 missed tagged speaker(s) Sela — retrying detection (attempt 2).
+2026-11-29T05:32:47.025Z sse log p0: ⚠ Chapter 1: roster-coverage guard auto-added 1 missing speaker (Sela×1) — stage-1 dropped them despite dialogue tags.
+2026-11-29T05:32:47.042Z sse log p0: Chapter 1/1 cast done — 7 characters in 11s
+2026-11-29T05:32:47.044Z sse log p0: Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+2026-11-29T05:32:47.045Z sse log p0: Dropped 1 fabricated quote on wren (e.g. "I never sigh, who sighed.").
+2026-11-29T05:32:47.046Z sse log p0: Quote-match tiers: verbatim=8, terminal-punct=0, segments=3.
+2026-11-29T05:32:47.047Z sse log p0: Kept 1 evidenceless character the prose still tags as a speaker (Sela) — verifier killed every quote but the dialogue tags prove they speak.
+2026-11-29T05:32:47.124Z sse log p0: Detected 7 characters: Narrator, Master Oduvan, Wren, Maerin, Coalfall, Pell Hollis, Sela
+2026-11-29T05:32:47.126Z sse log p0: 1 chapter identified in 11s
+2026-11-29T05:32:47.130Z sse log p1: Chapter 1/1 — held back 11s to preserve 10-chapter roster lag.
+2026-11-29T05:32:47.132Z sse log p1: Chapter 1/1 — Chapter One (19,911 chars, ~57s) via Gemini 3.5 Flash Lite…
+2026-11-29T05:34:33.447Z sse error: {"kind":"error","code":"aborted","message":"Analysis aborted (paused or displaced by a new run)."}
+2026-11-29T05:34:33.520Z stream closed; terminal=error; server.log offset at end: 12105
