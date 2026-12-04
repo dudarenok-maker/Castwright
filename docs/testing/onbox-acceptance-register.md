@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 45 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 46 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**71 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**72 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A139 -->
+<!-- next-id: A140 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -226,6 +226,7 @@ The bless guards in `server/tts-sidecar/tests/golden/compare.py` are proven only
 **Owed:**
 
 - On a quiet box (check `nvidia-smi` first; the bless contention warning must print nothing), run `npm run test:golden-audio -- --bless --sidecar-only` with none of `GOLDEN_REBLESS_CONTENT=1`, `GOLDEN_REBLESS_THRESHOLDS=1` or `GOLDEN_REBLESS_MEASUREMENTS=1` set. It must complete and write `kokoro-baseline.json` and `instruct-baseline.json`. `kokoro-baseline.json`'s `transcript`/`text_edits`, `instruct-baseline.json`'s `tolerances` block, and `instruct-baseline.json`'s `identity` and `loudness_dbfs` figures must all stay byte-identical (since #2060/D4 a within-epsilon noise move is accepted without a flag but no longer rewrites the reference), apart from a Whisper comma-style transcript change in `kokoro-baseline.json`, which real hardware writes through without a flag and is semantically unchanged; `blessed_at`-adjacent housekeeping fields may move. The console must print the `[golden-bless] identity moved within epsilon ... (noise -- reference unchanged) -- ...` echo and the `[golden-bless] loudness_dbfs moved ...` echo whenever this run's raw measurement differs at all from the committed figure. The echo is the falsifiable signal: a byte-identical block with no echo only means the measurement landed exactly on the committed figure, so do not read bare byte-identical output as proof the guard ran. To see the echo, pass `-s` through to pytest, because `run-golden-tests.ps1` runs `-q -rs`, which hides stdout on a pass.
+- PR [#5155](https://github.com/dudarenok-maker/Castwright/pull/5155) runs the instruct golden in its own pytest process so Whisper is not loaded beside it; the split is unmeasured on-box. The margin is narrow: the isolated instruct golden read rtf 0.666 and 0.613 (instruct golden alone, 2 runs, `onbox-batch-3-results/A20/throughput-suite.txt` alone-1 and alone-2, in #5007's 2026-12-04 diagnosis) against the 0.6667 point where `rtf_max` leaves the 1.0 floor, so a run at 0.67 or above still refuses; the full-suite runs with Whisper read 0.778 and 0.826 (`throughput-suite.txt` full-1 and full-2), and the unflagged bless that failed read 0.800 to 0.833 (derived from `rtf_max` 1.25, `bless-console.txt`). On the next A20 run, record the instruct `rtf` and whether the bless completes; a refusal on `tolerances.rtf_max` means the split did not fix it, so record the rtf, reopen or file a follow-up, and keep this row open.
 
 **Proven so far:** On 2026-09-06: the routine `kokoro-baseline.json` re-bless completed with no flag, writing through a Whisper comma diff; the forced refusals both passed with byte-identical reverts (a nulled `transcript` refused, and `identity.cosine.angry` +0.05 refused naming `GOLDEN_REBLESS_MEASUREMENTS` rather than `GOLDEN_REBLESS_THRESHOLDS`); truncating `kokoro-v1.0.onnx` in place (first 1024 bytes) made all three Kokoro golden tests FAIL, not SKIP, and the weights were restored and SHA-256-verified (renaming the file away gave a SKIP, which is the wrong repro shape). The #2066 per-leaf `identity.cosine.<emotion>` deltas are recorded: `angry` +0.0052 on 2026-09-06 (above `IDENTITY_COSINE_EPSILON` 0.005), and every leaf 0.0014 or less on 2026-09-21. On 2026-09-21 a run with both `GOLDEN_REBLESS_THRESHOLDS=1` and `GOLDEN_REBLESS_MEASUREMENTS=1` printed the accept-path `identity` echo with the `identity` block unchanged. Evidence: `docs/testing/onbox-mechanical-batch2-results/step-1-kokoro-fallback.md` (2026-09-06), `docs/testing/onbox-mechanical-batch1-results/a20-accept-echo-2026-09-21.md` and the `a20-accept-echo-2026-09-21/` folder beside it. Narrowed, not discharged, by owner decision in [#3402](https://github.com/dudarenok-maker/Castwright/pull/3402) (merged). On 2026-12-04 the throughput level shift was diagnosed: it is not a synth-code regression (the blessing commit's sidecar in the same venv is no faster); the largest part is the Whisper content check that joined the suite after the blessing, which makes the passage about 20 to 30 percent slower per step. Without Whisper rtf read 0.58 to 0.67, still above 0.5089; that remainder is unexplained (`onbox-batch-3-results/A20/`).
 
@@ -868,9 +869,24 @@ On the Windows card this was measured on (the display-attached 4070 laptop GPU, 
 
 **Proven so far:** 2026-12-04, RTX 4070 Laptop 8 GB, single card, `main` @ `23eb8fa5` (`a138-a116-a136-onbox-2026-12-04.md`): the reading (`driverFreeMb` 7834 against `nvidia-smi` free 7835 on an empty card, 17 against 18 with llama-server holding it, `freeMb` 7068 unchanged); outside usage Castwright cannot free (a cold Kokoro load 200 in 8.7 s against 7.5 s with the switch off, one `loading anyway` line, no unload POST, the Qwen load 14 s later admitted with the sidecar's `short by the driver's figure only` line, the next give-up saying 60 s); an Ollama model loaded by an analysis was not evicted and the load printed the `loading anyway` line; a Qwen book render's pre-flight in all four cases, the back-off line, and no further unload or `/load` after a pause; a Kokoro chapter render under outside usage (one `loading anyway` line per back-off, the sidecar line once per 60 s at most; the same mixed-book chapters took 99.3 s and 379 s with the switch off, 102.4 s and 373.1 s on); the kill switch (about 0.2 ms per `GET /capacity`); how soon the figure moves (Ollama settled 311 to 375 ms after the answer, the router's last 130 MiB at 1.0 to 1.2 s, LM Studio before its answer, all under the 3 s wait); and NVML (no `unavailable` line, the figure never `null` across about 30 loads, the UUID matches).
 
-**Setup:** The 8 GB RTX 4070 Laptop on Windows, a CUDA build of llama-server (so its model sits in dedicated VRAM), a local Ollama with a model large enough to show in `nvidia-smi`, the sidecar. The last bullet needs the 2-card boot (8 GB + 16 GB). Known limits to keep in mind: outside usage registers from roughly 900 MiB of other programs' memory because of the WDDM empty-card offset; busy design, analysis and script-review jobs block the Ollama step; the Linux reading offset is unmeasured; the sidecar's `/synthesize` ignores engine pins ([#4997](https://github.com/dudarenok-maker/Castwright/issues/4997)).
+**Setup:** The 8 GB RTX 4070 Laptop on Windows, a CUDA build of llama-server (so its model sits in dedicated VRAM), a local Ollama with a model large enough to show in `nvidia-smi`, the sidecar. The last bullet needs the 2-card boot (8 GB + 16 GB). Known limits to keep in mind: outside usage registers from roughly 900 MiB of other programs' memory because of the WDDM empty-card offset; busy design, analysis and script-review jobs block the Ollama step; the Linux reading offset is unmeasured. The sidecar's `/synthesize` capacity check honours engine pins as `/load` does ([#4997](https://github.com/dudarenok-maker/Castwright/issues/4997)).
 
 **Criteria:** This row. Clears when each bullet is recorded with the `/capacity`, `nvidia-smi` and log lines it produced. Issue [#4995](https://github.com/dudarenok-maker/Castwright/issues/4995); plan [296](../features/296-driver-wide-free-vram.md).
+
+### A139 · A pinned engine's capacity check adds no measurable time per sentence, and its refusal names both cards ([#4997](https://github.com/dudarenok-maker/Castwright/issues/4997)) · **the two-card box (8 GB RTX 4070 + 16 GB RTX 5070 Ti), a TTS engine pinned by its device setting**
+
+`/synthesize`'s capacity check now honours the engine's device pin, and when the pinned card is short while another card has room the message says the device setting is what blocks it. The unit tests use a fake ledger and a fake sidecar: neither the per-sentence cost on a real render nor the refusal on two real cards has been seen.
+
+**Owed:**
+
+- **The pin check costs nothing per sentence.** On the box, with Coqui pinned by `COQUI_DEVICE` set to the card's UUID form (`cuda-uuid:GPU-...`, the form the server passes through unresolved and the one that re-enumerates the cards on every read, so the worst case is what gets timed; also check the sidecar log holds at most one `uuid_unresolved` line for it) (a Coqui render calls `/synthesize` once per sentence; Qwen with `tts.batch.size=1` is the other engine that does), render a chapter of at least 100 sentences and compare per-sentence `/synthesize` time with the same chapter rendered on `main` before this change. Do not use Qwen at its default `tts.batch.size` of 32, which posts to `/synthesize-batch` (this change does not touch it), or Kokoro. The pin check must add no measurable time per sentence: state both medians, the difference and the count of `/synthesize` calls the timing covered (at least 100).
+- **The refusal names both cards.** Force the refusal once: pin Coqui (`COQUI_DEVICE`), not yet loaded, to a card held short while another card has room, and record the message, which must name both cards. Kokoro cannot be used: its profile is CPU-capable and not heavy, so admission lets it through without a GPU reservation and it still loads on its pinned card instead of being refused. A Qwen render's only admission is the check-only pre-flight, which never sets `pinBlocked`.
+
+**Proven so far:** Nothing on the box.
+
+**Setup:** The two-card box, as row A138 describes it: the 2-card boot (8 GB + 16 GB) on Windows and the TTS sidecar.
+
+**Criteria:** This row. Clears when both medians, their difference, the count of `/synthesize` calls the timing covered and the refusal message are recorded. Issue [#5071](https://github.com/dudarenok-maker/Castwright/issues/5071) and the PR that closes [#4997](https://github.com/dudarenok-maker/Castwright/issues/4997).
 
 ## Group B — local Ollama analyzer only
 

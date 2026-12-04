@@ -23,6 +23,7 @@
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 export { FAILURE_REMEDIATIONS, type FailureRemediationCopy } from './failure-remediations.js';
 import { ApiError } from '@google/genai';
+import { NoCapacityError } from '../tts/tts-errors.js';
 import { DailyQuotaExhaustedError } from '../analyzer/rate-limit.js';
 import { tryParseApiError } from '../analyzer/api-error-envelope.js';
 import {
@@ -431,6 +432,15 @@ const GEMINI_TTS_AUTH_COPY = {
     'Check the Gemini API key (Settings, or GEMINI_API_KEY in server/.env, which takes precedence; restart the server after changing it), then retry.',
 };
 
+/* #4997 — the static vram-spill copy ("too many models were resident at once") is wrong advice
+   when the engine's device pin is what blocks. The error's own message names both cards. */
+function pinBlockedCopy(err: NoCapacityError) {
+  return {
+    userMessage: err.message,
+    remediation: "Change or clear the engine's device setting, or free memory on that card, then retry.",
+  };
+}
+
 function scanSignatures(
   err: unknown,
   sources: ReadonlySet<FailureSource>,
@@ -449,7 +459,11 @@ function scanSignatures(
          (a 401/403, or selectTtsProvider's missing-key error, where nothing was sent) gets copy that
          names the one key it can be about. */
       const copy =
-        sig.code === 'auth' && engine === 'gemini' ? GEMINI_TTS_AUTH_COPY : FAILURE_REMEDIATIONS[sig.code];
+        sig.code === 'auth' && engine === 'gemini'
+          ? GEMINI_TTS_AUTH_COPY
+          : sig.code === 'vram-spill' && err instanceof NoCapacityError && err.pinBlocked
+            ? pinBlockedCopy(err)
+            : FAILURE_REMEDIATIONS[sig.code];
       return {
         code: sig.code,
         userMessage: copy.userMessage,

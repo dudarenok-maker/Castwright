@@ -5547,11 +5547,22 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
      Ollama targets (bounded 2 s, fail-open). #3192 removed this POST's settings read; the checks
      need the saved endpoints and keys, and the read warms the cache resolveKnob reads for a
      saved phase-model override. */
-  const userSettings = await readUserSettings();
   const requestedPhaseModels = { phase0: requestedPhase0Model, phase1: requestedPhase1Model };
-  const preflightDigests = await resolvePreflightDigests(
-    preflightTargets(['phase0', 'phase1'], requestedModel, userSettings, requestedPhaseModels),
-  );
+  let userSettings: Awaited<ReturnType<typeof readUserSettings>>;
+  let preflightDigests: Awaited<ReturnType<typeof resolvePreflightDigests>>;
+  try {
+    userSettings = await readUserSettings();
+    preflightDigests = await resolvePreflightDigests(
+      preflightTargets(['phase0', 'phase1'], requestedModel, userSettings, requestedPhaseModels),
+    );
+  } catch (e) {
+    /* #5202 — headers are already flushed and the keep-alive is running, so a throw here would
+       end the stream with no error frame. Same coded event as the checks below. */
+    console.error('[analysis] preflight read failed', e);
+    send(analyzerSelectionErrorEvent(e));
+    clearInterval(keepAlive);
+    return res.end();
+  }
   /* #3711 — the run is a registered `analysis` job: a folder move/delete is refused (409
      book_busy) from registration until the job's tracked units have drained; it holds no
      book-op. The registration `await` sits AFTER the awaits above and BEFORE the
@@ -9417,10 +9428,21 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
   /* 2. #3084 N7 + A3 — new subset job only: saved settings (#3192 removed this POST's read; the
      checks need the saved endpoints and keys) and the installed digests of the Ollama targets
      (bounded 2 s, fail-open). */
-  const userSettings = await readUserSettings();
-  const preflightDigests = await resolvePreflightDigests(
-    preflightTargets(['phase0', 'phase1'], requestedModel, userSettings, requestedPhaseModels),
-  );
+  let userSettings: Awaited<ReturnType<typeof readUserSettings>>;
+  let preflightDigests: Awaited<ReturnType<typeof resolvePreflightDigests>>;
+  try {
+    userSettings = await readUserSettings();
+    preflightDigests = await resolvePreflightDigests(
+      preflightTargets(['phase0', 'phase1'], requestedModel, userSettings, requestedPhaseModels),
+    );
+  } catch (e) {
+    /* #5202 — headers are already flushed and the keep-alive is running, so a throw here would
+       end the stream with no error frame. Same coded event as the checks below. */
+    console.error('[analysis-subset] preflight read failed', e);
+    send(analyzerSelectionErrorEvent(e));
+    clearInterval(keepAlive);
+    return res.end();
+  }
   /* #3711 — same as the main POST: a registered `analysis` job whose registration
      `await` sits after the awaits above and before the synchronous re-check window in
      `startSubset`; the lease is released when the (sequential) subset run ends. */
