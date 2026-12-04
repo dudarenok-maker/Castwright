@@ -117,7 +117,7 @@ export function describeVramBlockers(health: VramBlockerHealth): VramBlocker[] {
       remedy: health.generationActive
         ? inUseWait
         : health.blockedEngine === 'coqui'
-          ? 'If it is busy, wait for it to finish, then try again.'
+          ? 'If it is busy, wait for it to finish; otherwise free graphics memory used by other programs, or attach a second GPU.'
           : 'If it is busy, wait for it to finish; otherwise press "Stop Coqui XTTS" in the "Voice engines loaded" row under the top bar.',
     });
   }
