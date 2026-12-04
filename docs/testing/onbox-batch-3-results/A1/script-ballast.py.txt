@@ -1,0 +1,14 @@
+import os, sys, time, torch
+stop = sys.argv[1]; target = int(sys.argv[2])
+hold = []
+while True:
+    free, total = torch.cuda.mem_get_info(0)
+    free_mb = free // 1048576
+    if free_mb <= target + 16: break
+    step = min(256, free_mb - target)
+    t = torch.empty(step * 1048576, dtype=torch.uint8, device='cuda:0'); t.fill_(1); hold.append(t)
+print('ballast ready pid', os.getpid(), 'allocated_mb', torch.cuda.memory_allocated(0)//1048576, 'free_mb', torch.cuda.mem_get_info(0)[0]//1048576, flush=True)
+end = time.time() + 1500
+while time.time() < end and not os.path.exists(stop):
+    time.sleep(1)
+print('ballast released', flush=True)

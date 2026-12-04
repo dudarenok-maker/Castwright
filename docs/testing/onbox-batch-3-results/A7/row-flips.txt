@@ -1,0 +1,13 @@
+2026-11-29T07:21:42.965Z  job.done=inactive  newly Designed: narrator  designed rows=1  needs voice=12
+2026-11-29T07:24:41.358Z  job.done=1  newly Designed: coalfall-dragon  designed rows=2  needs voice=11
+2026-11-29T07:26:43.700Z  job.done=2  newly Designed: master-oduvan  designed rows=3  needs voice=10
+2026-11-29T07:27:40.494Z  job.done=3  newly Designed: wren  designed rows=4  needs voice=9
+2026-11-29T07:28:48.654Z  job.done=4  newly Designed: sela  designed rows=5  needs voice=8
+2026-11-29T07:30:32.166Z  job.done=5  newly Designed: tam-hollis  designed rows=6  needs voice=7
+2026-11-29T07:34:06.357Z  job.done=6  newly Designed: ivo  designed rows=7  needs voice=6
+2026-11-29T07:35:35.473Z  job.done=7  newly Designed: widow-casper  designed rows=8  needs voice=5
+2026-11-29T07:37:01.662Z  job.done=8  newly Designed: maerin  designed rows=9  needs voice=4
+2026-11-29T07:38:03.366Z  job.done=9  newly Designed: brann-weir  designed rows=10  needs voice=3
+2026-11-29T07:39:12.483Z  job.done=10  newly Designed: father-lessom  designed rows=11  needs voice=2
+2026-11-29T07:40:22.489Z  job.done=11  newly Designed: hart  designed rows=12  needs voice=1
+2026-11-29T07:41:20.286Z  job.done=inactive  newly Designed: berrin-weir  designed rows=13  needs voice=0

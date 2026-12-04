@@ -1,0 +1,46 @@
+{
+  "chapters": 1,
+  "audioSec": 786.0400833333333,
+  "synthSec": 799.339,
+  "rtf": 1.016918878500789,
+  "xRealtime": 0.9833626075211309,
+  "chaptersPerHour": 4.503721199641204,
+  "last": {
+    "chapterId": 4,
+    "rtf": 1.016918878500789,
+    "audioSec": 786.0400833333333,
+    "synthSec": 799.339,
+    "at": "2026-12-03T21:46:51.736Z"
+  },
+  "updatedAt": "2026-12-03T21:46:51.736Z",
+  "liveBatchRtf": 0.6101020296813618,
+  "lastBatchRtf": 0.6459158415841584,
+  "batchesInWindow": 2,
+  "batchUpdatedAt": "2026-12-03T21:43:51.923Z",
+  "recentChapters": [
+    {
+      "chapterId": 4,
+      "title": "Chapter Two — The Pour",
+      "bookId": "castwright__coalfall-saga__the-coalfall-commission",
+      "modelKey": "qwen3-tts-0.6b",
+      "rtf": 1.016918878500789,
+      "rerecordRtf": 0.05254184980600544,
+      "verifyRtf": 0.12949085187661655,
+      "audioSec": 786.0400833333333,
+      "synthSec": 799.339,
+      "at": "2026-12-03T21:46:51.736Z"
+    },
+    {
+      "chapterId": 3,
+      "title": "Chapter One — The Knock",
+      "bookId": "castwright__coalfall-saga__the-coalfall-commission",
+      "modelKey": "qwen3-tts-0.6b",
+      "rtf": 1.7484669567018851,
+      "rerecordRtf": 0,
+      "verifyRtf": 0.2780660865962295,
+      "audioSec": 193.08,
+      "synthSec": 337.594,
+      "at": "2026-12-03T21:32:41.323Z"
+    }
+  ]
+}

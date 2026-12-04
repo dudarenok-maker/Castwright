@@ -1,0 +1,5 @@
+Device records read from device-tokens.json after the two Wi-Fi toggles and the app restart (about 16:25 AEDT):
+E120 emulator legacy | scope= | revoked=
+E120 401 control (hand-written, no scope) | scope= | revoked=True
+E120 401 control (same shape plus scope) | scope=companion | revoked=True
+E120 emulator re-pair | scope=companion | revoked=

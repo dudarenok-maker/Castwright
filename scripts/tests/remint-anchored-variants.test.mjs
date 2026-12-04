@@ -6,8 +6,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 
-import { planRemints } from '../remint-anchored-variants.mjs';
+import { planRemints, resolveQwenDir } from '../remint-anchored-variants.mjs';
 
 // ---------------------------------------------------------------------------
 // planRemints — pure function tests
@@ -82,4 +83,16 @@ test('undefined mintMethod is treated as legacy', () => {
     planRemints([{ voiceId: 'qwen-v_x__sad', mintMethod: undefined }]),
     ['qwen-v_x__sad'],
   );
+});
+
+test('resolveQwenDir: empty or blank QWEN_VOICES_DIR falls back to the workspace default', () => {
+  const want = path.join('/ws', 'voices', 'qwen');
+  assert.equal(resolveQwenDir(undefined, '', '/ws'), want);
+  assert.equal(resolveQwenDir(undefined, '   ', '/ws'), want);
+  assert.equal(resolveQwenDir(undefined, undefined, '/ws'), want);
+});
+
+test('resolveQwenDir: a set QWEN_VOICES_DIR is resolved; an override wins', () => {
+  assert.equal(resolveQwenDir(undefined, 'rel/q', '/ws'), path.resolve('rel/q'));
+  assert.equal(resolveQwenDir('/x', 'rel/q', '/ws'), '/x');
 });

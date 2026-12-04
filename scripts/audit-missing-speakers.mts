@@ -26,7 +26,7 @@
      --json            emit a JSON array of findings (drives the re-run list)
 
    Env overrides:
-     WORKSPACE_DIR             workspace root containing books/ (default: ../audiobook-workspace, then $WORKSPACE_DIR)
+     WORKSPACE_DIR             workspace root containing books/ (WORKSPACE_DIR set in the shell for THIS run wins (a relative value resolves against the cwd); otherwise the folder saved in Settings, then WORKSPACE_DIR in server/.env (relative to server/), then ../castwright-workspace -- the server's own order)
      ROSTER_GUARD_IGNORE_NAMES comma-separated names to ignore (place/org names)
      ROSTER_MIN_HITS_NO_QUOTE / ROSTER_QUOTE_PROXIMITY  tuning (see roster-coverage.ts)
 
@@ -44,12 +44,11 @@ import {
   type MissingSpeaker,
   type HalfStateSpeaker,
 } from '../server/src/analyzer/roster-coverage.js';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
-const WORKSPACE_DIR = resolve(
-  process.env.WORKSPACE_DIR || join(repoRoot, '..', 'audiobook-workspace'),
-);
+const WORKSPACE_DIR = resolveWorkspaceRoot({ serverRoot: join(repoRoot, 'server') });
 
 const argv = process.argv.slice(2);
 const asJson = argv.includes('--json');

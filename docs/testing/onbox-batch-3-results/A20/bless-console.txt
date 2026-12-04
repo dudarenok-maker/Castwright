@@ -1,0 +1,32 @@
+START=2026-12-04T09:39:51.2697081+11:00
+GOLDEN_REBLESS_* set:  ; PYTEST_ADDOPTS=-s
+SMIPID=41436
+> castwright@1.15.0 test:golden-audio
+> node scripts/run-golden-audio.mjs --bless --sidecar-only
+...
+=== golden-audio: sidecar (Suite A) ===
+sssss2026-12-04 09:39:58.2514151 [E:onnxruntime:Default, provider_bridge_ort.cc:2369 onnxruntime::TryGetProviderInfo_CUDA] E:\_work\1\s\onnxruntime\core\session\provider_bridge_ort.cc:1962 onnxruntime::ProviderLibrary::Get [ONNXRuntimeError] : 1 : FAIL : Error loading "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\.venv\Lib\site-packages\onnxruntime\capi\onnxruntime_providers_cuda.dll" which depends on "cudnn64_9.dll" which is missing. (Error 126: "The specified module could not be found.")
+...
+================================== FAILURES ===================================
+__________________________ test_live_instruct_golden __________________________
+tests\golden\test_instruct_golden.py:554: in test_live_instruct_golden
+...
+    _bless(measured)
+tests\golden\test_instruct_golden.py:418: in _bless
+    raise AssertionError(guard_reason)
+E   AssertionError: refusing to bless: tolerances would move beyond epsilon 0.0 (rtf_max: 0.2500) -- was {'identity_cosine_max': 0.15, 'loudness_dbfs_abs': 4.0, 'rtf_max': 1.0}, now {'identity_cosine_max': 0.15, 'loudness_dbfs_abs': 4.0, 'rtf_max': 1.25} -- set GOLDEN_REBLESS_THRESHOLDS=1 to confirm this is intentional
+...
+=========================== short test summary info ===========================
+SKIPPED [1] tests\golden\test_cross_engine_sanity.py:102: Set GOLDEN_COQUI=1 to run the Coqui XTTS sanity check (lazy-loads weights).
+SKIPPED [1] tests\golden\test_cross_engine_sanity.py:116: Set GOLDEN_COQUI=1 to run the Coqui XTTS sanity check (lazy-loads weights).
+SKIPPED [1] tests\golden\test_cross_engine_sanity.py:130: Set GOLDEN_QWEN_VOICE=<voiceId> (an already-designed voice under voices/qwen/) to run the Qwen sanity check.
+SKIPPED [1] tests\golden\test_cross_engine_sanity.py:162: Set GOLDEN_XTTS_CLONE=<voiceUuid> (an already-cloned voice under voices/xtts/) to run the XTTS clone sanity check.
+SKIPPED [1] tests\golden\test_cross_engine_sanity.py:196: Set GOLDEN_XTTS_DESIGNED=<voiceUuid> (a voice cloned from a designed voice's synthetic calibration clip, under voices/xtts/) to run the XTTS designed-voice sanity check.
+SKIPPED [1] tests\golden\test_golden_regression.py:282: GOLDEN_BLESS set ù recorded kokoro-baseline.json (not asserting this run).
+SKIPPED [1] tests\golden\test_golden_regression.py:365: GOLDEN_BLESS set ù content is (re)recorded by the lengths test's bless step.
+
+=== golden-audio summary ===
+  FAIL sidecar (Suite A)
+golden-audio: 1 suite(s) failed.
+END=2026-12-04T09:42:19.7241660+11:00
+EXIT=1

@@ -306,7 +306,7 @@ tar -xzf "$tmp.tar.gz" -C $env:TEMP
 Set-Content "$tmp\bin\deepspeed.bat" "@echo off`r`npython -m deepspeed.launcher.runner %*"
 Set-Content "$tmp\bin\ds_report.bat" "@echo off`r`npython -m deepspeed.env_report %*"
 
-cd C:\Users\dudar\OneDrive\Documents\Claude\Projects\Audiobook-Generator\server\tts-sidecar
+cd C:\Users\you\OneDrive\Documents\Claude\Projects\Audiobook-Generator\server\tts-sidecar
 .\.venv\Scripts\python.exe -m pip install --no-build-isolation $tmp
 
 # 4. Patch transformer_inference op_builder so MSVC link.exe sees cublas.lib + curand.lib.

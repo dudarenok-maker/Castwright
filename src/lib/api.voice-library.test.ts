@@ -4,8 +4,9 @@
    api.mock-state.test.ts's pattern (flipping the env in a test file is too
    late to swap api.* over to the mock branch). */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
+  api,
   mockListVoiceLibrary,
   mockDesignLibraryVoice,
   mockDeleteVoiceLibrary,
@@ -466,7 +467,7 @@ describe('mock assign guards (fs-38 Wave 3c, Task 29)', () => {
           candidateId: 'cand-1',
           consent: undefined as any,
         }),
-      ).rejects.toThrow(/422/);
+      ).rejects.toThrow(/A complete consent record/);
       await expect(
         mockCloneVoice({
           candidateId: 'cand-1',
@@ -484,7 +485,7 @@ describe('mock assign guards (fs-38 Wave 3c, Task 29)', () => {
             permittedUse: 'personal',
           } as any,
         }),
-      ).rejects.toThrow(/422/);
+      ).rejects.toThrow(/A complete consent record/);
       await expect(
         mockCloneVoice({
           candidateId: 'cand-1',
@@ -506,7 +507,7 @@ describe('mock assign guards (fs-38 Wave 3c, Task 29)', () => {
             permittedUse: 'personal',
           },
         }),
-      ).rejects.toThrow(/422/);
+      ).rejects.toThrow(/A complete consent record/);
       await expect(
         mockCloneVoice({
           candidateId: 'cand-1',
@@ -529,7 +530,7 @@ describe('mock assign guards (fs-38 Wave 3c, Task 29)', () => {
             permittedUse: 'commercial' as any,
           },
         }),
-      ).rejects.toThrow(/422/);
+      ).rejects.toThrow(/A complete consent record/);
     });
 
     it('accepts valid self consent without attestedBy', async () => {
@@ -734,5 +735,133 @@ describe('mock voice uuid minting - CSPRNG, #2416 step 4', () => {
     expect(first.voiceUuid).toMatch(/^lib-clone-/);
     expect(second.voiceUuid).toMatch(/^lib-clone-/);
     expect(first.voiceUuid).not.toBe(second.voiceUuid);
+  });
+});
+
+/* #5000 — the real calls (VITE_USE_MOCKS is unset under vitest, so api===real),
+   fetch stubbed as in api-assign-library-voice.test.ts. A failed sample or clone
+   shows the server's sentence, never the raw response body. */
+describe('voice sample / clone failures show the server sentence (#5000)', () => {
+  const SENTENCE = 'Not enough GPU memory for qwen (3072MB) — free VRAM or attach a second GPU.';
+  const stubFailure = (status: number, body: string) =>
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status })));
+  const messageOf = (call: Promise<unknown>) =>
+    call.then(
+      () => 'resolved',
+      (e: Error) => e.message,
+    );
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('sample: a 503 `{ error }` body rejects with exactly that sentence', async () => {
+    stubFailure(503, JSON.stringify({ error: SENTENCE }));
+    const message = await messageOf(api.sampleLibraryVoice('lib-1'));
+    expect(message).toBe(SENTENCE);
+    expect(message).not.toContain('{');
+  });
+
+  it('sample: a 503 `{ code, message, blockers }` body rejects with the message', async () => {
+    stubFailure(503, JSON.stringify({ code: 'no_capacity', message: 'X', blockers: [] }));
+    expect(await messageOf(api.sampleLibraryVoice('lib-1'))).toBe('X');
+  });
+
+  it('sample: a 500 with an empty body rejects with the generic text and status', async () => {
+    stubFailure(500, '');
+    expect(await messageOf(api.sampleLibraryVoice('lib-1'))).toBe(
+      'Voice library sample failed (500).',
+    );
+  });
+
+  it('sample: a 502 with an HTML body rejects with the generic text, not the HTML', async () => {
+    stubFailure(502, '<html><body><h1>502 Bad Gateway</h1></body></html>');
+    expect(await messageOf(api.sampleLibraryVoice('lib-1'))).toBe(
+      'Voice library sample failed (502).',
+    );
+  });
+
+  it('sample: a short plain-text body is shown as the sentence', async () => {
+    stubFailure(500, '  Sidecar is restarting.\n');
+    expect(await messageOf(api.sampleLibraryVoice('lib-1'))).toBe('Sidecar is restarting.');
+  });
+
+  it('sample: a long plain-text body falls back to the generic text', async () => {
+    stubFailure(500, 'stack frame '.repeat(40));
+    expect(await messageOf(api.sampleLibraryVoice('lib-1'))).toBe(
+      'Voice library sample failed (500).',
+    );
+  });
+
+  it('sample: JSON without a sentence falls back to the generic text', async () => {
+    stubFailure(500, JSON.stringify({ code: 'boom', error: '' }));
+    expect(await messageOf(api.sampleLibraryVoice('lib-1'))).toBe(
+      'Voice library sample failed (500).',
+    );
+  });
+
+  it('clone sample: a JSON `{ error }` body rejects with that sentence', async () => {
+    stubFailure(400, JSON.stringify({ error: 'That recording is too short.' }));
+    expect(await messageOf(api.cloneVoiceSample(new FormData()))).toBe(
+      'That recording is too short.',
+    );
+  });
+
+  it('voice clone: a JSON `{ error }` body rejects with that sentence', async () => {
+    stubFailure(422, JSON.stringify({ error: 'A complete consent record is required.' }));
+    const body = {
+      candidateId: 'cand-a',
+      consent: {
+        personName: 'Ana',
+        relationship: 'self' as const,
+        permittedUse: 'personal' as const,
+      },
+    };
+    expect(await messageOf(api.cloneVoice(body))).toBe('A complete consent record is required.');
+  });
+  it('logs the raw body when it falls back, so a gateway fault leaves a diagnostic', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      stubFailure(502, '<html><body><h1>502 Bad Gateway</h1></body></html>');
+      await messageOf(api.sampleLibraryVoice('lib-1'));
+      expect(err).toHaveBeenCalledTimes(1);
+      expect(String(err.mock.calls[0][0])).toContain('<h1>502 Bad Gateway</h1>');
+      expect(String(err.mock.calls[0][0])).toContain('502');
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it('does not log when the body already gave a sentence', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      stubFailure(503, JSON.stringify({ error: SENTENCE }));
+      await messageOf(api.sampleLibraryVoice('lib-1'));
+      expect(err).not.toHaveBeenCalled();
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it('design: a 503 `{ error }` body rejects with that sentence, not the JSON', async () => {
+    stubFailure(503, JSON.stringify({ error: SENTENCE }));
+    expect(await messageOf(api.designLibraryVoice({ persona: 'warm' } as never))).toBe(SENTENCE);
+  });
+
+  it('redesign: a 503 `{ error }` body rejects with that sentence, not the JSON', async () => {
+    stubFailure(503, JSON.stringify({ error: SENTENCE }));
+    expect(await messageOf(api.redesignLibraryVoice('lib-1', { persona: 'warm' }))).toBe(SENTENCE);
+  });
+
+  it('redesign: an HTML body rejects with the generic text and status', async () => {
+    stubFailure(502, '<html>bad gateway</html>');
+    expect(await messageOf(api.redesignLibraryVoice('lib-1', { persona: 'warm' }))).toBe(
+      'Voice library redesign failed (502).',
+    );
+  });
+
+  it('engine retry: a 503 `{ error }` body rejects with that sentence, not the JSON', async () => {
+    stubFailure(503, JSON.stringify({ error: SENTENCE }));
+    expect(await messageOf(api.retryCloneEngine('lib-1', 'qwen'))).toBe(SENTENCE);
   });
 });

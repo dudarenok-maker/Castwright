@@ -319,9 +319,11 @@ form above, not "`language=[…]` reached the model":
 3. **C-17** (designed-voice self-heal preserves persona) is already owed on
    register row A1 and lives in this exact path — run it in the same session.
 
-Folding these into A1 changes its "16 of 60" heading and the glance-table total
-(`onbox-acceptance-register.md:86, 97`); `npm run check:onbox-register` verifies
-that arithmetic, and the live HTML twin moves in the same PR.
+Folding these into A1 changes its "N of M run" count heading (the `### A1 ·`
+heading under [Group A](../testing/onbox-acceptance-register.md#group-a--the-gpu-box))
+and the [At a glance](../testing/onbox-acceptance-register.md#at-a-glance) table
+total; `npm run check:onbox-register` verifies that arithmetic, and the live
+HTML twin moves in the same PR.
 
 ### Manual acceptance walkthrough
 

@@ -79,7 +79,7 @@ owner: null
 
 ## Known multi-model gaps after this ship
 
-Per the [packaging multi-model-gap memory](../../C:%5CUsers%5Cdudar%5C.claude%5Cprojects%5CC--Claude-Projects-Audiobook-Generator%5Cmemory%5CMEMORY.md): this plan does NOT close every gap. Remaining gaps a fresh deployer must work around:
+Per the [packaging multi-model-gap memory](../../C:%5CUsers%5Cyou%5C.claude%5Cprojects%5CC--Claude-Projects-Audiobook-Generator%5Cmemory%5CMEMORY.md): this plan does NOT close every gap. Remaining gaps a fresh deployer must work around:
 
 1. **Kokoro v1 weights** are still bundled via plan 49's `install-kokoro.{ps1,sh}` — eager-loaded at sidecar startup; no in-app affordance to re-install if the weights file is deleted. (Wake when: deployers report deletion-and-re-install confusion.)
 2. **Coqui XTTS v2 install is script-driven, not in-app** — the Account → Models card surfaces the script paths and the command but does not run them via a button. Reason: the script needs the sidecar venv's Python on PATH, which the Node server can't reliably locate from an arbitrary install location. The script itself handles that, but spawning it from the UI is a follow-up. Workaround: deployer runs the script from the release bundle once. The on-disk pre-fetch is OPTIONAL — XTTS auto-downloads on first synth call anyway, so this is only a "skip the first-synth wait" affordance.

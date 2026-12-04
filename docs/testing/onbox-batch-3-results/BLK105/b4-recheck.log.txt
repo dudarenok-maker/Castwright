@@ -1,0 +1,24 @@
+2026-11-29T04:03:04.932Z server before: listener pid=54636 started=2026-11-29T14:36:40.8386879+11:00
+2026-11-29T04:03:05.193Z portable ffmpeg.exe before: "ffmpeg version 4.4.1-essentials_build-www.gyan.dev Copyright (c) 2000-2021 the FFmpeg developers" sha256=8436760AF8F81C95EFF92D854A7684E6D3CEDB872888420359FC45C8EB2664AC
+2026-11-29T04:03:08.497Z before readiness.ready=true blockers.ffmpeg={"status":"warn","cause":"ffmpeg-too-old","message":"ffmpeg 4.4 is older than Castwright supports (6.0+).","remediation":"Castwright is tested against ffmpeg 6.0 and newer — the audio pipeline parses ffmpeg's loudness output, which changes between versions. Upgrade ffmpeg, then click Recheck."}
+2026-11-29T04:03:08.500Z before diagnostics.overall=warn ffmpeg={"id":"ffmpeg","label":"ffmpeg / ffprobe","status":"warn","detail":"both present · ffmpeg 4.4 — older than the supported 6.0+"}
+2026-11-29T04:04:23.460Z before swap, wizard: outdated=1 ready=0 missing=0
+2026-11-29T04:04:23.506Z before swap, admin: row={"status":"warn","text":"ffmpeg / ffprobe both present · ffmpeg 4.4 — older than the supported 6.0+"} dot={"status":"warn","bg":"oklch(0.769 0.188 70.08)","cls":"inline-block w-2 h-2 rounded-full bg-amber-500","label":"Admin — warnings present"}
+2026-11-29T04:04:26.488Z CONTROL (old ffmpeg still in place) clicked Re-check: new readiness requests=1 (includes the layout's own poll if one fired) response ready=true sidecar=pass/pass ffmpeg=warn/ffmpeg-too-old tts=pass/pass analyzer=warn/pass
+2026-11-29T04:04:26.619Z CONTROL wizard after Re-check: outdated=1 ready=0 missing=0
+2026-11-29T04:04:27.337Z replace succeeded on attempt 1
+2026-11-29T04:04:27.366Z SWAP done: copied %USERPROFILE%\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.1.1-full_build\bin\ffmpeg.exe -> %USERPROFILE%\AppData\Local\Temp\ffmpeg44-4930-20261129-032713\ffmpeg-4.4.1-essentials_build\bin\ffmpeg.exe
+2026-11-29T04:04:30.678Z portable ffmpeg.exe after: "ffmpeg version 8.1.1-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers" sha256=09948D4CDD0650DA6FF5A87577469F2A218DC2615AE379F8F734D24C49DE0F73 ; system ffmpeg sha256 unchanged=true (09948D4CDD0650DA6FF5A87577469F2A218DC2615AE379F8F734D24C49DE0F73)
+2026-11-29T04:04:30.717Z after swap, before click, wizard (no auto-flip expected): outdated=1 ready=0 missing=0
+2026-11-29T04:04:35.282Z AFTER SWAP clicked Re-check: new readiness requests=1 (includes the layout's own poll if one fired) response ready=true sidecar=pass/pass ffmpeg=pass/pass tts=pass/pass analyzer=warn/pass
+2026-11-29T04:04:38.788Z AFTER SWAP wizard: outdated=0 ready=1 missing=0
+2026-11-29T04:04:38.795Z AFTER SWAP ready card text: Audio assembly ready ffmpeg is installed on this machine — Castwright can assemble finished audiobooks.
+2026-11-29T04:04:38.924Z AFTER SWAP summary row data-status=ok text="Audio assembly ffmpeg installed Review ›" aria="Audio assembly: ready"
+2026-11-29T04:04:55.194Z AFTER SWAP admin row ok at +28s after swap (own 30 s poll, no reload): {"status":"ok","text":"ffmpeg / ffprobe both present · ffmpeg 8.1"}
+2026-11-29T04:04:55.846Z AFTER SWAP admin dot ok at +28s after swap: {"status":"ok","bg":"oklch(0.723 0.219 149.579)","cls":"inline-block w-2 h-2 rounded-full bg-green-500","label":"Admin — all systems healthy"}
+2026-11-29T04:05:16.306Z AFTER SWAP wizard-tab dot: {"status":"ok","bg":"oklch(0.723 0.219 149.579)","cls":"inline-block w-2 h-2 rounded-full bg-green-500","label":"Admin — all systems healthy"}
+2026-11-29T04:05:16.308Z page load events since before the swap: wizard=0 admin=0
+2026-11-29T04:05:20.162Z after readiness.ready=true blockers.ffmpeg={"status":"pass","cause":"pass","message":"ffmpeg and ffprobe are both installed.","remediation":""}
+2026-11-29T04:05:20.164Z after diagnostics.overall=ok ffmpeg={"id":"ffmpeg","label":"ffmpeg / ffprobe","status":"ok","detail":"both present · ffmpeg 8.1"}
+2026-11-29T04:05:28.679Z server after: listener pid=54636 started=2026-11-29T14:36:40.8386879+11:00
+2026-11-29T04:05:28.979Z browser closed

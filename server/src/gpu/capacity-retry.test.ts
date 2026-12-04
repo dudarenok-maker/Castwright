@@ -1401,10 +1401,13 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     health: Record<string, unknown>;
     kokoroPreload: boolean;
     generationActive: boolean;
+    engine?: string;
+    isRenderSynth?: boolean;
+    repairOnly?: boolean;
   }): Promise<string> {
     setProbeSidecarHealthProvider(async () => opts.health);
     const err = await withCapacityRetry(async () => noCapacityResponse(6_144, 'cuda:0'), {
-      engine: 'qwen',
+      engine: opts.engine ?? 'qwen',
       capacityProbe: { read: async () => fakeDevices('cuda:0', 100) },
       analyzerEvictWouldHelp: async () => false,
       evictEndpoints: async () => ({ attempted: 0, unloaded: 0 }),
@@ -1412,6 +1415,8 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
       evictIdleTts: async () => false,
       isKokoroPreloadOn: () => opts.kokoroPreload,
       isGenerationKnownActive: () => opts.generationActive,
+      ...(opts.isRenderSynth ? { isRenderSynth: true } : {}),
+      ...(opts.repairOnly ? { isRepairOnlyKnownActive: () => true } : {}),
       pollMs: 0,
       maxAttempts: 2,
     }).catch((e: unknown) => e);
@@ -1427,6 +1432,65 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     });
     expect(msg).not.toMatch(/Preload Kokoro/);
     expect(msg).toMatch(/Kokoro is loaded — Press "Stop Kokoro"/);
+  });
+
+  it('#5000: names a loaded Coqui XTTS in the give-up message', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true },
+      kokoroPreload: false,
+      generationActive: false,
+    });
+    expect(msg).toContain('Coqui XTTS is loaded');
+  });
+
+  it('#5000: a Coqui on the CPU holds no VRAM — not named, the generic free-VRAM line stays', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true, devices: { coqui: 'cpu' } },
+      kokoroPreload: false,
+      generationActive: false,
+    });
+    expect(msg).not.toContain('Coqui');
+    expect(msg).toContain('free VRAM or attach a second GPU');
+  });
+
+  it('#5000: a refused Coqui op is never told to stop Coqui and is told to wait if it is busy', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true, devices: { coqui: 'cuda' } },
+      kokoroPreload: false,
+      generationActive: false,
+      engine: 'coqui',
+    });
+    expect(msg).toContain('Coqui XTTS is loaded');
+    expect(msg).not.toContain('Stop Coqui XTTS');
+    expect(msg).toContain('wait for it to finish');
+  });
+
+  it('#5000: a refused Coqui op with Coqui idle still says to free memory used by other programs or attach a second GPU', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true, devices: { coqui: 'cuda' } },
+      kokoroPreload: false,
+      generationActive: false,
+      engine: 'coqui',
+    });
+    expect(msg).toContain('Coqui XTTS is loaded');
+    expect(msg).not.toContain('Stop Coqui XTTS');
+    expect(msg).toContain('free graphics memory used by other programs');
+    expect(msg).toContain('attach a second GPU');
+  });
+
+  it('#5000: a Coqui splice/QA repair refused for memory is not told to wait for itself', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true, devices: { coqui: 'cuda' } },
+      kokoroPreload: false,
+      generationActive: true,
+      engine: 'coqui',
+      isRenderSynth: true,
+      repairOnly: true,
+    });
+    expect(msg).toContain('Coqui XTTS is loaded');
+    expect(msg).not.toContain('repair is in progress');
+    expect(msg).not.toContain('Stop Coqui XTTS');
+    expect(msg).toContain('free graphics memory used by other programs');
   });
 
   it('keeps the Preload Kokoro remedy when the setting really is on', async () => {

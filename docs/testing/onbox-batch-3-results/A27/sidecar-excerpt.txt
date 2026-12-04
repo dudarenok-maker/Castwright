@@ -1,0 +1,117 @@
+4542: 2026-12-04 09:29:26.146 [sidecar] sidecar memory: rss=6163MB committed=35714MB (peak 35714MB) vram_reserved=1917/8585MB (peak 1917MB)
+4543: 2026-12-04 10:10:21.496 [sidecar] parent watch armed: server pid=25152 (start_ms=1796339415382, grace 15s)
+4544: INFO:     Started server process [40916]
+4551: 2026-12-04 10:10:25.505 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+4554: 2026-12-04 10:10:46.627 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+4556: 2026-12-04 10:10:46.627 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+4557: INFO:     Application startup complete.
+4558: INFO:     Uvicorn running on http://127.0.0.1:9130 (Press CTRL+C to quit)
+4559: 2026-12-04 10:11:25.584 [sidecar] sidecar memory: rss=1388MB committed=3086MB (peak 3087MB) vram_reserved=0/8585MB (peak 0MB)
+4571: 2026-12-04 10:12:25.597 [sidecar] sidecar memory: rss=1394MB committed=3097MB (peak 3097MB) vram_reserved=2/8585MB (peak 2MB)
+4580: 2026-12-04 10:12:33.879 [sidecar] Qwen Base loaded.
+4583: 2026-12-04 10:12:43.080 [sidecar] qwen synth: voice=qwen-8434989a52184d08be265 text_len=23 cache=miss load_ms=201.2 gen_ms=9201 audio_ms=2320 rtf=3.97
+4586: 2026-12-04 10:13:26.034 [sidecar] sidecar memory: rss=11237MB committed=17206MB (peak 17206MB) vram_reserved=3198/8585MB (peak 3198MB)
+4588: 2026-12-04 10:13:44.556 [sidecar] qwen batch synth: model=0.6b items=32 voices=5 text_len=852 load_ms=22.2 gen_ms=61436 audio_ms=71440 rtf=0.86
+4591: 2026-12-04 10:13:59.977 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+4594: 2026-12-04 10:14:26.531 [sidecar] sidecar memory: rss=17650MB committed=24376MB (peak 24376MB) vram_reserved=1917/8585MB (peak 3198MB)
+4598: 2026-12-04 10:14:49.844 [sidecar] Coqui ready — 58 speakers in manifest.
+4599: 2026-12-04 10:15:24.745 [sidecar] qwen synth: voice=qwen-zqBeRyfhFyfS5CUHhZ_6u text_len=287 cache=hit load_ms=0.2 gen_ms=100138 audio_ms=17680 rtf=5.66
+4602: 2026-12-04 10:15:27.088 [sidecar] sidecar memory: rss=16535MB committed=25335MB (peak 25335MB) vram_reserved=4232/8585MB (peak 4232MB)
+4604: 2026-12-04 10:15:51.394 [sidecar] parent watch armed: server pid=39344 (start_ms=1796339740547, grace 15s)
+4605: INFO:     Started server process [29784]
+4612: 2026-12-04 10:15:57.664 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+4615: 2026-12-04 10:16:31.231 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+4617: 2026-12-04 10:16:31.231 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+4618: INFO:     Application startup complete.
+4619: INFO:     Uvicorn running on http://127.0.0.1:9130 (Press CTRL+C to quit)
+4639: 2026-12-04 10:16:54.485 [sidecar] Qwen 1.7B-Base loaded.
+4640: 2026-12-04 10:16:56.649 [sidecar] Derived 1.7B-native prompt for voice 'qwen-8434989a52184d08be265' (saved C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\voices\qwen\qwen-8434989a52184d08be265__1.7b.pt).
+4643: 2026-12-04 10:16:57.801 [sidecar] sidecar memory: rss=3650MB committed=10013MB (peak 10013MB) vram_reserved=3920/8585MB (peak 3920MB)
+4644: 2026-12-04 10:17:11.660 [sidecar] qwen synth (1.7b): voice=qwen-8434989a52184d08be265 text_len=23 cache=miss load_ms=2168.3 gen_ms=15008 audio_ms=2960 rtf=5.07
+4645: 2026-12-04 10:17:13.094 [sidecar] Derived 1.7B-native prompt for voice 'qwen-CfWa7-c06HSoRm3XnKPDL' (saved C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\voices\qwen\qwen-CfWa7-c06HSoRm3XnKPDL__1.7b.pt).
+4646: 2026-12-04 10:17:14.902 [sidecar] Derived 1.7B-native prompt for voice 'qwen-Yf9Az93C-7piDUkZByxMa' (saved C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\voices\qwen\qwen-Yf9Az93C-7piDUkZByxMa__1.7b.pt).
+4647: 2026-12-04 10:17:15.996 [sidecar] Derived 1.7B-native prompt for voice 'qwen-zqBeRyfhFyfS5CUHhZ_6u' (saved C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\voices\qwen\qwen-zqBeRyfhFyfS5CUHhZ_6u__1.7b.pt).
+4648: 2026-12-04 10:17:16.934 [sidecar] Derived 1.7B-native prompt for voice 'qwen-ckkkmPIa-mYRayAkrFF__' (saved C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\voices\qwen\qwen-ckkkmPIa-mYRayAkrFF____1.7b.pt).
+4651: 2026-12-04 10:17:57.808 [sidecar] sidecar memory: rss=10411MB committed=18632MB (peak 18632MB) vram_reserved=5746/8585MB (peak 5746MB)
+4653: 2026-12-04 10:18:20.254 [sidecar] qwen batch synth: model=1.7b items=32 voices=5 text_len=852 load_ms=5249.9 gen_ms=63320 audio_ms=66160 rtf=0.96
+4656: 2026-12-04 10:18:58.301 [sidecar] sidecar memory: rss=15838MB committed=22039MB (peak 22039MB) vram_reserved=3974/8585MB (peak 5746MB)
+4658: 2026-12-04 10:19:37.772 [sidecar] qwen synth (1.7b): voice=qwen-zqBeRyfhFyfS5CUHhZ_6u text_len=287 cache=hit load_ms=0.2 gen_ms=77488 audio_ms=15600 rtf=4.97
+4661: 2026-12-04 10:19:58.676 [sidecar] sidecar memory: rss=13979MB committed=23103MB (peak 23103MB) vram_reserved=4784/8585MB (peak 4784MB)
+4663: 2026-12-04 10:20:52.715 [sidecar] qwen batch synth: model=1.7b items=14 voices=4 text_len=1586 load_ms=1.2 gen_ms=74918 audio_ms=100880 rtf=0.74
+4664: 2026-12-04 10:20:59.003 [sidecar] sidecar memory: rss=14949MB committed=23660MB (peak 23660MB) vram_reserved=5184/8585MB (peak 5184MB)
+4668: 2026-12-04 10:21:15.103 [sidecar] qwen synth (1.7b): voice=qwen-8434989a52184d08be265 text_len=22 cache=hit load_ms=0.1 gen_ms=13196 audio_ms=2400 rtf=5.50
+4669: 2026-12-04 10:21:16.236 [sidecar] Derived 1.7B-native prompt for voice 'qwen-33CakP6PYpO7Fx1onLocy' (saved C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\voices\qwen\qwen-33CakP6PYpO7Fx1onLocy__1.7b.pt).
+4670: 2026-12-04 10:21:17.272 [sidecar] Derived 1.7B-native prompt for voice 'qwen-Xh_KH1a_L0c6FA5-jOEir' (saved C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\voices\qwen\qwen-Xh_KH1a_L0c6FA5-jOEir__1.7b.pt).
+4671: 2026-12-04 10:21:18.304 [sidecar] Derived 1.7B-native prompt for voice 'qwen-YIgNcZR8eM36psI9RTxq1' (saved C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\voices\qwen\qwen-YIgNcZR8eM36psI9RTxq1__1.7b.pt).
+4672: 2026-12-04 10:21:20.919 [sidecar] Derived 1.7B-native prompt for voice 'qwen-hxgDowSIHHq0fWK-yYBOw' (saved C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\voices\qwen\qwen-hxgDowSIHHq0fWK-yYBOw__1.7b.pt).
+4675: 2026-12-04 10:21:59.476 [sidecar] sidecar memory: rss=16170MB committed=25181MB (peak 25181MB) vram_reserved=5681/8585MB (peak 5681MB)
+4677: 2026-12-04 10:22:14.885 [sidecar] qwen batch synth: model=1.7b items=32 voices=9 text_len=945 load_ms=5803.6 gen_ms=53961 audio_ms=71840 rtf=0.75
+4678: 2026-12-04 10:22:15.995 [sidecar] Derived 1.7B-native prompt for voice 'qwen-lTt50HWk5aBulSD-cdyK7' (saved C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\voices\qwen\qwen-lTt50HWk5aBulSD-cdyK7__1.7b.pt).
+4681: 2026-12-04 10:22:59.941 [sidecar] sidecar memory: rss=16193MB committed=24945MB (peak 25181MB) vram_reserved=5423/8585MB (peak 5681MB)
+4683: 2026-12-04 10:24:00.301 [sidecar] sidecar memory: rss=15710MB committed=25347MB (peak 25347MB) vram_reserved=5732/8585MB (peak 5732MB)
+4685: 2026-12-04 10:24:03.060 [sidecar] qwen batch synth: model=1.7b items=17 voices=4 text_len=2881 load_ms=1083.3 gen_ms=107063 audio_ms=170400 rtf=0.63
+4688: 2026-12-04 10:25:01.001 [sidecar] sidecar memory: rss=14621MB committed=23843MB (peak 25347MB) vram_reserved=4205/8585MB (peak 5732MB)
+4690: 2026-12-04 10:25:46.348 [sidecar] qwen batch synth: model=1.7b items=3 voices=1 text_len=775 load_ms=1.0 gen_ms=103204 audio_ms=46480 rtf=2.22
+4693: 2026-12-04 10:26:01.409 [sidecar] sidecar memory: rss=14838MB committed=25227MB (peak 25227MB) vram_reserved=5593/8585MB (peak 5593MB)
+4695: 2026-12-04 10:27:01.731 [sidecar] sidecar memory: rss=14879MB committed=25944MB (peak 25944MB) vram_reserved=6291/8585MB (peak 6291MB)
+4697: 2026-12-04 10:27:24.348 [sidecar] qwen batch synth: model=1.7b items=26 voices=6 text_len=2889 load_ms=2.7 gen_ms=97976 audio_ms=183920 rtf=0.53
+4698: 2026-12-04 10:27:26.124 [sidecar] Derived 1.7B-native prompt for voice 'qwen-INvmcHPuey_0N8b_4QEKc' (saved C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\voices\qwen\qwen-INvmcHPuey_0N8b_4QEKc__1.7b.pt).
+4701: 2026-12-04 10:28:02.386 [sidecar] sidecar memory: rss=16160MB committed=27130MB (peak 27130MB) vram_reserved=6346/8585MB (peak 6346MB)
+4703: 2026-12-04 10:28:48.931 [sidecar] qwen batch synth: model=1.7b items=32 voices=10 text_len=2285 load_ms=1712.4 gen_ms=82796 audio_ms=156240 rtf=0.53
+4706: 2026-12-04 10:29:02.928 [sidecar] sidecar memory: rss=16181MB committed=26407MB (peak 27130MB) vram_reserved=5601/8585MB (peak 6346MB)
+4708: 2026-12-04 10:29:33.124 [sidecar] qwen batch synth: model=1.7b items=32 voices=8 text_len=436 load_ms=2.5 gen_ms=44143 audio_ms=40560 rtf=1.09
+4711: 2026-12-04 10:30:03.406 [sidecar] sidecar memory: rss=14542MB committed=26698MB (peak 26698MB) vram_reserved=5899/8585MB (peak 5899MB)
+4713: 2026-12-04 10:30:35.343 [sidecar] qwen batch synth: model=1.7b items=32 voices=8 text_len=1424 load_ms=3.5 gen_ms=62194 audio_ms=98320 rtf=0.63
+4714: 2026-12-04 10:31:03.906 [sidecar] sidecar memory: rss=14834MB committed=25003MB (peak 26698MB) vram_reserved=4037/8585MB (peak 5899MB)
+4718: 2026-12-04 10:31:49.386 [sidecar] qwen synth (1.7b): voice=qwen-8434989a52184d08be265 text_len=23 cache=hit load_ms=0.2 gen_ms=16243 audio_ms=3200 rtf=5.08
+4721: 2026-12-04 10:32:04.353 [sidecar] sidecar memory: rss=14872MB committed=26365MB (peak 26365MB) vram_reserved=5381/8585MB (peak 5381MB)
+4723: 2026-12-04 10:32:49.699 [sidecar] sidecar reserved VRAM 7881MB crossed the SOFT recycle threshold 7727MB (hard ceiling 8414MB, card 8585MB) — surfacing recycle_pending so the server recycles at the next chapter boundary before the pool spills into host RAM. No exit here.
+4724: 2026-12-04 10:33:05.103 [sidecar] sidecar memory: rss=14598MB committed=28829MB (peak 28829MB) vram_reserved=7881/8585MB (peak 7881MB)
+4726: 2026-12-04 10:34:05.965 [sidecar] sidecar memory: rss=19280MB committed=32923MB (peak 32924MB) vram_reserved=4018/8585MB (peak 7881MB)
+4728: 2026-12-04 10:34:33.017 [sidecar] qwen batch synth: model=1.7b items=32 voices=1 text_len=4880 load_ms=3.9 gen_ms=174138 audio_ms=327840 rtf=0.53
+4731: 2026-12-04 10:35:06.829 [sidecar] sidecar memory: rss=12642MB committed=26824MB (peak 38235MB) vram_reserved=5792/8585MB (peak 5792MB)
+4733: 2026-12-04 10:35:42.931 [sidecar] qwen batch synth: model=1.7b items=32 voices=5 text_len=852 load_ms=3.9 gen_ms=233529 audio_ms=66480 rtf=3.51
+4736: 2026-12-04 10:36:07.561 [sidecar] sidecar memory: rss=13868MB committed=25124MB (peak 26824MB) vram_reserved=4085/8585MB (peak 5792MB)
+4738: 2026-12-04 10:37:07.952 [sidecar] sidecar memory: rss=13637MB committed=25165MB (peak 25165MB) vram_reserved=4115/8585MB (peak 4115MB)
+4740: 2026-12-04 10:37:12.191 [sidecar] qwen synth (1.7b): voice=qwen-zqBeRyfhFyfS5CUHhZ_6u text_len=287 cache=hit load_ms=0.9 gen_ms=89218 audio_ms=18720 rtf=4.77
+4743: 2026-12-04 10:38:08.321 [sidecar] sidecar memory: rss=14106MB committed=26272MB (peak 26292MB) vram_reserved=5153/8585MB (peak 5153MB)
+4745: 2026-12-04 10:38:18.755 [sidecar] qwen batch synth: model=1.7b items=14 voices=4 text_len=1586 load_ms=1.8 gen_ms=66551 audio_ms=98320 rtf=0.68
+4746: 2026-12-04 10:38:27.576 [sidecar] sidecar committed memory 25236MB breached the restart limit 25236MB — draining 0 in-flight synth (grace 180000ms) then self-exiting (code 43) so the server respawns a fresh process. Completed chapters are skipped (srv-16); the in-flight chapter finishes here or is re-rendered by the server (srv-17c). Raise the ceiling to recycle less often.
+4747: 2026-12-04 10:38:27.579 [sidecar] sidecar recycle: in-flight synth drained — self-exiting now.
+4748: 2026-12-04 10:38:37.273 [sidecar] parent watch armed: server pid=39344 (start_ms=1796339740547, grace 15s)
+4749: INFO:     Started server process [25580]
+4756: 2026-12-04 10:38:45.636 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+4758: 2026-12-04 10:39:45.787 [sidecar] sidecar memory: rss=1303MB committed=3002MB (peak 3002MB) vram_reserved=0/8585MB (peak 0MB)
+4760: 2026-12-04 10:39:52.371 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+4762: 2026-12-04 10:39:52.371 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+4763: INFO:     Application startup complete.
+4764: INFO:     Uvicorn running on http://127.0.0.1:9130 (Press CTRL+C to quit)
+4784: 2026-12-04 10:40:10.454 [sidecar] Qwen 1.7B-Base loaded.
+4787: 2026-12-04 10:40:23.213 [sidecar] qwen synth (1.7b): voice=qwen-8434989a52184d08be265 text_len=22 cache=miss load_ms=60.6 gen_ms=12698 audio_ms=2320 rtf=5.47
+4790: 2026-12-04 10:40:45.913 [sidecar] sidecar memory: rss=4721MB committed=12602MB (peak 12602MB) vram_reserved=5734/8585MB (peak 5734MB)
+4791: 2026-12-04 10:41:16.273 [sidecar] qwen batch synth: model=1.7b items=32 voices=9 text_len=945 load_ms=282.0 gen_ms=52758 audio_ms=69520 rtf=0.76
+4794: 2026-12-04 10:41:45.986 [sidecar] sidecar memory: rss=15300MB committed=23550MB (peak 23550MB) vram_reserved=5849/8585MB (peak 5849MB)
+4796: 2026-12-04 10:42:46.390 [sidecar] sidecar memory: rss=15723MB committed=25918MB (peak 25918MB) vram_reserved=7653/8585MB (peak 7653MB)
+4798: 2026-12-04 10:43:47.051 [sidecar] sidecar memory: rss=23037MB committed=32199MB (peak 32200MB) vram_reserved=3959/8585MB (peak 7653MB)
+4800: 2026-12-04 10:44:01.481 [sidecar] qwen batch synth: model=1.7b items=32 voices=1 text_len=5671 load_ms=3.9 gen_ms=217875 audio_ms=379760 rtf=0.57
+4803: 2026-12-04 10:44:47.538 [sidecar] sidecar memory: rss=14596MB committed=24920MB (peak 32199MB) vram_reserved=5417/8585MB (peak 5417MB)
+4805: 2026-12-04 10:45:47.952 [sidecar] sidecar memory: rss=15116MB committed=25718MB (peak 25718MB) vram_reserved=5945/8585MB (peak 5945MB)
+4807: 2026-12-04 10:45:49.592 [sidecar] qwen batch synth: model=1.7b items=17 voices=4 text_len=2881 load_ms=47.6 gen_ms=273218 audio_ms=168800 rtf=1.62
+4810: 2026-12-04 10:46:48.570 [sidecar] sidecar reserved VRAM 8309MB crossed the SOFT recycle threshold 7727MB (hard ceiling 8414MB, card 8585MB) — surfacing recycle_pending so the server recycles at the next chapter boundary before the pool spills into host RAM. No exit here.
+4811: 2026-12-04 10:46:48.570 [sidecar] sidecar memory: rss=14721MB committed=28110MB (peak 28110MB) vram_reserved=8309/8585MB (peak 8309MB)
+4813: 2026-12-04 10:47:18.980 [sidecar] sidecar reserved VRAM 8437MB breached the restart limit 8414MB — draining 2 in-flight synth (grace 180000ms) then self-exiting (code 43) so the server respawns a fresh process. Completed chapters are skipped (srv-16); the in-flight chapter finishes here or is re-rendered by the server (srv-17c). Raise the ceiling to recycle less often.
+4814: 2026-12-04 10:49:23.754 [sidecar] qwen batch synth: model=1.7b items=32 voices=1 text_len=6487 load_ms=4.5 gen_ms=311282 audio_ms=427280 rtf=0.73
+4817: 2026-12-04 10:50:19.173 [sidecar] sidecar recycle: drain grace 180000ms expired with 1 synth still in-flight — self-exiting anyway (the server re-renders the in-flight chapter).
+4818: 2026-12-04 10:50:28.530 [sidecar] parent watch armed: server pid=39344 (start_ms=1796339740547, grace 15s)
+4819: INFO:     Started server process [29724]
+4826: 2026-12-04 10:50:36.790 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+4828: 2026-12-04 10:51:36.973 [sidecar] sidecar memory: rss=1295MB committed=2994MB (peak 2994MB) vram_reserved=0/8585MB (peak 0MB)
+4830: 2026-12-04 10:51:43.600 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+4832: 2026-12-04 10:51:43.600 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+4833: INFO:     Application startup complete.
+4834: INFO:     Uvicorn running on http://127.0.0.1:9130 (Press CTRL+C to quit)
+4854: 2026-12-04 10:52:00.786 [sidecar] Qwen 1.7B-Base loaded.
+4857: 2026-12-04 10:52:37.391 [sidecar] sidecar memory: rss=3442MB committed=9437MB (peak 9437MB) vram_reserved=4125/8585MB (peak 4125MB)
+4858: 2026-12-04 10:53:30.378 [sidecar] qwen batch synth: model=1.7b items=3 voices=1 text_len=775 load_ms=16267.8 gen_ms=89526 audio_ms=44400 rtf=2.02
+4861: 2026-12-04 10:53:37.453 [sidecar] sidecar memory: rss=4422MB committed=11754MB (peak 11754MB) vram_reserved=5400/8585MB (peak 5400MB)
+4862: 2026-12-04 10:54:37.521 [sidecar] sidecar memory: rss=11259MB committed=20947MB (peak 20947MB) vram_reserved=6164/8585MB (peak 6164MB)

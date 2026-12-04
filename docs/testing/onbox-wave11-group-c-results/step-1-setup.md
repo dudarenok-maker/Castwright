@@ -70,7 +70,7 @@ exactly one device — `CUDA0`, `pci_id=0000:05:00.0`, `description="NVIDIA GeFo
 
 - Pinned instance: PID **48020**, listening on `127.0.0.1:11435`.
 - Log: `%OE_RUN_SCRATCH%\ollama-pinned.log` (`%OE_RUN_SCRATCH%` =
-  `C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-2896-20260904-231323`).
+  `C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-2896-20260904-231323`).
 - Launch script: `%OE_RUN_SCRATCH%\ollama-pinned-launch.ps1`.
 
 **Confirmed empirically, not just from the launch command** (per the issue's own instruction):

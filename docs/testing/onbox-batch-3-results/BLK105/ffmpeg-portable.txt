@@ -1,0 +1,16 @@
+Portable below-floor ffmpeg used by this run (deleted afterwards)
+source: https://github.com/GyanD/codexffmpeg/releases/download/4.4.1/ffmpeg-4.4.1-essentials_build.zip
+zip size: 78876161 bytes (matches the release asset size; the release publishes no checksum for it)
+zip sha256:         11AD81790ACE076C6B1AF628F4E4FCCA1D5ED84D000263FB7AFA62EEF1EAAF78
+bin\ffmpeg.exe:     77399040 bytes sha256 8436760AF8F81C95EFF92D854A7684E6D3CEDB872888420359FC45C8EB2664AC
+bin\ffprobe.exe:    77299200 bytes sha256 DFE02B176639E5152749AB906158B3798F60FBEC030EDC3D995E00050F3775A5
+> <dir>\ffmpeg.exe -version  (first line)
+ffmpeg version 4.4.1-essentials_build-www.gyan.dev Copyright (c) 2000-2021 the FFmpeg developers
+> <dir>\ffprobe.exe -version  (first line)
+ffprobe version 4.4.1-essentials_build-www.gyan.dev Copyright (c) 2007-2021 the FFmpeg developers
+directory: %TEMP%\ffmpeg44-4930-20261129-032713 (new, empty before the download, outside every git checkout; only the two binaries above were extracted)
+
+This box's current ffmpeg (copied from, never modified)
+path: %LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.1.1-full_build\bin\ffmpeg.exe
+version: ffmpeg version 8.1.1-full_build-www.gyan.dev
+sha256 before and after the run: 09948D4CDD0650DA6FF5A87577469F2A218DC2615AE379F8F734D24C49DE0F73 (227398656 bytes, mtime 2026-05-04T15:46:34+10:00)
