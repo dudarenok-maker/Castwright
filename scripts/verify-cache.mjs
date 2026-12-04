@@ -1703,8 +1703,8 @@ function killStepChildTree(child, { windows = process.platform === 'win32', tree
 // seconds; the wedged worst case is minutes, not the grace arithmetic alone.
 // That pre-kill delay is accepted deliberately (#3952, owner decision
 // 2026-10-31): it only hits a step that has already timed out, and a shorter or
-// post-kill snapshot would weaken this re-sweep. The span-measuring budget
-// tests stub it (withInstantCensus, #3917); the real-process timeout tests run
+// post-kill snapshot would weaken this re-sweep. The budget tests stub it
+// (withInstantCensus, #3917) for speed; the real-process timeout tests run
 // it under KILL_PATH_BOUND_MS, and C3 times the query itself.
 export const TIMEOUT_RESWEEP_GRACE_MS = 2000;
 export const TIMEOUT_RESWEEP_MAX = 3;
