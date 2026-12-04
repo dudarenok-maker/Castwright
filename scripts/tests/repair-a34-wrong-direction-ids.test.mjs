@@ -1110,22 +1110,21 @@ test('#5050: a probe port raced away between range selection and main() is retri
   const prevLan = process.env.LAN_HTTPS_PORT;
   const racers = [];
   try {
-    // Inject the race: the first selected range gets a live listener bound
-    // inside it after selection, before main() probes (what a concurrent
-    // test did on CI). Later selections are left alone.
+    // Inject the race deterministically: hold a live listener on an
+    // OS-assigned port (no free-then-rebind window) and have the first
+    // selection return a range that covers it, as if a concurrent test had
+    // grabbed a port in the range. Later selections are real.
+    const held = net.createServer();
+    await new Promise((resolve, reject) => {
+      held.once('error', reject);
+      held.listen(0, '127.0.0.1', resolve);
+    });
+    racers.push(held);
+    const heldPort = held.address().port;
     let calls = 0;
     const find = async (size, host) => {
-      const base = await findVerifiedFreeRange(size, host);
       calls += 1;
-      if (calls === 1) {
-        const s = net.createServer();
-        await new Promise((resolve, reject) => {
-          s.once('error', reject);
-          s.listen(base + 2, host, resolve);
-        });
-        racers.push(s);
-      }
-      return base;
+      return calls === 1 ? heldPort - 2 : findVerifiedFreeRange(size, host);
     };
 
     // Zero-book workspace: after a clean probe main refuses with "0 books found".

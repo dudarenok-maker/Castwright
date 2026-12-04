@@ -2623,30 +2623,18 @@ describe('probePortRangeRefused (#2090)', () => {
   });
 
   test('#5050: a port raced away between range selection and the probe is retried on a fresh range, not failed', async () => {
-    // Deterministic stand-in for the CI race: the FIRST selected range gets a
-    // port bound inside it before the probe runs (what a concurrent test did),
-    // the second is left alone. The single-shot shape this replaced reads the
-    // raced range as non-empty; probeIdleRange must move on and pass.
-    const racers = [];
-    let calls = 0;
-    const find = async () => {
-      const base = await findVerifiedFreeRange(AUTO_REBIND_RANGE, '127.0.0.1');
-      calls += 1;
-      if (calls === 1) racers.push(await listenOnPort(base + 3));
-      return base;
-    };
-    const probe = (base) => probePortRangeRefused(base, '127.0.0.1');
-    try {
-      const single = await probe(await find());
-      assert.equal(single.length, 1, 'old single-shot shape sees the raced port as not refused');
-      calls = 0;
-      const { notRefused, seen } = await probeIdleRange({ find, probe });
-      assert.deepEqual(notRefused, []);
-      assert.equal(seen.length, 1, 'exactly the raced attempt was discarded');
-      assert.equal(seen[0].notRefused.length, 1);
-    } finally {
-      await Promise.all(racers.map((s) => new Promise((resolve) => s.close(resolve))));
-    }
+    // Socket-free on purpose: a fake probe stands in for the CI race (a live
+    // port appearing in the first selected range), so nothing here can itself
+    // be raced. The single-shot shape this replaced would have taken the
+    // first attempt's [1003] as the verdict and failed.
+    const bases = [1000, 2000];
+    const { base, notRefused, seen } = await probeIdleRange({
+      find: async () => bases.shift(),
+      probe: async (b) => (b === 1000 ? [1003] : []),
+    });
+    assert.equal(base, 2000);
+    assert.deepEqual(notRefused, []);
+    assert.deepEqual(seen, [{ base: 1000, notRefused: [1003] }]);
   });
 
   test('#5050: a probe that mis-reports every range still fails — retry does not loosen the assertion', async () => {
