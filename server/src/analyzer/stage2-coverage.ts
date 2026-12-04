@@ -125,7 +125,7 @@ function resolveThresholds(override?: Stage2CoverageThresholds): Stage2CoverageT
     attribution both collapsed to ~0 words → ratio 0.00 → flagged "truncated"
     on every retry forever (the 2026-06-15 Russian-book stuck run). English
     behaviour is unchanged (ASCII letters are \p{L}). */
-function words(text: string): string[] {
+export function words(text: string): string[] {
   return (text || '')
     .replace(/\[[^\]]*\]/g, ' ')
     .toLowerCase()
