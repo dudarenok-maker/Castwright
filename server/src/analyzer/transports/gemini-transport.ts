@@ -270,9 +270,10 @@ export class GeminiTransport implements ChatTransport {
         ? config
         : mergeGeminiThinkingConfig(config, reasoningWireFragment('gemini', { model: this.model }, req.reasoning));
     /* #3084 P27, A3 — one flag, read from the thinkingConfig this request actually sends. It gates
-       only the usage.reasoningTokens we report; whether a reported thoughtsTokenCount makes an empty
-       finish a reasoning overflow does not depend on it (#4851: if the model reports thought tokens,
-       it thought, whatever level was requested — see usageReportsThoughts). */
+       the bare usage.reasoningTokens we report. A reported thoughtsTokenCount that comes with a thought
+       part makes an empty finish a reasoning overflow at any level (#4851: the model thought, whatever
+       level was requested — see usageReportsThoughts); a count with no thought part still counts only
+       when this flag is set. */
     const includeThoughts =
       (sentConfig.thinkingConfig as { includeThoughts?: unknown } | undefined)?.includeThoughts === true;
 

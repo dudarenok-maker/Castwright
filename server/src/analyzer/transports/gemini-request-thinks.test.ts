@@ -171,11 +171,14 @@ describe('a Gemini request thinks per its level (P27, N1)', () => {
   });
 });
 
-describe('an empty MAX_TOKENS finish: a reported thoughtsTokenCount is reasoning evidence at any level (G1, #4851)', () => {
-  /* #4851 supersedes P27's "only the request's own level decides": if Gemma reports thought tokens, it
-     thought, whatever level was requested. At `off` Gemma still sends an empty `{text:'',thought:true}`
-     placeholder first (raw-stream-minimal-64.txt), so that is the real shape; the same finish with no
-     placeholder or no count stays a truncation and keeps the #528 split recovery. */
+describe('an empty MAX_TOKENS finish: a reported thoughtsTokenCount that comes with a thought part is reasoning evidence at any level (G1, #4851)', () => {
+  /* #4851 supersedes P27's "only the request's own level decides" for a count that arrives with a thought
+     part: then the model thought, whatever level was requested. At `off` Gemma sends an empty
+     `{text:'',thought:true}` placeholder first (raw-stream-minimal-64.txt); that placeholder is the real
+     part, and no E111 capture at `off` reports thoughtsTokenCount, so placeholder plus count is a pinned
+     rule, not a captured shape. A bare count with no thought part still counts only on a request that
+     asked for thoughts (includeThoughts); a placeholder with no count stays a truncation and keeps the
+     #528 split recovery. */
   const streamOf = (items: unknown[]) => () =>
     Promise.resolve(
       (async function* () {
@@ -201,7 +204,7 @@ describe('an empty MAX_TOKENS finish: a reported thoughtsTokenCount is reasoning
     expect((err as AnalyzerReasoningOverflowError).reasoningTokens).toBe(900);
   });
 
-  it.each([['off'], [undefined]] as const)('at %s an empty thought placeholder plus a reported thoughtsTokenCount is a reasoning overflow (the real Gemma shape)', async (reasoning) => {
+  it.each([['off'], [undefined]] as const)('at %s an empty thought placeholder plus a reported thoughtsTokenCount is a reasoning overflow (the placeholder is the real part; the count is the pinned evidence)', async (reasoning) => {
     expect(await thrownFinish(placeholderWithCount, reasoning)).toBeInstanceOf(AnalyzerReasoningOverflowError);
   });
 
@@ -211,7 +214,7 @@ describe('an empty MAX_TOKENS finish: a reported thoughtsTokenCount is reasoning
     expect(err).not.toBeInstanceOf(AnalyzerReasoningOverflowError);
   });
 
-  it.each([['off'], [undefined]] as const)('at %s a thoughtsTokenCount with no thought part at all stays a truncation (not the shape Gemma sends)', async (reasoning) => {
+  it.each([['off'], [undefined]] as const)('at %s a thoughtsTokenCount with no thought part at all stays a truncation (a bare count counts only when the request asked for thoughts)', async (reasoning) => {
     const err = await thrownFinish(noPlaceholder, reasoning);
     expect(err).toBeInstanceOf(AnalyzerTruncatedError);
     expect(err).not.toBeInstanceOf(AnalyzerReasoningOverflowError);
