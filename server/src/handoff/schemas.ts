@@ -157,7 +157,8 @@ export const sentenceSchema = z
        2026-12-04, #2331). The steps that re-assign a sentence to another
        character's id - dedupAndPrepare's merge rewrites, foldMinorCast,
        remapCjkHonorificIds,
-       the plan overlay's id re-assignments (applyMatchPlan), performCastMerge -
+       the plan overlay's id re-assignments (applyMatchPlan), performCastMerge
+       (a merge whose target is the narrator moves lines to narrator) -
        do not write it, by that decision (the same persist's deleted-target
        reroute does, as a demotion to narrator), for the same reason
        escalation and tagged-line recovery
@@ -171,9 +172,11 @@ export const sentenceSchema = z
        dialogue-structure correction pass records every id it overwrites, so a
        sentence it moved to a character carries the field too; and absence is
        not proof that the model assigned narrator, because dedupAndPrepare's
-       bare-first-person-pronoun fallback (dedupeRosterByName) moves such a
-       row's lines to narrator without writing the field, and keeps any value
-       the sentence already carried (e.g. one the correction pass recorded).
+       bare-first-person-pronoun fallback (dedupeRosterByName) and a
+       performCastMerge into the narrator move lines to narrator without
+       writing the field, and keep any value the sentence already carried
+       (e.g. one the correction pass recorded), so a narrator sentence can
+       carry a value that does not mark a demotion.
        Additive. */
     priorCharacterId: z.string().optional(),
   })
