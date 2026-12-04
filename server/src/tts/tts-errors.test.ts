@@ -19,6 +19,13 @@ describe('NoCapacityError', () => {
   });
 });
 
+describe('NoCapacityError without the generic advice (#4997)', () => {
+  it('ends the base sentence and keeps the notes', () => {
+    const err = new NoCapacityError('qwen', 3000, 'cuda:0', [], ['Pin note.'], { genericAdvice: false });
+    expect(err.message).toBe('Not enough GPU memory for qwen (3000MB). Pin note.');
+  });
+});
+
 describe('NoCapacityError notes (#3084)', () => {
   it('appends notes after the blocker text', () => {
     const err = new NoCapacityError('qwen', 3000, 'cuda:0', [], ['Analyzer endpoint "Lab" has no Unload URL.']);

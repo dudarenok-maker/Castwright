@@ -18,15 +18,26 @@ export class NoCapacityError extends Error {
   readonly deviceKey: string;
   readonly blockers: VramBlocker[];
 
-  constructor(engine: TtsEngine, neededMb: number, deviceKey: string, blockers: VramBlocker[] = [], notes: string[] = []) {
+  constructor(
+    engine: TtsEngine,
+    neededMb: number,
+    deviceKey: string,
+    blockers: VramBlocker[] = [],
+    notes: string[] = [],
+    { genericAdvice = true }: { genericAdvice?: boolean } = {},
+  ) {
     /* Name what is actually holding the memory (#1839). The generic "free VRAM"
        line is the fallback for when nothing user-controlled is resident — in
        that case the GPU is genuinely busy and there is no button to press.
-       #3084: notes name analyzer endpoints Castwright could not unload. */
+       #3084: notes name analyzer endpoints Castwright could not unload.
+       #4997: `genericAdvice: false` drops that fallback where a note gives the
+       real remedy (a device pin blocks, so a second GPU would not help). */
     const base = `Not enough GPU memory for ${engine} (${neededMb}MB)`;
     const main = blockers.length
       ? `${base}. ${blockers.map((b) => `${b.model} is loaded — ${b.remedy}`).join(' ')}`
-      : `${base} — free VRAM or attach a second GPU.`;
+      : genericAdvice
+        ? `${base} — free VRAM or attach a second GPU.`
+        : `${base}.`;
     super(notes.length ? `${main} ${notes.join(' ')}` : main);
     this.name = 'NoCapacityError';
     this.engine = engine;
