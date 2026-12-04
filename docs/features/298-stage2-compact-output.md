@@ -189,7 +189,7 @@ rehydrateCompactStage2(body, chapterId, compact) ->
 
 | Rule | Check | Reject reason |
 |---|---|---|
-| V1 | the normalised anchor is non-empty | `empty-anchor` |
+| V1 | the normalised anchor is non-empty, and so is the segment's speaker (`who`, after trimming). A blank speaker is reported under this same reason | `empty-anchor` |
 | V2 | the anchor is found at or after the cursor. Exact match only, no prefix or fuzzy fallback. The cursor then moves to the **end** of the matched anchor | `anchor-not-found` |
 | V3 | the match does not start in the middle of a word (same test as `isMidWordHit`, `aligner.ts:268-270`) | `anchor-mid-word` |
 | V4 | the anchor text does not occur a second time inside its own segment (between its match and the next anchor's match); a repeat that starts in the middle of a word does not count | `anchor-ambiguous` |
