@@ -30,14 +30,18 @@ import {
   migrateLegacyUserSettings,
   _resetUserSettingsCache,
   _setUserSettingsCacheForTest,
-  _setExplicitlySetKeysForTest,
   modelCapabilityRecordSchema,
   readUserSettings,
   writeAnalyzerCapabilityRecord,
   primeUserSettingsCacheReadOnly,
   getCachedUserSettings,
-  wasKeyExplicitlySet,
   USER_SETTINGS_PATH,
+  writeUserSettings,
+  writeGeminiApiKey,
+  writeSetupCompletedAt,
+  writeTourCompletedAt,
+  writeUpgradeMeta,
+  mutateUserSettings,
   invalidEndpointsArchivePath,
   droppedEndpointEntriesAcknowledgedPath,
 } from './user-settings.js';
@@ -45,6 +49,16 @@ import { getResolvedOllamaUrl, getResolvedOllamaModel } from '../config/ollama-r
 import { setMissingWaitMsForTests } from './state-io.js';
 
 let workspaceRoot: string;
+
+/* A fixture file in the shape production writes (#2639): stamped
+   `schemaVersion: 2`, and with no `sidecarUrl` key when nobody chose one. A
+   fixture meant to be a legacy file spells the factory URL and omits the stamp
+   instead, and says so. */
+function settingsFile(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const file: Record<string, unknown> = { ...DEFAULT_USER_SETTINGS, schemaVersion: 2, ...overrides };
+  if (file.sidecarUrl === null) delete file.sidecarUrl;
+  return file;
+}
 
 beforeEach(() => {
   /* Planted foreign markers read as live writers; these tests assert what
@@ -139,13 +153,13 @@ describe('analysisEngine default + resolution (Part 0 — local-by-default)', ()
     mod._resetUserSettingsCache();
     writeFileSync(
       mod.USER_SETTINGS_PATH,
-      JSON.stringify({ ...DEFAULT_USER_SETTINGS, analysisEngine: 'cloud' }),
+      JSON.stringify(settingsFile({  analysisEngine: 'cloud' })),
     );
     try {
       const settings = await mod.readUserSettings();
       expect(settings.analysisEngine).toBe('local');
     } finally {
-      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
       mod._resetUserSettingsCache();
     }
   });
@@ -482,12 +496,12 @@ describe('userSettingsSchema — retired eagerLoadKokoro/eagerLoadQwen (preload-
     mod._resetUserSettingsCache();
     writeFileSync(
       mod.USER_SETTINGS_PATH,
-      JSON.stringify({
-        ...DEFAULT_USER_SETTINGS,
+      JSON.stringify(settingsFile({
+        
         defaultTtsModelKey: 'qwen3-tts-0.6b',
         eagerLoadKokoro: true,
         eagerLoadQwen: false,
-      }),
+      })),
     );
     try {
       const settings = await mod.readUserSettings();
@@ -504,7 +518,7 @@ describe('userSettingsSchema — retired eagerLoadKokoro/eagerLoadQwen (preload-
       expect(onDisk).not.toHaveProperty('eagerLoadKokoro');
       expect(onDisk).not.toHaveProperty('eagerLoadQwen');
     } finally {
-      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
       mod._resetUserSettingsCache();
     }
   });
@@ -514,18 +528,18 @@ describe('userSettingsSchema — retired eagerLoadKokoro/eagerLoadQwen (preload-
     mod._resetUserSettingsCache();
     writeFileSync(
       mod.USER_SETTINGS_PATH,
-      JSON.stringify({
-        ...DEFAULT_USER_SETTINGS,
+      JSON.stringify(settingsFile({
+        
         defaultTtsModelKey: 'kokoro-v1',
         eagerLoadKokoro: false, // legacy value says "off"
         configOverrides: { 'tts.preload.kokoro': true }, // real Advanced Settings choice says "on"
-      }),
+      })),
     );
     try {
       const settings = await mod.readUserSettings();
       expect(settings.configOverrides['tts.preload.kokoro']).toBe(true);
     } finally {
-      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
       mod._resetUserSettingsCache();
     }
   });
@@ -555,13 +569,13 @@ describe('userSettingsSchema — retired analyzer model-override fields (#3141 s
     mod._resetUserSettingsCache();
     writeFileSync(
       mod.USER_SETTINGS_PATH,
-      JSON.stringify({
-        ...DEFAULT_USER_SETTINGS,
+      JSON.stringify(settingsFile({
+        
         ollamaUrl: 'http://192.168.1.20:11434',
         analyzerPhase0Model: 'gemma-4-31b-it',
         analyzerPhase1Model: 'gemini-3.1-flash-lite',
         analyzerPhase1MinLagChapters: 6,
-      }),
+      })),
     );
     try {
       const settings = await mod.readUserSettings();
@@ -580,7 +594,7 @@ describe('userSettingsSchema — retired analyzer model-override fields (#3141 s
       expect(onDisk).not.toHaveProperty('analyzerPhase1Model');
       expect(onDisk).not.toHaveProperty('analyzerPhase1MinLagChapters');
     } finally {
-      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
       mod._resetUserSettingsCache();
     }
   });
@@ -590,17 +604,17 @@ describe('userSettingsSchema — retired analyzer model-override fields (#3141 s
     mod._resetUserSettingsCache();
     writeFileSync(
       mod.USER_SETTINGS_PATH,
-      JSON.stringify({
-        ...DEFAULT_USER_SETTINGS,
+      JSON.stringify(settingsFile({
+        
         ollamaUrl: 'http://192.168.1.20:11434', // legacy value says one thing
         configOverrides: { 'analyzer.ollama.url': 'http://10.0.0.9:11434' }, // real Advanced Settings choice says another
-      }),
+      })),
     );
     try {
       const settings = await mod.readUserSettings();
       expect(settings.configOverrides['analyzer.ollama.url']).toBe('http://10.0.0.9:11434');
     } finally {
-      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
       mod._resetUserSettingsCache();
     }
   });
@@ -610,16 +624,16 @@ describe('userSettingsSchema — retired analyzer model-override fields (#3141 s
     mod._resetUserSettingsCache();
     writeFileSync(
       mod.USER_SETTINGS_PATH,
-      JSON.stringify({
-        ...DEFAULT_USER_SETTINGS,
+      JSON.stringify(settingsFile({
+        
         ollamaUrl: 'http://localhost:11434',
-      }),
+      })),
     );
     try {
       const settings = await mod.readUserSettings();
       expect(settings.configOverrides).not.toHaveProperty('analyzer.ollama.url');
     } finally {
-      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
       mod._resetUserSettingsCache();
     }
   });
@@ -627,7 +641,7 @@ describe('userSettingsSchema — retired analyzer model-override fields (#3141 s
   it('a settings file without any of the four fields is left unchanged (no spurious overrides, no crash)', async () => {
     const mod = await import('./user-settings.js');
     mod._resetUserSettingsCache();
-    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
     try {
       const settings = await mod.readUserSettings();
       expect(settings.configOverrides).not.toHaveProperty('analyzer.ollama.url');
@@ -635,7 +649,7 @@ describe('userSettingsSchema — retired analyzer model-override fields (#3141 s
       expect(settings.configOverrides).not.toHaveProperty('analyzer.phase1.model');
       expect(settings.configOverrides).not.toHaveProperty('analyzer.phase1.minLagChapters');
     } finally {
-      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
       mod._resetUserSettingsCache();
     }
   });
@@ -970,6 +984,12 @@ describe('userSettingsSchema — fs-1 upgrade bookkeeping', () => {
     expect(reread.showWhatsNew).toBe(true);
   });
 
+  it('writeUpgradeMeta on no file leaves the schemaVersion 2 stamp on disk (#2639)', async () => {
+    const mod = await import('./user-settings.js');
+    await mod.writeUpgradeMeta({ showWhatsNew: true });
+    expect(JSON.parse(readFileSync(mod.USER_SETTINGS_PATH, 'utf8')).schemaVersion).toBe(2);
+  });
+
   it('the general PUT path STRIPS the upgrade fields (only writeUpgradeMeta may set them)', async () => {
     const mod = await import('./user-settings.js');
     await mod.writeUpgradeMeta({ lastSeenAppVersion: '1.6.0', showWhatsNew: true });
@@ -1073,8 +1093,6 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
   it('prioritizes explicit user sidecarUrl over LOCAL_TTS_PORT', () => {
     process.env.LOCAL_TTS_PORT = '9110';
     _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: 'http://localhost:9888' });
-    // Mark sidecarUrl as explicitly set (was in the file)
-    _setExplicitlySetKeysForTest(new Set(['sidecarUrl']));
 
     expect(getResolvedSidecarUrl()).toBe('http://localhost:9888');
   });
@@ -1089,12 +1107,10 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
     expect(getResolvedSidecarUrl()).toBe('http://127.0.0.1:9110');
   });
 
-  it('prioritizes customised sidecarUrl over LOCAL_TTS_URL (per openapi.yaml:4539)', () => {
+  it('prioritizes customised sidecarUrl over LOCAL_TTS_URL', () => {
     process.env.LOCAL_TTS_URL = 'http://localhost:9999';
     // User explicitly set a different URL via the UI
     _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: 'http://192.168.1.20:9000' });
-    // Mark sidecarUrl as explicitly set (was in the file)
-    _setExplicitlySetKeysForTest(new Set(['sidecarUrl']));
 
     // User's explicit URL wins over the env var (documented API contract)
     expect(getResolvedSidecarUrl()).toBe('http://192.168.1.20:9000');
@@ -1141,22 +1157,6 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
     expect(getResolvedSidecarUrl()).toBe('http://127.0.0.1:9110');
   });
 
-  it('N21: trailing-slash factory-default sidecarUrl setting is still a non-choice', () => {
-    process.env.LOCAL_TTS_PORT = '9110';
-    _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: 'http://localhost:9000/' });
-    _setExplicitlySetKeysForTest(new Set(['sidecarUrl']));
-
-    expect(getResolvedSidecarUrl()).toBe('http://127.0.0.1:9110');
-  });
-
-  it('N21: case-varied factory-default sidecarUrl setting is still a non-choice', () => {
-    process.env.LOCAL_TTS_PORT = '9110';
-    _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: 'http://LOCALHOST:9000' });
-    _setExplicitlySetKeysForTest(new Set(['sidecarUrl']));
-
-    expect(getResolvedSidecarUrl()).toBe('http://127.0.0.1:9110');
-  });
-
   // #2887/#2888: getResolvedSidecarUrl() itself now reports the factory
   // default as "http://127.0.0.1:9000" (SidecarHealthResult.url), not
   // "http://localhost:9000" — a user who copies that reported value back
@@ -1170,47 +1170,17 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
     expect(getResolvedSidecarUrl()).toBe('http://127.0.0.1:9110');
   });
 
-  it('N21: 127.0.0.1-spelled factory-default sidecarUrl setting is still a non-choice', () => {
+  // #2639: a stored string is a choice, whatever it spells. Factory-filled
+  // values are kept out of the cache by the read-time migration, not here.
+  it('honours a stored http://127.0.0.1:9000 over LOCAL_TTS_PORT', () => {
     process.env.LOCAL_TTS_PORT = '9110';
     _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: 'http://127.0.0.1:9000' });
-    _setExplicitlySetKeysForTest(new Set(['sidecarUrl']));
 
-    expect(getResolvedSidecarUrl()).toBe('http://127.0.0.1:9110');
+    expect(getResolvedSidecarUrl()).toBe('http://127.0.0.1:9000');
   });
 
-  // N2/B3: sidecarUrl requires BOTH key-present AND value-different (not just key-present)
-  it('B3 regression: sidecarUrl at factory default (written by unrelated writer) loses to port derivation', () => {
-    // Reproduces B3: an unrelated writer (e.g., writeSetupCompletedAt) writes the complete merged
-    // object, including sidecarUrl at factory default. Key-presence alone would wrongly claim "user chose this".
-    // Requires BOTH key-present AND value-different to correctly read as unset.
-    process.env.LOCAL_TTS_PORT = '9110';
-
-    // Simulate file that has sidecarUrl at factory default (as written by unrelated writer)
-    _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS });
-    _setExplicitlySetKeysForTest(new Set(['sidecarUrl'])); // Key IS in the file
-
-    // Key present at default value should lose to port derivation (B3 fix requires both conditions)
-    expect(getResolvedSidecarUrl()).toBe('http://127.0.0.1:9110');
-  });
-
-  it('N2: uses sidecarUrl when value differs from factory default and key is present', () => {
-    // User explicitly set sidecarUrl to a custom value in their settings file.
-    // Key-present AND value-different → use it.
-    process.env.LOCAL_TTS_PORT = '9110';
-
-    // Simulate file that has sidecarUrl at custom value
-    const customUrl = 'http://192.168.1.20:9000';
-    _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: customUrl });
-    _setExplicitlySetKeysForTest(new Set(['sidecarUrl'])); // Key IS in the file
-
-    // Key present with non-default value should win
-    expect(getResolvedSidecarUrl()).toBe(customUrl);
-  });
-
-  // N8: the four tests above hand-set explicitlySetKeys directly — they never
-  // call readUserSettings(), so they exercise the FLAG, not the mechanism that
-  // populates it from a real file. These two go through the real read path:
-  // write a settings file to disk, call readUserSettings(), then resolve.
+  // These two go through the real read path: write a settings file to disk,
+  // call readUserSettings(), then resolve.
   it('B3 regression (live path): sidecarUrl written by an UNRELATED writer at factory default loses to LOCAL_TTS_PORT', async () => {
     const mod = await import('./user-settings.js');
     mod._resetUserSettingsCache();
@@ -1219,21 +1189,22 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
     // written by writeSetupCompletedAt/writeTourCompletedAt, which persist
     // the FULL merged object — including sidecarUrl at its factory default,
     // even though no one ever chose that value. #2632 B3.
+    // A legacy file on purpose: the factory URL spelled out, and no stamp.
     writeFileSync(
       mod.USER_SETTINGS_PATH,
       JSON.stringify({
         ...DEFAULT_USER_SETTINGS,
         setupCompletedAt: '2026-01-01T00:00:00.000Z',
         tourCompletedAt: '2026-01-01T00:00:00.000Z',
-        sidecarUrl: DEFAULT_USER_SETTINGS.sidecarUrl,
+        sidecarUrl: 'http://localhost:9000',
       }),
     );
     try {
       process.env.LOCAL_TTS_PORT = '9110';
-      await mod.readUserSettings(); // real path: populates explicitlySetKeys from disk
+      await mod.readUserSettings(); // real path: the read-time migration runs
       expect(mod.getResolvedSidecarUrl()).toBe('http://127.0.0.1:9110');
     } finally {
-      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
       mod._resetUserSettingsCache();
     }
   });
@@ -1244,19 +1215,19 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
     const customUrl = 'http://192.168.1.20:9000';
     writeFileSync(
       mod.USER_SETTINGS_PATH,
-      JSON.stringify({
-        ...DEFAULT_USER_SETTINGS,
+      JSON.stringify(settingsFile({
+        
         setupCompletedAt: '2026-01-01T00:00:00.000Z',
         tourCompletedAt: '2026-01-01T00:00:00.000Z',
         sidecarUrl: customUrl,
-      }),
+      })),
     );
     try {
       process.env.LOCAL_TTS_PORT = '9110';
       await mod.readUserSettings();
       expect(mod.getResolvedSidecarUrl()).toBe(customUrl);
     } finally {
-      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+      writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
       mod._resetUserSettingsCache();
     }
   });
@@ -1269,7 +1240,6 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
     process.env.LOCAL_TTS_PORT = '9110';
     process.env.LOCAL_TTS_URL = evilUrl;
     _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: evilUrl });
-    _setExplicitlySetKeysForTest(new Set(['sidecarUrl']));
 
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -1291,7 +1261,6 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
     process.env.LOCAL_TTS_PORT = '9110';
     process.env.LOCAL_TTS_URL = evilUrl;
     _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: evilUrl });
-    _setExplicitlySetKeysForTest(new Set(['sidecarUrl']));
 
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -1305,7 +1274,6 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
       // A reset should behave as if nothing was ever latched.
       _resetUserSettingsCache();
       _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: evilUrl });
-      _setExplicitlySetKeysForTest(new Set(['sidecarUrl']));
 
       expect(getResolvedSidecarUrl()).toBe('http://127.0.0.1:9110');
       const messages = warnSpy.mock.calls.map((call) => String(call[0]));
@@ -1314,6 +1282,204 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  describe('nullable sidecarUrl on disk (#2639)', () => {
+    const clean = (): void => {
+      for (const f of readdirSync(dirname(USER_SETTINGS_PATH))) {
+        if (f.startsWith(basename(USER_SETTINGS_PATH))) rmSync(join(dirname(USER_SETTINGS_PATH), f), { force: true });
+      }
+      _resetUserSettingsCache();
+    };
+    beforeEach(clean);
+    afterEach(clean);
+
+    const rawText = (): string => readFileSync(USER_SETTINGS_PATH, 'utf8');
+    const rawFile = (): Record<string, unknown> => JSON.parse(rawText()) as Record<string, unknown>;
+    /* Compact JSON: every write by this module pretty-prints, so unchanged
+       bytes after a read prove the read did not rewrite the file. */
+    const put = (file: Record<string, unknown>): string => {
+      const text = JSON.stringify(file);
+      writeFileSync(USER_SETTINGS_PATH, text);
+      _resetUserSettingsCache();
+      return text;
+    };
+    const expectReadDoesNotRewrite = async (): Promise<void> => {
+      const text = put(rawFile());
+      await readUserSettings();
+      expect(rawText()).toBe(text);
+    };
+
+    const endpoint = {
+      id: 'lab',
+      name: 'lab',
+      baseUrl: 'http://127.0.0.1:8080/v1',
+      gpu: 'any',
+      concurrency: 1,
+      requestCeilingMs: 1_800_000,
+      structuredOutput: 'schema' as const,
+      reasoningStyle: 'not_controllable' as const,
+      reasoning: 'model-default',
+      maxOutputTokens: 0,
+      contextTokens: 32768,
+    };
+    const writers: Array<[string, () => Promise<unknown>]> = [
+      ['writeSetupCompletedAt', () => writeSetupCompletedAt('2026-01-01T00:00:00.000Z')],
+      ['writeTourCompletedAt', () => writeTourCompletedAt('2026-01-01T00:00:00.000Z')],
+      ['writeGeminiApiKey', () => writeGeminiApiKey('test-key')],
+      ['writeUpgradeMeta', () => writeUpgradeMeta({ showWhatsNew: true })],
+      ['mutateUserSettings', () => mutateUserSettings(() => ({ analyzerEndpoints: [endpoint] }))],
+      ['writeUserSettings', () => writeUserSettings({ displayName: 'Someone' })],
+    ];
+
+    it.each(writers)('A1: %s on no file does not record a sidecar URL choice', async (_name, write) => {
+      await write();
+      expect(Object.hasOwn(rawFile(), 'sidecarUrl')).toBe(false);
+      expect(rawFile().schemaVersion).toBe(2);
+
+      _resetUserSettingsCache();
+      process.env.LOCAL_TTS_PORT = '9110';
+      await readUserSettings();
+      expect(getCachedUserSettings().sidecarUrl).toBeNull();
+      expect(getResolvedSidecarUrl()).toBe('http://127.0.0.1:9110');
+    });
+
+    const migrationRows: Array<{
+      name: string;
+      file: Record<string, unknown>;
+      value: string | null;
+      /** The file after the read; omitted when the read must not rewrite it. */
+      rewritten?: Record<string, unknown>;
+    }> = [
+      { name: 'stamped, null', file: { schemaVersion: 2, sidecarUrl: null }, value: null, rewritten: { schemaVersion: 2 } },
+      { name: 'unstamped, null', file: { sidecarUrl: null }, value: null, rewritten: { schemaVersion: 2 } },
+      { name: 'unstamped, a number', file: { sidecarUrl: 9000 }, value: null, rewritten: { schemaVersion: 2 } },
+      ...[
+        'http://localhost:9000',
+        'http://localhost:9000/',
+        'http://127.0.0.1:9000',
+        'http://LOCALHOST:9000',
+      ].map((url) => ({
+        name: `unstamped, factory spelling ${url}`,
+        file: { sidecarUrl: url },
+        value: null,
+        rewritten: { schemaVersion: 2 },
+      })),
+      {
+        name: 'schemaVersion 1, factory URL',
+        file: { schemaVersion: 1, sidecarUrl: 'http://localhost:9000' },
+        value: null,
+        rewritten: { schemaVersion: 2 },
+      },
+      { name: 'unstamped, a private URL', file: { sidecarUrl: 'http://192.168.1.20:9000' }, value: 'http://192.168.1.20:9000' },
+      { name: 'unstamped, a non-private URL', file: { sidecarUrl: 'http://evil.example.com' }, value: 'http://evil.example.com' },
+      { name: 'unstamped, absent', file: {}, value: null },
+      {
+        name: 'stamped, exactly the factory string',
+        file: { schemaVersion: 2, sidecarUrl: 'http://localhost:9000' },
+        value: null,
+        rewritten: { schemaVersion: 2 },
+      },
+      ...['http://localhost:9000/', 'http://127.0.0.1:9000', 'http://192.168.1.20:9000'].map((url) => ({
+        name: `stamped, ${url}`,
+        file: { schemaVersion: 2, sidecarUrl: url },
+        value: url,
+      })),
+      { name: 'stamped, absent', file: { schemaVersion: 2 }, value: null },
+    ];
+
+    it.each(migrationRows)('A2: migration — $name', async ({ file, value, rewritten }) => {
+      const text = put({ displayName: 'Kept', ...file });
+
+      const settings = await readUserSettings();
+      expect(settings.sidecarUrl).toBe(value);
+      expect(settings.displayName).toBe('Kept');
+      if (rewritten) expect(rawFile()).toEqual({ displayName: 'Kept', ...rewritten });
+      else expect(rawText()).toBe(text);
+
+      await expectReadDoesNotRewrite();
+    });
+
+    it("A3: an older build's rewrite of the file is healed back to not chosen", async () => {
+      put({ sidecarUrl: 'http://localhost:9000', schemaVersion: 2, setupCompletedAt: '2026-01-01T00:00:00.000Z' });
+      process.env.LOCAL_TTS_PORT = '9110';
+
+      await readUserSettings();
+
+      expect(getCachedUserSettings().sidecarUrl).toBeNull();
+      expect(getResolvedSidecarUrl()).toBe('http://127.0.0.1:9110');
+      expect(Object.hasOwn(rawFile(), 'sidecarUrl')).toBe(false);
+      expect(rawFile().schemaVersion).toBe(2);
+      await expectReadDoesNotRewrite();
+    });
+
+    it('A4: clearing a choice removes the key; null never reaches disk', async () => {
+      put(settingsFile({ sidecarUrl: 'http://192.168.1.20:9000' }));
+
+      const saved = await writeUserSettings({ sidecarUrl: null });
+
+      expect(saved.sidecarUrl).toBeNull();
+      expect(Object.hasOwn(rawFile(), 'sidecarUrl')).toBe(false);
+    });
+
+    it('A5: a deliberate choice of the factory address survives a re-read', async () => {
+      const saved = await writeUserSettings({ sidecarUrl: 'http://localhost:9000' });
+      expect(saved.sidecarUrl).toBe('http://localhost:9000/');
+      expect(rawFile().sidecarUrl).toBe('http://localhost:9000/');
+
+      _resetUserSettingsCache();
+      process.env.LOCAL_TTS_PORT = '9110';
+      const first = rawText();
+      await readUserSettings();
+      expect(getResolvedSidecarUrl()).toBe('http://localhost:9000');
+      expect(rawText()).toBe(first);
+
+      /* The first save over a re-read file may reorder keys (parse order), so
+         the content is compared with the first file and the bytes between two
+         further saves. */
+      await writeUserSettings({ sidecarUrl: 'http://localhost:9000' });
+      const second = rawText();
+      expect(JSON.parse(second)).toEqual(JSON.parse(first));
+      await writeUserSettings({ sidecarUrl: 'http://localhost:9000' });
+      expect(rawText()).toBe(second);
+    });
+
+    it.each(['http://localhost:9000/', 'http://127.0.0.1:9000', 'http://LOCALHOST:9000'])(
+      'A5b: %s is stored as typed and honoured',
+      async (url) => {
+        await writeUserSettings({ sidecarUrl: url });
+        _resetUserSettingsCache();
+        process.env.LOCAL_TTS_PORT = '9110';
+
+        const settings = await readUserSettings();
+
+        expect(settings.sidecarUrl).toBe(url);
+        expect(rawFile().sidecarUrl).toBe(url);
+        expect(getResolvedSidecarUrl()).toBe(url.replace(/\/+$/, ''));
+      },
+    );
+
+    it('A6: a choice survives an unrelated write, and clearing it returns to the derived URL', async () => {
+      process.env.LOCAL_TTS_PORT = '9110';
+      await writeUserSettings({ sidecarUrl: 'http://localhost:9000' });
+      await writeSetupCompletedAt('2026-01-01T00:00:00.000Z');
+      _resetUserSettingsCache();
+      await readUserSettings();
+      expect(getResolvedSidecarUrl()).toBe('http://localhost:9000');
+
+      await writeUserSettings({ sidecarUrl: null });
+      _resetUserSettingsCache();
+      await readUserSettings();
+      expect(getResolvedSidecarUrl()).toBe('http://127.0.0.1:9110');
+    });
+
+    it.each(writers)('A7: %s stamps exactly 2 over a higher schemaVersion', async (_name, write) => {
+      put(settingsFile({ schemaVersion: 3 }));
+
+      await write();
+
+      expect(rawFile().schemaVersion).toBe(2);
+    });
   });
 });
 
@@ -1341,7 +1507,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
   afterEach(async () => {
     const mod = await import('./user-settings.js');
     cleanArtifacts(mod);
-    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
     mod._resetUserSettingsCache();
   });
 
@@ -1349,7 +1515,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
     const mod = await import('./user-settings.js');
     writeFileSync(
       `${mod.USER_SETTINGS_PATH}.bak.1`,
-      JSON.stringify({ ...DEFAULT_USER_SETTINGS, displayName: 'Recovered From Backup' }),
+      JSON.stringify(settingsFile({  displayName: 'Recovered From Backup' })),
     );
     writeFileSync(mod.USER_SETTINGS_PATH, '{ this is not valid json');
 
@@ -1416,7 +1582,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
     // mtime check to detect that the file changed.
     // Add a small delay to ensure mtime actually changes
     await new Promise((r) => setTimeout(r, 10));
-    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
 
     // Step 4: Read again — mtime check should detect the change and re-read
     await mod.readUserSettings();
@@ -1427,7 +1593,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
 
   it('every settings writer passes rotate — two successive writeUserSettings calls leave a .bak.1', async () => {
     const mod = await import('./user-settings.js');
-    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
     mod._resetUserSettingsCache();
 
     await mod.writeUserSettings({ displayName: 'First Save' });
@@ -1440,7 +1606,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
 
   it('writeUpgradeMeta also rotates (dedicated writer, not just the general writeUserSettings path)', async () => {
     const mod = await import('./user-settings.js');
-    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
     mod._resetUserSettingsCache();
 
     await mod.writeUpgradeMeta({ lastSeenAppVersion: '1.0.0' });
@@ -1510,7 +1676,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
 
     // Step 3: Simulate user hand-repair by writing a valid JSON file directly to disk
     // (bypassing all the app's write functions, simulating an out-of-band edit).
-    const repaired = { ...DEFAULT_USER_SETTINGS, displayName: 'Hand-Repaired User' };
+    const repaired = settingsFile({  displayName: 'Hand-Repaired User' });
     writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(repaired));
 
     // Step 4: Call readUserSettings() again — should detect the file's mtime changed
@@ -1540,12 +1706,12 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
     // byte size differs and the change is detected regardless of mtime ticks.
     writeFileSync(
       mod.USER_SETTINGS_PATH,
-      JSON.stringify({
-        ...DEFAULT_USER_SETTINGS,
+      JSON.stringify(settingsFile({
+        
         allowCloudFallback: false,
         analysisEngine: 'gemini',
         displayName: 'Repaired Out Of Band',
-      }),
+      })),
     );
 
     // Start the re-read but do NOT await it — sample the sync resolvers
@@ -1584,7 +1750,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
 
     writeFileSync(
       mod.USER_SETTINGS_PATH,
-      JSON.stringify({ ...DEFAULT_USER_SETTINGS, displayName: 'Created By Sibling', analysisEngine: 'gemini' }),
+      JSON.stringify(settingsFile({  displayName: 'Created By Sibling', analysisEngine: 'gemini' })),
     );
 
     const next = await mod.readUserSettings();
@@ -1626,7 +1792,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
     mod._resetUserSettingsCache();
 
     // Start with default settings
-    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
     let result = await mod.readUserSettings();
     expect(result.displayName).toBe(DEFAULT_USER_SETTINGS.displayName);
 
@@ -1638,7 +1804,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
     // Simulate out-of-band repair: write directly to disk bypassing app writes
     // This leaves the cached file stamp stale (only the app's writers re-stamp it)
     await new Promise((r) => setTimeout(r, 10)); // Ensure mtime changes
-    const repaired = { ...DEFAULT_USER_SETTINGS, displayName: 'Hand Repaired' };
+    const repaired = settingsFile({  displayName: 'Hand Repaired' });
     writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(repaired));
 
     // Read again — should detect mtime change and re-read, getting the hand-repaired value
@@ -1648,7 +1814,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
 
   it('writeGeminiApiKey rotates backups (dedicated writer; the flag half is the P9 sweep above) (#3175)', async () => {
     const mod = await import('./user-settings.js');
-    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
     mod._resetUserSettingsCache();
 
     // Write twice to verify backups rotate
@@ -1662,7 +1828,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
 
   it('writeSetupCompletedAt rotates backups (dedicated writer; the flag half is the P9 sweep above) (#3175)', async () => {
     const mod = await import('./user-settings.js');
-    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
     mod._resetUserSettingsCache();
 
     const ts1 = new Date('2026-01-01').toISOString();
@@ -1679,7 +1845,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
 
   it('writeTourCompletedAt rotates backups (dedicated writer; the flag half is the P9 sweep above) (#3175)', async () => {
     const mod = await import('./user-settings.js');
-    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
     mod._resetUserSettingsCache();
 
     const ts1 = new Date('2026-02-01').toISOString();
@@ -1708,7 +1874,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
            is test (b)'s bug, not this one's. */
     const mod = await import('./user-settings.js');
     mod._resetUserSettingsCache();
-    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(DEFAULT_USER_SETTINGS));
+    writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(settingsFile()));
     const seeded = await mod.readUserSettings();
     expect(seeded.displayName).toBe(DEFAULT_USER_SETTINGS.displayName);
 
@@ -1737,7 +1903,7 @@ describe('readUserSettings — corruption recovery (#3175 layer 1)', () => {
     expect(settings1.analysisEngine).toBe('gemini');
 
     // Out-of-band write: bypass all app writers and write directly to disk
-    const modified = { ...DEFAULT_USER_SETTINGS, analysisEngine: 'local' };
+    const modified = settingsFile({  analysisEngine: 'local' });
     writeFileSync(mod.USER_SETTINGS_PATH, JSON.stringify(modified, null, 2));
 
     // Small delay to ensure mtime changes (millisecond precision varies by filesystem)
@@ -1757,11 +1923,11 @@ describe('readUserSettings — a transient read error is never corruption (#3625
   const seedHealthy = () => {
     for (const n of [1, 2, 3]) rmSync(`${mod.USER_SETTINGS_PATH}.bak.${n}`, { force: true });
     rmSync(`${mod.USER_SETTINGS_PATH}.writing-999-1`, { force: true });
-    const healthy = JSON.stringify({
-      ...DEFAULT_USER_SETTINGS,
+    const healthy = JSON.stringify(settingsFile({
+      
       displayName: 'Mine',
       allowCloudFallback: false,
-    });
+    }));
     writeFileSync(mod.USER_SETTINGS_PATH, healthy);
     writeFileSync(`${mod.USER_SETTINGS_PATH}.bak.1`, healthy);
     mod._resetUserSettingsCache();
@@ -1803,7 +1969,7 @@ describe('readUserSettings — a transient read error is never corruption (#3625
     seedHealthy();
     expect((await mod.readUserSettings()).displayName).toBe('Mine');
     // out-of-band change forces a re-read; that re-read hits EBUSY
-    const changed = JSON.stringify({ ...DEFAULT_USER_SETTINGS, displayName: 'Mine2', allowCloudFallback: false });
+    const changed = JSON.stringify(settingsFile({  displayName: 'Mine2', allowCloudFallback: false }));
     writeFileSync(mod.USER_SETTINGS_PATH, changed);
     diskRead.spy.mockImplementationOnce(ebusy);
     const during = await mod.readUserSettings();
@@ -1821,7 +1987,7 @@ describe('readUserSettings — a transient read error is never corruption (#3625
     await mod.readUserSettings(); // warm
     writeFileSync(
       mod.USER_SETTINGS_PATH,
-      JSON.stringify({ ...DEFAULT_USER_SETTINGS, displayName: 'Mine2', allowCloudFallback: false }),
+      JSON.stringify(settingsFile({  displayName: 'Mine2', allowCloudFallback: false })),
     );
     diskRead.spy.mockImplementationOnce(ebusy);
     await mod.readUserSettings(); // hiccup: warm cache kept, readUnverified set
@@ -1846,7 +2012,7 @@ describe('readUserSettings — a transient read error is never corruption (#3625
     await mod.readUserSettings(); // warm
     writeFileSync(
       mod.USER_SETTINGS_PATH,
-      JSON.stringify({ ...DEFAULT_USER_SETTINGS, displayName: 'Mine2', allowCloudFallback: false }),
+      JSON.stringify(settingsFile({  displayName: 'Mine2', allowCloudFallback: false })),
     );
     diskRead.spy.mockImplementationOnce(ebusy);
     await mod.readUserSettings(); // hiccup: warm cache kept, readUnverified set
@@ -1943,7 +2109,7 @@ describe('readUserSettings — a transient read error is never corruption (#3625
     await mod.readUserSettings(); // warm
     writeFileSync(
       mod.USER_SETTINGS_PATH,
-      JSON.stringify({ ...DEFAULT_USER_SETTINGS, displayName: 'Mine2', allowCloudFallback: false }),
+      JSON.stringify(settingsFile({  displayName: 'Mine2', allowCloudFallback: false })),
     );
     diskRead.spy.mockImplementationOnce(ebusy);
     await mod.readUserSettings(); // hiccup -> readUnverified
@@ -2138,6 +2304,17 @@ describe('primeUserSettingsCacheReadOnly agrees with readUserSettings on what a 
       },
     },
     {
+      // A legacy file on purpose: the factory URL, and no stamp.
+      name: 'an unstamped factory sidecar URL',
+      file: { sidecarUrl: 'http://localhost:9000' },
+      shows: (s) => expect(s.sidecarUrl).toBeNull(),
+    },
+    {
+      name: 'a factory sidecar URL an older build put back',
+      file: { sidecarUrl: 'http://localhost:9000', schemaVersion: 2 },
+      shows: (s) => expect(s.sidecarUrl).toBeNull(),
+    },
+    {
       name: 'an invalid endpoint entry',
       file: { analyzerEndpoints: [{ id: 'Bad_Id', name: 'Lab', baseUrl: 'not a url' }] },
       shows: (s) => expect(s.analyzerEndpoints).toEqual([]),
@@ -2162,14 +2339,12 @@ describe('primeUserSettingsCacheReadOnly agrees with readUserSettings on what a 
   ];
 
   for (const fx of fixtures) {
-    it(`serves the same settings and explicit keys as a real read for ${fx.name}`, async () => {
+    it(`serves the same settings as a real read for ${fx.name}`, async () => {
       const text = JSON.stringify(fx.file);
-      const keys = [...new Set([...Object.keys(fx.file), ...Object.keys(DEFAULT_USER_SETTINGS)])];
       writeFileSync(USER_SETTINGS_PATH, text);
       _resetUserSettingsCache();
       primeUserSettingsCacheReadOnly(USER_SETTINGS_PATH);
       const primed = structuredClone(getCachedUserSettings());
-      const primedKeys = keys.filter((k) => wasKeyExplicitlySet(k));
       fx.shows(primed);
 
       // a real read of the same bytes (it may rewrite the file, so restore it first)
@@ -2179,7 +2354,6 @@ describe('primeUserSettingsCacheReadOnly agrees with readUserSettings on what a 
       try {
         const read = await readUserSettings();
         expect(primed).toEqual(read);
-        expect(primedKeys).toEqual(keys.filter((k) => wasKeyExplicitlySet(k)));
       } finally {
         warn.mockRestore();
       }

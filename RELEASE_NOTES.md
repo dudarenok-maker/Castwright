@@ -2,6 +2,7 @@
 
 **What's new in 1.16.0**
 
+- **The Voice engine URL can now be left blank.** Blank means Castwright uses its own bundled voice engine, and the field shows which address that is. If you type an address, Castwright uses exactly that one. (#2639)
 - **A repair that runs out of graphics memory no longer tells you to wait for itself.** When fixing a chapter's audio is refused for lack of graphics memory, no chapter is being made, no other repair is running, and Kokoro is loaded on the graphics card, the message now names Kokoro and tells you where to stop it, instead of asking you to wait for the repair that just stopped. If "Preload Kokoro at startup" is on, it tells you to turn that setting off instead. A Kokoro running on the processor is still not named. (#5162)
 - **A developer's git worktree now logs a warning when a workspace folder saved in Settings is used instead of the worktree's own.** Installed copies are unaffected. (#2347)
 - **A "not enough graphics memory" message now names Coqui when it's loaded.** When there is not enough graphics memory and Coqui is loaded, the message now says so and tells you where to stop it. While a chapter is being made or repaired it asks you to wait instead, unless the thing that was refused is that chapter's own Coqui voice; when the thing that was refused is itself a Coqui voice, it asks you to wait if Coqui is busy and otherwise to free graphics memory used by other programs or attach a second GPU; a Coqui running on the processor is not named. (#5000)
