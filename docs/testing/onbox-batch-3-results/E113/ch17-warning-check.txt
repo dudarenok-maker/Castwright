@@ -1,0 +1,13 @@
+Served rendered-speaker map vs served manuscript sentences, per chapter (empty object = no difference):
+ch 17 {}
+ch 19 {}
+ch 20 {}
+ch 38 {}
+ch 40 {}
+
+segments.json characterId vs manuscript-edits.json, per chapter:
+ch 17 renderedAt=2026-07-05T16:04:05.178Z liveSentences=163 the-torment=17 renderedIds=163 diffs={}
+ch 19 renderedAt=2026-09-06T05:23:54.534Z liveSentences=239 the-torment=37 renderedIds=239 diffs={}
+ch 20 renderedAt=2026-07-05T16:26:42.821Z liveSentences=161 the-torment=4 renderedIds=161 diffs={}
+ch 38 renderedAt=2026-07-06T16:22:12.077Z liveSentences=89 the-torment=8 renderedIds=89 diffs={}
+ch 40 renderedAt=2026-07-06T16:35:26.536Z liveSentences=72 the-torment=1 renderedIds=72 diffs={}

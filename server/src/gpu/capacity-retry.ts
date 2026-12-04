@@ -23,6 +23,7 @@ import {
   evictEndpointsOnDevice,
   endpointUnloadNotes as defaultEndpointUnloadNotes,
   type EndpointUnloadOutcome,
+  __resetEndpointUnloadPausesForTest,
 } from './endpoint-eviction.js';
 import { NoCapacityError } from '../tts/tts-errors.js';
 import type { TtsEngine } from '../tts/model-keys.js';
@@ -239,10 +240,12 @@ function settleBackoff(deviceKey: string, admitted: boolean, nowMs: number): voi
 const LEADER_ABORTED = Symbol('outsidePhaseLeaderAborted');
 const inflightOutsidePhases = new Map<string, Promise<boolean | typeof LEADER_ABORTED>>();
 
-/** Test-only: forget every card's outside-usage back-off and any in-flight shared phase. Never called in production. */
+/** Test-only: forget every card's outside-usage back-off, any in-flight shared phase and every endpoint's unload
+    pause (#5026). Never called in production. */
 export function __resetForeignCooldownForTest(): void {
   foreignBackoff.clear();
   inflightOutsidePhases.clear();
+  __resetEndpointUnloadPausesForTest();
 }
 
 /* Whole-job "is the analyzer LLM in use" state for the Ollama lever: a main/subset analysis OR a

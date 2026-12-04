@@ -1,0 +1,22 @@
+// B104: who holds the attributed sentences before and after, and which of those ids have a voice.
+// usage: node lines.mjs <before-cast> <after-cast> <before-edits> <after-edits> <after-cache>
+import { readFileSync, existsSync } from 'node:fs';
+
+const [bc, ac, be, ae, cache] = process.argv.slice(2);
+const load = (p) => JSON.parse(readFileSync(p, 'utf8').replace(/^﻿/, ''));
+const count = (list) => list.reduce((m, s) => m.set(s.characterId, (m.get(s.characterId) ?? 0) + 1), new Map());
+const sentences = (p) => {
+  if (!existsSync(p)) return [];
+  const j = load(p);
+  return j.sentences ?? Object.values(j.chapters ?? {}).flat();
+};
+const [b, a] = [load(bc), load(ac)];
+const [eb, ea, c] = [count(sentences(be)), count(sentences(ae)), count(sentences(cache))];
+const ids = [...new Set([...b.characters.map((x) => x.id), ...a.characters.map((x) => x.id)])];
+console.log('id | voice before | voice after | cast lines before->after | edits sentences before->after | cache sentences after');
+for (const id of ids) {
+  const [x, y] = [b.characters.find((q) => q.id === id), a.characters.find((q) => q.id === id)];
+  const v = (q) => (!q ? '-' : Object.keys(q.overrideTtsVoices ?? {}).join('+') || 'none');
+  console.log(`${id} | ${v(x)} | ${v(y)} | ${x?.lines ?? '-'}->${y?.lines ?? '-'} | ${eb.get(id) ?? 0}->${ea.get(id) ?? 0} | ${c.get(id) ?? 0}`);
+}
+console.log(`edits file after exists: ${existsSync(ae)}; sentences before=${sentences(be).length} after=${sentences(ae).length}`);

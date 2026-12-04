@@ -19,7 +19,7 @@
 - **Material 3 breakpoints:** compact `<600`, medium `600–839`, expanded `≥840` dp.
 - **Phone (compact) behaviour is unchanged.** No new nav destinations; no `NavigationRail`; settings stays an app-bar action (dialog on large screens).
 - **Preserve widget keys verbatim** (`Key('book-<id>')`, `Key('chapter-<uuid>')`, `Key('player-*')`) so `marketing_capture_test.dart` (phone-sized, expects a PlayerScreen push) stays green.
-- **Commands (run from `apps/android/`):** `flutter analyze` · `flutter test` · `flutter test test/<path>` for one file. Flutter is on PATH (`flutter`), or `C:\Users\dudar\flutter\bin\flutter.bat`.
+- **Commands (run from `apps/android/`):** `flutter analyze` · `flutter test` · `flutter test test/<path>` for one file. Flutter is on PATH (`flutter`), or `C:\Users\you\flutter\bin\flutter.bat`.
 - **Commits:** conventional-commit subjects, scope `app` (e.g. `feat(app): …`). Co-author + session trailers per repo convention.
 
 ---

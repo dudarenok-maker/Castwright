@@ -14,7 +14,14 @@ vi.mock('../workspace/user-settings.js', async (importOriginal) => {
   return { ...actual, getCachedUserSettings: () => settingsHolder.value ?? actual.getCachedUserSettings() };
 });
 
-import { withCapacityRetry, __resetForeignCooldownForTest, type CapacityRetryOpts } from './capacity-retry.js';
+import {
+  withCapacityRetry,
+  __resetForeignCooldownForTest,
+  FOREIGN_BACKOFF_BASE_MS,
+  OUTSIDE_WAIT_MS,
+  type CapacityRetryOpts,
+} from './capacity-retry.js';
+import { ENDPOINT_UNLOAD_PAUSE_BASE_MS, ENDPOINT_UNLOAD_PAUSE_MAX_MS, ENDPOINT_UNLOAD_TIMEOUT_MS } from './endpoint-eviction.js';
 import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
 import { DEFAULT_USER_SETTINGS } from '../workspace/user-settings.js';
 import { _resetEndpointBusyForTest } from '../analyzer/analyzer-concurrency.js';
@@ -141,5 +148,132 @@ describe('default restricted endpoint lever (#4995)', () => {
     await expect(withCapacityRetry(doPost, opts([dev(0)], { signal: ctrl.signal }))).rejects.toMatchObject({ name: 'AbortError' });
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(doPost).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* #5026 — the issue's own render, replayed through the same production wiring: a per-sentence render, one
+   withCapacityRetry call per sentence, on fake timers (so `Date.now`, the default `now`, drives the back-off, the
+   3 s wait and the unload pauses together). */
+describe('#5026 replay through the default restricted endpoint lever', () => {
+  const SENTENCE_GAP_MS = 1_000;
+  const MODELS = ['a', 'b'];
+
+  /** A sidecar that is full of outside usage: a refuse-mode post without the card in the Allow list is admitted
+      once if something just freed the card (the re-check), and refused otherwise (the card has filled again). */
+  function reloadingSidecar() {
+    const card = { freed: false };
+    const doPost = async (_s?: AbortSignal, headers?: Record<string, string>) => {
+      if (!headers || (headers['X-Capacity-Foreign-Allow'] ?? '').split(',').includes(K)) return ok();
+      if (!card.freed) return foreign();
+      card.freed = false;
+      return ok();
+    };
+    return { card, doPost };
+  }
+
+  /** Drives a fake-timer call to completion in 250 ms steps (a counter, not a deadline). */
+  async function drive<T>(p: Promise<T>): Promise<T> {
+    let done = false;
+    const watched = p.finally(() => {
+      done = true;
+    });
+    for (let i = 0; i < 2_000 && !done; i++) await vi.advanceTimersByTimeAsync(250);
+    return watched;
+  }
+
+  /** Renders sentences for `totalMs`. Returns the total time calls spent in the outside-usage phase. */
+  async function render(totalMs: number, doPost: ReturnType<typeof reloadingSidecar>['doPost'], over: Partial<CapacityRetryOpts>, beforeSentence = () => {}) {
+    const t0 = Date.now();
+    let stalledMs = 0;
+    let phaseStart = 0;
+    const onOutsidePhase = (state: 'start' | 'end') => {
+      if (state === 'start') phaseStart = Date.now();
+      else stalledMs += Date.now() - phaseStart;
+    };
+    while (Date.now() - t0 < totalMs) {
+      beforeSentence();
+      await drive(withCapacityRetry(doPost, opts([dev(0)], { ...over, onOutsidePhase })));
+      await vi.advanceTimersByTimeAsync(SENTENCE_GAP_MS);
+    }
+    return stalledMs;
+  }
+
+  const postsFor = (model: string) => bodies().filter((b) => b.model === model).length;
+
+  it('#5026 replay: a reloading Ollama plus a hanging two-model endpoint stall a 10-minute per-sentence render for a bounded time', async () => {
+    const TOTAL_MS = 600_000;
+    useEndpoints(ep('swap', K, PER_MODEL));
+    for (const m of MODELS) noteEndpointModelUsed('swap', m);
+    /* Each unload POST hangs until its own timeout, then rejects, on the fake clock. */
+    const timeouts: number[] = [];
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => { timeouts.push(ms); return real(ms); });
+    mockFetch.mockImplementation((() => {
+      const ms = timeouts[timeouts.length - 1];
+      return new Promise((_res, rej) => {
+        setTimeout(() => rej(Object.assign(new Error('timeout'), { name: 'TimeoutError' })), ms);
+      });
+    }) as unknown as typeof undiciFetch);
+    const { card, doPost } = reloadingSidecar();
+    const evictOllama = vi.fn(async () => { card.freed = true; });
+
+    const stalledMs = await render(TOTAL_MS, doPost, {
+      readOllamaResidency: async () => ({ totalVramMb: 4_000 }),
+      analyzerEvictWouldHelp: async () => true,
+      evictOllama,
+    });
+
+    /* (a) A model's n-th POST cannot start before the n-1 earlier ones have each hung for ENDPOINT_UNLOAD_TIMEOUT_MS
+       (10 s) and then sat out a pause that starts at ENDPOINT_UNLOAD_PAUSE_BASE_MS (30 s) and doubles up to
+       ENDPOINT_UNLOAD_PAUSE_MAX_MS (600 s). Earliest starts: 0, 40, 110, 240, 490, 980 s — five fit in 600 s. */
+    let maxPostsPerModel = 0;
+    for (let at = 0, pause = ENDPOINT_UNLOAD_PAUSE_BASE_MS; at < TOTAL_MS; pause = Math.min(pause * 2, ENDPOINT_UNLOAD_PAUSE_MAX_MS)) {
+      maxPostsPerModel++;
+      at += ENDPOINT_UNLOAD_TIMEOUT_MS + pause;
+    }
+    expect(maxPostsPerModel).toBe(5);
+    for (const m of MODELS) {
+      expect.soft(postsFor(m), `unload POSTs for model ${m}`).toBeGreaterThan(0);
+      expect.soft(postsFor(m), `unload POSTs for model ${m}`).toBeLessThanOrEqual(maxPostsPerModel);
+    }
+
+    /* (b) Stalled time is the hanging POSTs from (a), 2 models x 5 x 10 s = 100 s, plus OUTSIDE_WAIT_MS (3 s) in each
+       Ollama phase. A phase is that 3 s at least and is followed by FOREIGN_BACKOFF_BASE_MS (30 s) with no phase,
+       so at most floor(600 / 33) + 1 = 19 start in 600 s: 57 s. Bound 157 s; measured 145 s, 276 s with the pause skip disabled. */
+    const maxPhases = Math.floor(TOTAL_MS / (OUTSIDE_WAIT_MS + FOREIGN_BACKOFF_BASE_MS)) + 1;
+    const maxStalledMs = MODELS.length * maxPostsPerModel * ENDPOINT_UNLOAD_TIMEOUT_MS + maxPhases * OUTSIDE_WAIT_MS;
+    expect.soft(stalledMs, 'ms stalled in the outside-usage phase').toBeLessThanOrEqual(maxStalledMs);
+
+    /* (c) A working lever keeps the flat back-off: outside the stalled time, an eviction comes round every 30 s plus
+       at most the 1 s between sentences. One fewer is allowed for the render's end. An escalating back-off
+       (30, 60, 120, 240 s) would manage about five. */
+    const flatCadenceEvictions = Math.floor((TOTAL_MS - stalledMs) / (FOREIGN_BACKOFF_BASE_MS + SENTENCE_GAP_MS));
+    expect.soft(evictOllama.mock.calls.length, 'Ollama evictions').toBeGreaterThanOrEqual(flatCadenceEvictions - 1);
+  });
+
+  it('#5026 replay: the same endpoint with a working Unload URL keeps being unloaded at the flat cadence', async () => {
+    const TOTAL_MS = 300_000;
+    useEndpoints(ep('swap', K, PER_MODEL));
+    const { card, doPost } = reloadingSidecar();
+    const sentAt: number[] = [];
+    mockFetch.mockImplementation((async () => {
+      sentAt.push(Date.now());
+      card.freed = true;
+      return new Response('OK');
+    }) as unknown as typeof undiciFetch);
+
+    /* The models are used again between sentences, so they are back on record after every successful unload.
+       No Ollama here: the endpoint is the only lever. */
+    await render(TOTAL_MS, doPost, {}, () => {
+      for (const m of MODELS) noteEndpointModelUsed('swap', m);
+    });
+
+    /* One phase every 3 s wait + 30 s back-off + at most 1 s between sentences, each unloading both models. A pause
+       started for this working endpoint would stretch a gap past that. */
+    const maxGapMs = OUTSIDE_WAIT_MS + FOREIGN_BACKOFF_BASE_MS + SENTENCE_GAP_MS;
+    const phaseStarts = [...new Set(sentAt)];
+    expect(phaseStarts.length).toBeGreaterThanOrEqual(Math.floor(TOTAL_MS / maxGapMs));
+    for (let i = 1; i < phaseStarts.length; i++) expect(phaseStarts[i] - phaseStarts[i - 1]).toBeLessThanOrEqual(maxGapMs);
+    for (const m of MODELS) expect(postsFor(m)).toBe(phaseStarts.length);
   });
 });

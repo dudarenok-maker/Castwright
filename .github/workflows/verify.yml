@@ -67,10 +67,11 @@ name: Verify
 # own `if:` scope condition already evaluates false for a docs-only diff, so
 # most jobs still complete in roughly the time of "Setup Node + deps" alone
 # and the aggregator reports green — no deadlock, negligible added time.
-# THREE exceptions: `check:register-citations` (see #3122),
-# `check:plan-numbers` (see #4582) and `check:utf8` (see #4586) run
-# unconditionally, since citations, plan numbers and stray non-UTF-8 bytes can
-# appear in any file and diff-scope cannot predict whether one broke; these
+# FOUR exceptions: `check:register-citations` (see #3122),
+# `check:plan-numbers` (see #4582), `check:utf8` (see #4586) and
+# `check:home-path` (see #4915) run
+# unconditionally, since citations, plan numbers, stray non-UTF-8 bytes and a
+# real home path can appear in any file and diff-scope cannot predict whether one broke; these
 # steps still run on docs-only diffs, but remain negligible (a few seconds), so
 # overall timing is unaffected. Same reasoning is why no
 # job gates on PR `draft` status either — a draft-gated required check would
@@ -271,6 +272,14 @@ jobs:
       # guard, with no local `npm run verify` counterpart.
       - name: UTF-8 encoding check
         run: npm run check:utf8
+
+      # #4915: real home-path guard: scans docs/**, the sidecar README and the
+      # mock layer (scripts/check-home-path.mjs). The same scan is a vitest test,
+      # but it reads files at runtime, so `--changed` never selects it for a
+      # docs-only diff. Deliberately run on every PR, docs-only included, with no
+      # scope gate; pinned as unconditional in scripts/tests/workflow-wiring.test.mjs.
+      - name: Home path check
+        run: npm run check:home-path
 
       # #2434 → #2779: npm audit against the root lockfile, gated so it only
       # runs on a root package-lock.json diff (or a shared/global change).

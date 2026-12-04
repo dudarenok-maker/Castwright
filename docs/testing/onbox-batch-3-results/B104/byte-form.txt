@@ -1,0 +1,3 @@
+cast.01-before-resume.json bytes 20399 equals canonical 2-space re-serialisation: yes CR present: false
+cast.02-paused.json bytes 23739 equals canonical 2-space re-serialisation: yes CR present: false
+cast.03-after.json bytes 22070 equals canonical 2-space re-serialisation: yes CR present: false

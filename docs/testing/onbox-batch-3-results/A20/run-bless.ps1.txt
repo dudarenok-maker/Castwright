@@ -1,0 +1,16 @@
+param([string]$Tag)
+$S = $env:OE_RUN_SCRATCH
+Remove-Item Env:GOLDEN_REBLESS_CONTENT, Env:GOLDEN_REBLESS_THRESHOLDS, Env:GOLDEN_REBLESS_MEASUREMENTS, Env:GOLDEN_BLESS -ErrorAction SilentlyContinue
+$env:PYTEST_ADDOPTS = '-s'
+$env:PYTHONUNBUFFERED = '1'
+Set-Location 'C:\Claude\Projects\wt-onbox-batch-3'
+$log = Join-Path $S "$Tag.log"
+"START=$(Get-Date -Format o)" | Out-File $log -Encoding utf8
+"GOLDEN_REBLESS_* set: $((Get-ChildItem Env:GOLDEN_* -ErrorAction SilentlyContinue | ForEach-Object Name) -join ',') ; PYTEST_ADDOPTS=$env:PYTEST_ADDOPTS" | Out-File $log -Append -Encoding utf8
+$smi = Start-Process -FilePath nvidia-smi -ArgumentList '--query-gpu=timestamp,pstate,utilization.gpu,memory.used,clocks.sm,clocks.mem,power.draw,temperature.gpu,clocks_event_reasons.active','--format=csv','-l','2' -RedirectStandardOutput (Join-Path $S "$Tag.smi.csv") -WindowStyle Hidden -PassThru
+"SMIPID=$($smi.Id)" | Out-File $log -Append -Encoding utf8
+cmd /c "npm run test:golden-audio -- --bless --sidecar-only 2>&1" | Out-File $log -Append -Encoding utf8
+$code = $LASTEXITCODE
+Stop-Process -Id $smi.Id -Force
+"END=$(Get-Date -Format o)" | Out-File $log -Append -Encoding utf8
+"EXIT=$code" | Out-File $log -Append -Encoding utf8

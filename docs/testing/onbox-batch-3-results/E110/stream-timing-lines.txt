@@ -1,0 +1,60 @@
+[A flash-lite measured | stage 1] 2026-11-29 16:27:07.594 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=5631 firstAnswerMs=5631 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 1] 2026-11-29 16:27:22.194 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=4602 firstAnswerMs=4602 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:28:30.309 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1362 firstAnswerMs=1362 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:29:40.560 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=7148 firstAnswerMs=7148 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:29:47.108 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=6514 firstAnswerMs=6514 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:29:53.363 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:01.625 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1300 firstAnswerMs=1300 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:15.235 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=6366 firstAnswerMs=6366 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:20.987 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=4769 firstAnswerMs=4769 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:28.932 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=7299 firstAnswerMs=7299 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:30.535 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1198 firstAnswerMs=1198 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:36.677 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=5560 firstAnswerMs=5560 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:38.841 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=2153 firstAnswerMs=2153 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:42.096 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=2907 firstAnswerMs=2907 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:43.384 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1106 firstAnswerMs=1106 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:45.488 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1904 firstAnswerMs=1904 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:47.236 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1659 firstAnswerMs=1659 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:54.674 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1845 firstAnswerMs=1845 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:57.739 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=3004 firstAnswerMs=3004 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:32:06.138 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=4113 firstAnswerMs=4113 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.205 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=2781 firstAnswerMs=2781 thoughtPartsBeforeAnswer=0
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:41.461 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1423 firstAnswerMs=1423 thoughtPartsBeforeAnswer=0
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:47.016 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1304 firstAnswerMs=1304 thoughtPartsBeforeAnswer=0
+[X flash-lite extra (mis-selected, paused) | stage 2] 2026-11-29 16:33:36.922 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1005 firstAnswerMs=1005 thoughtPartsBeforeAnswer=0
+[X flash-lite extra (mis-selected, paused) | stage 2] 2026-11-29 16:34:33.436 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1260 firstAnswerMs=1260 thoughtPartsBeforeAnswer=0
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:05.369 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:36:05.199 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:37:42.302 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=38185 firstAnswerMs=none thoughtPartsBeforeAnswer=2
+[C 3.6-flash measured | stage 1] 2026-11-29 16:39:08.464 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=42723 firstAnswerMs=56468 thoughtPartsBeforeAnswer=11
+[C 3.6-flash measured | stage 2] 2026-11-29 16:41:11.175 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=14044 firstAnswerMs=48463 thoughtPartsBeforeAnswer=25
+[C 3.6-flash measured | stage 2] 2026-11-29 16:42:21.891 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=2380 firstAnswerMs=34445 thoughtPartsBeforeAnswer=24
+[C 3.6-flash measured | stage 2] 2026-11-29 16:44:06.862 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=70382 firstAnswerMs=93718 thoughtPartsBeforeAnswer=20
+[C 3.6-flash measured | stage 2] 2026-11-29 16:45:58.250 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=68707 firstAnswerMs=109957 thoughtPartsBeforeAnswer=25
+[C 3.6-flash measured | stage 2] 2026-11-29 16:46:59.580 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=57191 firstAnswerMs=60437 thoughtPartsBeforeAnswer=4
+[C 3.6-flash measured | stage 2] 2026-11-29 16:47:56.863 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=52500 firstAnswerMs=57002 thoughtPartsBeforeAnswer=4
+[C 3.6-flash measured | stage 2] 2026-11-29 16:49:55.573 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=86813 firstAnswerMs=116669 thoughtPartsBeforeAnswer=18
+[C 3.6-flash measured | stage 2] 2026-11-29 16:51:43.283 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=101683 firstAnswerMs=106463 thoughtPartsBeforeAnswer=4
+[C 3.6-flash measured | stage 2] 2026-11-29 16:53:29.472 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=96181 firstAnswerMs=105553 thoughtPartsBeforeAnswer=7
+[C 3.6-flash measured | stage 2] 2026-11-29 16:53:57.673 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=1740 firstAnswerMs=27714 thoughtPartsBeforeAnswer=14
+[C 3.6-flash measured | stage 2] 2026-11-29 16:54:56.479 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=43915 firstAnswerMs=58417 thoughtPartsBeforeAnswer=9
+[C 3.6-flash measured | stage 2] 2026-11-29 16:55:24.421 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=21232 firstAnswerMs=27757 thoughtPartsBeforeAnswer=4
+[C 3.6-flash measured | stage 2] 2026-11-29 16:56:04.846 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=3092 firstAnswerMs=39628 thoughtPartsBeforeAnswer=20
+[C 3.6-flash measured | stage 2] 2026-11-29 16:56:48.993 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=2031 firstAnswerMs=43565 thoughtPartsBeforeAnswer=22
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:23.132 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=1891 firstAnswerMs=32878 thoughtPartsBeforeAnswer=16
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.023 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=1862 firstAnswerMs=4387 thoughtPartsBeforeAnswer=2
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:39.818 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:58:55.067 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=16184 firstAnswerMs=none thoughtPartsBeforeAnswer=1
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 17:02:20.174 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=31775 firstAnswerMs=81381 thoughtPartsBeforeAnswer=75
+[B2 gemma attempt 2 (fresh) | stage 2] 2026-11-29 17:02:30.373 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=9459 firstAnswerMs=none thoughtPartsBeforeAnswer=1
+[B2 gemma attempt 2 (fresh) | stage 2] 2026-11-29 17:02:33.011 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B2 gemma attempt 2 (fresh) | stage 2] 2026-11-29 17:03:22.180 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B3 gemma resume 1 | stage 2] 2026-11-29 17:03:39.352 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B3 gemma resume 1 | stage 2] 2026-11-29 17:05:06.109 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B4 gemma resume 2 | stage 2] 2026-11-29 17:05:37.432 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B4 gemma resume 2 | stage 2] 2026-11-29 17:05:40.024 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B4 gemma resume 2 | stage 2] 2026-11-29 17:06:45.347 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B5 gemma resume 3 | stage 2] 2026-11-29 17:14:39.157 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=16719 firstAnswerMs=192639 thoughtPartsBeforeAnswer=266
+[B5 gemma resume 3 | stage 2] 2026-11-29 17:14:40.813 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B5 gemma resume 3 | stage 2] 2026-11-29 17:14:43.043 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B5 gemma resume 3 | stage 2] 2026-11-29 17:16:08.008 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=28148 firstAnswerMs=none thoughtPartsBeforeAnswer=1

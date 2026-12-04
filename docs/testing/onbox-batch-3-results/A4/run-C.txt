@@ -1,0 +1,18 @@
+=== Run C: the same refusal through the app's own Play button (headless Chromium) ===
+footprints: {"coqui":{"seed_mb":3584,"learned_mb":1901,"sample_count":5},"qwen":{"seed_mb":3072,"learned_mb":0,"sample_count":2}}
+17:59:59.261 [C baseline, no ballast] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=5241 torch_reserved_mb=2032 | nvidia-smi used,free=2183 MiB, 5766 MiB | pytest_procs=0
+ballast launcher pid=11044 :: 18:00:11 allocated pid=56488 held_MiB=4900 own_view_free_MiB=220 total_MiB=8187
+18:00:15.024 [C ballast held] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=3220 torch_reserved_mb=2032 | nvidia-smi used,free=7217 MiB, 732 MiB | pytest_procs=0
+first keep-alive finished ok=True
+18:00:24.671 [C before UI Play] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=3094 torch_reserved_mb=2112 | nvidia-smi used,free=7293 MiB, 656 MiB | pytest_procs=0
+18:00:28 engines row text: "Voice engines loaded:\nCoqui XTTS ready\nStop Coqui XTTS"
+18:00:28 clicking Play preview on the library voice card
+18:01:31 network: POST /api/voice-library/xcDKrT1O1GYHG9W7Ixo0Z/sample -> 503 {"error":"Not enough GPU memory for qwen (3072MB) — free VRAM or attach a second GPU."}
+18:01:32 card error text: "⚠ Voice library sample failed (503): {\"error\":\"Not enough GPU memory for qwen (3072MB) — free VRAM or attach a second GPU.\"}"
+18:01:32 engines row text at error time: "Voice engines loaded:\nCoqui XTTS ready\nStop Coqui XTTS"
+18:01:32 alert/status regions: []
+18:01:32 screenshot ui-play.png
+ui probe exit=0
+18:01:34.207 [C right after UI Play] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=1 sidecar_free_mb=2876 torch_reserved_mb=2185 | nvidia-smi used,free=7381 MiB, 568 MiB | pytest_procs=2
+ballast 'ballastC' processes remaining=0
+18:01:51.391 [C ballast released] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=5069 torch_reserved_mb=2185 | nvidia-smi used,free=2347 MiB, 5602 MiB | pytest_procs=2

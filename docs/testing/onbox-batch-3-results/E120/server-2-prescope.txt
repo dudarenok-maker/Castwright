@@ -1,0 +1,11 @@
+[server] WARNING: no .env found at C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4955-20261204-043638\pre\server\.env ΓÇö running on DEFAULTS. GEN_WORKERS, GPU_VRAM_BUDGET, WORKSPACE_DIR and all other server/.env tuning are NOT applied. Launch the server with its working directory at server/ (the prod launcher does this) so server/.env loads.
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+[server] frontend NOT mounted: NODE_ENV=production but C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4955-20261204-043638\pre\dist/index.html is missing ΓÇö run "npm run build" first
+2026-12-04 16:09:18.791 [server] diagnostic reports on a fatal error are OFF: node was not started with --report-exclude-env --report-exclude-network, so a report could carry the environment and the network interfaces
+2026-12-04 16:09:19.372 [server] listening on https://localhost:8443
+2026-12-04 16:09:19.373 [server] workspace root: C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace
+2026-12-04 16:09:19.381 [server] LAN URL: https://192.168.86.55:8443
+2026-12-04 16:09:19.382 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-04 16:09:19.382 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-04 16:09:19.427 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)
+2026-12-04 16:11:14.711 [tts:catalog-audit] Could not reach http://127.0.0.1:9000/speakers within 120s ΓÇö skipping audit. Start the sidecar and run `curl http://127.0.0.1:9000/api/sidecar/catalog-audit` (or restart the server) to retry.

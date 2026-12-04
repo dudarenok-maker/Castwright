@@ -1,0 +1,14 @@
+2026-11-29 15:56:39.273 [server] listening on http://localhost:8210
+2026-11-29 15:56:39.296 [server] workspace root: C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace
+2026-11-29 15:56:39.461 [sidecar] spawned pid=63796 (PRELOAD_COQUI=0, PRELOAD_QWEN=0, PRELOAD_KOKORO=sidecar-default, modelKey=kokoro-v1)
+2026-11-29 16:08:23.793 [generation] chapter 3 "Chapter One — The Knock" rendered: lines=41 groups=42 audio=197.9s synth=48.6s rtf=0.25 (4.07x realtime); run: 1 ch, rtf=0.25, 74.1 ch/hr
+2026-11-29 16:09:58.178 [analysis-subset] request received manuscript="mns_-8zHQk0f3q" model="(saved/default)" chapters=1
+2026-11-29 16:09:58.378 [analysis-subset] start manuscript="mns_-8zHQk0f3q" engine=local model="qwen3.5:4b"
+2026-11-29 16:09:58.459 [analysis-subset] mns=mns_-8zHQk0f3q phase=0 Re-analyzing 1 chapter via Ollama (qwen3.5:4b).
+2026-11-29 16:09:58.475 [analysis-subset] request received manuscript="mns_-8zHQk0f3q" model="(saved/default)" chapters=1
+2026-11-29 16:09:58.484 [analysis-subset] subscribe manuscript="mns_-8zHQk0f3q"
+2026-11-29 16:09:58.510 [analysis-subset] mns=mns_-8zHQk0f3q phase=0 Chapter 3 — Chapter One — The Knock: detecting cast…
+2026-11-29 16:10:17.749 [analysis-subset] mns=mns_-8zHQk0f3q phase=0 Chapter 3 cast — 5 characters detected.
+2026-11-29 16:10:17.777 [analysis-subset] mns=mns_-8zHQk0f3q phase=0 Cast finalisation deferred — 1 non-excluded chapter still needs Phase 0a detection (1/2 covered). Existing stage1 left intact; run the main analysis to fill the gaps.
+2026-11-29 16:07:39.142 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-11-29 16:07:39.144 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
