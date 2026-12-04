@@ -113,11 +113,16 @@ function boundaryFor(body: string, matchStart: number, floor: number): number {
         continue;
       }
     }
-    /* A dash or « that a space (Russian `— `, French `« `) parts from its words. */
+    /* A dash or « that a space (Russian `— `, French `« `) parts from its words.
+       A spaced dash opens the text only after punctuation or a line start: one
+       that follows a letter (`if — No.`) is an interruption ending that text. */
     let spaced = at;
     while (spaced > floor && /[^\S\n]/.test(body[spaced - 1])) spaced -= 1;
     if (spaced < at && spaced > floor && '«-–—'.includes(body[spaced - 1])) {
-      if (isOpeningMark(body, spaced - 1)) {
+      let before = spaced - 1;
+      while (before > 0 && /[^\S\n]/.test(body[before - 1])) before -= 1;
+      const afterLetter = before > 0 && /[\p{L}\p{N}]/u.test(body[before - 1]);
+      if (isOpeningMark(body, spaced - 1) && (body[spaced - 1] === '«' || !afterLetter)) {
         at = spaced - 1;
         continue;
       }

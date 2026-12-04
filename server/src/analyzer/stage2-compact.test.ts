@@ -184,6 +184,19 @@ describe('rehydrateCompactStage2: boundary rule', () => {
     ]);
   });
 
+  it('leaves an English interruption dash, which follows a letter, with the sentence it ends', () => {
+    expect(
+      textsOf(
+        'She wondered if — No. She would not think of it.',
+        ['She wondered if', 'No.', 'She would not think'],
+        'think of it',
+      ),
+    ).toEqual(['She wondered if —', 'No.', 'She would not think of it.']);
+    expect(
+      textsOf('He began to say — Then he stopped.', ['He began to say', 'Then he stopped.'], 'he stopped'),
+    ).toEqual(['He began to say —', 'Then he stopped.']);
+  });
+
   it('keeps a French opening guillemet and leaves the closing one behind', () => {
     const body = 'Il attendit. Il dit : « Viens vite. » Puis il partit.';
     expect(
