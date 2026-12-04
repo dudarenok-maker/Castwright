@@ -63,7 +63,7 @@ describe('home-path matcher spellings', () => {
     ['8.3 short name placeholder', 'C:\\Users\\<LONGUS~1>'],
     ['8.3 short name with extension placeholder', 'C:\\Users\\<FIRSTN~1.LAS>'],
     ['8.3 short name placeholder, short', 'C:\\Users\\<JOS~1>\\x'],
-    ['guard comment form','/Users/<n>, C:\\Users\\<n>'],
+    ['guard comment form', '/Users/<n>, C:\\Users\\<n>'],
     ['Windows Public', 'C:\\Users\\Public\\x'],
     ['CI runner', '/home/runner/work'],
     ['CI runneradmin', 'C:\\Users\\runneradmin\\x'],
