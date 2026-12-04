@@ -634,9 +634,9 @@ async function main(): Promise<void> {
      Never throws (see bootRepairDuplicateBookIds). */
   await bootRepairDuplicateBookIds();
 
-  /* Plan 20 — sibling fsck for the rollback-preservation pair. The
-     preserve helper (`preserveExistingAsPrevious` in `workspace/chapter-take.ts`) renames two
-     files (audio + segments) sequentially; a crash between them leaves a
+  /* Plan 20 — sibling fsck for the rollback-preservation set. `commitTake`
+     (`workspace/chapter-take.ts`) moves the live audio and sidecars aside to
+     `.previous.*` as journalled steps (#4320); a crash mid-commit leaves a
      half-preserved state. On startup we walk every book: replay (or, when they
      conflict, quarantine) its take journals, sweep leftovers into
      `audio/.orphaned/` (an orphan `.previous.segments.json` among them), then

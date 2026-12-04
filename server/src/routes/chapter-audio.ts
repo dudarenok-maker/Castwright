@@ -201,18 +201,18 @@ async function locateChapterAudio(
   /** Sibling `<slug>.peaks.json` (current) or `<slug>.previous.peaks.json`
    *  (preserved) location. The file is optional — `readPeaksOrEmpty`
    *  treats absence as `peaks: []`. Plan 56's render path emits the
-   *  current variant; the preserved variant has no writer today (rollback
-   *  preservation in `preserveExistingAsPrevious` does not move peaks),
-   *  so the preserved endpoint reliably returns `[]` for now — a
-   *  deliberately graceful trade-off rather than a missing feature. */
+   *  current variant; `commitTake` moves every live sidecar aside to
+   *  `.previous.*` (#4320), so the preserved variant carries the previous
+   *  take's real peaks. Absence (a take rendered before peaks existed, or
+   *  one the commit never preserved) still degrades to `[]`. */
   peaksPath: string;
   /** Sibling `<slug>.lufs.json` (plan 71 loudnorm sidecar). Missing →
    *  `readLufsOrNull` returns `null` so the meta endpoint degrades to
    *  `lufs: null` and the LUFS report card UI (plan 77) renders a
-   *  neutral "no data" state. Only emitted on the current variant —
-   *  the preserved (.previous.*) variant has no loudnorm writer today
-   *  (parallel to `.previous.peaks.json`), so the path is non-null
-   *  but the file is reliably absent and we return null. */
+   *  neutral "no data" state. `commitTake` moves the live loudnorm sidecar
+   *  to `.previous.lufs.json` with the rest of the take (#4320), so the
+   *  preserved variant reports the previous take's real LUFS; only a take
+   *  with no sidecar returns null. */
   lufsPath: string;
   chapterId: number;
   chapterTitle: string;

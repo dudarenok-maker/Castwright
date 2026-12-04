@@ -375,12 +375,11 @@ export async function ensureTakeIdentity(
 /* ------------------------------------------------------------------ *
  * The A/B take functions (Phase 1 forms)
  *
- * Moved here from the old preserve helper and the old A/B audio steps
- * (both files deleted). Same names and signatures, so
- * callers only changed their import; the one change is that a previous take
- * keeps its REAL extension (`.previous.m4a`, `.previous.ogg`), where it used to
- * be forced to `.mp3` (H12, H13). Each is the Phase 1 form that `commitTake`
- * (Phase 2) and `restoreTake` / `acceptTake` (Phase 3) replace.
+ * Moved here from the old A/B audio steps (file deleted). A previous take keeps
+ * its REAL extension (`.previous.m4a`, `.previous.ogg`), where it used to be
+ * forced to `.mp3` (H12, H13). Each is the Phase 1 form that `restoreTake` /
+ * `acceptTake` (Phase 3) replace. The preserve half of the A/B pair is
+ * `commitTake` (below), which moves every live part aside to `.previous.*`.
  * ------------------------------------------------------------------ */
 
 /** `unlink` on the `renameWithRetry` backoff: the same transient Windows /
@@ -399,102 +398,6 @@ async function unlinkWithRetry(path: string): Promise<void> {
       await new Promise((r) => setTimeout(r, jitteredDelayMs(RENAME_RETRY_DELAYS_MS[attempt])));
     }
   }
-}
-
-/** Called by finalize AFTER the new take's audio is installed. Removes every
-    live audio file whose extension differs from the new take's, so exactly one
-    live file exists and it is the new take (mp3 is probed first, so an old mp3
-    left beside a new m4a would be the one served). Needed when the preserve
-    aborted (a stale previous could not be removed) and left the old live file
-    in place. A file that cannot be removed is renamed to `<name>.stale`, which
-    no probe reads; if even that fails it is logged and left. */
-export async function discardStaleLiveAudio(
-  audioRoot: string,
-  slug: string,
-  keepExt: ChapterAudioExt,
-): Promise<void> {
-  for (const f of liveAudioFiles(audioRoot, slug)) {
-    if (f.ext === keepExt) continue;
-    try {
-      await unlinkWithRetry(f.path);
-    } catch (err) {
-      console.warn(`[take] stale live audio removal failed for ${slug}: ${(err as Error).message}`);
-      try {
-        await renameWithRetry(f.path, `${f.path}.stale`);
-      } catch (err2) {
-        console.warn(`[take] stale live audio demotion failed for ${slug}: ${(err2 as Error).message}`);
-      }
-    }
-  }
-}
-
-export interface PreserveResult {
-  /** True when an existing audio file was found and the rename succeeded.
-      False on first render (nothing to preserve) and on rename failures. */
-  preserved: boolean;
-}
-
-/** Phase 1 form (`commitTake`, Phase 2, replaces it). Called right before a
-    fresh render clobbers the live take: renames the live audio to
-    `.previous.<its own ext>` and the live segments to `.previous.segments.json`.
-
-    - First render (no live audio): no-op.
-    - A previous take's audio with a DIFFERENT extension (a format switch left
-      `.previous.mp3` beside a live m4a) is removed first, so the old previous
-      take does not survive beside the new one. Same-extension previous audio is
-      overwritten by the rename, as before. The unlink retries on the `renameWithRetry` backoff;
-      a final failure is logged and the preserve is abandoned with nothing
-      renamed (`preserved: false`). The caller (finalize) then removes the old
-      live file if its extension differs (`discardStaleLiveAudio`).
-    - Best-effort: a rename failure is logged, never thrown. We must NEVER block
-      the regen on preservation; losing the audition is much less bad than losing
-      the new audio. The two renames are not atomic; the fsck pairs up a crash
-      between them. */
-export async function preserveExistingAsPrevious(
-  audioRoot: string,
-  slug: string,
-): Promise<PreserveResult> {
-  const existing = findChapterAudio(audioRoot, slug);
-  if (!existing) return { preserved: false };
-
-  for (const ext of CHAPTER_AUDIO_EXTS) {
-    if (ext === existing.ext) continue;
-    const stale = previousAudioPath(audioRoot, slug, ext);
-    if (!existsSync(stale)) continue;
-    try {
-      await unlinkWithRetry(stale);
-    } catch (err) {
-      /* Fail closed: a stale `.previous.mp3` left beside the `.previous.m4a` we
-         are about to write would win `findPreviousAudio` (mp3 is probed first),
-         auditioning and restoring the wrong take. */
-      console.warn(`[take] stale previous audio removal failed for ${slug}: ${(err as Error).message}`);
-      return { preserved: false };
-    }
-  }
-
-  const segmentsPath = livePartPath(audioRoot, slug, 'segments');
-  const previousSegments = previousPartPath(audioRoot, slug, 'segments');
-
-  try {
-    /* Audio first — if this fails we abort before touching segments so the
-       live pair is left untouched. */
-    await renameWithRetry(existing.path, previousAudioPath(audioRoot, slug, existing.ext));
-  } catch (err) {
-    console.warn(`[take] audio rename failed for ${slug}: ${(err as Error).message}`);
-    return { preserved: false };
-  }
-
-  if (existsSync(segmentsPath)) {
-    try {
-      await renameWithRetry(segmentsPath, previousSegments);
-    } catch (err) {
-      /* Audio moved but segments didn't — the audition works off the audio
-         alone (no per-segment seek). Log and continue. */
-      console.warn(`[take] segments rename failed for ${slug}: ${(err as Error).message}`);
-    }
-  }
-
-  return { preserved: true };
 }
 
 /** Whether a preserved (`.previous.<ext>`) take's audio exists for the chapter.
@@ -1033,7 +936,7 @@ export interface TakeJournalListing {
   discard: readonly string[];
   /** `*.tmp-*` leftovers, a journal's own included. */
   tmp: readonly string[];
-  /** `*.stale` names (`discardStaleLiveAudio`). */
+  /** `*.stale` names (a stale live file an earlier release could not remove; no current writer). */
   stale: readonly string[];
   /** `<slug>.relabel-<jid>-<k>.*` temp names. */
   relabelTemp: readonly string[];
@@ -3052,7 +2955,7 @@ export function namesSlugJournal(name: string, slug: string): boolean {
     - `.next-<id>.*`: unlinked, unless `id` is in `liveStaging`.
     - `.discard-<jid>.*` (journal-less by now): quarantined.
     - a relabel temp name with no book journal: quarantined.
-    - `<name>.stale` (`discardStaleLiveAudio`): quarantined.
+    - `<name>.stale` (a stale live file an earlier release could not remove; no current writer): quarantined.
     - `<slug>.previous.segments.json` with no previous audio: quarantined.
 
     Names come from `listing`; one that has gone since is skipped. One event

@@ -1,9 +1,10 @@
-/* Sibling fsck for the chapter-audio rollback-preservation pair (plan 20).
+/* Sibling fsck for the chapter-audio rollback-preservation set (plan 20).
  *
- * The preserve helper (`preserveExistingAsPrevious`, `chapter-take.ts`) renames two files —
- * `<slug>.{mp3,m4a,ogg}` and `<slug>.segments.json` — to `<slug>.previous.*` before
- * a regen clobbers the live render. The renames are sequential, not
- * atomic: a crash between them leaves a half-preserved state.
+ * `commitTake` (`chapter-take.ts`) renames the live audio
+ * `<slug>.{mp3,m4a,ogg}` and its sidecars (`<slug>.segments.json` among them)
+ * to `<slug>.previous.*` before a regen installs the new take (#4320). The
+ * renames are journalled but not atomic: a crash between them leaves a
+ * half-preserved state, which the take journal's replay settles first.
  *
  * The shapes this fsck meets, run once on server startup:
  *
