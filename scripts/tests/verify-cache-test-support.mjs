@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { runPipeline, STEPS } from '../verify-cache.mjs';
+import { runPipeline, STEPS, _internals } from '../verify-cache.mjs';
 import { scrubGitEnvForThrowawayRepo } from '../git-env.mjs';
 import { waitForExit } from '../restart-after-upgrade.mjs';
 
@@ -248,6 +248,101 @@ export function writeHangingFixture(dir, npmScriptName) {
   }
   packageJson.scripts[npmScriptName] = `node ${fixtureFile}`;
   writeFileSync(packageJsonPath, JSON.stringify(packageJson), 'utf8');
+}
+
+// A backstop against a fixture root that is truly stuck, not a performance bound.
+export const ROOT_EXIT_BACKSTOP_MS = 120_000;
+
+// #4983: the re-sweep "recycled root pid" tests feed a fake process snapshot
+// that is only true once the step's real root has exited. Instead of guessing a
+// wall-clock moment for that, this holds runStepProcess's timers (the budget,
+// then each re-sweep grace) so the test fires them one at a time around the
+// root's real 'exit' event. Valid only because runStepProcess spawns and arms
+// its budget timer before its first await, and never has two timers pending.
+export function holdStepTimers() {
+  const pending = [];
+  const snapshots = [];
+  let child = null;
+  let exitSeenAt = null;
+  let markExited;
+  const exited = new Promise((resolve) => {
+    markExited = resolve;
+  });
+  const realSetTimeout = globalThis.setTimeout;
+
+  const step = {
+    get exitSeenAt() {
+      return exitSeenAt;
+    },
+    // Call first thing in snapshotFn: records whether the exit had been seen.
+    noteSnapshot() {
+      snapshots.push({ at: Date.now(), exitSeenAt });
+    },
+    // The root's state, for assertion messages: a failure with the exit seen
+    // before the re-sweep's snapshot is a real defect, not a slow box.
+    describeRoot() {
+      const exit =
+        exitSeenAt === null ? "root 'exit' NOT observed" : `root 'exit' observed ${Date.now() - exitSeenAt}ms ago`;
+      const each = snapshots.map((s, i) =>
+        s.exitSeenAt === null
+          ? `snapshot #${i + 1}: root had not been seen to exit`
+          : `snapshot #${i + 1}: root exit seen ${s.at - s.exitSeenAt}ms before it`,
+      );
+      return `[${[exit, ...(each.length > 0 ? each : ['no snapshot taken'])].join('; ')}]`;
+    },
+    fireTimer() {
+      const fn = pending.shift();
+      assert.ok(fn, `runStepProcess had no timer pending ${step.describeRoot()}`);
+      fn();
+    },
+    async rootExit() {
+      let backstop;
+      const expired = new Promise((_, reject) => {
+        backstop = realSetTimeout(
+          () => reject(new Error(`root never exited within ${ROOT_EXIT_BACKSTOP_MS}ms ${step.describeRoot()}`)),
+          ROOT_EXIT_BACKSTOP_MS,
+        );
+      });
+      try {
+        await Promise.race([exited, expired]);
+      } finally {
+        clearTimeout(backstop);
+      }
+    },
+    // `start` calls runStepProcess; `drive` fires the held timers.
+    async run(start, drive) {
+      const realSpawn = childProcess.spawn;
+      globalThis.setTimeout = (fn) => {
+        pending.push(fn);
+        return { unref() {} };
+      };
+      try {
+        childProcess.spawn = (...args) => (child = realSpawn(...args));
+        syncBuiltinESMExports();
+        let result;
+        try {
+          result = start();
+        } finally {
+          childProcess.spawn = realSpawn;
+          syncBuiltinESMExports();
+        }
+        assert.ok(child, 'runStepProcess did not spawn synchronously');
+        // Registered after runStepProcess's own listener, so its `exitedAt` <= this.
+        child.once('exit', () => {
+          exitSeenAt = Date.now();
+          markExited();
+        });
+        await drive();
+        return await result;
+      } catch (e) {
+        if (child) _internals.killStepChildTree(child);
+        throw e;
+      } finally {
+        globalThis.setTimeout = realSetTimeout;
+      }
+    },
+  };
+  return step;
 }
 
 // Last COMPLETE heartbeat line of beat.txt ("<t0> <now> <maxGap>\n" per beat).

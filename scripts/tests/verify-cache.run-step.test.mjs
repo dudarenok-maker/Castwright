@@ -18,9 +18,11 @@ import {
 import { runCensus } from '../reap-stale-batteries.mjs';
 import {
   HANG_FIXTURE_SELF_EXIT_MS,
+  ROOT_EXIT_BACKSTOP_MS,
   STEP_BUDGET_PAST_LAUNCH_MS,
   armSurvivorWatch,
   assertHangFixtureKilled,
+  holdStepTimers,
   mkTmp,
   pidAlive,
   readHangPid,
@@ -157,6 +159,11 @@ test('runStepProcess: a step exceeding its budget is classified TIMEOUT, not a c
 // below proves the same against a genuine survivor.
 const RESWEEP_TEST_GRACE_MS = 100;
 const NO_CENSUS = () => {};
+// Outlives the root-exit backstop, so a stuck root reports "root never exited".
+const RECYCLED_TEST_TIMEOUT_MS = ROOT_EXIT_BACKSTOP_MS + 60_000;
+// In those tests the leaked holder must still hold the pipe whenever the root
+// exits within the backstop, or 'close' fires and the re-sweep never runs.
+const HELD_LEAK_HOLDER_MS = ROOT_EXIT_BACKSTOP_MS + 30_000;
 // A fixture step plus the harness shared by the DI tests: `killTreeFn` captures
 // the child (to clean it up) and does nothing else, i.e. the kill missed.
 function resweepHarness(dir) {
@@ -363,20 +370,50 @@ test('runStepProcess re-sweep: a stale-ppid process older than its parent is not
 });
 
 
-test('runStepProcess re-sweep: a recycled root pid (new holder + its child) is not swept (#3695)', async () => {
+test('runStepProcess re-sweep: a recycled root pid (new holder + its child) is not swept (#3695)', { timeout: RECYCLED_TEST_TIMEOUT_MS }, async () => {
   const dir = mkTmp();
+  writeLeakFixture(dir, { holderMs: HELD_LEAK_HOLDER_MS });
   const KID = 2147480020;
-  const T = Date.now() + 100;
-  const h = resweepStaleHarness(dir, {
-    preKill: (root) => [row(root, 1, T)],
-    // The root pid is now held by an unrelated, newer process with its own child.
-    reSweep: (root) => [row(root, 1, T + 9000), row(KID, root, T + 9100)],
-  });
+  const step = holdStepTimers();
+  let rootStart;
+  let calls = 0;
+  const swept = [];
   try {
-    await h.run();
-    assert.deepEqual(h.swept, [], `neither the recycled holder nor its child may be swept: ${JSON.stringify(h.swept)}`);
+    await step.run(
+      () =>
+        runStepProcess('leak', {
+          cwd: dir,
+          env: process.env,
+          retryKey: 'test:server',
+          timeoutMs: 1000,
+          killTreeFn: () => {},
+          snapshotFn: (root) => {
+            step.noteSnapshot();
+            calls += 1;
+            // Pre-kill: the root is alive.
+            if (calls === 1) return [row(root, 1, (rootStart = Date.now()))];
+            // The root pid is now held by an unrelated, newer process with its own child.
+            const x = step.exitSeenAt;
+            return [row(root, 1, x), row(KID, root, x + 1)];
+          },
+          censusFn: NO_CENSUS,
+          logFn: () => {},
+          windows: true,
+          resweepGraceMs: RESWEEP_TEST_GRACE_MS,
+          resweepMax: 1,
+          sweepKillFn: (pid) => swept.push(pid),
+        }),
+      async () => {
+        step.fireTimer(); // budget: fires while the root is still alive
+        await step.rootExit();
+        step.fireTimer(); // re-sweep
+        step.fireTimer(); // give up: the leaked holder never lets 'close' fire
+      },
+    );
+    assert.ok(rootStart !== undefined && calls === 2, `expected a pre-kill and a re-sweep snapshot, got ${calls} ${step.describeRoot()}`);
+    assert.deepEqual(swept, [], `neither the recycled holder nor its child may be swept: ${JSON.stringify(swept)} ${step.describeRoot()}`);
   } finally {
-    h.cleanup();
+    killLeakHolder(dir);
   }
 });
 
@@ -430,12 +467,12 @@ test('runStepProcess re-sweep: pre-kill snapshot failed + a live row under the r
 // provably lived through (after the spawn, before the root's exit): the root
 // can exit within ~100ms of spawn on Linux CI but ~550ms on Windows, so a genuine
 // child's start must come from this, not from a fixed offset past spawn.
-function writeLeakFixture(dir) {
+function writeLeakFixture(dir, { holderMs = 30_000 } = {}) {
   writeFileSync(
     join(dir, 'leak.mjs'),
     "import { spawn } from 'node:child_process';\nimport { writeFileSync } from 'node:fs';\n" +
       "writeFileSync('leak.start', String(Date.now()));\n" +
-      "const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: ['ignore', 'ignore', 'inherit'], detached: true, windowsHide: true });\n" +
+      `const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, ${holderMs})'], { stdio: ['ignore', 'ignore', 'inherit'], detached: true, windowsHide: true });\n` +
       "writeFileSync('leak.pid', String(c.pid));\nc.unref();\nprocess.exit(0);\n",
     'utf8',
   );
@@ -469,9 +506,9 @@ function killLeakHolder(dir) {
 
 // Pass-2 review 🟠2: once Node has seen the root's 'exit' it has released the
 // root's process handle, so the pid may already belong to an unrelated process X.
-test('runStepProcess re-sweep: root exited on its own and its pid was recycled before the pre-kill snapshot => X and its child are never killed, the genuine child is (#3695)', { timeout: 60_000 }, async () => {
+test('runStepProcess re-sweep: root exited on its own and its pid was recycled before the pre-kill snapshot => X and its child are never killed, the genuine child is (#3695)', { timeout: RECYCLED_TEST_TIMEOUT_MS }, async () => {
   const dir = mkTmp();
-  writeLeakFixture(dir);
+  writeLeakFixture(dir, { holderMs: HELD_LEAK_HOLDER_MS });
   const K = 2147480060; // X's own child
   const L = 2147480061; // the real root's child, started while the root lived (leak.start)
   const U = 2147480062; // unrelated: names the root pid as ppid but predates the spawn by an hour
@@ -480,35 +517,45 @@ test('runStepProcess re-sweep: root exited on its own and its pid was recycled b
   let xStart = null;
   let killCalls = 0;
   const swept = [];
+  const step = holdStepTimers();
   try {
-    const result = await runStepProcess('leak', {
-      cwd: dir,
-      env: process.env,
-      retryKey: 'test:server',
-      // The fixture's root exits within ~1-2s of launch; the budget fires well after.
-      timeoutMs: 6000,
-      killTreeFn: () => {
-        killCalls += 1;
+    const result = await step.run(
+      () =>
+        runStepProcess('leak', {
+          cwd: dir,
+          env: process.env,
+          retryKey: 'test:server',
+          timeoutMs: 6000,
+          killTreeFn: () => {
+            killCalls += 1;
+          },
+          snapshotFn: (root) => {
+            step.noteSnapshot();
+            xStart ??= Date.now(); // X took the pid after the root's exit
+            lStart ??= readLeakStart(dir);
+            const rows = [row(root, 1, xStart), row(K, root, xStart + 1), row(U, root, xStart - 3_600_000), row(UK, U, xStart - 3_599_000)];
+            if (lStart !== null) rows.push(row(L, root, lStart));
+            return rows;
+          },
+          censusFn: NO_CENSUS,
+          logFn: () => {},
+          windows: true,
+          resweepGraceMs: RESWEEP_TEST_GRACE_MS,
+          resweepMax: 1,
+          sweepKillFn: (pid) => swept.push(pid),
+        }),
+      async () => {
+        await step.rootExit(); // the root is gone before the budget fires
+        step.fireTimer(); // budget
+        step.fireTimer(); // re-sweep
+        step.fireTimer(); // give up: the leaked holder never lets 'close' fire
       },
-      snapshotFn: (root) => {
-        xStart ??= Date.now(); // X took the pid after the root's exit
-        lStart ??= readLeakStart(dir);
-        const rows = [row(root, 1, xStart), row(K, root, xStart + 1), row(U, root, xStart - 3_600_000), row(UK, U, xStart - 3_599_000)];
-        if (lStart !== null) rows.push(row(L, root, lStart));
-        return rows;
-      },
-      censusFn: NO_CENSUS,
-      logFn: () => {},
-      windows: true,
-      resweepGraceMs: RESWEEP_TEST_GRACE_MS,
-      resweepMax: 1,
-      sweepKillFn: (pid) => swept.push(pid),
-    });
-    assert.equal(result.timedOut, true);
-    assert.equal(killCalls, 0, 'the by-pid kill must be skipped once the root has exited: that pid is now X');
-    assert.ok(lStart !== null, 'leak.start was never written: the fixture did not run before the snapshot');
-    assert.ok(swept.includes(L), `the root's genuine child is swept: ${JSON.stringify(swept)}`);
-    assert.equal(swept.length, 1, `only the genuine child — never X (the pid's new holder), X's child, or a pre-spawn process naming the root pid (U) and its child: ${JSON.stringify(swept)}`);
+    );
+    assert.equal(result.timedOut, true, step.describeRoot());
+    assert.equal(killCalls, 0, `the by-pid kill must be skipped once the root has exited: that pid is now X ${step.describeRoot()}`);
+    assert.ok(lStart !== null, `leak.start was never written: the fixture did not run before the snapshot ${step.describeRoot()}`);
+    assert.ok(swept.includes(L), `the root's genuine child is swept: ${JSON.stringify(swept)} ${step.describeRoot()}`);
+    assert.equal(swept.length, 1, `only the genuine child — never X (the pid's new holder), X's child, or a pre-spawn process naming the root pid (U) and its child: ${JSON.stringify(swept)} ${step.describeRoot()}`);
   } finally {
     killLeakHolder(dir);
   }
@@ -559,41 +606,51 @@ test('runStepProcess re-sweep: a recorded survivor (not the root) that spawns a 
 });
 
 
-test('runStepProcess re-sweep: pre-kill snapshot failed + short budget + root pid recycled after its exit => the holder and its child are not swept, the genuine child is (#3695)', { timeout: 60_000 }, async () => {
+test('runStepProcess re-sweep: pre-kill snapshot failed + short budget + root pid recycled after its exit => the holder and its child are not swept, the genuine child is (#3695)', { timeout: RECYCLED_TEST_TIMEOUT_MS }, async () => {
   const dir = mkTmp();
-  writeLeakFixture(dir);
+  writeLeakFixture(dir, { holderMs: HELD_LEAK_HOLDER_MS });
   const HK = 2147480040; // the holder's child
   const G = 2147480041; // the real root's child, started while the root lived (leak.start)
   let gStart = null;
   let calls = 0;
   const swept = [];
+  const step = holdStepTimers();
   try {
-    await runStepProcess('leak', {
-      cwd: dir,
-      env: process.env,
-      retryKey: 'test:server',
-      // A run-deadline-clamped budget, far under 5s. The re-sweep lands ~4s
-      // after spawn, after the fixture's root has exited.
-      timeoutMs: 500,
-      killTreeFn: () => {},
-      snapshotFn: (root) => {
-        calls += 1;
-        if (calls === 1) throw new Error('snapshot failed');
-        const now = Date.now();
-        gStart ??= readLeakStart(dir);
-        const rows = [row(root, 1, now - 50), row(HK, root, now - 40)];
-        if (gStart !== null) rows.push(row(G, root, gStart));
-        return rows;
+    await step.run(
+      () =>
+        runStepProcess('leak', {
+          cwd: dir,
+          env: process.env,
+          retryKey: 'test:server',
+          // A run-deadline-clamped budget, far under 5s.
+          timeoutMs: 500,
+          killTreeFn: () => {},
+          snapshotFn: (root) => {
+            step.noteSnapshot();
+            calls += 1;
+            if (calls === 1) throw new Error('snapshot failed');
+            const x = step.exitSeenAt; // the holder took the pid after the root's exit
+            gStart ??= readLeakStart(dir);
+            const rows = [row(root, 1, x), row(HK, root, x + 1)];
+            if (gStart !== null) rows.push(row(G, root, gStart));
+            return rows;
+          },
+          censusFn: NO_CENSUS,
+          logFn: () => {},
+          windows: true,
+          resweepGraceMs: 3500,
+          resweepMax: 1,
+          sweepKillFn: (pid) => swept.push(pid),
+        }),
+      async () => {
+        step.fireTimer(); // budget: short, so it fires while the root is still alive
+        await step.rootExit();
+        step.fireTimer(); // re-sweep, after the root's exit
+        step.fireTimer(); // give up: the leaked holder never lets 'close' fire
       },
-      censusFn: NO_CENSUS,
-      logFn: () => {},
-      windows: true,
-      resweepGraceMs: 3500,
-      resweepMax: 1,
-      sweepKillFn: (pid) => swept.push(pid),
-    });
-    assert.ok(gStart !== null, 'leak.start was never written: the fixture did not run before the re-sweep');
-    assert.deepEqual(swept, [G], `only the genuine child; the pid's post-exit holder and its child are never the step's: ${JSON.stringify(swept)}`);
+    );
+    assert.ok(gStart !== null, `leak.start was never written: the fixture did not run before the re-sweep ${step.describeRoot()}`);
+    assert.deepEqual(swept, [G], `only the genuine child; the pid's post-exit holder and its child are never the step's: ${JSON.stringify(swept)} ${step.describeRoot()}`);
   } finally {
     killLeakHolder(dir);
   }
