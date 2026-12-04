@@ -129,8 +129,9 @@ export interface AnalysisCache {
       the running roster on resume when stage1 isn't yet present. */
   chapterCast?: Record<number, CharacterOutput[]>;
   /** Phase 0b output — finalised, sorted, palette-coloured roster. Set
-      once Phase 0 completes; on resume the route skips Phase 0a entirely
-      when this is present. */
+      once Phase 0 completes; on resume the route skips Phase 0a when this is
+      present, except for the pending chapters with no cast entry (a merge or
+      split reset theirs, #3506), which it runs again. */
   stage1?: Stage1Output;
   /** chapterId → sentences. Keyed by number-as-string per JSON convention. */
   chapters: Record<number, SentenceOutput[]>;
@@ -169,6 +170,17 @@ export interface AnalysisCache {
       stood). A pending take is kept, never deleted, until it is replaced.
       Absent means empty. */
   pendingAttributionChapterIds?: number[];
+  /** #3506 — the members of P that a merge or split reset. Their take is the
+      user's script carried through the restructure, not one made against a
+      non-final roster, so the subset stitch keeps it until the chapter is
+      re-analysed (`setPendingAttribution` drops the mark). Absent means empty. */
+  restructureResetChapterIds?: number[];
+  /** #3506 — the nonce of the restructure edits journal whose chapter-key remap
+      this cache already carries. A replay of that journal skips the whole
+      rebuild, its takes and its remap (which is not idempotent). Absent means no
+      remap is stamped, which a cleared or recreated cache shares, so an analysis
+      run consumes a pending journal before it writes the cache (#3506 pass 3). */
+  restructureRemapNonce?: string;
   /** plan 287 spec 2.2 — false means a take was written after the last
       authoritative persist (state.json). Absent (legacy caches) means
       persisted. */
@@ -217,6 +229,37 @@ export function unattributedChapterIds(cache: AnalysisCache, chapterIds: readonl
   return chapterIds.filter((id) => !hasCurrentTake(cache, id));
 }
 
+/** #3507 — the chapter has no narratable text: a finished analysis (an own key,
+    decision B of plan 287) whose take is `[]`, with no failure record. With a
+    record, the chapter had words and attribution found no lines, which stays a
+    failure. P is ignored: a word-free chapter has nothing to attribute. */
+export function isNoTextChapter(cache: AnalysisCache, chapterId: number): boolean {
+  return (
+    Object.hasOwn(cache.chapters, chapterId) &&
+    cache.chapters[chapterId].length === 0 &&
+    !(cache.failedChapterIds ?? []).includes(chapterId)
+  );
+}
+
+/** #3507 — the chapters of `chapterIds` (the non-excluded chapters) that have
+    no narratable text. */
+export function noTextChapterIds(cache: AnalysisCache, chapterIds: readonly number[]): number[] {
+  return chapterIds.filter((id) => isNoTextChapter(cache, id));
+}
+
+/** #3507 — the new chapter ids a restructure's old->new id map carries a `[]` take to: those whose
+    every source chapter is no-text. A merge maps all its members to the survivor, so a no-text
+    survivor that absorbed a chapter with text (or none analysed yet) is not carried. */
+export function noTextCarryTargets(cache: AnalysisCache, carry: Record<number, number>): number[] {
+  const sources = new Map<number, number[]>();
+  for (const [oldId, newId] of Object.entries(carry)) {
+    sources.set(newId, [...(sources.get(newId) ?? []), Number(oldId)]);
+  }
+  return [...sources]
+    .filter(([, oldIds]) => oldIds.every((id) => isNoTextChapter(cache, id)))
+    .map(([newId]) => newId);
+}
+
 /** plan 287 decision F — the book has reached Confirm: its cast was confirmed,
     or an authoritative persist has run since the cache was last cleared. */
 export function reachedConfirm(
@@ -260,6 +303,8 @@ function coerceLoadedCache(cache: AnalysisCache | null, manuscriptId: string): A
     failedChapterIds: cache.failedChapterIds ?? undefined,
     failedChapterErrors: cache.failedChapterErrors ?? undefined,
     pendingAttributionChapterIds: cache.pendingAttributionChapterIds ?? undefined,
+    restructureResetChapterIds: cache.restructureResetChapterIds ?? undefined,
+    restructureRemapNonce: cache.restructureRemapNonce ?? undefined,
     takesPersisted: cache.takesPersisted ?? undefined,
     confirmReached: cache.confirmReached ?? undefined,
     updatedAt: cache.updatedAt,
@@ -297,6 +342,11 @@ export interface CachePatch {
   chapters?: Record<number, SentenceOutput[]>;
   /** Default `'merge'` (per chapter key); `'replace'` swaps the whole map. */
   chaptersMode?: 'merge' | 'replace';
+  /** `chapters` only: old chapter id -> new chapter id (a restructure's id map). A chapter that is
+      no-text (`isNoTextChapter`) in the cache as read gets `[]` under its new id, unless `chapters`
+      carries a take there: the edits carry no `[]`, so a replace would delete it (#3507). A new id
+      several old ids map to (a merge) gets it only when every one of them is no-text. */
+  carryNoText?: Record<number, number>;
   castDurations?: Record<number, number>;
   stage2Durations?: Record<number, number>;
   /** Merged per key into `matchPlan.decisions`. Needs a plan on disk or `matchPlan` in this patch. */
@@ -323,6 +373,7 @@ export interface CachePatch {
       | 'failedChapterIds'
       | 'failedChapterErrors'
       | 'pendingAttributionChapterIds'
+      | 'restructureResetChapterIds'
       | 'takesPersisted'
       | 'confirmReached'
       | 'castDurationsEngine'
@@ -355,11 +406,24 @@ export async function mutateAnalysisCache(
     if (!existing) cache.version = patch.versionIfCreated ?? ANALYSIS_CACHE_VERSION;
     if (patch.version !== undefined) cache.version = patch.version;
     if (patch.stage1) cache.stage1 = patch.stage1;
+    const carriedNoText = noTextCarryTargets(cache, patch.carryNoText ?? {});
     if (patch.chapters) {
       cache.chapters =
         patch.chaptersMode === 'replace'
           ? { ...patch.chapters }
           : { ...cache.chapters, ...patch.chapters };
+      const carried = new Set<number>();
+      for (const id of carriedNoText) {
+        if (Object.hasOwn(cache.chapters, id)) continue;
+        cache.chapters[id] = [];
+        carried.add(id);
+      }
+      /* The failure maps are keyed by pre-restructure ids, so a record at a carried
+         chapter's new id belongs to some other chapter and would shadow it. */
+      if (carried.size > 0 && cache.failedChapterIds) {
+        cache.failedChapterIds = cache.failedChapterIds.filter((id) => !carried.has(id));
+        for (const id of carried) delete cache.failedChapterErrors?.[String(id)];
+      }
     }
     if (patch.castDurations)
       cache.castDurations = { ...cache.castDurations, ...patch.castDurations };

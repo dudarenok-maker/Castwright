@@ -7,6 +7,8 @@ import { Provider } from 'react-redux';
 import { MemoryRouter, Outlet, Routes, Route, useNavigate } from 'react-router';
 import { chaptersSlice, STALL_THRESHOLD_MS } from '../store/chapters-slice';
 import { manuscriptSlice } from '../store/manuscript-slice';
+import { loadedBookSlice } from '../store/loaded-book-slice';
+import { loadedPair } from '../store/loaded-book-slice.test-helpers';
 import { uiSlice, uiActions } from '../store/ui-slice';
 import { RESTRUCTURING_REASON } from '../store/restructure-lock';
 import { changeLogSlice } from '../store/change-log-slice';
@@ -212,6 +214,7 @@ function makeStore() {
       ui: uiSlice.reducer,
       chapters: chaptersSlice.reducer,
       manuscript: manuscriptSlice.reducer,
+      loadedBook: loadedBookSlice.reducer,
       changeLog: changeLogSlice.reducer,
       cast: castSlice.reducer,
       library: librarySlice.reducer,
@@ -587,6 +590,7 @@ describe('GenerationView — #3440 step 4: aliased sentences join drifted attrib
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -704,6 +708,7 @@ describe('GenerationView — counters exclude ignored chapters (regression)', ()
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -761,6 +766,7 @@ describe('GenerationView — counters exclude ignored chapters (regression)', ()
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -813,6 +819,7 @@ describe('GenerationView — counters exclude ignored chapters (regression)', ()
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -865,6 +872,7 @@ describe('GenerationView — counters exclude ignored chapters (regression)', ()
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -919,6 +927,7 @@ describe('GenerationView — counters exclude ignored chapters (regression)', ()
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -979,6 +988,7 @@ describe('GenerationView — early-tick render guards (regression)', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1093,6 +1103,7 @@ describe('GenerationView — per-character progress is derived from the manuscri
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1190,6 +1201,7 @@ describe('GenerationView — heartbeat / stalled state', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1259,6 +1271,7 @@ describe('GenerationView — activity sidebar', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1426,6 +1439,7 @@ describe('GenerationView — header action once the run is complete', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1483,6 +1497,7 @@ describe('GenerationView — header action once the run is complete', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1672,6 +1687,7 @@ describe('GenerationView — engine drift detection (plan 35)', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1843,6 +1859,7 @@ describe('GenerationView — reassignment staleness caption (Bug 2)', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1921,6 +1938,7 @@ describe('GenerationView — precise reassignment staleness via render map (#650
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1997,6 +2015,7 @@ describe('GenerationView — precise reassignment staleness via render map (#650
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -2063,6 +2082,7 @@ describe('GenerationView — precise text-edit staleness via render text map (#1
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -2151,6 +2171,7 @@ describe('GenerationView — precise instruct-edit staleness via render instruct
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -2232,6 +2253,7 @@ describe('GenerationView — bulk Regenerate all drifted (plan 35 follow-up)', (
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -2464,17 +2486,21 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
     activeStream,
     withMiddleware,
     chapters = [chapter1, chapter2, ch3Excluded],
+    preloadedState,
   }: {
     selectedModel?: string;
     activeStream?: { bookId: string; modelKey: string };
     withMiddleware?: boolean;
     chapters?: Chapter[];
+    /** Take this state as it is: none of the seeding below runs. */
+    preloadedState?: object;
   } = {}) {
     const store = configureStore({
       reducer: {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -2484,7 +2510,10 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
         notifications: notificationsSlice.reducer,
       },
       middleware: (g) => (withMiddleware ? g().concat(analysisStreamMiddleware) : g()),
+      /* Cast so the option does not take over the store's state type. */
+      preloadedState: preloadedState as undefined,
     });
+    if (preloadedState) return store;
     store.dispatch(chaptersSlice.actions.setChapters(chapters));
     store.dispatch(chaptersSlice.actions.setCurrentBookId('b1'));
     /* Order matters: hydrateFromAnalysis FIRST while manuscriptId is
@@ -5062,6 +5091,42 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
       expect(s.manuscript.sentences.some((x) => x.id === 51)).toBe(true);
       expect(s.chapters.analysisGapById?.[1]).toBeUndefined();
     });
+
+    /* #3519 — the reverse of P4a: the stage names A again while the pair still
+       names B (B's read landed, A's re-read has not). The pair decides, so the
+       result is skipped whatever the stage says. */
+    it('a Re-analyse result with the stage back on A while the pair names B is skipped', async () => {
+      const store = makeIncludeStore();
+      const { run, view, opts } = await startReanalyse(store);
+      view.unmount();
+      openBookB(store, true);
+      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+      expect(store.getState().loadedBook).toEqual(
+        loadedPair({ bookId: 'b2', manuscriptId: 'm2' }),
+      );
+      const before = bookView(store);
+      act(() => opts.onCastUpdate?.({ characters: [villain] }));
+      await act(async () => run.resolve(subsetResponse));
+      await flush();
+      expect(bookView(store)).toEqual(before);
+    });
+  });
+
+  /* #3519 — redux-persist restores the manuscript slice's ids before any read,
+     while the pair is still null: the view takes its manuscript from the pair,
+     so it names none yet. */
+  it('Re-analyse starts no run while only the restored manuscript slice names a manuscript', async () => {
+    const hydrated = makeIncludeStore().getState();
+    const store = makeIncludeStore({
+      preloadedState: { ...hydrated, loadedBook: loadedPair({}) },
+    });
+    expect(store.getState().manuscript.manuscriptId).toBe('m1');
+    renderInclude(store);
+    fireEvent.click(screen.getByTestId('chapter-row-1-reanalyse'));
+    fireEvent.click(await screen.findByRole('button', { name: /Re-analyse chapter/i }));
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(runAnalysisForChaptersSpy).not.toHaveBeenCalled();
+    expect(store.getState().analysis.activeStream).toBeNull();
   });
 });
 
@@ -5135,6 +5200,7 @@ describe('GenerationView — stuck-queued escape hatch + generated-time (side: s
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -5246,6 +5312,7 @@ describe('GenerationView — Resume generation button (fe-17)', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -5405,6 +5472,7 @@ describe('GenerationView — srv-27 advisory QA badge', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -5495,6 +5563,7 @@ describe('GenerationView — fe-29 More-help deep-link', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -5639,6 +5708,7 @@ describe('GenerationView — runtime so far ignores excluded chapters (#3919)', 
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -5678,5 +5748,136 @@ describe('GenerationView — runtime so far ignores excluded chapters (#3919)', 
     const label = screen.getByText(/Runtime so far:/);
     expect(label.textContent).toContain('1:40');
     expect(label.textContent).not.toContain('2:30');
+  });
+});
+
+describe('GenerationView — skipped no-text chapter (#3507)', () => {
+  const RENDERED_PAST = '2020-01-01T00:00:00Z';
+  const suspect = { status: 'suspect', reasons: ['Near silent.'] };
+
+  /* Chapters 1 and 3 have audio; chapter 2 has no narratable text, so the real
+     hydrate marks it done and skipped. Chapter 1 carries a post-render
+     reassignment and chapter 3 an old engine plus a suspect verdict, so each
+     caption is shown to render somewhere. Chapter 2 gets the same inputs. */
+  function renderBookWithSkippedChapter() {
+    const store = makeStore();
+    store.dispatch(
+      chaptersSlice.actions.hydrateFromBookState({
+        bookId: 'b1',
+        chapters: [
+          {
+            id: 1,
+            title: 'Chapter 1',
+            slug: '01-a',
+            duration: '00:49',
+            audioModelKey: 'coqui-xtts-v2',
+            audioRenderedAt: RENDERED_PAST,
+          },
+          {
+            id: 2,
+            title: 'Chapter 2',
+            slug: '02-b',
+            audioModelKey: 'kokoro-v1',
+            audioRenderedAt: RENDERED_PAST,
+            audioQa: suspect,
+          },
+          {
+            id: 3,
+            title: 'Chapter 3',
+            slug: '03-c',
+            duration: '00:42',
+            audioModelKey: 'kokoro-v1',
+            audioRenderedAt: RENDERED_PAST,
+            audioQa: suspect,
+          },
+        ],
+        completedSlugs: ['01-a', '03-c'],
+        characters,
+        analysis: { noTextChapterIds: [2] },
+      } as any),
+    );
+    for (const chapterId of [1, 2]) {
+      store.dispatch(changeLogSlice.actions.bumpBoundaryMove({ chapterId, count: 1 }));
+    }
+    const hydrated = store.getState().chapters.chapters;
+    render(
+      <Provider store={store}>
+        <HostedGenerationView
+          chapters={hydrated}
+          characters={characters}
+          paused={false}
+          title="No Text Fixture"
+          bookId="b1"
+          modelKey="coqui-xtts-v2"
+          onRegenerate={() => {}}
+          onRegenerateBook={() => {}}
+          onRegenerateCharacterInChapter={() => {}}
+          onPreview={() => {}}
+        />
+      </Provider>,
+    );
+  }
+  const row = (id: number) => within(document.getElementById(`chapter-${id}`)!);
+
+  it('counts the skipped chapter as complete in the header and shows the all-complete state', () => {
+    renderBookWithSkippedChapter();
+    expect(screen.getByText(/3 of 3 chapters complete/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Regenerate$/ })).toBeInTheDocument();
+    expect(screen.queryByTestId('generation-view-resume')).not.toBeInTheDocument();
+  });
+
+  it('says why the skipped row has no audio and offers only Exclude, Rename and Re-analyse', () => {
+    renderBookWithSkippedChapter();
+    expect(row(2).getByText('Done')).toBeInTheDocument();
+    expect(row(2).getByTestId('chapter-row-2-no-text')).toHaveTextContent(
+      'No text to narrate. Skipped and counted as complete.',
+    );
+    expect(row(2).queryByText(/^Generated /)).not.toBeInTheDocument();
+    expect(row(2).queryByRole('button', { name: /Preview/ })).not.toBeInTheDocument();
+    expect(row(2).queryByRole('button', { name: 'Regenerate this chapter' })).not.toBeInTheDocument();
+    expect(row(2).getByRole('button', { name: /^Exclude$/ })).toBeEnabled();
+    expect(row(2).getByRole('button', { name: 'Rename chapter 2' })).toBeEnabled();
+    expect(row(2).getByTestId('chapter-row-2-reanalyse')).toBeEnabled();
+  });
+
+  it('keeps Preview and Regenerate on a done chapter with audio', () => {
+    renderBookWithSkippedChapter();
+    for (const id of [1, 3]) {
+      expect(row(id).getByRole('button', { name: /Preview/ })).toBeInTheDocument();
+      expect(row(id).getByRole('button', { name: 'Regenerate this chapter' })).toBeInTheDocument();
+      expect(row(id).getByText(/^Generated /)).toBeInTheDocument();
+      expect(row(id).queryByTestId(`chapter-row-${id}-no-text`)).not.toBeInTheDocument();
+    }
+  });
+
+  it('(f) expands the skipped row with no per-character Regenerate and no audio fetch', () => {
+    renderBookWithSkippedChapter();
+    fireEvent.click(row(2).getByText('Chapter 2'));
+    /* The expanded body is mounted: the cast is still listed. */
+    expect(row(2).getByText('Marlow')).toBeInTheDocument();
+    expect(
+      row(2).queryByRole('button', { name: /Regenerate .+ in this chapter/ }),
+    ).not.toBeInTheDocument();
+    expect(api.getChapterAudio).not.toHaveBeenCalled();
+    expect(row(2).getByRole('button', { name: /^Exclude$/ })).toBeEnabled();
+    expect(row(2).getByRole('button', { name: 'Rename chapter 2' })).toBeEnabled();
+    expect(row(2).getByTestId('chapter-row-2-reanalyse')).toBeEnabled();
+
+    /* A done chapter with audio keeps both. */
+    fireEvent.click(row(1).getByText('Chapter 1'));
+    expect(
+      row(1).getByRole('button', { name: 'Regenerate Marlow in this chapter' }),
+    ).toBeInTheDocument();
+    expect(api.getChapterAudio).toHaveBeenCalledWith(expect.objectContaining({ chapterId: 1 }));
+  });
+
+  it('shows no stale, engine-drift or Suspect caption on the skipped row', () => {
+    renderBookWithSkippedChapter();
+    expect(row(1).getByText(/Sentences reassigned/)).toBeInTheDocument();
+    expect(row(3).getByText(/current engine is/)).toBeInTheDocument();
+    expect(row(3).getByText('Suspect')).toBeInTheDocument();
+    expect(row(2).queryByText(/Sentences reassigned/)).not.toBeInTheDocument();
+    expect(row(2).queryByText(/current engine is/)).not.toBeInTheDocument();
+    expect(row(2).queryByText('Suspect')).not.toBeInTheDocument();
   });
 });

@@ -1095,3 +1095,86 @@ it.each([
   expect(named).toHaveLength(1);
   warn.mockRestore();
 });
+
+/* #4823 — a record with no `scope` field (minted before #898) can no longer
+   authenticate, so loadSync revokes it and it drops out of the Admin device
+   list instead of sitting beside its re-paired replacement. */
+
+/** A record as minted before #898: valid in every field, but no `scope` key. */
+function scopelessRecord(id: string, tokenHash: string): Record<string, unknown> {
+  const record = goodRecord(id, tokenHash);
+  delete record.scope;
+  return record;
+}
+
+it('revokes a record with no scope at load, leaves a scoped one live, and warns once naming it (#4823)', () => {
+  writeRawStore(dir, [
+    scopelessRecord('old1', dt.hashToken('old-token')),
+    { ...goodRecord('new1', dt.hashToken('new-token')), scope: 'full' },
+  ]);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+  expect(dt.listDevices().map((d) => [d.id, d.revoked])).toEqual([
+    ['old1', true],
+    ['new1', false],
+  ]);
+  dt.listDevices(); // served from cache — must not warn a second time
+
+  expect(warn.mock.calls).toEqual([
+    ['[device-tokens] device record "old1" has no scope (minted before #898) — revoking it; re-pair the device'],
+  ]);
+  warn.mockRestore();
+});
+
+it('persists the load-time revoke on the next write, keeping every other field byte-identical (#4823)', async () => {
+  const old = scopelessRecord('old1', dt.hashToken('old-token'));
+  writeRawStore(dir, [old]);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+  await dt.createDevice('Third', 30, 'full');
+  await dt._flushPendingWritesForTests();
+
+  const onDisk = JSON.parse(readFileSync(join(dir, 'device-tokens.json'), 'utf8')) as {
+    devices: Record<string, unknown>[];
+  };
+  const persisted = onDisk.devices.filter((d) => d.id === 'old1');
+  expect(persisted).toHaveLength(1);
+  // Serialised comparison: same keys, same order, same bytes, plus `revoked`.
+  expect(JSON.stringify(persisted[0])).toBe(JSON.stringify({ ...old, revoked: true }));
+  warn.mockRestore();
+});
+
+it('does not warn again for a no-scope record that is already revoked on disk (#4823)', () => {
+  writeRawStore(dir, [{ ...scopelessRecord('old1', dt.hashToken('old-token')), revoked: true }]);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  warn.mockClear(); // a spy left behind by an earlier failing test keeps its calls
+
+  expect(dt.listDevices()[0].revoked).toBe(true);
+
+  expect(warn).not.toHaveBeenCalled();
+  warn.mockRestore();
+});
+
+it('applies both the label coercion and the revoke to a no-scope record with a bad label (#4823)', () => {
+  writeRawStore(dir, [{ ...scopelessRecord('old1', dt.hashToken('old-token')), label: '' }]);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+  expect(dt.listDevices()).toEqual([
+    expect.objectContaining({ id: 'old1', label: 'Unnamed device', revoked: true }),
+  ]);
+  warn.mockRestore();
+});
+
+it('does not revoke a record with an unrecognised scope at load (#4823)', () => {
+  writeRawStore(dir, [{ ...goodRecord('adm1', dt.hashToken('admin-token')), scope: 'admin' }]);
+
+  expect(dt.listDevices().map((d) => [d.id, d.revoked])).toEqual([['adm1', false]]);
+});
+
+it('never authenticates the raw token of a no-scope record (#4823)', () => {
+  writeRawStore(dir, [scopelessRecord('old1', dt.hashToken('old-token'))]);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+  expect(dt.authenticateDeviceToken('old-token')).toBeNull();
+  warn.mockRestore();
+});

@@ -1,42 +1,31 @@
-/* #4167 — finalizeChapterAudioWrite must remove its `<slug>.<ext>.tmp-<pid>-<ts>`
-   temp audio file when anything between the temp write and the rename throws,
+/* #4167, as the commit protocol subsumes it (#4320) — a finalize that does not
+   commit leaves no staged `<slug>.next-<takeId>.*` part (and no scratch file),
    best-effort, never masking the original error. */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { EmbeddingRow } from './render-integrity/embeddings-io.js';
 
-const failEmbeddingsWrite = { on: false };
-const failRm = { on: false };
-const failRename = { on: false };
+/* A staged part whose write fails: the part name's tail, or null. */
+const failStaged = { tail: null as string | null, message: '' };
+const failUnlink = { on: false };
+/* A rename whose SOURCE matches fails, with this code. */
+const failRename = { source: null as RegExp | null, code: 'EXDEV', hits: 0 };
 const failStateWrite = { on: false };
-const failAudioWrite = { on: false };
-/* Counts embeddings write attempts so a case can assert WHERE it failed (a mock
-   filter that is too broad would otherwise silently trip an earlier exit). */
-const embeddingsCalls = { n: 0 };
+const scratchDirs: string[] = [];
 
-vi.mock('./render-integrity/embeddings-io.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('./render-integrity/embeddings-io.js')>();
+vi.mock('../workspace/state-io.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../workspace/state-io.js')>();
   return {
     ...real,
-    writeEmbeddings: vi.fn(async (...args: Parameters<typeof real.writeEmbeddings>) => {
-      embeddingsCalls.n += 1;
-      if (failEmbeddingsWrite.on) throw new Error('EPERM: injected embeddings write failure');
-      return real.writeEmbeddings(...args);
-    }),
-  };
-});
-
-vi.mock('../workspace/state-migrate.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../workspace/state-migrate.js')>();
-  return {
-    ...real,
-    writeStateJsonAtomic: vi.fn(async (...args: Parameters<typeof real.writeStateJsonAtomic>) => {
-      if (failStateWrite.on) throw new Error('EPERM: injected state write failure');
-      return real.writeStateJsonAtomic(...args);
+    writeJsonAtomic: vi.fn(async (...args: Parameters<typeof real.writeJsonAtomic>) => {
+      if (failStateWrite.on && String(args[0]).endsWith('state.json')) {
+        throw new Error('EPERM: injected state write failure');
+      }
+      return real.writeJsonAtomic(...args);
     }),
   };
 });
@@ -45,20 +34,36 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...real,
-    rm: vi.fn(async (...args: Parameters<typeof real.rm>) => {
-      if (failRm.on && String(args[0]).includes('.tmp-')) throw new Error('EPERM: injected rm failure');
-      return real.rm(...args);
+    mkdtemp: vi.fn(async (prefix: string) => {
+      const dir = await real.mkdtemp(prefix);
+      scratchDirs.push(dir);
+      return dir;
     }),
-    writeFile: vi.fn(async (...args: Parameters<typeof real.writeFile>) => {
-      if (failAudioWrite.on && String(args[0]).includes(`${SLUG}.mp3.tmp-`)) {
-        // A part-way write: a few bytes reach the temp path, then the disk fills.
-        await real.writeFile(args[0], Buffer.from('partial'));
-        throw new Error('ENOSPC: injected audio temp write failure');
+    open: vi.fn(async (...args: Parameters<typeof real.open>) => {
+      const handle = await real.open(...args);
+      const path = String(args[0]);
+      if (failStaged.tail !== null && path.includes('.next-') && path.endsWith(failStaged.tail)) {
+        // A part-way write: a few bytes reach the staged name, then the write fails.
+        handle.writeFile = (async () => {
+          await handle.write(Buffer.from('partial'));
+          throw new Error(failStaged.message);
+        }) as typeof handle.writeFile;
       }
-      return real.writeFile(...args);
+      return handle;
+    }),
+    unlink: vi.fn(async (...args: Parameters<typeof real.unlink>) => {
+      if (failUnlink.on && String(args[0]).includes('.next-')) {
+        throw new Error('injected unlink failure');
+      }
+      return real.unlink(...args);
     }),
     rename: vi.fn(async (...args: Parameters<typeof real.rename>) => {
-      if (failRename.on && String(args[0]).includes(`${SLUG}.mp3.tmp-`)) throw new Error('EPERM: injected audio rename failure');
+      if (failRename.source?.test(String(args[0]))) {
+        failRename.hits += 1;
+        throw Object.assign(new Error(`${failRename.code}: injected rename failure`), {
+          code: failRename.code,
+        });
+      }
       return real.rename(...args);
     }),
   };
@@ -86,12 +91,13 @@ let audioRoot: string;
 let bookId: string;
 
 beforeEach(async () => {
-  failEmbeddingsWrite.on = false;
-  failRm.on = false;
-  failRename.on = false;
+  failStaged.tail = null;
+  failUnlink.on = false;
+  failRename.source = null;
+  failRename.code = 'EXDEV';
+  failRename.hits = 0;
   failStateWrite.on = false;
-  failAudioWrite.on = false;
-  embeddingsCalls.n = 0;
+  scratchDirs.length = 0;
   workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-tmp-cleanup-test-'));
   process.env.WORKSPACE_DIR = workspaceRoot;
   const { makeBookId, castJsonPath } = await import('../workspace/paths.js');
@@ -129,8 +135,7 @@ afterEach(() => {
   rmSync(workspaceRoot, { recursive: true, force: true });
 });
 
-
-const leftovers = () => readdirSync(audioRoot).filter((f) => f.includes('.tmp-'));
+const leftovers = () => readdirSync(audioRoot).filter((f) => /\.(tmp|next|discard)-/.test(f));
 
 function baseInput() {
   const segs = Array.from({ length: 3 }, (_, i) => ({
@@ -160,42 +165,44 @@ function baseInput() {
   };
 }
 
-describe('finalizeChapterAudioWrite temp audio cleanup (#4167)', () => {
-  it('T1: a throw after the temp write leaves no .tmp- file and no finalized audio', async () => {
-    const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
-    failEmbeddingsWrite.on = true;
-    await expect(finalizeChapterAudioWrite(baseInput())).rejects.toThrow(/injected embeddings write failure/);
-    expect(embeddingsCalls.n).toBeGreaterThan(0);
+const finalize = async (input = baseInput()) => {
+  const { finalizeChapterAudioWrite } = await import('../test-utils/finalize-chapter-audio-write.js');
+  return finalizeChapterAudioWrite(input);
+};
+
+describe('finalizeChapterAudioWrite staged-file cleanup (#4167, #4320)', () => {
+  it('T1: a throw while staging a later part leaves no staged file and no live audio', async () => {
+    Object.assign(failStaged, { tail: '.embeddings.json', message: 'EPERM: injected embeddings write failure' });
+    await expect(finalize()).rejects.toThrow(/injected embeddings write failure/);
     expect(leftovers()).toEqual([]);
     expect(existsSync(join(audioRoot, `${SLUG}.mp3`))).toBe(false);
   });
 
   it('T2: a failing cleanup never masks the original error and is warned about', async () => {
-    const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    failEmbeddingsWrite.on = true;
-    failRm.on = true;
+    Object.assign(failStaged, { tail: '.embeddings.json', message: 'EPERM: injected embeddings write failure' });
+    failUnlink.on = true;
     try {
       let caught: Error | undefined;
       try {
-        await finalizeChapterAudioWrite(baseInput());
+        await finalize();
       } catch (e) {
         caught = e as Error;
       }
       expect(caught).toBeDefined();
       expect(caught!.message).toMatch(/injected embeddings write failure/);
-      expect(caught!.message).not.toContain('injected rm failure');
-      expect(warn.mock.calls.some((c) => String(c[0]).includes(SLUG) && String(c[0]).includes('injected rm failure'))).toBe(true);
-      failRm.on = false;
-      expect(leftovers().length).toBe(1);
+      expect(caught!.message).not.toContain('injected unlink failure');
+      expect(
+        warn.mock.calls.some((c) => String(c[0]).includes(SLUG) && String(c[0]).includes('injected unlink failure')),
+      ).toBe(true);
+      expect(leftovers().length).toBeGreaterThan(0);
     } finally {
       warn.mockRestore();
     }
   });
 
-  it('T3: success path is unchanged: live audio exists, no leftovers, result shape intact', async () => {
-    const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
-    const result = await finalizeChapterAudioWrite(baseInput());
+  it('T3: success path: live audio exists, no leftovers, result shape intact', async () => {
+    const result = await finalize();
     expect(existsSync(join(audioRoot, `${SLUG}.mp3`))).toBe(true);
     expect(leftovers()).toEqual([]);
     expect(result.segmentCount).toBe(3);
@@ -203,34 +210,41 @@ describe('finalizeChapterAudioWrite temp audio cleanup (#4167)', () => {
     expect(result).toHaveProperty('audioQa');
     expect(result).toHaveProperty('audioModelKey');
     expect(result).toHaveProperty('audioEngines');
+    // The loudness scratch copy lives outside the book and is removed.
+    expect(scratchDirs.length).toBeGreaterThan(0);
+    expect(scratchDirs.filter((d) => existsSync(d))).toEqual([]);
+    expect(scratchDirs.filter((d) => d.startsWith(bookDir))).toEqual([]);
   });
 
-  it('T4: a failing audio rename (after the segments write) also removes the temp file', async () => {
-    const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
-    failRename.on = true;
-    await expect(finalizeChapterAudioWrite(baseInput())).rejects.toThrow(/injected audio rename failure/);
-    // Where it failed: past the embeddings write and the segments write, at the audio rename.
-    expect(embeddingsCalls.n).toBeGreaterThan(0);
-    expect(existsSync(join(audioRoot, `${SLUG}.segments.json`))).toBe(true);
+  it('T4: a failing audio install rolls back and removes the staged set', async () => {
+    failRename.source = /\.next-[a-z2-7]+\.mp3$/;
+    await expect(finalize()).rejects.toThrow(/injected rename failure/);
+    expect(failRename.hits).toBe(1);
     expect(existsSync(join(audioRoot, `${SLUG}.mp3`))).toBe(false);
-    expect(leftovers()).toEqual([]);
+    expect(readdirSync(audioRoot)).toEqual([]);
   });
 
-  it('T6: a temp write that fails part-way (ENOSPC) removes the partial file and rethrows', async () => {
-    const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
-    failAudioWrite.on = true;
-    await expect(finalizeChapterAudioWrite(baseInput())).rejects.toThrow(/ENOSPC: injected audio temp write failure/);
-    // Where it failed: at the temp write, before any later write ran.
-    expect(embeddingsCalls.n).toBe(0);
-    expect(existsSync(join(audioRoot, `${SLUG}.segments.json`))).toBe(false);
-    expect(leftovers()).toEqual([]);
-  });
-
-  it('T5: a throw AFTER the rename leaves the live audio in place and no leftovers', async () => {
-    const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
+  it('T5: a throw AFTER the install leaves the live audio in place and no staged files', async () => {
     failStateWrite.on = true;
-    await expect(finalizeChapterAudioWrite(baseInput())).rejects.toThrow(/injected state write failure/);
+    await expect(finalize()).rejects.toThrow(/injected state write failure/);
     expect(existsSync(join(audioRoot, `${SLUG}.mp3`))).toBe(true);
     expect(leftovers()).toEqual([]);
   });
+
+  it('T6: a staged audio write that fails part-way (ENOSPC) removes the partial file and rethrows', async () => {
+    Object.assign(failStaged, { tail: '.mp3', message: 'ENOSPC: injected audio write failure' });
+    await expect(finalize()).rejects.toThrow(/ENOSPC: injected audio write failure/);
+    expect(readdirSync(audioRoot)).toEqual([]);
+  });
+
+  it('T7: a held live file rolls back, removes the staged set and fails with the curated sentence', async () => {
+    await finalize();
+    const before = readFileSync(join(audioRoot, `${SLUG}.segments.json`), 'utf8');
+    const { TAKE_REPAIR_PENDING_ERROR } = await import('../workspace/chapter-take.js');
+    Object.assign(failRename, { source: /chapter-one\.mp3$/, code: 'EBUSY' });
+    await expect(finalize()).rejects.toThrow(TAKE_REPAIR_PENDING_ERROR);
+    expect(failRename.hits).toBeGreaterThan(0);
+    expect(leftovers()).toEqual([]);
+    expect(readFileSync(join(audioRoot, `${SLUG}.segments.json`), 'utf8')).toBe(before);
+  }, 30_000);
 });

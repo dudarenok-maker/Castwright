@@ -86,6 +86,7 @@ import { MAX_CLONE_TRANSCRIPT_CHARS } from './clone-transcript-limit';
 import { ANALYSIS_STREAM_FAILED, ANALYSIS_STREAM_NO_RESULT } from './analysis-stream-codes';
 import { endpointModelId, engineForModelId, parseEndpointModelId, type AnalysisEngine } from './model-id';
 import { structuredOutputLabel } from './structured-output-label';
+import { wrongRouteSuffix } from './analyzer-endpoints';
 import { requestControlsLabelParts } from './extra-params';
 import { manifestSlotFor } from '../../server/src/tts/clone-engines';
 import { allKnobDescriptors } from '../../server/src/config/descriptors';
@@ -1397,6 +1398,14 @@ export async function mockGetBookState(
   signal?: AbortSignal,
 ): Promise<BookStateResponse | null> {
   signal?.throwIfAborted();
+  /* e2e seam (#3519): a spec can hold one book's read open by setting
+     `window.__castwrightMockBookStateHold[bookId]` to a promise before the app
+     asks for that book, and resolving it to let the read land. Undefined in
+     normal dev/prod. */
+  const hold = (
+    globalThis as unknown as { __castwrightMockBookStateHold?: Record<string, Promise<void>> }
+  ).__castwrightMockBookStateHold?.[bookId];
+  if (hold) await hold;
   await wait(60);
   signal?.throwIfAborted();
   const stored =
@@ -7335,6 +7344,10 @@ export interface SidecarHealth {
      emit this field, so the frontend tolerates absence and falls back
      to a generic "unreachable" message. */
   proxy?: 'node' | 'sidecar';
+  /* #4961 — the server's boot-time Coqui text-splitting auto-install (spacy,
+     SudachiPy). Present only when it ran; also on `unreachable` replies, since
+     it runs before the sidecar is spawned. */
+  coquiExtras?: { status: 'installing' | 'installed' | 'failed'; message: string };
   /* Load-state surface added when the sidecar grew /load + /unload endpoints
      (see server/tts-sidecar/main.py). Older sidecars don't ship these, so
      the proxy defaults them to `false` / `null` and the UI can treat them
@@ -8310,6 +8323,11 @@ function mockEndpointFromInput(input: AnalyzerEndpointInput, stored?: AnalyzerEn
       path: ['reasoning'],
       message: `Reasoning "${level}" is not offered by the ${style} control style (offered: ${MOCK_STYLE_LEVELS[style].join(', ')}).`,
     });
+  }
+  /* #4980, as the server: a new or changed Base URL that ends in the route itself is refused. */
+  const wrongRoute = stored && stored.baseUrl === input.baseUrl ? undefined : wrongRouteSuffix(input.baseUrl);
+  if (wrongRoute) {
+    controlProblems.push({ path: ['baseUrl'], message: `Base URL should stop before ${wrongRoute}, e.g. http://127.0.0.1:8080/v1.` });
   }
   if (controlProblems.length > 0) throw new AnalyzerEndpointError(400, 'invalid', 'Invalid analyzer endpoint.', controlProblems);
   if (input.unloadUrl && mockOrigin(input.unloadUrl) !== baseOrigin) {

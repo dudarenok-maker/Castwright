@@ -8,12 +8,18 @@
    drift — over each segment's decoded PCM, then:
 
      - dry-run  → returns the scan (which sentences would be re-recorded), no
-                  GPU, no write. Lets the user see what a chapter would repair
-                  before spending synth time.
+                  GPU, no new take. Lets the user see what a chapter would
+                  repair before spending synth time.
      - repair   → re-synthesises the flagged sentences (best-of-N, re-QA'd),
-                  splices them back with `spliceChapterSegments`, and writes via
-                  `finalizeChapterAudioWrite` (same encode + loudnorm + atomic
-                  `.previous.*` rollback tail as generation and fs-26 splice).
+                  splices them back with `spliceChapterSegments`, stages the new
+                  take with `prepareChapterAudio` (same encode + loudnorm as
+                  generation and fs-26 splice; no lock) and commits it against
+                  the base take's id (`commitTake`, #4320), which preserves the
+                  previous take and applies the staged embeddings and verdict
+                  patches.
+
+   Both read the base take in one book-op span right after job registration
+   (journal replay, lazy id mint, segments, audio and take id).
 
    Reuses the fs-26 splice machinery end to end — this is effectively the
    `rerecord` splice with its target sentences chosen by QA instead of by hand. */
@@ -30,7 +36,12 @@ import {
 } from '../workspace/file-lock.js';
 import { castJsonPath, audioDir, manuscriptEditsJsonPath } from '../workspace/paths.js';
 import { readJson } from '../workspace/state-io.js';
-import { findChapterAudio, livePartPath } from '../workspace/chapter-take.js';
+import {
+  TAKE_JOURNAL_CONFLICT_ERROR,
+  TakeJournalConflictError,
+  livePartPath,
+  type VerdictPatch,
+} from '../workspace/chapter-take.js';
 import {
   canonicalModelKeyForEngine,
   engineForModelKey,
@@ -56,7 +67,7 @@ import {
   type AsrClassification,
 } from '../tts/segment-asr-qa.js';
 import { resolveCharacterEngine } from '../tts/per-character-engine.js';
-import { resolveClonedRetargetEngine } from '../tts/clone-engines.js';
+import { nonEnglishEngineFor } from '../tts/clone-engines.js';
 import { isNonEnglish, sidecarLanguageName, resolveEligibleEngines } from '../tts/language.js';
 import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-language.js';
 import { ALL_TTS_ENGINES } from '../tts/model-keys.js';
@@ -71,19 +82,30 @@ import {
   isRerecordableSegment,
   findDivergentSentences,
 } from '../audio/build-synth-replacement.js';
-import { finalizeChapterAudioWrite, type ChapterSegmentsFile } from '../audio/finalize-chapter-write.js';
-import { abortInFlightChapterJob } from './generation.js';
+import { prepareChapterAudio } from '../audio/finalize-chapter-write.js';
+import {
+  TakeNotCommittedError,
+  chapterNoProgressMs,
+  commitRenderedTake,
+  openBaseReadSpan,
+  replayCommittedTake,
+  takeDetailsPendingSentence,
+  takeLandedDespiteFailure,
+  type CommitAttempt,
+} from './take-commit.js';
+import { abortInFlightChapterJob, triggerScoring } from './generation.js';
 import { busySentence } from './book-state.js';
 import { registerSplice } from './chapter-job-coordination.js';
-import { readFile } from 'node:fs/promises';
 import { configValue } from '../config/resolver.js';
-import { readVerdicts, writeVerdicts } from '../audio/render-integrity/verdicts-io.js';
+import { readVerdicts } from '../audio/render-integrity/verdicts-io.js';
 import { readCentroids, auditionCentroidUsableForCurrent, type CharacterCentroid } from '../audio/render-integrity/centroids-io.js';
 import { cosineToCentroid, scoreSegment } from '../audio/render-integrity/score.js';
 import { embedSegment } from '../tts/embed-client.js';
-import { readEmbeddings, writeEmbeddings, EMBEDDINGS_VERSION, type EmbeddingRow } from '../audio/render-integrity/embeddings-io.js';
+import type { EmbeddingRow } from '../audio/render-integrity/embeddings-io.js';
 
 export const chapterQaRepairRouter = Router();
+
+const REPAIR_DISPLACED_ERROR = 'Repair was displaced by another job for this chapter.';
 
 interface QaRepairRequestBody {
   dryRun?: unknown;
@@ -128,8 +150,8 @@ chapterQaRepairRouter.post(
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     const send = (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`);
-    const fail = (errorReason: string) => {
-      send({ type: 'chapter_failed', chapterId, errorReason });
+    const fail = (errorReason: string, code?: 'take_repair_pending' | 'take_details_pending') => {
+      send({ type: 'chapter_failed', chapterId, errorReason, ...(code ? { code } : {}) });
       res.end();
     };
 
@@ -143,6 +165,11 @@ chapterQaRepairRouter.post(
        `audio-fix`, which an analysis start ignores. The book and its
        CURRENT folder come from the lease, resolved under book-op. Headers are already
        flushed, so a registration failure is the route's own `chapter_failed` frame. */
+    /* Aborted when a newer splice or a render reaches this chapter. A writing
+       repair takes the slot inside the job, before the base read, and releases it
+       on every exit; a dry run writes nothing and displaces nobody. */
+    const controller = new AbortController();
+    let releaseSlot: () => void = () => {};
     let registered;
     try {
       registered = await runBookJob(bookId, dryRun ? 'audio-fix' : 'render', async (lease) => {
@@ -152,21 +179,28 @@ chapterQaRepairRouter.post(
     const chapter = state.chapters.find((c) => c.id === chapterId);
     if (!chapter) return fail(`No chapter ${chapterId} in book "${bookId}".`);
 
-    const audioRoot = audioDir(bookDir);
-    const audioFile = findChapterAudio(audioRoot, chapter.slug);
-    if (!audioFile) return fail('Chapter has no rendered audio to repair — generate it first.');
+    /* #4320 (H7) — register first: a render reaching the chapter from here on
+       displaces this repair instead of running unseen under its scan. */
+    if (!dryRun) releaseSlot = registerSplice(bookId, chapterId, controller);
 
-    const segPath = livePartPath(audioRoot, chapter.slug, 'segments');
-    const segFile = await readJson<ChapterSegmentsFile>(segPath).catch(() => null);
-    if (!segFile || !Array.isArray(segFile.segments) || !segFile.segments.length) {
-      return fail('Chapter segments metadata is missing or unreadable — re-render the chapter.');
-    }
+    /* #4320 — the base take: replayed, given an id and read in one book-op span
+       right after registration. The commit refuses to land on any other take. */
+    const baseRead = await openBaseReadSpan({
+      bookId,
+      bookDir,
+      slug: chapter.slug,
+      noAudioError: 'Chapter has no rendered audio to repair — generate it first.',
+    });
+    if (!baseRead.ready) return fail(baseRead.errorReason, baseRead.code);
+    const { base, segFile } = baseRead;
 
-    const controller = new AbortController();
-    let releaseSlot: (() => void) | null = null;
+    const attempt: CommitAttempt = { committed: 'no' };
+    /* Set once the new take is known to be live, whatever fails after that. */
+    let takeLanded = false;
+    let repairRunKey: TtsModelKey | undefined;
     try {
       const sampleRate = segFile.sampleRate;
-      const decodedPcm = await decodeAudioToPcm(await readFile(audioFile.path), sampleRate);
+      const decodedPcm = await decodeAudioToPcm(baseRead.audio, sampleRate);
 
       /* Sentence text per id (best-effort) — drives the duration-drift check.
          Absent cache only weakens that one signal; the silence/RMS checks still
@@ -263,7 +297,7 @@ chapterQaRepairRouter.post(
          Dedupes by segmentIndex: if the signal/ASR scan already flagged a segment,
          UNION (set acoustic: true on the existing entry) rather than adding a duplicate. */
       if (configValue('qa.speaker.autoRepair')) {
-        const verdictPath = livePartPath(audioRoot, chapter.slug, 'verdicts');
+        const verdictPath = livePartPath(audioDir(bookDir), chapter.slug, 'verdicts');
         const verdictRows = await readVerdicts(verdictPath).catch(() => null);
         if (verdictRows) {
           for (const row of verdictRows) {
@@ -315,6 +349,7 @@ chapterQaRepairRouter.post(
           ? (segFile.modelKey as TtsModelKey)
           : null;
       if (!modelKey) return fail('modelKey must be a supported voice-engine model id to repair.');
+      repairRunKey = modelKey;
       const maxRerecords = resolveMaxRerecords(body.maxRerecords);
 
       const cast = await readJson<{ characters: CastCharacter[] }>(castJsonPath(bookDir));
@@ -333,10 +368,11 @@ chapterQaRepairRouter.post(
       const castIdHistory = await loadCastIdHistory(bookDir);
       const castResolver = buildCastResolver(cast.characters, castIdHistory);
 
-      /* Displace any in-flight regen of this chapter, and register so a later
-         regen displaces us — the two never race the same files. */
+      /* Displace any in-flight regen of this chapter, only now that the repair
+         has work to do. One that a newer render has already reached ends here and
+         leaves it running. */
+      if (controller.signal.aborted) return fail(REPAIR_DISPLACED_ERROR);
       abortInFlightChapterJob(bookId, chapterId);
-      releaseSlot = registerSplice(bookId, chapterId, controller);
 
       send({ type: 'splice_start', chapterId, mode: 'qa-repair' });
 
@@ -361,13 +397,12 @@ chapterQaRepairRouter.post(
       const coquiEligible = eligibleEngines.includes('coqui');
       if (nonEnglishBook) {
         for (const c of cast.characters) {
-          if (c.ttsEngine && eligibleEngines.includes(c.ttsEngine)) continue;
           /* fs-38 Wave 3c — mirror generation/splice: retarget a cloned
              character to whichever eligible clone-capable engine actually
              carries its cloned slot (preferring the current default `engine`
              when both qualify), instead of blindly forcing 'qwen' where it
              has no voice at all. */
-          c.ttsEngine = resolveClonedRetargetEngine(c, eligibleEngines, engine) ?? 'qwen';
+          c.ttsEngine = nonEnglishEngineFor(c, eligibleEngines, engine);
         }
         /* [#1889] — closes the splice/repair asymmetry this comment used to
            merely record. generation.ts and chapter-splice.ts both re-check a
@@ -501,7 +536,7 @@ chapterQaRepairRouter.post(
          with the pre-filter just above, which already does this. */
 
       /* Edit 6 (srv-36): capture accepted re-render embeddings by segment index.
-         Populated inside the synth callback; flushed to disk after finalize. */
+         Populated inside the synth callback; staged with the new take. */
       const newEmbeddingsByIndex = new Map<number, Float32Array>();
 
       /* Edit 2 pre-filter (srv-36): for acoustic-ONLY candidates (no signal/ASR
@@ -587,7 +622,7 @@ chapterQaRepairRouter.post(
 
       /* #3362 pass-7 🟠H — embedding rows for each re-synthesised take that
          ends up SPLICED (accepted or not), taken from synthesiseChapter's
-         own embed pass (`qa.speaker.enabled`), handed to finalize so it can
+         own embed pass (`qa.speaker.enabled`), staged so the commit can
          replace the stale rows it drops for `resynthesizedIndices`. Empty
          when the gate is off or an embed failed (that line is unembedded). */
       const reembeddedRows: EmbeddingRow[] = [];
@@ -730,7 +765,7 @@ chapterQaRepairRouter.post(
             stillSuspect.push(segIndex);
           } else {
             repaired.push(segIndex);
-            /* Edit 6a (srv-36): capture the accepted take's embedding for post-finalize write. */
+            /* Edit 6a (srv-36): capture the accepted take's embedding for Edit 6b. */
             if (bestCosine !== null && candidate?.acoustic && candidate.verdictCharacterId && centroids?.[candidate.verdictCharacterId]) {
               // We already have the last-computed embedding via embedSegment — but to avoid
               // storing a reference to the Float32Array from the last loop iteration (which
@@ -797,7 +832,7 @@ chapterQaRepairRouter.post(
       });
 
       if (controller.signal.aborted) {
-        return fail('Repair was displaced by another job for this chapter.');
+        return fail(REPAIR_DISPLACED_ERROR);
       }
 
       const spliced = spliceChapterSegments({
@@ -807,9 +842,44 @@ chapterQaRepairRouter.post(
         replacements,
       });
 
+      /* Edit 6b (srv-36; #4320 OD4): each accepted acoustic take's embedding
+         row, and a patch for the verdict row it answers. Both are inputs of the
+         new take: the commit applies them, and nothing writes the live
+         embeddings or verdicts afterwards. A re-recorded segment with no patch
+         loses its verdict row until the chapter is scored again. */
+      const acousticRows: EmbeddingRow[] = [];
+      const verdictPatches: VerdictPatch[] = [];
+      for (const [segIdx, vec] of newEmbeddingsByIndex) {
+        const seg = segFile.segments[segIdx];
+        if (!seg) continue;
+        acousticRows.push({ characterId: seg.characterId, sentenceIds: seg.sentenceIds.slice(), vec });
+        // #3362 pass-4 fix (design b) — same verdict-row-keyed lookup as the
+        // synth callback above; find this segment's own flagged candidate to
+        // read its `verdictCharacterId` back.
+        const centroidCharId = flagged.find((f) => f.segmentIndex === segIdx)?.verdictCharacterId;
+        const centroid = centroidCharId ? centroids?.[centroidCharId] : undefined;
+        if (!centroid) continue;
+        const cosine = cosineToCentroid(Array.from(vec), centroid.centroid);
+        const durationSec = (seg.endSec ?? 0) - (seg.startSec ?? 0);
+        const { verdict, severity } = scoreSegment(
+          cosine,
+          { pSevere: centroid.pSevere, pBand: centroid.pBand },
+          durationSec,
+        );
+        verdictPatches.push({
+          sentenceIds: seg.sentenceIds.slice(),
+          cosine,
+          verdict,
+          severity,
+          fixable: verdict === 'voice-mismatch',
+        });
+      }
+
       send({ type: 'chapter_assembling', chapterId, progress: 0.99 });
 
-      const result = await finalizeChapterAudioWrite({
+      const { staged } = await prepareChapterAudio({
+        /* #4320 -- carry forward from the base read, never from a later live file. */
+        baseSegments: segFile,
         bookId,
         bookDir,
         chapter: { id: chapter.id, slug: chapter.slug, title: chapter.title },
@@ -828,88 +898,42 @@ chapterQaRepairRouter.post(
         expectedSec: segFile.durationSec,
         /* #3362 pass-5 fix (🟠E) — the exact segment indices this repair
            actually resynthesised (every entry `buildSynthReplacements`
-           attempted, accepted or not — see its own doc), so finalize freezes
+           attempted, accepted or not — see its own doc), so the new take freezes
            identity for every other segment instead of re-deriving it from
            the current cast/history. `spliced.segments` preserves
            `segFile.segments`'s order/length 1:1, so these indices still
            line up. */
         resynthesizedIndices: safeTargetIndices,
-        reembeddedRows,
+        /* The first row of a segment wins, so Edit 6b's goes ahead of the
+           embed pass's own row for the same take. */
+        reembeddedRows: [...acousticRows, ...reembeddedRows],
+        verdictPatches,
         /* #2128 — carried forward verbatim, never refreshed. This path
            re-synthesises SOME sentences against the current resolver, correctly,
            but leaves every other segment byte-identical; refreshing the stamp
            would clear the whole chapter's row on the strength of a one-sentence
            repair. Fail-closed and deliberate — see plan 280's known limit 1. */
         castHistorySeq: segFile.castHistorySeq,
-        // Plan 286 — QA repair never reviews a take (not a user-triggered A/B choice).
-        review: null,
+      }, controller.signal);
+
+      const committed = await commitRenderedTake({
+        bookId,
+        bookDir,
+        staged,
+        opts: {
+          base,
+          startTakeId: null,
+          signal: controller.signal,
+          // Plan 286 — QA repair never reviews a take (not a user-triggered A/B choice).
+          review: null,
+        },
+        attempt,
+        /* A repair has no watchdog: the same ceiling bounds its commit waits. */
+        waitLimitMs: chapterNoProgressMs(),
       });
-
-      /* Edit 6b (srv-36): for accepted acoustic takes, write their new embeddings
-         into the <slug>.embeddings.json sibling and update the corresponding rows
-         in <slug>.render-integrity.json. Both are best-effort — a failure here must
-         not abort the repair that already succeeded. */
-      if (newEmbeddingsByIndex.size > 0) {
-        try {
-          const embPath = livePartPath(audioRoot, chapter.slug, 'embeddings');
-          const existing = await readEmbeddings(embPath).catch(() => null);
-          const existingRows: EmbeddingRow[] = existing?.rows ?? [];
-
-          // Replace or append rows for the repaired segments.
-          for (const [segIdx, vec] of newEmbeddingsByIndex) {
-            const seg = segFile.segments[segIdx];
-            if (!seg) continue;
-            const rowIdx = existingRows.findIndex(
-              (r) => r.characterId === seg.characterId && r.sentenceIds.join(',') === seg.sentenceIds.join(','),
-            );
-            const newRow: EmbeddingRow = { characterId: seg.characterId, sentenceIds: seg.sentenceIds.slice(), vec };
-            if (rowIdx >= 0) {
-              existingRows[rowIdx] = newRow;
-            } else {
-              existingRows.push(newRow);
-            }
-          }
-          await writeEmbeddings(embPath, existingRows, EMBEDDINGS_VERSION);
-        } catch {
-          /* non-fatal */
-        }
-
-        try {
-          const verdictPath = livePartPath(audioRoot, chapter.slug, 'verdicts');
-          const verdictRows = await readVerdicts(verdictPath).catch(() => null);
-          if (verdictRows) {
-            for (const [segIdx, vec] of newEmbeddingsByIndex) {
-              const seg = segFile.segments[segIdx];
-              // #3362 pass-4 fix (design b) — same verdict-row-keyed lookup
-              // as the synth callback above; find this segment's own flagged
-              // candidate to read its `verdictCharacterId` back.
-              const cand = flagged.find((f) => f.segmentIndex === segIdx);
-              const centroidCharId = cand?.verdictCharacterId;
-              if (!seg || !centroidCharId || !centroids?.[centroidCharId]) continue;
-              const centroid = centroids[centroidCharId];
-              const newCosine = cosineToCentroid(Array.from(vec), centroid.centroid);
-              // Update the verdict row that matches this segment's sentenceIds.
-              const vRowIdx = verdictRows.findIndex(
-                (r) => r.sentenceIds.length > 0 && seg.sentenceIds.every((id) => r.sentenceIds.includes(id)),
-              );
-              if (vRowIdx >= 0) {
-                const durationSec = (seg.endSec ?? 0) - (seg.startSec ?? 0);
-                const scored = scoreSegment(newCosine, { pSevere: centroid.pSevere, pBand: centroid.pBand }, durationSec);
-                verdictRows[vRowIdx] = {
-                  ...verdictRows[vRowIdx],
-                  cosine: newCosine,
-                  verdict: scored.verdict,
-                  severity: scored.severity,
-                  fixable: scored.verdict === 'voice-mismatch',
-                };
-              }
-            }
-            await writeVerdicts(verdictPath, verdictRows);
-          }
-        } catch {
-          /* non-fatal */
-        }
-      }
+      /* `null` is a watchdog's answer, and a repair passes none. */
+      if (!committed) return fail(REPAIR_DISPLACED_ERROR);
+      takeLanded = true;
 
       send({
         type: 'qa_repair_complete',
@@ -918,19 +942,45 @@ chapterQaRepairRouter.post(
         flagged,
         repaired,
         stillSuspect,
-        durationSec: result.durationSec,
-        segmentCount: result.segmentCount,
-        hasPreviousAudio: true,
-        /* Plan 285/286 — present only when finalize was asked to record review state. */
-        ...(result.reviewOutcome === undefined ? {} : { reviewOutcome: result.reviewOutcome }),
+        durationSec: committed.durationSec,
+        segmentCount: committed.segmentCount,
+        hasPreviousAudio: committed.hasPreviousAudio,
+        /* Plan 285/286 — present only when the commit was asked to record review state. */
+        ...(committed.reviewOutcome === undefined ? {} : { reviewOutcome: committed.reviewOutcome }),
       });
       res.end();
     } catch (err) {
-      /* #4233 -- as the splice route: no absolute path in the SSE frame. */
       console.error('[qa-repair] failed', err);
+      /* #4320 (D2) — a take that committed is never reported as a failed repair:
+         its journal gets one replay, and the frame says it was saved. */
+      if (await takeLandedDespiteFailure(bookId, bookDir, chapter.slug, attempt)) {
+        takeLanded = true;
+        await replayCommittedTake(bookId, bookDir, chapter.slug);
+        return fail(takeDetailsPendingSentence(err), 'take_details_pending');
+      }
+      /* These carry their own curated sentence. */
+      if (err instanceof TakeNotCommittedError) return fail(err.message, err.code);
+      if (err instanceof TakeJournalConflictError) return fail(TAKE_JOURNAL_CONFLICT_ERROR);
+      if (controller.signal.aborted && (err as Error).name === 'AbortError') {
+        return fail(REPAIR_DISPLACED_ERROR);
+      }
+      /* #4233 -- as the splice route: no absolute path in the SSE frame. */
       fail(requestFailureMessageFs(err, `Audio-QA repair failed: ${(err as Error).message}`));
     } finally {
-      releaseSlot?.();
+      releaseSlot();
+      /* #4320 (E5, E7) — score the new take: from the exit path, after deregistering and
+         outside any book-op span (the scoring job's registration takes book-op). A
+         partial pass never reconciles the Qwen tiers. */
+      if (takeLanded) {
+        await triggerScoring({
+          source: 'partial',
+          bookId,
+          bookDir,
+          chapters: state.chapters,
+          justFinalizedSlugs: [chapter.slug],
+          runModelKey: repairRunKey,
+        });
+      }
     }
       }, { refuseIfLive: dryRun ? undefined : 'analysis' });
     } catch (e) {
@@ -946,6 +996,10 @@ chapterQaRepairRouter.post(
         .status(409)
         .json({ error: busySentence(registered.busy, 'render'), code: 'book_busy' });
     }
-    await registered.done;
+    try {
+      await registered.done;
+    } finally {
+      releaseSlot();
+    }
   },
 );

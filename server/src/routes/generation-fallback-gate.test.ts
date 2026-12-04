@@ -73,8 +73,12 @@ vi.mock('../tts/index.js', async (importOriginal) => {
 });
 /* No sidecar in the test — make the preload gate a no-op so the render path
    doesn't try to reach :9000 for the Kokoro fallback warm. */
+/* #4995 — the order the render seam called the readiness gate and the pre-flight in. */
+const seamOrder: string[] = [];
 vi.mock('../tts/ensure-sidecar-loaded.js', () => ({
-  ensureSidecarEngineReady: async () => undefined,
+  ensureSidecarEngineReady: async () => {
+    seamOrder.push('ready');
+  },
   reconcileResidentQwenTiers: async (...args: unknown[]) => {
     reconcileHook?.();
     /* #1393 — mirror the real reconciler: a function keep is resolved here (after the hook,
@@ -87,6 +91,27 @@ vi.mock('../tts/ensure-sidecar-loaded.js', () => ({
      consumer) is a no-op here. */
   SIDECAR_ENGINES: new Set(),
 }));
+
+/* #4995 T6 — records the Qwen render pre-flight's calls (and what the synth had seen by then);
+   a test may make it throw. Resolves without touching a sidecar by default. */
+const preflightCalls: { model: string; synthCalledAtCall: boolean }[] = [];
+let preflightImpl: (() => Promise<void>) | null = null;
+vi.mock('../tts/qwen-render-preflight.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../tts/qwen-render-preflight.js')>();
+  return {
+    ...actual,
+    preflightQwenLoad: async (model: string) => {
+      seamOrder.push('preflight');
+      preflightCalls.push({ model, synthCalledAtCall: synthCalled });
+      if (preflightImpl) await preflightImpl();
+    },
+  };
+});
+/* File-global mock state must never leak: a test that arms `preflightImpl` (e.g. to throw) would
+   otherwise change every later render in this file (it did, in six tests, before this reset). */
+afterEach(() => {
+  preflightImpl = null;
+});
 
 const AUTHOR = 'Test Author';
 const SERIES = 'Standalones';
@@ -332,6 +357,76 @@ describe('per-chapter loud Qwen→Kokoro fallback gate', () => {
   }, 10_000);
 });
 
+describe('#4995 Qwen render pre-flight seam', () => {
+  useDesignedWren();
+  beforeEach(() => {
+    preflightCalls.length = 0;
+    preflightImpl = null;
+  });
+
+  it('a Quality (1.7B) Qwen render pre-flights the 1.7b tier before any synth', async () => {
+    await runStream({ modelKey: 'qwen3-tts-1.7b', fallbackConfirmed: true });
+    expect(preflightCalls).toEqual([{ model: '1.7b', synthCalledAtCall: false }]);
+    expect(synthCalled).toBe(true);
+  }, 10_000);
+
+  it('a Standard (0.6B) Qwen render pre-flights the 0.6b tier', async () => {
+    await runStream({ modelKey: 'qwen3-tts-0.6b', fallbackConfirmed: true });
+    expect(preflightCalls.map((c) => c.model)).toEqual(['0.6b']);
+  }, 10_000);
+
+  it('runs AFTER the readiness gate, never before it', async () => {
+    seamOrder.length = 0;
+    await runStream({ modelKey: 'qwen3-tts-1.7b', fallbackConfirmed: true });
+    const ready = seamOrder.indexOf('ready');
+    const preflight = seamOrder.indexOf('preflight');
+    expect(ready).toBeGreaterThanOrEqual(0);
+    expect(preflight).toBeGreaterThan(ready);
+  }, 10_000);
+
+  it('a render with no Qwen character takes no pre-flight', async () => {
+    const castPath = join(bookDir, '.audiobook', 'cast.json');
+    writeFileSync(castPath, JSON.stringify({ characters: [{ id: 'wren', name: 'Wren', ttsEngine: 'kokoro' }] }));
+    await runStream({ modelKey: 'gemini-2.5-flash', fallbackConfirmed: true });
+    expect(synthCalled).toBe(true);
+    expect(preflightCalls).toEqual([]);
+  }, 10_000);
+
+  it('a Qwen-unavailable render (Qwen not installed) takes no pre-flight', async () => {
+    const settings = await import('../workspace/user-settings.js');
+    settings.setLastKnownQwenInstallState('not-installed');
+    try {
+      const body = await runStream({ modelKey: 'qwen3-tts-1.7b', fallbackConfirmed: true });
+      expect(body).toContain('qwen_unavailable_kokoro_fallback');
+      expect(synthCalled).toBe(true);
+      expect(preflightCalls).toEqual([]);
+    } finally {
+      settings.setLastKnownQwenInstallState('loaded');
+    }
+  }, 10_000);
+
+  it('a pre-flight that aborts behaves as a pause at the seam: no chapter_failed and no synth call', async () => {
+    preflightImpl = async () => {
+      throw new DOMException('paused', 'AbortError');
+    };
+    const body = await runStream({ modelKey: 'qwen3-tts-1.7b', fallbackConfirmed: true });
+    expect(body).not.toContain('chapter_failed');
+    expect(body).not.toContain('chapter_complete');
+    expect(synthCalled).toBe(false);
+  }, 10_000);
+
+});
+
+/* Placed right after the suite that arms `preflightImpl`, outside its own beforeEach reset: only the
+   file-level afterEach can have disarmed it. */
+describe('#4995 the pre-flight mock does not leak into later suites', () => {
+  it('is disarmed here', async () => {
+    expect(preflightImpl).toBeNull();
+    const body = await runStream({ modelKey: 'qwen3-tts-1.7b', fallbackConfirmed: true });
+    expect(body).not.toContain('chapter_failed');
+  }, 10_000);
+});
+
 describe('#4066 run-start reconcile on a Quality chapter render', () => {
   useDesignedWren();
   beforeEach(async () => {
@@ -421,6 +516,7 @@ describe('#4066 run-start reconcile on a Quality chapter render', () => {
     const spy = vi.spyOn(cfg, 'configValue').mockReturnValue(true);
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: 'scoring-other-book',
         bookDir: '/scoring-other-book',
         chapters: [{ id: 1, slug: 'ch1' }],
@@ -1239,6 +1335,7 @@ describe('#4556 run needs: the reconcile keeps only the tiers the unfinished cha
     const spy = vi.spyOn(cfg, 'configValue').mockReturnValue(true);
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: needsBookId,
         bookDir: needsDir,
         chapters: [{ id: 1, slug: 'chapter-1' }],
@@ -1255,4 +1352,187 @@ describe('#4556 run needs: the reconcile keeps only the tiers the unfinished cha
       scoreBookImpl = null;
     }
   }, 10_000);
+});
+
+/* #4587 — on a non-English book each pending entry's POST re-forces the cast at ITS engine, so both
+   needs reads (run start, post-score) pass the pre-forcing cast through. Real POST of a Russian book
+   under a Coqui request: ch1 (the target) speaks only a Coqui narrator, ch2 (never a target) only a
+   character cloned on both engines. `mute` speaks nowhere: it makes Qwen "in use" and is pinned 1.7B,
+   so the full-cast keep ({false,true}) differs from what a 0.6B-stamped ch2 entry needs ({true,false}). */
+describe('#4587 non-English run needs: a pending entry is evaluated at its stamp engine', () => {
+  const NE_TITLE = 'Russian Run Needs Test';
+  const NE_MANUSCRIPT = 'm_ru_run_needs_test';
+  let neBookId: string;
+  let neDir: string;
+
+  const pending = (modelKey?: string) => ({
+    id: 'ne-pending',
+    bookId: neBookId,
+    chapterId: 2,
+    scope: 'this' as const,
+    addedAt: '2026-11-28T00:00:00.000Z',
+    status: 'queued' as const,
+    order: 1,
+    ...(modelKey ? { modelKey: modelKey as 'qwen3-tts-0.6b' } : {}),
+  });
+  const writeQueue = (entries: Array<ReturnType<typeof pending>>) =>
+    writeQueueFile(queuePath, { entries, paused: false });
+  async function postCh1(modelKey = 'coqui-xtts-v2') {
+    const res = await fetch(`${baseUrl}/api/books/${neBookId}/generation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        modelKey,
+        chapterIds: [1],
+        force: true,
+        fallbackConfirmed: true,
+      }),
+    });
+    const reader = res.body!.getReader();
+    for (;;) {
+      const { done } = await reader.read();
+      if (done) break;
+    }
+  }
+  const resolvedKeeps = () =>
+    reconcileCalls.map((c) => {
+      const k = c[0] as { keep06: boolean; keep17: boolean } | null;
+      return k && { keep06: k.keep06, keep17: k.keep17 };
+    });
+  const CASES = [
+    ['a Qwen 0.6B-stamped entry keeps the 0.6B', 'qwen3-tts-0.6b', { keep06: true, keep17: false }],
+    ['an unstamped entry keeps the full cast', undefined, { keep06: false, keep17: true }],
+    ["a kokoro-stamped entry keeps the dual clone's 0.6B", 'kokoro-v1', { keep06: true, keep17: true }],
+  ] as const;
+
+  beforeAll(async () => {
+    const [{ makeBookId }, cacheModule] = await Promise.all([
+      import('../workspace/paths.js'),
+      import('../store/analysis-cache.js'),
+    ]);
+    neBookId = makeBookId(AUTHOR, SERIES, NE_TITLE);
+    neDir = join(workspaceRoot, 'books', AUTHOR, SERIES, NE_TITLE);
+    mkdirSync(join(neDir, '.audiobook'), { recursive: true });
+    mkdirSync(join(neDir, 'audio'), { recursive: true });
+    writeFileSync(
+      join(neDir, '.audiobook', 'state.json'),
+      JSON.stringify({
+        bookId: neBookId,
+        manuscriptId: NE_MANUSCRIPT,
+        author: AUTHOR,
+        title: NE_TITLE,
+        series: SERIES,
+        updatedAt: '2026-11-28T00:00:00.000Z',
+        schema: 1,
+        language: 'ru',
+        chapters: [1, 2].map((id) => ({ id, title: `Глава ${id}`, slug: `glava-${id}` })),
+      }),
+    );
+    writeFileSync(
+      join(neDir, '.audiobook', 'cast.json'),
+      JSON.stringify({
+        characters: [
+          {
+            id: 'narrator',
+            name: 'Narrator',
+            ttsEngine: 'coqui',
+            overrideTtsVoices: { coqui: { name: 'Damien Black' } },
+          },
+          {
+            id: 'dana',
+            name: 'Dana',
+            overrideTtsVoices: {
+              qwen: { name: 'qwen-u_dana', provenance: 'cloned', libraryUuid: 'u_dana' },
+              coqui: { name: 'xtts-u_dana', provenance: 'cloned', libraryUuid: 'u_dana' },
+            },
+          },
+          { id: 'mute', name: 'Mute', ttsModelKey: 'qwen3-tts-1.7b' },
+        ],
+      }),
+    );
+    const line = (id: number, who: string) => [
+      { id: id * 10, chapterId: id, characterId: who, text: 'Привет.' },
+    ];
+    await cacheModule.saveAnalysisCache(NE_MANUSCRIPT, {
+      chapters: { 1: line(1, 'narrator'), 2: line(2, 'dana') },
+    });
+  });
+
+  beforeEach(async () => {
+    reconcileCalls.length = 0;
+    synthesiseImpl = async () => ({
+      pcm: Buffer.alloc(2),
+      sampleRate: 24000,
+      durationSec: 1,
+      segments: [],
+    });
+    const { setProbeSidecarHealthProvider } = await import('../gpu/sidecar-health-gate.js');
+    setProbeSidecarHealthProvider(async () => ({ kokoroLoaded: false, devices: {} }));
+    await writeQueue([]);
+  });
+  afterEach(async () => {
+    const { setProbeSidecarHealthProvider } = await import('../gpu/sidecar-health-gate.js');
+    setProbeSidecarHealthProvider(null);
+  });
+
+  it.each(CASES)(
+    'run start: %s',
+    async (_label, stamp, expected) => {
+      await writeQueue([pending(stamp)]);
+      await postCh1();
+      expect(resolvedKeeps()).toEqual([expected]);
+    },
+    10_000,
+  );
+
+  /* An ineligible stamp is unknown, but its own POST still renders at that stamp's Qwen key:
+     `kokoro-v1` runs Qwen at 0.6B. A Quality (1.7B) request's full-cast keep is {false,true},
+     so the entry's own 0.6B is ORed in, not dropped. This pins the stamp's Qwen key; the dual
+     clone's retarget to Qwen is pinned by the kokoro-stamped CASES row above. */
+  it(
+    'run start: a kokoro-stamped entry under a 1.7B request keeps its own 0.6B as well as the full cast',
+    async () => {
+      await writeQueue([pending('kokoro-v1')]);
+      await postCh1('qwen3-tts-1.7b');
+      expect(resolvedKeeps()).toEqual([{ keep06: true, keep17: true }]);
+    },
+    10_000,
+  );
+
+  /* The queue is empty at run start (nothing to reconcile) and the entry arrives while the score
+     pass is held open, so only the post-score recompute can see it. */
+  it.each(CASES)(
+    'post-score: %s',
+    async (_label, stamp, expected) => {
+      const { __awaitScoringSettled } = await import('./generation.js');
+      const cfg = await import('../config/resolver.js');
+      const actualConfigValue = cfg.configValue;
+      let releaseScore: (() => void) | undefined;
+      scoreBookImpl = () =>
+        new Promise((r) => {
+          releaseScore = () =>
+            r({ usedQwenTiers: { keep06: false, keep17: false }, mismatchCount: 0 });
+        });
+      const spy = vi
+        .spyOn(cfg, 'configValue')
+        .mockImplementation((key) =>
+          key === 'qa.speaker.enabled' ? true : actualConfigValue(key),
+        );
+      try {
+        await postCh1();
+        await vi.waitFor(() => expect(releaseScore).toBeTypeOf('function'));
+        expect(resolvedKeeps()).toEqual([]);
+        await writeQueue([pending(stamp)]);
+        releaseScore!();
+        await __awaitScoringSettled(neBookId);
+        expect(resolvedKeeps()).toEqual([expected]);
+      } finally {
+        releaseScore?.();
+        await __awaitScoringSettled(neBookId);
+        spy.mockRestore();
+        scoreBookImpl = null;
+      }
+    },
+    10_000,
+  );
 });

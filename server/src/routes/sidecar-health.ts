@@ -8,7 +8,11 @@ import { Router } from 'express';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Request, Response } from '../http.js';
-import { getCachedCatalogAudit, runCatalogAudit } from '../tts/coqui-catalog-audit.js';
+import {
+  getCachedCatalogAudit,
+  getLastCatalogAuditOutcome,
+  runCatalogAudit,
+} from '../tts/coqui-catalog-audit.js';
 import {
   getResolvedSidecarUrl,
   setLastKnownQwenInstallState,
@@ -20,6 +24,7 @@ import { detectCoquiInstallStateOnDisk, coquiWeightsPresent } from '../tts/coqui
 import { setLastKnownCoquiVersion } from '../tts/coqui-version-state.js';
 import { asrEnabled } from '../tts/segment-asr-qa.js';
 import { getActiveSupervisor } from '../tts/sidecar-supervisor.js';
+import { getCoquiExtrasNotice } from '../tts/coqui-extras-autoinstall.js';
 import { setLastKnownVram } from '../gpu/vram-state.js';
 import {
   setLastKnownEngineDevices,
@@ -582,7 +587,11 @@ export async function probeSidecarHealth(): Promise<SidecarHealthResult> {
 setProbeSidecarHealthProvider(probeSidecarHealth);
 
 sidecarHealthRouter.get('/health', async (_req: Request, res: Response) => {
-  res.json(await probeSidecarHealth());
+  /* #4961 — the boot-time Coqui text-splitting auto-install notice rides here
+     (not in probeSidecarHealth, which /api/diagnostics reuses) and is attached
+     to unreachable replies too: the install runs BEFORE the sidecar is up. */
+  const coquiExtras = getCoquiExtrasNotice();
+  res.json({ ...(await probeSidecarHealth()), ...(coquiExtras ? { coquiExtras } : {}) });
 });
 
 /* POST /api/sidecar/load — proxies to the sidecar's /load endpoint with a
@@ -603,18 +612,40 @@ sidecarHealthRouter.post('/load', async (req: Request, res: Response) => {
      its own hard timeout and converts it to NoCapacityError — as opposed to
      an unmarked abort (e.g. a user Pause on the synthesis path), which must
      pass through unconverted. See capacity-retry.ts's own comment. */
-  const timer = setTimeout(() => controller.abort(createHardTimeoutAbortReason('Sidecar /load caller timeout')), LOAD_TIMEOUT_MS);
+  /* #4995 — the ceiling budgets the load, not the outside-usage phase (the levers' own 25 s bound plus
+     the wait for the card): withCapacityRetry reports each phase through `onOutsidePhase`, the ceiling is
+     paused for its length and re-armed with the budget that was left, so a cold load that succeeds on
+     main is not turned into this timeout by a slow Unload URL. */
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let spentMs = 0;
+  let sliceStart = Date.now();
+  const arm = () => {
+    timer = setTimeout(() => controller.abort(createHardTimeoutAbortReason('Sidecar /load caller timeout')), LOAD_TIMEOUT_MS - spentMs);
+  };
+  arm();
   try {
     const engine = (((req.body ?? {}) as { engine?: unknown }).engine as string) || 'coqui';
     const upstream = await withCapacityRetry(
-      (signal) =>
+      (signal, capacityHeaders) =>
         fetch(target, {
           method: 'POST',
           signal,
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...capacityHeaders },
           body: JSON.stringify(req.body ?? {}),
         }),
-      { engine, signal: controller.signal },
+      {
+        engine,
+        signal: controller.signal,
+        onOutsidePhase: (state) => {
+          if (state === 'start') {
+            spentMs += Date.now() - sliceStart;
+            clearTimeout(timer);
+          } else {
+            sliceStart = Date.now();
+            arm();
+          }
+        },
+      },
     );
     clearTimeout(timer);
     const body = (await upstream.json().catch(() => ({}))) as { status?: string; error?: string };
@@ -821,9 +852,12 @@ sidecarHealthRouter.get('/catalog-audit', async (req: Request, res: Response) =>
     probeTimeoutMs: 3_000,
   });
   if (audit) return res.json({ status: 'ready', audit });
+  const modelNotLoaded = getLastCatalogAuditOutcome() === 'model-not-loaded';
   return res.status(503).json({
     status: 'pending',
-    message: 'Sidecar not responding to /speakers yet (model may still be loading).',
+    message: modelNotLoaded
+      ? 'Sidecar is reachable but the Coqui XTTS model is not loaded. The audit is available once it is loaded.'
+      : 'Sidecar not responding to /speakers yet (model may still be loading).',
     sidecarUrl: url,
   });
 });

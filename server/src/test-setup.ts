@@ -8,6 +8,7 @@
    that crashes between its write and its restore must not be able to corrupt
    them. `??=` respects an explicit override a dev/CI may already have set. */
 
+import { vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,3 +28,15 @@ process.env.USER_SETTINGS_FILE ??= join(
    A suite that wants LAN mode sets its own value. */
 process.env.LAN_HTTPS = '0';
 process.env.LAN_AUTH_TOKEN = '';
+
+/* #4995 — the Qwen render pre-flight asks the live sidecar (GET /health, then a check-only probe)
+   from inside the render seam of routes/generation.ts. Every route test that renders with Qwen would
+   otherwise reach 127.0.0.1:9000 — nothing on CI, a real sidecar on a dev box. So it is a resolved
+   no-op for the whole server suite; qwen-render-preflight.test.ts opts back in with vi.unmock, and a
+   file that wants to observe or arm it (generation-fallback-gate.test.ts) mocks it itself, which
+   overrides this. qwen-render-preflight.hermetic.test.ts fails if this stub is lost. (A setup-file
+   mock with no importOriginal on purpose: loading the real module here would pull the capacity /
+   analyzer graph into every test file before its own vi.mock calls.) */
+vi.mock('./tts/qwen-render-preflight.js', () => ({
+  preflightQwenLoad: async () => undefined,
+}));

@@ -29,6 +29,8 @@ import type { Toast } from '../store/notifications-slice';
 import { TOUR_STEPS } from '../lib/tour-steps';
 import { ManuscriptView, isExcludedSentenceId } from './manuscript';
 import type { Chapter, Character, Sentence } from '../lib/types';
+import { heldBook } from '../store/loaded-book-slice.test-helpers';
+import { loadedBookSlice } from '../store/loaded-book-slice';
 
 /* fs-58 — api mock for reviewScript + createCharacter trigger tests.
    Task 10 — getScriptReviewState is stubbed too: ManuscriptView now hydrates
@@ -80,6 +82,7 @@ const sentences: Sentence[] = [
 function renderView(currentChapterId: number) {
   const store = configureStore({
     reducer: {
+      loadedBook: loadedBookSlice.reducer,
       manuscript: manuscriptSlice.reducer,
       changeLog: changeLogSlice.reducer,
     },
@@ -156,6 +159,7 @@ describe('ManuscriptView — chapter filter', () => {
   function renderFilterView(currentChapterId: number) {
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
       },
@@ -242,6 +246,7 @@ describe('ManuscriptView — large book sidebar structure', () => {
     }));
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
       },
@@ -331,6 +336,7 @@ describe('ManuscriptView — Detected list ordering', () => {
   function renderOrderingView(currentChapterId: number) {
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
       },
@@ -426,6 +432,7 @@ describe('ManuscriptView — inspector with large cast', () => {
     };
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
       },
@@ -505,6 +512,7 @@ describe('ManuscriptView — cross-chapter reassign isolation', () => {
     ];
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
       },
@@ -602,6 +610,7 @@ describe('ManuscriptView — reassign picker (post-90 portal + dismissal polish)
     };
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
       },
@@ -666,6 +675,7 @@ describe('ManuscriptView — reassign picker (post-90 portal + dismissal polish)
     };
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
       },
@@ -742,6 +752,7 @@ describe('ManuscriptView — responsive scaffolding (plan 81 wave 3)', () => {
   function renderResponsive(currentChapterId = 1) {
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
       },
@@ -867,6 +878,7 @@ describe('ManuscriptView — virtualisation threshold (plan 92)', () => {
     }));
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
       },
@@ -918,6 +930,7 @@ describe('ManuscriptView — guided-tour demonstrations (fe-38)', () => {
   function renderAtStep(stepId: string) {
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         tour: tourSlice.reducer,
@@ -970,6 +983,7 @@ describe('ManuscriptView — review-menu dismissal', () => {
   function renderReviewView() {
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-menu'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -1064,6 +1078,7 @@ describe('ManuscriptView — script-review planApply quarantine at seed', () => 
   function makeQuarantineStore() {
     return configureStore({
       reducer: {
+        loadedBook: heldBook('bk-1'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -1101,6 +1116,7 @@ describe('ManuscriptView — script-review planApply quarantine at seed', () => 
     reviewScript.mockResolvedValue(undefined);
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-1'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -1184,6 +1200,58 @@ describe('ManuscriptView — script-review planApply quarantine at seed', () => 
     });
   });
 
+  it("stamps a new review with the pair's manuscript id, not the manuscript slice's (#3519)", async () => {
+    const user = userEvent.setup();
+    reviewScript.mockImplementation(async (_bookId: string, opts?: { onOps?: (arg: { chapterId: number; ops: object[] }) => void }) => {
+      opts?.onOps?.({
+        chapterId: 1,
+        ops: [{ id: 1, op: 'strip_tag', newText: 'Live line fixed.', rationale: 'tag' }],
+      });
+    });
+    const store = configureStore({
+      reducer: {
+        loadedBook: loadedBookSlice.reducer,
+        manuscript: manuscriptSlice.reducer,
+        changeLog: changeLogSlice.reducer,
+        scriptReview: scriptReviewSlice.reducer,
+        ui: uiSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+        account: accountSlice.reducer,
+      },
+      preloadedState: {
+        loadedBook: { loadedBookId: 'bk-1', loadedManuscriptId: 'm-pair' },
+        manuscript: {
+          ...manuscriptSlice.getInitialState(),
+          bookId: 'bk-1',
+          manuscriptId: 'm-slice',
+          sentences: [liveSentence] as never,
+        },
+        ui: {
+          ...uiSlice.getInitialState(),
+          stage: { kind: 'ready', bookId: 'bk-1', view: 'manuscript', currentChapterId: 1, openProfileId: null } as never,
+        },
+      },
+    });
+
+    render(
+      <Provider store={store}>
+        <ManuscriptView
+          characters={characters}
+          chapters={[quarantineChapter]}
+          currentChapterId={1}
+          setCurrentChapterId={() => {}}
+          sentencesFromStore={[liveSentence]}
+        />
+      </Provider>,
+    );
+
+    await user.click(screen.getByTestId('review-script-chapter'));
+
+    await waitFor(() =>
+      expect(store.getState().scriptReview.byBook['bk-1']?.manuscriptId).toBe('m-pair'),
+    );
+  });
+
   /* fs-58 Task 7 — the seed-path guard against the dead-feature window:
      planApply runs at seed time over the widened live builder, so a
      validate_instruct REPAIR op against a sentence that ALREADY has an
@@ -1201,6 +1269,7 @@ describe('ManuscriptView — script-review planApply quarantine at seed', () => 
     };
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-1'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -1261,6 +1330,7 @@ describe('ManuscriptView — script-review planApply quarantine at seed', () => 
     const user = userEvent.setup();
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-1'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -1343,6 +1413,7 @@ describe('ManuscriptView — script-review planApply quarantine at seed', () => 
     const user = userEvent.setup();
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-1'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -1430,6 +1501,7 @@ describe('ManuscriptView — handleReviewScript error toast', () => {
 
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-err'),
         manuscript: manuscriptSlice.reducer,
         notifications: notificationsSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -1519,6 +1591,7 @@ describe('ManuscriptView — excluded sentence UX (fs-58 Unit B)', () => {
   function renderExcludedView() {
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         ui: uiSlice.reducer,
@@ -1571,6 +1644,7 @@ describe('ManuscriptView — excluded sentence UX (fs-58 Unit B)', () => {
     const user = userEvent.setup();
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         ui: uiSlice.reducer,
@@ -1619,6 +1693,7 @@ describe('ManuscriptView — Add character button (fs-58 Unit B Task 14)', () =>
   function renderAddCharView() {
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-addchar'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         ui: uiSlice.reducer,
@@ -1704,6 +1779,7 @@ describe('ManuscriptView — Add character button (fs-58 Unit B Task 14)', () =>
 
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-addchar'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         ui: uiSlice.reducer,
@@ -1756,6 +1832,7 @@ describe('ManuscriptView — Add character button (fs-58 Unit B Task 14)', () =>
     const narr = { id: 'narrator', name: 'Narrator', role: 'Narrator', color: 'narrator' as const };
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-r57'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         ui: uiSlice.reducer,
@@ -1891,6 +1968,7 @@ describe('ManuscriptView — promote first sentence to title (2026-07-01)', () =
   function renderPromote(currentChapterId: number, chapterSentences: Sentence[]) {
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('b1'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         ui: uiSlice.reducer,
@@ -1959,6 +2037,7 @@ describe('ManuscriptView — promote first sentence to title (2026-07-01)', () =
        'idle'. */
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('b1'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         ui: uiSlice.reducer,
@@ -2041,6 +2120,7 @@ describe('ManuscriptView — unresolved-findings badge', () => {
   function renderBadgeView(currentChapterId: number) {
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-badge'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -2107,6 +2187,7 @@ describe('ManuscriptView — unresolved-findings badge', () => {
     const excludedChapter: Chapter = { ...otherChapter, excluded: true };
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-badge-excl'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -2197,6 +2278,7 @@ describe('ManuscriptView — mount hydration race (fs-58 PR review round 3, Find
   function renderHydrationView() {
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-hydrate'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -2310,6 +2392,7 @@ describe('ManuscriptView — cross-book mount hydration race (fs-58 PR review ro
 
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-A'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -2390,6 +2473,7 @@ describe('ManuscriptView — hydration-failure toast + cross-book guard', () => 
   function makeStore(bookId: string) {
     return configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -2501,6 +2585,7 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
   function renderGateView() {
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-gate'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -2588,6 +2673,7 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
     const user = userEvent.setup();
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-gate'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -2684,6 +2770,7 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
     const user = userEvent.setup();
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-gate'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -2770,6 +2857,7 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
 
     const store = configureStore({
       reducer: {
+        loadedBook: heldBook('bk-gate'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         scriptReview: scriptReviewSlice.reducer,
@@ -2859,6 +2947,7 @@ describe('ManuscriptView — checkbox multi-select → bulk reassign', () => {
   function renderManuscript() {
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
@@ -2969,6 +3058,7 @@ describe('ManuscriptView — scene divider (#1679)', () => {
   function renderScene(chapterSentences: Sentence[]) {
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
       },
@@ -3050,6 +3140,7 @@ describe('manuscript paragraph-merged caption (#2254)', () => {
   function renderCaptionView(currentChapterId: number, flaggedIds: number[]) {
     const store = configureStore({
       reducer: {
+        loadedBook: loadedBookSlice.reducer,
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
         chapters: chaptersSlice.reducer,

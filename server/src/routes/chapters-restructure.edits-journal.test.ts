@@ -12,7 +12,26 @@ import { fileURLToPath } from 'node:url';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
-const spy = vi.hoisted(() => ({ log: [] as string[], editsFail: false, journalFail: false }));
+const spy = vi.hoisted(() => ({
+  log: [] as string[],
+  editsFail: false,
+  journalFail: false,
+  journalUnlinkFail: false,
+}));
+/* #3506 pass 2 -- an unlink of the journal that fails (EBUSY), as on a Windows box
+   with the file held open, so the route's best-effort clear leaves it behind. */
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...real,
+    unlink: vi.fn(async (...args: Parameters<typeof real.unlink>) => {
+      if (spy.journalUnlinkFail && String(args[0]).endsWith('restructure-edits-journal.json')) {
+        throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      }
+      return real.unlink(...args);
+    }),
+  };
+});
 vi.mock('../workspace/state-io.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../workspace/state-io.js')>();
   return {
@@ -140,6 +159,7 @@ beforeEach(async () => {
   spy.log.length = 0;
   spy.editsFail = false;
   spy.journalFail = false;
+  spy.journalUnlinkFail = false;
   seedState();
   seedManuscriptEdits();
   rmSync(journalPath(), { force: true });
@@ -152,6 +172,7 @@ beforeEach(async () => {
 afterEach(() => {
   spy.editsFail = false;
   spy.journalFail = false;
+  spy.journalUnlinkFail = false;
 });
 
 const merge12 = () =>
@@ -394,5 +415,309 @@ describe('boot-sweep replay, stale client (#4227)', () => {
     expect(res.status).toBe(200);
     expect(res.body.editsRevisionBefore).toEqual(afterSweep);
     expect(res.body.editsRevisionBefore).not.toEqual(learned);
+  });
+});
+
+/* #3506 -- the replay rebuilds the analysis cache with the route's chapter-key
+   remap, carried in the journal: an interrupted merge's records follow the new
+   ids, and the merged chapter is reset, exactly as an uninterrupted merge leaves
+   them. */
+describe('the replay remaps the analysis cache records (#3506)', () => {
+  const cast = (id: string) => [{ id, name: id, role: 'minor', color: '#abc' }];
+  const failure = {
+    code: 'analyzer-timeout',
+    message: 'Chapter three failed.',
+    remediation: 'Retry.',
+    phase: 'cast' as const,
+  };
+
+  async function seedCache(): Promise<void> {
+    const { saveAnalysisCache } = await import('../store/analysis-cache.js');
+    const take = (chapterId: number) =>
+      readEdits().sentences.filter((s) => s.chapterId === chapterId);
+    await saveAnalysisCache(MANUSCRIPT_ID, {
+      version: 2,
+      confirmReached: true,
+      stage1: { characters: cast('narr'), chapters: [] },
+      chapterCast: { 1: cast('a'), 2: cast('b'), 3: cast('c') },
+      failedChapterIds: [3],
+      failedChapterErrors: { '3': failure },
+      pendingAttributionChapterIds: [3],
+      chapters: { 1: take(1), 2: take(2), 3: take(3) },
+    } as never);
+  }
+
+  /* Red when: the replay rebuilds the cache without the journal's remap, or the
+     route stops writing `cacheRemap` into the journal. */
+  it('J1 an interrupted merge, then replay: records follow the new ids and the merged chapter is reset', async () => {
+    await seedCache();
+    await parkThenRestart();
+    const { loadAnalysisCache } = await import('../store/analysis-cache.js');
+    /* The interrupted merge never reached the cache. */
+    expect(Object.keys((await loadAnalysisCache(MANUSCRIPT_ID)).chapterCast ?? {})).toEqual(['1', '2', '3']);
+
+    const { replayAllRestructureEditsJournals } = await import('../workspace/restructure-edits-journal.js');
+    expect((await replayAllRestructureEditsJournals()).replayed).toEqual([bookId]);
+
+    const after = await loadAnalysisCache(MANUSCRIPT_ID);
+    /* Old 3 is new 2; the merged chapter 1 lost its cast and joined P. */
+    expect(after.chapterCast).toEqual({ 2: cast('c') });
+    expect(after.failedChapterIds).toEqual([2]);
+    expect(after.failedChapterErrors).toEqual({ '2': failure });
+    expect(after.pendingAttributionChapterIds).toEqual([1, 2]);
+    expect(after.restructureResetChapterIds).toEqual([1]);
+    expect(Object.keys(after.chapters).sort()).toEqual(['1', '2']);
+  });
+
+  /* Red when: a journal written before `cacheRemap` existed is refused or
+     remapped with a guess, instead of replayed as before. */
+  it('J2 a journal without cacheRemap replays as before: records keep their ids', async () => {
+    await seedCache();
+    await parkThenRestart();
+    const journal = JSON.parse(readFileSync(journalPath(), 'utf8')) as Record<string, unknown>;
+    expect(journal.cacheRemap).toBeDefined();
+    delete journal.cacheRemap;
+    writeFileSync(journalPath(), JSON.stringify(journal));
+
+    const { replayAllRestructureEditsJournals } = await import('../workspace/restructure-edits-journal.js');
+    expect((await replayAllRestructureEditsJournals()).replayed).toEqual([bookId]);
+
+    const { loadAnalysisCache } = await import('../store/analysis-cache.js');
+    const after = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(Object.keys(after.chapterCast ?? {})).toEqual(['1', '2', '3']);
+    expect(after.pendingAttributionChapterIds).toEqual([3]);
+    expect(Object.keys(after.chapters).sort()).toEqual(['1', '2']);
+  });
+
+  /* #3506 pass 2 -- the route's clear of the journal fails (EBUSY) after the route
+     has already remapped the cache. When the edits come out byte-identical (no
+     sentences, or sentences only in chapters whose id is unchanged), the sha guard
+     still matches, so the replay runs; it must not remap the cache a second time. */
+  async function seedEdits(sentences: Sentence[]): Promise<void> {
+    /* The bytes writeJsonAtomic writes, so a rewrite that changes nothing keeps the sha. */
+    writeFileSync(editsPath(), JSON.stringify({ sentences }, null, 2));
+  }
+  async function seedCastCache(): Promise<void> {
+    const { saveAnalysisCache } = await import('../store/analysis-cache.js');
+    await saveAnalysisCache(MANUSCRIPT_ID, {
+      version: 2,
+      chapterCast: { 1: cast('a'), 2: cast('b') },
+      failedChapterIds: [3],
+      failedChapterErrors: { '3': failure },
+      chapters: {},
+    } as never);
+  }
+  const reorder = (order: number[]) =>
+    request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order });
+  const sha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+
+  async function reorderLeavingJournal(order: number[]): Promise<void> {
+    spy.journalUnlinkFail = true;
+    const res = await reorder(order);
+    expect(res.status).toBe(200);
+    spy.journalUnlinkFail = false;
+    /* The trigger: the journal survived and its sha guard still matches. */
+    expect(existsSync(journalPath())).toBe(true);
+    const journal = JSON.parse(readFileSync(journalPath(), 'utf8')) as { editsSha256: string };
+    expect(journal.editsSha256).toBe(sha(editsPath()));
+  }
+
+  /* Red when: the replay re-applies the journal's cacheRemap to a cache the route
+     already remapped (no nonce stamp in the route's cache op, or no nonce check in
+     the replay). */
+  it('J3 probe A: no sentences, a leftover journal does not remap the cache twice', async () => {
+    await seedEdits([]);
+    await seedCastCache();
+    await reorderLeavingJournal([3, 1, 2]);
+
+    const { loadAnalysisCache } = await import('../store/analysis-cache.js');
+    const routed = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(routed.chapterCast).toEqual({ 2: cast('a'), 3: cast('b') });
+    expect(routed.failedChapterIds).toEqual([1]);
+
+    const { replayAllRestructureEditsJournals } = await import('../workspace/restructure-edits-journal.js');
+    expect((await replayAllRestructureEditsJournals()).replayed).toEqual([bookId]);
+
+    const after = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(after.chapterCast).toEqual({ 2: cast('a'), 3: cast('b') });
+    expect(after.failedChapterIds).toEqual([1]);
+    expect(after.failedChapterErrors).toEqual({ '1': failure });
+    expect(existsSync(journalPath())).toBe(false);
+  });
+
+  /* Red when: as J3, for edits whose sentences sit only in a chapter whose id the
+     reorder leaves unchanged. */
+  it('J4 probe B: sentences only in an unmoved chapter, a leftover journal does not remap the cache twice', async () => {
+    await seedEdits([
+      { id: 1, chapterId: 1, characterId: 'narr', text: 'Alpha first.' },
+      { id: 2, chapterId: 1, characterId: 'narr', text: 'Alpha second.' },
+    ]);
+    await seedCastCache();
+    await reorderLeavingJournal([1, 3, 2]);
+
+    const { loadAnalysisCache } = await import('../store/analysis-cache.js');
+    const routed = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(routed.chapterCast).toEqual({ 1: cast('a'), 3: cast('b') });
+    expect(routed.failedChapterIds).toEqual([2]);
+
+    const { replayAllRestructureEditsJournals } = await import('../workspace/restructure-edits-journal.js');
+    expect((await replayAllRestructureEditsJournals()).replayed).toEqual([bookId]);
+
+    const after = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(after.chapterCast).toEqual({ 1: cast('a'), 3: cast('b') });
+    expect(after.failedChapterIds).toEqual([2]);
+    expect(Object.keys(after.chapters)).toEqual(['1']);
+  });
+
+  /* Red when: a replay whose nonce the cache already carries still replaces the
+     cache's takes from the edits, dropping a Phase-1 take a paused run wrote to
+     the cache after the restructure without persisting the edits. */
+  it('J6 a leftover journal does not drop a take written to the cache after the restructure', async () => {
+    await seedEdits([
+      { id: 1, chapterId: 1, characterId: 'narr', text: 'Alpha first.' },
+      { id: 2, chapterId: 1, characterId: 'narr', text: 'Alpha second.' },
+    ]);
+    await seedCastCache();
+    await reorderLeavingJournal([1, 3, 2]);
+
+    const { loadAnalysisCache, mutateAnalysisCache } = await import('../store/analysis-cache.js');
+    const take = [{ id: 3, chapterId: 3, characterId: 'narr', text: 'Gamma first.' }];
+    await mutateAnalysisCache(MANUSCRIPT_ID, { chapters: { 3: take } });
+    expect(Object.keys((await loadAnalysisCache(MANUSCRIPT_ID)).chapters).sort()).toEqual(['1', '3']);
+
+    const { replayAllRestructureEditsJournals } = await import('../workspace/restructure-edits-journal.js');
+    expect((await replayAllRestructureEditsJournals()).replayed).toEqual([bookId]);
+
+    const after = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(after.chapters[3]).toEqual(take);
+    expect(Object.keys(after.chapters).sort()).toEqual(['1', '3']);
+    expect(after.chapterCast).toEqual({ 1: cast('a'), 3: cast('b') });
+    expect(existsSync(journalPath())).toBe(false);
+  });
+
+  /* Red when: the replay's own remap does not stamp the nonce, so a replay whose
+     clear also fails remaps the cache again on the next replay. No sentences, so
+     the replay's rewrite leaves the edits byte-identical and the sha still matches. */
+  it('J5 an interrupted reorder replayed twice (its clear failing) remaps the cache once', async () => {
+    await seedEdits([]);
+    await seedCastCache();
+    spy.editsFail = true;
+    expect((await reorder([3, 1, 2])).status).toBe(500);
+    spy.editsFail = false;
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(MANUSCRIPT_ID);
+
+    const { replayAllRestructureEditsJournals } = await import('../workspace/restructure-edits-journal.js');
+    spy.journalUnlinkFail = true;
+    expect((await replayAllRestructureEditsJournals()).replayed).toEqual([bookId]);
+    spy.journalUnlinkFail = false;
+    expect(existsSync(journalPath())).toBe(true);
+    expect((await replayAllRestructureEditsJournals()).replayed).toEqual([bookId]);
+
+    const { loadAnalysisCache } = await import('../store/analysis-cache.js');
+    const after = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(after.chapterCast).toEqual({ 2: cast('a'), 3: cast('b') });
+    expect(after.failedChapterIds).toEqual([1]);
+    expect(existsSync(journalPath())).toBe(false);
+  });
+
+  /* #3506 pass 3 -- a cache with no nonce is not always one the route never
+     reached: one created or cleared after the route has none either. So an
+     analysis run consumes a pending journal when it registers, before it can
+     write a record on the new ids; a later replay then finds no journal. */
+  const runRecords = {
+    chapterCast: { 1: cast('three'), 2: cast('one'), 3: cast('two') },
+    failedChapterIds: [2],
+    failedChapterErrors: { '2': failure },
+  };
+
+  /* A run registered as both analysis routes register it, which creates the
+     cache (or clears and recreates it), writes Phase 0a records on the new ids
+     and stops in Phase 0, so it writes no edits. */
+  async function runStoppingInPhase0(resetFirst: boolean): Promise<void> {
+    const { runBookJob } = await import('../workspace/book-jobs.js');
+    const { clearAnalysisCache, mutateAnalysisCache } = await import('../store/analysis-cache.js');
+    const registered = await runBookJob(
+      bookId,
+      'analysis',
+      async () => {
+        if (resetFirst) await clearAnalysisCache(MANUSCRIPT_ID);
+        await mutateAnalysisCache(MANUSCRIPT_ID, { createIfAbsent: true, version: 2 });
+        await mutateAnalysisCache(MANUSCRIPT_ID, { fields: runRecords });
+      },
+      { refuseIfLive: 'render' },
+    );
+    if (typeof registered !== 'object' || !('done' in registered)) throw new Error('not registered');
+    await registered.done;
+  }
+
+  async function expectRunRecordsKept(): Promise<void> {
+    const { replayAllRestructureEditsJournals } = await import('../workspace/restructure-edits-journal.js');
+    await replayAllRestructureEditsJournals();
+    const { loadAnalysisCache } = await import('../store/analysis-cache.js');
+    const after = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(after.chapterCast).toEqual(runRecords.chapterCast);
+    expect(after.failedChapterIds).toEqual([2]);
+    expect(after.failedChapterErrors).toEqual({ '2': failure });
+    expect(existsSync(journalPath())).toBe(false);
+  }
+
+  /* Red when: an analysis run's registration does not consume the pending journal,
+     so the replay remaps the cache the run created (no nonce: the route left the
+     absent cache absent). */
+  it('C1 probe P1: no sentences and no cache, a run creates the cache, the replay keeps its records', async () => {
+    await seedEdits([]);
+    await reorderLeavingJournal([3, 1, 2]);
+    expect(existsSync(cachePath)).toBe(false);
+
+    await runStoppingInPhase0(false);
+    await expectRunRecordsKept();
+  });
+
+  /* Red when: as C1, for a legacy cache the route stamped and the run's legacy
+     clear then recreated without the nonce. */
+  it('C2 probe P2: a legacy cache stamped by the route, cleared and recreated by a run, the replay keeps its records', async () => {
+    await seedEdits([]);
+    const { saveAnalysisCache, loadAnalysisCache } = await import('../store/analysis-cache.js');
+    await saveAnalysisCache(MANUSCRIPT_ID, {
+      chapterCast: { 1: cast('a'), 2: cast('b') },
+      failedChapterIds: [3],
+      failedChapterErrors: { '3': failure },
+      chapters: {},
+    } as never);
+    await reorderLeavingJournal([3, 1, 2]);
+    const routed = await loadAnalysisCache(MANUSCRIPT_ID);
+    expect(routed.version).toBeUndefined();
+    expect(routed.restructureRemapNonce).toBeDefined();
+
+    await runStoppingInPhase0(true);
+    await expectRunRecordsKept();
+  });
+
+  /* Red when: the registration's consume breaks the route-stamped case (control). */
+  it('C3 probe P3: a v2 cache the route stamped, then a run, the replay keeps its records', async () => {
+    await seedEdits([]);
+    await seedCastCache();
+    await reorderLeavingJournal([3, 1, 2]);
+
+    await runStoppingInPhase0(false);
+    await expectRunRecordsKept();
+  });
+
+  /* Red when: a run registers although its consume could not remove the journal,
+     which would leave the journal to replay over the records the run writes. */
+  it('C4 a run whose consume cannot clear the journal is refused, and writes nothing', async () => {
+    await seedEdits([]);
+    await reorderLeavingJournal([3, 1, 2]);
+
+    spy.journalUnlinkFail = true;
+    await expect(runStoppingInPhase0(false)).rejects.toThrow();
+    spy.journalUnlinkFail = false;
+    expect(existsSync(cachePath)).toBe(false);
+    const { bookJobKinds } = await import('../workspace/book-op-lock.js');
+    expect(bookJobKinds(bookId)).toEqual([]);
+
+    await runStoppingInPhase0(false);
+    await expectRunRecordsKept();
   });
 });

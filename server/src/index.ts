@@ -82,6 +82,8 @@ import {
   type SidecarSupervisor,
 } from './tts/sidecar-supervisor.js';
 import { enforceSingleSidecarOwner, releaseSidecarOwnership } from './tts/sidecar-owner.js';
+import { killLiveInstallChildren } from './tts/install-bootstrap-shared.js';
+import { ensureCoquiTextSplitPackages } from './tts/coqui-extras-autoinstall.js';
 import { runAutoRevert } from './gpu/auto-revert.js';
 import { detectQwenInstallStateOnDisk } from './tts/qwen-install-detect.js';
 import { detectCoquiInstallStateOnDisk } from './tts/coqui-install-detect.js';
@@ -207,6 +209,27 @@ export async function bootStartSidecarSupervisor(
   } catch (err) {
     console.error('[sidecar] supervisor failed to start', err);
   }
+}
+
+/** #4961 — run the Coqui text-splitting auto-install, THEN start the sidecar
+    supervisor. `ensure` is contained here too (it never rejects by contract), so
+    nothing it does can keep the sidecar from starting: a failed install still
+    starts Coqui exactly as before. Once shutdown has begun (the reaper kills the
+    install, so `ensure` returns), the supervisor is NOT started: `stop()` has
+    already run, and `start()` would clear its stopped flag and spawn a sidecar
+    that nothing is left to stop (#4961 N6). */
+export async function bootStartSidecarAfterCoquiExtras(
+  supervisor: Pick<SidecarSupervisor, 'start'>,
+  ensure: () => Promise<unknown>,
+  isShuttingDown: () => boolean = () => false,
+): Promise<void> {
+  try {
+    await ensure();
+  } catch (err) {
+    console.warn('[coqui-extras] auto-install check failed; starting the sidecar anyway', err);
+  }
+  if (isShuttingDown()) return;
+  await bootStartSidecarSupervisor(supervisor);
 }
 
 /** #3713 — startup repair of duplicate bookIds. repairDuplicateBookIds() already
@@ -405,20 +428,25 @@ async function main(): Promise<void> {
     /* Background model-manifest audit: poll the sidecar's /speakers endpoint
        until the XTTS v2 model has loaded, then diff our hardcoded
        COQUI_PROFILE_VOICES (server/src/tts/voice-mapping.ts) against the
-       model's actual speaker manifest. Logs a structured summary the
-       moment it completes so any catalog drift is visible at boot
-       instead of silently substituting voices mid-chapter. Result is
-       cached and served by GET /api/sidecar/catalog-audit.
+       model's actual speaker manifest. When XTTS is loaded, logs a
+       structured summary the moment it completes so any catalog drift
+       is visible at boot instead of silently substituting voices
+       mid-chapter. XTTS only loads on demand by default (PRELOAD_COQUI=0),
+       so on a default boot the audit does not complete here and logs an
+       info line instead. Result is cached and served by
+       GET /api/sidecar/catalog-audit.
 
        Fire-and-forget — we don't block app.listen on the sidecar being
-       up, and runCatalogAudit never throws (it logs a warning on timeout). */
+       up, and runCatalogAudit never throws (it logs a warning when the
+       sidecar never answers within the window). */
     const sidecarUrl = getResolvedSidecarUrl();
     void runCatalogAudit({ sidecarUrl });
 
     /* Plan 43 — spawn the Python TTS sidecar per user preference. Fired
        after the listener is up so the server is already accepting requests
        while the sidecar warms in the background. The catalog audit above
-       will pick up the same sidecar once Kokoro/Coqui finishes loading. */
+       will pick up the same sidecar once it is up and, if XTTS is loaded,
+       its speaker manifest (only the coqui list is read). */
     const bootRepoRoot = resolve(__dirname, '..', '..');
     /* Seed the Qwen install-state from a Node-side disk probe BEFORE resolving
        the default — the sidecar /health probe isn't available yet (we're about
@@ -485,7 +513,16 @@ async function main(): Promise<void> {
         );
       },
     });
-    void bootStartSidecarSupervisor(sidecarSupervisor);
+    /* #4961 — a pre-1.15 Coqui install lacks the text-splitting packages; add them
+       now, while NO sidecar is running (no hold, no restart), then start it. */
+    void bootStartSidecarAfterCoquiExtras(sidecarSupervisor, () =>
+      ensureCoquiTextSplitPackages({
+        repoRoot: bootRepoRoot,
+        autoStart: getResolvedAutoStartSidecar(),
+        isShuttingDown: () => shuttingDown,
+      }),
+      () => shuttingDown,
+    );
     registerActiveSupervisor(sidecarSupervisor);
 
     /* srv-2 — start the periodic per-book state.json backup sweep (no-op when
@@ -597,13 +634,14 @@ async function main(): Promise<void> {
      Never throws (see bootRepairDuplicateBookIds). */
   await bootRepairDuplicateBookIds();
 
-  /* Plan 20 — sibling fsck for the rollback-preservation pair. The
-     preserve helper (`preserveExistingAsPrevious` in `workspace/chapter-take.ts`) renames two
-     files (audio + segments) sequentially; a crash between them leaves a
-     half-preserved state. On startup we walk every book's audio root,
-     promote any `.previous.<ext>` back to live when the live counterpart
-     is missing (regen crash recovery), and drop orphan
-     `.previous.segments.json` files. Fire-and-forget: never blocks
+  /* Plan 20 — sibling fsck for the rollback-preservation set. `commitTake`
+     (`workspace/chapter-take.ts`) moves the live audio and sidecars aside to
+     `.previous.*` as journalled steps (#4320); a crash mid-commit leaves a
+     half-preserved state. On startup we walk every book: replay (or, when they
+     conflict, quarantine) its take journals, sweep leftovers into
+     `audio/.orphaned/` (an orphan `.previous.segments.json` among them), then
+     promote any `.previous.<ext>` back to live when the live counterpart is
+     missing and no journal names the chapter. Fire-and-forget: never blocks
      listen, never throws. Started AFTER the #3713 duplicate-bookId sweep above, so
      the fsck never reads a state.json (withBookOpAtDir) while the sweep rewrites one. */
   void fsckAllBooks()
@@ -691,6 +729,10 @@ export interface ShutdownDeps {
   sidecarSupervisor: Pick<SidecarSupervisor, 'stop'> | null;
   mdnsResponderHandle: Pick<MdnsResponderHandle, 'kill'> | null;
   portForwarderHandle: Pick<PortForwarderHandle, 'close'> | null;
+  /** Kills the install/probe children `runChild` still has running (#4961 N1):
+      on POSIX they lead their own process group, so no signal aimed at the
+      server's group reaches them. */
+  killInstallChildren: () => Promise<void>;
 }
 
 /* #1366 — pure teardown sequence, extracted out of shutdown() so it can be
@@ -720,7 +762,8 @@ export async function runShutdownSequence(deps: ShutdownDeps): Promise<void> {
   const reap = deps.sidecarSupervisor?.stop() ?? Promise.resolve();
   const mdnsKilled = deps.mdnsResponderHandle?.kill() ?? Promise.resolve();
   const forwarderClosed = deps.portForwarderHandle?.close() ?? Promise.resolve();
-  await Promise.all([reap, mdnsKilled, forwarderClosed]);
+  const installKilled = deps.killInstallChildren();
+  await Promise.all([reap, mdnsKilled, forwarderClosed, installKilled]);
 }
 
 let shuttingDown = false;
@@ -738,6 +781,7 @@ function shutdown(signal: NodeJS.Signals): void {
     sidecarSupervisor,
     mdnsResponderHandle,
     portForwarderHandle,
+    killInstallChildren: () => killLiveInstallChildren(),
   }).finally(() => process.exit(0));
 }
 

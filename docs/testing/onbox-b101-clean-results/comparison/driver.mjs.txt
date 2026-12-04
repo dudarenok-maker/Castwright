@@ -1,0 +1,193 @@
+// Alternating runs of the B101 chapter on both sides. Writes everything under <scratch>/evidence.
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+
+const S = process.env.OE_RUN_SCRATCH.replace(/\\/g, '/');
+const EV = `${S}/evidence`;
+mkdirSync(EV, { recursive: true });
+const MODEL = 'gemma-4-26b-a4b-it';
+const TARGET = 5;
+const MAX_ATTEMPTS = 12; // per side
+const SIDES = [
+  { tag: '369b', port: 8601 },
+  { tag: '802b', port: 8602 },
+].map((s) => ({ ...s, attempts: 0, completed: 0 }));
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stamp = (d = new Date()) => {
+  const p = (n) => String(n).padStart(2, '0');
+  const off = -d.getTimezoneOffset();
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${off >= 0 ? '+' : '-'}${p(Math.floor(Math.abs(off) / 60))}:${p(Math.abs(off) % 60)}`;
+};
+const progress = (m) => appendFileSync(`${S}/driver-progress.log`, `${stamp()} ${m}\n`);
+
+const size = (f) => { try { return statSync(f).size; } catch { return 0; } };
+const slice = (f, from) => {
+  const to = size(f);
+  if (to <= from) return '';
+  const buf = Buffer.alloc(to - from);
+  const fd = openSync(f, 'r');
+  readSync(fd, buf, 0, buf.length, from);
+  closeSync(fd);
+  return buf.toString('utf8');
+};
+
+// Probe the exact model; wait 10/20/40/60 min on capacity errors. Returns 'ok' | 'daily' | 'unavailable'.
+async function probe(label) {
+  const waits = [10, 20, 40, 60];
+  let perMinute = 0;
+  for (let i = 0; ; ) {
+    const r = spawnSync('node', [`${S}/probe.mjs`, 'C:/Claude/Projects/wt-b101-369b/server/.env', MODEL, label, `${EV}/capacity-probes.txt`], { encoding: 'utf8' });
+    const out = r.stdout || r.stderr || '';
+    progress(`probe ${label}: exit ${r.status} ${out.slice(0, 160).trim()}`);
+    if (r.status === 0) return 'ok';
+    const last = readFileSync(`${EV}/capacity-probes.txt`, 'utf8').trim().split('\n').pop();
+    if (/HTTP 429/.test(last)) {
+      if (/PerDay|per day|daily/i.test(last)) return 'daily';
+      if (perMinute++ < 5) { await sleep(90_000); continue; }
+    }
+    if (i >= waits.length) return 'unavailable';
+    progress(`waiting ${waits[i]} min before re-probe`);
+    await sleep(waits[i] * 60_000);
+    i++;
+  }
+}
+
+const book = readFileSync('C:/Claude/Projects/wt-b101-369b/server/src/__fixtures__/the-coalfall-commission.md', 'utf8')
+  .split(/\r?\n/).slice(6, 62).join('\n') + '\n';
+
+// One scratch book per side, confirmed into that side's workspace so the manuscript id survives repeat runs.
+for (const side of SIDES) {
+  const post = async (path, body) => {
+    const res = await fetch(`http://127.0.0.1:${side.port}${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const j = await res.json();
+    if (!res.ok) { progress(`${path} ${side.tag}: HTTP ${res.status} ${JSON.stringify(j).slice(0, 300)}`); process.exit(1); }
+    return j;
+  };
+  const imp = await post('/api/import', { text: book, fileName: 'b101-knock.md' });
+  const made = await post('/api/books', { tempId: imp.tempId, author: 'Castwright', title: 'B101 Knock', isStandalone: true, language: 'en' });
+  side.manuscriptId = made.manuscriptId ?? made.book?.manuscriptId ?? made.state?.manuscriptId;
+  progress(`imported ${side.tag}: ${side.manuscriptId} chapters=${imp.candidate?.chapters?.length} keys=${Object.keys(made).join(',')}`);
+  if (!side.manuscriptId) process.exit(1);
+}
+
+async function run(side, n) {
+  const outF = `${S}/server-${side.tag}.out.log`;
+  const errF = `${S}/server-${side.tag}.err.log`;
+  const wireF = `${S}/wire-${side.tag}.jsonl`;
+  const off = { out: size(outF), err: size(errF), wire: size(wireF), replies: size(wireF + '.replies'), bodies: size(wireF + '.bodies') };
+  const sse = `${EV}/sse-${side.tag}-run${n}.txt`;
+  const start = new Date();
+  writeFileSync(sse, `# start ${stamp(start)} POST /api/manuscripts/${side.manuscriptId}/analysis {model:${MODEL},fresh:true}\n`);
+  const rec = { side: side.tag, run: n, start: stamp(start), characters: null, names: null, sentences: null, outcome: 'no-result', throttle: [] };
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 25 * 60_000);
+  try {
+    const res = await fetch(`http://127.0.0.1:${side.port}/api/manuscripts/${side.manuscriptId}/analysis`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: MODEL, fresh: true }), signal: ac.signal,
+    });
+    appendFileSync(sse, `# HTTP ${res.status}\n`);
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).replace(/\r$/, '');
+        buf = buf.slice(i + 1);
+        if (!line.startsWith('data:')) continue;
+        let ev;
+        try { ev = JSON.parse(line.slice(5)); } catch { continue; }
+        if (ev.kind === 'result') {
+          const r = ev.response;
+          rec.characters = r.characters.length;
+          rec.names = r.characters.map((c) => c.name);
+          rec.ids = r.characters.map((c) => c.id);
+          rec.sentences = r.sentences.length;
+          rec.outcome = 'completed';
+          writeFileSync(`${EV}/stage2-${side.tag}-run${n}-${r.sentences.length}.json`, JSON.stringify({ characters: r.characters.map((c) => ({ id: c.id, name: c.name, aliases: c.aliases })), sentences: r.sentences }, null, 2) + '\n');
+        } else if (ev.kind === 'error') {
+          rec.outcome = `error: ${ev.code ?? ''} ${String(ev.message).slice(0, 200)}`;
+          appendFileSync(sse, line + '\n');
+        } else if (ev.kind === 'throttle') {
+          rec.throttle.push(ev);
+          appendFileSync(sse, line + '\n');
+        } else if (!['heartbeat', 'eta', 'phase', 'cast-update'].includes(ev.kind)) {
+          appendFileSync(sse, line + '\n');
+        }
+      }
+    }
+  } catch (e) {
+    rec.outcome = `stream-failed: ${e.name} ${e.message}`;
+    await fetch(`http://127.0.0.1:${side.port}/api/manuscripts/${side.manuscriptId}/analysis/pause`, { method: 'POST' }).catch(() => {});
+  }
+  clearTimeout(timer);
+  const end = new Date();
+  rec.end = stamp(end);
+  rec.wallSeconds = Math.round((end - start) / 1000);
+  await sleep(5000); // let the server and the tap flush
+  appendFileSync(sse, `# end ${stamp(end)} wallSeconds=${rec.wallSeconds}\n# outcome ${rec.outcome}\n# result: characters=${rec.characters} [${(rec.ids ?? []).join(', ')}] sentences=${rec.sentences}\n`);
+
+  const logText = `${slice(outF, off.out)}\n${slice(errF, off.err)}`;
+  const lines = logText.split(/\r?\n/);
+  rec.generateFailed = [];
+  const picked = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/\[gemini\] generate failed/.test(l)) {
+      const block = lines.slice(i, i + 8);
+      const status = block.join(' ').match(/status:\s*(\d+)/)?.[1] ?? '?';
+      rec.generateFailed.push({ line: l, status });
+      picked.push(l, `  status: ${status},`);
+    } else if (/\[gemini\]|\b(429|503)\b.*(UNAVAILABLE|RESOURCE|retry)|\[analysis\].*(fail|error)/i.test(l)) {
+      picked.push(l.slice(0, 400));
+    }
+  }
+  appendFileSync(`${EV}/server-gemini-lines.txt`, `=== ${side.tag} run ${n} (${rec.start} - ${rec.end}) ===\n${picked.join('\n')}\n`);
+
+  const parse = (t) => t.split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  const wire = parse(slice(wireF, off.wire));
+  appendFileSync(`${EV}/wire-${side.tag}-requests-responses.jsonl`, wire.map((w) => JSON.stringify({ run: n, ...w })).join('\n') + (wire.length ? '\n' : ''));
+  rec.requests = wire.filter((w) => w.ev === 'request').length;
+  rec.requestsWithMinimal = wire.filter((w) => w.ev === 'request' && w.generationConfig?.thinkingConfig?.thinkingLevel === 'MINIMAL').length;
+  rec.maxOutputTokens = [...new Set(wire.filter((w) => w.ev === 'request').map((w) => w.generationConfig?.maxOutputTokens))];
+  rec.httpErrors = wire.filter((w) => (w.ev === 'response' && w.status !== 200) || w.ev === 'fetch-error').map((w) => w.status ?? w.name);
+  const bodies = parse(slice(wireF + '.bodies', off.bodies));
+  const replies = parse(slice(wireF + '.replies', off.replies));
+  appendFileSync(`${S}/bodies-${side.tag}.jsonl`, bodies.map((b) => JSON.stringify({ run: n, ...b })).join('\n') + (bodies.length ? '\n' : ''));
+  rec.rawReplies = replies.filter((r) => r.status === 200).map((r) => {
+    try {
+      const a = JSON.parse(r.answer);
+      return { id: r.id, characters: a.characters?.length, sentences: a.sentences?.length };
+    } catch { return { id: r.id, unparsed: true }; }
+  });
+  appendFileSync(`${EV}/runs.jsonl`, JSON.stringify(rec) + '\n');
+  progress(`${side.tag} run ${n}: ${rec.outcome} chars=${rec.characters} sentences=${rec.sentences} wall=${rec.wallSeconds}s genFailed=${rec.generateFailed.map((g) => g.status).join(',')} minimal=${rec.requestsWithMinimal}/${rec.requests}`);
+  return rec;
+}
+
+let stop = null;
+outer: while (SIDES.some((s) => s.completed < TARGET)) {
+  let progressed = false;
+  for (const side of SIDES) {
+    if (side.completed >= TARGET || side.attempts >= MAX_ATTEMPTS) continue;
+    const n = side.attempts + 1;
+    const p = await probe(`${side.tag}-run${n}`);
+    if (p !== 'ok') { stop = p; break outer; }
+    side.attempts = n;
+    const rec = await run(side, n);
+    progressed = true;
+    if (rec.outcome === 'completed') side.completed++;
+    await sleep(45_000); // keep clear of the 16k input tokens/minute limit
+  }
+  if (!progressed) { stop = 'max-attempts'; break; }
+}
+progress(`done: ${SIDES.map((s) => `${s.tag} ${s.completed}/${s.attempts}`).join('; ')} stop=${stop}`);
+writeFileSync(`${S}/driver.sentinel`, `EXIT=${stop ? 2 : 0} stop=${stop}\n`);

@@ -56,6 +56,10 @@ interface GuardResult {
       audio. If a local analysis is alive, `guard(proceed)` opens the
       confirm dialog; otherwise it calls `proceed()` synchronously. */
   guard: (proceed: () => void) => void;
+  /** Close the dialog without running the held callback. A caller whose
+      context moved on (another book) calls it so the callback, which closed
+      over the old context, cannot run from a stale Confirm. */
+  dismiss: () => void;
   /** Render this anywhere in the view's JSX. The dialog is mounted
       only while it is open. */
   modal: ReactNode;
@@ -157,5 +161,5 @@ export function useReverseLocalAnalyzerGuard({
     />
   );
 
-  return { guard, modal };
+  return { guard, dismiss: close, modal };
 }

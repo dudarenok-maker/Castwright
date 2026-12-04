@@ -4,7 +4,7 @@
    Confirm / ready views) set loadErrorNotice on the shared hook state but had
    nowhere to render, so the pill just reverted to idle with no explanation. */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { TtsNoticeBanner } from './tts-notice-banner';
 import type { EngineLifecycle } from '../lib/use-tts-lifecycle';
@@ -162,6 +162,137 @@ describe('TtsNoticeBanner', () => {
         />,
       );
       expect(container).toBeEmptyDOMElement();
+    });
+  });
+
+  describe('Coqui text-splitting auto-install notice (#4961)', () => {
+    const base = { evictionNotice: null, loadErrorNotice: null, tripNotice: null, onDismiss: vi.fn() };
+
+    it('shows the installing line with no dismiss button', () => {
+      render(
+        <TtsNoticeBanner
+          {...base}
+          coquiExtras={{ status: 'installing', message: 'Adding the Coqui text-splitting packages.' }}
+        />,
+      );
+      expect(screen.getByText(/Adding the Coqui text-splitting packages/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Dismiss Coqui text-splitting/ })).not.toBeInTheDocument();
+    });
+
+    it('shows a failure as an alert and dismisses it locally', () => {
+      render(
+        <TtsNoticeBanner
+          {...base}
+          coquiExtras={{ status: 'failed', message: 'Could not add the Coqui text-splitting packages.' }}
+        />,
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent(/Could not add the Coqui text-splitting packages/);
+      fireEvent.click(screen.getByRole('button', { name: /Dismiss Coqui text-splitting/ }));
+      expect(screen.queryByText(/Could not add the Coqui/)).not.toBeInTheDocument();
+    });
+
+    it('shows the done line as a non-alert status', () => {
+      render(
+        <TtsNoticeBanner
+          {...base}
+          coquiExtras={{ status: 'installed', message: 'Coqui text-splitting packages installed.' }}
+        />,
+      );
+      expect(screen.getByRole('status')).toHaveTextContent(/installed/);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('renders nothing when there is no notice', () => {
+      const { container } = render(<TtsNoticeBanner {...base} coquiExtras={null} />);
+      expect(container).toBeEmptyDOMElement();
+    });
+
+    describe('dismissal persistence (#4961 M5)', () => {
+      const installed = { status: 'installed' as const, message: 'Coqui text-splitting packages installed.' };
+      const failed = { status: 'failed' as const, message: 'Could not add the Coqui text-splitting packages.' };
+      beforeEach(() => localStorage.clear());
+      afterEach(() => vi.restoreAllMocks());
+
+      it('a dismissed "installed" line does not come back on a reload or a new tab (remount)', () => {
+        const first = render(<TtsNoticeBanner {...base} coquiExtras={installed} />);
+        fireEvent.click(screen.getByRole('button', { name: /Dismiss Coqui text-splitting/ }));
+        expect(screen.queryByText(/installed/)).not.toBeInTheDocument();
+        first.unmount();
+
+        const { container } = render(<TtsNoticeBanner {...base} coquiExtras={installed} />);
+        expect(container).toBeEmptyDOMElement();
+      });
+
+      it('a new failed state still shows after "installed" was dismissed', () => {
+        const first = render(<TtsNoticeBanner {...base} coquiExtras={installed} />);
+        fireEvent.click(screen.getByRole('button', { name: /Dismiss Coqui text-splitting/ }));
+        first.unmount();
+
+        render(<TtsNoticeBanner {...base} coquiExtras={failed} />);
+        expect(screen.getByRole('alert')).toHaveTextContent(/Could not add the Coqui/);
+      });
+
+      it('a dismissed failure is not persisted: the next boot reporting it again shows it', () => {
+        const first = render(<TtsNoticeBanner {...base} coquiExtras={failed} />);
+        fireEvent.click(screen.getByRole('button', { name: /Dismiss Coqui text-splitting/ }));
+        first.unmount();
+
+        render(<TtsNoticeBanner {...base} coquiExtras={failed} />);
+        expect(screen.getByRole('alert')).toBeInTheDocument();
+      });
+
+      it('an installing state shows regardless of a stored dismissal', () => {
+        localStorage.setItem('castwright:dismissedCoquiExtrasInstalled', '1');
+        render(
+          <TtsNoticeBanner {...base} coquiExtras={{ status: 'installing', message: 'Adding the Coqui text-splitting packages.' }} />,
+        );
+        expect(screen.getByText(/Adding the Coqui text-splitting packages/)).toBeInTheDocument();
+      });
+
+      it('a later install runs its own "installed" line, which shows again after an earlier one was dismissed (#4961 pass-2 minor)', () => {
+        const first = render(<TtsNoticeBanner {...base} coquiExtras={installed} />);
+        fireEvent.click(screen.getByRole('button', { name: /Dismiss Coqui text-splitting/ }));
+        first.unmount();
+        expect(localStorage.getItem('castwright:dismissedCoquiExtrasInstalled')).toBe('1');
+
+        const run2 = render(
+          <TtsNoticeBanner {...base} coquiExtras={{ status: 'installing', message: 'Adding the Coqui text-splitting packages.' }} />,
+        );
+        expect(localStorage.getItem('castwright:dismissedCoquiExtrasInstalled')).toBeNull();
+        run2.rerender(<TtsNoticeBanner {...base} coquiExtras={installed} />);
+        expect(screen.getByText(/Coqui text-splitting packages installed/)).toBeInTheDocument();
+
+        run2.unmount(); // and it stays visible on a reload
+        render(<TtsNoticeBanner {...base} coquiExtras={installed} />);
+        expect(screen.getByText(/Coqui text-splitting packages installed/)).toBeInTheDocument();
+      });
+
+      it('survives storage that throws (private window): still dismisses for this mount', () => {
+        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+          throw new Error('denied');
+        });
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+          throw new Error('denied');
+        });
+        render(<TtsNoticeBanner {...base} coquiExtras={installed} />);
+        fireEvent.click(screen.getByRole('button', { name: /Dismiss Coqui text-splitting/ }));
+        expect(screen.queryByText(/installed/)).not.toBeInTheDocument();
+      });
+    });
+
+    describe('touch targets (#4961 M5)', () => {
+      it.each([
+        ['coqui extras', () => <TtsNoticeBanner {...base} coquiExtras={{ status: 'failed', message: 'x' }} />, /Dismiss Coqui text-splitting/],
+        ['GPU auto-revert', () => <TtsNoticeBanner {...base} tripNotice="Auto-reverted." />, /dismiss gpu auto-revert/i],
+        ['load error', () => <TtsNoticeBanner {...base} loadErrorNotice="boom" />, /dismiss error/i],
+      ])('the %s dismiss button is 44px on touch and compact with a mouse', (_n, ui, name) => {
+        render(ui());
+        const cls = screen.getByRole('button', { name }).className;
+        expect(cls).toContain('min-h-[44px]');
+        expect(cls).toContain('min-w-[44px]');
+        expect(cls).toContain('fine-pointer:min-h-0');
+        expect(cls).toContain('fine-pointer:min-w-0');
+      });
     });
   });
 });

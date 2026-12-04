@@ -15,12 +15,18 @@
    sidecar keeps the job registered until its calls hit their own timeouts; a
    server restart clears the in-memory registry. The 409 names the kind.
 
-   NEVER call `runBookJob` while holding book-op -- it takes book-op itself. */
+   NEVER call `runBookJob` while holding book-op -- it takes book-op itself.
+
+   #3506 pass 3 -- an `analysis` registration first consumes the book's pending
+   restructure edits journal, in the same book-op span as the token add
+   (`consumeRestructureEditsJournal`), so no analysis run ever writes the cache
+   while a journal is pending. */
+import { consumeRestructureEditsJournal } from './restructure-edits-journal.js';
 import {
   BOOK_GONE,
   __addBookJobToken,
   bookJobKinds,
-  withBookOp,
+  withBookOpRetry,
   type BookJobKind,
 } from './book-op-lock.js';
 import type { BookStateJson } from './scan.js';
@@ -37,7 +43,9 @@ export interface BookJobLease {
 
 /** Register a long job for `bookId` and run `fn(lease)` exactly once.
  *
- *  1. Under `withBookOp`, adds a unique token for `(bookId, kind)`.
+ *  1. Under `withBookOp`, adds a unique token for `(bookId, kind)` (for `analysis`,
+ *     once a pending restructure journal is consumed; a failure to consume rejects).
+ *     A pre-entry acquisition timeout is retried (`withBookOpRetry`, #4320 R4-10).
  *  2. Releases book-op.
  *  3. Invokes `fn(lease)` inside an `async` wrapper whose `finally` releases the
  *     token -- so a SYNCHRONOUS throw or an early return is still released.
@@ -45,8 +53,9 @@ export interface BookJobLease {
  *     `fn`'s promise settles and the token has been released.
  *
  *  A gone book resolves to `BOOK_GONE` (fn never called, nothing registered). A
- *  timed-out registration rethrows the curated contention error. `done` already
- *  has a no-op catch attached, so an un-awaited rejection is not "unhandled".
+ *  registration that times out three times rethrows the curated contention error.
+ *  `done` already has a no-op catch attached, so an un-awaited rejection is not
+ *  "unhandled".
  *
  *  `refuseIfLive` (#3436): when a job of that kind is already registered for the book, nothing
  *  is registered, `fn` never runs, and the result is `{ busy }` carrying the kinds then
@@ -59,11 +68,12 @@ export async function runBookJob<T, R extends BookJobKind | undefined = undefine
   opts: { hintDir?: string; timeoutMs?: number; refuseIfLive?: R } = {},
 ): Promise<typeof BOOK_GONE | { done: Promise<T> } | (R extends BookJobKind ? { busy: BookJobKind[] } : never)> {
   const { refuseIfLive, ...lockOpts } = opts;
-  const registered = await withBookOp(
+  const registered = await withBookOpRetry(
     bookId,
     async (book) => {
       const live = bookJobKinds(bookId);
       if (refuseIfLive && live.includes(refuseIfLive)) return { busy: live };
+      if (kind === 'analysis') await consumeRestructureEditsJournal(book);
       return {
         release: __addBookJobToken(bookId, kind),
         lease: { bookId, bookDir: book.bookDir, state: book.state } satisfies BookJobLease,

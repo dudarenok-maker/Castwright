@@ -1,0 +1,6 @@
+# start 2026-11-29 11:10:18 +11:00 POST /api/manuscripts/mns_Fstwa94s7P/analysis {model:gemma-4-26b-a4b-it,fresh:true}
+# HTTP 200
+data: {"kind":"error","code":"unknown_manuscript","message":"No manuscript found for id \"mns_Fstwa94s7P\". Upload a manuscript or open a workspace book to start analysis."}
+# end 2026-11-29 11:10:18 +11:00 wallSeconds=0
+# outcome error: unknown_manuscript No manuscript found for id "mns_Fstwa94s7P". Upload a manuscript or open a workspace book to start analysis.
+# result: characters=null [] sentences=null

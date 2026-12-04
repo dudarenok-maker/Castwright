@@ -18,6 +18,8 @@ export interface ComputeDevice {
   label: string;
   totalMb: number;
   freeMb: number;
+  /** #4995 — driver-wide (NVML) free VRAM of a CUDA card; null when unreadable. Absent on older sidecars and non-CUDA rows. */
+  driverFreeMb?: number | null;
 }
 
 export interface CapacityProbe {

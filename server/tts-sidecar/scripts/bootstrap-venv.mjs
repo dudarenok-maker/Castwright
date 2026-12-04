@@ -257,7 +257,7 @@ export function installForProfile(
 
 function main() {
   const venvDir =
-    process.env.SIDECAR_VENV_DIR ?? join(REPO_ROOT, 'server', 'tts-sidecar', '.venv');
+    process.env.SIDECAR_VENV_DIR || join(REPO_ROOT, 'server', 'tts-sidecar', '.venv');
   const platform = process.platform;
   const venvExists = venvAlreadyBootstrapped(venvDir, platform);
   const stamp = readStamp(venvDir);

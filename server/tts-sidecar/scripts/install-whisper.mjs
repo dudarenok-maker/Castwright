@@ -7,8 +7,9 @@
 // convention -- mirrors install-qwen3.mjs.
 //
 // What it does:
-//   1. Locate the sidecar venv's python (.venv/Scripts/python.exe on Windows,
-//      .venv/bin/python elsewhere). Fail with a clear bootstrap hint if absent.
+//   1. Locate the sidecar venv's python: SIDECAR_VENV_DIR when set (the versioned
+//      install layout), else .venv under the sidecar dir (Scripts/python.exe on
+//      Windows, bin/python elsewhere). Fail with a clear bootstrap hint if absent.
 //   2. `python -m pip install faster-whisper` (no -U: base.txt pins faster-whisper
 //      >=1.0,<2.0 and -U can walk it past that pin). On a bootstrapped box this
 //      step is idempotent/no-op.
@@ -71,16 +72,44 @@ function step(msg) {
   process.stdout.write(`[install-whisper] ${msg}\n`);
 }
 
-function findVenvPython() {
+/* #4972 — the versioned install layout sets SIDECAR_VENV_DIR (launch.mjs) and a
+   release folder has no .venv of its own. When it is set it is authoritative:
+   no fallback to <sidecar>/.venv. Mirrors resolveSidecarVenvDir in
+   server/src/diagnostics/venv.ts. */
+export function venvDir(env = process.env, sidecarDir = SIDECAR_DIR) {
+  return env.SIDECAR_VENV_DIR || join(sidecarDir, '.venv');
+}
+
+export function findVenvPython(env = process.env, sidecarDir = SIDECAR_DIR) {
   const candidates =
     process.platform === 'win32'
-      ? ['.venv/Scripts/python.exe', '.venv/Scripts/python']
-      : ['.venv/bin/python', '.venv/bin/python3'];
+      ? ['Scripts/python.exe', 'Scripts/python']
+      : ['bin/python', 'bin/python3'];
+  const base = venvDir(env, sidecarDir);
   for (const rel of candidates) {
-    const abs = join(SIDECAR_DIR, ...rel.split('/'));
+    const abs = join(base, ...rel.split('/'));
     if (existsSync(abs)) return abs;
   }
   return null;
+}
+
+/* The advice lines printed under the FAIL line when the venv python is absent.
+   With SIDECAR_VENV_DIR set the venv lives outside the release folder and a
+   hand-built .venv would be ignored, so the advice is the launcher's. */
+export function venvMissingHint(env = process.env) {
+  if (env.SIDECAR_VENV_DIR) {
+    return [
+      'This install keeps its voice-engine venv at the path above (SIDECAR_VENV_DIR).',
+      'Reinstall or repair from the launcher, then re-run.',
+    ];
+  }
+  return [
+    'Create it first, then re-run:',
+    '  python -m venv .venv',
+    process.platform === 'win32'
+      ? '  .venv\\Scripts\\pip install -r requirements.txt'
+      : '  .venv/bin/pip install -r requirements.txt',
+  ];
 }
 
 function run(python, pyArgs, env) {
@@ -97,14 +126,8 @@ function run(python, pyArgs, env) {
 function main() {
   const python = findVenvPython();
   if (!python) {
-    step(`FAIL: sidecar venv not bootstrapped at ${join(SIDECAR_DIR, '.venv')}.`);
-    step('      Create it first, then re-run:');
-    step('        python -m venv .venv');
-    step(
-      process.platform === 'win32'
-        ? '        .venv\\Scripts\\pip install -r requirements.txt'
-        : '        .venv/bin/pip install -r requirements.txt',
-    );
+    step(`FAIL: sidecar venv not bootstrapped at ${venvDir()}.`);
+    for (const line of venvMissingHint()) step(`      ${line}`);
     process.exit(1);
   }
   step(`Using venv python: ${python}`);

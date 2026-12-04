@@ -809,7 +809,9 @@ describe('lazy migration at Accept / Reject (#4339)', () => {
     const text = JSON.stringify(res.body);
     expect(text).not.toContain('SECRET-WORKSPACE');
     expect(text).not.toContain('operation not permitted');
-    expect(res.body.error).toBe('Failed to reject revision.');
+    /* A record step at a quick op answers the fs-curated sentence (#4320, spec 1524-1526). */
+    const { FS_FAILURE_REQUEST_ERROR } = await import('../workspace/file-lock.js');
+    expect(res.body.error).toBe(FS_FAILURE_REQUEST_ERROR);
     expect(existsSync(prev())).toBe(true);
   });
 
