@@ -384,6 +384,16 @@ describe('tailwind-classes guard: fixture self-tests', () => {
     expect(undefinedIn(undefinedOperand)).toEqual(['text-inc <- fixture.tsx:1']);
   });
 
+  it('reads a standalone cn() call, as well as clsx()', () => {
+    const fixture = [
+      'function Demo() {',
+      "  const cls = cn('p-2', 'mt-1');",
+      '  return <div className={cls} />;',
+      '}',
+    ].join('\n');
+    expect(scanFixture(fixture).map((use) => use.token)).toEqual(['p-2', 'mt-1']);
+  });
+
   it('drops the fragment glued to a ${} hole but keeps the separated token', () => {
     const fragmentFixture =
       'function Demo(color) { return <div className={`bg-${color} text-ink`} />; }';
