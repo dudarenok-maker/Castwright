@@ -41,7 +41,7 @@ afterAll(() => {
 
 describe('finalize vs state.json audioTakeId', () => {
   it('render, mint, render again: audioTakeId is not the previous take id', async () => {
-    const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
+    const { finalizeChapterAudioWrite } = await import('../test-utils/finalize-chapter-audio-write.js');
     const { makeBookId } = await import('../workspace/paths.js');
     const { withBookOp } = await import('../workspace/book-op-lock.js');
     const { ensureTakeIdentity } = await import('../workspace/chapter-take.js');

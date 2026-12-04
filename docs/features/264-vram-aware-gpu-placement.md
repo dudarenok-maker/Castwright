@@ -41,7 +41,12 @@ owner: null
 - **Technical:** admission reserves each op's **measured decode peak** (not
   weight size) against live per-device free VRAM, so a second op can't
   double-book VRAM the first already claimed → no OOM. Cross-vendor
-  (CUDA/ROCm/Apple-MPS/CPU) via `torch.cuda.mem_get_info`/psutil.
+  (CUDA/ROCm/Apple-MPS/CPU) via `torch.cuda.mem_get_info`/psutil. (Under
+  Windows/WDDM `mem_get_info` was measured to be a per-process view on a
+  display-attached card (RTX 4070 Laptop, card 0), so VRAM held by another
+  program was invisible to it there; an eGPU run on 2026-09-21 saw other
+  processes — #4995, plan 296 adds the NVML `driverFreeMb` figure beside it for
+  recognising that.)
 - **Architectural:** the placement authority moved to where residency lives —
   **the Python sidecar owns TTS admission**; Node owns the analyzer (K limiter)
   + the evict decision. The weighted `GpuSemaphore` is deleted; one knob

@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:castwright/src/demo/demo_audio_engine.dart';
 import 'package:castwright/src/demo/demo_runtime.dart';
+import 'package:castwright/src/data/companion_runtime.dart';
+import 'package:castwright/src/data/loopback_proxy.dart';
+import 'package:castwright/src/data/player_controller.dart';
 import 'package:castwright/src/data/file_store.dart';
 import 'package:castwright/src/ui/player_screen.dart';
 
@@ -96,5 +100,55 @@ void main() {
     // the new cover header above the chapter list. Without the header (no art)
     // it appears once — so this pins the header's presence.
     expect(find.text('The Drowning Bell'), findsNWidgets(2));
+  });
+
+  testWidgets('tapping a chapter that cannot load shows the download message (#4991)',
+      (tester) async {
+    final demo = await buildDemoRuntime(fs: InMemoryFileStore(), root: '/demo');
+    await demo.sync.ensureDetail('hollow-tide-1');
+    // Only the resume chapter is on the phone, and streaming is off.
+    final files = InMemoryFileStore();
+    final resume = demo.sync
+        .playlistFor('hollow-tide-1')
+        .firstWhere((c) => c.uuid == 'ht1-c2');
+    await files.writeBytes(resume.path, const [0]);
+    final player = PlayerController(
+      audioEngine: DemoAudioEngine(),
+      playbackStore: demo.library,
+      playlistLoader: (bookId) async => demo.sync.playlistFor(bookId),
+      clock: () => DateTime.fromMillisecondsSinceEpoch(0),
+      streaming: StreamingConfig(
+        fileStore: files,
+        streamOverLan: () => false,
+        onHomeLan: () async => false,
+        urlResolver: Uri.parse,
+        proxy: LoopbackProxy((url, {range}) => throw StateError('never streams')),
+        onRepairNeeded: () {},
+      ),
+    );
+    final rt = CompanionRuntime.forDemo(
+      api: demo.api,
+      library: demo.library,
+      sync: demo.sync,
+      player: player,
+      thumbnails: demo.thumbnails,
+      settingsStore: demo.settingsStore,
+      settings: demo.settings,
+      resumeSync: demo.resumeSync,
+      sleepTimer: demo.sleepTimer,
+    );
+
+    await tester.pumpWidget(MaterialApp(
+      home: PlayerScreen(
+          runtime: rt, bookId: 'hollow-tide-1', title: 'The Drowning Bell'),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Download this chapter to play it'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('chapter-ht1-c3')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Download this chapter to play it'), findsOneWidget);
+    expect(player.currentChapterUuid, 'ht1-c2');
   });
 }

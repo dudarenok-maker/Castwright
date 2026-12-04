@@ -1244,7 +1244,7 @@ git commit -m "docs(docs): mark pairing-QR redesign spec implemented"
   and prefers mocking `createDevice` for hermeticity (called out in T3). (b) The
   Crockford known-vector `'0420C205'` in T1/T7 must be confirmed once with a
   scratch REPL and locked identically on both sides — do NOT let server + app
-  drift. (c) Flutter tests require the local Flutter SDK (`C:\Users\dudar\flutter`).
+  drift. (c) Flutter tests require the local Flutter SDK (`C:\Users\you\flutter`).
 - **Worktree husky:** commits run from the worktree — set up worktree-scoped
   hooks (`.husky-wt` + `git config --worktree core.hooksPath`) before the first
   code commit so `verify:fast:scoped` runs without `--no-verify`.

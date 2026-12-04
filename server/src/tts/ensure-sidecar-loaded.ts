@@ -14,7 +14,10 @@
    book — so the load price is paid on the first chapter only. Preloading a model
    at startup is a separate, opt-in concern (`PRELOAD_QWEN` / `PRELOAD_QWEN_BASE17`).
    VRAM hygiene — evicting a resident tier this run won't use — is the run-start
-   `reconcileResidentQwenTiers` below, NOT this per-chapter gate.
+   `reconcileResidentQwenTiers` below, NOT this per-chapter gate. The outside-usage
+   question ("would the lazy Qwen load be refused because OTHER processes hold the
+   card?") is asked separately by `qwen-render-preflight.ts`, which is check-only
+   and never loads either.
 
    WHY THIS BLOCKS (srv-17). The host-RAM recycle (plan 143) makes the sidecar
    self-exit; the srv-15 supervisor respawns it with backoff [2s,5s,15s] + a

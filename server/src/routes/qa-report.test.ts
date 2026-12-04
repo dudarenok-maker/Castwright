@@ -54,14 +54,15 @@ vi.mock('../workspace/book-op-lock.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/book-op-lock.js')>();
   return {
     ...actual,
-    /* `failRegistration.on`: the `runBookJob` registration (its `withBookOp`) times out -- the
-       realistic source of a lock timeout on this route, after the advisory peek passed. */
-    withBookOp: async (...args: Parameters<typeof actual.withBookOp>) => {
+    /* `failRegistration.on`: the `runBookJob` registration (its `withBookOpRetry`, every
+       attempt spent) times out -- the realistic source of a lock timeout on this route,
+       after the advisory peek passed. */
+    withBookOpRetry: async (...args: Parameters<typeof actual.withBookOpRetry>) => {
       if (failRegistration.on) {
         const { LockAcquisitionTimeoutError } = await import('../workspace/file-lock.js');
         throw new LockAcquisitionTimeoutError('book-op:C:/SECRET-WORKSPACE/book', 10_000);
       }
-      return actual.withBookOp(...args);
+      return actual.withBookOpRetry(...args);
     },
     peekBook: async (bookId: string, hintDir?: string) => {
       if (bookId === 'THROW_TRIGGER') {
