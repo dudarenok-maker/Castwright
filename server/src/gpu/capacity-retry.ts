@@ -16,6 +16,7 @@ import { capacityProbe as defaultCapacityProbe, type CapacityProbe } from './cap
 import {
   evictOllama as defaultEvictOllama,
   analyzerEvictWouldHelp as defaultAnalyzerEvictWouldHelp,
+  readOllamaResidency as defaultReadOllamaResidency,
 } from '../analyzer/ollama-residency.js';
 import { getAnalyzerConcurrencyStats } from '../analyzer/analyzer-concurrency.js';
 import {
@@ -37,7 +38,9 @@ import {
   type QuietPollState,
 } from './active-generation-gate.js';
 import { getKnob } from '../config/registry.js';
-import { resolveKnob } from '../config/resolver.js';
+import { configValue, resolveKnob } from '../config/resolver.js';
+import { isAnyAnalyzerRunBusy, isAnyDesignBusy } from '../tts/design-lock.js';
+import { getCachedUserSettings } from '../workspace/user-settings.js';
 
 /* Bounded poll for the no-capacity retry loop. GPU_CAPACITY_POLL_MS is the
    wait between admission checks; GPU_CAPACITY_MAX_ATTEMPTS bounds the total
@@ -119,9 +122,180 @@ export function isHardTimeoutAbort(reason: unknown): boolean {
   return typeof reason === 'object' && reason !== null && (reason as Record<symbol, unknown>)[HARD_TIMEOUT_ABORT_MARKER] === true;
 }
 
+/* #4995 — outside-usage protocol. The sidecar reports a driver-wide free-VRAM figure and, for a
+   caller that opts in (`X-Capacity-Foreign: refuse`), answers an ADVISORY refusal
+   (`foreignOnly: true`) when the card the op would load onto is really full because of OTHER
+   processes. withCapacityRetry alone decides these headers; callers only forward what they are
+   handed. */
+const FOREIGN_REFUSE_HEADER = 'X-Capacity-Foreign';
+const FOREIGN_ALLOW_HEADER = 'X-Capacity-Foreign-Allow';
+/** After an outside-usage phase for a card, later calls send the card in `X-Capacity-Foreign-Allow` and run no
+    levers for it. A SUCCESSFUL phase (a lever unloaded something and the re-post that follows it was admitted: the
+    card really came free) starts a FLAT back-off of this length, does not escalate and clears the card's failure
+    streak. An UNSUCCESSFUL phase (nothing could be unloaded, the re-post was refused again, or the levers threw)
+    starts one of this length for the first, ... */
+export const FOREIGN_BACKOFF_BASE_MS = 30_000;
+/** ... which doubles each time an unsuccessful phase for the card ends within `FOREIGN_BACKOFF_RESET_MS` of the END of
+    the previous unsuccessful one's back-off, up to this cap ... */
+export const FOREIGN_BACKOFF_MAX_MS = 600_000;
+/** ... and starts over at the base after this long without an unsuccessful phase for the card. */
+export const FOREIGN_BACKOFF_RESET_MS = 600_000;
+/** The whole outside-usage phase (levers + waiting) spends at most this per call. */
+export const OUTSIDE_PHASE_BUDGET_MS = 25_000;
+/** How long to wait for the card to show an unload before re-posting. */
+export const OUTSIDE_WAIT_MS = 3_000;
+const OUTSIDE_WAIT_POLL_MS = 250;
+/* The refusal's `neededMb` EXCLUDES the sidecar's per-card reserve cushion (min(5% of the card,
+   GPU_RESERVE_MB=500), about 410 MiB on an 8 GB card), so "driverFree + freed >= neededMb" is
+   optimistic by up to that much. Added to neededMb when judging whether a lever could help; the
+   bounded fall-through covers the rest, so the sidecar's exact arithmetic is not reproduced. */
+const OUTSIDE_RESERVE_MARGIN_MB = 512;
+/* The Allow header is capped at 128 chars by the sidecar; eight `cuda:NN` entries stay well inside. */
+const FOREIGN_COOLDOWN_MAX = 8;
+const DEVICE_KEY_RE = /^(cuda|rocm):\d{1,2}$/;
+
+/* Module-level, per device key. Insertion-ordered and capped, so the oldest entry makes room. `until` is when
+   the current back-off ends; the entry outlives it by FOREIGN_BACKOFF_RESET_MS. `logged`: the step-4 "nothing more
+   could be unloaded" line was printed for this back-off (a successful phase never prints it). `failUntil` /
+   `failLen` are the end and length of the last UNSUCCESSFUL phase's back-off: the failure streak that the next
+   unsuccessful phase doubles and that one successful unload clears. `pendingVerify`: a phase unloaded something and
+   its back-off is provisional (flat) until the re-post that follows it says whether the card really came free;
+   the first re-post to report decides, once, however many calls share the phase. */
+interface ForeignBackoff {
+  until: number;
+  length: number;
+  logged: boolean;
+  pendingVerify: boolean;
+  failUntil?: number;
+  failLen?: number;
+}
+const foreignBackoff = new Map<string, ForeignBackoff>();
+
+function pruneBackoffs(nowMs: number): void {
+  for (const [key, b] of foreignBackoff) if (b.until + FOREIGN_BACKOFF_RESET_MS <= nowMs) foreignBackoff.delete(key);
+}
+
+function activeBackoffKeys(nowMs: number): string[] {
+  pruneBackoffs(nowMs);
+  return [...foreignBackoff].filter(([, b]) => b.until > nowMs).map(([key]) => key);
+}
+
+function isBackingOff(deviceKey: string, nowMs: number): boolean {
+  const b = foreignBackoff.get(deviceKey);
+  return b !== undefined && b.until > nowMs;
+}
+
+function putBackoff(deviceKey: string, entry: ForeignBackoff): void {
+  foreignBackoff.delete(deviceKey);
+  while (foreignBackoff.size >= FOREIGN_COOLDOWN_MAX) {
+    const oldest = foreignBackoff.keys().next().value;
+    if (oldest === undefined) break;
+    foreignBackoff.delete(oldest);
+  }
+  foreignBackoff.set(deviceKey, entry);
+}
+
+/* An UNSUCCESSFUL phase for `deviceKey` just ended: escalate the card's failure streak. */
+function startFailBackoff(deviceKey: string, nowMs: number): void {
+  if (!DEVICE_KEY_RE.test(deviceKey)) return;
+  pruneBackoffs(nowMs);
+  const prev = foreignBackoff.get(deviceKey);
+  const streak = prev?.failUntil !== undefined && prev.failLen !== undefined && nowMs - prev.failUntil <= FOREIGN_BACKOFF_RESET_MS;
+  const length = streak ? Math.min((prev?.failLen ?? 0) * 2, FOREIGN_BACKOFF_MAX_MS) : FOREIGN_BACKOFF_BASE_MS;
+  putBackoff(deviceKey, { until: nowMs + length, length, logged: false, pendingVerify: false, failUntil: nowMs + length, failLen: length });
+}
+
+/* A phase unloaded something: flat provisional back-off, the failure streak untouched until the re-post says. */
+function startProvisionalBackoff(deviceKey: string, nowMs: number): void {
+  if (!DEVICE_KEY_RE.test(deviceKey)) return;
+  pruneBackoffs(nowMs);
+  const prev = foreignBackoff.get(deviceKey);
+  putBackoff(deviceKey, {
+    until: nowMs + FOREIGN_BACKOFF_BASE_MS,
+    length: FOREIGN_BACKOFF_BASE_MS,
+    logged: true,
+    pendingVerify: true,
+    failUntil: prev?.failUntil,
+    failLen: prev?.failLen,
+  });
+}
+
+/* The re-post after an unload has been answered. Admitted: the card really came free, so the back-off is a flat 30 s
+   from now and the failure streak is cleared. Refused again: the phase was unsuccessful after all, so it escalates. Only
+   the first call to report for a phase counts (followers of a shared phase each re-post). A flat 30 s per successful
+   phase also bounds the case of another client reloading a model on the card right after each unload: at most one
+   eviction per 30 s, which is the accepted cost. */
+function settleBackoff(deviceKey: string, admitted: boolean, nowMs: number): void {
+  const b = foreignBackoff.get(deviceKey);
+  if (!b || !b.pendingVerify) return;
+  if (admitted) {
+    putBackoff(deviceKey, { until: nowMs + FOREIGN_BACKOFF_BASE_MS, length: FOREIGN_BACKOFF_BASE_MS, logged: true, pendingVerify: false });
+  } else {
+    startFailBackoff(deviceKey, nowMs);
+  }
+}
+
+/* Per card: the outside-usage phase currently running, shared by concurrent calls (see outsidePhase). */
+const LEADER_ABORTED = Symbol('outsidePhaseLeaderAborted');
+const inflightOutsidePhases = new Map<string, Promise<boolean | typeof LEADER_ABORTED>>();
+
+/** Test-only: forget every card's outside-usage back-off and any in-flight shared phase. Never called in production. */
+export function __resetForeignCooldownForTest(): void {
+  foreignBackoff.clear();
+  inflightOutsidePhases.clear();
+}
+
+/* Whole-job "is the analyzer LLM in use" state for the Ollama lever: a main/subset analysis OR a
+   script review (isAnyAnalyzerRunBusy — what keepAliveFor pins Ollama on between calls), or a bulk
+   voice-design job (cast-design persona generation runs the analyzer LLM under the design-busy mark). */
+function defaultIsAnalyzerJobBusy(): boolean {
+  return isAnyAnalyzerRunBusy() || isAnyDesignBusy();
+}
+
+/* The "Expected analyzer GPU" setting (`analyzer.ollama.expectedDevice`, a bare index like "0")
+   as a device key; '' / non-numeric = no declared expectation. */
+function defaultExpectedAnalyzerDevice(): string {
+  return configValue<string>('analyzer.ollama.expectedDevice');
+}
+
 export interface CapacityRetryOpts {
   engine: string;
   signal?: AbortSignal;
+  /** #4995 — CHECK-ONLY mode, for a `doPost` whose request the sidecar treats as a dry run when it
+      carries `X-Capacity-Foreign: probe` (the Qwen render pre-flight; the caller must first have
+      seen the sidecar advertise `capacity_foreign_probe`). Same outside-usage phase as the default,
+      but a 2xx ends the call, a lever that unloaded something re-posts the PROBE, and when the phase
+      gives up (nothing more Castwright can unload) it still sets the cool-down and logs, then
+      resolves `null` instead of re-posting — there is nothing to "load anyway". A non-advisory
+      refusal (an old sidecar ignoring the header would be doing a REAL load) is returned as it
+      came, with no lever and no wait. */
+  probeOnly?: boolean;
+  /** #4995 — told when the call starts and stops spending time in the outside-usage phase (the levers and
+      the wait for the card, or a wait on another call's phase for the same card). One phase is bounded at about
+      28 s: a 2 s capacity read, Ollama's reads and its unload (2 s each), the endpoint POSTs up to the 25 s phase
+      deadline, and a wait of at most 3 s. A call that joins a phase whose leader then aborts runs its own after
+      that wait, so the worst real span is about twice that, about 56 s. Every
+      `'start'` is followed by an `'end'`, whatever the phase did. A caller with its own hard ceiling uses it
+      to leave that time out of the ceiling (`/api/sidecar/load`). */
+  onOutsidePhase?: (state: 'start' | 'end') => void;
+  /** #4995 — injected clock (ms) for the outside-usage cool-down and lever budget; defaults to `Date.now`. */
+  now?: () => number;
+  /** #4995 — injected "is an analysis JOB running" check (whole-job state, NOT the per-call
+      in-flight counter, which reads idle between two chunk calls of a live analysis). Defaults to
+      `isAnyAnalyzerRunBusy() || isAnyDesignBusy()` (analysis, script review, bulk voice design). */
+  isAnalysisJobBusy?: () => boolean;
+  /** #4995 — injected Ollama residency read; defaults to `readOllamaResidency`. */
+  readOllamaResidency?: () => Promise<{ totalVramMb: number }>;
+  /** #4995 — injected "Expected analyzer GPU" setting read (a bare device index or ''). */
+  expectedAnalyzerDevice?: () => string;
+  /** #4995 — injected endpoint lever for the outside-usage path: per-model POSTs only, endpoints
+      pinned to this card (`any` too when `allowAny`). Defaults to `evictEndpointsOnDevice` with its
+      `outsideUsage` restriction, bound to this call's own per-admission state. */
+  evictEndpointsForeign?: (
+    deviceKey: string,
+    allowAny: boolean,
+    limits: { deadline: number; signal?: AbortSignal; now: () => number },
+  ) => Promise<{ attempted: number; unloaded: number }>;
   /** Injected capacity probe — defaults to the shared `capacityProbe`
       singleton (server/src/gpu/capacity-probe.ts). */
   capacityProbe?: CapacityProbe;
@@ -324,10 +498,19 @@ async function defaultIsDesignResident(
    evict it and retry immediately. Otherwise (already evicted once, analyzer
    busy, or eviction wouldn't help), wait `pollMs` and retry, up to
    `maxAttempts` total attempts, then give up with `NoCapacityError`. */
-export async function withCapacityRetry(
-  doPost: (signal?: AbortSignal) => Promise<Response>,
+export function withCapacityRetry(
+  doPost: (signal?: AbortSignal, headers?: Record<string, string>) => Promise<Response>,
+  opts: CapacityRetryOpts & { probeOnly: true },
+): Promise<Response | null>;
+export function withCapacityRetry(
+  doPost: (signal?: AbortSignal, headers?: Record<string, string>) => Promise<Response>,
   opts: CapacityRetryOpts,
-): Promise<Response> {
+): Promise<Response>;
+export async function withCapacityRetry(
+  doPost: (signal?: AbortSignal, headers?: Record<string, string>) => Promise<Response>,
+  opts: CapacityRetryOpts,
+): Promise<Response | null> {
+  const probeOnly = opts.probeOnly === true;
   const capacityProbe = opts.capacityProbe ?? defaultCapacityProbe;
   const evictOllama = opts.evictOllama ?? defaultEvictOllama;
   const analyzerEvictWouldHelp = opts.analyzerEvictWouldHelp ?? defaultAnalyzerEvictWouldHelp;
@@ -385,10 +568,158 @@ export async function withCapacityRetry(
      mid-design-budget (see the catch block below) can still report the real
      deviceKey/neededMb instead of inventing one. */
   let lastNoCap: { neededMb: number; deviceKey: string } | null = null;
+
+  /* #4995 — outside-usage state, per call. `foreignOptIn` goes false for the rest of the call once
+     the phase gives up on a card (step 4). `reverifyK` is the card whose phase just unloaded something:
+     the one re-post that follows leaves it out of the Allow list, so the sidecar re-checks the card. */
+  const now = opts.now ?? Date.now;
+  const isAnalysisJobBusy = opts.isAnalysisJobBusy ?? defaultIsAnalyzerJobBusy;
+  const readResidency = opts.readOllamaResidency ?? defaultReadOllamaResidency;
+  const expectedAnalyzerDevice = opts.expectedAnalyzerDevice ?? defaultExpectedAnalyzerDevice;
+  const evictEndpointsForeign =
+    opts.evictEndpointsForeign ??
+    ((deviceKey: string, allowAny: boolean, limits: { deadline: number; signal?: AbortSignal; now: () => number }) =>
+      evictEndpointsOnDevice(deviceKey, { loggedBusy, attemptedEndpoints, endpointOutcomes, outsideUsage: { allowAny }, limits }));
+  let foreignOptIn = true;
+  let reverifyK: string | null = null;
+  /* This call's own re-check after an unload was refused: it is about to load on top of a full card, whatever
+     another call's re-check said, so it logs for itself (step 4). */
+  let recheckRefused = false;
+  let lastAllowAny = false;
+  let phaseDeadline: number | null = null;
+  let outsideOllamaDone = false;
+  const throwIfAborted = () => {
+    if (opts.signal?.aborted) throw opts.signal.reason ?? new DOMException('capacity poll aborted', 'AbortError');
+  };
+  /* Rejects with the caller's abort reason as soon as it fires, whatever `p` is still doing — so a
+     user Pause is never held up behind a lever that cannot take a signal. */
+  const raceAbort = <T>(p: Promise<T>): Promise<T> => {
+    const signal = opts.signal;
+    if (!signal) return p;
+    if (signal.aborted) {
+      p.catch(() => {});
+      return Promise.reject(signal.reason ?? new DOMException('capacity poll aborted', 'AbortError'));
+    }
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason ?? new DOMException('capacity poll aborted', 'AbortError'));
+      signal.addEventListener('abort', onAbort, { once: true });
+      p.then(
+        (v) => { signal.removeEventListener('abort', onAbort); resolve(v); },
+        (e) => { signal.removeEventListener('abort', onAbort); reject(e); },
+      );
+    });
+  };
+  const driverFreeOf = (devices: Awaited<ReturnType<CapacityProbe['read']>>, deviceKey: string) =>
+    devices.find((d) => d.kind !== 'cpu' && `${d.kind}:${d.index}` === deviceKey)?.driverFreeMb;
+
+  /* Step 1-3 of the outside-usage phase: unload what Castwright owns on card K, then wait for the
+     card to show it. Resolves true when something was unloaded and a re-post is worth sending; false
+     (-> step 4) when nothing was, or the phase's time budget is spent. Never touches the TTS
+     levers, never counts against maxAttempts. */
+  const outsideUsageLevers = async (noCap: { neededMb: number; deviceKey: string }): Promise<boolean> => {
+    const K = noCap.deviceKey;
+    throwIfAborted();
+    phaseDeadline ??= now() + OUTSIDE_PHASE_BUDGET_MS;
+    const overBudget = () => now() >= (phaseDeadline as number);
+    const devices = await raceAbort(capacityProbe.read({ fresh: true }));
+    const before = driverFreeOf(devices, K);
+    const singleCuda = devices.filter((d) => d.kind === 'cuda').length === 1;
+    lastAllowAny = singleCuda;
+    let unloaded = false;
+
+    /* Ollama: only when no analysis job is running (whole-job state), it holds VRAM, it is on this
+       card (a one-card box, or the setting that declares where the analyzer lives says so), and
+       evicting helps on the DRIVER figure. */
+    if (!outsideOllamaDone && !overBudget() && typeof before === 'number' && !isAnalysisJobBusy() && !isAnalysisInFlight()) {
+      const residency = await raceAbort(readResidency());
+      const declared = expectedAnalyzerDevice();
+      const onThisCard = singleCuda || (/^\d+$/.test(declared) && `cuda:${Number(declared)}` === K);
+      if (
+        residency.totalVramMb > 0 &&
+        onThisCard &&
+        (await raceAbort(analyzerEvictWouldHelp(noCap.neededMb + OUTSIDE_RESERVE_MARGIN_MB, before)))
+      ) {
+        outsideOllamaDone = true;
+        await raceAbort(evictOllama());
+        unloaded = true;
+      }
+    }
+
+    if (!overBudget()) {
+      const result = await raceAbort(
+        evictEndpointsForeign(K, singleCuda, { deadline: phaseDeadline, signal: opts.signal, now }),
+      );
+      if (result.unloaded > 0) unloaded = true;
+    }
+
+    if (!unloaded || overBudget()) return false;
+    if (typeof before === 'number') {
+      const waitEnd = Math.min(now() + OUTSIDE_WAIT_MS, phaseDeadline);
+      while (now() < waitEnd) {
+        await abortableDelay(Math.min(OUTSIDE_WAIT_POLL_MS, waitEnd - now()), opts.signal);
+        const after = driverFreeOf(await raceAbort(capacityProbe.read({ fresh: true })), K);
+        if (typeof after === 'number' && after > before) break;
+      }
+    }
+    return true;
+  };
+
+  /* Single-flight per card: concurrent calls refused advisorily for the same K share ONE phase's
+     outcome (one set of lever attempts, one log) instead of each running the levers. The shared
+     promise never rejects: a follower whose runner FAILED falls to step 4 (loads as it does today),
+     while one whose runner was ABORTED treats that as "not decided" and runs the phase itself. The
+     runner itself still sees its own abort. A lever failure that is not an abort
+     (settings / served-models / notes throwing) also falls to step 4 rather than failing a load
+     that succeeds today. */
+  const outsidePhase = async (noCap: { neededMb: number; deviceKey: string }): Promise<boolean> => {
+    const K = noCap.deviceKey;
+    const existing = inflightOutsidePhases.get(K);
+    if (existing) {
+      const outcome = await raceAbort(existing);
+      /* The LEADER's own abort decided nothing about the card: no lever finished. A follower that was
+         not itself aborted runs the phase (becoming the new leader, or joining one that already is)
+         instead of falling to step 4 with a back-off and a "nothing more could be unloaded" log. */
+      return outcome === LEADER_ABORTED ? outsidePhase(noCap) : outcome;
+    }
+    /* A phase already ran for this card and its back-off is still running (a call that started before it
+       ended, or the re-post this call sent after its own unload): no levers, straight to step 4. */
+    if (isBackingOff(K, now())) return false;
+    const run = outsideUsageLevers(noCap).then(
+      (v) => {
+        if (v) startProvisionalBackoff(K, now());
+        else startFailBackoff(K, now());
+        return v;
+      },
+      (err: unknown) => {
+        if (opts.signal?.aborted) throw err;
+        console.warn(`[gpu] ${opts.engine} on ${K}: unloading what Castwright owns failed (${err instanceof Error ? err.name : 'error'}); loading anyway, as before.`);
+        startFailBackoff(K, now());
+        return false;
+      },
+    );
+    const shared: Promise<boolean | typeof LEADER_ABORTED> = run.then((v) => v, () => LEADER_ABORTED);
+    inflightOutsidePhases.set(K, shared);
+    void shared.then(() => {
+      if (inflightOutsidePhases.get(K) === shared) inflightOutsidePhases.delete(K);
+    });
+    return run;
+  };
+
   try {
     for (let attempt = 0; ; attempt++) {
-      const response = await doPost(opts.signal);
-      if (response.ok) return response;
+      const optedIn = foreignOptIn;
+      const skipK = reverifyK;
+      reverifyK = null;
+      const verifying = skipK; // the re-post that follows an unload: its answer decides whether that phase succeeded
+      const allow = optedIn ? activeBackoffKeys(now()).filter((k) => k !== skipK) : [];
+      const headers = optedIn
+        ? { [FOREIGN_REFUSE_HEADER]: probeOnly ? 'probe' : 'refuse', ...(allow.length > 0 ? { [FOREIGN_ALLOW_HEADER]: allow.join(',') } : {}) }
+        : undefined;
+      const response = await doPost(opts.signal, headers);
+      if (response.ok) {
+        if (verifying) settleBackoff(verifying, true, now());
+        return response;
+      }
 
       const noCap = await parseNoCapacity(response.clone());
       if (!noCap) {
@@ -397,6 +728,61 @@ export async function withCapacityRetry(
         return response;
       }
       lastNoCap = noCap;
+      if (verifying) {
+        recheckRefused = true;
+        settleBackoff(verifying, false, now());
+      }
+
+      /* Probe mode never reaches the ordinary loop below: nothing here may evict, wait or retry for a
+         refusal that is not the advisory one (an old sidecar would have done a real load). */
+      if (probeOnly && !(noCap.foreignOnly === true && optedIn)) return response;
+
+      /* #4995 — an ADVISORY refusal: the op would be admitted, but the card is full because of other
+         processes. Not an own-short refusal, so none of the loop below applies: unload what we own,
+         else load anyway. `attempt--` so none of this counts against maxAttempts. */
+      if (noCap.foreignOnly === true && optedIn) {
+        opts.onOutsidePhase?.('start');
+        let freed: boolean;
+        try {
+          freed = await outsidePhase(noCap);
+        } finally {
+          opts.onOutsidePhase?.('end');
+        }
+        if (freed) {
+          reverifyK = noCap.deviceKey;
+          attempt--;
+          continue; // re-post, still opted in
+        }
+        foreignOptIn = false;
+        /* One log per card per back-off, however many concurrent calls reach step 4 together; plus one for a call
+           whose own re-check was refused although another call's settled the phase as successful. */
+        const backoff = foreignBackoff.get(noCap.deviceKey);
+        if (!backoff?.logged || recheckRefused) {
+          if (backoff) backoff.logged = true;
+          /* Notes name only endpoints this path considered (pinned to K; `any` only when it was allowed),
+             so an endpoint it deliberately left alone is never described as failed. A throw drops them. */
+          let notes: string[] = [];
+          try {
+            notes = opts.endpointUnloadNotes
+              ? opts.endpointUnloadNotes(noCap.deviceKey)
+              : (() => {
+                  const s = getCachedUserSettings();
+                  const considered = s.analyzerEndpoints.filter(
+                    (e) => e.gpu === noCap.deviceKey || (lastAllowAny && e.gpu === 'any'),
+                  );
+                  return defaultEndpointUnloadNotes(noCap.deviceKey, { ...s, analyzerEndpoints: considered }, undefined, endpointOutcomes, true);
+                })();
+          } catch {
+            notes = [];
+          }
+          console.warn(
+            `[gpu] ${opts.engine} on ${noCap.deviceKey}: about ${Math.round(noCap.foreignMb ?? 0)} MB of this card is held outside Castwright and nothing more could be unloaded${notes.length > 0 ? ` (${notes.join(' ')})` : ''}; loading anyway, as before — it may run slowly${backoff ? `; not trying again on this card for ${Math.round(backoff.length / 1000)} s` : ''}.`,
+          );
+        }
+        if (probeOnly) return null; // nothing to load anyway: the caller proceeds as today
+        attempt--;
+        continue; // re-post at once, header dropped
+      }
 
       const devices = await capacityProbe.read({ fresh: true });
       const freeMb =
@@ -542,7 +928,7 @@ export async function withCapacityRetry(
    normal error handling. */
 export async function parseNoCapacity(
   response: Response,
-): Promise<{ neededMb: number; deviceKey: string } | null> {
+): Promise<{ neededMb: number; deviceKey: string; foreignOnly?: true; foreignMb?: number } | null> {
   if (response.status !== 503) return null;
   const text = await safeReadText(response);
   if (!text) return null;
@@ -552,12 +938,22 @@ export async function parseNoCapacity(
   } catch {
     return null;
   }
-  const body = parsed as { noCapacity?: unknown; neededMb?: unknown; deviceKey?: unknown };
+  const body = parsed as { noCapacity?: unknown; neededMb?: unknown; deviceKey?: unknown; foreignOnly?: unknown; foreignMb?: unknown };
   if (
     body?.noCapacity === true &&
     typeof body.neededMb === 'number' &&
     typeof body.deviceKey === 'string'
   ) {
+    /* #4995 — the advisory fields exist only on a new sidecar and only when the caller opted in;
+       anything else (absent, false, malformed) is an ordinary refusal. */
+    if (body.foreignOnly === true) {
+      return {
+        neededMb: body.neededMb,
+        deviceKey: body.deviceKey,
+        foreignOnly: true,
+        ...(typeof body.foreignMb === 'number' && Number.isFinite(body.foreignMb) ? { foreignMb: body.foreignMb } : {}),
+      };
+    }
     return { neededMb: body.neededMb, deviceKey: body.deviceKey };
   }
   return null;
