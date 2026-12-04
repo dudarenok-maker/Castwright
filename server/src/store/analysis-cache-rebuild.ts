@@ -18,7 +18,12 @@
    moves the chapter-keyed ones (chapterCast, castDurations,
    stage2Durations, failedChapterIds, failedChapterErrors and the pending
    set) to each chapter's new id (analysis-cache-restructure.ts); without
-   `remap` they keep the ids they had.
+   `remap` they keep the ids they had. Without `remap`, a failure record
+   (`failedChapterIds` / `failedChapterErrors`) at a chapter id that receives
+   a carried no-text `[]` take (#3507) is dropped rather than shadowing it:
+   those maps stay keyed by pre-restructure ids, so the record belonged to
+   another chapter. With `remap` the records already follow their chapters,
+   and a no-text chapter has none.
 
    Plan 287 spec 2.2 — two modes. `'overlay'` (the default) lays the edits
    over the prior chapters map instead of replacing it: the edits carry no
@@ -40,7 +45,9 @@ import { readJson } from '../workspace/state-io.js';
 import {
   ANALYSIS_CACHE_VERSION,
   clearAnalysisCache,
+  loadAnalysisCache,
   mutateAnalysisCache,
+  noTextCarryTargets,
   type AnalysisCache,
 } from './analysis-cache.js';
 import { remapCacheChapterKeys } from './analysis-cache-restructure.js';
@@ -55,8 +62,11 @@ export interface RebuildCacheOptions {
   /** Overlay only: the chapters excluded in state.json, whose prior take is
       kept although the edits do not carry it. */
   excludedChapterIds?: readonly number[];
+  /** Replace only: a restructure's old chapter id -> new chapter id map. A no-text chapter keeps
+      its `[]` take under its new id (#3507); the edits never carry one. */
+  carryNoText?: Record<number, number>;
   /** Replace only (#3506): the restructure's old → new chapter ids, and the new
-      ids to reset. Applied to the prior chapter-keyed records. `nonce` is the
+      ids to reset (less a merge survivor whose members are all no-text, #3507). Applied to the prior chapter-keyed records. `nonce` is the
       restructure's edits-journal nonce: the rebuild stamps it into the cache in
       the same op, and a cache that already carries it is not rebuilt again,
       neither its takes nor its records (a journal the route failed to delete
@@ -75,14 +85,26 @@ export interface RebuildCacheOptions {
 function rebuildOnce(
   remap: NonNullable<RebuildCacheOptions['remap']>,
   chapters: Record<number, SentenceOutput[]>,
+  carryNoText: Record<number, number> = {},
 ) {
   return (cache: AnalysisCache): AnalysisCache => {
     if (remap.nonce !== undefined && cache.restructureRemapNonce === remap.nonce) return cache;
+    // #3507 — read off the cache as it was, before its takes are replaced by the edits'.
+    const carried = noTextCarryTargets(cache, carryNoText);
+    /* A merge resets its survivor so analysis re-attributes it; a carried no-text chapter has
+       nothing to attribute (`isNoTextChapter` ignores P), so it is not reset and stays no-text. */
+    const resetNewIds =
+      carried.length > 0
+        ? new Set([...remap.resetNewIds].filter((id) => !carried.includes(id)))
+        : remap.resetNewIds;
     const out = remapCacheChapterKeys(
       { ...cache, chapters: { ...chapters } },
       remap.idMap,
-      remap.resetNewIds,
+      resetNewIds,
     );
+    for (const id of carried) {
+      if (!Object.hasOwn(out.chapters, id)) out.chapters = { ...out.chapters, [id]: [] };
+    }
     return remap.nonce !== undefined ? { ...out, restructureRemapNonce: remap.nonce } : out;
   };
 }
@@ -102,14 +124,23 @@ export async function rebuildCacheFromEdits(
       // chapter): carry them through the restructure like any other. An absent
       // cache stays absent.
       const { remap } = opts;
-      await mutateAnalysisCache(manuscriptId, { transform: rebuildOnce(remap, {}) });
+      await mutateAnalysisCache(manuscriptId, {
+        transform: rebuildOnce(remap, {}, opts.carryNoText),
+      });
       return;
     }
     // Genuinely no analysis-derived sentences on disk — there is nothing
     // to rebuild. Drop any prior cache so the next access starts clean
-    // rather than serving stale data.
-    await clearAnalysisCache(manuscriptId);
-    return;
+    // rather than serving stale data — unless a no-text chapter's `[]` take
+    // is to be carried (a book whose included chapters are all no-text has no
+    // sentences at all): then the rebuild goes on, keeping stage1 as it does
+    // whenever the edits carry sentences (#3507).
+    const prior = await loadAnalysisCache(manuscriptId);
+    const carries = noTextCarryTargets(prior, opts.carryNoText ?? {}).length > 0;
+    if (!carries) {
+      await clearAnalysisCache(manuscriptId);
+      return;
+    }
   }
   const chapters: Record<number, SentenceOutput[]> = {};
   for (const s of sentences) {
@@ -129,6 +160,7 @@ export async function rebuildCacheFromEdits(
   await mutateAnalysisCache(manuscriptId, {
     ...(takesInTransform ? {} : { chapters }),
     chaptersMode: mode === 'overlay' ? 'merge' : 'replace',
+    ...(mode === 'replace' && opts.carryNoText ? { carryNoText: opts.carryNoText } : {}),
     createIfAbsent: true,
     versionIfCreated: ANALYSIS_CACHE_VERSION,
     transform:
@@ -147,7 +179,7 @@ export async function rebuildCacheFromEdits(
             }
             return { ...cache, chapters: kept };
           }
-        : remap && rebuildOnce(remap, chapters),
+        : remap && rebuildOnce(remap, chapters, opts.carryNoText),
   });
 }
 
