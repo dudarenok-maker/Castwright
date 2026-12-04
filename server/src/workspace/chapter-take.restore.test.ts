@@ -599,3 +599,39 @@ describe('rejectTake: any other live take', () => {
     expectNothingRecorded(book);
   });
 });
+
+/* ---- PR #5220 pass 1: an unparseable previous segments file ------------------ */
+
+describe('restoreTake over a previous take whose segments file is unparseable', () => {
+  const corrupt = (): Seeded =>
+    seed({ ...takeOf(B, 'live', 'mp3'), ...takeOf(A, 'previous', 'mp3'), [`${SLUG}.previous.segments.json`]: '{"truncated": ' });
+
+  it('restores it as an unindexed take and settles: no journal left, state stamped, no parked error', async () => {
+    const book = corrupt();
+    await expect(restore(book)).resolves.toBe('restored');
+    expect(journalNames(book)).toEqual([]);
+    expect(Object.keys(audioFiles(book))).toContain(`${SLUG}.mp3`);
+    const state = chapterState(book);
+    expect(state).not.toHaveProperty('audioTakeId');
+    expect(state).not.toHaveProperty('audioRenderedAt');
+  });
+
+  it('a Reject of it records `rejected`, and a later reconcile finds nothing left to replay', async () => {
+    const book = corrupt();
+    pend(book, pendingEntry());
+    await expect(rejectWith(book, pendingEntry())).resolves.toMatchObject({ kind: 'rejected' });
+    expectRejected(book);
+    await expect(reconcile(book)).resolves.toBeUndefined();
+    expect(journalNames(book)).toEqual([]);
+  });
+
+  it('a journal a failed stamp left at stamp finishes on the next reconcile instead of throwing forever', async () => {
+    const book = corrupt();
+    const error = Object.assign(new Error('injected EACCES'), { code: 'EACCES' });
+    faults.stamp = error;
+    await expect(restore(book)).rejects.toBe(error);
+    faults.stamp = null;
+    await expect(reconcile(book)).resolves.toBeUndefined();
+    expect(journalNames(book)).toEqual([]);
+  });
+});

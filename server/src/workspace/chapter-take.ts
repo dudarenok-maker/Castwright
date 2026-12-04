@@ -184,7 +184,9 @@ export async function stampStateFromLiveTake(
   assertHeld(handle, 'stampStateFromLiveTake');
   const root = audioDir(handle.bookDir);
   await updateHandleState(handle, async (state) => {
-    const segments = await readJson<TakeSegmentsView>(livePartPath(root, slug, 'segments'));
+    /* Tolerant: an unparseable segments file is an unindexed take, never a
+       throw a retry cannot clear (it would wedge the journal that stamps). */
+    const segments = await readJsonTolerant<TakeSegmentsView>(livePartPath(root, slug, 'segments'));
     const stamped = stampedState(state, slug, segments, opts.takeChanged, opts.unindexedDuration);
     return opts.clearGenerationState ? withoutGenerationState(state, stamped, slug) : stamped;
   });
@@ -2456,8 +2458,13 @@ export async function commitScoring(
    journal (R7-7): the stamp of such a take has nothing else to take `duration`
    from. `null` for an indexed take, which is not decoded, and for a failed
    decode, which clears `duration`. Never called while `book` is held (R8-3). */
-async function unindexedPreviousSec(root: string, slug: string, audioPath: string): Promise<number | null> {
-  if (existsSync(previousPartPath(root, slug, 'segments'))) return null;
+async function unindexedPreviousSec(
+  slug: string,
+  audioPath: string,
+  previousSegments: TakeSegmentsView | null,
+): Promise<number | null> {
+  /* An unparseable segments file leaves `previousSegments` null: unindexed too. */
+  if (previousSegments) return null;
   const seconds = await decodeDurationSec(audioPath);
   if (seconds === null) {
     console.warn(`[take] ${slug}: the previous take could not be decoded; its duration will be cleared`);
@@ -2536,7 +2543,7 @@ export async function restoreTake(
       previous: await probeSlugParts(root, slug, 'previous'),
     },
     previousRenderedAt: previousSegments?.synthesizedAt ?? null,
-    restoredDurationSec: await unindexedPreviousSec(root, slug, previous.path),
+    restoredDurationSec: await unindexedPreviousSec(slug, previous.path, previousSegments),
     lost: [],
   };
   const journalPath = await writeTakeJournal(handle, slug, journal);
