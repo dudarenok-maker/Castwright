@@ -27,6 +27,11 @@ describe('describeVramBlockers', () => {
     ]);
   });
 
+  it('#5000: a Coqui reported on the CPU holds no VRAM and is not listed', () => {
+    expect(describeVramBlockers({ coquiLoaded: true, coquiDevice: 'cpu' })).toEqual([]);
+    expect(describeVramBlockers({ coquiLoaded: true, coquiDevice: 'cuda' }).map((b) => b.model)).toEqual(['Coqui XTTS']);
+  });
+
   it('#5000: does not name Coqui when it is not loaded', () => {
     expect(describeVramBlockers({ coquiLoaded: false })).toEqual([]);
     expect(describeVramBlockers({})).toEqual([]);

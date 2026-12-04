@@ -50,6 +50,10 @@ export interface VramBlockerHealth {
       During a render or repair (`generationActive`) the remedy is to wait, so
       nobody is told to stop a live render. */
   coquiLoaded?: boolean;
+  /** #5000 — Coqui's device family from the sidecar's device map. 'cpu' means
+      it holds no VRAM and is not listed (as Kokoro, #4066); absent/unknown is
+      treated as possibly-GPU. */
+  coquiDevice?: string | null;
   kokoroLoaded?: boolean;
   qwenLoaded?: boolean;
   qwenBase17Loaded?: boolean;
@@ -99,7 +103,7 @@ const RENDER_WAIT =
 export function describeVramBlockers(health: VramBlockerHealth): VramBlocker[] {
   const out: VramBlocker[] = [];
   const inUseWait = health.repairOnly ? REPAIR_WAIT : RENDER_WAIT;
-  if (health.coquiLoaded) {
+  if (health.coquiLoaded && health.coquiDevice !== 'cpu') {
     out.push({
       model: 'Coqui XTTS',
       remedy: health.generationActive

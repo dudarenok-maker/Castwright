@@ -441,6 +441,7 @@ async function defaultDescribeBlockers(
       designInFlight: sameDevice && live.design - (ctx.purpose === 'design' ? 1 : 0) > 0,
       mintInFlight: sameDevice && live.mint - (ctx.purpose === 'mint' ? 1 : 0) > 0,
       coquiLoaded: health.modelLoaded,
+      coquiDevice: health.devices?.coqui,
       kokoroLoaded: health.kokoroLoaded,
       kokoroDevice: health.devices?.kokoro,
       kokoroPreload: health.kokoroLoaded ? ctx.isKokoroPreloadOn() : false,

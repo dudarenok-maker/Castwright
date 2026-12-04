@@ -1401,10 +1401,11 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     health: Record<string, unknown>;
     kokoroPreload: boolean;
     generationActive: boolean;
+    engine?: string;
   }): Promise<string> {
     setProbeSidecarHealthProvider(async () => opts.health);
     const err = await withCapacityRetry(async () => noCapacityResponse(6_144, 'cuda:0'), {
-      engine: 'qwen',
+      engine: opts.engine ?? 'qwen',
       capacityProbe: { read: async () => fakeDevices('cuda:0', 100) },
       analyzerEvictWouldHelp: async () => false,
       evictEndpoints: async () => ({ attempted: 0, unloaded: 0 }),
@@ -1436,6 +1437,16 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
       generationActive: false,
     });
     expect(msg).toContain('Coqui XTTS is loaded');
+  });
+
+  it('#5000: a Coqui on the CPU holds no VRAM — not named, the generic free-VRAM line stays', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true, devices: { coqui: 'cpu' } },
+      kokoroPreload: false,
+      generationActive: false,
+    });
+    expect(msg).not.toContain('Coqui');
+    expect(msg).toContain('free VRAM or attach a second GPU');
   });
 
   it('keeps the Preload Kokoro remedy when the setting really is on', async () => {
