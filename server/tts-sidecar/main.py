@@ -9579,12 +9579,27 @@ class QwenEngine(Engine):
         )
 
 
+# #2131 — the construction failures that are about the MODEL (its name or its
+# weights) and so fail the same way until `qa.asr.model` changes. An allow-list,
+# so anything unrecognised stays a plain, retried 500: out of memory, device and
+# compute-type failures are about the machine (often a model elsewhere holding
+# VRAM), and a network failure fetching the weights heals itself.
+_ASR_MODEL_FAILURE_RE = re.compile(
+    r"Invalid model size"  # faster-whisper: the name is not a known size or repo
+    r"|Repository Not Found|Revision Not Found"  # huggingface_hub: no such repo
+    r"|Unable to open file '[^']*' in model"  # ctranslate2: weights missing or unreadable
+    r"|Unsupported model binary version",  # ctranslate2: weights from a newer converter
+    re.IGNORECASE,
+)
+
+
 class AsrModelLoadError(RuntimeError):
-    """The `WhisperModel(...)` construction itself failed (#2131) — an
-    unresolvable `ASR_MODEL`, say — as opposed to one transcribe failing.
-    `/transcribe` marks its answer so the server treats it as permanent. The
-    original exception text stays in the message so the route's CUDA-poison
-    pattern match still sees it."""
+    """The `WhisperModel(...)` construction failed for a reason about the model
+    itself (#2131) — an unresolvable or corrupt `ASR_MODEL`; see
+    `_ASR_MODEL_FAILURE_RE` — as opposed to one transcribe failing, or the
+    machine being unable to hold it. `/transcribe` marks its answer so the
+    server treats it as permanent. The original exception text stays in the
+    message so the route's CUDA-poison pattern match still sees it."""
 
 
 class WhisperEngine:
@@ -9728,8 +9743,10 @@ class WhisperEngine:
         # common case) is what actually makes this a byte-for-byte no-op for a
         # caller that doesn't set ASR_MODEL_REVISION, rather than just
         # "harmless on the faster-whisper version this was tested against."
-        # #2131 — only the construction is wrapped: an import or inference
-        # failure must never be reported as a model that cannot load.
+        # #2131 — only the construction is wrapped, and only its model-name /
+        # weights failures are converted: an import, inference, out-of-memory,
+        # device or compute-type failure must never be reported as a model that
+        # cannot load. Those re-raise unchanged and keep the retried 500.
         try:
             self._model = WhisperModel(
                 self._model_name,
@@ -9737,6 +9754,8 @@ class WhisperEngine:
                 **_ct2_kwargs(dev, self._compute_type(dev)),
             )
         except Exception as e:
+            if not _ASR_MODEL_FAILURE_RE.search(f"{e}"):  # exc-text-safe: pattern match only
+                raise
             if self._model is None:
                 self._load_failed_model = self._model_name
             raise AsrModelLoadError(
@@ -13716,7 +13735,8 @@ async def transcribe(req: Request) -> Response:
         if _CUDA_POISON_RE.search(err_str):
             _mark_cuda_poisoned(err_str)
             return JSONResponse({"detail": "Internal error.", "poisoned": True}, status_code=503)
-        # #2131 — a model that cannot load is permanent, not a mid-restart blip.
+        # #2131 — a model whose name or weights cannot load is permanent, not a
+        # mid-restart blip (out-of-memory and device failures never get here).
         # Checked after the poison fence: a poisoned load still needs a recycle.
         if isinstance(e, AsrModelLoadError):
             return JSONResponse({"detail": "Internal error.", "asrLoadFailed": True}, status_code=500)

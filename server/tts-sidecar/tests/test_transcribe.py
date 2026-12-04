@@ -678,6 +678,64 @@ def test_transcribe_route_marks_a_model_load_failure(asr_client, monkeypatch) ->
     assert r.json() == {"detail": "Internal error.", "asrLoadFailed": True}
 
 
+# Only a failure about the model name or its weights is permanent (#2131). The
+# rest of the construction failures (out of memory, compute type, device) are
+# about the machine, not the setting, so they keep the plain, retried 500.
+_TRANSIENT_LOAD_MESSAGES = [
+    "CUDA failed with error out of memory",
+    "Requested int8_float16 compute type, but the target device or backend do not "
+    "support efficient int8_float16 computation.",
+    "CUDA driver version is insufficient for CUDA runtime version",
+    "something nobody has seen before",
+]
+
+
+@pytest.mark.parametrize("message", _TRANSIENT_LOAD_MESSAGES)
+def test_transcribe_route_machine_load_failure_keeps_the_plain_body(
+    asr_client, monkeypatch, message
+) -> None:
+    client, engine = asr_client
+    engine._model_name = "base"
+    _make_constructor_raise(monkeypatch, message)
+    r = _post_transcribe(client)
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Internal error."}
+    assert engine._load_failed_model is None
+    assert client.get("/health").json()["asr_load_failed_model"] is None
+
+
+@pytest.mark.parametrize("message", _TRANSIENT_LOAD_MESSAGES)
+def test_machine_load_failure_is_not_wrapped(asr_client, monkeypatch, message) -> None:
+    _client, engine = asr_client
+    _make_constructor_raise(monkeypatch, message)
+    with pytest.raises(ValueError) as exc:
+        engine._ensure_loaded()
+    assert not isinstance(exc.value, main.AsrModelLoadError)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Invalid model size 'basee', expected one of: tiny, base, small",
+        "Unable to open file 'model.bin' in model '/models/whisper-base'",
+        "Unsupported model binary version. This executable supports models with binary "
+        "version v6 or below, but the model has binary version v7",
+        "404 Client Error. Repository Not Found for url: "
+        "https://huggingface.co/api/models/Systran/faster-whisper-basee/revision/main",
+    ],
+)
+def test_model_name_or_weights_failure_is_marked_permanent(
+    asr_client, monkeypatch, message
+) -> None:
+    client, engine = asr_client
+    engine._model_name = "basee"
+    _make_constructor_raise(monkeypatch, message)
+    r = _post_transcribe(client)
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Internal error.", "asrLoadFailed": True}
+    assert client.get("/health").json()["asr_load_failed_model"] == "basee"
+
+
 def test_transcribe_route_inference_failure_keeps_the_plain_body(
     asr_client, fake_whisper_module, monkeypatch
 ) -> None:
@@ -696,7 +754,9 @@ def test_transcribe_route_load_failure_body_carries_no_exception_text(
     asr_client, monkeypatch
 ) -> None:
     client, _engine = asr_client
-    _make_constructor_raise(monkeypatch, "SECRET-MARKER-2131 /home/someone/models")
+    _make_constructor_raise(
+        monkeypatch, "Invalid model size 'SECRET-MARKER-2131 /home/someone/models'"
+    )
     r = _post_transcribe(client)
     assert r.status_code == 500
     assert "SECRET-MARKER-2131" not in r.text
@@ -764,7 +824,7 @@ def test_successful_load_clears_the_load_failure(
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             attempts.append(1)
             if len(attempts) == 1:
-                raise ValueError("network is down")
+                raise ValueError("Invalid model size 'basee'")
             super().__init__(*args, **kwargs)
 
     monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _FailsOnceWhisperModel)
@@ -818,7 +878,9 @@ def test_loaded_early_return_clears_a_stale_load_failure(asr_client) -> None:
 def test_health_load_failure_carries_no_exception_text(asr_client, monkeypatch) -> None:
     client, engine = asr_client
     engine._model_name = "basee"
-    _make_constructor_raise(monkeypatch, "SECRET-MARKER-2131 /home/someone/models")
+    _make_constructor_raise(
+        monkeypatch, "Invalid model size 'SECRET-MARKER-2131 /home/someone/models'"
+    )
     assert _post_transcribe(client).status_code == 500
     r = client.get("/health")
     assert "SECRET-MARKER-2131" not in r.text
