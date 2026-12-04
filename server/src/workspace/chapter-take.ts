@@ -2503,6 +2503,7 @@ async function rollBackRestore(
     then on the take is restored (`onRestored` is called): a failed stamp, drop
     or unlink is parked, the remaining steps run, and the first parked error is
     thrown. A failed stamp or drop keeps the journal at `stamp`. */
+/* Lock order: book-op -> book -> state-json (the stamp), then book-op -> revisions (a promotion's dropEntry); never nested. */
 export async function restoreTake(
   handle: AnyBookHandle,
   slug: string,
@@ -2684,6 +2685,7 @@ export type AcceptTakeResult = { kind: 'accepted' | 'converged' | 'gone'; file: 
     leaves the journal for the next `reconcileSlug`. A failed record throws with
     nothing unlinked, and the replay records it (E12). A failed cleanup is thrown
     after the record, with the journal kept. */
+/* Lock order: book-op -> revisions (the record); no state.json write; revisions is never nested with book or state-json. */
 export async function acceptTake(
   handle: AnyBookHandle,
   slug: string,

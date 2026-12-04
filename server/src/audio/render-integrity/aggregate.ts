@@ -774,6 +774,7 @@ export async function scoreBook(
   const NO_TIERS = { usedQwenTiers: { keep06: false, keep17: false }, mismatchCount: 0 };
   const root = audioDir(bookDir);
   const justFinalized = new Set(justFinalizedSlugs ?? chapters.map((c) => c.slug));
+  /* Lock order in each commit span: book-op -> book -> state-json (the pre-read span's id mirror); spans are never nested. */
   const commit = opts?.commit ?? ((fn) => withBookOpAtDir(bookDir, fn));
   /* #4321 — chapters a commit span refused because their take changed mid-pass. */
   const casMismatched = new Set<string>();

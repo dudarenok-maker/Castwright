@@ -2381,12 +2381,11 @@ export interface paths {
         put?: never;
         /**
          * Accept a pending A/B revision — keep the new take (plan 285)
-         * @description One request runs the audio step (delete the chapter's `.previous.*`
-         *     pair — today's code) and then records the outcome in revisions.json
-         *     under the per-book revisions lock; the JSON is written only after the
-         *     audio step. Idempotent on the revision id. Refuses with 409
-         *     `live_audio_missing` when the chapter has no live audio but still has a
-         *     `.previous` take (accepting would delete the only copy — retry Reject).
+         * @description One request runs the journalled audio step (discard the chapter's
+         *     previous take) and records the outcome in revisions.json under the
+         *     per-book revisions lock; the JSON is written only after the take is
+         *     moved aside. Idempotent on the revision id. An entry whose previous take
+         *     is already live is recorded as rejected, and answers 409 `revision_gone` (#4321).
          *     Called by the client (plan 286).
          */
         post: operations["acceptRevision"];
@@ -6456,6 +6455,12 @@ export interface components {
             chapterUuid?: string;
             /** @description #3400 — the chapter's `audioRenderedAt` for the render this entry pairs with. See `chapterUuid`. */
             renderedAt?: string;
+            /** @description #4321 — id of the take this entry's render committed (B). Absent on older entries, which are matched by `renderedAt`; never backfilled. */
+            takeId?: string;
+            /** @description #4321 — id of the take that became previous (A); null when it had none. Absent on older entries. */
+            previousTakeId?: string | null;
+            /** @description #4321 — render time of the take that became previous (A); null when it had none. The server also matches the entry to a chapter whose `audioRenderedAt` equals it. */
+            previousRenderedAt?: string | null;
             /** @description Plan 286 (OD20) — a legacy entry left stuck "Rendering…" by the pre-server client, surfaced because a preserved take exists. The A side is the take kept before the chapter's last render, which may not be the take this entry was recorded against; the player labels it "Recovered from before the update". */
             recovered?: boolean;
             segments: {
@@ -12579,7 +12584,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `live_audio_missing` or `revision_gone`; the body carries the current state. Also `take_repair_pending` (#4320, no state): a pending chapter-take journal has audio files that cannot be moved into place; nothing was changed. */
+            /** @description `revision_gone`; the body carries the current state. `live_audio_missing` is no longer sent (#4321); an older server can still send it. Also `take_repair_pending` (#4320, no state): a pending chapter-take journal has audio files that cannot be moved into place; nothing was changed. */
             409: {
                 headers: {
                     [name: string]: unknown;
