@@ -48,6 +48,7 @@ import {
   chapterIdMapByUuid,
   staleTakeClearSlugs,
   carryMergedAwayKeys,
+  restructureIdMapByUuid,
   type MergeOp,
   type SplitOp,
   type ReorderOp,
@@ -658,11 +659,14 @@ async function applyRestructureClaimed(
     // #3506 pass 2 — stamped into the cache with the remap below, so a journal
     // left behind by a failed clear does not remap that cache a second time.
     const remapNonce = randomUUID();
+    // #3507 — the edits carry no `[]` take, so a no-text chapter's key follows its chapter (by uuid).
+    const carryNoText = restructureIdMapByUuid(oldChapters, result.state.chapters, result.mergedSources);
     if (editsRead.kind === 'ok') {
       await writeRestructureEditsJournal(bookDir, {
         editsSha256: editsRead.sha256,
         chapters: result.state.chapters.map((c) => ({ id: c.id, uuid: c.uuid! })),
         remap: result.remap,
+        carryNoText,
         cacheRemap: { idMap: [...idMap], resetNewIds: [...resetNewIds] },
         nonce: remapNonce,
       });
@@ -698,6 +702,7 @@ async function applyRestructureClaimed(
       idMap,
       resetNewIds,
       remapNonce,
+      carryNoText,
     };
   });
   if (outcome.early) return outcome.early;
@@ -711,6 +716,7 @@ async function applyRestructureClaimed(
     idMap,
     resetNewIds,
     remapNonce,
+    carryNoText,
   } = outcome;
 
   // Update in-memory ManuscriptRecord so the next analysis/generation
@@ -770,11 +776,14 @@ async function applyRestructureClaimed(
   // journal when it registers, before its first cache write (book-jobs.ts).
   // A merged chapter and both halves of a split are reset instead and marked
   // pending, so analysis re-attributes them; their take stays stitched until
-  // then (`restructureResetChapterIds`).
+  // then (`restructureResetChapterIds`). Except a merge survivor whose members
+  // are all no-text (#3507): it has nothing to attribute, so it is not reset.
   // Plan 290 — called with the result state, which carries the stale-evidence
   // marker forward: while it is set the cache is cleared instead of rebuilt.
+  // #3507 — `carryNoText` (computed with the journal) keeps a no-text chapter's `[]` take under its new id.
   await refreshCacheFromEdits(result.state, editsPath, {
     mode: 'replace',
+    carryNoText,
     remap: { idMap, resetNewIds, nonce: remapNonce },
   }).catch((e) => {
     console.error('[chapters-restructure] cache rebuild failed', e);

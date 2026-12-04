@@ -118,6 +118,37 @@ describe('hasCurrentTake (plan 287 spec 2.2)', () => {
   });
 });
 
+describe('isNoTextChapter (#3507)', () => {
+  const take = [{ id: 1, chapterId: 1, characterId: 'narrator', text: 'A take.' }] as never;
+  const cases: Array<[string, Partial<AnalysisCache>, boolean]> = [
+    ['a [] take with no failure record', { chapters: { 1: [] } }, true],
+    ['a [] take while another chapter failed', { chapters: { 1: [] }, failedChapterIds: [2] }, true],
+    /* A failure record means there were words and attribution found no lines. */
+    ['a [] take on a failed chapter', { chapters: { 1: [] }, failedChapterIds: [1] }, false],
+    ['a non-empty take', { chapters: { 1: take } }, false],
+    ['no key', { chapters: {} }, false],
+    /* P is ignored on purpose: a word-free chapter has nothing to attribute. */
+    ['a pending [] take', { chapters: { 1: [] }, pendingAttributionChapterIds: [1] }, true],
+  ];
+  it.each(cases)('%s', async (_name, seed, expected) => {
+    const { isNoTextChapter } = await import('./analysis-cache.js');
+    expect(isNoTextChapter({ chapters: {}, ...seed }, 1)).toBe(expected);
+  });
+});
+
+describe('noTextChapterIds (#3507)', () => {
+  const take = [{ id: 1, chapterId: 1, characterId: 'narrator', text: 'A take.' }] as never;
+
+  it('keeps only the no-text chapters, in the order given', async () => {
+    const { noTextChapterIds } = await import('./analysis-cache.js');
+    const cache: AnalysisCache = {
+      chapters: { 1: [], 2: take, 3: [], 4: [] },
+      failedChapterIds: [3],
+    };
+    expect(noTextChapterIds(cache, [4, 3, 2, 5, 1])).toEqual([4, 1]);
+  });
+});
+
 describe('analysisCompleteFor (plan 287 spec 2.2)', () => {
   const take = [{ id: 1, chapterId: 1, characterId: 'narrator', text: 'A take.' }] as never;
   const stage1 = { characters: [], chapters: [] } as never;
@@ -274,6 +305,29 @@ describe('versioned analysis cache (#4031)', () => {
           await mutateAnalysisCache(id, { chapters: { 7: take }, chaptersMode: 'replace' });
           c = await loadAnalysisCache(id);
           expect(Object.keys(c.chapters)).toEqual(['7']);
+        },
+      );
+    });
+
+    it('carryNoText re-keys a no-text chapter through a replace, never over a take or a failure (#3507)', async () => {
+      await withCache(
+        {
+          version: 2,
+          chapters: { 1: take, 2: [], 3: [], 4: [] },
+          failedChapterIds: [4],
+        },
+        async (id) => {
+          /* 2 -> 5 (no-text), 3 -> 6 (no-text, but the edits carry a take at 6), 4 -> 7
+             (a `[]` with a failure record is not no-text), 1 -> 8 (has a take). */
+          await mutateAnalysisCache(id, {
+            chapters: { 6: take },
+            chaptersMode: 'replace',
+            carryNoText: { 2: 5, 3: 6, 4: 7, 1: 8 },
+          });
+          const c = await loadAnalysisCache(id);
+          expect(Object.keys(c.chapters).sort()).toEqual(['5', '6']);
+          expect(c.chapters[5]).toEqual([]);
+          expect(c.chapters[6]).toEqual(take);
         },
       );
     });

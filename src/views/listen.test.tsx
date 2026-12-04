@@ -1,7 +1,7 @@
 // Pairs with docs/features/archive/18-listen-view.md
 
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 
@@ -29,6 +29,8 @@ vi.mock('../lib/api', async (importOriginal) => {
 });
 
 import { ListenView } from './listen';
+import { api, ExportIncompleteError } from '../lib/api';
+import { chaptersSlice, chaptersActions } from '../store/chapters-slice';
 import { exportsSlice, exportsActions } from '../store/exports-slice';
 import { accountSlice } from '../store/account-slice';
 import { uiSlice } from '../store/ui-slice';
@@ -107,6 +109,7 @@ function renderView(
     currentTrack?: number | null;
     coverImageUrl?: string | null;
     coverFraming?: { offsetX: number; offsetY: number; zoom: number };
+    chapters?: Chapter[];
   } = {},
 ) {
   const handlers = baseHandlers();
@@ -114,7 +117,7 @@ function renderView(
     <Provider store={makeStore()}>
       <ListenView
         bookId="demo__sa__test"
-        chapters={chapters}
+        chapters={overrides.chapters ?? chapters}
         characters={characters}
         library={voices}
         currentTrack={overrides.currentTrack ?? null}
@@ -722,6 +725,95 @@ describe('ListenView — export-queue per-row actions (plan 18a)', () => {
     fireEvent.click(screen.getByTitle('Remove'));
 
     expect(store.getState().exports.byBookId['demo__sa__test']).toHaveLength(0);
+  });
+});
+
+describe('ListenView — "Play from the start" vs. a skipped no-text chapter (#3507)', () => {
+  const skipped = (id: number): Chapter => ({
+    ...chapters[0],
+    id,
+    title: `Ornament ${id}`,
+    duration: '00:00',
+    skippedNoText: true,
+  });
+  const playFromStart = () => screen.getByRole('button', { name: /Play from the start/ });
+
+  it('(c) starts at the first chapter that has audio, past a leading skipped one', () => {
+    const h = renderView({ chapters: [skipped(1), { ...chapters[1], id: 2 }] });
+    fireEvent.click(playFromStart());
+    expect(h.setCurrentTrack).toHaveBeenCalledTimes(1);
+    expect(h.setCurrentTrack).toHaveBeenCalledWith(2);
+  });
+
+  it('passes over both an excluded and a skipped chapter', () => {
+    const h = renderView({
+      chapters: [{ ...chapters[0], id: 1, excluded: true }, skipped(2), { ...chapters[1], id: 3 }],
+    });
+    fireEvent.click(playFromStart());
+    expect(h.setCurrentTrack).toHaveBeenCalledWith(3);
+  });
+
+  it('is disabled when every included chapter was skipped', () => {
+    const h = renderView({ chapters: [skipped(1), skipped(2)] });
+    expect(playFromStart()).toBeDisabled();
+    fireEvent.click(playFromStart());
+    expect(h.setCurrentTrack).not.toHaveBeenCalled();
+  });
+});
+
+/* #3507 — the export modal's no-text banner is fed by Listen, from the rows the
+   real hydrate built out of `GET /state`'s `analysis.noTextChapterIds`. Pins the
+   producer (`chapters.filter(isSkippedNoTextChapter)`) that the modal's own spec
+   only simulates by passing the prop. */
+describe('ListenView — export refusal for a skipped no-text chapter (#3507)', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const hydrated = (noTextChapterIds: number[]): Chapter[] =>
+    chaptersSlice.reducer(
+      undefined,
+      chaptersActions.hydrateFromBookState({
+        bookId: 'demo__sa__test',
+        chapters: [
+          { id: 1, title: 'Ornament 1', slug: '01-chapter-1' },
+          { id: 2, title: 'Ornament 2', slug: '02-chapter-2' },
+        ] as never,
+        completedSlugs: [],
+        characters,
+        analysis: { noTextChapterIds },
+      }),
+    ).chapters;
+
+  async function exportRefusedFor(noTextChapterIds: number[]) {
+    /* The submit button stays disabled until the LAN URL resolves. */
+    vi.spyOn(api, 'getExportLanUrls').mockResolvedValue({
+      urls: ['http://192.168.1.42:8080'],
+      port: 8080,
+      protocol: 'http',
+    });
+    vi.spyOn(api, 'createBookExport').mockRejectedValue(
+      new ExportIncompleteError(['01-chapter-1', '02-chapter-2']),
+    );
+    renderView({ chapters: hydrated(noTextChapterIds) });
+    fireEvent.click(screen.getByTestId('open-export-modal'));
+    const submit = await waitFor(() => {
+      const btn = screen.getByTestId('export-submit');
+      if ((btn as HTMLButtonElement).disabled) throw new Error('still disabled');
+      return btn;
+    });
+    fireEvent.click(submit);
+    return screen.findByTestId('export-missing-banner');
+  }
+
+  it('says there is no narratable text when the 409 names only hydrated no-text chapters', async () => {
+    const banner = await exportRefusedFor([1, 2]);
+    expect(banner).toHaveTextContent('No narratable text to export.');
+    expect(banner).not.toHaveTextContent('Generate those chapters');
+  });
+
+  it('keeps the generate copy when a named chapter is not a no-text chapter', async () => {
+    const banner = await exportRefusedFor([1]);
+    expect(banner).toHaveTextContent('Some chapters still need audio.');
+    expect(banner).toHaveTextContent('Generate those chapters');
   });
 });
 

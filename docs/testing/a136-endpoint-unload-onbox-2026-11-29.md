@@ -22,3 +22,5 @@ Register row: A136 in [`onbox-acceptance-register.md`](onbox-acceptance-register
 ## Not observed: the trigger
 
 With llama-server holding the card (`nvidia-smi` 7887 MiB used, 62 MiB free) the sidecar's `/capacity` reported `freeMb` 7068 of 8187. `POST /api/sidecar/load` for Coqui (200 `ready`, 24 s), Qwen 0.6B and Kokoro all succeeded with no capacity refusal and no unload POST, and the endpoint's model stayed `loaded`. The sidecar's free-VRAM reading on this Windows box counts only its own allocations, so no voice job could be made to need the card's memory. Filed as [#4995](https://github.com/dudarenok-maker/Castwright/issues/4995) (decision owed: how a card's true free memory is learned on Windows). The Vulkan build of llama-server (the winget package) showed the same.
+
+Update: #4995 was answered by plan 296 (`docs/features/296-driver-wide-free-vram.md`): the sidecar now also reports the driver-wide `driverFreeMb`, and a voice load that finds the card full by that figure sends the Unload URL first. The trigger is now observable, and row A136 describes what to run.

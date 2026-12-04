@@ -84,6 +84,17 @@ describe('SidecarTtsProvider → withCapacityRetry wiring (#4066)', () => {
     expect(msg).toMatch(/in use by the chapter render/);
   });
 
+  it('#4995: the /synthesize request carries the opt-in header the retry loop decides, next to content-type', async () => {
+    const seen: Array<Record<string, string>> = [];
+    mockFetch.mockImplementation((async (_url: string, init: { headers: Record<string, string> }) => {
+      seen.push(init.headers);
+      return noCapacity('cuda:0');
+    }) as unknown as typeof undiciFetch);
+    await messageOf(() => makeProvider().synthesize(INPUT));
+    expect(seen[0]['X-Capacity-Foreign']).toBe('refuse');
+    expect(seen[0]['content-type']).toBe('application/json');
+  });
+
   it('#4075: with only a splice/repair in flight (default gate wiring), the blocker names the repair', async () => {
     mockFetch.mockImplementation((async () => noCapacity('cuda:0')) as unknown as typeof undiciFetch);
     setActiveGenerationBooksProvider(() => []); // no render
