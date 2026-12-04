@@ -118,7 +118,7 @@ function attemptKey(endpointId: string, model: string | undefined): string {
   return `${endpointId}::${model ?? ''}`;
 }
 
-/* #5026 — module-level, keyed by attemptKey(endpoint, model), so it outlasts one admission. `until` is when the
+/* #5026 — module-level, keyed by attemptKey(endpoint, model) plus the resolved unload URL, so it outlasts one admission. `until` is when the
    current pause ends; `failUntil` / `failLen` are the end and length of the last failure's pause: the streak the next
    failure doubles. The entry outlives `until` by ENDPOINT_UNLOAD_PAUSE_RESET_MS. */
 const unloadPauses = new Map<string, { until: number; failUntil: number; failLen: number }>();
@@ -251,13 +251,15 @@ export async function evictEndpointsOnDevice(
          latch abandoned every other endpoint on the card. */
       const key = attemptKey(endpoint.id, model);
       if (attemptedEndpoints?.has(key)) continue;
-      /* #5026: still paused after a failed unload: nothing is sent and no slot is spent. */
-      if (outside && isUnloadPaused(key, nowMs())) {
+      const url = resolveUnloadUrl(endpoint, model);
+      /* #5026: still paused after a failed unload: nothing is sent and no slot is spent. The pause is keyed on the
+         resolved URL too, so a fixed Unload URL is a different request and goes out at once. */
+      const pauseKey = `${key}::${url ?? ''}`;
+      if (outside && isUnloadPaused(pauseKey, nowMs())) {
         const outcome = outcomeFor(endpointOutcomes, endpoint.id);
         if (outcome) outcome.paused += 1;
         continue;
       }
-      const url = resolveUnloadUrl(endpoint, model);
       if (!url) continue;
       if (stored && !keyOriginMatches(stored, url)) continue;
       throwIfAborted();
@@ -333,7 +335,7 @@ export async function evictEndpointsOnDevice(
              from the served set; a failed one stays in it and is re-POSTed once per later admission,
              exactly like a 500 — except on the outside-usage path, where a failed model is then
              paused (#5026) and re-POSTed only by an admission after the pause ends. */
-          if (outside) unloadPauses.delete(key);
+          if (outside) unloadPauses.delete(pauseKey);
           forgetServed(endpoint.id, model);
           if (outcome) outcome.freed += 1;
           unloaded++;
@@ -344,12 +346,12 @@ export async function evictEndpointsOnDevice(
             /* The server holds nothing under that name any more (it evicted the model itself, or was
                restarted). No memory was freed — `unloaded` stays put, so admission is not retried on its
                account — and nothing failed: forget it so it is not re-POSTed on every later admission. */
-            if (outside) unloadPauses.delete(key);
+            if (outside) unloadPauses.delete(pauseKey);
             forgetServed(endpoint.id, model);
             if (outcome) outcome.notHeld += 1;
             console.info(`[gpu] analyzer endpoint "${endpoint.name}" does not hold ${model} (HTTP ${res.status}); nothing to unload`);
           } else {
-            if (outside) startUnloadPause(key, nowMs());
+            if (outside) startUnloadPause(pauseKey, nowMs());
             if (outcome) {
               if (model === undefined) outcome.noModelFailed += 1;
               else outcome.failed += 1;
@@ -371,7 +373,7 @@ export async function evictEndpointsOnDevice(
         }
         /* Only the unload fetch runs here: no stage call, so no stop-the-run error (P20) can reach it. */
         /* A throw means the server did not answer at all, so "check the URL and that it is answering" is right even with no model named. */
-        if (outside) startUnloadPause(key, nowMs());
+        if (outside) startUnloadPause(pauseKey, nowMs());
         if (outcome) outcome.failed += 1;
         console.warn(safe(`[gpu] unload request for analyzer endpoint "${endpoint.name}" failed: ${err instanceof Error ? err.message : String(err)}`));
       }

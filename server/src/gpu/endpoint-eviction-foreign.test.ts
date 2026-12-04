@@ -481,9 +481,11 @@ describe('evictEndpointsOnDevice — per-(endpoint, model) pause after a failed 
     let clock = 1_000;
     const modes: Record<string, Mode> = {};
     const sent: string[] = [];
-    const fetch = vi.fn(async (_url: string, init?: unknown) => {
+    const urls: string[] = [];
+    const fetch = vi.fn(async (url: string, init?: unknown) => {
       const { model } = JSON.parse((init as { body: string }).body) as { model: string };
       sent.push(model);
+      urls.push(url);
       clock += 1_000;
       const mode = modes[model] ?? '500';
       if (mode === 'throw') throw new Error('connect ECONNREFUSED');
@@ -493,9 +495,14 @@ describe('evictEndpointsOnDevice — per-(endpoint, model) pause after a failed 
     });
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'info').mockImplementation(() => {});
-    const s = settings([ep('swap', 'cuda:0', PER_MODEL)]);
+    let s = settings([ep('swap', 'cuda:0', PER_MODEL)]);
     const world = {
       modes,
+      urls,
+      /** Edit the endpoint's Unload URL, as a user fixing a typo would. */
+      setUnloadUrl: (unloadUrl: string) => {
+        s = settings([ep('swap', 'cuda:0', unloadUrl)]);
+      },
       busy: false,
       now: () => clock,
       setClock: (t: number) => {
@@ -573,6 +580,15 @@ describe('evictEndpointsOnDevice — per-(endpoint, model) pause after a failed 
     expect((await w.call()).sent).toEqual(['a']);
     w.setClock(w.now() + 31_000); // a kept streak would pause 60 s or more here
     expect((await w.call()).sent).toEqual(['a']);
+  });
+
+  it('a fixed Unload URL is a different request: the pause of the old URL does not hold it back', async () => {
+    const w = pauseWorld();
+    expect((await w.call()).sent).toEqual(['a']);
+    expect((await w.call()).sent, 'still paused on the old URL').toEqual([]);
+    w.setUnloadUrl('http://127.0.0.1:8080/api/models/fixed/{model}');
+    expect((await w.call()).sent).toEqual(['a']);
+    expect(w.urls).toEqual(['http://127.0.0.1:8080/api/models/unload/a', 'http://127.0.0.1:8080/api/models/fixed/a']);
   });
 
   it('a busy skip starts no pause', async () => {
