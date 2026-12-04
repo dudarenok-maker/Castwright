@@ -147,7 +147,7 @@ export const sentenceSchema = z
     sceneBreakBefore: z.boolean().optional(),
     /* #1984 D18 — the characterId this sentence carried before a
        post-stage-2 step DEMOTED it (never written by the model). Written by
-       every known demotion site: reconcileSentenceCharacterIds,
+       these demotion sites: reconcileSentenceCharacterIds,
        applyNarratorDefault, the dialogue-structure engine's correction pass
        (cross-examine.ts), stripThirdPartyFrontMatter, and
        rerouteDeletedTargets (the plan persist's reroute of a deleted
@@ -155,16 +155,22 @@ export const sentenceSchema = z
        that re-assign rather than demote (escalation, tagged-line
        recovery). The field is scoped to demotions to narrator (decided
        2026-12-04, #2331). The steps that re-assign a sentence to another
-       character's id - dedupAndPrepare, foldMinorCast, remapCjkHonorificIds,
+       character's id - dedupAndPrepare's merge rewrites, foldMinorCast,
+       remapCjkHonorificIds,
        the plan overlay's id re-assignments (applyMatchPlan), performCastMerge -
        do not write it, by that decision (the same persist's deleted-target
        reroute does, as a demotion to narrator), for the same reason
        escalation and tagged-line recovery
        clear it: a re-assignment is not a demotion. So on a narrator sentence
        its presence means "this sentence was demoted to narrator", and it never
-       records that one of those steps renamed an id. One qualification: the
+       records that one of those steps renamed an id. Two qualifications: the
        dialogue-structure correction pass records every id it overwrites, so a
-       sentence it moved to a character carries the field too. Additive. */
+       sentence it moved to a character carries the field too; and absence is
+       not proof that the model assigned narrator, because dedupAndPrepare's
+       bare-first-person-pronoun fallback (dedupeRosterByName) moves such a
+       row's lines to narrator without writing the field, and keeps any value
+       the sentence already carried (e.g. one the correction pass recorded).
+       Additive. */
     priorCharacterId: z.string().optional(),
   })
   .strict();
