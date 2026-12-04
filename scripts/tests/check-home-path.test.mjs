@@ -32,7 +32,7 @@ function fixture(files) {
   return root;
 }
 
-const run = (root) => spawnSync(process.execPath, [CLI], { cwd: root, encoding: 'utf8' });
+const run = (root) => spawnSync(process.execPath, [CLI], { cwd: root, encoding: 'utf8', windowsHide: true });
 
 test('scanDocs: a real home path in any docs file, whatever its extension, is an offender', () => {
   const root = fixture({ 'docs/testing/evidence.txt': 'C:/Users/bob/x\n' });
