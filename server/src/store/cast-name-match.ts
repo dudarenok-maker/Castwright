@@ -62,16 +62,22 @@ export function unionNotLinkedTo(a: unknown[] | undefined, b: unknown[]): unknow
   return out;
 }
 
-/** #4988 - `unionNotLinkedTo` for folding one persisted row into another: an
-    edge either row holds without `origin: 'inherited'` (the user's own mark, or
-    a legacy entry) comes out without it, whichever row was listed first. */
+/** #4988 - how strongly an entry counts as the user's own mark. */
+const declineRankOf = (e: unknown): number => {
+  const origin = e && typeof e === 'object' ? (e as { origin?: unknown }).origin : undefined;
+  if (origin === 'user') return 2;
+  return origin === 'inherited' ? 0 : 1;
+};
+
+/** #4988 - `unionNotLinkedTo` for folding one persisted row into another: for a
+    pair both rows hold, the `origin: 'user'` entry wins, then the one with no
+    origin (a legacy entry, or another writer's), then `'inherited'`, whichever
+    row was listed first. */
 export function unionKeepingUserMarks(a: unknown[] | undefined, b: unknown[]): unknown[] {
-  const isInherited = (e: unknown): boolean =>
-    !!e && typeof e === 'object' && (e as { origin?: unknown }).origin === 'inherited';
-  const own = new Set([...(a ?? []), ...b].filter((e) => !isInherited(e)).map(declineKeyOf));
-  return unionNotLinkedTo(a, b).map((e) => {
-    if (!isInherited(e) || !own.has(declineKeyOf(e))) return e;
-    const { origin: _origin, ...rest } = e as Record<string, unknown>;
-    return rest;
-  });
+  const best = new Map<string, unknown>();
+  for (const e of [...(a ?? []), ...b]) {
+    const k = declineKeyOf(e);
+    if (!best.has(k) || declineRankOf(e) > declineRankOf(best.get(k))) best.set(k, e);
+  }
+  return unionNotLinkedTo(a, b).map((e) => best.get(declineKeyOf(e)));
 }

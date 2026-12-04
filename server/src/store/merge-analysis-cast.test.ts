@@ -114,6 +114,36 @@ describe('dedupePriorCastByName', () => {
     expect(dedupePriorCastByName(prior, 'book-2').cast).toHaveLength(2);
   });
 
+  it("#4988: the collapse keeps origin 'user' over an inherited copy and over no origin, in either row order", () => {
+    const a = { bookId: 'book-1', characterId: 'x' };
+    const b = { bookId: 'book-1', characterId: 'y' };
+    const c = { bookId: 'book-1', characterId: 'z' };
+    const user = (e: typeof a) => ({ ...e, origin: 'user' });
+    const inherited = (e: typeof a) => ({ ...e, origin: 'inherited' });
+    const one = [user(a), inherited(b), c];
+    const two = [inherited(a), user(b), inherited(c)];
+    for (const [first, second] of [[one, two], [two, one]]) {
+      const { cast } = dedupePriorCastByName(
+        [
+          { id: 'tom', name: 'Old Tom', voiceState: 'locked', lines: 0, notLinkedTo: first },
+          { id: 'tom-2', name: 'Old Tom', lines: 3, notLinkedTo: second },
+        ],
+        'book-2',
+      );
+      expect(cast[0].notLinkedTo).toEqual([user(a), user(b), c]);
+    }
+    for (const [first, second] of [[[a], [user(a)]], [[user(a)], [a]]]) {
+      const { cast } = dedupePriorCastByName(
+        [
+          { id: 'tom', name: 'Old Tom', voiceState: 'locked', lines: 0, notLinkedTo: first },
+          { id: 'tom-2', name: 'Old Tom', lines: 3, notLinkedTo: second },
+        ],
+        'book-2',
+      );
+      expect(cast[0].notLinkedTo).toEqual([user(a)]);
+    }
+  });
+
   it("#4988: the collapse keeps a dropped row's user mark over the survivor's inherited copy", () => {
     const mark = { bookId: 'book-1', characterId: 'x' };
     const { cast } = dedupePriorCastByName(

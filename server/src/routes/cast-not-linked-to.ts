@@ -109,10 +109,10 @@ castNotLinkedToRouter.post(
 
       /* Pair-write: add (otherBookId, otherCharacterId) to source.notLinkedTo,
          and (sourceBookId, sourceCharacterId) to other.notLinkedTo. Each side
-         deduped — if a user-made entry already exists on a given side, that
-         side is a no-op; re-asserting a pair the plan overlay wrote (an
-         `origin: 'inherited'` entry) upgrades it to user-made (#4988).
-         Symmetric write avoids stale half-state on retry. */
+         deduped — if an `origin: 'user'` entry already exists on a given side,
+         that side is a no-op; an inherited or origin-less entry for the pair is
+         marked `'user'` (#4988). Symmetric write avoids stale half-state on
+         retry. */
       const sourceChanged = appendNotLinked(sourceCharacter, otherBookId, otherCharacterId);
       const otherChanged = appendNotLinked(otherCharacter, sourceBookId, sourceCharacterId);
 
@@ -265,11 +265,11 @@ castNotLinkedToRouter.delete(
   },
 );
 
-/* Append the (bookId, characterId) entry to `character.notLinkedTo` in place.
-   Returns true when the write changed the array, false when the entry was
-   already present (keeps the disk write fully idempotent). #4988: an entry
-   the plan overlay wrote carries `origin: 'inherited'`; re-asserting that
-   pair makes it the user's own, so the origin is cleared. */
+/* Append the (bookId, characterId) entry to `character.notLinkedTo` in place,
+   recorded as `origin: 'user'` (#4988). An existing entry for the pair that is
+   inherited or has no origin is set to `'user'`. Returns true when the write
+   changed the array, false when the entry was already `'user'` (keeps the disk
+   write fully idempotent). */
 function appendNotLinked(
   character: PersistedCharacter,
   bookId: string,
@@ -278,11 +278,11 @@ function appendNotLinked(
   const existing = character.notLinkedTo ?? [];
   const present = existing.find((p) => p.bookId === bookId && p.characterId === characterId);
   if (present) {
-    if (present.origin === undefined) return false;
-    delete present.origin;
+    if (present.origin === 'user') return false;
+    present.origin = 'user';
     return true;
   }
-  character.notLinkedTo = [...existing, { bookId, characterId }];
+  character.notLinkedTo = [...existing, { bookId, characterId, origin: 'user' }];
   return true;
 }
 

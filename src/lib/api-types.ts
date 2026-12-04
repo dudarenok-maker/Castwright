@@ -1230,11 +1230,12 @@ export interface paths {
          *     the two characters that exists, and removes the matching
          *     `(sourceId, targetId)` pair from the suggestions file, so a later
          *     re-analysis never re-suggests or joins it. For a plan-origin pair it also
-         *     removes from `newRow` the **inherited** cross-book `notLinkedTo` entries
-         *     that the candidate also holds and that carry `origin: "inherited"` — the ones
+         *     removes from `newRow` the cross-book `notLinkedTo` entries that the
+         *     candidate also holds and that carry `origin: "inherited"` — the ones
          *     the plan overlay recorded as the re-minted row's inherited copy (#4988).
-         *     An entry with no origin (the user's own "not the same person" mark,
-         *     written by the not-linked-to route, or one predating the field) is kept.
+         *     An entry with `origin: "user"` (written by the not-linked-to route) is
+         *     kept, as is one with no origin (a legacy entry or another writer's,
+         *     treated as user-made).
          *     When the history file cannot
          *     be read the record is skipped (the edges and the removal still apply).
          *     Does NOT perform any merge.
@@ -6057,10 +6058,10 @@ export interface components {
                 bookId: string;
                 characterId: string;
                 /**
-                 * @description #4988 — set only by the analysis plan overlay, on the cross-book entries it copies onto a re-minted row as its candidate's namesake (an inherited decline). Absent on the user's own marks and on entries predating the field. A plan-origin merge-suggestion dismissal removes only cross-book entries carrying this origin.
+                 * @description #4988 — who made the entry. `inherited`: the analysis plan overlay copied it onto a re-minted row as its candidate's namesake. `user`: the not-linked-to route wrote it. Absent on entries predating the field or written by another writer; those are treated as user-made. A plan-origin merge-suggestion dismissal removes only cross-book entries carrying `inherited`.
                  * @enum {string}
                  */
-                origin?: "inherited";
+                origin?: "inherited" | "user";
             }[];
         };
         VoiceLibraryResponse: {
@@ -6590,10 +6591,10 @@ export interface components {
                 bookId: string;
                 characterId: string;
                 /**
-                 * @description #4988 — set only by the analysis plan overlay, on the cross-book entries it copies onto a re-minted row as its candidate's namesake (an inherited decline). Absent on the user's own marks and on entries predating the field. A plan-origin merge-suggestion dismissal removes only cross-book entries carrying this origin.
+                 * @description #4988 — who made the entry. `inherited`: the analysis plan overlay copied it onto a re-minted row as its candidate's namesake. `user`: the not-linked-to route wrote it. Absent on entries predating the field or written by another writer; those are treated as user-made. A plan-origin merge-suggestion dismissal removes only cross-book entries carrying `inherited`.
                  * @enum {string}
                  */
-                origin?: "inherited";
+                origin?: "inherited" | "user";
             }[];
             /**
              * @description Ids of the earlier books whose series voice link this character was

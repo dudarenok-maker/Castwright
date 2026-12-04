@@ -50,11 +50,12 @@ export const characterSchema = z
           .object({
             bookId: z.string().min(1),
             characterId: z.string().min(1),
-            /* #4988 — server-owned: only the analysis plan overlay sets it, on the
-               entries it copies onto a re-minted row as an inherited decline;
-               a user's own mark (and every legacy entry) carries no origin.
-               Optional + additive so older cast.json files keep validating. */
-            origin: z.literal('inherited').optional(),
+            /* #4988 — server-owned. 'inherited': the analysis plan overlay copied
+               the entry onto a re-minted row. 'user': the not-linked-to route
+               wrote it. Absent: a legacy entry or another writer's, treated as
+               user-made. Optional + additive so older cast.json files keep
+               validating. */
+            origin: z.enum(['inherited', 'user']).optional(),
           })
           .strict(),
       )
@@ -244,8 +245,9 @@ export const requiredToneSchema = z
 export const analyzerCharacterSchema = characterSchema
   /* #3992 — `declinedVoiceFrom` is server-owned (the decline route is its only
      writer); the analyzer is never asked for it, so it stays out of the grammar.
-     #4988 — same for a notLinkedTo entry's `origin`: only the plan overlay (a
-     server persist step) writes it, so the grammar's entry shape omits it. */
+     #4988 — same for a notLinkedTo entry's `origin`: only server code (the plan
+     overlay and the not-linked-to route) writes it, so the grammar's entry shape
+     omits it. */
   .omit({ declinedVoiceFrom: true, declinedVoiceUuids: true })
   .extend({
     tone: requiredToneSchema,

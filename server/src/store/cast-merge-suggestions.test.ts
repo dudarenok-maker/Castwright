@@ -249,6 +249,17 @@ describe('cast-merge-suggestions store', () => {
       expect(candRow.notLinkedTo).toEqual([userEdge, candEdge]);
     });
 
+    it("#4988: an origin 'user' cross-book entry the candidate also holds is kept", async () => {
+      const marked = { bookId: 'other-book-1', characterId: 'wren', origin: 'user' as const };
+      const { newRow, candRow } = await dismiss({
+        newDeclines: [marked],
+        candDeclines: [marked],
+        suggestion: planSuggestion,
+      });
+      expect(newRow.notLinkedTo).toEqual([marked, newEdge]);
+      expect(candRow.notLinkedTo).toEqual([marked, candEdge]);
+    });
+
     it('#4988: a legacy cross-book entry recorded before the field is kept', async () => {
       const legacy = { bookId: 'other-book-2', characterId: 'wren' };
       const { newRow } = await dismiss({

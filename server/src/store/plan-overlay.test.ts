@@ -372,6 +372,20 @@ describe('overlayPlanOntoCast', () => {
     ]);
   });
 
+  it("#4988: a fresh row keeps its own 'user' origin, and a copy is stamped inherited whatever the candidate recorded", () => {
+    const own = { bookId: 'b9', characterId: 'q', origin: 'user' };
+    const d = nw('z', 'z-2', { inheritedDeclines: [{ bookId: 'b8', characterId: 'x', origin: 'user' }] });
+    const r = overlay({
+      current: [{ id: 'z', name: 'Zed' }],
+      plan: planOf(d),
+      roster: [{ id: 'z', name: 'Zed', notLinkedTo: [own] }],
+    });
+    expect((r.characters.find((c) => c.id === 'z-2') as PriorRow).notLinkedTo).toEqual([
+      own,
+      { bookId: 'b8', characterId: 'x', origin: 'inherited' },
+    ]);
+  });
+
   it("#4988: a narrator added at persist keeps its prior row's own mark unstamped", () => {
     const own = { bookId: 'b9', characterId: 'q' };
     const r = overlayPlanOntoCast({

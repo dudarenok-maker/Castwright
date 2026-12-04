@@ -55,20 +55,25 @@ export function userOwnedFingerprint(row: Record<string, unknown>): string {
   return createHash('sha256').update(JSON.stringify(canonical(owned))).digest('hex');
 }
 
+type CrossBookDecline = { bookId: string; characterId: string; origin?: 'inherited' | 'user' };
+
 /** Cross-book entries only: a same-book entry (bare string, no `bookId`, or the
     current book) is a decision about THIS book's ids and must not ride onto a
     row that may be a different person. */
 function crossBookOnly(
   entries: unknown[] | undefined,
   currentBookId: string | undefined,
-): Array<{ bookId: string; characterId: string }> {
-  const out: Array<{ bookId: string; characterId: string }> = [];
+): CrossBookDecline[] {
+  const out: CrossBookDecline[] = [];
   for (const e of entries ?? []) {
     if (!e || typeof e !== 'object') continue;
-    const { bookId, characterId } = e as { bookId?: unknown; characterId?: unknown };
+    const { bookId, characterId, origin } = e as { bookId?: unknown; characterId?: unknown; origin?: unknown };
     if (typeof characterId !== 'string' || typeof bookId !== 'string') continue;
     if (bookId === currentBookId) continue;
-    out.push({ bookId, characterId });
+    /* #4988 - the entry keeps its own origin. */
+    out.push(
+      origin === 'inherited' || origin === 'user' ? { bookId, characterId, origin } : { bookId, characterId },
+    );
   }
   return out;
 }
@@ -364,7 +369,7 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
       const out: Rec = { ...row, id: target, lines: row.lines ?? 0, scenes: row.scenes ?? 0 };
       /* #4988 - the cross-book entries copied from the candidates' declines are
          stamped inherited, so a plan-origin dismissal may take exactly those back.
-         An entry the row already carries is not a copy and is not stamped. */
+         An entry the row already carries is not a copy: it keeps its own origin. */
       const nl = unionNotLinkedTo(
         crossBookOnly(out.notLinkedTo as unknown[] | undefined, currentBookId),
         crossBookOnly(declines, currentBookId).map((e) => ({ ...e, origin: 'inherited' as const })),
