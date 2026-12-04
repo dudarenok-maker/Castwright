@@ -697,7 +697,7 @@ export async function withCapacityRetry(
                   const considered = s.analyzerEndpoints.filter(
                     (e) => e.gpu === noCap.deviceKey || (lastAllowAny && e.gpu === 'any'),
                   );
-                  return defaultEndpointUnloadNotes(noCap.deviceKey, { ...s, analyzerEndpoints: considered }, undefined, endpointOutcomes);
+                  return defaultEndpointUnloadNotes(noCap.deviceKey, { ...s, analyzerEndpoints: considered }, undefined, endpointOutcomes, true);
                 })();
           } catch {
             notes = [];

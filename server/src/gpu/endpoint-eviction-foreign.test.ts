@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { evictEndpointsOnDevice } from './endpoint-eviction.js';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { evictEndpointsOnDevice, endpointUnloadNotes } from './endpoint-eviction.js';
 import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
 import { DEFAULT_USER_SETTINGS, type UserSettings } from '../workspace/user-settings.js';
 import { _resetEndpointBusyForTest } from '../analyzer/analyzer-concurrency.js';
@@ -244,5 +244,107 @@ describe('evictEndpointsOnDevice — outsideUsage restriction (#4995)', () => {
       isEndpointBusy: idle,
     });
     expect(out).toEqual({ attempted: 1, unloaded: 1 });
+  });
+});
+
+describe('evictEndpointsOnDevice — a POST cut short by the phase budget is not a bad URL (#4995 review M1)', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function clippedWorld(deadlineAfter: number) {
+    let clock = 1_000;
+    const timeouts: number[] = [];
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      timeouts.push(ms);
+      return real(ms);
+    });
+    const hits: string[] = [];
+    // Every server hangs: the POST "times out" after the budget it was given elapsed on the injected clock.
+    const fetch = vi.fn(async (url: string) => {
+      hits.push(url);
+      clock += timeouts[timeouts.length - 1];
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const s = settings([
+      ep('e1', 'cuda:0', 'http://127.0.0.1:8081/unload/{model}'),
+      ep('e2', 'cuda:0', 'http://127.0.0.1:8082/unload/{model}'),
+    ]);
+    const outcomes = new Map();
+    const attempted = new Set<string>();
+    const run = () =>
+      evictEndpointsOnDevice('cuda:0', {
+        fetch: fetch as never,
+        settings: () => s,
+        servedModels: (id) => (id === 'e1' ? ['a', 'b'] : ['c']),
+        isEndpointBusy: idle,
+        forgetServedModel: () => {},
+        endpointOutcomes: outcomes,
+        attemptedEndpoints: attempted,
+        outsideUsage: { allowAny: false },
+        limits: { deadline: 1_000 + deadlineAfter, now: () => clock },
+      });
+    return { run, timeouts, hits, warn, outcomes, attempted };
+  }
+
+  it('the POST that the deadline clips is not recorded as a failure and gives its attempt slot back', async () => {
+    const w = clippedWorld(25_000);
+    const out = await w.run();
+    expect(w.timeouts).toEqual([10_000, 10_000, 5_000]); // e2 got what was left of its budget
+    expect(w.outcomes.get('e1')?.failed).toBe(2); // genuine 10 s timeouts stay failures
+    expect(w.outcomes.get('e2')?.failed ?? 0).toBe(0); // clipped by the phase, not a bad URL
+    expect([...w.attempted].some((k) => k.startsWith('e2::'))).toBe(false);
+    expect(out).toEqual({ attempted: 2, unloaded: 0 });
+    expect(w.warn.mock.calls.some((c) => String(c[0]).includes('"E2"'))).toBe(false);
+  });
+
+  it('with less than 2 s left no new POST is started at all', async () => {
+    const w = clippedWorld(21_500);
+    const out = await w.run();
+    expect(w.hits).toHaveLength(2); // e1's two models; e2 had 1.5 s
+    expect(w.timeouts).toEqual([10_000, 10_000]);
+    expect(w.outcomes.get('e2')).toBeUndefined();
+    expect(out.attempted).toBe(2);
+  });
+
+  it('without the limits option a hanging POST is still a failure (today)', async () => {
+    const fetch = vi.fn(async () => {
+      throw new DOMException('timeout', 'TimeoutError');
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const outcomes = new Map();
+    await evictEndpointsOnDevice('cuda:0', {
+      fetch: fetch as never,
+      settings: () => settings([ep('e1', 'cuda:0', PER_MODEL)]),
+      servedModels: () => ['a'],
+      isEndpointBusy: idle,
+      endpointOutcomes: outcomes,
+    });
+    expect(outcomes.get('e1')?.failed).toBe(1);
+  });
+});
+
+describe('endpointUnloadNotes — wording on the outside-usage path (#4995 review M2)', () => {
+  const swap = settings([ep('swap', 'cuda:0', PER_MODEL)]);
+  const noRecord = () => [] as string[];
+
+  it('a {model} URL with nothing on record gives no advice to use a URL without {model}, only there', () => {
+    const outside = endpointUnloadNotes('cuda:0', swap, noRecord, undefined, true).join(' ');
+    expect(outside).toContain('had no model name to use');
+    expect(outside).toContain('unload it on the server');
+    expect(outside).not.toContain('without "{model}"');
+    const ordinary = endpointUnloadNotes('cuda:0', swap, noRecord).join(' ');
+    expect(ordinary).toContain('or use an Unload URL without "{model}"');
+  });
+
+  it('a busy endpoint reads as "was busy, so Castwright did not unload it", with no "whole wait" or "Let that finish"', () => {
+    const busy = new Map([['swap', { freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, busy: true }]]);
+    const outside = endpointUnloadNotes('cuda:0', swap, noRecord, busy, true).join(' ');
+    expect(outside).toContain('was busy, so Castwright did not unload it');
+    expect(outside).not.toContain('whole wait');
+    expect(outside).not.toContain('Let that finish');
+    const ordinary = endpointUnloadNotes('cuda:0', swap, noRecord, busy).join(' ');
+    expect(ordinary).toContain('was busy for the whole wait');
+    expect(ordinary).toContain('Let that finish');
   });
 });

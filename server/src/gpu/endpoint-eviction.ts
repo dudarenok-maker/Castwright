@@ -21,6 +21,10 @@ import { isEndpointBusy as defaultIsEndpointBusy } from '../analyzer/analyzer-co
     that asks for `instance_id` costs two (probe + retry), up to ~20 s (#4993). */
 export const ENDPOINT_UNLOAD_TIMEOUT_MS = 10_000;
 
+/** #4995 — on the outside-usage path (`limits`), a POST is not started with less than this left of the phase
+    budget: it could only be cut short, and a cut-short POST proves nothing about the endpoint. */
+const MIN_PHASE_POST_MS = 2_000;
+
 /** What one admission learned about one endpoint, read by endpointUnloadNotes (A6). */
 export interface EndpointUnloadOutcome {
   /** POSTs answered 2xx — the server no longer holds that model. */
@@ -175,6 +179,12 @@ export async function evictEndpointsOnDevice(
   };
   /* Time left for one POST: the usual bound, capped to the phase's remaining budget. */
   const postTimeoutMs = (): number => (limits ? Math.min(ENDPOINT_UNLOAD_TIMEOUT_MS, limits.deadline - nowMs()) : ENDPOINT_UNLOAD_TIMEOUT_MS);
+  /* True when the budget left, not the usual per-POST bound, set the timeout of the POST now in flight. */
+  let postClipped = false;
+  const isTimeoutOrAbort = (err: unknown): boolean => {
+    const name = (err as { name?: string } | null)?.name;
+    return name === 'TimeoutError' || name === 'AbortError';
+  };
   let outOfTime = false;
   for (const endpoint of candidates) {
     if (outOfTime) break;
@@ -202,7 +212,7 @@ export async function evictEndpointsOnDevice(
       if (!url) continue;
       if (stored && !keyOriginMatches(stored, url)) continue;
       throwIfAborted();
-      if (postTimeoutMs() <= 0) {
+      if (limits && postTimeoutMs() < MIN_PHASE_POST_MS) {
         outOfTime = true;
         break;
       }
@@ -224,7 +234,9 @@ export async function evictEndpointsOnDevice(
         /* #4980: every server gets the model as a JSON body; llama-swap ignores it, router-mode
            llama-server requires it. */
         const post = (body: Record<string, string>): ReturnType<typeof undiciFetch> => {
-          const timeout = AbortSignal.timeout(Math.max(1, postTimeoutMs()));
+          const ms = Math.max(1, postTimeoutMs());
+          postClipped = limits !== undefined && ms < ENDPOINT_UNLOAD_TIMEOUT_MS;
+          const timeout = AbortSignal.timeout(ms);
           return doFetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...(stored ? { Authorization: `Bearer ${stored.key}` } : {}) },
@@ -251,10 +263,10 @@ export async function evictEndpointsOnDevice(
               }
               break;
             }
-            /* The first POST answered but ate the phase's budget: a retry would run on a 1 ms floor, abort, and
-               be recorded as a failed unload although the server answered. Send nothing, record nothing, and
-               hand the slot back like the busy case above. */
-            if (limits && postTimeoutMs() <= 0) {
+            /* The first POST answered but ate the phase's budget (or left less than the floor): a retry would be
+               cut short and recorded as a failed unload although the server answered. Send nothing, record
+               nothing, and hand the slot back like the busy case above. */
+            if (limits && postTimeoutMs() < MIN_PHASE_POST_MS) {
               attempted--;
               attemptedEndpoints?.delete(key);
               outOfTime = true;
@@ -296,6 +308,14 @@ export async function evictEndpointsOnDevice(
       } catch (err) {
         /* A caller abort is not a failed unload: surface it exactly as an abort during doPost surfaces. */
         throwIfAborted();
+        /* The POST was cut short by the phase's budget, not by its own 10 s bound: it says nothing about the
+           endpoint, so record nothing and hand the slot back (an endpoint-side failure is still a failure). */
+        if (limits && postClipped && (isTimeoutOrAbort(err) || nowMs() >= limits.deadline)) {
+          attempted--;
+          attemptedEndpoints?.delete(key);
+          outOfTime = true;
+          break;
+        }
         /* Only the unload fetch runs here: no stage call, so no stop-the-run error (P20) can reach it. */
         /* A throw means the server did not answer at all, so "check the URL and that it is answering" is right even with no model named. */
         if (outcome) outcome.failed += 1;
@@ -314,9 +334,16 @@ export function endpointUnloadNotes(
   settings: UserSettings = getCachedUserSettings(),
   served: (endpointId: string) => readonly string[] = defaultServedModels,
   outcomes?: ReadonlyMap<string, EndpointUnloadOutcome>,
+  /** #4995 — the notes are for the outside-usage path (nothing waited, nothing retries, no model-less POST was
+      sent): wording that advises waiting for a busy endpoint, or a URL without `{model}`, is left out. */
+  outside = false,
 ): string[] {
   return endpointsSharingDevice(settings.analyzerEndpoints, deviceKey).flatMap((e) => {
     const outcome = outcomes?.get(e.id);
+    const busyNote = (name: string): string =>
+      outside
+        ? `Analyzer endpoint "${name}" shares this card but was busy, so Castwright did not unload it.`
+        : `Analyzer endpoint "${name}" shares this card but was busy for the whole wait — an analysis, script review or Test was using it — so Castwright did not unload it. Let that finish, or move the endpoint to another card.`;
     if (!e.unloadUrl) {
       return [
         `Analyzer endpoint "${e.name}" shares this card but has no Unload URL, so Castwright could not free it — set "Unload URL" for it in Model Manager → Analyzer endpoints.`,
@@ -324,7 +351,7 @@ export function endpointUnloadNotes(
     }
     if (outcome && outcome.busy && outcome.freed === 0 && outcome.failed === 0 && outcome.notHeld === 0 && outcome.noModelFailed === 0) {
       return [
-        `Analyzer endpoint "${e.name}" shares this card but was busy for the whole wait — an analysis, script review or Test was using it — so Castwright did not unload it. Let that finish, or move the endpoint to another card.`,
+        busyNote(e.name),
       ];
     }
     if (outcome && outcome.failed > 0 && outcome.freed === 0 && outcome.notHeld === 0) {
@@ -368,7 +395,7 @@ export function endpointUnloadNotes(
         /* A run recorded a model after the refused {}: it is in use, so do not say none is on record and do not
            advise unloading it on the server. */
         return [
-          `Analyzer endpoint "${e.name}" shares this card but was busy for the whole wait — an analysis, script review or Test was using it — so Castwright did not unload it. Let that finish, or move the endpoint to another card.`,
+          busyNote(e.name),
         ];
       }
       return [
@@ -377,7 +404,7 @@ export function endpointUnloadNotes(
     }
     if (e.unloadUrl.includes('{model}') && !stillOnRecord) {
       return [
-        `Analyzer endpoint "${e.name}" shares this card, but Castwright has no model on record for it (none has run since Castwright started, or the ones that did were already unloaded or reported gone), so its Unload URL had no model name to use — if the server still holds a model, unload it on the server, or use an Unload URL without "{model}" if that server unloads everything at once.`,
+        `Analyzer endpoint "${e.name}" shares this card, but Castwright has no model on record for it (none has run since Castwright started, or the ones that did were already unloaded or reported gone), so its Unload URL had no model name to use — if the server still holds a model, unload it on the server${outside ? '' : ', or use an Unload URL without "{model}" if that server unloads everything at once'}.`,
       ];
     }
     return [];
