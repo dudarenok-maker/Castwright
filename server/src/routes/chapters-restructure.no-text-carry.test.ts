@@ -376,6 +376,66 @@ describe('restructure keeps a no-text chapter no-text (#3507)', () => {
   });
 });
 
+/* The owner's ruling (2026-12-04): only a merge survivor whose members are ALL no-text is kept out
+   of the restructure reset. Any merge or split involving a text chapter still resets into the
+   cache's pending set and `restructureResetChapterIds`. Read off the cache directly: for a confirmed
+   book GET /state filters an edits-carried survivor out of `unattributedChapterIds` regardless, so
+   the route-level view cannot tell a reset survivor from an unreset one. */
+describe('the restructure reset still covers a text chapter (#3507)', () => {
+  async function resetIds(): Promise<{ pending: number[]; reset: number[] }> {
+    const { loadAnalysisCache } = await import('../store/analysis-cache.js');
+    const cache = await loadAnalysisCache(MANUSCRIPT_ID);
+    return {
+      pending: cache.pendingAttributionChapterIds ?? [],
+      reset: cache.restructureResetChapterIds ?? [],
+    };
+  }
+
+  it('merge [1, 2] (both text): the survivor 1 is reset', async () => {
+    const res = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [1, 2] });
+    expect(res.status).toBe(200);
+    const { pending, reset } = await resetIds();
+    expect(pending).toContain(1);
+    expect(reset).toContain(1);
+  });
+
+  it('merge [3, 4] (no-text + analysed text): the survivor 3 is reset', async () => {
+    const res = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [3, 4] });
+    expect(res.status).toBe(200);
+    const { pending, reset } = await resetIds();
+    expect(pending).toContain(3);
+    expect(reset).toContain(3);
+  });
+
+  it('split of chapter 1: both halves [1, 2] are reset', async () => {
+    const res = await request(app)
+      .post(`/api/books/${bookId}/chapters/split`)
+      .send({ chapterId: 1, afterSentenceId: 1 });
+    expect(res.status).toBe(200);
+    const { pending, reset } = await resetIds();
+    expect(pending).toEqual(expect.arrayContaining([1, 2]));
+    expect(reset).toEqual(expect.arrayContaining([1, 2]));
+  });
+
+  it('merge of two no-text chapters: the survivor is NOT reset', async () => {
+    const { saveAnalysisCache } = await import('../store/analysis-cache.js');
+    const edits = JSON.parse(readFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), 'utf8')) as {
+      sentences: Array<{ chapterId: number }>;
+    };
+    edits.sentences = edits.sentences.filter((s) => s.chapterId !== 4);
+    writeFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), JSON.stringify(edits));
+    await saveAnalysisCache(MANUSCRIPT_ID, {
+      stage1: { characters: [], chapters: [] },
+      chapters: { 1: [sentence(1, 1, 'Alpha first.')], 2: [sentence(2, 1, 'Beta first.')], 3: [], 4: [] },
+    } as never);
+    const res = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [3, 4] });
+    expect(res.status).toBe(200);
+    const { pending, reset } = await resetIds();
+    expect(pending).not.toContain(3);
+    expect(reset).not.toContain(3);
+  });
+});
+
 /* A book whose every included chapter is no-text has zero sentences in
    manuscript-edits.json. `rebuildCacheFromEdits` used to clear the whole cache
    on zero sentences in replace mode, before the carry could apply: the `[]`
