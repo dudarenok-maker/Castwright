@@ -11,7 +11,8 @@
    The busy registry guards the OTHER destructive interaction: a re-analysis
    rewrites the whole cast.json, so it must not run concurrently with a bulk
    design (which writes per-character overrides). Analysis ref-counts its busy
-   state (a main + a subset job can coexist); design is single-job-per-book.
+   state (a main + a subset job can coexist); design holds one bulk flag and a
+   count of live single designs per book (#5182).
    Everything keys on `bookDir` — the one identifier both routes hold (the
    analysis route works in manuscriptId, the design routes in bookId, but both
    resolve a bookDir).
@@ -78,7 +79,9 @@ const analysisBusy = new Map<string, number>(); // bookDir → ref count (main +
 const reviewBusy = new Map<string, number>(); // bookDir → ref count (script-review runs)
 /** Which design holds the flag: the bulk "Design full cast" job or a single voice design (#5001). */
 export type DesignKind = 'bulk' | 'single';
-const designBusy = new Map<string, DesignKind>(); // bookDir of an active design job -> its kind
+/* bookDir -> its live design claims: the one bulk flag and the count of single designs (#5182).
+   An entry exists only while at least one of the two holds. */
+const designBusy = new Map<string, { bulk: boolean; single: number }>();
 
 export function markAnalysisBusy(bookDir: string): void {
   analysisBusy.set(bookDir, (analysisBusy.get(bookDir) ?? 0) + 1);
@@ -97,27 +100,43 @@ export function _analysisBusyCountForTests(bookDir: string): number {
   return analysisBusy.get(bookDir) ?? 0;
 }
 
+/** `'bulk'` sets the book's bulk flag; `'single'` adds one to its count of single designs. */
 export function markDesignBusy(bookDir: string, kind: DesignKind = 'bulk'): void {
-  designBusy.set(bookDir, kind);
+  const entry = designBusy.get(bookDir) ?? { bulk: false, single: 0 };
+  if (kind === 'bulk') entry.bulk = true;
+  else entry.single += 1;
+  designBusy.set(bookDir, entry);
 }
-export function clearDesignBusy(bookDir: string): void {
-  designBusy.delete(bookDir);
+/** `'single'` releases one single design; `'bulk'` clears the bulk flag; no kind removes every
+    claim on the book. */
+export function clearDesignBusy(bookDir: string, kind?: DesignKind): void {
+  const entry = designBusy.get(bookDir);
+  if (!entry) return;
+  if (kind === 'single') entry.single = Math.max(0, entry.single - 1);
+  else if (kind === 'bulk') entry.bulk = false;
+  if (kind === undefined || (!entry.bulk && entry.single === 0)) designBusy.delete(bookDir);
 }
-/** The kind of design live for this book, or undefined when none is. */
+/** The kind of design live for this book (`'bulk'` wins over `'single'`), or undefined when none is. */
 export function designBusyKind(bookDir: string): DesignKind | undefined {
-  return designBusy.get(bookDir);
+  const entry = designBusy.get(bookDir);
+  if (!entry) return undefined;
+  return entry.bulk ? 'bulk' : 'single';
+}
+/** #5182 — test-only: the live single-design count. */
+export function _singleDesignCountForTests(bookDir: string): number {
+  return designBusy.get(bookDir)?.single ?? 0;
 }
 export function isDesignBusy(bookDir: string): boolean {
   return designBusy.has(bookDir);
 }
 
-/** True when ANY book has a bulk voice-design job in flight. Used by the
+/** True when ANY book has a voice-design job in flight. Used by the
     accelerator-profile switch (AMD phase 2) to refuse a venv rebuild mid-design. */
 export function isAnyDesignBusy(): boolean {
   return designBusy.size > 0;
 }
 
-/** True when a bulk design is live for some book OTHER than `bookDir`. The
+/** True when a design is live for some book OTHER than `bookDir`. The
     persona pre-pass marks ITS book busy before probing, so the self-exclusion
     matters — `isAnyDesignBusy()` would always be true for the running job. */
 export function isOtherBookDesignBusy(bookDir: string): boolean {
