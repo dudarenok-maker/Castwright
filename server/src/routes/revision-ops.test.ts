@@ -195,6 +195,10 @@ function entry(chapterId: number, id: string) {
     origin: 'server',
   };
 }
+/* An entry as a Phase 3 commit records it: it carries both takes' ids. */
+function stampedEntry(chapterId: number, id: string) {
+  return { ...entry(chapterId, id), takeId: 'bbbbbbbbbbbbbbbb', previousTakeId: 'aaaaaaaaaaaaaaaa' };
+}
 function seed(pending: unknown[]): void {
   writeFileSync(
     revisionsPath,
@@ -279,10 +283,10 @@ describe('POST …/revisions/:revisionId/accept', () => {
   });
 
   /* R3-5 + R6-8 (#4321): the entry's migration promotes the lone previous take
-     and drops the entry, so the accept finds it gone and records nothing. */
+     and drops a stamped entry, so the accept finds it gone and records nothing. */
   it('live gone but .previous exists: the previous take is promoted before the accept, never discarded', async () => {
     writeFileSync(prev(), 'PREV');
-    seed([entry(1, 'r1')]);
+    seed([stampedEntry(1, 'r1')]);
     const res = await accept('r1');
     expect(res.status).toBe(409);
     expect(res.body.error).toBe('revision_gone');
@@ -292,11 +296,24 @@ describe('POST …/revisions/:revisionId/accept', () => {
     expect(disk().timeline).toEqual({});
   });
 
+  /* Owner decision 2026-12-05 (PR #5220): a server-written entry with no stamps is
+     Accepted with nothing to discard; the promotion does not drop it first. */
+  it('live gone but .previous exists: an unstamped server entry is accepted over the promoted take', async () => {
+    writeFileSync(prev(), 'PREV');
+    seed([entry(1, 'r1')]);
+    const res = await accept('r1');
+    expect(res.status).toBe(200);
+    expect(res.body.timeline['1']).toMatchObject([{ id: 'r1', eventKind: 'accepted' }]);
+    expect(readFileSync(live(), 'utf8')).toBe('PREV');
+    expect(existsSync(prev())).toBe(false);
+    expect(disk().pending).toEqual([]);
+  });
+
   /* R6-8 (#4321): a promotion that still owes its entry drop is replayed first,
      so the accept never acts on the stale entry. */
   it('a promotion whose entry drop keeps failing answers the curated 500 and records nothing', async () => {
     writeFileSync(prev(), 'PREV');
-    seed([entry(1, 'r1')]);
+    seed([stampedEntry(1, 'r1')]);
     const before = readFileSync(revisionsPath, 'utf8');
     failRevisionsWrite.value = true;
     const { FS_FAILURE_REQUEST_ERROR } = await import('../workspace/file-lock.js');
@@ -912,7 +929,8 @@ describe('lazy migration at Accept / Reject (#4339)', () => {
     expect(chapterNow()).toMatchObject({ audioRenderedAt: 'T-A', duration: '00:12' });
   });
 
-  /* R3-5 + R6-8 (#4321): the promotion drops the entry, so the accept finds it gone. */
+  /* R3-5 (#4321) + owner decision 2026-12-05: the promotion keeps an entry with no
+     stamps, so the accept records it with nothing to discard. */
   it('Accept in the orphan-segments shape (no live audio): state.json is stamped from the promoted take, not the orphan segments', async () => {
     patchChapter({ audioRenderedAt: 'T-A', duration: '0:12', audioQa: { score: 0.9 } });
     writeFileSync(seg(), JSON.stringify({ durationSec: 20, synthesizedAt: 'T-B' }));
@@ -922,8 +940,8 @@ describe('lazy migration at Accept / Reject (#4339)', () => {
 
     const res = await accept('r1');
 
-    expect(res.status).toBe(409);
-    expect(res.body.error).toBe('revision_gone');
+    expect(res.status).toBe(200);
+    expect(res.body.timeline['1']).toMatchObject([{ id: 'r1', eventKind: 'accepted' }]);
     expect(JSON.parse(readFileSync(seg(), 'utf8')).synthesizedAt).toBe('T-A');
     expect(chapterNow()).toMatchObject({ audioRenderedAt: 'T-A', duration: '00:12' });
   });

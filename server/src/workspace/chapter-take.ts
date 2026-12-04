@@ -3425,14 +3425,15 @@ async function finishRestoredTake(
       recorded = false;
     }
     /* `dropEntry` (R6-8): a promotion changed which take is live, so the pending
-       entry no longer pairs the live and previous takes. It is dropped even when
-       the stamp failed. A failed drop keeps the journal at `stamp`, so the next
+       entry no longer pairs the live and previous takes, except one with no stamps
+       at all (it pairs nothing; Accept records it, owner decision 2026-12-05). It
+       is dropped even when the stamp failed. A failed drop keeps the journal at `stamp`, so the next
        replay drops it. Reject's own restore keeps the entry: its `rejected`
        record removes it. */
     if (journal.promotion) {
       try {
         const chapters = await chapterRefs(handle.bookDir, journal.chapter);
-        await dropPendingForChapter(handle.bookDir, chapters, journal.chapter.id);
+        await dropPendingForChapter(handle.bookDir, chapters, journal.chapter.id, { keepUnstamped: true });
       } catch (err) {
         park(err);
         recorded = false;

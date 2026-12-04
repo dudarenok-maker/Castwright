@@ -277,9 +277,10 @@ describe('reconcileSlug step 6: R3-5 promotion', () => {
   });
 });
 
-/* A server entry with no render stamps: it stays visible whichever take
-   `state.json` describes, so only a drop removes it. */
-const ENTRY = {
+/* A server-written entry with no render stamps at all (owner decision
+   2026-12-05, PR #5220): it is Accepted with nothing to discard, so the
+   promotion never drops it. */
+const UNSTAMPED = {
   id: 'r1',
   chapterId: 3,
   characterId: 'narrator',
@@ -289,16 +290,27 @@ const ENTRY = {
   origin: 'server',
 };
 
+/* A Phase 3 entry pairing B (live, lost) with A: it stays visible after A is
+   promoted (`previousRenderedAt`), so only a drop removes it. */
+const ENTRY = {
+  ...UNSTAMPED,
+  chapterUuid: 'uuid-3',
+  renderedAt: B_AT,
+  takeId: B,
+  previousTakeId: A,
+  previousRenderedAt: A_AT,
+};
+
 const revisionsPath = (book: Seeded): string => join(book.bookDir, '.audiobook', 'revisions.json');
 
-function seedEntry(book: Seeded): void {
+function seedEntry(book: Seeded, entry: object = ENTRY): void {
   writeFileSync(
     revisionsPath(book),
     JSON.stringify({
       schema: 1,
       fileId: '000000000000001-aaaaaaaa',
       rev: 3,
-      pending: [ENTRY],
+      pending: [entry],
       dismissed: [],
       acceptedSelections: {},
       timeline: {},
@@ -329,6 +341,16 @@ describe("the promotion's dropEntry (R6-8)", () => {
 
     expectAIsLive(book);
     expect(revisionsOnDisk(book)).toEqual({ ids: [], timeline: {} });
+  });
+
+  it('keeps a server-written entry with no stamps at all, which Accept records with nothing to discard', async () => {
+    const book = seed({ ...orphanLiveB(), ...previousA() });
+    seedEntry(book, UNSTAMPED);
+
+    await reconcile(book);
+
+    expectAIsLive(book);
+    expect(revisionsOnDisk(book)).toEqual({ ids: ['r1'], timeline: {} });
   });
 
   it('keeps the journal past the stamp when the drop fails, and the next replay drops the entry', async () => {

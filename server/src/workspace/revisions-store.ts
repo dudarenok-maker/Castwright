@@ -377,15 +377,22 @@ export async function recordPending(
   });
 }
 
+/** `keepUnstamped`: an entry with no `takeId` and no `renderedAt` is left alone.
+    It pairs no two takes, so a promotion that changed which take is live does not
+    invalidate it, and Accept records it with nothing to discard (owner decision
+    2026-12-05, PR #5220). */
 export async function dropPendingForChapter(
   bookDir: string,
   chapters: readonly ChapterRef[],
   chapterId: number,
+  { keepUnstamped = false }: { keepUnstamped?: boolean } = {},
 ): Promise<RevisionsFile> {
   return withKeyLock(revisionsLockKey(bookDir), async () => {
     const file = await load(bookDir, chapters);
-    if (!file.pending.some((p) => p.chapterId === chapterId)) return file;
-    return save(bookDir, { ...file, pending: file.pending.filter((p) => p.chapterId !== chapterId) });
+    const drops = (p: StoredRevision): boolean =>
+      p.chapterId === chapterId && !(keepUnstamped && p.takeId === undefined && p.renderedAt === undefined);
+    if (!file.pending.some(drops)) return file;
+    return save(bookDir, { ...file, pending: file.pending.filter((p) => !drops(p)) });
   });
 }
 
