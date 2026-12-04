@@ -1,0 +1,232 @@
+/* Compact stage-2 output (#2366, plan 298).
+
+   In the compact shape the model names a speaker and copies the first few words
+   of each sentence-segment; the server cuts the text out of the body it already
+   holds. This module is that cut. It is pure: no I/O, no model calls.
+
+   Every rule fails in the same direction. A reply that breaks one is rejected
+   whole, for the caller to repeat in the full-text shape; nothing here repairs a
+   reply. */
+
+import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
+import type { SentenceOutput, Stage2CompactOutput, Stage2Output } from '../handoff/schemas.js';
+import { AUDIO_TAGS } from '../parsers/audio-tags.js';
+import { buildNormalizedMap } from './dialogue-structure/aligner.js';
+import { countSentencesHeuristic } from './sentence-progress.js';
+import { words } from './stage2-coverage.js';
+
+export type CompactRejectReason =
+  | 'empty-anchor'
+  | 'anchor-not-found'
+  | 'anchor-mid-word'
+  | 'anchor-ambiguous'
+  | 'leading-gap'
+  | 'segment-spans-lines'
+  | 'end-missing'
+  | 'too-few-segments';
+
+export type CompactRehydrateResult =
+  | { ok: true; sentences: SentenceOutput[] }
+  | { ok: false; reason: CompactRejectReason; detail: string };
+
+/* The model writes `confidence` only below the UI's low-confidence line. */
+const DEFAULT_CONFIDENCE = 0.9;
+const LOW_CONFIDENCE_BELOW = 0.75;
+/* V8: segments ÷ heuristic sentence count. A starting value, to be calibrated
+   from shadow records. */
+const MIN_SEGMENT_RATIO = 0.6;
+
+const TAG = `\\[(?:${AUDIO_TAGS.join('|')})\\]`;
+const TAG_RUN_RE = new RegExp(`${TAG}\\s*`, 'gi');
+const TRAILING_TAG_RE = new RegExp(`${TAG}\\s*$`, 'i');
+
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+const WORD_TOKEN_RE = /[\p{L}\p{N}]+(?:[’'][\p{L}\p{N}]+)*/gu;
+
+const cutTags = (text: string) => text.replace(TAG_RUN_RE, '');
+
+/** The body as anchors are matched against it: tag runs cut out, then the
+    aligner's normaliser, with both offset maps composed back to raw offsets. */
+function buildHaystack(body: string) {
+  const kept: number[] = [];
+  let stripped = '';
+  let from = 0;
+  const keep = (to: number) => {
+    for (let i = from; i < to; i++) kept.push(i);
+    stripped += body.slice(from, to);
+  };
+  for (const tag of body.matchAll(TAG_RUN_RE)) {
+    keep(tag.index);
+    from = tag.index + tag[0].length;
+  }
+  keep(body.length);
+  const map = buildNormalizedMap(stripped);
+  return {
+    text: map.text,
+    rawStart: (at: number) => kept[map.rawStart[at]],
+    rawEnd: (end: number) => kept[map.rawEnd[end - 1] - 1] + 1,
+  };
+}
+
+const isMidWord = (text: string, at: number) => at > 0 && WORD_CHAR.test(text[at - 1]);
+
+/** Whether the non-word, non-space character at `at` opens what follows it.
+    Brackets and opening-only quotes always do. A dash, or a glyph that closes a
+    quote in some language, does so only when it does not hang off the text
+    before it: `"Go,"she` keeps its closing quote. */
+function isOpeningMark(body: string, at: number): boolean {
+  const c = body[at];
+  if ('([{（¿¡「『„‚'.includes(c)) return true;
+  /* “ and ‘ close a German „…“ / ‚…‘ pair; « closes a reversed »…« pair. */
+  if (c === '“' && !body.includes('„')) return true;
+  if (c === '‘' && !body.includes('‚')) return true;
+  if (c === '«' && !/»\p{L}/u.test(body)) return true;
+  if (!/["'“”‘’«»\-–—]/.test(c)) return false;
+  return at === 0 || /\s/.test(body[at - 1]) || isOpeningMark(body, at - 1);
+}
+
+/** The boundary rule: move a segment's start left from its anchor's match over
+    tags and opening marks, so they stay with the words they introduce. It never
+    crosses a word, and never passes `floor` (the previous anchor's end). */
+function boundaryFor(body: string, matchStart: number, floor: number): number {
+  let at = matchStart;
+  for (;;) {
+    const before = body.slice(floor, at);
+    const tag = TRAILING_TAG_RE.exec(before);
+    if (tag) {
+      at = floor + before.slice(0, tag.index).trimEnd().length;
+      continue;
+    }
+    if (at > floor && !/\s/.test(body[at - 1]) && !WORD_CHAR.test(body[at - 1])) {
+      if (isOpeningMark(body, at - 1)) {
+        at -= 1;
+        continue;
+      }
+    }
+    break;
+  }
+  const lineStart = at === 0 ? 0 : body.lastIndexOf('\n', at - 1) + 1;
+  return WORD_CHAR.test(body.slice(lineStart, at)) ? at : Math.max(lineStart, floor);
+}
+
+const reject = (reason: CompactRejectReason, detail: string): CompactRehydrateResult => ({
+  ok: false,
+  reason,
+  detail,
+});
+
+/** Rebuild full sentences from a compact reply and the body the model was given.
+    Segments tile the body, so every word of it lands in exactly one sentence. */
+export function rehydrateCompactStage2(
+  body: string,
+  chapterId: number,
+  compact: Stage2CompactOutput,
+): CompactRehydrateResult {
+  const { segments } = compact;
+  if (segments.length === 0) return reject('too-few-segments', 'the reply holds no segment');
+
+  const haystack = buildHaystack(body);
+  const matches: Array<{ anchor: string; at: number }> = [];
+  let cursor = 0;
+  for (const [i, segment] of segments.entries()) {
+    const label = `segment ${i + 1} ${JSON.stringify(segment.start)}`;
+    const anchor = buildNormalizedMap(segment.start).text;
+    if (!anchor || !segment.who.trim()) return reject('empty-anchor', label);
+    const at = haystack.text.indexOf(anchor, cursor);
+    if (at === -1) return reject('anchor-not-found', label);
+    if (isMidWord(haystack.text, at)) return reject('anchor-mid-word', label);
+    matches.push({ anchor, at });
+    cursor = at + anchor.length;
+  }
+
+  for (const [i, { anchor, at }] of matches.entries()) {
+    const segmentEnd = matches[i + 1]?.at ?? haystack.text.length;
+    for (
+      let again = haystack.text.indexOf(anchor, at + 1);
+      again !== -1 && again + anchor.length <= segmentEnd;
+      again = haystack.text.indexOf(anchor, again + 1)
+    ) {
+      if (!isMidWord(haystack.text, again)) {
+        return reject('anchor-ambiguous', `segment ${i + 1} ${JSON.stringify(segments[i].start)}`);
+      }
+    }
+  }
+
+  const boundaries = matches.map((match, i) => {
+    const previous = matches[i - 1];
+    const floor = previous ? haystack.rawEnd(previous.at + previous.anchor.length) : 0;
+    return boundaryFor(body, haystack.rawStart(match.at), floor);
+  });
+  if (words(body.slice(0, boundaries[0])).length > 0) {
+    return reject('leading-gap', body.slice(0, boundaries[0]));
+  }
+
+  const slices = boundaries.map((boundary, i) =>
+    body.slice(i === 0 ? 0 : boundary, boundaries[i + 1]),
+  );
+  for (const [i, slice] of slices.entries()) {
+    if (slice.split('\n').filter((line) => words(line).length > 0).length > 1) {
+      return reject('segment-spans-lines', `segment ${i + 1} ${JSON.stringify(slice)}`);
+    }
+  }
+
+  const endWords = words(compact.end ?? '');
+  const tail = (text: string) => words(text).slice(-endWords.length).join(' ');
+  const wanted = endWords.join(' ');
+  if (!wanted || tail(body) !== wanted || tail(slices[slices.length - 1]) !== wanted) {
+    return reject('end-missing', JSON.stringify(compact.end ?? null));
+  }
+
+  const expected = countSentencesHeuristic(body);
+  if (segments.length < MIN_SEGMENT_RATIO * expected) {
+    return reject(
+      'too-few-segments',
+      `${segments.length} segments for about ${expected} sentences`,
+    );
+  }
+
+  return {
+    ok: true,
+    sentences: segments.map((segment, i) => {
+      const { emotion } = extractInlineEmotion(slices[i], segment.emotion);
+      /* The text comes from the slice with each tag AND its trailing space cut,
+         so `"[excited] Run` reads `"Run`, not `" Run`. */
+      const { text } = extractInlineEmotion(cutTags(slices[i]));
+      return {
+        id: i + 1,
+        chapterId,
+        characterId: segment.who,
+        text,
+        confidence: segment.confidence ?? DEFAULT_CONFIDENCE,
+        ...(emotion ? { emotion } : {}),
+      };
+    }),
+  };
+}
+
+/** The first (or last) `count` words of `text`, copied with their punctuation;
+    the whole text when it holds no more than that. */
+function wordRun(text: string, count: number, from: 'start' | 'end'): string {
+  const tokens = [...text.matchAll(WORD_TOKEN_RE)];
+  if (tokens.length <= count) return text;
+  if (from === 'end') return text.slice(tokens[tokens.length - count].index);
+  const last = tokens[count - 1];
+  return text.slice(0, last.index + last[0].length);
+}
+
+/** The compact reply a model would owe for a full-text one. Used by the tests
+    and the offline replay. */
+export function toCompact(full: Stage2Output, anchorWords: number): Stage2CompactOutput {
+  const texts = full.sentences.map((s) => cutTags(s.text).trim());
+  return {
+    segments: full.sentences.map((s, i) => ({
+      who: s.characterId,
+      start: wordRun(texts[i], anchorWords, 'start'),
+      ...(s.confidence !== undefined && s.confidence < LOW_CONFIDENCE_BELOW
+        ? { confidence: s.confidence }
+        : {}),
+      ...(s.emotion ? { emotion: s.emotion } : {}),
+    })),
+    end: wordRun(texts.join(' '), anchorWords, 'end'),
+  };
+}

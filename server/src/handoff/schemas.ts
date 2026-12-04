@@ -173,6 +173,27 @@ export const stage2Schema = z
    whole-manuscript shape (none today). */
 export const stage2ChapterSchema = stage2Schema;
 
+/* #2366 (plan 298) — the compact stage-2 reply: a speaker plus the opening words
+   of each sentence-segment, and the section's last words. The server cuts the
+   text out of the body (analyzer/stage2-compact.ts). No `.min()` on the strings:
+   the Gemini schema adapter would drop it, so the rebuild checks non-empty on
+   every engine instead. */
+export const stage2CompactSchema = z
+  .object({
+    segments: z.array(
+      z
+        .object({
+          who: z.string(),
+          start: z.string(),
+          confidence: z.number().min(0).max(1).optional(),
+          emotion: z.enum(EMOTIONS).optional(),
+        })
+        .strict(),
+    ),
+    end: z.string(),
+  })
+  .strict();
+
 /* fs-33 — the emotion-only backfill pass. The analyzer reads a chapter's
    already-attributed sentences and returns ONLY {sentenceId, emotion} for the
    sentences it assigns a delivery emotion. Strict: no `characterId`/`text` —
@@ -203,6 +224,7 @@ export type Stage1Output = z.infer<typeof stage1Schema>;
 export type Stage1ChapterOutput = z.infer<typeof stage1ChapterSchema>;
 export type Stage2Output = z.infer<typeof stage2Schema>;
 export type Stage2ChapterOutput = z.infer<typeof stage2ChapterSchema>;
+export type Stage2CompactOutput = z.infer<typeof stage2CompactSchema>;
 export type CharacterOutput = z.infer<typeof characterSchema>;
 export type SentenceOutput = z.infer<typeof sentenceSchema>;
 export type EmotionAnnotationOutput = z.infer<typeof emotionAnnotationSchema>;
