@@ -197,7 +197,10 @@ export function rehydrateCompactStage2(
   const endWords = words(compact.end ?? '');
   const tail = (text: string) => words(text).slice(-endWords.length).join(' ');
   const wanted = endWords.join(' ');
-  if (!wanted || tail(body) !== wanted || tail(slices[slices.length - 1]) !== wanted) {
+  /* The last slice runs to the end of the body, so its words are always a suffix of
+     the body's; the body-tail check alone covers it, and a last sentence shorter
+     than `end` is still accepted. */
+  if (!wanted || tail(body) !== wanted) {
     return reject('end-missing', JSON.stringify(compact.end ?? null), body.length);
   }
 

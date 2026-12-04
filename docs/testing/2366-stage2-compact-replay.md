@@ -57,11 +57,11 @@ is the shadow run's job.
 
 ### Read V7 with this in mind
 
-The derived reply's `end` is the last four words of the whole reply, and V7 also
-requires the last segment to contain them. When the last of several sentences is
-shorter than the anchor length (a chapter ending `said Anton.`), the call is
-rejected as `end-missing` although every sentence was located. This follows from the wire shape and rule V7 as plan 298 words them.
-Before reading a V7 count as a model fault, check the examples for this case.
+The derived reply's `end` is the last four words of the whole reply, and V7
+requires the body to finish with exactly those words. A last sentence shorter
+than the anchor length (a chapter ending `said Anton.`) is accepted: the last
+segment runs to the end of the body, so nothing more is asked of it. A V7 count
+therefore means `end` really differs from the body's tail.
 
 ## Worked example: the fixture
 

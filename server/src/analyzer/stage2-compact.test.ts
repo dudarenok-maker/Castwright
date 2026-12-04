@@ -214,8 +214,18 @@ describe('rehydrateCompactStage2: rejects', () => {
     expect(reasonOf(coalfallBody, compact as Stage2CompactOutput)).toBe('end-missing');
   });
 
-  it('end-missing: the last segment is shorter than end', () => {
-    expect(reasonOf('We wait.\nBegin.', compactOf(['We wait.', 'Begin.'], 'wait Begin'))).toBe(
+  it('accepts a reply whose last segment is shorter than end', () => {
+    expect(reasonOf('We wait.\nBegin.', compactOf(['We wait.', 'Begin.'], 'wait Begin'))).toBe('ok');
+    expect(
+      reasonOf(
+        '"Are you coming with us tonight?" he asked.\n"No."',
+        compactOf(['"Are you coming with us tonight?" he asked.', '"No."'], 'he asked No'),
+      ),
+    ).toBe('ok');
+  });
+
+  it('end-missing: end names words the body does not finish with', () => {
+    expect(reasonOf('We wait.\nBegin.', compactOf(['We wait.', 'Begin.'], 'We wait'))).toBe(
       'end-missing',
     );
   });

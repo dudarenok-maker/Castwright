@@ -195,7 +195,7 @@ rehydrateCompactStage2(body, chapterId, compact) ->
 | V4 | the anchor text does not occur a second time inside its own segment (between its match and the next anchor's match); a repeat that starts in the middle of a word does not count | `anchor-ambiguous` |
 | V5 | no word precedes the first segment's boundary | `leading-gap` |
 | V6 | no segment carries words on two different lines. A line is the paragraph unit the structure parser and `sourceSpeechHalfCount` already use (`stage2-coverage.ts:248-250`) | `segment-spans-lines` |
-| V7 | the word tokens of `end` equal the body's last word tokens, compared with the coverage guard's `words()` the way `endingPresent` is (`stage2-coverage.ts:326-327`), and the last segment contains them | `end-missing` |
+| V7 | the word tokens of `end` equal the body's last word tokens, compared with the coverage guard's `words()` the way `endingPresent` is (`stage2-coverage.ts:326-327`). The last segment runs to the end of the body, so its words are a suffix of the body's and need no separate check; a correct reply whose last sentence is shorter than `end` is accepted | `end-missing` |
 | V8 | segment count is at least 0.6 of `countSentencesHeuristic(body)` (`sentence-progress.ts:10-14`). The 0.6 is a starting value, calibrated from the shadow records before the default changes | `too-few-segments` |
 
 "Word" everywhere above means a `words()` token (`stage2-coverage.ts:116`, exported for this), so tags and punctuation never count.
