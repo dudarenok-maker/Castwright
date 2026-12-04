@@ -87,8 +87,9 @@ runs last, after everything else is evicted.
 
 ### A6 (discharged 2026-12-04 (#4926), removed from the register) + A7 · Bulk voice-design recycle resilience (plan 200) + Design full cast (plan 195) — steps 1–3
 
-> **Criteria source:** rows A6 and A7 (the `### A6 ·` and `### A7 ·` headings) in
+> **Criteria source:** row A7 (the `### A7 ·` heading) in
 > [`onbox-acceptance-register.md`](onbox-acceptance-register.md#group-a--the-gpu-box);
+> A6 is no longer in the register (discharged in #4926, removed by `f440fdc5`);
 > ship notes in
 > `docs/features/200-bulk-design-recycle-resilience.md` and
 > `docs/features/195-design-full-cast.md`.
