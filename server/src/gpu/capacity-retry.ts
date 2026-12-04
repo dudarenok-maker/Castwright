@@ -34,6 +34,7 @@ import {
 } from './sidecar-health-gate.js';
 import {
   inFlightDesignMintCounts,
+  inFlightSpliceCount,
   isGenerationKnownActive,
   isRepairOnlyKnownActive,
   type QuietPollState,
@@ -360,6 +361,9 @@ export interface CapacityRetryOpts {
       for the default `describeBlockers`; defaults to the leaf gate's
       `isRepairOnlyKnownActive`. */
   isRepairOnlyKnownActive?: () => boolean;
+  /** #5162 — injected splice/QA repair count for the default `describeBlockers`;
+      defaults to the leaf gate's `inFlightSpliceCount`. */
+  inFlightRepairCount?: () => number;
   /** #4533 — injected in-flight design / mint counts for the default
       `describeBlockers`; defaults to the leaf gate's `inFlightDesignMintCounts`. */
   inFlightDesignMint?: () => { design: number; mint: number };
@@ -403,6 +407,7 @@ interface BlockerMessageContext {
   isKokoroPreloadOn: () => boolean;
   isGenerationKnownActive: () => boolean;
   isRepairOnlyKnownActive: () => boolean;
+  inFlightRepairCount: () => number;
   isRenderSynth: boolean;
   /** #5000 — the refused op's engine, so a Coqui op is never told to stop Coqui. */
   engine?: string;
@@ -431,6 +436,7 @@ async function defaultDescribeBlockers(
     isKokoroPreloadOn: defaultIsKokoroPreloadOn,
     isGenerationKnownActive,
     isRepairOnlyKnownActive,
+    inFlightRepairCount: inFlightSpliceCount,
     isRenderSynth: false,
     inFlightDesignMint: inFlightDesignMintCounts,
   },
@@ -452,6 +458,7 @@ async function defaultDescribeBlockers(
       kokoroPreload: health.kokoroLoaded ? ctx.isKokoroPreloadOn() : false,
       generationActive: ctx.isGenerationKnownActive(),
       repairOnly: ctx.isRepairOnlyKnownActive(),
+      repairCount: ctx.inFlightRepairCount(),
       blockedOpIsRender: ctx.isRenderSynth,
       blockedEngine: ctx.engine,
       qwenLoaded: health.qwenLoaded,
@@ -547,6 +554,7 @@ export async function withCapacityRetry(
     isKokoroPreloadOn: opts.isKokoroPreloadOn ?? defaultIsKokoroPreloadOn,
     isGenerationKnownActive: opts.isGenerationKnownActive ?? isGenerationKnownActive,
     isRepairOnlyKnownActive: opts.isRepairOnlyKnownActive ?? isRepairOnlyKnownActive,
+    inFlightRepairCount: opts.inFlightRepairCount ?? inFlightSpliceCount,
     isRenderSynth: opts.isRenderSynth === true,
     engine: opts.engine,
     inFlightDesignMint: opts.inFlightDesignMint ?? inFlightDesignMintCounts,

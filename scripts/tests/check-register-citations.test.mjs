@@ -50,7 +50,7 @@ function spawnCli(args, cliPath) {
   // the real index.
   return spawnSync(process.execPath, [cliPath, ...args], {
     encoding: 'utf8',
-    timeout: 60000,
+    timeout: 600000, // hang backstop for one CLI spawn, not a performance assertion: 60 s and 300 s both expired under load (#4983)
     windowsHide: true,
     env: cliPath === CLI_PATH ? process.env : scrubGitEnvForThrowawayRepo(),
   });
