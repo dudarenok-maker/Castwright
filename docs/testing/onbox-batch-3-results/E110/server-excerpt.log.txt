@@ -1,0 +1,220 @@
+[A flash-lite measured | stage 1] 2026-11-29 16:26:57.097 [analysis] request received manuscript="mns_GXf6UrkMEk" model="(saved/default)" fresh=true
+[A flash-lite measured | stage 1] 2026-11-29 16:26:57.115 [analysis] start manuscript="mns_GXf6UrkMEk" engine=gemini model="gemini-3.5-flash-lite"
+[A flash-lite measured | stage 1] 2026-11-29 16:26:57.151 [analysis] mns=mns_GXf6UrkMEk phase=0 Discarded cached progress — starting from scratch.
+[A flash-lite measured | stage 1] 2026-11-29 16:26:57.194 [analysis] mns=mns_GXf6UrkMEk phase=0 Manuscript: 3,720 words, 19,911 characters, 1 chapter
+[A flash-lite measured | stage 1] 2026-11-29 16:26:57.195 [analysis] mns=mns_GXf6UrkMEk phase=0 Estimated total time: ~1m 59s (refined after stage 1)
+[A flash-lite measured | stage 1] 2026-11-29 16:26:57.203 [analysis] mns=mns_GXf6UrkMEk phase=0 Detecting cast chapter-by-chapter across 1 chapter via Gemini 3.5 Flash Lite…
+[A flash-lite measured | stage 1] 2026-11-29 16:26:57.205 [analysis] mns=mns_GXf6UrkMEk phase=0 Running 1 chapter cast-detection with up to 2 in parallel.
+[A flash-lite measured | stage 1] 2026-11-29 16:26:57.207 [analysis] mns=mns_GXf6UrkMEk phase=0 Chapter 1/1 cast — Chapter One (19,911 chars) via Gemini 3.5 Flash Lite…
+[A flash-lite measured | stage 1] 2026-11-29 16:26:57.210 [analysis] mns=mns_GXf6UrkMEk phase=1 Attributing 1 chapter with Gemini 3.5 Flash Lite…
+[A flash-lite measured | stage 1] 2026-11-29 16:26:57.211 [analysis] mns=mns_GXf6UrkMEk phase=1 Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+[A flash-lite measured | stage 1] 2026-11-29 16:26:57.212 [analysis] mns=mns_GXf6UrkMEk phase=1 Running 1 chapter with up to 2 in parallel.
+[A flash-lite measured | stage 1] 2026-11-29 16:27:07.594 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=5631 firstAnswerMs=5631 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 1] 2026-11-29 16:27:07.610 [analysis] mns=mns_GXf6UrkMEk phase=0 Chapter 1: stage-1 missed tagged speaker(s) Sela — retrying detection (attempt 2).
+[A flash-lite measured | stage 1] 2026-11-29 16:27:22.194 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=4602 firstAnswerMs=4602 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 1] 2026-11-29 16:27:22.215 [analysis] mns=mns_GXf6UrkMEk phase=0 Chapter 1/1 cast done — 13 characters in 25s
+[A flash-lite measured | stage 1] 2026-11-29 16:27:22.221 [analysis] mns=mns_GXf6UrkMEk phase=0 Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+[A flash-lite measured | stage 1] 2026-11-29 16:27:22.229 [analysis] mns=mns_GXf6UrkMEk phase=0 Dropped 1 fabricated quote on wren (e.g. "I never sigh, who sighed.").
+[A flash-lite measured | stage 1] 2026-11-29 16:27:22.230 [analysis] mns=mns_GXf6UrkMEk phase=0 Dropped 1 fabricated quote on maerin (e.g. "Pell Hollis, you woke half the valley over a hay wagon in th…").
+[A flash-lite measured | stage 1] 2026-11-29 16:27:22.231 [analysis] mns=mns_GXf6UrkMEk phase=0 Dropped 2 fabricated quotes on father-lessom (e.g. "Is it right, do you think? Bells are for souls. I don't know…").
+[A flash-lite measured | stage 1] 2026-11-29 16:27:22.232 [analysis] mns=mns_GXf6UrkMEk phase=0 Quote-match tiers: verbatim=11, terminal-punct=3, segments=8.
+[A flash-lite measured | stage 1] 2026-11-29 16:27:22.234 [analysis] mns=mns_GXf6UrkMEk phase=0 Dropped 1 character with no surviving evidence (Father Lessom) — verifier killed every attributed quote.
+[A flash-lite measured | stage 1] 2026-11-29 16:27:22.348 [analysis] mns=mns_GXf6UrkMEk phase=0 Detected 12 characters: Narrator, Master Oduvan, Wren, Maerin, Coalfall, Pell Hollis, Widow Casper, Brann Weir, Berrin Weir, Ivo, Sela, Hart
+[A flash-lite measured | stage 1] 2026-11-29 16:27:22.350 [analysis] mns=mns_GXf6UrkMEk phase=0 1 chapter identified in 25s
+[A flash-lite measured | stage 1] 2026-11-29 16:27:22.351 [analysis] mns=mns_GXf6UrkMEk phase=1 Chapter 1/1 — held back 25s to preserve 10-chapter roster lag.
+[A flash-lite measured | stage 2] 2026-11-29 16:27:22.353 [analysis] mns=mns_GXf6UrkMEk phase=1 Chapter 1/1 — Chapter One (19,911 chars, ~2m 6s) via Gemini 3.5 Flash Lite…
+[A flash-lite measured | stage 2] 2026-11-29 16:28:30.309 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1362 firstAnswerMs=1362 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:29:40.560 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=7148 firstAnswerMs=7148 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:29:47.108 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=6514 firstAnswerMs=6514 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:29:53.363 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:01.625 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1300 firstAnswerMs=1300 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:15.235 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=6366 firstAnswerMs=6366 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:20.987 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=4769 firstAnswerMs=4769 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:28.932 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=7299 firstAnswerMs=7299 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:30.535 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1198 firstAnswerMs=1198 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:36.677 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=5560 firstAnswerMs=5560 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:38.841 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=2153 firstAnswerMs=2153 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:42.096 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=2907 firstAnswerMs=2907 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:43.384 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1106 firstAnswerMs=1106 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:45.488 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1904 firstAnswerMs=1904 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:47.236 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1659 firstAnswerMs=1659 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:54.674 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1845 firstAnswerMs=1845 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:31:57.739 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=3004 firstAnswerMs=3004 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:32:06.138 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=4113 firstAnswerMs=4113 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.205 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=2781 firstAnswerMs=2781 thoughtPartsBeforeAnswer=0
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.216 [analysis:structure] ch=1 aligned=99% confirmed=190 corrected=76 flagged=4 unresolved=137 escalated=13 escalationAccepted=4
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.220 [analysis] mns=mns_GXf6UrkMEk phase=1 Chapter 1/1 — attributed in 3 sections.
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.221 [analysis] mns=mns_GXf6UrkMEk phase=1 Chapter 1/1 — ⚠ attribution may be incomplete (Duplicated block — 29 consecutive sentences repeat earlier ones at offset 314 (repeat-loop).); kept the best take and flagged the chapter for retry.
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.255 [analysis] mns=mns_GXf6UrkMEk phase=1 Chapter 1/1 done — 407 sentences in 4m 47s
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.255 [analysis] mns=mns_GXf6UrkMEk phase=1 Attribution: peaked at 0 concurrent analyzer calls (K=2).
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.256 [analysis] mns=mns_GXf6UrkMEk phase=1 Attributed 407 sentences across 1 chapter
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.256 [analysis] mns=mns_GXf6UrkMEk phase=1 Narrator: 190 lines
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.256 [analysis] mns=mns_GXf6UrkMEk phase=1 Master Oduvan: 56 lines
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.257 [analysis] mns=mns_GXf6UrkMEk phase=1 Coalfall: 55 lines
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.257 [analysis] mns=mns_GXf6UrkMEk phase=1 Maerin: 25 lines
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.257 [analysis] mns=mns_GXf6UrkMEk phase=2 No library matches yet (voice library matching is not wired up for this slice).
+[A flash-lite measured | stage 2] 2026-11-29 16:32:09.661 [analysis] main run drained manuscript=mns_GXf6UrkMEk
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:35.604 [analysis] request received manuscript="mns_1O_1tsaB47" model="(saved/default)" fresh=true
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:35.632 [analysis] start manuscript="mns_1O_1tsaB47" engine=gemini model="gemini-3.5-flash-lite"
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:35.664 [analysis] mns=mns_1O_1tsaB47 phase=0 Discarded cached progress — starting from scratch.
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:35.708 [analysis] mns=mns_1O_1tsaB47 phase=0 Manuscript: 3,720 words, 19,911 characters, 1 chapter
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:35.708 [analysis] mns=mns_1O_1tsaB47 phase=0 Estimated total time: ~1m 59s (refined after stage 1)
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:35.744 [analysis] mns=mns_1O_1tsaB47 phase=0 Detecting cast chapter-by-chapter across 1 chapter via Gemini 3.5 Flash Lite…
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:35.748 [analysis] mns=mns_1O_1tsaB47 phase=0 Running 1 chapter cast-detection with up to 2 in parallel.
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:35.750 [analysis] mns=mns_1O_1tsaB47 phase=0 Chapter 1/1 cast — Chapter One (19,911 chars) via Gemini 3.5 Flash Lite…
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:35.755 [analysis] mns=mns_1O_1tsaB47 phase=1 Attributing 1 chapter with Gemini 3.5 Flash Lite…
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:35.755 [analysis] mns=mns_1O_1tsaB47 phase=1 Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:35.756 [analysis] mns=mns_1O_1tsaB47 phase=1 Running 1 chapter with up to 2 in parallel.
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:41.461 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1423 firstAnswerMs=1423 thoughtPartsBeforeAnswer=0
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:41.464 [analysis] mns=mns_1O_1tsaB47 phase=0 Chapter 1: stage-1 missed tagged speaker(s) Sela — retrying detection (attempt 2).
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:47.016 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1304 firstAnswerMs=1304 thoughtPartsBeforeAnswer=0
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:47.020 [analysis] mns=mns_1O_1tsaB47 phase=0 ⚠ Chapter 1: roster-coverage guard auto-added 1 missing speaker (Sela×1) — stage-1 dropped them despite dialogue tags.
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:47.028 [analysis] mns=mns_1O_1tsaB47 phase=0 Chapter 1/1 cast done — 7 characters in 11s
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:47.029 [analysis] mns=mns_1O_1tsaB47 phase=0 Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:47.034 [analysis] mns=mns_1O_1tsaB47 phase=0 Dropped 1 fabricated quote on wren (e.g. "I never sigh, who sighed.").
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:47.035 [analysis] mns=mns_1O_1tsaB47 phase=0 Quote-match tiers: verbatim=8, terminal-punct=0, segments=3.
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:47.036 [analysis] mns=mns_1O_1tsaB47 phase=0 Kept 1 evidenceless character the prose still tags as a speaker (Sela) — verifier killed every quote but the dialogue tags prove they speak.
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:47.107 [analysis] mns=mns_1O_1tsaB47 phase=0 Detected 7 characters: Narrator, Master Oduvan, Wren, Maerin, Coalfall, Pell Hollis, Sela
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:47.107 [analysis] mns=mns_1O_1tsaB47 phase=0 1 chapter identified in 11s
+[X flash-lite extra (mis-selected, paused) | stage 1] 2026-11-29 16:32:47.108 [analysis] mns=mns_1O_1tsaB47 phase=1 Chapter 1/1 — held back 11s to preserve 10-chapter roster lag.
+[X flash-lite extra (mis-selected, paused) | stage 2] 2026-11-29 16:32:47.109 [analysis] mns=mns_1O_1tsaB47 phase=1 Chapter 1/1 — Chapter One (19,911 chars, ~57s) via Gemini 3.5 Flash Lite…
+[X flash-lite extra (mis-selected, paused) | stage 2] 2026-11-29 16:33:36.922 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1005 firstAnswerMs=1005 thoughtPartsBeforeAnswer=0
+[X flash-lite extra (mis-selected, paused) | stage 2] 2026-11-29 16:34:33.436 [gemini] stream-timing model=gemini-3.5-flash-lite firstChunkMs=1260 firstAnswerMs=1260 thoughtPartsBeforeAnswer=0
+[X flash-lite extra (mis-selected, paused) | stage 2] 2026-11-29 16:34:33.439 [analysis] aborted mns_1O_1tsaB47 (paused or displaced)
+[X flash-lite extra (mis-selected, paused) | stage 2] 2026-11-29 16:34:33.444 [analysis] main run drained manuscript=mns_1O_1tsaB47
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:03.778 [analysis] request received manuscript="mns_sFra3v7B4h" model="gemma-4-31b-it" fresh=true
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:03.798 [analysis] start manuscript="mns_sFra3v7B4h" engine=gemini model="gemma-4-31b-it"
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:03.831 [analysis] mns=mns_sFra3v7B4h phase=0 Discarded cached progress — starting from scratch.
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:03.841 [analysis] mns=mns_sFra3v7B4h phase=0 Manuscript: 3,720 words, 19,911 characters, 1 chapter
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:03.842 [analysis] mns=mns_sFra3v7B4h phase=0 Estimated total time: ~1m 59s (refined after stage 1)
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:03.856 [analysis] mns=mns_sFra3v7B4h phase=0 Detecting cast chapter-by-chapter across 1 chapter via Gemma 4 31B…
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:03.857 [analysis] mns=mns_sFra3v7B4h phase=0 Running 1 chapter cast-detection with up to 2 in parallel.
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:03.857 [analysis] mns=mns_sFra3v7B4h phase=0 Chapter 1/1 cast — Chapter One (19,911 chars) via Gemma 4 31B…
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:03.858 [analysis] mns=mns_sFra3v7B4h phase=1 Attributing 1 chapter with Gemma 4 31B…
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:03.859 [analysis] mns=mns_sFra3v7B4h phase=1 Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:03.859 [analysis] mns=mns_sFra3v7B4h phase=1 Running 1 chapter with up to 2 in parallel.
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:05.369 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:35:48.954 [analysis] mns=mns_sFra3v7B4h phase=0 Chapter 1/1 — no response from Gemma 4 31B in 45s, still waiting.
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:36:05.199 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:36:33.973 [analysis] mns=mns_sFra3v7B4h phase=0 Chapter 1/1 — no response from Gemma 4 31B in 1m 30s, still waiting.
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:37:19.391 [analysis] mns=mns_sFra3v7B4h phase=0 Chapter 1/1 — no response from Gemma 4 31B in 2m 16s, still waiting.
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:37:42.302 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=38185 firstAnswerMs=none thoughtPartsBeforeAnswer=2
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:37:42.304 [analysis] mns=mns_sFra3v7B4h phase=0 ❌ Chapter 1/1 cast FAILED — Chapter One: Gemma 4 31B returned 503 (UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:37:42.304 [analysis] mns=mns_sFra3v7B4h phase=0 Continuing without chapter 1 in the cast roster (2m 38s spent). Re-run analysis to retry.
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:37:42.314 [analysis] mns=mns_sFra3v7B4h phase=0 Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:37:42.315 [analysis] mns=mns_sFra3v7B4h phase=0 Phase 0 paused — 1 chapter still needs cast detection (see ❌ lines above). Phase 1 won't start until every chapter has a roster — retry below or re-run analysis.
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:37:42.316 [analysis] mns=mns_sFra3v7B4h phase=1 Attribution: peaked at 0 concurrent analyzer calls (K=2).
+[B1 gemma attempt 1 | stage 1] 2026-11-29 16:37:42.318 [analysis] main run drained manuscript=mns_sFra3v7B4h
+[C 3.6-flash measured | stage 1] 2026-11-29 16:37:57.464 [analysis] request received manuscript="mns_qRgQjzBZXc" model="gemini-3.6-flash" fresh=true
+[C 3.6-flash measured | stage 1] 2026-11-29 16:37:57.485 [analysis] start manuscript="mns_qRgQjzBZXc" engine=gemini model="gemini-3.6-flash"
+[C 3.6-flash measured | stage 1] 2026-11-29 16:37:57.520 [analysis] mns=mns_qRgQjzBZXc phase=0 Discarded cached progress — starting from scratch.
+[C 3.6-flash measured | stage 1] 2026-11-29 16:37:57.537 [analysis] mns=mns_qRgQjzBZXc phase=0 Manuscript: 3,720 words, 19,911 characters, 1 chapter
+[C 3.6-flash measured | stage 1] 2026-11-29 16:37:57.537 [analysis] mns=mns_qRgQjzBZXc phase=0 Estimated total time: ~1m 59s (refined after stage 1)
+[C 3.6-flash measured | stage 1] 2026-11-29 16:37:57.557 [analysis] mns=mns_qRgQjzBZXc phase=0 Detecting cast chapter-by-chapter across 1 chapter via Gemini 3.6 Flash…
+[C 3.6-flash measured | stage 1] 2026-11-29 16:37:57.558 [analysis] mns=mns_qRgQjzBZXc phase=0 Running 1 chapter cast-detection with up to 2 in parallel.
+[C 3.6-flash measured | stage 1] 2026-11-29 16:37:57.559 [analysis] mns=mns_qRgQjzBZXc phase=0 Chapter 1/1 cast — Chapter One (19,911 chars) via Gemini 3.6 Flash…
+[C 3.6-flash measured | stage 1] 2026-11-29 16:37:57.560 [analysis] mns=mns_qRgQjzBZXc phase=1 Attributing 1 chapter with Gemini 3.6 Flash…
+[C 3.6-flash measured | stage 1] 2026-11-29 16:37:57.561 [analysis] mns=mns_qRgQjzBZXc phase=1 Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+[C 3.6-flash measured | stage 1] 2026-11-29 16:37:57.562 [analysis] mns=mns_qRgQjzBZXc phase=1 Running 1 chapter with up to 2 in parallel.
+[C 3.6-flash measured | stage 1] 2026-11-29 16:39:08.464 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=42723 firstAnswerMs=56468 thoughtPartsBeforeAnswer=11
+[C 3.6-flash measured | stage 1] 2026-11-29 16:39:08.488 [analysis] mns=mns_qRgQjzBZXc phase=0 Chapter 1/1 cast done — 13 characters in 1m 11s
+[C 3.6-flash measured | stage 1] 2026-11-29 16:39:08.490 [analysis] mns=mns_qRgQjzBZXc phase=0 Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+[C 3.6-flash measured | stage 1] 2026-11-29 16:39:08.496 [analysis] mns=mns_qRgQjzBZXc phase=0 Dropped 1 fabricated quote on maerin (e.g. "Pell Hollis, you woke half the valley over a hay wagon in th…").
+[C 3.6-flash measured | stage 1] 2026-11-29 16:39:08.497 [analysis] mns=mns_qRgQjzBZXc phase=0 Quote-match tiers: verbatim=16, terminal-punct=2, segments=7.
+[C 3.6-flash measured | stage 1] 2026-11-29 16:39:08.574 [analysis] mns=mns_qRgQjzBZXc phase=0 Detected 13 characters: Narrator, Wren, Oduvan, Maerin, Coalfall, Pell Hollis, Widow Casper, Brann, Berrin, Father Lessom, Ivo, Sela, Hart
+[C 3.6-flash measured | stage 1] 2026-11-29 16:39:08.575 [analysis] mns=mns_qRgQjzBZXc phase=0 1 chapter identified in 1m 11s
+[C 3.6-flash measured | stage 1] 2026-11-29 16:39:08.575 [analysis] mns=mns_qRgQjzBZXc phase=1 Chapter 1/1 — held back 1m 11s to preserve 10-chapter roster lag.
+[C 3.6-flash measured | stage 2] 2026-11-29 16:39:08.576 [analysis] mns=mns_qRgQjzBZXc phase=1 Chapter 1/1 — Chapter One (19,911 chars, ~5m 55s) via Gemini 3.6 Flash…
+[C 3.6-flash measured | stage 2] 2026-11-29 16:41:11.175 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=14044 firstAnswerMs=48463 thoughtPartsBeforeAnswer=25
+[C 3.6-flash measured | stage 2] 2026-11-29 16:42:21.891 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=2380 firstAnswerMs=34445 thoughtPartsBeforeAnswer=24
+[C 3.6-flash measured | stage 2] 2026-11-29 16:44:06.862 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=70382 firstAnswerMs=93718 thoughtPartsBeforeAnswer=20
+[C 3.6-flash measured | stage 2] 2026-11-29 16:45:58.250 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=68707 firstAnswerMs=109957 thoughtPartsBeforeAnswer=25
+[C 3.6-flash measured | stage 2] 2026-11-29 16:46:59.580 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=57191 firstAnswerMs=60437 thoughtPartsBeforeAnswer=4
+[C 3.6-flash measured | stage 2] 2026-11-29 16:47:56.863 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=52500 firstAnswerMs=57002 thoughtPartsBeforeAnswer=4
+[C 3.6-flash measured | stage 2] 2026-11-29 16:49:55.573 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=86813 firstAnswerMs=116669 thoughtPartsBeforeAnswer=18
+[C 3.6-flash measured | stage 2] 2026-11-29 16:51:43.283 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=101683 firstAnswerMs=106463 thoughtPartsBeforeAnswer=4
+[C 3.6-flash measured | stage 2] 2026-11-29 16:53:29.472 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=96181 firstAnswerMs=105553 thoughtPartsBeforeAnswer=7
+[C 3.6-flash measured | stage 2] 2026-11-29 16:53:57.673 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=1740 firstAnswerMs=27714 thoughtPartsBeforeAnswer=14
+[C 3.6-flash measured | stage 2] 2026-11-29 16:54:56.479 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=43915 firstAnswerMs=58417 thoughtPartsBeforeAnswer=9
+[C 3.6-flash measured | stage 2] 2026-11-29 16:55:24.421 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=21232 firstAnswerMs=27757 thoughtPartsBeforeAnswer=4
+[C 3.6-flash measured | stage 2] 2026-11-29 16:56:04.846 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=3092 firstAnswerMs=39628 thoughtPartsBeforeAnswer=20
+[C 3.6-flash measured | stage 2] 2026-11-29 16:56:48.993 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=2031 firstAnswerMs=43565 thoughtPartsBeforeAnswer=22
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:23.132 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=1891 firstAnswerMs=32878 thoughtPartsBeforeAnswer=16
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.023 [gemini] stream-timing model=gemini-3.6-flash firstChunkMs=1862 firstAnswerMs=4387 thoughtPartsBeforeAnswer=2
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.026 [analysis:structure] ch=1 aligned=99% confirmed=184 corrected=73 flagged=4 unresolved=122 escalated=13 escalationAccepted=1
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.030 [analysis] mns=mns_qRgQjzBZXc phase=1 Chapter 1/1 — attributed in 3 sections.
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.032 [analysis] mns=mns_qRgQjzBZXc phase=1 Chapter 1/1 — ⚠ attribution may be incomplete (Duplicated block — 15 consecutive sentences repeat earlier ones at offset 297 (repeat-loop).); kept the best take and flagged the chapter for retry.
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.075 [analysis] mns=mns_qRgQjzBZXc phase=1 Chapter 1/1 done — 383 sentences in 18m 19s
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.076 [analysis] mns=mns_qRgQjzBZXc phase=1 Attribution: peaked at 0 concurrent analyzer calls (K=2).
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.076 [analysis] mns=mns_qRgQjzBZXc phase=1 Attributed 383 sentences across 1 chapter
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.077 [analysis] mns=mns_qRgQjzBZXc phase=1 Narrator: 189 lines
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.078 [analysis] mns=mns_qRgQjzBZXc phase=1 Coalfall: 47 lines
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.078 [analysis] mns=mns_qRgQjzBZXc phase=1 Oduvan: 45 lines
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.078 [analysis] mns=mns_qRgQjzBZXc phase=1 Wren: 17 lines
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.079 [analysis] mns=mns_qRgQjzBZXc phase=2 No library matches yet (voice library matching is not wired up for this slice).
+[C 3.6-flash measured | stage 2] 2026-11-29 16:57:28.546 [analysis] main run drained manuscript=mns_qRgQjzBZXc
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:38.603 [analysis] request received manuscript="mns_2maoK96178" model="gemma-4-31b-it" fresh=true
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:38.634 [analysis] start manuscript="mns_2maoK96178" engine=gemini model="gemma-4-31b-it"
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:38.670 [analysis] mns=mns_2maoK96178 phase=0 Discarded cached progress — starting from scratch.
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:38.681 [analysis] mns=mns_2maoK96178 phase=0 Manuscript: 3,720 words, 19,911 characters, 1 chapter
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:38.681 [analysis] mns=mns_2maoK96178 phase=0 Estimated total time: ~1m 59s (refined after stage 1)
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:38.700 [analysis] mns=mns_2maoK96178 phase=0 Detecting cast chapter-by-chapter across 1 chapter via Gemma 4 31B…
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:38.701 [analysis] mns=mns_2maoK96178 phase=0 Running 1 chapter cast-detection with up to 2 in parallel.
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:38.701 [analysis] mns=mns_2maoK96178 phase=0 Chapter 1/1 cast — Chapter One (19,911 chars) via Gemma 4 31B…
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:38.702 [analysis] mns=mns_2maoK96178 phase=1 Attributing 1 chapter with Gemma 4 31B…
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:38.703 [analysis] mns=mns_2maoK96178 phase=1 Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:38.703 [analysis] mns=mns_2maoK96178 phase=1 Running 1 chapter with up to 2 in parallel.
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:57:39.818 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:58:23.853 [analysis] mns=mns_2maoK96178 phase=0 Chapter 1/1 — no response from Gemma 4 31B in 45s, still waiting.
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:58:55.067 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=16184 firstAnswerMs=none thoughtPartsBeforeAnswer=1
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 16:59:40.328 [analysis] mns=mns_2maoK96178 phase=0 Chapter 1/1 — no response from Gemma 4 31B in 45s, still waiting.
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 17:02:20.174 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=31775 firstAnswerMs=81381 thoughtPartsBeforeAnswer=75
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 17:02:20.195 [analysis] mns=mns_2maoK96178 phase=0 Chapter 1/1 cast done — 13 characters in 4m 41s
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 17:02:20.196 [analysis] mns=mns_2maoK96178 phase=0 Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 17:02:20.270 [analysis] mns=mns_2maoK96178 phase=0 Detected 13 characters: Narrator, Master Oduvan, Wren, Maerin, Coalfall, Pell Hollis, Widow Casper, Brann Weir, Berrin Weir, Father Lessom, Ivo, Sela, Hart
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 17:02:20.271 [analysis] mns=mns_2maoK96178 phase=0 1 chapter identified in 4m 42s
+[B2 gemma attempt 2 (fresh) | stage 1] 2026-11-29 17:02:20.271 [analysis] mns=mns_2maoK96178 phase=1 Chapter 1/1 — held back 4m 42s to preserve 10-chapter roster lag.
+[B2 gemma attempt 2 (fresh) | stage 2] 2026-11-29 17:02:20.272 [analysis] mns=mns_2maoK96178 phase=1 Chapter 1/1 — Chapter One (19,911 chars, ~23m 28s) via Gemma 4 31B…
+[B2 gemma attempt 2 (fresh) | stage 2] 2026-11-29 17:02:30.373 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=9459 firstAnswerMs=none thoughtPartsBeforeAnswer=1
+[B2 gemma attempt 2 (fresh) | stage 2] 2026-11-29 17:02:33.011 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B2 gemma attempt 2 (fresh) | stage 2] 2026-11-29 17:03:22.180 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B2 gemma attempt 2 (fresh) | stage 2] 2026-11-29 17:03:22.191 [analysis] main run drained manuscript=mns_2maoK96178
+[B3 gemma resume 1 | stage 1] 2026-11-29 17:03:38.073 [analysis] request received manuscript="mns_2maoK96178" model="gemma-4-31b-it" fresh=false
+[B3 gemma resume 1 | stage 1] 2026-11-29 17:03:38.091 [analysis] start manuscript="mns_2maoK96178" engine=gemini model="gemma-4-31b-it"
+[B3 gemma resume 1 | stage 1] 2026-11-29 17:03:38.146 [analysis] mns=mns_2maoK96178 phase=0 Manuscript: 3,720 words, 19,911 characters, 1 chapter
+[B3 gemma resume 1 | stage 1] 2026-11-29 17:03:38.147 [analysis] mns=mns_2maoK96178 phase=0 Estimated total time: ~1m 59s (refined after stage 1)
+[B3 gemma resume 1 | stage 1] 2026-11-29 17:03:38.185 [analysis] mns=mns_2maoK96178 phase=0 Resuming — Phase 0 already complete (13 characters cached).
+[B3 gemma resume 1 | stage 1] 2026-11-29 17:03:38.290 [analysis] mns=mns_2maoK96178 phase=1 Attributing 1 chapter with Gemma 4 31B…
+[B3 gemma resume 1 | stage 1] 2026-11-29 17:03:38.290 [analysis] mns=mns_2maoK96178 phase=1 Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+[B3 gemma resume 1 | stage 1] 2026-11-29 17:03:38.291 [analysis] mns=mns_2maoK96178 phase=1 Running 1 chapter with up to 2 in parallel.
+[B3 gemma resume 1 | stage 2] 2026-11-29 17:03:38.291 [analysis] mns=mns_2maoK96178 phase=1 Chapter 1/1 — Chapter One (19,911 chars, ~1m 40s) via Gemma 4 31B…
+[B3 gemma resume 1 | stage 2] 2026-11-29 17:03:39.352 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B3 gemma resume 1 | stage 2] 2026-11-29 17:05:06.109 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B3 gemma resume 1 | stage 2] 2026-11-29 17:05:10.800 [analysis] main run drained manuscript=mns_2maoK96178
+[B4 gemma resume 2 | stage 1] 2026-11-29 17:05:34.392 [analysis] request received manuscript="mns_2maoK96178" model="gemma-4-31b-it" fresh=false
+[B4 gemma resume 2 | stage 1] 2026-11-29 17:05:34.421 [analysis] start manuscript="mns_2maoK96178" engine=gemini model="gemma-4-31b-it"
+[B4 gemma resume 2 | stage 1] 2026-11-29 17:05:34.499 [analysis] mns=mns_2maoK96178 phase=0 Manuscript: 3,720 words, 19,911 characters, 1 chapter
+[B4 gemma resume 2 | stage 1] 2026-11-29 17:05:34.499 [analysis] mns=mns_2maoK96178 phase=0 Estimated total time: ~1m 59s (refined after stage 1)
+[B4 gemma resume 2 | stage 1] 2026-11-29 17:05:34.575 [analysis] mns=mns_2maoK96178 phase=0 Resuming — Phase 0 already complete (13 characters cached).
+[B4 gemma resume 2 | stage 1] 2026-11-29 17:05:34.741 [analysis] mns=mns_2maoK96178 phase=1 Attributing 1 chapter with Gemma 4 31B…
+[B4 gemma resume 2 | stage 1] 2026-11-29 17:05:34.742 [analysis] mns=mns_2maoK96178 phase=1 Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+[B4 gemma resume 2 | stage 1] 2026-11-29 17:05:34.742 [analysis] mns=mns_2maoK96178 phase=1 Running 1 chapter with up to 2 in parallel.
+[B4 gemma resume 2 | stage 2] 2026-11-29 17:05:34.743 [analysis] mns=mns_2maoK96178 phase=1 Chapter 1/1 — Chapter One (19,911 chars, ~1m 40s) via Gemma 4 31B…
+[B4 gemma resume 2 | stage 2] 2026-11-29 17:05:37.432 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B4 gemma resume 2 | stage 2] 2026-11-29 17:05:40.024 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B4 gemma resume 2 | stage 2] 2026-11-29 17:06:45.347 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B4 gemma resume 2 | stage 2] 2026-11-29 17:06:45.387 [analysis] main run drained manuscript=mns_2maoK96178
+[B5 gemma resume 3 | stage 1] 2026-11-29 17:06:53.324 [analysis] request received manuscript="mns_2maoK96178" model="gemma-4-31b-it" fresh=false
+[B5 gemma resume 3 | stage 1] 2026-11-29 17:06:53.339 [analysis] start manuscript="mns_2maoK96178" engine=gemini model="gemma-4-31b-it"
+[B5 gemma resume 3 | stage 1] 2026-11-29 17:06:53.380 [analysis] mns=mns_2maoK96178 phase=0 Manuscript: 3,720 words, 19,911 characters, 1 chapter
+[B5 gemma resume 3 | stage 1] 2026-11-29 17:06:53.385 [analysis] mns=mns_2maoK96178 phase=0 Estimated total time: ~1m 59s (refined after stage 1)
+[B5 gemma resume 3 | stage 1] 2026-11-29 17:06:53.403 [analysis] mns=mns_2maoK96178 phase=0 Resuming — Phase 0 already complete (13 characters cached).
+[B5 gemma resume 3 | stage 1] 2026-11-29 17:06:53.577 [analysis] mns=mns_2maoK96178 phase=1 Attributing 1 chapter with Gemma 4 31B…
+[B5 gemma resume 3 | stage 1] 2026-11-29 17:06:53.578 [analysis] mns=mns_2maoK96178 phase=1 Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+[B5 gemma resume 3 | stage 1] 2026-11-29 17:06:53.578 [analysis] mns=mns_2maoK96178 phase=1 Running 1 chapter with up to 2 in parallel.
+[B5 gemma resume 3 | stage 2] 2026-11-29 17:06:53.579 [analysis] mns=mns_2maoK96178 phase=1 Chapter 1/1 — Chapter One (19,911 chars, ~1m 40s) via Gemma 4 31B…
+[B5 gemma resume 3 | stage 2] 2026-11-29 17:14:39.157 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=16719 firstAnswerMs=192639 thoughtPartsBeforeAnswer=266
+[B5 gemma resume 3 | stage 2] 2026-11-29 17:14:40.813 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B5 gemma resume 3 | stage 2] 2026-11-29 17:14:43.043 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+[B5 gemma resume 3 | stage 2] 2026-11-29 17:16:08.008 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=28148 firstAnswerMs=none thoughtPartsBeforeAnswer=1
+[B5 gemma resume 3 | stage 2] 2026-11-29 17:16:08.023 [analysis] main run drained manuscript=mns_2maoK96178

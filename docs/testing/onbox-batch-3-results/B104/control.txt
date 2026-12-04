@@ -1,0 +1,13 @@
+--- control A: one character appended to wren.voiceStyle: exit=1
+DIFF  wren.voiceStyle: before="A female teenager with a medium pitch and steady, mid-paced cadence, possessing a clear, breathy timbre and an earnest emotional register for expressive charac after="A female teenager with a medium pitch and steady, mid-paced cadence, possessing a clear, breathy timbre and an earnest emotional register for expressive charac
+RESULT: 1 designed-voice difference(s)
+--- control B: maerin.overrideTtsVoices deleted (the voice-strip class): exit=1
+DIFF  maerin.overrideTtsVoices: before={"qwen":{"name":"qwen-c52cec715f5642f7af0c8","variants":{"whisper":{"name":"qwen-c52cec715f5642f7af0c8__whisper"},"excited":{"name":"qwen-c52cec715f5642f7af0c8_ after=<absent>
+RESULT: 1 designed-voice difference(s)
+--- control C: one byte flipped in a copy of qwen-dcf959bc701d4e90acd84.pt: exit=1
+DIFF  voice file qwen/qwen-dcf959bc701d4e90acd84.pt: before=d2ea1694497c0f76 after=c6a02c6b1244347f
+RESULT: 1 designed-voice difference(s)
+--- baseline before vs before: exit=0
+RESULT: designed-voice diff is EMPTY
+CONTROL: the diff can fail (3/3 flagged) and passes on identical input
+exit=0

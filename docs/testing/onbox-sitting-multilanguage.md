@@ -1,7 +1,7 @@
 # On-box sitting pack — multi-language render + ASR content-QA (D2, A27)
 
 > **Sitting pack** for wave 2 of `#2435`, step 7 of the `#2453` chain. Covers
-> register rows **D2, A27** (D1 discharged 2026-09-07 and E4 discharged
+> register rows **D2, A27** (A27 discharged 2026-12-04 (#4926), removed from the register; D1 discharged 2026-09-07 and E4 discharged
 > 2026-09-06, both removed from the register, retired, not reused; their
 > sections below are kept for the historical run record) — non-English ASR content-QA calibration,
 > zh/ja placeholder voice design, sidecar auto-scaled RAM/VRAM recycle
@@ -70,7 +70,7 @@ render on the same process** — E4 targets the CPU device explicitly and does
 not contend for VRAM, but starting it only after D1 is safely queued avoids
 two renders racing to write the same `render-integrity` state.
 
-### A27 · Sidecar auto-scaled RAM/VRAM recycle thresholds now actually apply on a fresh install ([#2179](https://github.com/dudarenok-maker/Castwright/issues/2179), PR [#2210](https://github.com/dudarenok-maker/Castwright/pull/2210))
+### A27 (discharged 2026-12-04 (#4926), removed from the register) · Sidecar auto-scaled RAM/VRAM recycle thresholds now actually apply on a fresh install ([#2179](https://github.com/dudarenok-maker/Castwright/issues/2179), PR [#2210](https://github.com/dudarenok-maker/Castwright/pull/2210))
 
 > **Criteria source:** `onbox-acceptance-register.md` A27 (`:2169-2209`).
 > Re-resolved 2026-08-20: `gh issue view 2179` → closed 2026-08-07T01:52:50Z;
@@ -89,7 +89,7 @@ two renders racing to write the same `render-integrity` state.
    thresholds — 70% of total physical RAM, 90% of the resident card's total
    VRAM (soft), 98% (hard) — rather than treating the absent vars as
    disabled.
-   - Result (RAM/VRAM ceilings logged at startup):
+   - Result (RAM/VRAM ceilings logged at startup): 2026-12-04, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved. Evidence: onbox-batch-3-results/A27/.
 2. **RAM ceiling — piggybacks on D1 below.** Once D1's four-language batch is
    underway, watch host committed RAM climb toward the ~70% ceiling. If the
    render alone does not reach it, add a synthetic host-memory hog alongside
@@ -103,8 +103,8 @@ two renders racing to write the same `render-integrity` state.
    recycle fires (not a mid-chapter hard exit). If the soft recycle doesn't
    relieve enough pressure, continue toward 98% and confirm the hard
    self-exit fires instead of an uncontrolled OOM.
-   - Result (soft recycle at 90%, chapter-boundary not mid-chapter):
-   - Result (hard restart at 98%, if reached):
+   - Result (soft recycle at 90%, chapter-boundary not mid-chapter): PASS 2026-12-04, 7881 MB reserved set `recycle_pending`; the same process finished the chapter and recycled at the boundary.
+   - Result (hard restart at 98%, if reached): PASS 2026-12-04, 8437 MB reserved against 8414: self-exit code 43, no out-of-memory error, chapter 4 resumed on the respawned process (not run to completion).
 4. **Thrash check.** Across D1/D2's ordinary batch peaks, confirm the auto
    thresholds do **not** fire routinely — a card sitting in the high-80s/90s%
    reserved as a normal batch peak should not trip a recycle storm now that

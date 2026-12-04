@@ -1,0 +1,25 @@
+voices heading "My voices" count: 1
+voices "Clone a voice" buttons: 1
+voices clone entry name visible: true
+CTA opens wizard: true
+FRESH LOAD drawer "Or use a voice from My voices" count: 0
+FRESH LOAD drawer save button count: 1
+FRESH LOAD voice-library requests: []
+drawer "Or use a voice from My voices" count: 1
+drawer my-voice button text: OE A1 throwaway clone
+drawer "Clone a voice" buttons: 0
+assign status: 200
+assign body: {"updated":1,"written":["qwen","coqui"]}
+drawer error: (none)
+drawer save button text: Save to my voices
+promote status: 201
+promote body: {"voiceUuid":"vnoH9kwoKzpcLeqQXwr2h","name":"Wren","provenance":"designed","tags":[],"pinned":false,"persona":"A female teenager with a medium pitch and steady, mid-paced cadence, possessing a clear, breathy timbre and an earnest emotional register for expressive character dialogue.","engines":{"qwen":{"status":"ready","baseModel":"Qwen/Qwen3-TTS-12Hz-0.6B-Base"}},"promotedFrom":{"bookId":"castwright__coalfall-saga__the-coalfall-commission","characterId":"wren"},"createdAt":"2026-12-04T04:16:51.379Z","updatedAt":"2026-12-04T04:16:51.379Z"}
+drawer error: (none)
+advanced headings: ["Advanced configuration","Analyzer request controls"]
+advanced body length: 29919
+advanced body matches /voice library/i: null
+advanced body matches /voices\.library/i: null
+--- voice-library responses seen by browser
+GET /api/voice-library -> 200
+POST /api/voice-library/cdc8006a-bf7b-4a04-b0cf-d021321e2bc4/assign -> 200
+POST /api/voice-library/promote -> 201

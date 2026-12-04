@@ -1,0 +1,7 @@
+HTTP/1.1 400 Bad Request
+date: Fri, 04 Dec 2026 04:30:02 GMT
+server: uvicorn
+content-length: 51
+content-type: application/json
+
+{"detail":"X-Sample-Rate header (>0) is required."}

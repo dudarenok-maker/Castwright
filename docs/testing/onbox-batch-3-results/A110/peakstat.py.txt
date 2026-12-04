@@ -1,0 +1,9 @@
+import csv, sys, datetime
+S = sys.argv[1]
+for n in sys.argv[2:]:
+    rows = [r for r in csv.reader(open(f'{S}/{n}-gpu.csv')) if len(r) == 3 and r[1].strip().endswith('MiB')]
+    used = [int(r[1].split()[0]) for r in rows]
+    ts = [datetime.datetime.strptime(r[0], '%Y/%m/%d %H:%M:%S.%f') for r in rows]
+    gaps = [(b - a).total_seconds() for a, b in zip(ts, ts[1:])]
+    pk = max(used); i = used.index(pk)
+    print(n, 'samples', len(used), 'rate_hz %.1f max_gap_s %.3f' % (len(gaps) / sum(gaps), max(gaps)), 'baseline', used[0], 'peak', pk, 'at', rows[i][0], 'delta', pk - used[0], 'settled', used[-1])
