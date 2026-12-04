@@ -269,8 +269,11 @@ export class GeminiTransport implements ChatTransport {
       req.reasoning === undefined
         ? config
         : mergeGeminiThinkingConfig(config, reasoningWireFragment('gemini', { model: this.model }, req.reasoning));
-    /* #3084 P27, A3 — one flag, read from the thinkingConfig this request actually sends: a
-       thoughtsTokenCount is reasoning evidence only when the wire asked for thoughts. */
+    /* #3084 P27, A3 — one flag, read from the thinkingConfig this request actually sends. It gates
+       the bare usage.reasoningTokens we report. A reported thoughtsTokenCount that comes with a thought
+       part makes an empty finish a reasoning overflow at any level (#4851: the model thought, whatever
+       level was requested — see usageReportsThoughts); a count with no thought part still counts only
+       when this flag is set. */
     const includeThoughts =
       (sentConfig.thinkingConfig as { includeThoughts?: unknown } | undefined)?.includeThoughts === true;
 
@@ -289,6 +292,9 @@ export class GeminiTransport implements ChatTransport {
     let firstChunkMs: number | null = null;
     let firstAnswerMs: number | null = null;
     let thoughtPartsBeforeAnswer = 0;
+    /* #4851 — empty thought parts count only if this attempt's usage reports thought tokens, on any chunk. */
+    let emptyThoughtPartsBeforeAnswer = 0;
+    let usageReportsThoughts = false;
 
     const signals: AbortSignal[] = [watchdog.signal, ceiling];
     if (req.signal) signals.push(req.signal);
@@ -360,6 +366,7 @@ export class GeminiTransport implements ChatTransport {
       let finishReason: string | undefined;
       let promptBlockReason: string | undefined;
       let reasoningSeen = false;
+      let emptyThoughtSeen = false;
 
       const iterator = (stream as AsyncIterable<GeminiChunk>)[Symbol.asyncIterator]();
       while (true) {
@@ -371,17 +378,21 @@ export class GeminiTransport implements ChatTransport {
         armIdleTimer(buf !== '');
         const chunk = next.value;
 
-        /* Thought parts → reasoningSeen, but never enter the text buffer. */
-        const parts = chunk.candidates?.[0]?.content?.parts;
-        if (parts) {
-          for (const p of parts) {
-            if (p.thought) reasoningSeen = true;
-          }
-        }
-
         if (firstChunkMs === null) firstChunkMs = Date.now() - requestStartedAt;
-        if (!buf) {
-          thoughtPartsBeforeAnswer += (chunk.candidates?.[0]?.content?.parts ?? []).filter((p) => p.thought === true).length;
+
+        /* #4851 — a thought part is reasoning evidence (reasoningSeen, and the
+           count before the answer) only when its text is non-empty, or when this
+           attempt's usage reports thought tokens: at reasoning `off` Gemma still
+           streams an empty placeholder. Thought text never enters the buffer. */
+        for (const p of chunk.candidates?.[0]?.content?.parts ?? []) {
+          if (p.thought !== true) continue;
+          if ((p.text ?? '') !== '') {
+            reasoningSeen = true;
+            if (!buf) thoughtPartsBeforeAnswer += 1;
+          } else {
+            emptyThoughtSeen = true;
+            if (!buf) emptyThoughtPartsBeforeAnswer += 1;
+          }
         }
 
         const usage = chunk.usageMetadata;
@@ -393,6 +404,7 @@ export class GeminiTransport implements ChatTransport {
         }
         if (usage?.thoughtsTokenCount && Number.isFinite(usage.thoughtsTokenCount)) {
           thoughtsTokenCount = usage.thoughtsTokenCount;
+          usageReportsThoughts ||= usage.thoughtsTokenCount > 0;
         }
 
         const chunkFinish = chunk.candidates?.[0]?.finishReason;
@@ -467,9 +479,12 @@ export class GeminiTransport implements ChatTransport {
       const resultUsage: TransportResult['usage'] = {};
       if (promptTokenCount !== undefined) resultUsage.inputTokens = promptTokenCount;
       if (candidatesTokenCount !== undefined) resultUsage.outputTokens = candidatesTokenCount;
-      /* #3084 P27 — a thoughtsTokenCount is reasoning evidence only on a request
-         whose wire asked for thoughts (Gemma at its default or `off` asks for none,
-         so its empty MAX_TOKENS keeps the #528 split recovery). */
+      /* #3084 P27 — usage.reasoningTokens is reported only on a request whose wire asked
+         for thoughts. That is a reporting gate, not the overflow gate (#4851): at the default
+         or `off` Gemma still sends an empty thought placeholder first, and a reported
+         thoughtsTokenCount alongside it is reasoning evidence (reasoningSeen below), so its
+         empty MAX_TOKENS is an overflow. Without the placeholder (or without a count) it
+         keeps the #528 split recovery. */
       if (includeThoughts && thoughtsTokenCount !== undefined) {
         resultUsage.reasoningTokens = thoughtsTokenCount;
       }
@@ -508,7 +523,7 @@ export class GeminiTransport implements ChatTransport {
 
       return {
         text: buf,
-        reasoningSeen,
+        reasoningSeen: reasoningSeen || (emptyThoughtSeen && usageReportsThoughts),
         finish,
         finishReason:
           finishReason && finishReason !== 'STOP' && finishReason !== 'FINISH_REASON_UNSPECIFIED'
@@ -560,6 +575,7 @@ export class GeminiTransport implements ChatTransport {
     } finally {
       disarmIdleTimer();
       releaseAbortListener();
+      if (usageReportsThoughts) thoughtPartsBeforeAnswer += emptyThoughtPartsBeforeAnswer;
       /* #3084 P5 — one line per request attempt, for on-box tuning of the
          thinking window. Counts and timings only: never request or response
          content. */

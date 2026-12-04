@@ -2,6 +2,7 @@
 
 **What's new in 1.16.0**
 
+- **A voice you're designing now gets time to finish when another book reaches its Coqui voices.** Before Castwright makes room on the graphics card for those voices, it now waits up to three minutes for a voice design that is still being made. If that takes longer than three minutes, the book carries on and the unfinished voice can still fail. (#4568)
 - **Fewer needless voice reloads between queued chapters in other languages.** On a book that isn't in English, Castwright now checks each waiting chapter against the voice engine it was queued with, so it is less likely to unload a Qwen voice model that chapter is about to need. If a waiting chapter was queued with an engine that can't speak the book's language, Castwright allows for the whole cast and still keeps the Qwen model that chapter will load. If it has no engine recorded at all, Castwright allows for the whole cast. (#4587)
 - **A paired phone can now only do the things a phone needs to do.** Until now, the access you hand a phone when you pair it opened the entire app — it could have deleted cover art or rewritten your cast just as easily as it played a chapter. A phone's access is now limited to the handful of things the companion app actually asks for: your library, covers, chapters, and your listening position. Nothing else. **One thing to know: this takes effect the first time you run this version, so every phone and browser you have already paired needs pairing once more, and the old pairings are cleared from Admin → LAN access on their own.** Your downloads and listening positions are untouched.
 - **A phone's pairing code now only pairs a phone.** Someone who photographs the code on your screen can no longer use it to get full access from a browser.
@@ -87,6 +88,7 @@
 - **Installing Qwen or Whisper from the app now works on installs that were updated in-app.** On those installs the install buttons could not find the voice engine setup and failed, and Castwright could misjudge what was already installed, including the first-time setup checklist wrongly calling a healthy voice engine runtime incomplete. They now look in the right place.
 - **The clone-a-voice step looks like the rest of the app.** Its tabs, fields and buttons are properly styled and easy to tap, and choosing your own voice now asks you to confirm that it is yours and that you consent. My voices now says "Own voice", "Family member" or "Child, as guardian" in plain words. The microphone now switches off if you change tab or close the wizard while recording, and pressing Record again while it is still starting does nothing.
 - **On small phones, the generation queue is in the menu now.** The queue button could slip off the side of the screen while a whole book was generating, so tap Generation queue in the menu to open it.
+- **With Gemma's reasoning turned off, a chapter reply that runs out of room is now split and retried** instead of stopping the analysis. Castwright no longer mistakes an empty placeholder from Google for reasoning.
 
 # Castwright 1.15.0
 

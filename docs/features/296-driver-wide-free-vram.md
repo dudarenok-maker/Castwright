@@ -6,7 +6,7 @@ owner: null
 
 # Driver-wide free VRAM: recognise outside usage, unload what Castwright can, never fail on the rest
 
-> Status: active (code merged with this plan; on-box acceptance owed, register row A137)
+> Status: active (code merged with this plan; on-box acceptance owed, register row A138)
 > Key files: `server/tts-sidecar/main.py` (`_DriverMemReader`, `probe_capacity`, `_foreign_shortfall`, `_resolve_admission`, `_foreign_policy`, `_no_capacity`), `server/src/gpu/capacity-retry.ts`, `server/src/gpu/endpoint-eviction.ts`, `server/src/tts/qwen-render-preflight.ts`, `server/src/routes/generation.ts`
 > URL surface: none (no UI; behaviour shows in `GET /capacity`, `GET /api/gpu/queue` and `logs/server.log`)
 > OpenAPI ops: `GET /api/gpu/queue` (`devices[].driverFreeMb`, optional), sidecar `GET /capacity`
@@ -111,13 +111,13 @@ A default Qwen book render synthesises through `/synthesize-batch`, which has no
 
 ## Known limits and open items
 
-- **The per-process behaviour of `mem_get_info` was measured on card 0 only** (the laptop's display-attached 4070). The 2026-09-21 A24 run (`docs/testing/onbox-mechanical-batch1-results/a24-capacity-device-scope-2026-09-21/`) filled the eGPU (card 1) from a separate process and the sidecar's admission did see it, so on a card without a display the reading may already be driver-wide there. The design is safe either way: where torch already sees the outside usage, `freeMb - driverFreeMb` is about 0 and nothing changes. Row A137's two-card step records which it is.
+- **The per-process behaviour of `mem_get_info` was measured on card 0 only** (the laptop's display-attached 4070). The 2026-09-21 A24 run (`docs/testing/onbox-mechanical-batch1-results/a24-capacity-device-scope-2026-09-21/`) filled the eGPU (card 1) from a separate process and the sidecar's admission did see it, so on a card without a display the reading may already be driver-wide there. The design is safe either way: where torch already sees the outside usage, `freeMb - driverFreeMb` is about 0 and nothing changes. Row A138's two-card step records which it is.
 - **The WDDM empty-card offset is about 650 MiB** (NVML free versus `nvidia-smi`'s used on an empty card, table above), so outside usage registers from roughly 900 MiB of other programs' memory: below the 256 MiB floor plus that offset the sidecar reads the card as not shared. Not a defect; the floor exists for noise.
 - **`analyzer.ollama.expectedDevice` is an `nvidia-smi` index, assumed equal to the sidecar's CUDA index.** The two enumerations can differ (`CUDA_VISIBLE_DEVICES`, `CUDA_DEVICE_ORDER`); on a multi-card box with a mismatch the Ollama lever may name the wrong card or never fire. Blank on a multi-card box means Ollama is never evicted for outside usage.
 - **Busy design, analysis and script-review jobs block the Ollama lever** (whole-job state, not the in-flight call counter).
 - **How long after an unload's HTTP answer the driver figure rises** (Ollama `keep_alive: 0`, llama-server router, LM Studio) is unmeasured; it sizes the 3 s wait. A miss costs one extra headerless re-post and the `loading anyway` line.
 - **The Linux reading offset is unmeasured**; the noise floor makes the change safe without it.
-- **NVML refcount behaviour is documented, not exercised:** the claim that `_foreign_pid_holds_device`'s init/shutdown pair cannot invalidate the reader's handles rests on NVML's documentation and the python wrapper's own counter; the first probe can also race the startup warm-up (it waits once on the lock for the DLL load). Both on-box items (row A137).
+- **NVML refcount behaviour is documented, not exercised:** the claim that `_foreign_pid_holds_device`'s init/shutdown pair cannot invalidate the reader's handles rests on NVML's documentation and the python wrapper's own counter; the first probe can also race the startup warm-up (it waits once on the lock for the DLL load). Both on-box items (row A138).
 - **The Ollama lever cannot tell whether `evictOllama` freed anything** (it returns nothing), so it counts as unloaded; the 3 s wait and step 4 cover a miss.
 - **A Qwen render with both tiers needed pre-flights only the run default tier.** The pre-flight is check-only, so it can neither load the wrong tier nor wait on Castwright's own voice models: an own-short card answers the probe `200 probe` and the render proceeds at once. If every waiting chapter aborts, the shared flight still runs out its own bounded 35 s (only a lever already in progress finishes).
 - **A sidecar older than this change** does not advertise `capacity_foreign_probe`, so the pre-flight skips (a render loads lazily, as before) and the outside-usage unload does not happen for a Qwen book render there; the other loads (cast design, `/api/sidecar/load`) are unaffected by the key.
@@ -137,7 +137,7 @@ A default Qwen book render synthesises through `/synthesize-batch`, which has no
 
 ### Manual acceptance walkthrough
 
-On the 8 GB RTX 4070 Laptop (Windows, WDDM), a CUDA build of llama-server to fill the card, a local Ollama, the sidecar; the 2-card boot for the last step. Recorded as register row A137 (and the trigger halves of A116 and A136).
+On the 8 GB RTX 4070 Laptop (Windows, WDDM), a CUDA build of llama-server to fill the card, a local Ollama, the sidecar; the 2-card boot for the last step. Recorded as register row A138 (and the trigger halves of A116 and A136).
 
 1. **Reading.** Empty card: `GET <sidecar>/capacity` has `freeMb` as before and `driverFreeMb` within about 100 MiB of `nvidia-smi` free. llama-server holding about 7.9 GB: `driverFreeMb` within about 100 MiB of `nvidia-smi` free, `freeMb` unchanged.
 2. **Router llama-server as an endpoint (A136, first bullet).** Endpoint gpu `cuda:0`, Unload URL set, a short analysis, then `POST /api/sidecar/load {"engine":"coqui"}`: one `no longer holds <model> (HTTP 200)`, `nvidia-smi` used drops by about the model, `/v1/models` says `unloaded`, load 200.
@@ -158,4 +158,4 @@ On the 8 GB RTX 4070 Laptop (Windows, WDDM), a CUDA build of llama-server to fil
 
 ## Ship notes
 
-(Filled in when status flips to `stable`, after the on-box row A137 is run.)
+(Filled in when status flips to `stable`, after the on-box row A138 is run.)

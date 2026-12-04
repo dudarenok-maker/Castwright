@@ -42,6 +42,7 @@ import { textHashForStale } from '../audio/segments-io.js';
 import { resamplePcm16 } from './resample-pcm16.js';
 import { withTtsRetry, isTransient } from './retry.js';
 import { getResolvedSidecarUrl, getLastKnownCoquiInstallState } from '../workspace/user-settings.js';
+import { waitForDesignIdle, QWEN_EVICT_DESIGN_WAIT_MS } from './qwen-evict-wait.js';
 import {
   UnresolvableClonedVoiceError,
   resolveClonedVoicesForChapter,
@@ -1050,6 +1051,28 @@ async function evictEngineForPhase(engine: CloneEngine, signal?: AbortSignal): P
   }
 }
 
+/* #4568 — the sidecar's Qwen unload also drops the models another book's voice
+   design is using, so wait (bounded) for those to finish first. On
+   timeout the eviction still goes ahead and the design loses. Both call sites await this
+   with the chapter's own signal BEFORE entering `withCallTimeout`: the wait is bounded by
+   QWEN_EVICT_DESIGN_WAIT_MS, so it must not draw on the `/unload`'s per-call ceiling
+   (a SIDECAR_CALL_TIMEOUT_MS below the bound would otherwise skip the eviction). */
+async function waitForDesignBeforeQwenEvict(signal?: AbortSignal): Promise<void> {
+  const w = await waitForDesignIdle({ signal });
+  if (w.timedOut) {
+    console.warn(
+      `[synthesise-chapter] qwen evict for coqui phase: a voice design was still in flight ` +
+        `after the ${QWEN_EVICT_DESIGN_WAIT_MS}ms bound; evicting Qwen anyway, so the in-flight ` +
+        `design may fail`,
+    );
+  } else if (w.waited) {
+    console.info(
+      `[synthesise-chapter] qwen evict for coqui phase: waited ${w.waitedMs}ms for an in-flight ` +
+        `voice design to finish`,
+    );
+  }
+}
+
 async function evictQwenForCoquiPhase(signal?: AbortSignal): Promise<void> {
   return evictEngineForPhase('qwen', signal);
 }
@@ -1922,8 +1945,10 @@ export async function synthesiseChapter(
          and an unbounded fetch stalled the chapter with no way to cancel.
          `withCallTimeout` is a hoisted declaration below, so it is in scope
          here; it forwards the chapter's signal and its ceiling. */
-      coquiEvict.promise = withCallTimeout('qwen-evict-for-coqui-prepass', (sig) =>
-        evictQwenForCoquiPhase(sig),
+      /* #4568 — the bounded design wait runs first, outside the ceiling, with
+         the chapter's own signal; only the `/unload` is under the ceiling. */
+      coquiEvict.promise = waitForDesignBeforeQwenEvict(signal).then(() =>
+        withCallTimeout('qwen-evict-for-coqui-prepass', (sig) => evictQwenForCoquiPhase(sig)),
       );
     }
     return coquiEvict.promise;
@@ -2949,8 +2974,17 @@ export async function synthesiseChapter(
        full-ceiling timeout burns 600s of the 720s CHAPTER_NO_PROGRESS_MS
        budget (generation.ts sizes that default deliberately above this
        ceiling) — raising SIDECAR_CALL_TIMEOUT_MS or lowering the watchdog
-       makes the stall guard fire before this fail-soft path is reached. */
+       makes the stall guard fire before this fail-soft path is reached.
+       The #4568 design wait below runs BEFORE and OUTSIDE that ceiling, so
+       its bound (QWEN_EVICT_DESIGN_WAIT_MS, 180s) adds to the `/unload`'s
+       rather than sharing it: a timed-out wait plus a full-ceiling `/unload`
+       is 780s, which can exceed the 720s watchdog. Only when a design holds
+       the count for the whole 180s AND the `/unload` queues >540s on
+       `_synth_lock`; the watchdog then aborts the chapter before this
+       fail-soft path is reached. */
     try {
+      /* #4568 — wait outside the ceiling (see waitForDesignBeforeQwenEvict). */
+      await waitForDesignBeforeQwenEvict(signal);
       await withCallTimeout('qwen-evict-for-coqui', (sig) => evictQwenForCoquiPhase(sig));
     } catch (err) {
       /* An abort is the run being paused/cancelled — stop, don't swallow it
