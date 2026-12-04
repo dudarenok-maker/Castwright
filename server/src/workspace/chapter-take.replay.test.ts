@@ -1132,3 +1132,221 @@ describe('an unparseable journal', () => {
     expect(wholeBook(book)).toEqual(before);
   });
 });
+
+/* ---- a rollback replayed again once takeBack refilled .previous.* (rework 2, #5005) - */
+
+describe('a rollback replayed a second time converges (rework 2, #5005)', () => {
+  /** Refuse the journal's own unlink `count` times: the replay rolls the whole
+   *  journal back, and then the journal stays on disk for the next one. */
+  const refuseJournalUnlinks = (count: number): (() => void) => {
+    let left = count;
+    faults.unlink = (path) => {
+      if (isJournalName(path) && left > 0) {
+        left -= 1;
+        return fsError('ECRASH');
+      }
+      return undefined;
+    };
+    return () => {
+      faults.unlink = null;
+    };
+  };
+  const mp3Of = (tag: string): string => AUDIO_BYTES.mp3(tag).toString('base64');
+
+  it('E15 neither-copy live audio: the old previous take survives the second replay', async () => {
+    const book = await seedBook();
+    await crashCommit(book, preserveRename('mp3'));
+    /* A refill the journal cannot tell from its recorded copy: neither copy may stay live. */
+    writeFileSync(join(book.audio, `${SLUG}.mp3`), AUDIO_BYTES.mp3('cccccccccccccccc'));
+    const stop = refuseJournalUnlinks(2);
+
+    await expect(reconcile(book)).rejects.toThrow();
+
+    /* Replay 1 was right: both copies quarantined, the old previous take back at `.previous.*`. */
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    const once = wholeBook(book);
+
+    await expect(reconcile(book)).rejects.toThrow();
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    expect(wholeBook(book)).toEqual(once);
+
+    stop();
+    await reconcile(book);
+    expect(names(book.audio, '.take-journal.')).toEqual([]);
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    await expectSettled(book);
+  });
+
+  it('absent live audio: the old previous audio is never moved onto the live name', async () => {
+    const book = await seedBook();
+    await crashCommit(book, preserveRename('mp3'));
+    rmSync(join(book.audio, `${SLUG}.previous.mp3`));
+    const stop = refuseJournalUnlinks(2);
+
+    await expect(reconcile(book)).rejects.toThrow();
+
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    const once = wholeBook(book);
+
+    await expect(reconcile(book)).rejects.toThrow();
+    expect(snapshot(book.audio)[`${SLUG}.mp3`]).not.toBe(mp3Of(A));
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    expect(wholeBook(book)).toEqual(once);
+
+    stop();
+    await reconcile(book);
+    expect(names(book.audio, '.take-journal.')).toEqual([]);
+    expect(snapshot(book.audio)[`${SLUG}.mp3`]).not.toBe(mp3Of(A));
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    await expectSettled(book);
+  });
+  it('a neither-copy decision whose second quarantine was refused completes, then converges', async () => {
+    const book = await seedBook();
+    await crashCommit(book, preserveRename('mp3'));
+    writeFileSync(join(book.audio, `${SLUG}.mp3`), AUDIO_BYTES.mp3('cccccccccccccccc'));
+    /* The aside copy's quarantine is refused: the undecided decision is on the
+       journal, and its remaining copy still sits under `.previous.*` (item 8). */
+    let refusedOnce = false;
+    faults.rename = (from, to) => {
+      if (!refusedOnce && to.includes('.orphaned') && basename(from) === `${SLUG}.previous.mp3`) {
+        refusedOnce = true;
+        return fsError('ECRASH');
+      }
+      return undefined;
+    };
+
+    await expect(reconcile(book)).rejects.toThrow();
+
+    /* The remaining copy is quarantined, never renamed onto live; takeBack then
+       refills `.previous.mp3` with the old previous take, which must survive. */
+    faults.rename = null;
+    const stop = refuseJournalUnlinks(2);
+    await expect(reconcile(book)).rejects.toThrow();
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    const once = wholeBook(book);
+
+    await expect(reconcile(book)).rejects.toThrow();
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    expect(wholeBook(book)).toEqual(once);
+
+    stop();
+    await reconcile(book);
+    expect(names(book.audio, '.take-journal.')).toEqual([]);
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    await expectSettled(book);
+  });
+
+  it('a takeBack interrupted part-way resumes its un-moved parts only', async () => {
+    const book = await seedBook();
+    const before = snapshot(book.audio);
+    const { staged } = await crashCommit(book, preserveRename('mp3'));
+    /* Die right after takeBack's first move: the old previous audio is back, its
+       sidecars are still in the discard. */
+    faults.after = (op, from) => op === 'rename' && discarded('prev', 'mp3').test(basename(from));
+
+    await expect(reconcile(book)).rejects.toThrow();
+
+    disarm();
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    expect(existsSync(join(book.audio, `${SLUG}.previous.segments.json`))).toBe(false);
+
+    const stop = refuseJournalUnlinks(2);
+    await expect(reconcile(book)).rejects.toThrow();
+    expect(existsSync(join(book.audio, `${SLUG}.previous.segments.json`))).toBe(true);
+    const once = wholeBook(book);
+
+    await expect(reconcile(book)).rejects.toThrow();
+    expect(wholeBook(book)).toEqual(once);
+
+    stop();
+    await reconcile(book);
+    expect(names(book.audio, '.take-journal.')).toEqual([]);
+    expectOriginals(book, before, staged);
+    await expectSettled(book);
+  });
+  it('an install-phase rollback with the live audio lost stays lost and the steps are recorded', async () => {
+    const book = await seedBook();
+    await crashCommit(book, installRename('mp3'));
+    rmSync(join(book.audio, `${SLUG}.previous.mp3`));
+    const stop = refuseJournalUnlinks(2);
+
+    await expect(reconcile(book)).rejects.toThrow();
+
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    const [name] = names(book.audio, '.take-journal.');
+    const onDisk = json<TakeJournal>(book, name);
+    /* The journal durably records the finished undo steps and the lost live audio. */
+    expect(onDisk.undoDone).toEqual(['uninstall', 'preserve', 'discard']);
+    expect(onDisk.lost).toEqual(
+      expect.arrayContaining([expect.objectContaining({ take: 'live', part: 'audio', ext: 'mp3' })]),
+    );
+    const once = wholeBook(book);
+
+    await expect(reconcile(book)).rejects.toThrow();
+    expect(snapshot(book.audio)[`${SLUG}.mp3`]).not.toBe(mp3Of(A));
+    expect(wholeBook(book)).toEqual(once);
+
+    stop();
+    await reconcile(book);
+    expect(names(book.audio, '.take-journal.')).toEqual([]);
+    expect(snapshot(book.audio)[`${SLUG}.mp3`]).not.toBe(mp3Of(A));
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    await expectSettled(book);
+  });
+
+  it('a live m4a and a previous ogg: the lost live audio never touches the other extension', async () => {
+    const book = await seedBook({ liveExt: 'm4a', previousExt: 'ogg' });
+    await crashCommit(book, preserveRename('m4a'), { ext: 'm4a' });
+    rmSync(join(book.audio, `${SLUG}.previous.m4a`));
+    const stop = refuseJournalUnlinks(2);
+
+    await expect(reconcile(book)).rejects.toThrow();
+
+    const oggOf = (tag: string): string => AUDIO_BYTES.ogg(tag).toString('base64');
+    expect(snapshot(book.audio)[`${SLUG}.previous.m4a`]).toBeUndefined();
+    expect(snapshot(book.audio)[`${SLUG}.previous.ogg`]).toBe(oggOf(A));
+    const once = wholeBook(book);
+
+    await expect(reconcile(book)).rejects.toThrow();
+    expect(wholeBook(book)).toEqual(once);
+
+    stop();
+    await reconcile(book);
+    expect(names(book.audio, '.take-journal.')).toEqual([]);
+    expect(snapshot(book.audio)[`${SLUG}.previous.ogg`]).toBe(oggOf(A));
+    expect(snapshot(book.audio)[`${SLUG}.m4a`]).toBeUndefined();
+    await expectSettled(book);
+  });
+
+  it("the commit's own rollback records its undo steps before it puts the old previous take back", async () => {
+    const book = await seedBook();
+    const staged = await stage(book);
+    /* Step 6 fails and the commit rolls itself back; only its journal unlink is refused. */
+    faults.rename = (from, to) =>
+      basename(from).includes('.next-') && basename(to) === `${SLUG}.mp3` ? fsError('ECRASH') : undefined;
+    const stop = refuseJournalUnlinks(3);
+    await expect(commit(book, staged)).rejects.toThrow();
+    faults.rename = null;
+
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    const marked = onlyJournal(book).undoDone;
+    /* The restored live audio is lost before the next replay. */
+    rmSync(join(book.audio, `${SLUG}.mp3`));
+
+    await expect(reconcile(book)).rejects.toThrow();
+    expect(snapshot(book.audio)[`${SLUG}.mp3`]).toBeUndefined();
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    const once = wholeBook(book);
+
+    await expect(reconcile(book)).rejects.toThrow();
+    expect(wholeBook(book)).toEqual(once);
+
+    stop();
+    await reconcile(book);
+    expect(names(book.audio, '.take-journal.')).toEqual([]);
+    expect(snapshot(book.audio)[`${SLUG}.mp3`]).toBeUndefined();
+    expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
+    expect(marked).toEqual(['uninstall', 'preserve']);
+    await expectSettled(book);
+  });
+});

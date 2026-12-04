@@ -826,6 +826,14 @@ export type TakeJournalLostPart = TakePartRef & {
   undecided?: true;
 };
 
+/** The undo steps of a rollback replay that have finished (rework 2, #5005):
+ *  `uninstall` unwound install and step 6's leftover audio, `preserve` brought
+ *  every live part back (renamed, already there, quarantined, or recorded
+ *  lost), `discard` took the old previous take back under `.previous.*`. */
+export type TakeJournalUndoStep = 'uninstall' | 'preserve' | 'discard';
+
+const TAKE_JOURNAL_UNDO_STEPS = ['uninstall', 'preserve', 'discard'] as const;
+
 /** A leftover journal this one superseded (E10): the discard names it still
     owed unlinking, and whether it still owed an entry drop or review record. */
 export interface TakeJournalSuperseded {
@@ -862,6 +870,10 @@ export interface TakeJournal {
   /** Oldest first (R9-3). */
   supersedes: TakeJournalSuperseded[];
   lost: TakeJournalLostPart[];
+  /** Rollback progress (rework 2, #5005): the undo steps a replay already
+   *  finished, oldest first. Absent until a rollback finishes its first undo
+   *  step; each is appended the moment that step returns. */
+  undoDone?: TakeJournalUndoStep[];
 }
 
 type Check = (value: unknown) => boolean;
@@ -940,6 +952,7 @@ const TAKE_JOURNAL_SCHEMA: Record<keyof TakeJournal, Check> = {
     hasShape({ jid: isTakeId, discards: isListOf(isFileName), dropEntry: isBoolean }),
   ),
   lost: isListOf(isLostPart),
+  undoDone: (v) => v === undefined || isListOf(isOneOf(TAKE_JOURNAL_UNDO_STEPS))(v),
 };
 
 /* Why `value` is not a take journal, or `null` when it is one. */
@@ -1664,6 +1677,8 @@ function slugPartPath(root: string, slug: string, role: 'live' | 'previous', ref
 type DiscardRole = 'prev' | 'live' | 'stale';
 
 const discardPrefix = (slug: string, jid: JournalId): string => `${slug}.discard-${jid}.`;
+/* A discard of an old previous part: `discardPath` with the `prev` role. */
+const DISCARDED_PREVIOUS_RE = /\.discard-[a-z2-7]{16}\.prev\./;
 
 function discardPath(
   root: string,
@@ -1993,15 +2008,37 @@ async function installStaged(
   }
 }
 
+/* Before the commit's own rollback puts the old previous take back: record in
+   the journal that the later steps are undone, as `rollBackJournal` does. The
+   phase is read from disk, since the one in memory may be ahead of it. */
+async function markCommitRollback(handle: AnyBookHandle, journalPath: string): Promise<void> {
+  const read = await readTakeJournal(journalPath);
+  if (read.kind !== 'ok') throw new Error(`[take] unreadable take journal in a rollback: ${read.reason}`);
+  const { journal } = read;
+  if (journal.phase !== 'preserve' && journal.phase !== 'install') return;
+  journal.undoDone = journal.phase === 'install' ? ['uninstall', 'preserve'] : ['preserve'];
+  await writeTakeJournal(handle, journal.chapter.slug, journal);
+}
+
 /* Failure handling before `installed`: undo this span's renames in reverse
    (installed parts back to `.next-*`, `.previous.*` back to live, discards back
-   to previous), then unlink the journal, under `book`. */
+   to previous), then unlink the journal, under `book`. The old previous take
+   goes back only once `markCommitRollback` has recorded the rest, so a replay
+   of a journal that stays on disk never takes it for the live take's aside
+   (rework 2, #5005). */
 async function rollBackCommit(
   handle: AnyBookHandle,
   journalPath: string,
   done: readonly Move[],
 ): Promise<void> {
-  for (const { from, to } of [...done].reverse()) await moveRefusing(to, from, []);
+  let marked = false;
+  for (const { from, to } of [...done].reverse()) {
+    if (!marked && DISCARDED_PREVIOUS_RE.test(basename(to))) {
+      await markCommitRollback(handle, journalPath);
+      marked = true;
+    }
+    await moveRefusing(to, from, []);
+  }
   await unlinkTakeJournal(handle, journalPath);
 }
 
@@ -2752,18 +2789,37 @@ async function undoStep(handle: AnyBookHandle, journal: TakeJournal, moves: Part
   await writeTakeJournal(handle, journal.chapter.slug, journal);
 }
 
+/* Record that undo step `step` finished (rework 2, #5005), in the journal and
+   before the next step starts. `discard`'s takeBack refills `.previous.*` with
+   the old previous take again; a later replay that re-ran `preserve` would take
+   that copy for the live part's aside and rename or quarantine it. A step that
+   was interrupted part-way records nothing: its rows are safe to take again,
+   because only the completion of that step itself refills those names. */
+async function markUndoDone(
+  handle: AnyBookHandle,
+  journal: TakeJournal,
+  step: TakeJournalUndoStep,
+): Promise<void> {
+  journal.undoDone = [...(journal.undoDone ?? []), step];
+  await writeTakeJournal(handle, journal.chapter.slug, journal);
+}
+
 /* Before `installed`: undo the commit's steps in reverse (6: installed parts
    back to `.next-*`; 5: the live take back to live; 4: the old previous take
    back to previous), as far as the journal's phase says each may have started.
-   Then unlink the journal, under `book`, and sweep the staged set. */
+   Each undo step is recorded in the journal the moment it returns (`undoDone`,
+   rework 2, #5005): a later replay skips the finished steps instead of
+   re-deciding a name a later step of the same journal refilled. Then unlink the
+   journal, under `book`, and sweep the staged set. */
 async function rollBackJournal(handle: AnyBookHandle, journalPath: string, journal: TakeJournal): Promise<void> {
   const root = audioDir(handle.bookDir);
   const { slug } = journal.chapter;
   const { phase, parts, newTakeId } = journal;
   const restored = phase === 'discard' ? new Set<StagedSuffix>() : await restoredLiveParts(root, journal);
   const notRestored = (part: TakePartRef) => !restored.has(partSuffix(part));
+  const undone = new Set(journal.undoDone ?? []);
 
-  if (phase === 'install') {
+  if (phase === 'install' && !undone.has('uninstall')) {
     const uninstall = parts.staged.filter(notRestored).map(
       (part): PartMove => ({
         ...part,
@@ -2774,8 +2830,9 @@ async function rollBackJournal(handle: AnyBookHandle, journalPath: string, journ
       }),
     );
     await undoStep(handle, journal, [...(await staleAudioMoves(root, journal)), ...uninstall]);
+    await markUndoDone(handle, journal, 'uninstall');
   }
-  if (phase !== 'discard') {
+  if (phase !== 'discard' && !undone.has('preserve')) {
     const bringBack = parts.live.filter(notRestored).map(
       (part): PartMove => ({
         ...part,
@@ -2786,8 +2843,9 @@ async function rollBackJournal(handle: AnyBookHandle, journalPath: string, journ
       }),
     );
     await undoStep(handle, journal, bringBack);
+    await markUndoDone(handle, journal, 'preserve');
   }
-  if (!journal.keepPrevious) {
+  if (!journal.keepPrevious && !undone.has('discard')) {
     const takeBack = parts.previous.map(
       (part): PartMove => ({
         ...part,
@@ -2798,6 +2856,7 @@ async function rollBackJournal(handle: AnyBookHandle, journalPath: string, journ
       }),
     );
     await undoStep(handle, journal, takeBack);
+    await markUndoDone(handle, journal, 'discard');
   }
   await unlinkTakeJournal(handle, journalPath);
   /* No journal names the staged set now: what cannot be removed here is the

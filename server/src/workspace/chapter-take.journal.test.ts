@@ -212,6 +212,7 @@ describe('writeTakeJournal / readTakeJournal', () => {
     ['a replace journal with no entry', { op: 'replace', entry: null, review: null, supersedes: [], lost: [] }],
     ['id-less takes', { liveTakeId: null, entry: { takeId: 'cccccccccccccccc', renderedAt: 'r', previousTakeId: null, previousRenderedAt: null } }],
     ['a chapter with no uuid', { chapter: { id: 1, slug: SLUG } }],
+    ['a rollback that finished undo steps', { undoDone: ['uninstall', 'preserve', 'discard'] }],
   ] as Array<[string, Partial<TakeJournal>]>)('round-trips %s', async (_name, over) => {
     const book = seedBook();
     const written = journal(over);
@@ -293,6 +294,12 @@ describe('readTakeJournal: unparseable', () => {
 
   it('a missing phase, naming the field', async () => {
     expect(await expectUnparseable(without('phase'))).toContain('"phase"');
+  });
+
+  it('a bad undoDone, naming the field (rework 2, #5005)', async () => {
+    for (const over of [{ undoDone: 'preserve' }, { undoDone: ['uninstall', 'promote'] }]) {
+      expect(await expectUnparseable({ ...journal(), ...over })).toContain('"undoDone"');
+    }
   });
 
   /* `review` is the one optional member. */
