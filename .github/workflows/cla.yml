@@ -28,8 +28,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # A PAT (repo scope) is required so the action can commit signatures
-          # to the cla-signatures branch. Add it as the CLA_SIGNATURES_TOKEN
-          # repository secret.
+          # to the cla-signatures branch. It is stored as the
+          # CLA_SIGNATURES_TOKEN repository secret.
           PERSONAL_ACCESS_TOKEN: ${{ secrets.CLA_SIGNATURES_TOKEN }}
         with:
           path-to-signatures: signatures/version1/cla.json
