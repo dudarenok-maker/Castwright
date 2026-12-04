@@ -276,9 +276,11 @@ async function accept(
   state: BookStateJson,
   heal: boolean,
   authoritative: boolean,
+  backfill: boolean,
 ): Promise<{ bookDir: string; state: BookStateJson }> {
   if (!heal) return { bookDir, state };
   if (authoritative) healIndexAndRecord(bookId, bookDir, state);
+  if (!backfill) return { bookDir, state };
   /* The same lazy engine-drift upgrade `findBookBy` applies, so a route that
      moved from `findBookByBookId` to `book.state` does not lose it. */
   const upgraded = await backfillAudioModelKeysFromSegments(bookDir, state);
@@ -325,6 +327,7 @@ async function resolveBook(
   hintDir: string | undefined,
   heal: boolean,
   skipHints = false,
+  backfill = true,
 ): Promise<{ bookDir: string; state: BookStateJson } | null> {
   if (!skipHints) {
     for (const [candidate, authoritative] of [
@@ -333,7 +336,7 @@ async function resolveBook(
     ] as const) {
       if (!candidate) continue;
       const state = await readOwnedState(candidate, bookId);
-      if (state) return accept(bookId, candidate, state, heal, authoritative);
+      if (state) return accept(bookId, candidate, state, heal, authoritative, backfill);
     }
   }
   if (heal) bookDirById.delete(bookId);
@@ -372,7 +375,7 @@ async function resolveBook(
   if (unreadableBeforeFirst && (!first || duplicate || duplicateBookIds.has(bookId))) {
     throw new BookStateUnreadableError();
   }
-  return first ? accept(bookId, first.bookDir, first.state, heal, !unreadable) : null;
+  return first ? accept(bookId, first.bookDir, first.state, heal, !unreadable, backfill) : null;
 }
 
 /** A read-only resolve that takes NO lock and writes nothing a later resolve
@@ -432,6 +435,11 @@ export interface BookOpOptions {
   hintDir?: string;
   /** Test-only override for the acquisition budget -- no production caller passes this. */
   timeoutMs?: number;
+  /** `false` skips only the resolve's audio model-key backfill (a segments read
+   *  per chapter); `state.json` is still read under the lock and the index and
+   *  record are still healed. For a long job's in-job spans (#4320, R7-8): its
+   *  registration and every quick operation keep the backfill. */
+  backfill?: boolean;
 }
 
 /** Hold `book-op:<bookId>` across `fn`, with the book resolved UNDER the lock.
@@ -445,7 +453,7 @@ export function withBookOp<T>(
     withKeyLock(
       `book-op:${bookId}`,
       async () => {
-        const resolved = await resolveBook(bookId, opts.hintDir, true);
+        const resolved = await resolveBook(bookId, opts.hintDir, true, false, opts.backfill);
         if (!resolved) return BOOK_GONE;
         const book = makeHandle(bookId, resolved);
         try {
@@ -457,6 +465,39 @@ export function withBookOp<T>(
       opts.timeoutMs,
     ),
   );
+}
+
+/** How many acquisitions `withBookOpRetry` makes: the first and two more. */
+const BOOK_OP_ATTEMPTS = 3;
+
+/** `withBookOp` for the waiters that cannot wait behind a slow take commit
+ *  (#4320, R4-10): job registration and the two listening autosaves. A
+ *  PRE-ENTRY acquisition timeout (`fn` never started) is retried; the third one
+ *  is thrown, curated as `withBookOp` throws it. A timeout from inside `fn` is
+ *  never retried, so `fn` runs at most once. The attempts are sequential, never
+ *  nested, and each re-queues at the TAIL of the lock, so a waiter that arrived
+ *  later can run first: `attempt` (1-based) tells `fn` it may have been
+ *  overtaken. The same nesting rules as `withBookOp` apply. */
+export async function withBookOpRetry<T>(
+  bookId: string,
+  fn: (book: BookHandle, attempt: number) => Promise<T>,
+  opts: BookOpOptions = {},
+): Promise<T | typeof BOOK_GONE> {
+  for (let attempt = 1; ; attempt++) {
+    let entered = false;
+    try {
+      return await withBookOp(
+        bookId,
+        async (book) => {
+          entered = true;
+          return fn(book, attempt);
+        },
+        opts,
+      );
+    } catch (err) {
+      if (entered || attempt >= BOOK_OP_ATTEMPTS || !isLockAcquisitionTimeout(err)) throw err;
+    }
+  }
 }
 
 /** Hold several books' locks at once. Dedupes and sorts the ids (AB/BA cannot

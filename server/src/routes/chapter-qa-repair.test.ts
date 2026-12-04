@@ -74,10 +74,14 @@ vi.mock('../tts/model-keys.js', async (importOriginal) => {
 /* #3362 pass-6 (🟡1) — spy-wrap the real export so a test can assert what
    THIS ROUTE actually threads through as `resynthesizedIndices`, mirroring
    chapter-splice.test.ts's own spy. Wraps, doesn't replace — every other
-   test in this file still exercises the real finalizeChapterAudioWrite. */
+   test in this file still exercises the real prepare and commit. */
 vi.mock('../audio/finalize-chapter-write.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../audio/finalize-chapter-write.js')>();
-  return { ...real, finalizeChapterAudioWrite: vi.fn(real.finalizeChapterAudioWrite) };
+  return { ...real, prepareChapterAudio: vi.fn(real.prepareChapterAudio) };
+});
+vi.mock('./take-commit.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./take-commit.js')>();
+  return { ...real, commitRenderedTake: vi.fn(real.commitRenderedTake) };
 });
 
 /* Only exercised by the "acoustic-only rejection" describe block below (which
@@ -509,7 +513,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
      discriminate M4 (passing every candidate index, including the diverged
      ones this repair left untouched) — the divergent-attribution test in
      the C2 describe block below pins that one. */
-  it('threads EXACTLY the repaired segment index to finalize, never the untouched ones (🟡1)', async () => {
+  it('threads EXACTLY the repaired segment index to prepare, never the untouched ones (🟡1)', async () => {
     synthesiseChapterMock.mockReset();
     synthesiseChapterMock.mockImplementation(async () => ({
       pcm: tone(0.5, 12000), // loud, healthy re-record — accepted on attempt 1
@@ -517,7 +521,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     }));
 
     const finalizeMod = await import('../audio/finalize-chapter-write.js');
-    const finalizeSpy = vi.mocked(finalizeMod.finalizeChapterAudioWrite);
+    const finalizeSpy = vi.mocked(finalizeMod.prepareChapterAudio);
     finalizeSpy.mockClear();
 
     const { bookId: id } = await scaffoldVerdictBook('Wiring Story');
@@ -538,7 +542,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
   /* #3362 pass-7 🟠H — the spliced take's embedding rows (synthesiseChapter's
      own embed pass) reach finalize as `reembeddedRows`, so the stale-row drop
      doesn't strand the character without a centroid. */
-  it('threads the spliced take\'s embedding rows to finalize as reembeddedRows (🟠H)', async () => {
+  it('threads the spliced take\'s embedding rows to prepare as reembeddedRows (🟠H)', async () => {
     const row = { characterId: 'castor', sentenceIds: [2], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) };
     synthesiseChapterMock.mockReset();
     synthesiseChapterMock.mockImplementation(async () => ({
@@ -548,7 +552,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     }));
 
     const finalizeMod = await import('../audio/finalize-chapter-write.js');
-    const finalizeSpy = vi.mocked(finalizeMod.finalizeChapterAudioWrite);
+    const finalizeSpy = vi.mocked(finalizeMod.prepareChapterAudio);
     finalizeSpy.mockClear();
 
     const { bookId: id } = await scaffoldVerdictBook('Reembed Story');
@@ -561,16 +565,18 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     expect(finalizeSpy.mock.calls[0][0].reembeddedRows).toEqual([row]);
   });
 
-  it('plan 286 — passes review:null to finalize and threads reviewOutcome onto qa_repair_complete', async () => {
+  it('plan 286 — passes review:null to the commit and threads reviewOutcome onto qa_repair_complete', async () => {
     synthesiseChapterMock.mockReset();
     synthesiseChapterMock.mockImplementation(async () => ({ pcm: tone(0.5, 12000), sampleRate: SR }));
-    const fin = await import('../audio/finalize-chapter-write.js');
-    const real = (
-      await vi.importActual<typeof import('../audio/finalize-chapter-write.js')>('../audio/finalize-chapter-write.js')
-    ).finalizeChapterAudioWrite;
-    const spy = vi.mocked(fin.finalizeChapterAudioWrite);
+    const takeCommit = await import('./take-commit.js');
+    const real = (await vi.importActual<typeof import('./take-commit.js')>('./take-commit.js'))
+      .commitRenderedTake;
+    const spy = vi.mocked(takeCommit.commitRenderedTake);
     spy.mockClear();
-    spy.mockImplementationOnce(async (input) => ({ ...(await real(input)), reviewOutcome: 'failed' as const }));
+    spy.mockImplementationOnce(async (input) => ({
+      ...(await real(input))!,
+      reviewOutcome: 'failed' as const,
+    }));
 
     const { bookId: id } = await scaffoldVerdictBook('Review Dark Story');
     const res = await request(app)
@@ -578,7 +584,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
       .send({ dryRun: false, modelKey: 'kokoro-v1' });
 
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy.mock.calls[0][0].review).toBeNull();
+    expect(spy.mock.calls[0][0].opts.review).toBeNull();
     const done = parseSse(res.text).find((e) => e.type === 'qa_repair_complete');
     expect(done, `expected qa_repair_complete, got:\n${res.text}`).toBeTruthy();
     expect(done!.reviewOutcome).toBe('failed');
@@ -589,11 +595,11 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
   describe('curated failure frame (#4233)', () => {
     const ABS = 'C:/Users/secret/books/x/chapter-one.mp3';
 
-    async function failFinalizeWith(err: unknown): Promise<string> {
+    async function failPrepareWith(err: unknown): Promise<string> {
       synthesiseChapterMock.mockReset();
       synthesiseChapterMock.mockImplementation(async () => ({ pcm: tone(0.5, 12000), sampleRate: SR }));
       const fin = await import('../audio/finalize-chapter-write.js');
-      vi.mocked(fin.finalizeChapterAudioWrite).mockRejectedValueOnce(err);
+      vi.mocked(fin.prepareChapterAudio).mockRejectedValueOnce(err);
       const { bookId: id } = await scaffoldVerdictBook(`Curated Fail ${Math.random().toString(36).slice(2, 8)}`);
       const res = await request(app)
         .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
@@ -605,7 +611,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
 
     it.each(['EBUSY', 'ENOSPC'])('an fs %s error carrying an absolute path answers a path-free sentence', async (code) => {
       const err = Object.assign(new Error(`${code}: operation failed, open '${ABS}'`), { code, syscall: 'open', path: ABS });
-      const reason = await failFinalizeWith(err);
+      const reason = await failPrepareWith(err);
       expect(reason).not.toContain(ABS);
       expect(reason).not.toMatch(/secret|[A-Za-z]:/);
       expect(reason).not.toContain(code);
@@ -613,13 +619,13 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
 
     it('a lock acquisition timeout answers the curated contention sentence', async () => {
       const { LockAcquisitionTimeoutError, LOCK_CONTENTION_REQUEST_ERROR } = await import('../workspace/file-lock.js');
-      const reason = await failFinalizeWith(new LockAcquisitionTimeoutError(`state-json:${ABS}`, 10_000));
+      const reason = await failPrepareWith(new LockAcquisitionTimeoutError(`state-json:${ABS}`, 10_000));
       expect(reason).toBe(LOCK_CONTENTION_REQUEST_ERROR);
       expect(reason).not.toContain(ABS);
     });
 
     it('a plain error keeps its own message behind the Audio-QA repair failed prefix', async () => {
-      expect(await failFinalizeWith(new Error('encoder exploded'))).toBe('Audio-QA repair failed: encoder exploded');
+      expect(await failPrepareWith(new Error('encoder exploded'))).toBe('Audio-QA repair failed: encoder exploded');
     });
   });
 
@@ -2158,7 +2164,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (C2, #1972 attributi
     audioDirFn = paths.audioDir;
     encodePcmToAudio = mp3.encodePcmToAudio;
     synthesiseChapterMock = vi.mocked(synth.synthesiseChapter);
-    vi.mocked((await import('../audio/finalize-chapter-write.js')).finalizeChapterAudioWrite).mockClear();
+    vi.mocked((await import('../audio/finalize-chapter-write.js')).prepareChapterAudio).mockClear();
   });
 
   /** amy (healthy) + castor (dead-silent — flagged by the signal scan).
@@ -2255,7 +2261,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (C2, #1972 attributi
        Passing the latter would re-stamp the untouched diverged line fresh and
        drop its embedding row. The scaffold above has no divergent-free
        candidate, so this is the one fixture where the two arrays differ. */
-    const finalizeSpy = vi.mocked((await import('../audio/finalize-chapter-write.js')).finalizeChapterAudioWrite);
+    const finalizeSpy = vi.mocked((await import('../audio/finalize-chapter-write.js')).prepareChapterAudio);
     expect(finalizeSpy).toHaveBeenCalledTimes(1);
     expect(Array.from(finalizeSpy.mock.calls[0][0].resynthesizedIndices as Iterable<number>)).toEqual([]);
 

@@ -2,13 +2,32 @@
    with `chapters` refuses, 409 `slug_bound` and nothing written, when it would
    separate a chapter from its audio. */
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import { CHAPTER_TITLE_PARSER_VERSION } from '../parsers/version.js';
+
+/* When set, a rename of a book journal is refused, as a held file refuses it. */
+const faults = vi.hoisted(() => ({ holdBookJournal: false }));
+vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/atomic-rename.js')>();
+  return {
+    ...actual,
+    renameWithRetry: async (from: string, to: string) => {
+      if (faults.holdBookJournal && from.includes('.take-journal.relabel.')) {
+        throw Object.assign(new Error(`EBUSY: injected, rename '${from}'`), {
+          code: 'EBUSY',
+          syscall: 'rename',
+          path: from,
+        });
+      }
+      return actual.renameWithRetry(from, to);
+    },
+  };
+});
 
 const AUTHOR = 'Slug Bound Test';
 const SERIES = 'Standalones';
@@ -156,5 +175,76 @@ describe('PUT /:bookId/state chapters - slug binding (#4341)', () => {
     const text = JSON.stringify(res.body);
     expect(text).not.toContain(workspaceRoot);
     expect(text).not.toContain(AUTHOR);
+  });
+});
+
+/* #4320 (R6-5) - a PUT that sends `chapters` finishes the book's pending
+   journals before it compares them with disk. */
+describe('PUT /:bookId/state chapters - pending book journals (#4320)', () => {
+  const JOURNAL = '.take-journal.relabel.aaaaaaaaaaaaaaaa.json';
+  const BOOK_SENTENCE =
+    "Some of this book's audio files could not be moved into place. Close any other program using the book's folder, and check free disk space and the folder's permissions, then try again.";
+
+  afterEach(() => {
+    faults.holdBookJournal = false;
+  });
+
+  /* Unparseable, so it is quarantined: a move step. */
+  const writeBrokenJournal = () => writeFileSync(audioPath(JOURNAL), '{ not json');
+
+  it('answers 409 take_repair_pending for a journal stuck on a move step, and writes nothing', async () => {
+    writeBrokenJournal();
+    faults.holdBookJournal = true;
+    const before = rawState();
+
+    const res = await putChapters(seedChapters().map((c) => ({ ...c, title: `${c.title}!` })));
+
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: BOOK_SENTENCE, code: 'take_repair_pending' });
+    expect(rawState()).toBe(before);
+    expect(existsSync(audioPath(JOURNAL))).toBe(true);
+  });
+
+  it('refuses for the journal before it compares the chapters', async () => {
+    writeBrokenJournal();
+    faults.holdBookJournal = true;
+    const [c1, c2] = seedChapters();
+
+    const res = await putChapters([{ ...c1, slug: '09-moved' }, c2]);
+
+    expect(res.body.code).toBe('take_repair_pending');
+  });
+
+  it('finishes a journal that can move, then saves the chapters', async () => {
+    writeBrokenJournal();
+
+    const res = await putChapters(seedChapters());
+
+    expect(res.status).toBe(200);
+    expect(existsSync(audioPath(JOURNAL))).toBe(false);
+  });
+
+  it('leaves the journal alone for a PUT that sends no chapters', async () => {
+    writeBrokenJournal();
+    faults.holdBookJournal = true;
+
+    const res = await request(app)
+      .put(`/api/books/${bookId}/state`)
+      .send({ slice: 'state', patch: { notes: 'kept' } });
+
+    expect(res.status).toBe(200);
+    expect(existsSync(audioPath(JOURNAL))).toBe(true);
+  });
+
+  it('answers the curated 500 for a journal that cannot be read, and writes nothing', async () => {
+    /* A directory under a journal's name: the read fails, nothing moves. */
+    mkdirSync(audioPath(JOURNAL));
+    const before = rawState();
+
+    const res = await putChapters(seedChapters());
+
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: 'Files could not be read or written right now. Try again.' });
+    expect(rawState()).toBe(before);
   });
 });
