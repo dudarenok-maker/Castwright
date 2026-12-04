@@ -1,18 +1,57 @@
 ---
-status: active
+status: deferred
 shipped: null
 owner: null
 ---
 
 # Qwen duration golden gate: statistical power (#2742)
 
-> Status: active (design of record; this plan's own PR carries no code). Work is in two phases: **Phase M** measures on the box and fills in this plan's parameters, **Phase G** builds the gate from them. The Phase G chain is cut only after Phase M's PR has merged.
+> Status: deferred. **Parked by the owner on 2026-12-04; kept as a record, not executed.** Read "Parked" and "Adversarial review findings" below before anything else: Phase M as written here must not be run. The original status line follows. Design of record; this plan's own PR carries no code. Work is in two phases: **Phase M** measures on the box and fills in this plan's parameters, **Phase G** builds the gate from them. The Phase G chain is cut only after Phase M's PR has merged.
 > Key files: `server/tts-sidecar/tests/golden/test_qwen_duration_golden.py`, `server/tts-sidecar/tests/golden/compare.py`, `server/tts-sidecar/tests/golden/measure_qwen_duration_spread.py`, `server/tts-sidecar/tests/golden/qwen-duration-baseline.json`, `server/tts-sidecar/run-golden-tests.ps1`, `scripts/lib/golden-bless-pytest-args.ps1`, `scripts/run-golden-audio.mjs`
 > URL surface: none (opt-in test tier, `npm run test:golden-audio`)
 > OpenAPI ops: none
 > Issue: [#2742](https://github.com/dudarenok-maker/Castwright/issues/2742). Source measurements: PR [#2739](https://github.com/dudarenok-maker/Castwright/pull/2739) review passes 1 to 3. Related: [#5007](https://github.com/dudarenok-maker/Castwright/issues/5007) and its chain (#5038, #5039, #5040, #5041).
 
 All `file:line` citations are against `origin/main` at `a773c610`. None of the files this plan cites under `server/tts-sidecar/tests/`, `scripts/` or `server/tts-sidecar/run-golden-tests.ps1` changed between the draft's base (`8d6cd98d`) and that commit; `main.py` did, and its citations were re-found.
+
+## Parked (owner, 2026-12-04)
+
+The adversarial review of this plan (the mandatory assumption-checker pass, 2026-12-04) found that Phase M as designed below cannot settle the question it exists to answer. A sound version needs three or four separate sittings, each after a person restarts the box on a later day, with the eGPU docked and the local agent lanes paused. The owner's answer was to **park #2742**. Today's gate (one draw per line against the 0.30 band) stays as it is.
+
+Nothing below this section and the next has been redesigned. The Phase M and Phase G text is the plan as it stood before the review, kept so the next person does not start from nothing. Do not decompose it or run it as written.
+
+What picking it up requires:
+
+1. Redesign Phase M against every finding in the next section, then run the assumption-checker pass again before any chain is cut.
+2. An owner who can give three or four sittings: a Restart of the box before each, each on a later day, the RTX 5070 Ti eGPU docked, and the local lanes (which are pinned to that card) paused for the length of each sitting.
+3. Two answers the owner has already given, to carry into the redesign:
+   - **The gate's voice** is the 2026-11-29 redesign of `cw_gpu_17b` (the 23,069-byte `.pt`). It is pinned by SHA-256 and kept in a dedicated folder that the measurement and the gate both read.
+   - **`sigma_session` and the outcome row are set from an 80% upper confidence bound on `s`**, not from the point estimate.
+
+## Adversarial review findings (2026-12-04), not yet designed in
+
+Each finding is followed by the correction the review gave. None of them is applied to the text further down.
+
+1. **The gate's own condition is measured with too few sessions.** M4 (pytest, duration module alone) gets 3 sessions, which is 2 degrees of freedom. At the historical `s` of 6.2% there is about a 34% chance of selecting outcome 2 in error (which then gives 5 to 21% false reds per run) and about an 8.5% chance of a false stop. *Correction:* at least 8 to 10 pytest-alone sessions of 3 passes each (the variance-optimal number of draws per session is about 2), and the outcome row and `sigma_session` taken from an upper bound.
+2. **One `s` conflates three components.** Day or boot, process, and in-process load are all folded into one figure. Two sittings give 1 degree of freedom for the day component, so D1's options (a) and (b) are overstated. *Correction:* at least 3 to 4 sittings with at least 2 gate-condition sessions in each; M-C1 estimates nested components; `s_max` is recomputed per option.
+3. **The voice path in this plan does not exist.** `C:\AudiobookWorkspace\voices\qwen\cw_gpu_17b.pt` is absent. Two different files carry the id: `server\tts-sidecar\voices\qwen-backup-2026-08-01\cw_gpu_17b.pt` (22,045 bytes) and `wt-4915-scrub-home-path\server\tts-sidecar\voices\qwen\cw_gpu_17b.pt` (23,069 bytes, 2026-11-29). `run-golden-tests.ps1` sets no `QWEN_VOICES_DIR`, so the gate reads the fallback folder (`main.py:7284-7285`). *Correction:* M-B0 picks one file by SHA-256, copies the `.pt` and `.json` to a folder the plan owns, and records both hashes; the same hash is a precondition of G7. (The owner has since named the file: see "Parked".)
+4. **`QWEN_DEGEN_GUARD` differs between conditions and changes the data.** Pytest sets it to 0 through the root conftest (`server/tts-sidecar/conftest.py:24`, a `setdefault`). Script sessions run with the guard on, and the guard substitutes draws and inserts reloads that are not recorded (`main.py:9206-9236`). This plan's "Structural mismatches" section says the guard should not move ordinary draws; that is wrong. *Correction:* set `QWEN_DEGEN_GUARD=0` for every session, and have the recorder flag draws the guard would have called degenerate.
+5. **Confounds in the session design.** The condition order is fixed; "sitting 1" is five separate chain children that can run days apart; the code and the venv are not frozen; the Hugging Face hub is resolved online. *Correction:* define a sitting by the recorded boot time; interleave conditions A-B-B-A; record git HEAD, the SHA-256 of `main.py`, a hash of `pip freeze`, the torch and transformers versions, the Hugging Face snapshot hash and every `QWEN_*` variable; set `HF_HUB_OFFLINE=1`; do not merge `main` into the chain branch until M-A; M-A stops on any difference in a frozen field.
+6. **M3's rule is a coin flip.** `s_block >= 0.5 * s` compares an estimate on 3 degrees of freedom with one on 2, and M3 runs as a script with the guard on. *Correction:* add `GOLDEN_DURATION_RELOAD_BLOCKS` to M-C3 and run M3 under pytest-alone; report an interval on the variance ratio; choose between outcomes 3 and 4 only if D1 option (b) is chosen.
+7. **M5 and M2 feed no decision.** The duration module gets its own process whatever M5 shows, and the outcome rows read only M4's `s`. *Correction:* drop M5 and M6-s4, convert the M2 sessions to pytest-alone, and run M1 under pytest.
+8. **An agent cannot do "a second sitting after a reboot on a later day".** It cannot restart the box. `AGENT BLOCKED` parks the ticket in Agent Needs Input, which any comment resumes. The boot check is unsound: uptime jitter, Fast Startup, a UTC date on a UTC+10 box, and no record for the current boot. *Correction:* each later sitting is its own child, filed Parked, with the owner's action in the brief; compare `Win32_OperatingSystem.LastBootUpTime` with a 5-minute tolerance; require 12 hours elapsed.
+9. **Unattended execution does not hold as written.** The local lanes are pinned to the eGPU (CUDA1) and would load a model mid-session. The hosted-lane ceiling is 90 minutes (open-engine `bin\oe-tick.ps1:101`, `:5374`). `QWEN_DEVICE=cuda:N` against `nvidia-smi`'s PCI order can renumber when the eGPU is docked. *Correction:* use the `cuda-uuid:` form (`main.py:4105-4115`); the session `.ps1` runs `Remove-Item Env:GOLDEN_BLESS` itself; at most two sessions per child; poll with the longest blocking wait.
+10. **Unseeded runs do not repeat.** `torch.initial_seed()` differs between fresh processes (measured, torch 2.11.0+cu128). Strike the recollection in assumption 9 that unseeded runs with an identical call sequence may already repeat. `qwen_tts` samples through Hugging Face `generate` with `do_sample=True` and no generator of its own (`qwen_tts/inference/qwen3_tts_model.py:320`, `:325`).
+11. **M-C1 is underspecified in seven places.** (i) The inputs to `s_max`: with `n_bless` as the total over sessions the limits are 4.7 / 6.9 / 7.7%, not the 4.8 / 7.0 / 7.9% this plan states. (ii) Seeded sessions and M3 blocks must be excluded, and the function needs a condition filter. (iii) Lag-1 autocorrelation must be computed on per-line standardised residuals. (iv) The 95% interval method is not named. (v) Outcome rows 1 and 5 overlap and have no precedence. (vi) D1's "M6 if the gate is seeded and M6 did not repeat exactly" contradicts itself. (vii) `s` is described as a variance.
+12. **M-C2.** The provenance probes are not hermetic and need an injected probe seam. The duplicate-label refusal conflicts with M3 writing four records under one label. *Correction:* check the label once, at session start.
+13. **M-C3.** The `GOLDEN_DURATION_REPEATS` default of 4 collides with `GOLDEN_DURATION_SEEDS`. *Correction:* repeats is `None` when seeds are set.
+14. **#5007 chain status.** #5038 is closed, and the helpers are on `fix/sidecar-5007-instruct-golden-own-process` at `7aa9ba93`. Only G5 depends on that chain. Separately: a push from a worktree with no `.venv` runs no sidecar tests (SKIP, exit 0), so this plan's statement that every such push pays about 7 minutes holds only where the venv is present.
+15. **Also.**
+    - A voice redesigned under the same id between historical sessions A and B fits the old data as well as "script against pytest" does.
+    - The budget sums to 3.8 to 4.0 GPU hours, not 3.5.
+    - `t_reload` is `warmup_sec`, which includes a line-0 synthesis as well as the load.
+    - Outcome 1 ignores `s` on the fall-through path.
+    - `d_card` is confounded with sitting, and its "at most 2%" criterion almost never clears.
 
 ## Benefit / Rationale
 
