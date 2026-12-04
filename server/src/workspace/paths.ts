@@ -76,7 +76,7 @@ export function describeWorkspaceOverrideCollision(
   const fromEnv = resolve(serverRoot, env);
   const fold = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
   if (fold(saved) === fold(fromEnv)) return null;
-  return `the workspace folder saved in Settings (${saved}) is in use; it overrides WORKSPACE_DIR (${fromEnv}) set for this worktree. Clear the saved folder in Settings to use WORKSPACE_DIR.`;
+  return `the workspace folder saved in Settings (${saved}) is in use; it overrides WORKSPACE_DIR (${fromEnv}) set for this worktree. The saved folder is stored in a file every checkout reads, so clearing it in Settings clears it for every checkout; to isolate only this worktree, set USER_SETTINGS_FILE in this worktree's server/.env.`;
 }
 
 export const WORKSPACE_OVERRIDE_COLLISION = describeWorkspaceOverrideCollision(

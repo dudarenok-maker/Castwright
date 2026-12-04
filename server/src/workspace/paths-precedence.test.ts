@@ -125,6 +125,9 @@ describe('workspace folder precedence (#2347)', () => {
 
     expect(message).toContain(`(${resolve(saved)}) is in use`);
     expect(message).toContain(`overrides WORKSPACE_DIR (${resolve(fromEnv)})`);
+    // The saved folder lives in a file every checkout reads: say so, and name the per-worktree way out.
+    expect(message).toContain('for every checkout');
+    expect(message).toContain('USER_SETTINGS_FILE in this worktree');
   });
 
   it('does not warn outside a worktree: a launcher or Pinokio install sets WORKSPACE_DIR and the saved folder is meant to win', async () => {
