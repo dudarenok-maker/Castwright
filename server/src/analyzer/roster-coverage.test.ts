@@ -371,6 +371,15 @@ describe('roster guard — localized detection (es/ru/fr/de) #1051', () => {
     const dash = validateRosterCoverage(`Мара помолчала весь вечер.\n${speech.replace(/^- /, '— ').replace(', - ', ', — ')}`, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
     expect(dash.missingSpeakers.map((s) => s.name)).toContain('Бруно');
   });
+  it('flags a colon-introduced hyphen dialogue whose tag sits on its own line (#4982)', () => {
+    // The tag line carries no hyphen; the dialogue opens the NEXT line. Only
+    // the proximity-window scan reaches it, the own-line rule does not.
+    const body = 'Мара помолчала весь вечер.\nБруно сказал:\n- Я не пойду.';
+    const hyphen = validateRosterCoverage(body, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
+    expect(hyphen.missingSpeakers.map((s) => s.name)).toEqual(['Бруно']);
+    const dash = validateRosterCoverage(body.replace('- Я', '— Я'), new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
+    expect(dash.missingSpeakers.map((s) => s.name)).toEqual(['Бруно']);
+  });
   it('keeps a collapsed paragraph whose only hyphen is mid-sentence suppressed (#4982)', () => {
     const body = 'Мара помолчала весь вечер.\nМара вздохнула и отвернулась к окну надолго. - Нет, - сказал Бруно.';
     const res = validateRosterCoverage(body, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
