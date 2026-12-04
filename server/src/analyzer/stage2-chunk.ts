@@ -307,6 +307,11 @@ export interface Stage2ChunkRunOptions {
       persisted. Omitted for a language with no marker, leaving behaviour
       unchanged. */
   dialogueOpen?: RegExp;
+  /** #5145 — the chapter's title; its presence turns on the grounding check
+      (take text must be the chapter's own) for the whole-chapter verdict: the
+      single-call guard and the stitched chapter validation, never a section's
+      guard, since a section's sentences may carry the preceding context. */
+  groundingTitle?: string;
   onRetry?: (attempt: number, verdict: Stage2CoverageVerdict) => void;
   /** Fired when a chunk's coverage retry stopped early because the failure
       reproduced exactly — deterministic, so the remaining budget cannot help. */
@@ -478,6 +483,7 @@ export async function runStage2ChapterChunked(
       sentences,
       opts.coverageThresholds,
       opts.dialogueOpen,
+      opts.groundingTitle,
     );
     return { sentences, coverage, chunkCount: chunks.length };
   };
@@ -532,6 +538,7 @@ export async function runStage2ChapterChunked(
         },
         thresholds: opts.coverageThresholds,
         dialogueOpen: opts.dialogueOpen,
+        groundingTitle: opts.groundingTitle,
         onRetry: opts.onRetry,
         onExhausted: opts.onExhausted,
       });

@@ -1443,7 +1443,7 @@ describe('#4031 main job: resume', () => {
           /* A few real lines keep the fresh row in the roster the drift path prunes against. */
           characterId: k < 10 ? FRESH_ID : 'ghost',
           confidence: 0.9,
-          text: `Are you sure this will work (${k})`,
+          text: `Sure (${k})`,
         })),
       })) as unknown as Analyzer['runStage2Chapter'],
     };
@@ -2070,7 +2070,7 @@ describe('#4031 main job: the planned persist (Task 20)', () => {
           chapterId,
           characterId: k < 6 ? 'olga' : k < 12 ? 'olya' : 'ghost',
           confidence: 0.9,
-          text: `Are you sure this will work (${k})`,
+          text: `Sure (${k})`,
         })),
       })) as unknown as Analyzer['runStage2Chapter'],
     };
@@ -2244,7 +2244,7 @@ async function runLots(
           chapterId,
           characterId: speakers[k % speakers.length],
           confidence: 0.9,
-          text: `Are you sure this will work (${k})`,
+          text: `Sure (${k})`,
         })),
       };
     }) as unknown as Analyzer['runStage2Chapter'],
@@ -4728,7 +4728,7 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
           chapterId,
           characterId: k < 10 ? 'boris' : 'ghost',
           confidence: 0.9,
-          text: `Are you sure this will work (${k})`,
+          text: `Sure (${k})`,
         })),
       })) as unknown as Analyzer['runStage2Chapter'],
     };

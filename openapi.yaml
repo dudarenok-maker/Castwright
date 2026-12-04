@@ -9636,6 +9636,7 @@ components:
         - analyzer-reasoning-overflow
         - attribution-incomplete
         - attribution-collapse
+        - attribution-ungrounded
         - gpu-acceleration-unavailable
         - voice-not-designed
         - cloned-voice-broken

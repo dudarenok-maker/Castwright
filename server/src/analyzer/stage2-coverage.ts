@@ -88,10 +88,22 @@ export interface Stage2CoverageVerdict {
       `false` when `truncated` OR `excess` is true — see that check's own
       comment (review round 3 widened the gate to both sides of the band). */
   markersLost: boolean;
+  /** #5145 — the take's text is not the chapter's own: fewer than 40% of its
+      sentences of 24+ characters occur in the chapter's title + body (see
+      `measureTakeGrounding`). Applies at every source size, unlike the ratio
+      gates, which a tiny chapter suppresses. */
+  ungrounded: boolean;
   issues: string[];
 }
 
 import { configValue } from '../config/resolver.js';
+import {
+  normaliseForProof,
+  normaliseSentenceForProof,
+  PROOF_EVIDENCE_MIN_LEN,
+  PROOF_OWN_MIN_DEN,
+  PROOF_OWN_MIN_NUM,
+} from '../workspace/hints-proof.js';
 
 function resolveThresholds(override?: Stage2CoverageThresholds): Stage2CoverageThresholds {
   if (override) return override;
@@ -286,16 +298,51 @@ function findDuplicatedBlock(
   return best;
 }
 
+/** #5145 — of the take's sentences of 24+ normalised characters
+    (vocalizations excluded), how many occur in the chapter's own text (title +
+    body). `ungrounded` is the plan-290 pairing check's own bar for a chapter
+    (at least 2/5 found), taken from the same constants and the same
+    normalisation, so a take accepted here cannot be what that check later
+    refuses for this reason. A chapter with no sentence that long is not
+    judged. Pure. */
+export function measureTakeGrounding(
+  title: string,
+  body: string,
+  sentences: ReadonlyArray<{ text?: unknown; vocalization?: boolean }>,
+): { evidence: number; grounded: number; ungrounded: boolean } {
+  const own = normaliseForProof(`${title}\n${body}`);
+  let evidence = 0;
+  let grounded = 0;
+  for (const s of sentences) {
+    if (s.vocalization === true) continue;
+    const text = normaliseSentenceForProof(String(s.text ?? ''));
+    if (text.length < PROOF_EVIDENCE_MIN_LEN) continue;
+    evidence++;
+    if (own.includes(text)) grounded++;
+  }
+  return {
+    evidence,
+    grounded,
+    ungrounded: evidence > 0 && grounded * PROOF_OWN_MIN_DEN < evidence * PROOF_OWN_MIN_NUM,
+  };
+}
+
 /** Validate that the attributed sentences faithfully cover the source chapter
-    prose. See the module header for the three signals. */
+    prose. See the module header for the three signals (plus #5145's grounding). */
 export function validateStage2Coverage(
   bodyText: string,
-  sentences: Array<{ text: string; characterId?: string }>,
+  sentences: Array<{ text: string; characterId?: string; vocalization?: boolean }>,
   thresholds?: Stage2CoverageThresholds,
   /* #2325 — the language's dialogue marker. Omitted (English and every other
      language whose conventions define no marker) leaves the attribution check
      inert and this function byte-identical to before. */
   dialogueOpen?: RegExp,
+  /* #5145 — enables the grounding check, and is the chapter's title, which the
+     check counts as the chapter's own text (as the pairing check does). Passed
+     only where `bodyText` is the WHOLE chapter: a section of a chunked chapter
+     legitimately carries sentences of the preceding context, which are the
+     chapter's own text but not that section's. Omitted: the check is off. */
+  groundingTitle?: string,
 ): Stage2CoverageVerdict {
   const t = resolveThresholds(thresholds);
   const issues: string[] = [];
@@ -428,8 +475,19 @@ export function validateStage2Coverage(
     );
   }
 
+  /* #5145 — a take whose text is not the chapter's own. Runs at every source
+     size: the ratio gates above are suppressed below STAGE2_MIN_EVALUABLE_WORDS,
+     which is exactly where an invented take of a tiny chapter slipped through. */
+  const grounding = measureTakeGrounding(groundingTitle ?? '', bodyText, sentences);
+  const ungrounded = groundingTitle !== undefined && grounding.ungrounded;
+  if (ungrounded) {
+    issues.push(
+      `Ungrounded take — only ${grounding.grounded} of ${grounding.evidence} longer sentences appear in the chapter's own text; the model returned text that is not the chapter's.`,
+    );
+  }
+
   return {
-    ok: !noSentences && !truncated && !excess && !duplicatedBlock && !dialogueCollapse && !markersLost,
+    ok: !noSentences && !truncated && !excess && !duplicatedBlock && !dialogueCollapse && !markersLost && !ungrounded,
     coverageRatio,
     endingPresent,
     duplicatedBlock,
@@ -438,6 +496,7 @@ export function validateStage2Coverage(
     truncated,
     excess,
     markersLost,
+    ungrounded,
     issues,
   };
 }
@@ -526,7 +585,10 @@ export function validateStage2Coverage(
     cross-tier pairing is covered" without re-running the enumeration test —
     that is exactly the claim this comment got wrong twice before. */
 function verdictTier(v: Stage2CoverageVerdict): 0 | 1 | 2 {
-  if (v.noSentences) return 2;
+  /* #5145 — an ungrounded take holds no usable text of the chapter's own, so it
+     ranks with "nothing attributed": any take holding the chapter's real prose,
+     however damaged, beats it. */
+  if (v.noSentences || v.ungrounded) return 2;
   if (v.duplicatedBlock || v.truncated || v.excess) return 1;
   return 0;
 }
@@ -637,6 +699,7 @@ function verdictSignature(v: Stage2CoverageVerdict): string {
     d ? `dup:${d.startIndex}:${d.length}:${d.offset}` : 'nodup',
     `cov:${v.coverageRatio.toFixed(3)}`,
     collapseTerm,
+    ...(v.ungrounded ? ['ungrounded'] : []),
   ].join('|');
 }
 
@@ -669,7 +732,7 @@ function verdictSignature(v: Stage2CoverageVerdict): string {
     `onExhausted` fires only on that path, so a caller can distinguish "we ran
     out of attempts" from "more attempts are very unlikely to help". */
 export async function runStage2WithCoverageGuard<
-  T extends { sentences: Array<{ text: string; characterId?: string }> },
+  T extends { sentences: Array<{ text: string; characterId?: string; vocalization?: boolean }> },
 >(opts: {
   body: string;
   maxRetries: number;
@@ -678,6 +741,9 @@ export async function runStage2WithCoverageGuard<
   /** #2325 — the language's dialogue marker, enabling the dialogue-collapse
       check. Omitted leaves the guard's behaviour unchanged. */
   dialogueOpen?: RegExp;
+  /** #5145 — the chapter's title; its presence enables the grounding check (see
+      `validateStage2Coverage`). Set only when `body` is the whole chapter. */
+  groundingTitle?: string;
   onRetry?: (attempt: number, verdict: Stage2CoverageVerdict) => void;
   /** Fired instead of a further retry when an attempt reproduced the previous
       one's failure signature exactly — i.e. the defect is deterministic here
@@ -693,7 +759,7 @@ export async function runStage2WithCoverageGuard<
   deterministicFailure: boolean;
 }> {
   let result = await opts.call();
-  let coverage = validateStage2Coverage(opts.body, result.sentences, opts.thresholds, opts.dialogueOpen);
+  let coverage = validateStage2Coverage(opts.body, result.sentences, opts.thresholds, opts.dialogueOpen, opts.groundingTitle);
   let attempts = 1;
   let deterministicFailure = false;
   /* The signature of the attempt JUST MADE — tracked separately from `coverage`,
@@ -718,6 +784,7 @@ export async function runStage2WithCoverageGuard<
       retryResult.sentences,
       opts.thresholds,
       opts.dialogueOpen,
+      opts.groundingTitle,
     );
     attempts += 1;
     if (isBetterCoverage(retryCoverage, coverage)) {

@@ -225,6 +225,7 @@ import { configValue } from '../config/resolver.js';
 import { PriorCastUnreadableError } from '../workspace/prior-cast-error.js';
 import {
   AnalysisPersistError,
+  UngroundedAttributionError,
   classifyAnalysisFailure,
   tryParseApiError,
   FAILURE_REMEDIATIONS,
@@ -2489,6 +2490,7 @@ export function wordFreeStage2Result(): Stage2ChunkRunResult {
       truncated: false,
       excess: false,
       markersLost: false,
+      ungrounded: false,
       issues: [],
     },
     chunkCount: 0,
@@ -3785,6 +3787,7 @@ export async function attributeChapterStage2(opts: {
        engine is turned off. undefined for a language with no marker (English),
        leaving the guard byte-identical to before. */
     dialogueOpen: fpConventions?.dialogueOpen ?? undefined,
+    groundingTitle: opts.chapter.title,
     callForBody,
     onRetry: opts.onCoverageRetry,
     onExhausted: opts.onCoverageExhausted,
@@ -3792,6 +3795,18 @@ export async function attributeChapterStage2(opts: {
     onChunk: opts.onChunk,
     onSectionDone: opts.onSectionDone,
   });
+  /* #5145 — a best take whose text is not the chapter's own is not saved. Thrown
+     here, before the structure engine and before either job writes anything of
+     the take, so both jobs reach it through their existing chapter-failure catch
+     (`recordFailedChapter` + `chapter-failed`) and the chapter keeps the
+     sentences it already had. The low/excess-coverage outcome (keep the best
+     take, flag the chapter) is deliberately different and unchanged. */
+  if (result.coverage.ungrounded) {
+    console.warn(
+      `[analysis] chapter ${opts.chapter.id} stage2 take is ungrounded after retries: ${result.coverage.issues.join(' ')}`,
+    );
+    throw new UngroundedAttributionError();
+  }
   const rawSnapshot = opts.onStages ? structuredClone(result.sentences) : null;
   let detSnapshot: SentenceOutput[] | null = null;
   let detReasons: Array<{ index: number; reason: string; bucket: DecisionBucket }> = [];

@@ -23,6 +23,7 @@ import {
   narratedSpeechShare,
   STAGE2_MAX_NARRATED_SPEECH_PCT,
   isBetterCoverage,
+  measureTakeGrounding,
   type Stage2CoverageVerdict,
 } from './stage2-coverage.js';
 import * as us from '../workspace/user-settings.js';
@@ -703,6 +704,7 @@ describe('severity-tier scoring and gated signature (#2342 round 2)', () => {
     truncated: false,
     excess: false,
     markersLost: false,
+    ungrounded: false,
     issues: [],
     ...overrides,
   });
@@ -1068,6 +1070,7 @@ describe('isBetterCoverage — enumerated pairwise orderings against the pre-#23
     truncated,
     excess,
     markersLost: collapse === 'markersLost',
+    ungrounded: false,
     issues: [],
   });
 
@@ -1196,5 +1199,152 @@ describe('isBetterCoverage — enumerated pairwise orderings against the pre-#23
     expect(disagreements, 'the grid must actually exercise some disagreements').toBeGreaterThan(0);
     expect(crossTierSeen, 'never witnessed a cross-tier disagreement').toBe(true);
     expect(sameTier0Seen, 'never witnessed a same-tier-0 disagreement').toBe(true);
+  });
+});
+
+describe('take grounding (#5145)', () => {
+  /* A take whose text is not the chapter's own: the model returned long
+     sentences that occur nowhere in the manuscript. The coverage RATIO cannot
+     see this on a tiny chapter (it is not evaluable below
+     STAGE2_MIN_EVALUABLE_WORDS), so this gate applies at every source size.
+     It reuses the plan-290 pairing check's normalisation, 24-character floor
+     and 40% bar, so a take accepted here cannot be what that check later
+     refuses for this reason. */
+  const LONG_A = 'The harbour master counted the lanterns twice before he trusted the number.';
+  const LONG_B = 'Nobody on the quay would meet his eye when the tide finally turned that night.';
+  const LONG_C = 'A gull circled the empty mooring and settled on the rotten post to wait.';
+  const LONG_D = 'He wrote the figure in the ledger and closed the book without another word.';
+  const LONG_E = 'By morning the fog had taken the whole harbour and every boat inside it.';
+  const body5 = [LONG_A, LONG_B, LONG_C, LONG_D, LONG_E].join(' ');
+  const INVENTED = [
+    'The merchant ships of the northern fleet departed under a pale and silent moon.',
+    'Seven bells rang across the water as the captain read the sealed orders aloud.',
+    'No survivor was ever found, though the search continued through the whole winter.',
+    'The admiralty recorded the loss in a ledger that was later burned in a fire.',
+    'Years afterwards a single lantern washed ashore with the ship name still legible.',
+  ];
+
+  it('finds every sentence of a faithful take', () => {
+    const g = measureTakeGrounding('', body5, [LONG_A, LONG_B, LONG_C].map(sent));
+    expect(g).toEqual({ evidence: 3, grounded: 3, ungrounded: false });
+  });
+
+  it('does not count a sentence under the 24-character floor, and counts one at it', () => {
+    const at24 = 'abcdefghij klmnopqrstuvw'; // 24 chars, not in the body
+    const at23 = 'abcdefghij klmnopqrstuv'; // 23 chars
+    expect(at24).toHaveLength(24);
+    expect(at23).toHaveLength(23);
+    expect(measureTakeGrounding('', body5, [sent(at23)])).toEqual({ evidence: 0, grounded: 0, ungrounded: false });
+    expect(measureTakeGrounding('', body5, [sent(at24)])).toEqual({ evidence: 1, grounded: 0, ungrounded: true });
+  });
+
+  it('accepts exactly 40% found and refuses 20%', () => {
+    const two = measureTakeGrounding('', body5, [LONG_A, LONG_B, INVENTED[0], INVENTED[1], INVENTED[2]].map(sent));
+    expect(two).toEqual({ evidence: 5, grounded: 2, ungrounded: false });
+    const one = measureTakeGrounding('', body5, [LONG_A, INVENTED[0], INVENTED[1], INVENTED[2], INVENTED[3]].map(sent));
+    expect(one).toEqual({ evidence: 5, grounded: 1, ungrounded: true });
+  });
+
+  it('matches a quotation the model re-wrapped in quote marks', () => {
+    const g = measureTakeGrounding('', body5, [sent(`\u201C${LONG_A}\u201D`), sent(`'${LONG_B}'`)]);
+    expect(g).toMatchObject({ evidence: 2, grounded: 2, ungrounded: false });
+  });
+
+  it('ignores audio tags the analyzer added', () => {
+    const g = measureTakeGrounding('', body5, [sent(`[whispers] ${LONG_A}`)]);
+    expect(g).toMatchObject({ evidence: 1, grounded: 1, ungrounded: false });
+  });
+
+  it('decodes entities and smart punctuation on both sides', () => {
+    const src = 'She said the lighthouse keeper&rsquo;s lamp had never once gone dark \u2014 not in forty years.';
+    const out = "She said the lighthouse keeper's lamp had never once gone dark - not in forty years.";
+    expect(measureTakeGrounding('', src, [sent(out)])).toMatchObject({ grounded: 1, ungrounded: false });
+  });
+
+  it('counts the title as the chapter\u2019s own text', () => {
+    const title = 'Chapter Seven: The Long Night at the Harbour';
+    expect(measureTakeGrounding(title, body5, [sent(title)])).toMatchObject({ evidence: 1, grounded: 1 });
+    expect(measureTakeGrounding('', body5, [sent(title)])).toMatchObject({ evidence: 1, grounded: 0 });
+  });
+
+  it('does not judge a chapter with only short sentences', () => {
+    const g = measureTakeGrounding('', 'Hello there. Yes.', ['Nothing like it here.', 'Not at all.'].map(sent));
+    expect(g).toEqual({ evidence: 0, grounded: 0, ungrounded: false });
+  });
+
+  it('ignores vocalizations, which are analyzer text, not manuscript text', () => {
+    const g = measureTakeGrounding('', body5, [
+      { text: INVENTED[0], vocalization: true },
+      { text: INVENTED[1], vocalization: true },
+      sent(LONG_A),
+    ]);
+    expect(g).toEqual({ evidence: 1, grounded: 1, ungrounded: false });
+  });
+
+  it('fails the verdict for the issue shape: a 38-character chapter and five invented long sentences', () => {
+    const tiny38 = 'Archipelago Wilderness Constantinople.';
+    expect(tiny38).toHaveLength(38);
+    const v = validateStage2Coverage(tiny38, INVENTED.map(sent), undefined, undefined, 'Chapter One');
+    // The ratio gate is blind here (source below the evaluable word floor)...
+    expect(v.truncated).toBe(false);
+    expect(v.excess).toBe(false);
+    // ...so grounding is what refuses the take.
+    expect(v.ungrounded).toBe(true);
+    expect(v.ok).toBe(false);
+    expect(v.issues.some((i) => /only 0 of 5 longer sentences appear in the chapter/i.test(i))).toBe(true);
+  });
+
+  it('passes a grounded take on a tiny chapter', () => {
+    const tiny = 'The tide went out at dawn and stayed gone for days on end.';
+    const v = validateStage2Coverage(tiny, [sent(tiny)], undefined, undefined, 'Chapter One');
+    expect(v.ungrounded).toBe(false);
+    expect(v.ok).toBe(true);
+  });
+
+  it('applies on a large chapter too (not a ratio over source words)', () => {
+    const { body, sentences } = bodyOf(40);
+    const swapped = [...INVENTED, ...INVENTED, ...INVENTED, ...INVENTED, ...INVENTED, ...INVENTED, ...INVENTED, ...INVENTED]
+      .map(sent);
+    expect(validateStage2Coverage(body, sentences, undefined, undefined, '').ungrounded).toBe(false);
+    expect(validateStage2Coverage(body, swapped, undefined, undefined, '').ungrounded).toBe(true);
+  });
+
+  it('is off unless the caller passes the chapter title (a section’s guard must not judge it)', () => {
+    const v = validateStage2Coverage('Archipelago Wilderness Constantinople.', INVENTED.map(sent));
+    expect(v.ungrounded).toBe(false);
+    expect(v.ok).toBe(true);
+  });
+
+  it('the retry scorer prefers a grounded failing take to an ungrounded one, and retries past the ungrounded one', async () => {
+    const body = bodyOf(12).body;
+    const grounded = bodyOf(12).sentences.slice(0, 5); // truncated, but its text is the chapter's own
+    const invented = INVENTED.map(sent);
+    const verdictOf = (s: Array<{ text: string }>) => validateStage2Coverage(body, s, undefined, undefined, 'Ch');
+    expect(isBetterCoverage(verdictOf(grounded), verdictOf(invented))).toBe(true);
+    expect(isBetterCoverage(verdictOf(invented), verdictOf(grounded))).toBe(false);
+
+    const takes = [invented, bodyOf(12).sentences];
+    let n = 0;
+    const r = await runStage2WithCoverageGuard({
+      body,
+      groundingTitle: 'Ch',
+      maxRetries: 2,
+      call: async () => ({ sentences: takes[Math.min(n++, takes.length - 1)] }),
+    });
+    expect(r.attempts).toBe(2);
+    expect(r.coverage.ok).toBe(true);
+    expect(r.coverage.ungrounded).toBe(false);
+  });
+
+  it('keeps an ungrounded final take flagged when every attempt is ungrounded', async () => {
+    const body = bodyOf(12).body;
+    const r = await runStage2WithCoverageGuard({
+      body,
+      groundingTitle: 'Ch',
+      maxRetries: 1,
+      call: async () => ({ sentences: INVENTED.map(sent) }),
+    });
+    expect(r.coverage.ungrounded).toBe(true);
+    expect(r.coverage.ok).toBe(false);
   });
 });
