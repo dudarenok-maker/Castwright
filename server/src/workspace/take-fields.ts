@@ -3,8 +3,9 @@
 
    Everything `scan.ts` (and every module it reaches) needs about a chapter's
    take lives here: the take id, the suffix table, the full-path builders, the
-   live-take probes, the `state.json` field membership list and the derive /
-   heal rules. `chapter-take.ts` (the module, #4327) re-exports all of it.
+   live-take probes, the `state.json` field membership list, the derive / heal
+   rules and the heal's journal check. `chapter-take.ts` (the module, #4327)
+   re-exports all of it.
 
    LEAF RULE: this file's whole import closure is `node:` builtins plus
    `../util/safe-path.js`, `../audio/format-duration.js` and
@@ -24,7 +25,7 @@
    in `TAKE_AUDIO_FORMATS` - mp3 wins so existing books keep behaving
    identically until they're re-rendered into a new format. */
 
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { sanitizeIdSegment } from '../util/safe-path.js';
@@ -201,17 +202,134 @@ export type TakeId = string;
 const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
 const TAKE_ID_RE = /^[a-z2-7]{16}$/;
 
-/** Mint a take id: 16 lowercase base32 characters (alphabet `a-z2-7`) from
-    `crypto.randomBytes`, so it is filename-safe on NTFS (§4.1). */
-export function mintTakeId(): TakeId {
+/* 16 lowercase base32 characters from `crypto.randomBytes`. */
+function mintBase32Id(): string {
   const bytes = randomBytes(16);
   let id = '';
   for (let i = 0; i < 16; i++) id += BASE32_ALPHABET[bytes[i] & 31];
   return id;
 }
 
+/** Mint a take id: 16 lowercase base32 characters (alphabet `a-z2-7`) from
+    `crypto.randomBytes`, so it is filename-safe on NTFS (§4.1). */
+export function mintTakeId(): TakeId {
+  return mintBase32Id();
+}
+
 export function isTakeId(x: unknown): x is TakeId {
   return typeof x === 'string' && TAKE_ID_RE.test(x);
+}
+
+/* ------------------------------------------------------------------ *
+ * Staged names (§5.A "Prepare")
+ * ------------------------------------------------------------------ */
+
+/** What a staged part's name can end in: a live audio ext or a sidecar suffix. */
+export type StagedSuffix =
+  | ChapterAudioExt
+  | (typeof TAKE_SIDECAR_SUFFIXES)[TakeSidecarPart];
+
+/** `<audioRoot>/<slug>.next-<takeId>.<suffix>`, one part of a take that is not
+    installed yet. No live or previous probe reads such a name, so it never
+    makes a take live. */
+export function stagedPartPath(
+  audioRoot: string,
+  slug: string,
+  takeId: TakeId,
+  suffix: StagedSuffix,
+): string {
+  return join(audioRoot, `${slug}.next-${takeId}.${suffix}`);
+}
+
+/** `stagedPartPath` for the audio part. */
+export function stagedAudioPath(
+  audioRoot: string,
+  slug: string,
+  takeId: TakeId,
+  ext: ChapterAudioExt,
+): string {
+  return stagedPartPath(audioRoot, slug, takeId, ext);
+}
+
+const STAGED_NAME_RE = /^(.+)\.next-([a-z2-7]{16})\.(.+)$/;
+
+/** The slug, take id and suffix a `.next-<takeId>.` name carries, or `null` for
+    any other name. The suffix is whatever follows the id (a `.tmp-*` leftover
+    of a staged name included): the sweep decides by the id. */
+export function parseStagedName(
+  name: string,
+): { slug: string; takeId: TakeId; suffix: string } | null {
+  const match = STAGED_NAME_RE.exec(name);
+  return match ? { slug: match[1], takeId: match[2], suffix: match[3] } : null;
+}
+
+/* ------------------------------------------------------------------ *
+ * Take journal names (§5.A Commit step 3)
+ * ------------------------------------------------------------------ */
+
+export type JournalId = string;
+
+/** Mint a journal id, fresh per operation and never a timestamp: the same
+    16-character alphabet as a take id, so it is filename-safe on NTFS. */
+export function mintJournalId(): JournalId {
+  return mintBase32Id();
+}
+
+/** `<audioRoot>/<slug>.take-journal.<jid>.json`, the per-slug journal's name. */
+export function takeJournalPath(audioRoot: string, slug: string, jid: JournalId): string {
+  return join(audioRoot, `${slug}.take-journal.${jid}.json`);
+}
+
+const TAKE_JOURNAL_NAME_RE = /^(.+)\.take-journal\.([a-z2-7]{16})\.json$/;
+
+/** The slug and journal id a per-slug journal's file name carries, or `null`
+    for any other name: a journal's `.tmp-*` leftover, and a book journal
+    (`.take-journal.relabel.<jid>.json`), which has no slug. */
+export function parseTakeJournalName(name: string): { slug: string; jid: JournalId } | null {
+  const match = TAKE_JOURNAL_NAME_RE.exec(name);
+  return match ? { slug: match[1], jid: match[2] } : null;
+}
+
+/** The scan heal's journal check (§4.4 "Why the skip is needed"): the slugs the
+    journals in `audioRoot` name, or `'skip-book'` when that cannot be known - the
+    directory cannot be listed, or a journal cannot be read, parsed or
+    classified. The heal then writes nothing for the book; it is a lazy
+    migration, so the next scan repeats it. An absent `audio/` names nothing.
+
+    The caller holds `book` and has ALREADY read the segments it means to heal
+    from (R6-11): a commit writes its journal before it installs anything, and
+    every journal unlink takes `book`.
+
+    Only enough of a journal is parsed to trust its file name: the full schema is
+    the module's (`readTakeJournal`), which this leaf cannot import. */
+export function journalNamedSlugs(audioRoot: string): Set<string> | 'skip-book' {
+  const named = new Set<string>();
+  let names: string[];
+  try {
+    names = readdirSync(audioRoot);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? named : 'skip-book';
+  }
+  for (const name of names) {
+    /* A journal write's `.tmp-*` leftover is not a journal. */
+    if (!name.includes('.take-journal.') || name.includes('.tmp-')) continue;
+    const parsed = parseTakeJournalName(name);
+    /* TODO(#4324): a book journal (Phase 4's relabel) names every slug it lists
+       as a `from`, `to`, `drop` or `clearStalePrevious`; read those here. Until
+       then any name this cannot classify skips the whole book. */
+    if (!parsed) return 'skip-book';
+    try {
+      const raw = readFileSync(join(audioRoot, name), 'utf8');
+      const journal = JSON.parse(raw.replace(/^\uFEFF/, '')) as {
+        chapter?: { slug?: unknown };
+      } | null;
+      if (journal?.chapter?.slug !== parsed.slug) return 'skip-book';
+    } catch {
+      return 'skip-book';
+    }
+    named.add(parsed.slug);
+  }
+  return named;
 }
 
 /* ------------------------------------------------------------------ *
@@ -299,16 +417,16 @@ function isAbsentField(field: TakeStateField, value: unknown): boolean {
 /** The scan heal's fill rule (§4.3, §4.4). Returns a NEW object: `fresh` with
     each ABSENT take member filled from `derived`. Never overwrites a present
     member, never fills `audioTakeId` (identity is minted, not healed), and
-    fills nothing for a chapter whose slug is in `journalNamedSlugs`. The
-    chapter's `slug` is read from `fresh`; its `uuid` is the heal's own
-    non-take field and is untouched here. */
+    fills nothing for a chapter whose slug is in `namedSlugs` (the answer of
+    `journalNamedSlugs`). The chapter's `slug` is read from `fresh`; its `uuid`
+    is the heal's own non-take field and is untouched here. */
 export function healTakeFields<C extends { slug?: string } & TakeFields>(
   fresh: C,
   derived: TakeFields,
-  journalNamedSlugs: ReadonlySet<string>,
+  namedSlugs: ReadonlySet<string>,
 ): C & TakeFields {
   const out: C & TakeFields = { ...fresh };
-  if (fresh.slug !== undefined && journalNamedSlugs.has(fresh.slug)) return out;
+  if (fresh.slug !== undefined && namedSlugs.has(fresh.slug)) return out;
   const target = out as Record<string, unknown>;
   for (const field of TAKE_STATE_FIELDS) {
     if (field === 'audioTakeId') continue;

@@ -39,7 +39,7 @@ let workspaceRoot: string;
 let bookDir: string;
 let audioRoot: string;
 let bookId: string;
-let finalizeChapterAudioWrite: typeof import('./finalize-chapter-write.js').finalizeChapterAudioWrite;
+let finalizeChapterAudioWrite: typeof import('../test-utils/finalize-chapter-audio-write.js').finalizeChapterAudioWrite;
 
 /** Constant-frequency int16 mono PCM so loudnorm has real signal to measure. */
 function tone(durationSec: number, amp: number): Buffer {
@@ -56,7 +56,7 @@ beforeEach(async () => {
   process.env.WORKSPACE_DIR = workspaceRoot;
 
   const [{ finalizeChapterAudioWrite: fn }, { makeBookId }] = await Promise.all([
-    import('./finalize-chapter-write.js'),
+    import('../test-utils/finalize-chapter-audio-write.js'),
     import('../workspace/paths.js'),
   ]);
   finalizeChapterAudioWrite = fn;
@@ -260,7 +260,7 @@ describe('finalizeChapterAudioWrite measurementSource provenance (plan 274 T4)',
       measureLoudnessFile: async () => null,
     }));
 
-    const { finalizeChapterAudioWrite: finalizeMocked } = await import('./finalize-chapter-write.js');
+    const { finalizeChapterAudioWrite: finalizeMocked } = await import('../test-utils/finalize-chapter-audio-write.js');
     await finalizeMocked(baseInput());
 
     const lufsPath = join(audioRoot, `${SLUG}.lufs.json`);
@@ -755,7 +755,7 @@ describe('finalizeChapterAudioWrite QA — three-shape fail-soft (plan 274 T2)',
       };
     });
 
-    const { finalizeChapterAudioWrite: finalizeMocked } = await import('./finalize-chapter-write.js');
+    const { finalizeChapterAudioWrite: finalizeMocked } = await import('../test-utils/finalize-chapter-audio-write.js');
 
     // Quiet-but-not-silent continuous tone: PRE-filter input loudness sits
     // well below the -40 LUFS near-silent floor, but loudnorm still
@@ -826,7 +826,9 @@ describe('finalizeChapterAudioWrite review tri-state (plan 285)', () => {
       origin: 'server',
       segments: [],
     });
-    expect(pending[0].id).toMatch(/^revision:1:\d+$/);
+    /* The id is derived from the new take's, so recording it twice is a no-op. */
+    const { takeId } = JSON.parse(readFileSync(join(audioRoot, `${SLUG}.segments.json`), 'utf8'));
+    expect(pending[0].id).toBe(`revision:1:${takeId}`);
   });
 
   it('object + preserved: stamps the entry with the chapter uuid and the render stamp state.json carries (#3400)', async () => {
@@ -874,7 +876,7 @@ describe('finalizeChapterAudioWrite review tri-state (plan 285)', () => {
         },
       };
     });
-    const { finalizeChapterAudioWrite: finalizeMocked } = await import('./finalize-chapter-write.js');
+    const { finalizeChapterAudioWrite: finalizeMocked } = await import('../test-utils/finalize-chapter-audio-write.js');
     await finalizeMocked({ ...baseInput(), review: REVIEW });
     // The fixture duration is '0:00'; the stamped one is formatDuration(1.0) === '00:01'.
     expect(seen).toEqual({ duration: '00:01', audioExists: true });
@@ -893,7 +895,7 @@ describe('finalizeChapterAudioWrite review tri-state (plan 285)', () => {
         },
       };
     });
-    const { finalizeChapterAudioWrite: finalizeMocked } = await import('./finalize-chapter-write.js');
+    const { finalizeChapterAudioWrite: finalizeMocked } = await import('../test-utils/finalize-chapter-audio-write.js');
     const result = await finalizeMocked({ ...baseInput(), review: REVIEW });
     expect(result.reviewOutcome).toBe('failed');
     expect(existsSync(join(audioRoot, `${SLUG}.mp3`))).toBe(true);

@@ -8,6 +8,8 @@
         → multipart/form-data with `file` carrying the bundle.
         → 201 { bookId, targetPath, importedFiles } on success.
         → 400 with { error, reason } on a malformed bundle.
+        → 409 with { error, code: 'take_repair_pending' } when a pending chapter
+              take of the overwrite's target cannot be moved into place.
         → 409 with { error: 'bundle_conflict', message } when
               onConflict='fail' and the target already exists (or an
               overwrite's target stopped being the book it named). The body
@@ -33,6 +35,7 @@ import {
 import { BOOK_GONE, BookBusyError, BookStateUnreadableError } from '../workspace/book-op-lock.js';
 import { runBookJob } from '../workspace/book-jobs.js';
 import { requestFailureMessage } from '../workspace/file-lock.js';
+import { BookTakesError, TakeRepairPendingError } from '../workspace/chapter-take.js';
 import { bookExportsDir, slug as slugify } from '../workspace/paths.js';
 import { renameWithRetry } from '../workspace/atomic-rename.js';
 import { pathForClient } from '../lan-paths.js';
@@ -148,15 +151,22 @@ portableImportRouter.post(
           .status(400)
           .json({ error: 'invalid_bundle', reason: e.reason, message: e.message });
       }
+      /* #4320 (R5-5) -- a pending take journal refused the overwrite; nothing was
+         swapped. Fixed, path-free sentences; a refused move step is the user's to
+         clear. */
+      if (e instanceof TakeRepairPendingError) {
+        return res.status(409).json({ error: e.message, code: e.code });
+      }
       console.error('[portable-import] failed', e);
       return res.status(500).json({
         error: 'portable_import_failed',
         /* Fixed sentence: a raw fs error names the absolute workspace path,
            and this app is served over LAN HTTPS. The raw error is logged above.
            An overwrite target whose state.json could not be read (#3714 review
-           pass 4) answers that error's own sentence, which is path-free. */
+           pass 4) answers that error's own sentence, which is path-free, as does a
+           take journal's record step or conflict (`BookTakesError`). */
         message:
-          e instanceof BookStateUnreadableError
+          e instanceof BookStateUnreadableError || e instanceof BookTakesError
             ? e.message
             : 'Importing the bundle failed. See the server log for details.',
       });

@@ -261,6 +261,37 @@ describe('transcribeSegment — capacity-aware retry wiring (#1720 Task 7)', () 
     expect(err).toBe(capacityErr);
   });
 
+  it('#4995: forwards the capacity headers withCapacityRetry hands the GPU path onto the /transcribe request', async () => {
+    process.env.ASR_DEVICE = 'cuda:0';
+    let sent: Record<string, string> = {};
+    mockFetch.mockImplementation((async (_url: string, init: { headers: Record<string, string> }) => {
+      sent = init.headers;
+      return jsonResponse({ text: 'gpu', language: 'en' });
+    }) as unknown as typeof undiciFetch);
+    mockWithCapacityRetry.mockImplementation(async (doPost, opts) =>
+      doPost(opts.signal, { 'X-Capacity-Foreign': 'refuse', 'X-Capacity-Foreign-Allow': 'cuda:0' }),
+    );
+
+    await transcribeSegment(PCM, 24000, { sidecarUrl: URL });
+
+    expect(sent['X-Capacity-Foreign']).toBe('refuse');
+    expect(sent['X-Capacity-Foreign-Allow']).toBe('cuda:0');
+    expect(sent['x-sample-rate']).toBe('24000');
+  });
+
+  it('#4995: the CPU branch sends NO capacity header (an advisory refusal would become a hard error)', async () => {
+    process.env.ASR_DEVICE = 'cpu';
+    let sent: Record<string, string> = {};
+    mockFetch.mockImplementation((async (_url: string, init: { headers: Record<string, string> }) => {
+      sent = init.headers;
+      return jsonResponse({ text: 'cpu path', language: 'en' });
+    }) as unknown as typeof undiciFetch);
+
+    await transcribeSegment(PCM, 24000, { sidecarUrl: URL });
+
+    expect(Object.keys(sent).filter((k) => /capacity/i.test(k))).toEqual([]);
+  });
+
   it('is INERT when ASR runs on CPU — fetch is called directly, withCapacityRetry never invoked', async () => {
     process.env.ASR_DEVICE = 'cpu';
     mockFetch.mockImplementation((async () =>
