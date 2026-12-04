@@ -357,7 +357,7 @@ Run by / date / SHA:
     `unload request … failed` lines per model (the line names only the endpoint; take the model from
     the hanging server's own record of request bodies) and add up the total phase time. Expect
     at most 5 failed requests per model over 10 minutes, with growing gaps (about 54 s, 86 s,
-    130 s, ... and never under the pause of 30 s, 60 s, 120 s, ... up to 10 minutes; a request goes
+    150 s (at least about 130 s), ... and never under the pause of 30 s, 60 s, 120 s, ... up to 10 minutes; a request goes
     out only in a phase after its pause ends, so a gap can run longer), against about 12 per model
     at roughly 50 s spacing on `main` (#5026), while the Ollama eviction keeps happening about once
     per 30 s. A render with fewer than 3 failed requests per model is too short to tell this build from `main` (which fails at about 10 s, 63 s, 116 s, 169 s, 222 s and 275 s): run it again for longer. A `loading anyway, as before` line from a phase that skipped both models (for example one
