@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="185" data-publish-id="692c846a946c"></div>
+  <div hidden data-published-as="186" data-publish-id="deefcc8d0b10"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">79</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">80</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">6</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -209,7 +209,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->50<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->51<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->7<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -225,7 +225,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">50 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">51 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -1022,6 +1022,23 @@
         </ul>
         <p><strong>Proven so far:</strong> 2026-12-04, RTX 4070 Laptop 8 GB, single card, <code>main</code> @ <code>23eb8fa5</code> (<code>a138-a116-a136-onbox-2026-12-04.md</code>): the reading (<code>driverFreeMb</code> 7834 against <code>nvidia-smi</code> free 7835 on an empty card, 17 against 18 with llama-server holding it, <code>freeMb</code> 7068 unchanged); outside usage Castwright cannot free (a cold Kokoro load 200 in 8.7 s against 7.5 s with the switch off, one <code>loading anyway</code> line, no unload POST, the Qwen load 14 s later admitted with the sidecar&#39;s <code>short by the driver&#39;s figure only</code> line, the next give-up saying 60 s); an Ollama model loaded by an analysis was not evicted and the load printed the <code>loading anyway</code> line; a Qwen book render&#39;s pre-flight in all four cases, the back-off line, and no further unload or <code>/load</code> after a pause; a Kokoro chapter render under outside usage (one <code>loading anyway</code> line per back-off, the sidecar line once per 60 s at most; the same mixed-book chapters took 99.3 s and 379 s with the switch off, 102.4 s and 373.1 s on); the kill switch (about 0.2 ms per <code>GET /capacity</code>); how soon the figure moves (Ollama settled 311 to 375 ms after the answer, the router&#39;s last 130 MiB at 1.0 to 1.2 s, LM Studio before its answer, all under the 3 s wait); and NVML (no <code>unavailable</code> line, the figure never <code>null</code> across about 30 loads, the UUID matches).</p>
         <p class="src">The 8 GB RTX 4070 Laptop on Windows, a CUDA build of llama-server (so its model sits in dedicated VRAM), a local Ollama with a model large enough to show in <code>nvidia-smi</code>, the sidecar. The last bullet needs the 2-card boot (8 GB + 16 GB). Known limits to keep in mind: outside usage registers from roughly 900 MiB of other programs&#39; memory because of the WDDM empty-card offset; busy design, analysis and script-review jobs block the Ollama step; the Linux reading offset is unmeasured; the sidecar&#39;s <code>/synthesize</code> ignores engine pins (<a href="https://github.com/dudarenok-maker/Castwright/issues/4997">#4997</a>). &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/4995">#4995</a> &#183; criteria in this row, plan <code>docs/features/296-driver-wide-free-vram.md</code></p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A139</span><span class="iname">A Whisper model that cannot load is reported once, on the top bar and on its settings row, and the chapter still renders</span><span class="risk">a real sidecar with <code>faster-whisper</code> installed; CPU ASR is enough; one short book</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>The sidecar now records a Whisper model that fails to load, answers <code>/transcribe</code> with a body the server reads as "do not retry", and the app shows one line under the top bar and a warning on the setting&#39;s row. Before this change a bad name failed the chapter with a "sidecar recycled" error and paused the queue.</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li>Set "Content-QA (Whisper) model" to <code>basee</code>, turn "ASR QA enabled" on, restart the sidecar, render one chapter of <em>The Coalfall Commission</em> from the queue. The chapter must complete, the queue must not pause, and <code>logs/server.err.log</code> must show three <code>ASR verify failed for group</code> lines and the <code>abandoning the ASR content-QA pass</code> line, with no <code>RECYCLE STORM</code> line. Within about 30 s exactly one amber line appears naming <code>basee</code> and <code>qa.asr.model</code>; the pill reads "Whisper ASR failed to load"; <code>GET /api/diagnostics</code> shows the ASR row as a warning.</li>
+          <li>Open Advanced Configuration: the "Content-QA (Whisper) model" row shows the warning line and no other row does. Type <code>base</code> into the field and leave it: the row&#39;s warning goes, the line under the top bar stays.</li>
+          <li>Set it back to <code>basee</code> and render a second chapter: still one line, not one per sentence. Dismiss it: it does not come back during that chapter, including after stopping and starting the sidecar&#39;s health (pause the sidecar for one poll if practical). Reload the page: it is back.</li>
+          <li>Turn "ASR QA enabled" off without restarting the sidecar: the line and the row warning still show.</li>
+          <li>Set the model to <code>base</code>, restart the sidecar: the line and the warning are gone, and the next rendered chapter has ASR verdicts in its segments.</li>
+          <li>Repeat the first step with a repo-style name that does not exist (<code>nobody/not-a-real-whisper-model</code>), once with the network up and once with it down. Record how long each failing <code>/transcribe</code> takes and the chapter&#39;s total added time (three failures before the pass gives up).</li>
+        </ul>
+        <p><strong>Proven so far:</strong> nothing on real hardware. By automated test with a faked Whisper library: the sidecar&#39;s record-and-report rules, the server&#39;s non-transient reading of the load-failure body, the chapter completing with a recycle handler present, the banner, the dismissal and the settings-row warning. By reading <code>faster-whisper</code> 1.2.1: a bare unknown name raises at once inside the constructor.</p>
+        <p class="src">the GPU box (or any box with the sidecar venv bootstrapped). No GPU use. Low effort, about 30 minutes. &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/2131">#2131</a> &#183; criteria in this row, plan <code>docs/features/300-asr-model-error-surfacing.md</code></p>
       </div>
     </details>
 
