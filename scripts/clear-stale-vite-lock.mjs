@@ -9,6 +9,11 @@
 // the process. npm scripts cannot pass --bypass-lock, so this runs before
 // every launcher instead.
 //
+// WINDOWS ONLY: a no-op on every other platform. On POSIX vite reads the
+// recorded PID's start time (ps) and discards a dead or recycled PID by
+// itself, and `ps -o comm=` names a live node thread `MainThread` on Linux,
+// so the name rule below would delete every live vite's lock there.
+//
 // Rule, independent of ports and of which command/mode wrote the lock: a
 // lock file is deleted unless its recorded PID is a live `node` process (a
 // live vite is always node). Dead PID -> delete; live non-node PID (a
@@ -20,13 +25,13 @@
 // another vite is mid-way through writing.
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, unlinkSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
 
 const NODE_NAME = /^node(\.exe)?$/i;
 
-// Returns the executable name of a live PID, or null when it is gone.
+// Returns the executable name of a live PID (Windows), or null when it is gone.
 // Throws nothing: an unanswerable lookup is treated as "unknown" -> undefined.
 export function processName(pid) {
   try {
@@ -36,28 +41,22 @@ export function processName(pid) {
     // EPERM: exists but not ours to signal; fall through to the name lookup.
   }
   try {
-    if (process.platform === 'win32') {
-      const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], {
-        encoding: 'utf8',
-        windowsHide: true,
-        timeout: 10_000,
-      });
-      const m = /^"([^"]+)","(\d+)"/m.exec(out);
-      return m && Number(m[2]) === pid ? m[1] : null;
-    }
-    const out = execFileSync('ps', ['-p', String(pid), '-o', 'comm='], {
+    const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], {
       encoding: 'utf8',
+      windowsHide: true,
       timeout: 10_000,
-    }).trim();
-    return out ? basename(out) : null;
+    });
+    const m = /^\u0022([^\u0022]+)\u0022,\u0022(\d+)\u0022/m.exec(out);
+    return m && Number(m[2]) === pid ? m[1] : null;
   } catch {
     return undefined;
   }
 }
-
 // Deletes stale lock files under <repoRoot>/node_modules/.vite/lock and
-// returns how many it removed. An absent directory is a no-op.
-export function clearStaleViteLock(repoRoot, getName = processName) {
+// returns how many it removed. An absent directory, or any platform other
+// than win32, is a no-op.
+export function clearStaleViteLock(repoRoot, getName = processName, platform = process.platform) {
+  if (platform !== 'win32') return 0;
   const lockDir = join(repoRoot, 'node_modules', '.vite', 'lock');
   let files;
   try {

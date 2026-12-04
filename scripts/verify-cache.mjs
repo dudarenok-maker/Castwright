@@ -728,6 +728,8 @@ export const STEPS = [
       extraFiles: [
         'playwright.config.ts',
         'scripts/lib/playwright-port.mjs',
+        'scripts/clear-stale-vite-lock.mjs',
+        'scripts/lib/is-main-module.mjs',
         'vite.config.ts',
         '.env.e2e',
         'index.html',
@@ -748,6 +750,8 @@ export const STEPS = [
       extraFiles: [
         'playwright.config.ts',
         'scripts/lib/playwright-port.mjs',
+        'scripts/clear-stale-vite-lock.mjs',
+        'scripts/lib/is-main-module.mjs',
         'vite.config.ts',
         '.env.e2e',
         'index.html',
@@ -766,6 +770,8 @@ export const STEPS = [
         'server/tsconfig.json',
         'index.html',
         'scripts/sync-docs-to-public.mjs',
+        'scripts/clear-stale-vite-lock.mjs',
+        'scripts/lib/is-main-module.mjs',
         'server/package.json',
       ],
       includeLockfiles: ['root', 'server'],

@@ -831,6 +831,16 @@ test('stepTouchedByDiff: editing the prebuild doc-sync script invalidates the bu
   assert.equal(stepTouchedByDiff(stepByName['build'], diff), true);
 });
 
+// The pre-launch vite lock clear (#5004) runs inside the build's prebuild hook
+// and the Playwright web server, so editing it (or its is-main-module helper)
+// must invalidate build / test:e2e / test:e2e:visual.
+test('stepTouchedByDiff: the vite lock clear and its helper are in scope for build and both e2e steps', () => {
+  for (const diff of [['scripts/clear-stale-vite-lock.mjs'], ['scripts/lib/is-main-module.mjs']]) {
+    assert.equal(stepTouchedByDiff(stepByName['build'], diff), true, diff[0]);
+    assert.equal(stepTouchedByDiff(stepByName['test:e2e'], diff), true, diff[0]);
+    assert.equal(stepTouchedByDiff(stepByName['test:e2e:visual'], diff), true, diff[0]);
+  }
+});
 test('stepTouchedByDiff: the server lockfile is in scope for server legs only', () => {
   const diff = ['server/package-lock.json'];
   assert.equal(stepTouchedByDiff(stepByName['test:server'], diff), true);
