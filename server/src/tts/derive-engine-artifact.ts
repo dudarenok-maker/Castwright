@@ -157,11 +157,11 @@ export async function deriveEngineArtifact(
       /* undici's Response is structurally identical for everything
          withCapacityRetry and the code below use; the cast keeps that shared
          helper, which other callers hand a global Response, untouched. */
-      (s) =>
+      (s, capacityHeaders) =>
         undiciFetch(target, {
           method: 'POST',
           signal: s,
-          headers,
+          headers: { ...headers, ...capacityHeaders },
           body: input.masterPcm,
           dispatcher: DERIVE_DISPATCHER,
         }) as unknown as Promise<Response>,
