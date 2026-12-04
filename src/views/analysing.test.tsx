@@ -3583,10 +3583,9 @@ describe('AnalysingView — failed-chapter retry', () => {
     });
   });
 
-  /* View -> bar forwarding of manuscriptId: with a per-run pick and no
-     server-reported model, the chip resolves its label from the store by
-     manuscriptId, so both copies must agree. */
-  it('forwards manuscriptId to the sticky bar so its chip matches the card', async () => {
+  /* #5156 — with a per-run pick and no server-reported model, a live run
+     names neither the pick nor the default, and both copies agree. */
+  it('sticky bar and card chips both read "Starting…" while a live phase has no reported model', async () => {
     getBookStateImpl = () => Promise.resolve(makeBookState([44]));
     const store = configureStore({
       reducer: {
@@ -3621,7 +3620,8 @@ describe('AnalysingView — failed-chapter retry', () => {
     });
     const chips = screen.getAllByTestId('phase-model-chip-0');
     expect(chips).toHaveLength(2);
-    expect(chips[0].textContent).toContain('Gemma 4 26B');
+    expect(chips[0].textContent).toContain('Starting…');
+    expect(chips[0].textContent).not.toContain('Gemma 4 26B');
     expect(chips[0].textContent).toBe(chips[1].textContent);
   });
 });
@@ -4968,6 +4968,40 @@ describe('AnalysingView — run-level "How to fix" block (#3084 F7)', () => {
    view-test store's un-hydrated default is qwen3.5:4b (ui.selectedModel
    is seeded from DEFAULT_MODEL), so the Gemma label can only appear once
    the event's model reaches BOTH chip copies as props. */
+describe('AnalysingView — model chip reads "Starting…" until the server names the model (#5156)', () => {
+  it('names the saved selection while idle, then "Starting…" until each phase reports its model', async () => {
+    renderView();
+    const startBtn = await screen.findByRole('button', { name: /start analysis/i });
+    /* Idle: the saved selection (qwen3.5:4b here) is the next-run pick. */
+    for (const phaseId of [0, 1]) {
+      expect(screen.getByTestId(`phase-model-chip-${phaseId}`).textContent).toContain('Qwen3.5 4B');
+    }
+    await act(async () => {
+      fireEvent.click(startBtn);
+    });
+    await waitFor(() => expect(capturedOpts).toBeDefined());
+
+    const before = screen.getAllByTestId('phase-model-chip-0');
+    expect(before).toHaveLength(2);
+    for (const chip of before) {
+      expect(chip.textContent).toContain('Starting…');
+      expect(chip.textContent).not.toContain('Qwen3.5 4B');
+    }
+    expect(screen.getByTestId('phase-model-chip-1').textContent).toContain('Starting…');
+
+    act(() => {
+      capturedOpts!.onPhase!({ phaseId: 0, progress: 0.05, model: 'gemma-4-26b-a4b-it' });
+    });
+    const after = screen.getAllByTestId('phase-model-chip-0');
+    expect(after).toHaveLength(2);
+    for (const chip of after) {
+      expect(chip.textContent).toContain('Gemma 4 26B');
+      expect(chip.textContent).not.toContain('Starting');
+    }
+    expect(screen.getByTestId('phase-model-chip-1').textContent).toContain('Starting…');
+  });
+});
+
 describe('AnalysingView — sticky bar chip mirrors the server-reported model (#4916)', () => {
   it('both phase-model-chip-0 elements (card + sticky) show the same Gemma label after a phase event', async () => {
     await renderViewWaitingForAnalysis();

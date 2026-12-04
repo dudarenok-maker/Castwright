@@ -21,8 +21,7 @@ interface StickyAnalysisBarProps {
   /** #4916 — Server-resolved model id for the ACTIVE phase, from the
       `model` field on SSE `phase` events. Forwarded to the chip so the
       bar reads what the server actually ran on, exactly like the phase
-      cards; while undefined (pre-stream) the chip's Redux fallback
-      applies. */
+      cards; while undefined the chip reads "Starting…" (#5156). */
   serverModel?: string;
   /** #4916 — The manuscript this run belongs to, so the chip can read
       this phase's per-run pick (if any). Mirrors the prop the phase
@@ -92,6 +91,8 @@ export function StickyAnalysisBar({
           phaseId={activePhaseId as 0 | 1}
           state={chipState}
           serverModel={serverModel}
+          /* The bar mounts only while a run is live (#5156). */
+          unreportedModel="starting"
           manuscriptId={manuscriptId}
         />
       )}

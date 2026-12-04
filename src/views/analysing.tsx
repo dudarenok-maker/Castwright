@@ -2001,6 +2001,7 @@ export function AnalysingView({
                     ? { ...serverModelByPhase, [p.id]: retryBar.model }
                     : serverModelByPhase
                 }
+                unreportedModel={isAnalysisRunning || resuming ? 'starting' : 'selection'}
                 isLocalAnalyzer={isLocalAnalyzer}
                 analysisStarted={analysisStarted}
                 conn={conn}
