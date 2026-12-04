@@ -10,7 +10,7 @@
 // every launcher instead.
 //
 // WINDOWS ONLY: a no-op on every other platform. On POSIX vite reads the
-// recorded PID's start time (ps) and discards a dead or recycled PID by
+// recorded PID's start time (/proc/<pid>/stat on Linux, ps on macOS) and discards a dead or recycled PID by
 // itself, and `ps -o comm=` names a live node thread `MainThread` on Linux,
 // so the name rule below would delete every live vite's lock there.
 //

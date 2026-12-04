@@ -79,7 +79,9 @@ test('live non-node PID -> lock deleted', { skip: winOnly }, async () => {
 test('absent lock dir -> no-op', () => {
   const root = mkdtempSync(join(tmpdir(), 'vite-lock-'));
   try {
-    assert.equal(clearStaleViteLock(root), 0);
+    // 'win32' explicit: the default platform gate would return 0 before the
+    // directory is read on Linux/macOS.
+    assert.equal(clearStaleViteLock(root, undefined, 'win32'), 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -92,7 +94,7 @@ test('malformed or pid-less file -> kept (vite itself skips it; may be mid-write
     const nopid = join(lockDir, 'nopid.json');
     writeFileSync(bad, '{not json');
     writeFileSync(nopid, JSON.stringify({ command: 'dev' }));
-    assert.equal(clearStaleViteLock(root), 0);
+    assert.equal(clearStaleViteLock(root, undefined, 'win32'), 0);
     assert.equal(existsSync(bad), true);
     assert.equal(existsSync(nopid), true);
   } finally {
@@ -175,8 +177,22 @@ const CLEAR = 'scripts/clear-stale-vite-lock.mjs';
 
 // P3-3: launchers are DISCOVERED, not hand-listed -- a new vite launcher that
 // skips the clear fails here instead of passing a stale list.
-const runsVite = (cmd) =>
-  /(^|[\s\u0022\u0027\u0060&;|(])vite(\s|$|[\u0022\u0027\u0060)])/.test(cmd);
+// Spellings caught: `vite`, `npx vite`, `vite@<ver>`, `vite/bin/vite.js`.
+// NOT caught (P4-2): a vite command held in a variable (`command: cmd`) or
+// built at runtime, and a webServer entry that is not a literal `command:`.
+const VITE_RE =
+  /(^|[\s\u0022\u0027\u0060&;|(/])vite(@[\w.^~-]+)?(\.js)?(\s|$|[\u0022\u0027\u0060)])/;
+const runsVite = (cmd) => VITE_RE.test(cmd);
+// Index of the vite invocation in cmd, or -1.
+const viteIndex = (cmd) => {
+  const m = VITE_RE.exec(cmd);
+  return m ? m.index : -1;
+};
+// The clear must come BEFORE vite: a clear after a long-running vite never runs.
+const clearsFirst = (cmd) => {
+  const c = cmd.indexOf(CLEAR);
+  return c !== -1 && c < viteIndex(cmd);
+};
 
 // A pre/post hook is a script named pre<other>/post<other> where <other> exists
 // (`preview` is a launcher, not a hook of `view`).
@@ -194,29 +210,33 @@ test('every npm script that runs vite clears the lock first', () => {
   for (const name of launchers) {
     const pre = pkg.scripts[`pre${name}`] ?? '';
     const own = pkg.scripts[name] ?? '';
+    // A pre hook runs before the script by construction; an inline clear must
+    // precede the vite invocation.
     assert.ok(
-      pre.includes(CLEAR) || own.includes(CLEAR),
-      `npm script "${name}" runs vite and must run ${CLEAR} (in itself or its pre${name} hook)`,
+      pre.includes(CLEAR) || clearsFirst(own),
+      `npm script "${name}" runs vite and must run ${CLEAR} before it (inline, or in its pre${name} hook)`,
     );
   }
 });
 
-test('every root *.config.ts webServer.command that runs vite clears the lock first', () => {
-  const configs = readdirSync(repoRoot).filter((f) => f.endsWith('.config.ts'));
-  const found = [];
+test('every root *.config.{ts,mts} webServer.command that runs vite clears the lock first', () => {
+  const configs = readdirSync(repoRoot).filter((f) => /\.config\.m?ts$/.test(f));
+  const found = new Set();
   for (const file of configs) {
     const src = readFileSync(join(repoRoot, file), 'utf8');
-    const m =
-      /command:\s*(\u0060[^\u0060]*\u0060|\u0027[^\u0027]*\u0027|\u0022[^\u0022]*\u0022)/.exec(src);
-    if (!m || !runsVite(m[1].replace(/\bnpx\s+/, ''))) continue;
-    found.push(file);
-    assert.ok(
-      m[1].includes(CLEAR),
-      `${file} webServer.command runs vite and must run ${CLEAR} first: ${m[1]}`,
-    );
+    for (const m of src.matchAll(
+      /command:\s*(\u0060[^\u0060]*\u0060|\u0027[^\u0027]*\u0027|\u0022[^\u0022]*\u0022)/g,
+    )) {
+      if (!runsVite(m[1])) continue;
+      found.add(file);
+      assert.ok(
+        clearsFirst(m[1]),
+        `${file} webServer.command runs vite and must run ${CLEAR} before it: ${m[1]}`,
+      );
+    }
   }
   // Sanity: both Playwright configs launch vite.
-  assert.deepEqual(found.sort(), ['playwright.config.ts', 'playwright.marketing.config.ts']);
+  assert.deepEqual([...found].sort(), ['playwright.config.ts', 'playwright.marketing.config.ts']);
 });
 test('start-app.ps1 runs the node script before spawning services, not the old port-based module', () => {
   const src = readFileSync(join(repoRoot, 'scripts', 'start-app.ps1'), 'utf8');
