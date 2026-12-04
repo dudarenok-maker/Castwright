@@ -577,41 +577,53 @@ test('runStepProcess re-sweep: root exited on its own and its pid was recycled b
 // Sweeps 2 and 3 exist for a recorded survivor that itself spawns again; by then
 // the root has normally exited, so the exitedAt cap must bind the ROOT's edges
 // only, never a survivor's.
-test('runStepProcess re-sweep: a recorded survivor (not the root) that spawns a child after the root exited => that child is still swept (#3695)', { timeout: 60_000 }, async () => {
+test('runStepProcess re-sweep: a recorded survivor (not the root) that spawns a child after the root exited => that child is still swept (#3695)', { timeout: RECYCLED_TEST_TIMEOUT_MS }, async () => {
   const dir = mkTmp();
-  writeLeakFixture(dir);
+  writeLeakFixture(dir, { holderMs: HELD_LEAK_HOLDER_MS });
   const M = 2147480064; // recorded survivor, started while the root lived (leak.start)
   const C = 2147480065; // M's child, born after the root's exit
   let mStart = null;
   let xStart = null;
   let calls = 0;
   const swept = [];
+  const step = holdStepTimers();
   try {
-    await runStepProcess('leak', {
-      cwd: dir,
-      env: process.env,
-      retryKey: 'test:server',
-      timeoutMs: 6000,
-      killTreeFn: () => {},
-      snapshotFn: (root) => {
-        calls += 1;
-        xStart ??= Date.now();
-        mStart ??= readLeakStart(dir);
-        const rows = [row(root, 1, xStart)];
-        if (mStart !== null) rows.push(row(M, root, mStart));
-        // The re-sweep's snapshot runs after the root's exit: C starts "now".
-        if (mStart !== null && calls > 1) rows.push(row(C, M, Date.now()));
-        return rows;
+    await step.run(
+      () =>
+        runStepProcess('leak', {
+          cwd: dir,
+          env: process.env,
+          retryKey: 'test:server',
+          // The budget timer is held and fired by hand below, so this value does not set when it fires.
+          timeoutMs: 6000,
+          killTreeFn: () => {},
+          snapshotFn: (root) => {
+            step.noteSnapshot();
+            calls += 1;
+            xStart ??= Date.now();
+            mStart ??= readLeakStart(dir);
+            const rows = [row(root, 1, xStart)];
+            if (mStart !== null) rows.push(row(M, root, mStart));
+            // The re-sweep's snapshot runs after the root's exit: C starts "now".
+            if (mStart !== null && calls > 1) rows.push(row(C, M, Date.now()));
+            return rows;
+          },
+          censusFn: NO_CENSUS,
+          logFn: () => {},
+          windows: true,
+          resweepGraceMs: RESWEEP_TEST_GRACE_MS,
+          resweepMax: 1,
+          sweepKillFn: (pid) => swept.push(pid),
+        }),
+      async () => {
+        await step.rootExit(); // the root is gone before the budget fires
+        step.fireTimer(); // budget
+        step.fireTimer(); // re-sweep
+        step.fireTimer(); // give up: the leaked holder never lets 'close' fire
       },
-      censusFn: NO_CENSUS,
-      logFn: () => {},
-      windows: true,
-      resweepGraceMs: RESWEEP_TEST_GRACE_MS,
-      resweepMax: 1,
-      sweepKillFn: (pid) => swept.push(pid),
-    });
-    assert.ok(mStart !== null, 'leak.start was never written: the fixture did not run before the snapshot');
-    assert.deepEqual([...swept].sort(), [M, C].sort(), `the survivor and its post-exit child are both swept: ${JSON.stringify(swept)}`);
+    );
+    assert.ok(mStart !== null, `leak.start was never written: the fixture did not run before the snapshot ${step.describeRoot()}`);
+    assert.deepEqual([...swept].sort(), [M, C].sort(), `the survivor and its post-exit child are both swept: ${JSON.stringify(swept)} ${step.describeRoot()}`);
   } finally {
     killLeakHolder(dir);
   }
