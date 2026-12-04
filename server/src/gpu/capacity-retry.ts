@@ -404,6 +404,8 @@ interface BlockerMessageContext {
   isGenerationKnownActive: () => boolean;
   isRepairOnlyKnownActive: () => boolean;
   isRenderSynth: boolean;
+  /** #5000 — the refused op's engine, so a Coqui op is never told to stop Coqui. */
+  engine?: string;
   /** #4533 — in-flight voice design / variant mint counts. */
   inFlightDesignMint: () => { design: number; mint: number };
   /** #4533 — the caller's own purpose, subtracted from the counts above. */
@@ -444,12 +446,14 @@ async function defaultDescribeBlockers(
       designInFlight: sameDevice && live.design - (ctx.purpose === 'design' ? 1 : 0) > 0,
       mintInFlight: sameDevice && live.mint - (ctx.purpose === 'mint' ? 1 : 0) > 0,
       coquiLoaded: health.modelLoaded,
+      coquiDevice: health.devices?.coqui,
       kokoroLoaded: health.kokoroLoaded,
       kokoroDevice: health.devices?.kokoro,
       kokoroPreload: health.kokoroLoaded ? ctx.isKokoroPreloadOn() : false,
       generationActive: ctx.isGenerationKnownActive(),
       repairOnly: ctx.isRepairOnlyKnownActive(),
       blockedOpIsRender: ctx.isRenderSynth,
+      blockedEngine: ctx.engine,
       qwenLoaded: health.qwenLoaded,
       qwenBase17Loaded: health.qwenBase17Loaded,
       // Qualified by deviceKey (#2678 review finding F1), same as
@@ -544,6 +548,7 @@ export async function withCapacityRetry(
     isGenerationKnownActive: opts.isGenerationKnownActive ?? isGenerationKnownActive,
     isRepairOnlyKnownActive: opts.isRepairOnlyKnownActive ?? isRepairOnlyKnownActive,
     isRenderSynth: opts.isRenderSynth === true,
+    engine: opts.engine,
     inFlightDesignMint: opts.inFlightDesignMint ?? inFlightDesignMintCounts,
     purpose: opts.purpose,
   };

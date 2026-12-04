@@ -67,13 +67,10 @@ describe('mockCloneVoice', () => {
      would only ever appear against a real backend. */
   it('rejects an over-length transcript the way the route does', async () => {
     const before = (await mockListVoiceLibrary()).voices.length;
-    /* The exact string realCloneVoice would build: it interpolates
-       `await res.text()` and the route replies `res.status(400).json({ error })`,
-       so the JSON envelope is part of the message. A mock rendering a
-       *prettier* error than production would hide a real wart the wizard
-       shows verbatim, and no test could catch it. Passed as an Error, not a
-       string — `toThrow('…')` is a SUBSTRING match, which would accept a mock
-       that appended to the message. */
+    /* The exact sentence realCloneVoice throws: it shows the route's `{ error }`
+       body's sentence alone (failureSentence, #5000), so the mock throws the bare
+       sentence too. Passed as an Error, not a string — `toThrow('…')` is a
+       SUBSTRING match, which would accept a mock that appended to the message. */
     await expect(
       mockCloneVoice({
         candidateId: 'cand-1',
@@ -82,7 +79,7 @@ describe('mockCloneVoice', () => {
       }),
     ).rejects.toThrow(
       new Error(
-        `Voice clone failed (400): {"error":"Transcript is too long (max ${MAX_CLONE_TRANSCRIPT_CHARS} characters)."}`,
+        `Transcript is too long (max ${MAX_CLONE_TRANSCRIPT_CHARS} characters).`,
       ),
     );
     /* Rejected outright, not truncated-and-saved — no entry appears. */
@@ -118,7 +115,7 @@ describe('mockCloneVoice', () => {
         consent: { personName: 'Alice', relationship: 'guardian-of-minor', permittedUse: 'personal' },
       }),
     ).rejects.toThrow(
-      new Error(`Voice clone failed (400): {"error":"\`consent.attestedBy\` is required when \`consent.relationship\` is not \\"self\\"."}`)
+      new Error(`\`consent.attestedBy\` is required when \`consent.relationship\` is not "self".`)
     );
     /* Rejected outright, not persisted — no entry appears. */
     expect((await mockListVoiceLibrary()).voices.length).toBe(before);
@@ -137,7 +134,7 @@ describe('mockCloneVoice', () => {
         },
       }),
     ).rejects.toThrow(
-      new Error(`Voice clone failed (400): {"error":"\`consent.attestedBy\` is required when \`consent.relationship\` is not \\"self\\"."}`)
+      new Error(`\`consent.attestedBy\` is required when \`consent.relationship\` is not "self".`)
     );
     expect((await mockListVoiceLibrary()).voices.length).toBe(before);
   });
@@ -185,7 +182,7 @@ describe('mockCloneVoice', () => {
         consent: { personName: 'Charlie', relationship: 'family-with-permission', permittedUse: 'personal' },
       }),
     ).rejects.toThrow(
-      new Error(`Voice clone failed (400): {"error":"\`consent.attestedBy\` is required when \`consent.relationship\` is not \\"self\\"."}`)
+      new Error(`\`consent.attestedBy\` is required when \`consent.relationship\` is not "self".`)
     );
     expect((await mockListVoiceLibrary()).voices.length).toBe(before);
   });

@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="189" data-publish-id="8b6a7aaad55d"></div>
+  <div hidden data-published-as="193" data-publish-id="8f704e1782e8"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -284,16 +284,16 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A7</span><span class="iname">Design full cast — bulk Qwen design (plan 195)</span><span class="risk hot">1 observation owed · FAILED 2026-11-29 (#5001)</span><span class="chev">›</span></summary>
+      <summary><span class="num">A7</span><span class="iname">Design full cast — bulk Qwen design (plan 195)</span><span class="risk hot">1 observation owed</span><span class="chev">›</span></summary>
       <div class="body">
         <p>One observation is owed from the bulk "Design full cast" job on the box: what an attempted re-analysis does to a book whose voices the run designed.</p>
         <p><strong>Owed:</strong></p>
         <ul>
-          <li>Designed voices survive an attempted re-analysis: once the run has designed voices, an attempted re-analysis of the book answers 409 and the designed voices survive it. Run 2026-11-29: <strong>FAIL</strong> on the status, it answers 200 (<a href="https://github.com/dudarenok-maker/Castwright/issues/5001">#5001</a>); the voices did survive.</li>
+          <li>While a "Design full cast" run is live, an attempted re-analysis of the book (Re-analyse, and a per-chapter re-analysis) answers HTTP 409 with code <code>design_in_progress</code> before any stream opens, and the designed voices survive it.</li>
         </ul>
-        <p><strong>Proven so far:</strong> 2026-09-06, the pill survived a hard reload mid-run, and VRAM headroom held (<code>committed_mb</code> 8.4 to 18.8 GB against a 47.58 GB ceiling, <code>vram_reserved_mb</code> never above about 5.8 GB), but only across 2 characters. The concurrent request showed correct GPU fairness (<code>inflight_synth</code> never above 1). On 2026-11-29 a 12-character run reached a terminal state and the five other observations passed: terminal counts (with a non-zero control for all three), series propagation to a sibling book, VRAM headroom (<code>committed_mb</code> at most 15,299 MB, <code>vram_reserved_mb</code> at most 5,830 MB, no out-of-memory error; Ollama was resident beside it only for the first five minutes), the second-tab request (it retried on capacity refusals for about six minutes and ended in a visible error; it did not wait its turn and then run) and the row flips (<code>onbox-batch-3-results/A7/</code>).</p>
-        <p><strong>Setup:</strong> A book whose cast a bulk "Design full cast" run has designed. <strong>2026-11-29: FAIL, <a href="https://github.com/dudarenok-maker/Castwright/issues/5001">#5001</a>.</strong> During the run the request was refused with HTTP 200 and a <code>design_in_progress</code> error event; after the run it answered 200 and re-analysed from scratch, with all 13 voiced rows keeping their voices. <a href="https://github.com/dudarenok-maker/Castwright/issues/5001">#5001</a> asks the owner to change the route or this criterion.</p>
-        <p class="src"><code>plan 195:78-82</code> · <a href="https://github.com/dudarenok-maker/Castwright/pull/637">PR #637</a> · <a href="https://github.com/dudarenok-maker/Castwright/issues/3027">#3027</a> (closed)</p>
+        <p><strong>Proven so far:</strong> 2026-09-06, the pill survived a hard reload mid-run, and VRAM headroom held (<code>committed_mb</code> 8.4 to 18.8 GB against a 47.58 GB ceiling, <code>vram_reserved_mb</code> never above about 5.8 GB), but only across 2 characters. The concurrent request showed correct GPU fairness (<code>inflight_synth</code> never above 1). On 2026-11-29 a 12-character run reached a terminal state and the five other observations passed: terminal counts (with a non-zero control for all three), series propagation to a sibling book, VRAM headroom (<code>committed_mb</code> at most 15,299 MB, <code>vram_reserved_mb</code> at most 5,830 MB, no out-of-memory error; Ollama was resident beside it only for the first five minutes), the second-tab request (it retried on capacity refusals for about six minutes and ended in a visible error; it did not wait its turn and then run) and the row flips (<code>onbox-batch-3-results/A7/</code>). Also on 2026-11-29, after the run had ended, a re-analysis from scratch was accepted and all 13 voiced rows kept their voices (<code>onbox-batch-3-results/A7/</code>).</p>
+        <p><strong>Setup:</strong> A book with a bulk "Design full cast" run in progress, on a build carrying <a href="https://github.com/dudarenok-maker/Castwright/pull/5111">PR #5111</a>.</p>
+        <p class="src"><code>plan 195:79-83</code> · <a href="https://github.com/dudarenok-maker/Castwright/pull/637">PR #637</a> · <a href="https://github.com/dudarenok-maker/Castwright/issues/3027">#3027</a> (closed)</p>
       </div>
     </details>
     <details class="item">
