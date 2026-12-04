@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { applyMerge, restructureIdMapByUuid, type RestructureSentence } from './restructure.js';
+import { applyMerge, chapterIdMapByUuid, restructureIdMapByUuid, type RestructureSentence } from './restructure.js';
 import type { BookStateJson } from './scan.js';
 import type { ChapterHint } from '../store/manuscripts.js';
 
@@ -97,10 +97,15 @@ async function crashedMerge(carry: boolean, chapterIds = [1, 2], chapterFourAnal
   } as never);
 
   const mod = await import('./restructure-edits-journal.js');
+  /* The route's current shape (chapters-restructure.ts): the cache remap and its nonce ride the
+     journal too, with the merge survivor reset. A replay then takes the `remap` branch of the rebuild. */
+  const idMap = chapterIdMapByUuid(oldState.chapters, result.state.chapters);
   await mod.writeRestructureEditsJournal(dir, {
     editsSha256: sha(editsBytes),
     chapters: result.state.chapters.map((c) => ({ id: c.id, uuid: c.uuid! })),
     remap: result.remap,
+    cacheRemap: { idMap: [...idMap], resetNewIds: [idMap.get(chapterIds[0])!] },
+    nonce: `nonce-${dir}`,
     ...(carry
       ? { carryNoText: restructureIdMapByUuid(oldState.chapters, result.state.chapters, result.mergedSources) }
       : {}),
