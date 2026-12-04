@@ -1,10 +1,9 @@
-/* #4319 review pass 2 — a format switch whose stale other-extension previous
-   cannot be removed must still leave exactly ONE live file, the new take.
-   Without it the preserve aborts, the old live file stays, and mp3 (probed
-   first) serves the OLD take against the new take's segments. Real ffmpeg, the
-   real `finalizeChapterAudioWrite`. */
+/* #4319 review pass 2 — a format switch must leave exactly ONE live file, the new
+   take, or (when the commit cannot deal with a stale previous) the old take
+   untouched. Otherwise mp3 (probed first) serves one take against another's
+   segments. Real ffmpeg, the real `finalizeChapterAudioWrite`. */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -33,9 +32,9 @@ afterAll(() => {
   delete process.env.WORKSPACE_DIR;
 });
 
-describe('finalize across a container switch with an undeletable stale previous', () => {
-  it('mp3 then aac-m4a: exactly one live file exists and it is the new take', async () => {
-    const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
+describe('finalize across a container switch', () => {
+  it('exactly one live file exists, and a stale previous it cannot move fails the render untouched', async () => {
+    const { finalizeChapterAudioWrite } = await import('../test-utils/finalize-chapter-audio-write.js');
     const { makeBookId } = await import('../workspace/paths.js');
     const { liveAudioFiles, findChapterAudio } = await import('../workspace/chapter-take.js');
     const bookId = makeBookId(AUTHOR, SERIES, TITLE);
@@ -62,7 +61,7 @@ describe('finalize across a container switch with an undeletable stale previous'
         updatedAt: new Date().toISOString(),
       }),
     );
-    const render = (sec: number, audioFormat: 'mp3' | 'aac-m4a') =>
+    const render = (sec: number, audioFormat: 'mp3' | 'aac-m4a' | 'opus') =>
       finalizeChapterAudioWrite({
         bookId,
         bookDir,
@@ -80,18 +79,26 @@ describe('finalize across a container switch with an undeletable stale previous'
       });
 
     await render(1.0, 'mp3');
-    /* A directory where the stale previous would be: unlink cannot remove it. */
-    mkdirSync(join(audioRoot, `${SLUG}.previous.m4a`));
+    await render(2.0, 'aac-m4a');
+
+    expect(liveAudioFiles(audioRoot, SLUG).map((f) => f.ext)).toEqual(['m4a']);
+    expect(findChapterAudio(audioRoot, SLUG)?.ext).toBe('m4a');
+    expect(existsSync(join(audioRoot, `${SLUG}.previous.mp3`))).toBe(true);
+    expect(JSON.parse(readFileSync(join(audioRoot, `${SLUG}.segments.json`), 'utf8')).durationSec).toBe(2);
+
+    /* A directory where a previous take's audio would be: the commit cannot deal
+       with it, so it fails closed. Exactly one live file, still the last
+       committed take, and nothing staged is left. */
+    mkdirSync(join(audioRoot, `${SLUG}.previous.ogg`));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
-      await render(2.0, 'aac-m4a');
+      await expect(render(3.0, 'opus')).rejects.toThrow();
     } finally {
       warn.mockRestore();
     }
 
     expect(liveAudioFiles(audioRoot, SLUG).map((f) => f.ext)).toEqual(['m4a']);
-    expect(findChapterAudio(audioRoot, SLUG)?.ext).toBe('m4a');
-    expect(existsSync(join(audioRoot, `${SLUG}.mp3`))).toBe(false);
     expect(JSON.parse(readFileSync(join(audioRoot, `${SLUG}.segments.json`), 'utf8')).durationSec).toBe(2);
+    expect(readdirSync(audioRoot).filter((f) => /\.(next|discard)-|take-journal/.test(f))).toEqual([]);
   }, 30_000);
 });

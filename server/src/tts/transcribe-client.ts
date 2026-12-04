@@ -105,10 +105,10 @@ export async function transcribeSegment(
   // Only wrap in the evict-and-retry helper when ASR actually runs on the
   // GPU — on CPU the sidecar never emits a noCapacity 503, so wrapping would
   // be pure overhead.
-  const doFetch = (signal?: AbortSignal) =>
+  const doFetch = (signal?: AbortSignal, capacityHeaders?: Record<string, string>) =>
     undiciFetch(`${url}/transcribe`, {
       method: 'POST',
-      headers,
+      headers: { ...headers, ...capacityHeaders },
       body: pcm,
       signal,
       dispatcher: TRANSCRIBE_DISPATCHER,

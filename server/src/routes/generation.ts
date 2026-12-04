@@ -40,7 +40,11 @@ import {
 import { computeQwenKokoroFallbackSet, type QwenFallbackChar } from '../tts/qwen-fallback-set.js';
 import { preventSleep, allowSleep } from '../system/prevent-sleep.js';
 import { readJson } from '../workspace/state-io.js';
-import { LOCK_CONTENTION_REQUEST_ERROR, isLockAcquisitionTimeout, withStateJsonLock } from '../workspace/file-lock.js';
+import {
+  LOCK_CONTENTION_REQUEST_ERROR,
+  isLockAcquisitionTimeout,
+  withStateJsonLock,
+} from '../workspace/file-lock.js';
 import { BOOK_GONE } from '../workspace/book-op-lock.js';
 import { busySentence } from './book-state.js';
 import { runBookJob } from '../workspace/book-jobs.js';
@@ -53,6 +57,18 @@ import {
 import { isNonEnglish, sidecarLanguageName, resolveEligibleEngines } from '../tts/language.js';
 import { ALL_TTS_ENGINES } from '../tts/model-keys.js';
 import { chapterAudioExists } from '../workspace/chapter-take.js';
+import {
+  COMMIT_STALL_ERROR,
+  TakeNotCommittedError,
+  __setCommitRetrySleepForTests,
+  chapterNoProgressMs,
+  commitRenderedTake,
+  commitRetrySleep,
+  replayCommittedTake,
+  takeDetailsPendingSentence,
+  takeLandedDespiteFailure,
+  type CommitAttempt,
+} from './take-commit.js';
 import { isNoTextChapter, loadAnalysisCache } from '../store/analysis-cache.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import {
@@ -66,7 +82,7 @@ import {
 } from '../tts/index.js';
 import { resolveCharacterEngine, computeUsedQwenTiers } from '../tts/per-character-engine.js';
 import { nonEnglishEngineFor } from '../tts/clone-engines.js';
-import { finalizeChapterAudioWrite } from '../audio/finalize-chapter-write.js';
+import { finalizeResultOf, prepareChapterAudio } from '../audio/finalize-chapter-write.js';
 import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-language.js';
 import {
   getCachedUserSettings,
@@ -77,6 +93,7 @@ import { appendTelemetry } from '../tts/resource-telemetry.js';
 import { probeSidecarHealth } from './sidecar-health.js';
 import { forceSidecarRecycle } from '../tts/sidecar-supervisor.js';
 import { abortInFlightSplice } from './chapter-job-coordination.js';
+import { openChapterStartSpan } from './generation-chapter-start.js';
 import {
   synthesiseChapter,
   ChapterStallError,
@@ -93,6 +110,8 @@ import {
   reconcileResidentQwenTiers,
   SIDECAR_ENGINES,
 } from '../tts/ensure-sidecar-loaded.js';
+import { preflightQwenLoad } from '../tts/qwen-render-preflight.js';
+import { qwenPreflightModel } from '../tts/qwen-preflight-model.js';
 import {
   asrEnabled,
   resolveAsrRerecords,
@@ -113,6 +132,7 @@ import {
   isOtherGenerationActive,
   isDesignOrMintActive,
   isQualityRenderKnownActive,
+  readSpliceEpoch,
 } from '../gpu/active-generation-gate.js';
 import { keepForRunStart } from '../gpu/evict-idle-tts.js';
 import { writeAttempted, attemptedPath } from '../audio/render-integrity/verdicts-io.js';
@@ -120,13 +140,50 @@ import { parseReviewRequest, INVALID_REVIEW, type ReviewRequest } from './review
 
 export const generationRouter = Router();
 
+/** The phase a no-progress stall names. */
+type StallPhase = 'synthesis' | 'assembly' | 'commit';
+
+/* What a chapter's failure path needs to know about its take (#4320, D2). */
+interface RenderAttempt extends CommitAttempt {
+  /** The finalized chapter's `afterChapterFinalized`; runs once. */
+  followUp: () => void;
+}
+
+/* #4320 — the wait between commit retries lives in take-commit.ts. */
+export { __setCommitRetrySleepForTests };
+
 /* srv-36 — render-integrity score pass, wired to every chapter-done seam.
    Re-scores the WHOLE book on each chapter completion so centroids incorporate
    all rendered audio (not just the single just-finished chapter). Single-flight
-   per bookId so concurrent chapter-done events coalesce into one scoreBook run
-   instead of racing duplicate work + the centroids.json write. Non-fatal: a
-   scoring failure must never break generation. */
+   per bookId so concurrent triggers never race duplicate work + the
+   centroids.json write; a trigger that finds a pass in flight is queued
+   (`pendingScoring`). Non-fatal: a scoring failure must never break
+   generation. */
 const scoringInFlight = new Map<string, Promise<void>>();
+
+/** Who asked for a score pass: a render's finalized chapter, a splice or QA repair
+    (`partial`), or the resume-scoring route. */
+export type ScoringSource = 'render' | 'partial' | 'resume';
+
+type ScoringChapter = { id: number; slug: string; uuid?: string };
+
+/** A chapter a queued trigger named: by `uuid`, or, for a chapter with none, by its `id`
+    and `slug` together (#4320, R7-12, R8-6). A restructure may renumber the slugs before
+    the queued pass starts. */
+type ChapterRef = { uuid: string } | { id: number; slug: string };
+
+/** One queued re-run (#4320, R6-1). */
+interface PendingScoringPass {
+  runModelKey: TtsModelKey | undefined;
+  /** Keyed by the ref's own identity, so merged triggers name a chapter once. */
+  justFinalizedChapters: Map<string, ChapterRef>;
+  sources: Set<ScoringSource>;
+}
+
+/* Per book, oldest first, one entry per distinct `runModelKey` (the resume route's absent
+   key is its own value): `scoreBook` applies the key to every character with lines in the
+   entry's chapters, which decides its audition tier, so two keys are never merged. */
+const pendingScoring = new Map<string, PendingScoringPass[]>();
 
 /** True when a score pass is in flight on a book other than `bookId`. */
 function otherBookScoringInFlight(bookId: string): boolean {
@@ -228,58 +285,275 @@ export function makePostScoreKeepRecompute(
   };
 }
 
-export async function triggerScoring(ctx: {
+/* The post-audition tier reconcile. Injected so a test can count this call apart from a
+   render's run-start reconcile, which is the same function. */
+const reconcileAfterAuditions: typeof reconcileResidentQwenTiers = (...args) =>
+  reconcileResidentQwenTiers(...args);
+let postAuditionReconcile = reconcileAfterAuditions;
+
+/** Test-only — replace the score pass's post-audition reconcile; `null` restores it. */
+export function __setPostAuditionReconcileForTests(
+  reconcile: typeof reconcileResidentQwenTiers | null,
+): void {
+  postAuditionReconcile = reconcile ?? reconcileAfterAuditions;
+}
+
+type QwenTiers = { keep06: boolean; keep17: boolean };
+
+export type ScoringTrigger = {
   bookId: string;
   bookDir: string;
-  chapters: { id: number; slug: string }[];
+  /** The book's full chapter list. A queued trigger takes each just-finalized chapter's
+      `uuid` from it. */
+  chapters: ScoringChapter[];
   justFinalizedSlugs: Iterable<string>;
-  /** #4560 — when present (the chapter-finalize path), the post-score reconcile does NOT use
-      `keep` verbatim: it calls this when the pass finishes and reconciles against a keep
-      FUNCTION (this result ∪ this book's live non-aborted jobs' `tierNeeds`). Absent → today's
-      path with `keep` as a plain object. */
-  recomputeKeep?: () => Promise<{ keep06: boolean; keep17: boolean }>;
-  /** #4560 — the full cast's tiers: the union's fall-back when a live same-book job declared no
-      `tierNeeds`. Defaults to `keep`. */
-  fullCastKeep?: { keep06: boolean; keep17: boolean };
-  /** The tier set the chapter-finalize path supplies: this run's keep at its start (the book's
-      unfinished chapters' needs, K(book), #1393). Used verbatim when `recomputeKeep` is absent
-      (it protects an in-flight sibling chapter's tier, see the reconcile comment below; the
-      reconcile is also skipped while other work is active, #4445), and as the post-score
-      fall-back when the recomputed needs are empty. Omitted by the resume route, which
-      has no live run to derive a superset from and instead reconciles
-      against scoreBook's own precise usedQwenTiers, and only while no render,
-      splice or QA repair, or another book's score pass, is active anywhere (#4235) — the reconcile acts on the
-      one shared sidecar, so it is decided at the moment it runs, not at request
-      time. */
-  keep?: { keep06: boolean; keep17: boolean };
-  /** #3524 — the model key of the render run this pass follows; scoring resolves a
+  /** #3524 — the model key of the run this pass follows; scoring resolves a
       character's current engine from it (see scoreBook's `runModelKey`). Omitted by the
       resume route, which has no run. */
   runModelKey?: TtsModelKey;
-}): Promise<void> {
-  if (!configValue('qa.speaker.enabled')) return;
-  if (scoringInFlight.has(ctx.bookId)) return;
+} & (
+  | {
+      source: 'render';
+      /** This run's keep at its start (the book's unfinished chapters' needs, K(book),
+          #1393). Used verbatim when `recomputeKeep` is absent (it protects an in-flight
+          sibling chapter's tier, see `reconcileAfterRender`), and as the post-score
+          fall-back when the recomputed needs are empty. */
+      keep: QwenTiers;
+      /** #4560 — when present (the chapter-finalize path), the post-score reconcile does
+          NOT use `keep` verbatim: it calls this when the pass finishes and reconciles
+          against a keep FUNCTION (this result ∪ this book's live non-aborted jobs'
+          `tierNeeds`). */
+      recomputeKeep?: () => Promise<QwenTiers>;
+      /** #4560 — the full cast's tiers: the union's fall-back when a live same-book job
+          declared no `tierNeeds`. Defaults to `keep`. */
+      fullCastKeep?: QwenTiers;
+    }
+  /* Neither has a run's keep to supply. */
+  | { source: 'partial' | 'resume' }
+);
 
-  /* Fire-and-forget: kick the score pass off and return immediately — the
-     caller (chapter-completion / resume path) must NOT await it. scoreBook
-     can make unbounded blocking sidecar calls (the audition-centroid path
-     renders the sample K=12× + ECAPA-embeds each, per too-thin/bimodal
-     character), and it feeds no progress to the per-chapter no-progress
-     watchdog. Awaiting it here turned a slow-but-progressing score pass into
-     a 720s assembly stall on the 8GB box (#1029). The pass is non-fatal
-     (.catch) and self-cleaning (.finally); a stale verdict file just gets
-     overwritten on the next trigger's pass.
+/** What a pass runs after its auditions, given the tiers `scoreBook` used. */
+type PostAudition = (usedQwenTiers: QwenTiers) => Promise<void>;
 
-     SSE wiring (round-2 plan-review fix — see the plan's architectural-limit
-     note): `onRosterKnown`/`onCharacterScored` push ticks via
-     `broadcastToBook`, which fans out to every subscriber of every
-     currently in-flight job for this book, looked up LIVE from
-     `inFlightByBook` — NOT captured here. This is a best-effort overlay for
-     whatever portion of the run overlaps active generation; once every job
-     for the book has drained, there is no open stream left to push a tick
-     through, and the pass keeps working silently in the background (the
-     static "X of Y checked so far" + Resume-scoring affordance covers that
-     case instead — see qa-report.ts). */
+interface ScoringPass {
+  runModelKey: TtsModelKey | undefined;
+  /** The chapters to score and the ones to stamp; `current` is the pass's own lease's list. */
+  select: (current: ScoringChapter[]) => {
+    chapters: ScoringChapter[];
+    justFinalizedSlugs: Iterable<string>;
+  };
+  /** Called as the pass starts, before its auditions; null for a pass that never
+      reconciles. */
+  atStart: (() => PostAudition) | null;
+}
+
+/* Hardening: re-assert Qwen tier hygiene AFTER a render's audition pass. The
+   run-start `reconcileResidentQwenTiers` fires at the start of each
+   chapter's POST; the between-chapters
+   Option-B audition can transiently pull a base tier the render doesn't
+   use (a legacy segments file with no stamped modelKey → the 0.6B audition
+   fallback), which would then linger co-resident with the 1.7B synth (the
+   8GB-card OOM). On the generation path the keep is NOT the capture from the
+   chapter's POST (minutes stale by now, #1393): `recomputeKeep` re-reads the
+   book's needs from a fresh `.queue.json` (this book's still-pending entries, only the
+   just-finished job's own entry left out), and the reconcile gets a keep FUNCTION that
+   unions that with this book's live non-aborted jobs' `tierNeeds` when it is
+   called, right after `/health` (#4559). A live same-book job with no `tierNeeds`
+   falls back to the full cast; the run-start own-score-pass fall-back is NOT
+   applied (this IS that pass). A back-compat `*` job rendering several chapters is
+   still registered here and its `tierNeeds` includes the finished chapter: a
+   safe-direction over-keep, deliberately not excluded. Without `recomputeKeep`
+   the run's `keep` is used verbatim — NOT the finalized-chapters view scoreBook
+   sees, which misses an in-flight sibling chapter's tier and would evict it
+   mid-render (Finding 2). reconcile only evicts tiers NOT in the target set, so the
+   in-use tier stays warm and a mixed-tier book keeps both. Best-effort; skipped when
+   the run uses no Qwen tier.
+
+   It is skipped while work other than this book's own render is active
+   (`otherTierWorkActive`): `keep` is K(book) at the run's start, and the keep resolved
+   here is the book's needs re-read now, unioned with every live same-book job's
+   `tierNeeds` (`sameBookTierUnion`), so a sibling's tiers are protected (#4445) even
+   after a mid-run tier change; `keepQualityResident` additionally never drops the
+   1.7B while a Quality render is live. A 0.6B can still be evicted when a character is
+   lowered to Standard (this score pass, one worker, qa.speaker.enabled: the next
+   chapter renders it on the 0.6B after this job deregistered, so nothing declared it yet);
+   that costs a reload and retry and is accepted.
+   Two residual windows remain, each costing at most one cold reload: (a) after this
+   synchronous read the reconcile awaits `GET /health` (`ensure-sidecar-loaded.ts`)
+   before it posts `/unload`, so a job registering in that round trip loses its tier
+   (narrowed here by the keep function's post-`/health` re-read);
+   (b) between a Fix-audio batch's per-chapter splice POSTs nothing is registered, so a
+   pass finishing in that gap drops the tier at the chapter boundary. */
+async function reconcileAfterRender(
+  trigger: Extract<ScoringTrigger, { source: 'render' }>,
+): Promise<void> {
+  const { bookId, keep: runStartKeep, recomputeKeep } = trigger;
+  if (otherTierWorkActive(bookId)) return;
+  if (recomputeKeep) {
+    /* #4560 — re-read the book's needs NOW (not the capture from the chapter's POST), then
+       resolve the keep again right after `/health` (#4559). No own-score-pass fall-back here:
+       this reconcile runs inside this book's own score pass, so it would always fire. */
+    const needs = await recomputeKeep();
+    const fullCast = trigger.fullCastKeep ?? runStartKeep;
+    /* After the book's last chapter the union is empty: fall back to the keep computed at this
+       run's start (owner decision on #1393), so a tier only the audition pulled is
+       still evicted and the tiers the run used stay. */
+    await postAuditionReconcile(() =>
+      keepAfterHealth(bookId, sameBookTierUnion(bookId, needs, fullCast, false), runStartKeep),
+    );
+    return;
+  }
+  if (runStartKeep.keep06 || runStartKeep.keep17) {
+    await postAuditionReconcile(keepQualityResident(runStartKeep));
+  }
+}
+
+/** One synchronous read of the leaf gate: is any render, splice or QA repair running, and
+    how many have ever registered. */
+function sampleTierGate(): { active: boolean; epoch: number | null } {
+  return { active: isAnyGenerationActive(), epoch: readSpliceEpoch() };
+}
+
+/* #4235 / #4320 (E9, E11, E13) — a resume pass has no run to protect, so it reconciles
+   against scoreBook's own precise usedQwenTiers, and only when no render, splice or QA
+   repair of ANY book was running at the pass's start or is running now, and none
+   registered in between: one may be using a tier scoreBook did not see. The start sample
+   catches a job that was already running and has since ended; the epoch catches one that
+   registered and released in between (a render's gap between chapter POSTs). A `null`
+   epoch counts as moved. Another book's score pass (its auditions render on the same
+   sidecar, at that book's tiers) is neither a render nor a splice, so it is read from
+   `scoringInFlight` too. So is a voice design or variant mint (`isDesignOrMintActive`):
+   the reconcile's `/unload` nulls the VoiceDesign model and the 1.7B Base under it
+   (#4445). All of it is read synchronously, right before the call: the reconcile acts on
+   the one shared sidecar, so it is decided at the moment it runs, not at request time. */
+async function reconcileAfterResume(
+  bookId: string,
+  usedQwenTiers: QwenTiers,
+  atStart: ReturnType<typeof sampleTierGate>,
+): Promise<void> {
+  const now = sampleTierGate();
+  if (
+    atStart.active ||
+    now.active ||
+    atStart.epoch === null ||
+    now.epoch === null ||
+    atStart.epoch !== now.epoch
+  ) {
+    console.warn(
+      `[generation] resume score pass for ${bookId} left the Qwen tiers as they are: a render, splice or QA repair ran during it, or that cannot be told`,
+    );
+    return;
+  }
+  if (otherBookScoringInFlight(bookId) || isDesignOrMintActive()) return;
+  if (usedQwenTiers.keep06 || usedQwenTiers.keep17) {
+    await postAuditionReconcile(keepQualityResident(usedQwenTiers));
+  }
+}
+
+/* #4320 (E7) — the reconcile of a pass that STARTS AT ONCE. A partial job's run key says
+   nothing about the tiers a render needs, so its pass never reconciles. */
+function atStartReconcile(trigger: ScoringTrigger): ScoringPass['atStart'] {
+  switch (trigger.source) {
+    case 'render':
+      return () => () => reconcileAfterRender(trigger);
+    case 'resume':
+      return () => {
+        const atStart = sampleTierGate();
+        return (usedQwenTiers) => reconcileAfterResume(trigger.bookId, usedQwenTiers, atStart);
+      };
+    case 'partial':
+      return null;
+  }
+}
+
+const chapterRefKey = (ref: ChapterRef): string =>
+  'uuid' in ref ? `uuid:${ref.uuid}` : `chapter:${ref.id}:${ref.slug}`;
+
+/** Merge a trigger into its book's pending entry of the same run key, or append one. */
+function queueScoringTrigger(trigger: ScoringTrigger): void {
+  const queue = pendingScoring.get(trigger.bookId) ?? [];
+  pendingScoring.set(trigger.bookId, queue);
+  let entry = queue.find((e) => e.runModelKey === trigger.runModelKey);
+  if (!entry) {
+    entry = {
+      runModelKey: trigger.runModelKey,
+      justFinalizedChapters: new Map(),
+      sources: new Set(),
+    };
+    queue.push(entry);
+  }
+  entry.sources.add(trigger.source);
+  for (const slug of trigger.justFinalizedSlugs) {
+    const chapter = trigger.chapters.find((c) => c.slug === slug);
+    if (!chapter) {
+      console.warn(
+        `[generation] queued score pass for ${trigger.bookId}: no chapter has the slug ${slug}; skipped`,
+      );
+      continue;
+    }
+    const ref: ChapterRef = chapter.uuid
+      ? { uuid: chapter.uuid }
+      : { id: chapter.id, slug: chapter.slug };
+    entry.justFinalizedChapters.set(chapterRefKey(ref), ref);
+  }
+}
+
+/** The slugs a queued entry's chapters have now: by `uuid`, else by `id` and `slug`. */
+function currentSlugs(
+  bookId: string,
+  refs: Iterable<ChapterRef>,
+  current: ScoringChapter[],
+): string[] {
+  const slugs: string[] = [];
+  for (const ref of refs) {
+    const chapter = current.find((c) =>
+      'uuid' in ref ? c.uuid === ref.uuid : c.id === ref.id && c.slug === ref.slug,
+    );
+    if (chapter) slugs.push(chapter.slug);
+    else {
+      console.warn(
+        `[generation] queued score pass for ${bookId}: ${chapterRefKey(ref)} matches no chapter now; skipped`,
+      );
+    }
+  }
+  return slugs;
+}
+
+/* Start the book's oldest queued re-run, if any. A queued pass never reconciles (E8): what
+   its triggers knew about the tiers dates from when they were queued. Synchronous up to the
+   new in-flight marker (J5): what it must await runs inside its own job. */
+function startQueuedScoringPass(bookId: string): void {
+  const queue = pendingScoring.get(bookId);
+  const next = queue?.shift();
+  if (queue?.length === 0) pendingScoring.delete(bookId);
+  if (!next) return;
+  console.log(
+    `[generation] starting a queued score pass for ${bookId} (${[...next.sources].join(', ')})`,
+  );
+  void startScoringPass(bookId, {
+    runModelKey: next.runModelKey,
+    select: (current) => ({
+      chapters: current,
+      justFinalizedSlugs: currentSlugs(bookId, next.justFinalizedChapters.values(), current),
+    }),
+    atStart: null,
+  });
+}
+
+/* Register and run one score pass, setting the book's in-flight marker before returning.
+   Returns the registration, which settles once the pass is a registered job.
+
+   SSE wiring (round-2 plan-review fix — see the plan's architectural-limit
+   note): `onRosterKnown`/`onCharacterScored` push ticks via
+   `broadcastToBook`, which fans out to every subscriber of every
+   currently in-flight job for this book, looked up LIVE from
+   `inFlightByBook` — NOT captured here. This is a best-effort overlay for
+   whatever portion of the run overlaps active generation; once every job
+   for the book has drained, there is no open stream left to push a tick
+   through, and the pass keeps working silently in the background (the
+   static "X of Y checked so far" + Resume-scoring affordance covers that
+   case instead — see qa-report.ts). */
+function startScoringPass(bookId: string, pass: ScoringPass): Promise<unknown> {
   /* Tracked across the onCharacterScored callback (mirroring scoring_progress
      below) so the terminal scoring_complete broadcast can carry the final
      charactersChecked/charactersOnRoster per the documented GenerationTick
@@ -287,22 +561,22 @@ export async function triggerScoring(ctx: {
   let finalCharactersChecked = 0;
   let finalCharactersOnRoster = 0;
   /* #3711 — the whole score pass is a registered `scoring` job (a folder move is
-     refused while it runs) and scores `lease.bookDir`, not `ctx.bookDir`: the lease is
-     resolved under book-op, so it is the book's CURRENT folder. Registration starts
-     synchronously (before the single-flight entry is set) and this function resolves
-     only once it has settled, so a render's token is never released before scoring's
-     is held. The score pass itself is still NOT awaited (#1029). */
-  const registration = runBookJob(ctx.bookId, 'scoring', async (lease) => {
-    const result = await scoreBook(lease.bookDir, ctx.chapters, ctx.justFinalizedSlugs, {
-      runModelKey: ctx.runModelKey,
+     refused while it runs) and scores `lease.bookDir`, not the trigger's folder: the
+     lease is resolved under book-op, so it is the book's CURRENT folder. Registration
+     starts synchronously, before the single-flight entry is set. */
+  const registration = runBookJob(bookId, 'scoring', async (lease) => {
+    const afterAuditions = pass.atStart?.();
+    const { chapters, justFinalizedSlugs } = pass.select(lease.state.chapters);
+    const result = await scoreBook(lease.bookDir, chapters, justFinalizedSlugs, {
+      runModelKey: pass.runModelKey,
       onRosterKnown: (total) => {
         finalCharactersOnRoster = total;
-        broadcastToBook(ctx.bookId, { type: 'scoring_started', charactersOnRoster: total });
+        broadcastToBook(bookId, { type: 'scoring_started', charactersOnRoster: total });
       },
       onCharacterScored: (characterId, index, total) => {
         finalCharactersChecked = index;
         finalCharactersOnRoster = total;
-        broadcastToBook(ctx.bookId, {
+        broadcastToBook(bookId, {
           type: 'scoring_progress',
           characterId,
           charactersChecked: index,
@@ -310,93 +584,65 @@ export async function triggerScoring(ctx: {
         });
       },
     });
-    broadcastToBook(ctx.bookId, {
+    broadcastToBook(bookId, {
       type: 'scoring_complete',
       charactersChecked: finalCharactersChecked,
       charactersOnRoster: finalCharactersOnRoster,
       mismatchCount: result.mismatchCount,
     });
-    /* Hardening: re-assert Qwen tier hygiene AFTER the audition pass. The
-       run-start `reconcileResidentQwenTiers` fires at the start of each
-       chapter's POST; the between-chapters
-       Option-B audition can transiently pull a base tier the render doesn't
-       use (a legacy segments file with no stamped modelKey → the 0.6B audition
-       fallback), which would then linger co-resident with the 1.7B synth (the
-       8GB-card OOM). On the generation path the keep is NOT the capture from the
-       chapter's POST (minutes stale by now, #1393): `ctx.recomputeKeep` re-reads the
-       book's needs from a fresh `.queue.json` (this book's still-pending entries, only the
-       just-finished job's own entry left out), and the reconcile gets a keep FUNCTION that
-       unions that with this book's live non-aborted jobs' `tierNeeds` when it is
-       called, right after `/health` (#4559). A live same-book job with no `tierNeeds`
-       falls back to the full cast; the run-start own-score-pass fall-back is NOT
-       applied (this IS that pass). A back-compat `*` job rendering several chapters is
-       still registered here and its `tierNeeds` includes the finished chapter: a
-       safe-direction over-keep, deliberately not excluded. Without `ctx.recomputeKeep`
-       the run's `ctx.keep` is used verbatim — NOT the finalized-chapters view scoreBook
-       sees, which misses an in-flight sibling chapter's tier and would evict it
-       mid-render (Finding 2). The
-       resume route has no such superset to protect, so it falls back to
-       scoreBook's own precise usedQwenTiers. reconcile only evicts tiers NOT
-       in the target set, so the in-use tier stays warm and a mixed-tier book
-       keeps both. Best-effort; skipped when the run uses no Qwen tier. */
-    /* #4235 — the resume route (no `ctx.keep`) has no run to protect, but a render, splice
-       or QA repair on ANY book, or one registered after the request's 202, may be using a
-       tier scoreBook did not see: skip the eviction while any is active. Another book's
-       score pass (its auditions render on the same sidecar, at that book's tiers) is
-       neither a render nor a splice, so it is read from `scoringInFlight` too. So is a
-       voice design or variant mint (`isDesignOrMintActive`): the reconcile's `/unload`
-       nulls the VoiceDesign model and the 1.7B Base under it (#4445). The
-       generation path (`ctx.keep`) skips on the same rule except that this book's own
-       render is excluded (`otherTierWorkActive`): `ctx.keep` is K(book) at the run's start, and
-       the keep resolved here is the book's needs re-read now, unioned with every live same-book
-       job's `tierNeeds` (`sameBookTierUnion`), so a sibling's tiers are protected (#4445) even
-       after a mid-run tier change; `keepQualityResident` additionally never drops the
-       1.7B while a Quality render is live. A 0.6B can still be evicted when a character is
-       lowered to Standard (this score pass, one worker, qa.speaker.enabled: the next
-       chapter renders it on the 0.6B after this job deregistered, so nothing declared it yet);
-       that costs a reload and retry and is accepted.
-       Two residual windows remain, each costing at most one cold reload: (a) after this
-       synchronous read the reconcile awaits `GET /health` (`ensure-sidecar-loaded.ts`)
-       before it posts `/unload`, so a job registering in that round trip loses its tier
-       (narrowed on the generation path by the keep function's post-`/health` re-read);
-       (b) between a Fix-audio batch's per-chapter splice POSTs nothing is registered, so a
-       pass finishing in that gap drops the tier at the chapter boundary. */
-    const keep = ctx.keep ?? result.usedQwenTiers;
-    const busy = ctx.keep
-      ? otherTierWorkActive(ctx.bookId)
-      : isAnyGenerationActive() || otherBookScoringInFlight(ctx.bookId) || isDesignOrMintActive();
-    if (busy) return;
-    if (ctx.recomputeKeep && ctx.keep) {
-      /* #4560 — re-read the book's needs NOW (not the capture from the chapter's POST), then
-         resolve the keep again right after `/health` (#4559). No own-score-pass fall-back here:
-         this reconcile runs inside this book's own score pass, so it would always fire. */
-      const needs = await ctx.recomputeKeep();
-      const runStartKeep = ctx.keep;
-      const fullCast = ctx.fullCastKeep ?? runStartKeep;
-      /* After the book's last chapter the union is empty: fall back to the keep computed at this
-         run's start (`ctx.keep`; owner decision on #1393), so a tier only the audition pulled is
-         still evicted and the tiers the run used stay. */
-      await reconcileResidentQwenTiers(() =>
-        keepAfterHealth(ctx.bookId, sameBookTierUnion(ctx.bookId, needs, fullCast, false), runStartKeep),
-      );
-      return;
-    }
-    if (keep.keep06 || keep.keep17) await reconcileResidentQwenTiers(keepQualityResident(keep));
+    await afterAuditions?.(result.usedQwenTiers);
   });
   const run = registration
     .then(async (reg): Promise<void> => {
       /* A book that is gone (deleted, or unresolvable by id) is not scored; say
          so, or a skipped score pass leaves no trace at all. */
       if (reg === BOOK_GONE) {
-        console.warn(`[generation] render-integrity score pass skipped: book ${ctx.bookId} not found`);
+        console.warn(`[generation] render-integrity score pass skipped: book ${bookId} not found`);
         return;
       }
       await reg.done;
     })
     // generation.ts has NO `log`/`logger` symbol — it logs via console.warn throughout.
     .catch((e) => console.warn(`[generation] render-integrity score pass failed: ${String(e)}`))
-    .finally(() => scoringInFlight.delete(ctx.bookId));
-  scoringInFlight.set(ctx.bookId, run);
+    .finally(() => {
+      /* #4320 (J5) — the hand-off: no await between clearing the marker and setting it
+         for the next queued pass, so no trigger can start a second pass in between. */
+      scoringInFlight.delete(bookId);
+      startQueuedScoringPass(bookId);
+    });
+  scoringInFlight.set(bookId, run);
+  return registration;
+}
+
+/** Score the book. With no pass of it in flight, the pass starts at once and this resolves
+    once its `scoring` job is registered; otherwise the trigger is queued as a re-run
+    (#4320) and this resolves immediately. */
+export async function triggerScoring(trigger: ScoringTrigger): Promise<void> {
+  if (!configValue('qa.speaker.enabled')) return;
+  /* No await may precede this check: it decides whether the pass starts at once (J5). */
+  if (scoringInFlight.has(trigger.bookId)) {
+    queueScoringTrigger(trigger);
+    return;
+  }
+
+  /* Fire-and-forget: kick the score pass off and return once it is registered — the
+     caller (chapter-completion / resume path) must NOT await the pass. scoreBook
+     can make unbounded blocking sidecar calls (the audition-centroid path
+     renders the sample K=12× + ECAPA-embeds each, per too-thin/bimodal
+     character), and it feeds no progress to the per-chapter no-progress
+     watchdog. Awaiting it here turned a slow-but-progressing score pass into
+     a 720s assembly stall on the 8GB box (#1029). The pass is non-fatal
+     (.catch) and self-cleaning (.finally); a stale verdict file just gets
+     overwritten on the next trigger's pass. Waiting for the registration means a
+     render's token is never released before scoring's is held. */
+  const registration = startScoringPass(trigger.bookId, {
+    runModelKey: trigger.runModelKey,
+    select: () => ({
+      chapters: trigger.chapters,
+      justFinalizedSlugs: trigger.justFinalizedSlugs,
+    }),
+    atStart: atStartReconcile(trigger),
+  });
   await registration.then(
     () => undefined,
     () => undefined,
@@ -408,25 +654,25 @@ export async function triggerScoring(ctx: {
  *  blocking sidecar calls, so the chapter-finalize/resume callers must never
  *  await it directly). Tests that need to observe an effect of the
  *  background run (a reconcile call, a broadcast, a written file) await this
- *  instead of `triggerScoring` itself. Resolves immediately (undefined) if
- *  no run is or ever was in flight for `bookId`. */
+ *  instead of `triggerScoring` itself. Waits for the queued re-runs too, and
+ *  resolves immediately (undefined) if no run is in flight for `bookId`. */
 export async function __awaitScoringSettled(bookId: string): Promise<void> {
-  await scoringInFlight.get(bookId);
+  for (let run = scoringInFlight.get(bookId); run; run = scoringInFlight.get(bookId)) await run;
 }
 
 export async function afterChapterFinalized(ctx: {
   bookId: string;
   bookDir: string;
-  chapters: { id: number; slug: string }[];
-  /** GH #1436 fix — the chapter whose OWN finalize-chapter-write just
-      completed and triggered THIS call. This caller is invoked exactly
-      once per chapter completion, synchronously after that chapter's
-      `finalizeChapterAudioWrite` has fully returned (segments.json AND,
-      if applicable, embeddings.json already landed — or genuinely failed).
+  chapters: ScoringChapter[];
+  /** GH #1436 fix — the chapter whose OWN take was just committed and
+      triggered THIS call. This caller is invoked exactly once per chapter
+      completion, synchronously after that chapter's commit span has been
+      released (segments.json AND, if applicable, embeddings.json already
+      landed).
       That makes it the one place with unambiguous, first-hand knowledge of
       THIS chapter's own attempt outcome, independent of whether the
-      book-wide scoreBook re-score below actually runs for this call (it
-      can be coalesced away by a concurrently in-flight sibling's run via
+      book-wide scoreBook re-score below starts for this call (it
+      can be queued behind a concurrently in-flight sibling's run via
       `scoringInFlight`). See the write below and `scoreBook` in
       aggregate.ts for the full rationale. */
   justFinalized: { id: number; slug: string };
@@ -461,13 +707,16 @@ export async function afterChapterFinalized(ctx: {
      simply still finishing its own render (see qa-report.ts's
      chaptersEmbedFailed). Writing it here, scoped to ONLY `ctx.justFinalized`
      and independent of whether the scoreBook call below actually executes
-     this time (it may be dropped by the single-flight coalesce), closes both
-     the premature-stamp race AND the narrower risk of losing this chapter's
-     own attempted stamp entirely if its trigger is coalesced away. */
+     this time (it may be queued behind another), closes both
+     the premature-stamp race AND the narrower risk of this chapter going
+     without its own attempted stamp until a queued pass runs. */
   await writeAttempted(attemptedPath(audioDir(ctx.bookDir), ctx.justFinalized.slug));
 
   await triggerScoring({
-    ...ctx,
+    source: 'render',
+    bookId: ctx.bookId,
+    bookDir: ctx.bookDir,
+    chapters: ctx.chapters,
     justFinalizedSlugs: [ctx.justFinalized.slug],
     keep: ctx.keep,
     recomputeKeep: ctx.recomputeKeep,
@@ -490,22 +739,6 @@ export async function afterChapterFinalized(ctx: {
    so it is excluded here and still surfaces immediately (only a restart fixes
    a poisoned context). */
 const MAX_RECYCLE_RECOVERIES = 2;
-
-/* Per-chapter no-progress watchdog (2026-06-02 the drowning bell ch52 stall). A
-   chapter that makes NO forward progress — no group/batch completes and no
-   assembly milestone lands — for this long is aborted and recorded as a
-   `generationError`, instead of hanging the queue forever with no breadcrumb.
-   This is the whole-chapter catch-all that complements the per-CALL
-   `SIDECAR_CALL_TIMEOUT_MS`: it covers the post-synth assembly phase (encode /
-   ffmpeg loudnorm / disk), which has no per-call ceiling, AND any synth wedge
-   that survives a disabled/raised call timeout. Generous default (12 min) —
-   comfortably above the longest legitimate single batch (~5 min observed) and
-   the 10-min per-call ceiling, so a normally-slow batch or a recycle-respawn
-   ride-out never false-trips. `0` disables. */
-function chapterNoProgressMs(): number {
-  const raw = Number(process.env.CHAPTER_NO_PROGRESS_MS);
-  return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 720_000;
-}
 
 /* Pre-assembly per-sentence QA gate retry budget (segment-qa.ts). How many
    times a `suspect` sentence is re-recorded before keeping the best take.
@@ -1586,9 +1819,6 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
      forced request for chapter X must not abort sibling chapter Y. */
   const existing = inFlightByChapter.get(key);
   if (existing) existing.controller.abort();
-  /* fs-26 — a fresh regen of this chapter also displaces any in-flight splice
-     of it, so the two never race on the same `<slug>.mp3`/.segments.json pair. */
-  abortInFlightSplice(bookId, jobChapterId);
   const controller = new AbortController();
   /* Bug E — seed run-level aggregates from disk state. runTotal = all
      non-excluded chapters; runDoneBase = non-excluded chapters that aren't
@@ -1716,6 +1946,12 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
   const processOneChapter = async (chapter: (typeof targetChapters)[number]): Promise<void> => {
     if (controller.signal.aborted) return;
     if (cascadeFatal) return;
+
+    /* fs-26 / #4320 (OD2) — starting a chapter displaces any in-flight splice or
+       QA repair of THAT chapter, so the two never race on its take. Per chapter,
+       not once per job: a multi-chapter render leaves a later chapter's splice
+       running until it gets there. */
+    abortInFlightSplice(bookId, chapter.id);
 
     /* Pin this chapter as in-flight on the job so the subscribe-side
        catch-up replay has something to emit for a post-reload client.
@@ -1859,12 +2095,19 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     if (controller.signal.aborted) chapterCtrl.abort();
     else controller.signal.addEventListener('abort', onParentAbort, { once: true });
     let lastProgressAt = Date.now();
-    let stallPhase: 'synthesis' | 'assembly' = 'synthesis';
+    /* Asserted, not annotated: the later phases are assigned inside `renderBody`,
+       which the failure path's comparisons cannot see through. */
+    let stallPhase = 'synthesis' as StallPhase;
+    /* True while the commit's book-op span is open: the watchdog defers its abort
+       until the span exits, so a fully staged take is never abandoned for being
+       slow (#4320, E2). Only the span's own work bounds that wait. */
+    let committing = false;
     const bumpProgress = () => {
       lastProgressAt = Date.now();
     };
     const noProgressMs = chapterNoProgressMs();
     let watchdogFired = false;
+    const commitAttempt: RenderAttempt = { committed: 'no', followUp: () => {} };
     let stallTimer: ReturnType<typeof setInterval> | null = null;
     let rejectStall: ((e: unknown) => void) | null = null;
     const stallGuard =
@@ -1890,6 +2133,19 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     }
 
     try {
+      /* #4320 (R3-1, R5-4) — before any synthesis: replay the chapter's journals
+         and read the live take's id for the commit. Before the watchdog starts: a
+         wait here is not a synthesis stall. */
+      const start = await openChapterStartSpan({
+        bookId,
+        bookDir,
+        slug: chapter.slug,
+        signal: chapterCtrl.signal,
+        sleep: commitRetrySleep,
+      });
+      if (!start.ready) throw new TakeNotCommittedError(start.errorReason, start.code);
+      bumpProgress();
+
       const renderBody = async (chapterSignal: AbortSignal): Promise<void> => {
       /* Build the spoken chapter-title phrase from chapter.id + chapter.title.
          Returns null only when both inputs are unusable (defensive — every
@@ -1904,6 +2160,14 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          `_base_load_lock` is the correctness guarantee; this is the explicit
          "wait until ready" on top). Honours the run abort. */
       await ensureReadyOrPause(engine, chapterSignal);
+      /* #4995 — a CHECK-ONLY outside-usage probe for the Qwen tier this render uses, because
+         /synthesize-batch has no admission and the gate above never loads. It loads and evicts
+         nothing of the sidecar's: the model still loads lazily as before. Never fails or
+         changes the render (it logs and carries on); only a Pause/cancel propagates. */
+      if (qwenInUse && !qwenUnavailable) {
+        const preflightModel = qwenPreflightModel(usedQwenTiers, resolveForEngine('qwen').modelKey);
+        if (preflightModel) await preflightQwenLoad(preflightModel, chapterSignal);
+      }
       /* Warm Kokoro ONLY when this chapter will actually render a Qwen→Kokoro
          fallback — either the whole-cast `qwenUnavailable` case, or a confirmed
          per-character undesigned-voice fallback (an unconfirmed one parked the
@@ -2213,75 +2477,61 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          written before the field landed. */
       const audioFormat = bookStateAudioFormat(state);
 
-      /* srv-29 — converged encode + persist tail. finalizeChapterAudioWrite
-         owns the loudnorm encode + sidecars, the advisory QA verdict, the
-         per-character drift snapshots, the `.previous.*` preservation + atomic
-         write + peaks sibling, and the state.json duration/model/QA stamp —
-         byte-identical to what this route inlined, and shared with the fs-26
-         splice path so a re-record persists the same way. `onEncoded` fires the
-         no-progress watchdog bump right after the long encode step, exactly
-         where the inlined `bumpProgress()` used to sit. expectedSec carries the
-         same char-derived QA estimate as before (srv-27). */
-      const {
-        audioQa,
-        audioModelKey: renderedModelKey,
-        audioEngines,
-        reviewOutcome,
-      } = await finalizeChapterAudioWrite({
-        bookId,
-        bookDir,
-        chapter: { id: chapter.id, slug: chapter.slug, title: chapter.title },
-        pcm: result.pcm,
-        sampleRate: result.sampleRate,
-        durationSec: result.durationSec,
-        segments: result.segments,
-        cast: cast.characters,
-        /* #3362 finding 3 — the same `castIdHistory` loaded above and threaded
-           into `synthesiseChapter` (this render's own resolver input), not a
-           fresh re-read — see FinalizeChapterAudioInput.castIdHistory's doc
-           comment. */
-        castIdHistory,
-        defaultEngine: engine,
-        modelKey,
-        audioFormat,
-        expectedSec: expectedSec ?? undefined,
-        onEncoded: bumpProgress,
-        embeddings: result.embeddings,
-        /* #3362 pass-6 (🟡1) — this write's `segments` IS the full render:
-           every segment here was actually re-synthesised by this call, so
-           the field is the literal 'all', never omitted (see
-           `FinalizeChapterAudioInput.resynthesizedIndices`'s own doc
-           comment for why the field is required rather than defaulting). */
-        resynthesizedIndices: 'all',
-        /* #2128 — the seq this chapter actually RESOLVED against: the same
-           `castIdHistory` object loaded at the top of this render and threaded
-           into `synthesiseChapter`, whose `buildCastResolver` call is the only
-           one in that file. Stamping the state the render read (rather than
-           re-reading the file here) is what closes the mid-render window: a
-           long chapter whose alias is recorded while it renders still records
-           the state its own bytes were produced from.
+      /* srv-29 — converged encode + persist tail, split in two (#4320).
+         prepareChapterAudio owns the loudnorm encode + sidecars, the advisory QA
+         verdict and the per-character drift snapshots, and STAGES the new take
+         under no lock; it is shared with the fs-26 splice path so a re-record
+         persists the same way. `onEncoded` fires the no-progress watchdog bump
+         right after the long encode step. The staging stops at its next part once
+         the chapter's signal aborts. expectedSec carries the same char-derived QA
+         estimate as before (srv-27). */
+      const { staged, audioQa: preparedQa } = await prepareChapterAudio(
+        {
+          bookId,
+          bookDir,
+          chapter: { id: chapter.id, slug: chapter.slug, title: chapter.title },
+          pcm: result.pcm,
+          sampleRate: result.sampleRate,
+          durationSec: result.durationSec,
+          segments: result.segments,
+          cast: cast.characters,
+          /* #3362 finding 3 — the same `castIdHistory` loaded above and threaded
+             into `synthesiseChapter` (this render's own resolver input), not a
+             fresh re-read — see FinalizeChapterAudioInput.castIdHistory's doc
+             comment. */
+          castIdHistory,
+          defaultEngine: engine,
+          modelKey,
+          audioFormat,
+          expectedSec: expectedSec ?? undefined,
+          onEncoded: bumpProgress,
+          embeddings: result.embeddings,
+          /* #3362 pass-6 (🟡1) — this write's `segments` IS the full render:
+             every segment here was actually re-synthesised by this call, so
+             the field is the literal 'all', never omitted (see
+             `FinalizeChapterAudioInput.resynthesizedIndices`'s own doc
+             comment for why the field is required rather than defaulting). */
+          resynthesizedIndices: 'all',
+          /* #2128 — the seq this chapter actually RESOLVED against: the same
+             `castIdHistory` object loaded at the top of this render and threaded
+             into `synthesiseChapter`, whose `buildCastResolver` call is the only
+             one in that file. Stamping the state the render read (rather than
+             re-reading the file here) is what closes the mid-render window: a
+             long chapter whose alias is recorded while it renders still records
+             the state its own bytes were produced from.
 
-           `?? 0` fires only when `loadCastIdHistory` returned its `absent`/
-           `degraded` empty default (no `seq` field at all) — a book that has
-           never been through the retirement lane, or whose history file is
-           unreadable this run. `0` compares as OLDER than every real marker
-           (the first `bumpSeqAndStamp` stamps `seq = 1`), so that reads as
-           damage until a later render resolves against a real history —
-           fail-closed, the same direction `isAudioCurrent` takes everywhere
-           else. */
-        castHistorySeq: castIdHistory.seq ?? 0,
-        // Plan 286 — null when absent; a reviewed job renders exactly one chapter.
-        review: job.review,
-      });
-      /* #3711 — abandoned DURING the finalize write (which cannot be cancelled): that write
-         has landed, but nothing after it may run (no scoring child, no queue-done mark). */
-      if (watchdogFired) return;
-      if (audioQa.status === 'suspect') {
-        console.warn(
-          `[generation] chapter ${chapter.id} (${chapter.slug}) flagged SUSPECT by audio QA: ` +
-            audioQa.reasons.join(' '),
-        );
-      }
+             `?? 0` fires only when `loadCastIdHistory` returned its `absent`/
+             `degraded` empty default (no `seq` field at all) — a book that has
+             never been through the retirement lane, or whose history file is
+             unreadable this run. `0` compares as OLDER than every real marker
+             (the first `bumpSeqAndStamp` stamps `seq = 1`), so that reads as
+             damage until a later render resolves against a real history —
+             fail-closed, the same direction `isAudioCurrent` takes everywhere
+             else. */
+          castHistorySeq: castIdHistory.seq ?? 0,
+        },
+        chapterSignal,
+      );
 
       /* srv-36 — trigger the render-integrity score pass for the whole book
          now that this chapter's embeddings are on disk. Passes the FULL
@@ -2293,35 +2543,78 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          stall assembly. `justFinalized` is THIS chapter (GH #1436) — the
          only one afterChapterFinalized may stamp "attempted" for on this
          call; a concurrently-rendering sibling elsewhere in `chapters` must
-         not be marked just because it appears in the full book-wide list. */
-      job.children.push(
-        afterChapterFinalized({
-          bookId,
-          bookDir,
-          chapters: state.chapters.map((c) => ({ id: c.id, slug: c.slug })),
-          justFinalized: { id: chapter.id, slug: chapter.slug },
-          keep: usedQwenTiers,
-          ...(qwenInUse
-            ? {
-                recomputeKeep: makePostScoreKeepRecompute({
-                  bookId,
-                  finishedChapterId: chapter.id,
-                  finishedQueueEntryId: job.queueEntryId,
-                  analysisChapters: analysis.chapters,
-                  cast: cast.characters,
-                  castIdHistory: postScoreCastIdHistory,
-                  defaultEngine: engine,
-                  requestQwenModelKey: resolveForEngine('qwen').modelKey,
-                  qwenUnavailable,
+         not be marked just because it appears in the full book-wide list.
+         Also run by the failure path for a take that committed (#4320). */
+      let followedUp = false;
+      commitAttempt.followUp = () => {
+        if (followedUp) return;
+        followedUp = true;
+        job.children.push(
+          afterChapterFinalized({
+            bookId,
+            bookDir,
+            chapters: state.chapters.map((c) => ({ id: c.id, slug: c.slug, uuid: c.uuid })),
+            justFinalized: { id: chapter.id, slug: chapter.slug },
+            keep: usedQwenTiers,
+            ...(qwenInUse
+              ? {
+                  recomputeKeep: makePostScoreKeepRecompute({
+                    bookId,
+                    finishedChapterId: chapter.id,
+                    finishedQueueEntryId: job.queueEntryId,
+                    analysisChapters: analysis.chapters,
+                    cast: cast.characters,
+                    castIdHistory: postScoreCastIdHistory,
+                    defaultEngine: engine,
+                    requestQwenModelKey: resolveForEngine('qwen').modelKey,
+                    qwenUnavailable,
+                    fullCastKeep: fullCastQwenTiers(),
+                    ...(nonEnglishNeeds ? { nonEnglish: nonEnglishNeeds } : {}),
+                  }),
                   fullCastKeep: fullCastQwenTiers(),
-                  ...(nonEnglishNeeds ? { nonEnglish: nonEnglishNeeds } : {}),
-                }),
-                fullCastKeep: fullCastQwenTiers(),
-              }
-            : {}),
-          runModelKey: modelKey,
-        }),
-      );
+                }
+              : {}),
+            runModelKey: modelKey,
+          }),
+        );
+      };
+
+      /* The commit phase: named once, so a stall while waiting for the span says
+         so. */
+      stallPhase = 'commit';
+      bumpProgress();
+      const committed = await commitRenderedTake({
+        bookId,
+        bookDir,
+        staged,
+        opts: {
+          base: undefined,
+          startTakeId: start.startTakeId,
+          signal: chapterSignal,
+          // Plan 286 — null when absent; a reviewed job renders exactly one chapter.
+          review: job.review,
+        },
+        attempt: commitAttempt,
+        abandoned: () => watchdogFired,
+        onSpan: (open) => {
+          committing = open;
+        },
+      });
+      if (!committed) return;
+      const {
+        audioQa,
+        audioModelKey: renderedModelKey,
+        audioEngines,
+        reviewOutcome,
+      } = finalizeResultOf(committed, preparedQa);
+      if (audioQa.status === 'suspect') {
+        console.warn(
+          `[generation] chapter ${chapter.id} (${chapter.slug}) flagged SUSPECT by audio QA: ` +
+            audioQa.reasons.join(' '),
+        );
+      }
+
+      commitAttempt.followUp();
 
       /* Chapter finished — clear the per-chapter tracking so a subscriber
          that arrives between this chapter and the next doesn't see a stale
@@ -2477,10 +2770,17 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
       if (stallGuard) {
         stallTimer = setInterval(
           () => {
-            if (Date.now() - lastProgressAt >= noProgressMs) {
+            if (!committing && Date.now() - lastProgressAt >= noProgressMs) {
               watchdogFired = true;
               chapterCtrl.abort(); // best-effort cancel of any abort-aware in-flight synth
-              rejectStall?.(new ChapterStallError(noProgressMs, stallPhase));
+              /* The error's own phase type predates `commit`; its message names
+                 whichever phase it is given. */
+              rejectStall?.(
+                new ChapterStallError(
+                  noProgressMs,
+                  stallPhase as ConstructorParameters<typeof ChapterStallError>[1],
+                ),
+              );
             }
           },
           Math.min(noProgressMs, 15_000),
@@ -2532,15 +2832,27 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          reason-neutral copy. The taxonomy entry (failure-taxonomy.ts) still
          owns the code/remediation classification for any other caller. */
       const isClonedVoiceBroken = (e as { name?: string })?.name === 'UnresolvableClonedVoiceError';
+      /* #4320 — the commit's own sentence is already curated; the signature scan
+         could reclassify its words ("free disk space"), so it rides through. */
+      const isNotCommitted = e instanceof TakeNotCommittedError;
       const initial = isStall
-        ? {
-            errorReason: (e as Error).message,
-            fatal: false,
-            code: 'synth-timeout' as FailureCode,
-            remediation:
-              'Click Retry on this chapter. If it stalls repeatedly, restart the TTS sidecar to ' +
-              'clear a wedged GPU state, then retry.',
-          }
+        ? /* #4320 (D4) — a stall while the commit waited between spans: something
+             holds the chapter's audio or the book, and the sidecar is not the cause. */
+          stallPhase === 'commit'
+          ? {
+              errorReason: COMMIT_STALL_ERROR,
+              fatal: false,
+              code: 'unknown' as FailureCode,
+              remediation: FAILURE_REMEDIATIONS.unknown.remediation,
+            }
+          : {
+              errorReason: (e as Error).message,
+              fatal: false,
+              code: 'synth-timeout' as FailureCode,
+              remediation:
+                'Click Retry on this chapter. If it stalls repeatedly, restart the TTS sidecar to ' +
+                'clear a wedged GPU state, then retry.',
+            }
         : isRecycleStorm
           ? {
               errorReason: (e as Error).message,
@@ -2558,8 +2870,30 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
                 code: 'cloned-voice-broken' as FailureCode,
                 remediation: FAILURE_REMEDIATIONS['cloned-voice-broken'].remediation,
               }
-            : describeSynthesisError(e, engine);
+            : isNotCommitted
+              ? {
+                  errorReason: (e as Error).message,
+                  fatal: false,
+                  code: 'unknown' as FailureCode,
+                  remediation: FAILURE_REMEDIATIONS.unknown.remediation,
+                }
+              : describeSynthesisError(e, engine);
       let { errorReason, fatal } = initial;
+      /* #4320 (D2) — a take that committed is never recorded as a failed render:
+         its sentence says it was saved (R3-7), and which one depends only on
+         whether a retry could ever record the rest. */
+      const detailsPending = await takeLandedDespiteFailure(
+        bookId,
+        bookDir,
+        chapter.slug,
+        commitAttempt,
+      );
+      if (detailsPending) errorReason = takeDetailsPendingSentence(e);
+      const takeCode = detailsPending
+        ? 'take_details_pending'
+        : e instanceof TakeNotCommittedError
+          ? e.code
+          : undefined;
       /* fs-19 — the structured code + remediation ride alongside the legacy
          reason on both the broadcast and the persisted state. Const (not part of
          the cascade re-write below, which only touches the human reason). */
@@ -2594,8 +2928,17 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
           errorReason = `${errorReason} (Stopping run — same failure repeated across chapters; fix the upstream cause before retrying.)`;
         }
       }
-      /* Bug E: failed chapter is no longer in progress (audio not on
-         disk so it doesn't count as done either — runDone stays put). */
+      /* #4320 (R4-7) — the take committed, so before the terminal frame its
+         parked writes are tried again and it is followed up as a success is. */
+      if (detailsPending) {
+        await replayCommittedTake(bookId, bookDir, chapter.slug);
+        commitAttempt.followUp();
+        if (job.queueEntryId != null && job.chapterId === chapter.id) {
+          await markQueueEntryDoneOnDisk(job.queueEntryId, chapter.id);
+        }
+      }
+      /* Bug E: failed chapter is no longer in progress (and it is not counted as
+         done either — runDone stays put). */
       job.runInProgress.delete(chapter.id);
       broadcast(job, {
         type: 'chapter_failed',
@@ -2606,19 +2949,22 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
            it. */
         errorCode,
         remediation,
+        /* #4320 — the take codes: `take_repair_pending`, `take_details_pending`. */
+        ...(takeCode ? { code: takeCode } : {}),
       });
       /* Durably record the failure in state.json so the chapter survives a
          reload / queue-clear as "Failed · reason" instead of re-hydrating as
          the misleading "Queued" (no audio on disk → absent from
          completedSlugs). Mirrors the success-path read-modify-write above.
          Wrapped in try/catch so a persistence hiccup never masks the real
-         synthesis failure the user needs to see. */
+         synthesis failure the user needs to see. Not for a take that
+         committed (#4320, D2): its audio is the new take. */
       try {
         const statePath = stateJsonPath(bookDir);
-        /* #3700 — same per-book state.json lock as finalizeChapterAudioWrite's
-           success-path stamp: a failing chapter must not clobber (or be
+        /* #3700 — same per-book state.json lock as the commit's success-path
+           stamp: a failing chapter must not clobber (or be
            clobbered by) a sibling's concurrent state.json write. */
-        await withStateJsonLock(statePath, async () => {
+        if (!detailsPending) await withStateJsonLock(statePath, async () => {
           const prev = await readStateJsonWithRecovery(statePath);
           if (prev) {
             const next: BookStateJson = {
@@ -2813,8 +3159,9 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
   } finally {
     /* #3711 — wait for the un-awaited children that write the book. They resolve once
        scoring's own `runBookJob` registration has (triggerScoring), so by the time this
-       render's token is released scoring's is already held. In a `finally` so a `fn` that
-       throws after pushing a child still waits for it. */
+       render's token is released scoring's is already held (a trigger queued behind a
+       pass in flight resolves at once; that pass holds its own). In a `finally` so a
+       `fn` that throws after pushing a child still waits for it. */
     await drainChildren(job);
   }
     }, { refuseIfLive: 'analysis' });

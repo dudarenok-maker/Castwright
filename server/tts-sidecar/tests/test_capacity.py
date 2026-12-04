@@ -37,6 +37,8 @@ def test_probe_enumerates_cuda(monkeypatch):
     cuda = [x for x in main.probe_capacity() if x["kind"] == "cuda"]
     assert [c["totalMb"] for c in cuda] == [8192, 16384]
     assert cuda[0]["freeMb"] == 2048
+    # #4995 — conftest defaults the driver-free switch OFF: no driver figure.
+    assert [c["driverFreeMb"] for c in cuda] == [None, None]
 
 
 def test_probe_omits_dead_device(monkeypatch):

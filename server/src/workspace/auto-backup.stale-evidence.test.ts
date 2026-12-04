@@ -56,6 +56,14 @@ afterEach(async () => {
   await rm(workspaceRoot, { recursive: true, force: true });
 });
 
+/* `restoreBackup` takes the handle its caller's `withBookOp` resolved, as the
+   restore route passes it. A book that cannot be resolved never reaches it. */
+async function restore(bookId: string, file: string): Promise<void> {
+  const { withBookOp, BOOK_GONE } = await import('./book-op-lock.js');
+  const outcome = await withBookOp(bookId, (book) => mod.restoreBackup(book, file));
+  if (outcome === BOOK_GONE) throw new mod.BackupRestoreError('book not found');
+}
+
 /** Snapshot a book whose state is `snapshot`, then make its live state `current`
     (and its edits `edits`), then restore the snapshot. Returns the restored state. */
 async function restoreOnto(
@@ -72,7 +80,7 @@ async function restoreOnto(
   const file = await mod.backupBook({ bookId, bookDir }, { keep: 5, now: new Date(2026, 0, 1, 9, 0, 0) });
   await writeFile(paths.stateJsonPath(bookDir), JSON.stringify(makeState(bookId, current)), 'utf8');
   if (edits !== null) await writeFile(paths.manuscriptEditsJsonPath(bookDir), edits, 'utf8');
-  await mod.restoreBackup(bookId, file!);
+  await restore(bookId, file!);
   const after = JSON.parse(await readFile(paths.stateJsonPath(bookDir), 'utf8')) as Record<string, unknown>;
   if (edits !== null) {
     /* A restore never touches the edits file. */

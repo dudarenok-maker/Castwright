@@ -50,8 +50,17 @@ vi.mock('../tts/hydrate-reused-voice-workspace.js', () => ({ hydrateCastReusedVo
 vi.mock('../store/analysis-cache-rebuild.js', () => ({ refreshCacheFromEdits: vi.fn(async () => 'rebuilt') }));
 vi.mock('../audio/finalize-chapter-write.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../audio/finalize-chapter-write.js')>();
-  return { ...real, finalizeChapterAudioWrite: vi.fn(async () => ({ durationSec: 2.0, segmentCount: 1, audioPath: '/fake.mp3' })) };
+  return { ...real, prepareChapterAudio: vi.fn(async () => ({ staged: {}, audioQa: {} })) };
 });
+vi.mock('./take-commit.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./take-commit.js')>()),
+  commitRenderedTake: vi.fn(async () => ({
+    outcome: 'committed',
+    durationSec: 2.0,
+    segmentCount: 1,
+    hasPreviousAudio: true,
+  })),
+}));
 vi.mock('../audio/splice-chapter.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../audio/splice-chapter.js')>();
   return { ...real, spliceChapterSegments: vi.fn(() => ({ pcm: tone(2.0, 12000), sampleRate: SR, durationSec: 2.0, segments: [] })) };
@@ -233,16 +242,18 @@ describe('#3518 qa-repair centroid filter — Qwen tier', () => {
   });
 });
 
-/* #4225 — the per-segment tier stamp through a repair. The build, splice and finalize fakes above are
+/* #4225 — the per-segment tier stamp through a repair. The build, splice, prepare and commit fakes above are
    swapped for the real ones for this one write; only the synth stays fake. */
-describe('#4225 qa-repair carries the per-segment rendered model key through the real finalize', () => {
+describe('#4225 qa-repair carries the per-segment rendered model key through the real prepare and commit', () => {
   it('stamps the re-recorded segment with the repair key and leaves every other entry byte-identical', async () => {
     const { buildSynthReplacements: realBuild } = await vi.importActual<typeof import('../audio/build-synth-replacement.js')>('../audio/build-synth-replacement.js');
     const { spliceChapterSegments: realSplice } = await vi.importActual<typeof import('../audio/splice-chapter.js')>('../audio/splice-chapter.js');
-    const { finalizeChapterAudioWrite: realFinalize } = await vi.importActual<typeof import('../audio/finalize-chapter-write.js')>('../audio/finalize-chapter-write.js');
+    const { prepareChapterAudio: realPrepare } = await vi.importActual<typeof import('../audio/finalize-chapter-write.js')>('../audio/finalize-chapter-write.js');
+    const { commitRenderedTake: realCommit } = await vi.importActual<typeof import('./take-commit.js')>('./take-commit.js');
     vi.mocked((await import('../audio/build-synth-replacement.js')).buildSynthReplacements).mockImplementationOnce(realBuild);
     vi.mocked((await import('../audio/splice-chapter.js')).spliceChapterSegments).mockImplementationOnce(realSplice);
-    vi.mocked((await import('../audio/finalize-chapter-write.js')).finalizeChapterAudioWrite).mockImplementationOnce(realFinalize);
+    vi.mocked((await import('../audio/finalize-chapter-write.js')).prepareChapterAudio).mockImplementationOnce(realPrepare);
+    vi.mocked((await import('./take-commit.js')).commitRenderedTake).mockImplementationOnce(realCommit);
     const { loadAnalysisCache } = await import('../store/analysis-cache.js');
     const analysis = { chapters: { 1: [30, 31, 32].map((id) => ({ id, chapterId: 1, characterId: 'castor', text: 'Yes.' })) } };
     /* The route reads the cache twice: for the scan's line text, then for the re-record. */

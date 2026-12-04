@@ -1,11 +1,11 @@
 /* The A/B take functions in the take module (#4334, spec §7 Phase 1 step 3).
-   Moved from the old A/B audio-steps test and the old preserve helper's test:
-   every case that pinned today's mp3 behaviour stays (P7), and the
-   real-extension cases (P1-P5) are new. Residuals H1/H2 stay pinned: restore
+   Moved from the old A/B audio-steps test: every case that pinned today's mp3
+   behaviour stays (P7), and the real-extension cases (P3-P5) are new. The
+   preserve half is `commitTake`'s step 5, covered by chapter-take.commit.test.ts. Residuals H1/H2 stay pinned: restore
    deletes the live take BEFORE the rename and swallows a failed segments
    rename (Phase 3's restoreTake fixes them). */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -25,7 +25,6 @@ import {
   acceptPreviousAudio,
   findPreviousAudio,
   hasPreviousAudio,
-  preserveExistingAsPrevious,
   restorePreviousAudio,
   TAKE_SUFFIXES,
   takeSuffixPath,
@@ -65,75 +64,6 @@ describe('TAKE_SUFFIXES / takeSuffixPath', () => {
   });
   it('builds join(audioRoot, slug.suffix)', () => {
     expect(takeSuffixPath(root, SLUG, 'previous.ogg')).toBe(join(root, `${SLUG}.previous.ogg`));
-  });
-});
-
-describe('preserveExistingAsPrevious', () => {
-  it('no-ops on first render (no existing audio)', async () => {
-    expect(await preserveExistingAsPrevious(root, SLUG)).toEqual({ preserved: false });
-    expect(names()).toEqual([]);
-  });
-
-  it('P7: an mp3 take is preserved to exactly the names it always had, bytes intact', async () => {
-    writeFileSync(p(`${SLUG}.mp3`), 'fake-mp3-bytes');
-    writeFileSync(p(`${SLUG}.segments.json`), JSON.stringify({ v: 1 }));
-    expect(await preserveExistingAsPrevious(root, SLUG)).toEqual({ preserved: true });
-    expect(names()).toEqual([`${SLUG}.previous.mp3`, `${SLUG}.previous.segments.json`]);
-    expect(readFileSync(p(`${SLUG}.previous.mp3`), 'utf8')).toBe('fake-mp3-bytes');
-    expect(JSON.parse(readFileSync(p(`${SLUG}.previous.segments.json`), 'utf8'))).toEqual({ v: 1 });
-  });
-
-  it('P7: overwrites a stale same-extension .previous pair from an earlier preserve', async () => {
-    writeFileSync(p(`${SLUG}.previous.mp3`), 'OLD');
-    writeFileSync(p(`${SLUG}.previous.segments.json`), JSON.stringify({ v: 0 }));
-    writeFileSync(p(`${SLUG}.mp3`), 'CURRENT');
-    writeFileSync(p(`${SLUG}.segments.json`), JSON.stringify({ v: 1 }));
-    expect((await preserveExistingAsPrevious(root, SLUG)).preserved).toBe(true);
-    expect(readFileSync(p(`${SLUG}.previous.mp3`), 'utf8')).toBe('CURRENT');
-    expect(JSON.parse(readFileSync(p(`${SLUG}.previous.segments.json`), 'utf8'))).toEqual({ v: 1 });
-  });
-
-  it('moves audio even when segments.json is missing', async () => {
-    writeFileSync(p(`${SLUG}.mp3`), 'fake-mp3-bytes');
-    expect(await preserveExistingAsPrevious(root, SLUG)).toEqual({ preserved: true });
-    expect(names()).toEqual([`${SLUG}.previous.mp3`]);
-  });
-
-  for (const ext of ['m4a', 'ogg'] as const) {
-    it(`P1: preserving a ${ext} take gives .previous.${ext} and .previous.segments.json, and no .previous.mp3`, async () => {
-      writeFileSync(p(`${SLUG}.${ext}`), `LIVE-${ext}`);
-      writeFileSync(p(`${SLUG}.segments.json`), '{"s":1}');
-      expect(await preserveExistingAsPrevious(root, SLUG)).toEqual({ preserved: true });
-      expect(names()).toEqual([`${SLUG}.previous.${ext}`, `${SLUG}.previous.segments.json`]);
-      expect(existsSync(p(`${SLUG}.previous.mp3`))).toBe(false);
-      expect(readFileSync(p(`${SLUG}.previous.${ext}`), 'utf8')).toBe(`LIVE-${ext}`);
-    });
-  }
-
-  it('P2: a live m4a beside a stale .previous.mp3 leaves only .previous.m4a after preserve', async () => {
-    writeFileSync(p(`${SLUG}.previous.mp3`), 'STALE-MP3-TAKE');
-    writeFileSync(p(`${SLUG}.m4a`), 'LIVE-M4A');
-    writeFileSync(p(`${SLUG}.segments.json`), '{}');
-    expect((await preserveExistingAsPrevious(root, SLUG)).preserved).toBe(true);
-    expect(names()).toEqual([`${SLUG}.previous.m4a`, `${SLUG}.previous.segments.json`]);
-    expect(readFileSync(p(`${SLUG}.previous.m4a`), 'utf8')).toBe('LIVE-M4A');
-  });
-
-  it('P2b: a stale other-extension .previous that cannot be removed aborts the preserve, so two previous takes never coexist', async () => {
-    /* A directory at the stale name makes `unlink` fail on every OS. */
-    mkdirSync(p(`${SLUG}.previous.mp3`));
-    writeFileSync(p(`${SLUG}.m4a`), 'LIVE-M4A');
-    writeFileSync(p(`${SLUG}.segments.json`), '{"s":1}');
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-
-    expect(await preserveExistingAsPrevious(root, SLUG)).toEqual({ preserved: false });
-
-    expect(warn).toHaveBeenCalled();
-    expect(existsSync(p(`${SLUG}.previous.m4a`))).toBe(false);
-    expect(readFileSync(p(`${SLUG}.m4a`), 'utf8')).toBe('LIVE-M4A');
-    expect(existsSync(p(`${SLUG}.segments.json`))).toBe(true);
-    expect(existsSync(p(`${SLUG}.previous.segments.json`))).toBe(false);
-    warn.mockRestore();
   });
 });
 

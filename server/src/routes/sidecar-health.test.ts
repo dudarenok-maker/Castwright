@@ -681,6 +681,22 @@ describe('POST /api/sidecar/load', () => {
     );
   });
 
+  it('#4995: forwards the capacity headers withCapacityRetry hands it onto the /load request', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ status: 'ready' }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    );
+    mockWithCapacityRetry.mockImplementation((doPost, opts) =>
+      doPost(opts.signal, { 'X-Capacity-Foreign': 'refuse', 'X-Capacity-Foreign-Allow': 'cuda:0' }),
+    );
+
+    await request(makeApp()).post('/api/sidecar/load').send({});
+
+    const init = fetchMock.mock.calls[0][1] as { headers: Record<string, string> };
+    expect(init.headers['X-Capacity-Foreign']).toBe('refuse');
+    expect(init.headers['X-Capacity-Foreign-Allow']).toBe('cuda:0');
+    expect(init.headers['Content-Type']).toBe('application/json');
+  });
+
   it('surfaces the upstream status code + error envelope when the sidecar fails to load', async () => {
     fetchMock.mockResolvedValue(
       new Response(
@@ -777,6 +793,83 @@ describe('POST /api/sidecar/load', () => {
     } finally {
       timeoutSpy.mockRestore();
     }
+  });
+
+  describe('the 90s ceiling does not count the outside-usage phase (#4995 review M5)', () => {
+    /* Intercepts only the route's own ceiling timers (90_000, and the 80_000 left after 10 s of ordinary
+       wait), as the N3 test above does, so supertest's own timers are untouched. The clock is an offset
+       on Date.now, moved by the fake withCapacityRetry. */
+    function ceilingWorld() {
+      const realSetTimeout = globalThis.setTimeout;
+      const armed: Array<{ ms: number; cb: (...cbArgs: unknown[]) => void; handle: ReturnType<typeof setTimeout> }> = [];
+      const cleared: unknown[] = [];
+      let offset = 0;
+      const realNow = Date.now.bind(Date);
+      vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+      vi.spyOn(globalThis, 'setTimeout').mockImplementation(((cb: (...cbArgs: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+        if (ms === 90_000 || ms === 80_000) {
+          const handle = realSetTimeout(() => {}, 0);
+          armed.push({ ms, cb, handle });
+          return handle;
+        }
+        return realSetTimeout(cb, ms, ...args);
+      }) as typeof setTimeout);
+      const realClear = globalThis.clearTimeout;
+      vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((h: Parameters<typeof clearTimeout>[0]) => {
+        cleared.push(h);
+        return realClear(h);
+      }) as typeof clearTimeout);
+      return { armed, cleared, advance: (ms: number) => (offset += ms) };
+    }
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('10 s of ordinary wait + a 25 s phase: the ceiling is paused through the phase and re-armed with what is left (80 s)', async () => {
+      const w = ceilingWorld();
+      mockWithCapacityRetry.mockImplementation(async (doPost, opts) => {
+        w.advance(10_000);
+        opts.onOutsidePhase?.('start');
+        w.advance(25_000);
+        opts.onOutsidePhase?.('end');
+        return doPost(opts.signal);
+      });
+      fetchMock.mockResolvedValue(new Response(JSON.stringify({ status: 'ready' }), { status: 200 }));
+      const res = await request(makeApp()).post('/api/sidecar/load').send({});
+      expect(res.status).toBe(200);
+      expect(w.armed.map((a) => a.ms)).toEqual([90_000, 80_000]);
+      expect(w.cleared).toContain(w.armed[0].handle); // the first ceiling was dropped when the phase began
+    });
+
+    it('a load that itself outlasts the budget after a phase still ends with the existing timeout message', async () => {
+      const w = ceilingWorld();
+      mockWithCapacityRetry.mockImplementation(async (doPost, opts) => {
+        opts.onOutsidePhase?.('start');
+        w.advance(25_000);
+        opts.onOutsidePhase?.('end');
+        const p = doPost(opts.signal);
+        w.armed[w.armed.length - 1].cb(); // the re-armed ceiling fires
+        return p;
+      });
+      fetchMock.mockImplementation(
+        (_url: string, init: { signal?: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            const fail = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+            if (init.signal?.aborted) fail();
+            else init.signal?.addEventListener('abort', fail);
+          }),
+      );
+      const res = await request(makeApp()).post('/api/sidecar/load').send({});
+      expect(res.status).toBe(503);
+      expect(res.body.error).toMatch(/did not complete within 90000ms/);
+    });
+
+    it('with no phase the route arms the one 90 s ceiling, as before', async () => {
+      const w = ceilingWorld();
+      fetchMock.mockResolvedValue(new Response(JSON.stringify({ status: 'ready' }), { status: 200 }));
+      await request(makeApp()).post('/api/sidecar/load').send({});
+      expect(w.armed.map((a) => a.ms)).toEqual([90_000]);
+    });
   });
 
   it('forwards the engine field through to the sidecar', async () => {
