@@ -14,6 +14,7 @@ import {
   markDesignBusy,
   clearDesignBusy,
   isDesignBusy,
+  designBusyKind,
   isOtherBookDesignBusy,
   _designChainsSizeForTests,
 } from './design-lock.js';
@@ -196,6 +197,17 @@ describe('busy registry', () => {
     markDesignBusy('b');
     expect(isDesignBusy('b')).toBe(true);
     clearDesignBusy('b');
+    expect(isDesignBusy('b')).toBe(false);
+  });
+
+  it('records the kind of the live design job (bulk by default, single when marked) and clears it', () => {
+    expect(designBusyKind('b')).toBeUndefined();
+    markDesignBusy('b');
+    expect(designBusyKind('b')).toBe('bulk');
+    markDesignBusy('b', 'single');
+    expect(designBusyKind('b')).toBe('single');
+    clearDesignBusy('b');
+    expect(designBusyKind('b')).toBeUndefined();
     expect(isDesignBusy('b')).toBe(false);
   });
 });

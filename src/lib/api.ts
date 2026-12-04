@@ -84,7 +84,12 @@ import { engineForModelKey } from './tts-models';
 import { FRONTEND_ACCOUNT_DEFAULTS } from './account-defaults';
 import { MAX_CLONE_TRANSCRIPT_CHARS } from './clone-transcript-limit';
 import { ANALYSIS_STREAM_FAILED, ANALYSIS_STREAM_NO_RESULT } from './analysis-stream-codes';
-import { endpointModelId, engineForModelId, parseEndpointModelId, type AnalysisEngine } from './model-id';
+import {
+  endpointModelId,
+  engineForModelId,
+  parseEndpointModelId,
+  type AnalysisEngine,
+} from './model-id';
 import { structuredOutputLabel } from './structured-output-label';
 import { wrongRouteSuffix } from './analyzer-endpoints';
 import { requestControlsLabelParts } from './extra-params';
@@ -891,7 +896,11 @@ async function mockDiscardQwenPreview(
   await wait(20);
 }
 
-export async function mockImportManuscript({ text, file, fileName }: UploadArgs): Promise<ImportResponse> {
+export async function mockImportManuscript({
+  text,
+  file,
+  fileName,
+}: UploadArgs): Promise<ImportResponse> {
   await wait(250);
   const effectiveName = fileName ?? file?.name ?? null;
   const effectiveText = text ?? '';
@@ -1012,9 +1021,11 @@ function buildSolwayBayMockState(): BookStateResponse {
      1 = A') so none of them changes appearance — this is the single
      deliberate addition this task makes to the demo corpus. */
   const target = -16;
-  const driftPattern: Array<
-    { deltaFromTarget: number; twoPass: boolean; measurementSource?: 'ebur128' | 'loudnorm' } | null
-  > = [
+  const driftPattern: Array<{
+    deltaFromTarget: number;
+    twoPass: boolean;
+    measurementSource?: 'ebur128' | 'loudnorm';
+  } | null> = [
     { deltaFromTarget: 0.1, twoPass: true },
     { deltaFromTarget: -1.2, twoPass: true },
     { deltaFromTarget: 0.4, twoPass: true },
@@ -1371,7 +1382,11 @@ function mockSliceContent(
   }
 }
 
-function mockSliceRevision(bookId: string, state: BookStateResponse, slice: StateSlice): SliceRevision {
+function mockSliceRevision(
+  bookId: string,
+  state: BookStateResponse,
+  slice: StateSlice,
+): SliceRevision {
   const epoch = MOCK_EDIT_EPOCHS.get(bookId) ?? 0;
   const content = mockSliceContent(state, slice);
   const out: SliceRevision = {};
@@ -1384,7 +1399,10 @@ function mockSliceRevision(bookId: string, state: BookStateResponse, slice: Stat
   return out;
 }
 
-function mockSliceRevisions(bookId: string, state: BookStateResponse): Record<StateSlice, SliceRevision> {
+function mockSliceRevisions(
+  bookId: string,
+  state: BookStateResponse,
+): Record<StateSlice, SliceRevision> {
   return {
     state: mockSliceRevision(bookId, state, 'state'),
     cast: mockSliceRevision(bookId, state, 'cast'),
@@ -1410,8 +1428,8 @@ export async function mockGetBookState(
   signal?.throwIfAborted();
   const stored =
     DEMO_CAPTURE && HOLLOW_TIDE_BOOK_STATES.has(bookId)
-      ? HOLLOW_TIDE_BOOK_STATES.get(bookId) ?? null
-      : MOCK_BOOK_STATES.get(bookId) ?? null;
+      ? (HOLLOW_TIDE_BOOK_STATES.get(bookId) ?? null)
+      : (MOCK_BOOK_STATES.get(bookId) ?? null);
   const withRevisions = stored
     ? {
         ...stored,
@@ -1423,9 +1441,8 @@ export async function mockGetBookState(
      `page.addInitScript` BEFORE the app boots (mock PUTs never write it), so
      the open-time emotion re-run sees an explicit `false`. Undefined in
      normal dev/prod. */
-  const seeded = (
-    globalThis as unknown as { __SEED_PROSODY_ANNOTATED__?: Record<string, boolean> }
-  ).__SEED_PROSODY_ANNOTATED__?.[bookId];
+  const seeded = (globalThis as unknown as { __SEED_PROSODY_ANNOTATED__?: Record<string, boolean> })
+    .__SEED_PROSODY_ANNOTATED__?.[bookId];
   const withProsody =
     withRevisions && seeded !== undefined
       ? { ...withRevisions, state: { ...withRevisions.state, prosodyAnnotated: seeded } }
@@ -1455,7 +1472,8 @@ export async function mockPutBookState(
 ): Promise<PutStateResponse> {
   if (RECORD_MOCK_CALLS) {
     e2eCallLog.push({ name: 'putBookState', bookId, req: JSON.parse(JSON.stringify(req)) });
-    (globalThis as unknown as { __castwrightMockCalls?: typeof e2eCallLog }).__castwrightMockCalls = e2eCallLog;
+    (globalThis as unknown as { __castwrightMockCalls?: typeof e2eCallLog }).__castwrightMockCalls =
+      e2eCallLog;
   }
   await wait(20);
   const prev = MOCK_BOOK_STATES.get(bookId) ?? emptyBookStateResponse(bookId);
@@ -1468,7 +1486,9 @@ export async function mockPutBookState(
     const after = mockSliceRevision(bookId, next, slice);
     const stale = Object.keys(after).filter(
       (f) =>
-        req.baseRevision![f] !== undefined && req.baseRevision![f] !== cur[f] && after[f] !== cur[f],
+        req.baseRevision![f] !== undefined &&
+        req.baseRevision![f] !== cur[f] &&
+        after[f] !== cur[f],
     );
     if (stale.length > 0) {
       throw Object.assign(
@@ -1481,9 +1501,7 @@ export async function mockPutBookState(
   }
   MOCK_BOOK_STATES.set(bookId, next);
   return {
-    revision: MOCK_REVISION_FIELDS[slice]
-      ? mockSliceRevision(bookId, next, slice)
-      : {},
+    revision: MOCK_REVISION_FIELDS[slice] ? mockSliceRevision(bookId, next, slice) : {},
   };
 }
 
@@ -1761,23 +1779,41 @@ async function runMockAnalysis(
           if (progress < 0.5) {
             // tick 1 — section 1 in-flight: committed 0, marker 6
             chapter = {
-              chapterIndex: 1, chapterTitle: 'Chapter 1', elapsedMs, estMs,
-              sectionsDone: 0, sectionsTotal: 5,
-              sentencesDone: 6, sentencesTotal: 120, inSentenceMode: true,
+              chapterIndex: 1,
+              chapterTitle: 'Chapter 1',
+              elapsedMs,
+              estMs,
+              sectionsDone: 0,
+              sectionsTotal: 5,
+              sentencesDone: 6,
+              sentencesTotal: 120,
+              inSentenceMode: true,
             };
           } else if (progress < 0.6) {
             // tick 2 — section 1 done: committed 60
             chapter = {
-              chapterIndex: 1, chapterTitle: 'Chapter 1', elapsedMs, estMs,
-              sectionsDone: 1, sectionsTotal: 5,
-              sentencesDone: 60, sentencesTotal: 120, inSentenceMode: true,
+              chapterIndex: 1,
+              chapterTitle: 'Chapter 1',
+              elapsedMs,
+              estMs,
+              sectionsDone: 1,
+              sectionsTotal: 5,
+              sentencesDone: 60,
+              sentencesTotal: 120,
+              inSentenceMode: true,
             };
           } else {
             // tick 3 — section 2 in-flight: committed 60 + marker 5 = 65 (never < 60)
             chapter = {
-              chapterIndex: 1, chapterTitle: 'Chapter 1', elapsedMs, estMs,
-              sectionsDone: 2, sectionsTotal: 5,
-              sentencesDone: 65, sentencesTotal: 120, inSentenceMode: true,
+              chapterIndex: 1,
+              chapterTitle: 'Chapter 1',
+              elapsedMs,
+              estMs,
+              sectionsDone: 2,
+              sectionsTotal: 5,
+              sentencesDone: 65,
+              sentencesTotal: 120,
+              inSentenceMode: true,
             };
           }
           live = { totalChapters: 2, chapters: [chapter] };
@@ -1787,8 +1823,12 @@ async function runMockAnalysis(
             heartbeatEmitted = true;
             each((o) =>
               o.onHeartbeat?.({
-                phaseId: 0, receivedBytes: 4096, charsPerSec: 320,
-                elapsedMs, sinceLastChunkMs: 0, chapterIndex: 1,
+                phaseId: 0,
+                receivedBytes: 4096,
+                charsPerSec: 320,
+                elapsedMs,
+                sinceLastChunkMs: 0,
+                chapterIndex: 1,
               }),
             );
           }
@@ -2109,7 +2149,11 @@ async function mockStreamQaRepair({ bookId, chapterId, onTick }: QaRepairArgs): 
   });
 }
 
-async function mockGetChapterAudio({ bookId, chapterId, duration }: AudioArgs): Promise<ChapterAudio> {
+async function mockGetChapterAudio({
+  bookId,
+  chapterId,
+  duration,
+}: AudioArgs): Promise<ChapterAudio> {
   await wait(120);
   /* Quality Gate marketing/wiki screenshots (#1286) — force totalSec=600 for
      Saltgrave chapter 7 regardless of what `duration` the caller passes.
@@ -2157,7 +2201,8 @@ async function mockGetChapterAudio({ bookId, chapterId, duration }: AudioArgs): 
      function's already-correct non-adjacent spacing rather than reinventing
      timings (spec's adversarial review round 2 flagged that risk explicitly). */
   return {
-    url: mockAudioExt(bookId) === 'm4a' ? `/mock-audio/${bookId}/${chapterId}/audio.m4a` : stubAudioB,
+    url:
+      mockAudioExt(bookId) === 'm4a' ? `/mock-audio/${bookId}/${chapterId}/audio.m4a` : stubAudioB,
     durationSec: totalSec,
     peaks,
     sampleRate: 44100,
@@ -2601,7 +2646,9 @@ type BookBusyKinds =
 async function realGetBookBusy(bookId: string): Promise<BookBusyKinds> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/busy`);
   if (!res.ok)
-    throw new Error(`Book busy fetch failed (${res.status}): ${(await res.text()) || res.statusText}`);
+    throw new Error(
+      `Book busy fetch failed (${res.status}): ${(await res.text()) || res.statusText}`,
+    );
   return ((await res.json()) as { kinds: BookBusyKinds }).kinds;
 }
 
@@ -2683,7 +2730,9 @@ async function mockGetQaReport(bookId: string): Promise<BookQaReport> {
 }
 
 async function realResumeScoring(bookId: string): Promise<void> {
-  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/resume-scoring`, { method: 'POST' });
+  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/resume-scoring`, {
+    method: 'POST',
+  });
   if (!res.ok && res.status !== 409)
     throw new Error(
       `Resume scoring failed (${res.status}): ${(await res.text()) || res.statusText}`,
@@ -2693,7 +2742,10 @@ async function realResumeScoring(bookId: string): Promise<void> {
        QA repair on the book, or (#4454) Render-integrity QA being switched off. The
        server's fixed, path-free sentence says which. */
     const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
-    const message = typeof body?.error === 'string' && body.error ? body.error : 'Scoring cannot resume right now.';
+    const message =
+      typeof body?.error === 'string' && body.error
+        ? body.error
+        : 'Scoring cannot resume right now.';
     throw Object.assign(new Error(message), { code: 'resume-scoring-refused' });
   }
 }
@@ -2776,7 +2828,10 @@ async function realPutBookState(bookId: string, req: PutStateRequest): Promise<P
     /* Plan 289 — `code` (409 `stale_revision`) lets the persistence layer tell
        a refused-because-stale save from a transport failure; `fields` names the
        stale ones (absent or malformed reads as undefined). */
-    throw Object.assign(new Error(`Book state PUT failed (${res.status}): ${detail}`), { code, fields });
+    throw Object.assign(new Error(`Book state PUT failed (${res.status}): ${detail}`), {
+      code,
+      fields,
+    });
   }
   return (await res.json()) as PutStateResponse;
 }
@@ -3237,7 +3292,6 @@ export class AnalysisError extends Error {
   }
 }
 
-
 /* #3967 — carry an SSE error frame's `draining` onto the error, when it has one. */
 function withDraining(err: AnalysisError, draining: unknown): AnalysisError {
   if (typeof draining === 'boolean') err.draining = draining;
@@ -3248,7 +3302,11 @@ function withDraining(err: AnalysisError, draining: unknown): AnalysisError {
    same AnalysisError(message, code) the late-check SSE `error` frame becomes
    through each reader's `kind: 'error'` branch, so callers handle one shape.
    Null for any other body. */
-function analysisRefusalFromBody(status: number, body: string, codes: readonly string[]): AnalysisError | null {
+function analysisRefusalFromBody(
+  status: number,
+  body: string,
+  codes: readonly string[],
+): AnalysisError | null {
   if (status !== 409) return null;
   let parsed: unknown;
   try {
@@ -3256,30 +3314,48 @@ function analysisRefusalFromBody(status: number, body: string, codes: readonly s
   } catch {
     return null;
   }
-  const { error, message, code } = (parsed ?? {}) as { error?: unknown; message?: unknown; code?: unknown };
+  const { error, message, code } = (parsed ?? {}) as {
+    error?: unknown;
+    message?: unknown;
+    code?: unknown;
+  };
   /* #3829 - the restructure routes' shape: the curated sentence is in `error`, the code in `code`. */
   /* #3436 - `book_busy` (the book is rendering) carries the same shape. */
   /* #5145 - `chapter_analysis_mismatch` (a chapter's saved sentences are in no chapter) carries the same shape. */
+  /* #5001 - so does `design_in_progress` (a "Design full cast" run is live for the book). */
   if (
-    (code === 'hints_out_of_sync' || code === 'chapter_analysis_mismatch' || code === 'book_busy') &&
+    (code === 'hints_out_of_sync' ||
+      code === 'chapter_analysis_mismatch' ||
+      code === 'book_busy' ||
+      code === 'design_in_progress') &&
     typeof error === 'string' &&
     error
   ) {
     return new AnalysisError(error, code);
   }
   if (typeof error !== 'string' || !codes.includes(error)) return null;
-  const refusal = new AnalysisError(typeof message === 'string' && message ? message : 'Analysis refused.', error);
-  if (typeof (parsed as { draining?: unknown }).draining === 'boolean') refusal.draining = (parsed as { draining: boolean }).draining;
+  const refusal = new AnalysisError(
+    typeof message === 'string' && message ? message : 'Analysis refused.',
+    error,
+  );
+  if (typeof (parsed as { draining?: unknown }).draining === 'boolean')
+    refusal.draining = (parsed as { draining: boolean }).draining;
   return refusal;
 }
 
 /* #3084 wave 3d review pass 4 (J) — the run engine/card a phase event carries after a fallback switch.
    An engine this client does not know is dropped rather than trusted. Always both keys, so a plain event
    reads as "no change". */
-function runEngineOf(payload: AnalysisStreamEvent): { analysisEngine: AnalysisEngine | undefined; analysisGpu: string | undefined } {
+function runEngineOf(payload: AnalysisStreamEvent): {
+  analysisEngine: AnalysisEngine | undefined;
+  analysisGpu: string | undefined;
+} {
   const e = payload.analysisEngine;
   const known = e === 'local' || e === 'openai' || e === 'gemini' ? e : undefined;
-  return { analysisEngine: known, analysisGpu: known && typeof payload.analysisGpu === 'string' ? payload.analysisGpu : undefined };
+  return {
+    analysisEngine: known,
+    analysisGpu: known && typeof payload.analysisGpu === 'string' ? payload.analysisGpu : undefined,
+  };
 }
 
 async function realAnalyseManuscript(
@@ -3313,7 +3389,9 @@ async function realAnalyseManuscript(
   const res = await fetch(`/api/manuscripts/${encodeURIComponent(manuscriptId)}/analysis`, {
     method: 'POST',
     headers: hasBody ? { 'Content-Type': 'application/json' } : undefined,
-    body: hasBody ? JSON.stringify({ model, phase0Model, phase1Model, fresh, allowStage1Shrink }) : undefined,
+    body: hasBody
+      ? JSON.stringify({ model, phase0Model, phase1Model, fresh, allowStage1Shrink })
+      : undefined,
     signal,
   });
   if (!res.ok) {
@@ -3348,7 +3426,8 @@ async function realAnalyseManuscript(
     if (refusal) throw refusal;
     throw new AnalysisError(msg, ANALYSIS_STREAM_FAILED);
   }
-  if (!res.body) throw new AnalysisError(`Analysis stream failed (${res.status}).`, ANALYSIS_STREAM_FAILED);
+  if (!res.body)
+    throw new AnalysisError(`Analysis stream failed (${res.status}).`, ANALYSIS_STREAM_FAILED);
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -3475,7 +3554,11 @@ async function realAnalyseManuscript(
     }
   }
 
-  if (!result) throw new AnalysisError('Analysis stream ended without a result event.', ANALYSIS_STREAM_NO_RESULT);
+  if (!result)
+    throw new AnalysisError(
+      'Analysis stream ended without a result event.',
+      ANALYSIS_STREAM_NO_RESULT,
+    );
   return result;
 }
 
@@ -3505,9 +3588,12 @@ export function parseSubstagePhaseEvent(p: Record<string, unknown>): SubstagePha
     totalChapters: typeof p.totalChapters === 'number' ? p.totalChapters : undefined,
     estRemainingMs: typeof p.estRemainingMs === 'number' ? p.estRemainingMs : undefined,
     model: typeof p.model === 'string' ? p.model : undefined,
-    engine: p.engine === 'local' || p.engine === 'gemini' || p.engine === 'openai' ? p.engine : undefined,
+    engine:
+      p.engine === 'local' || p.engine === 'gemini' || p.engine === 'openai' ? p.engine : undefined,
     activityState:
-      p.activityState === 'loading' || p.activityState === 'waiting' || p.activityState === 'streaming'
+      p.activityState === 'loading' ||
+      p.activityState === 'waiting' ||
+      p.activityState === 'streaming'
         ? p.activityState
         : undefined,
     fallbackReason: typeof p.fallbackReason === 'string' ? p.fallbackReason : undefined,
@@ -3545,7 +3631,15 @@ export class DetectEmotionsError extends Error {
 
 async function realDetectEmotions(
   bookId: string,
-  { signal, model, chapterId, onPhase, onThrottle, onAnnotation, onChapterFailed }: DetectEmotionsOpts = {},
+  {
+    signal,
+    model,
+    chapterId,
+    onPhase,
+    onThrottle,
+    onAnnotation,
+    onChapterFailed,
+  }: DetectEmotionsOpts = {},
 ): Promise<DetectEmotionsResult> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/annotate-emotion`, {
     method: 'POST',
@@ -3638,15 +3732,33 @@ async function mockDetectEmotions(
 ): Promise<DetectEmotionsResult> {
   await wait(60);
   if (typeof chapterId === 'number') {
-    onPhase?.({ progress: 0.5, label: 'Detecting emotions', chapterId, chapterIndex: 1, totalChapters: 1 });
+    onPhase?.({
+      progress: 0.5,
+      label: 'Detecting emotions',
+      chapterId,
+      chapterIndex: 1,
+      totalChapters: 1,
+    });
     onAnnotation?.({ chapterId, annotations: [{ sentenceId: 1, emotion: 'excited' }] });
     await wait(300);
     onPhase?.({ progress: 1, label: 'Done' });
     return { annotatedChapters: 1, totalAnnotations: 1 };
   }
-  onPhase?.({ progress: 0.25, label: 'Detecting emotions', chapterId: 1, chapterIndex: 1, totalChapters: 2 });
+  onPhase?.({
+    progress: 0.25,
+    label: 'Detecting emotions',
+    chapterId: 1,
+    chapterIndex: 1,
+    totalChapters: 2,
+  });
   await wait(500);
-  onPhase?.({ progress: 0.5, label: 'Detecting emotions', chapterId: 1, chapterIndex: 1, totalChapters: 2 });
+  onPhase?.({
+    progress: 0.5,
+    label: 'Detecting emotions',
+    chapterId: 1,
+    chapterIndex: 1,
+    totalChapters: 2,
+  });
   onAnnotation?.({ chapterId: 1, annotations: [{ sentenceId: 1, emotion: 'excited' }] });
   await wait(500);
   onPhase?.({
@@ -3673,7 +3785,12 @@ export interface DetectInstructOpts {
   onThrottle?: (e: { chapterId: number; waitMs: number; reason: string }) => void;
   onAnnotation?: (e: {
     chapterId: number;
-    annotations: Array<{ sentenceId: number; text?: string; instruct?: string; vocalization?: boolean }>;
+    annotations: Array<{
+      sentenceId: number;
+      text?: string;
+      instruct?: string;
+      vocalization?: boolean;
+    }>;
   }) => void;
   onChapterFailed?: (e: { chapterId: number; message: string }) => void;
 }
@@ -3693,7 +3810,15 @@ export class DetectInstructError extends Error {
 
 async function realDetectInstruct(
   bookId: string,
-  { signal, model, chapterId, onPhase, onThrottle, onAnnotation, onChapterFailed }: DetectInstructOpts = {},
+  {
+    signal,
+    model,
+    chapterId,
+    onPhase,
+    onThrottle,
+    onAnnotation,
+    onChapterFailed,
+  }: DetectInstructOpts = {},
 ): Promise<DetectInstructResult> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/instruct-annotation`, {
     method: 'POST',
@@ -3791,17 +3916,31 @@ async function mockDetectInstruct(
 ): Promise<DetectInstructResult> {
   await wait(60);
   if (typeof chapterId === 'number') {
-    onPhase?.({ progress: 0.5, label: 'Detecting instruct', chapterId, chapterIndex: 1, totalChapters: 1 });
+    onPhase?.({
+      progress: 0.5,
+      label: 'Detecting instruct',
+      chapterId,
+      chapterIndex: 1,
+      totalChapters: 1,
+    });
     onAnnotation?.({ chapterId, annotations: [{ sentenceId: 1, instruct: 'warm' }] });
     await wait(300);
     onPhase?.({ progress: 1, label: 'Done' });
     return { annotatedChapters: 1, totalAnnotations: 1 };
   }
-  onPhase?.({ progress: 0.25, label: 'Detecting instruct', chapterId: 1, chapterIndex: 1, totalChapters: 2 });
+  onPhase?.({
+    progress: 0.25,
+    label: 'Detecting instruct',
+    chapterId: 1,
+    chapterIndex: 1,
+    totalChapters: 2,
+  });
   await wait(500);
   onAnnotation?.({
     chapterId: 1,
-    annotations: [{ sentenceId: 1, text: '[laughs]', instruct: 'warm, amused', vocalization: true }],
+    annotations: [
+      { sentenceId: 1, text: '[laughs]', instruct: 'warm, amused', vocalization: true },
+    ],
   });
   await wait(400);
   onPhase?.({
@@ -3847,7 +3986,17 @@ export class ReviewScriptError extends Error {
 
 async function realReviewScript(
   bookId: string,
-  { chapterId, model, signal, onPhase, onThrottle, onOps, onChapterFailed, onCheckpoint, onHeartbeat }: ReviewScriptOpts = {},
+  {
+    chapterId,
+    model,
+    signal,
+    onPhase,
+    onThrottle,
+    onOps,
+    onChapterFailed,
+    onCheckpoint,
+    onHeartbeat,
+  }: ReviewScriptOpts = {},
 ): Promise<ReviewScriptResult> {
   const body: Record<string, unknown> = {};
   if (chapterId !== undefined) body.chapterId = chapterId;
@@ -3906,7 +4055,10 @@ async function realReviewScript(
         break;
       case 'heartbeat':
         if (typeof p.chapterIndex === 'number') {
-          onHeartbeat?.({ chapterId: p.chapterIndex, streaming: typeof p.receivedBytes === 'number' });
+          onHeartbeat?.({
+            chapterId: p.chapterIndex,
+            streaming: typeof p.receivedBytes === 'number',
+          });
         }
         break;
       case 'result':
@@ -4007,7 +4159,10 @@ export function _resetMockScriptReviewInFlight(): void {
   inFlightMockReviews.clear();
 }
 
-export async function mockReviewScript(bookId: string, opts: ReviewScriptOpts = {}): Promise<ReviewScriptResult> {
+export async function mockReviewScript(
+  bookId: string,
+  opts: ReviewScriptOpts = {},
+): Promise<ReviewScriptResult> {
   const existing = inFlightMockReviews.get(bookId);
   if (existing) {
     /* JOIN — replay what this caller missed, faithfully mirroring the real
@@ -4057,7 +4212,10 @@ export async function mockReviewScript(bookId: string, opts: ReviewScriptOpts = 
   }
 }
 
-async function runMockReviewTimeline(bookId: string, entry: InFlightMockReview): Promise<ReviewScriptResult> {
+async function runMockReviewTimeline(
+  bookId: string,
+  entry: InFlightMockReview,
+): Promise<ReviewScriptResult> {
   /* fs-58 follow-up (#1481) — a resumed reattach (mockAttachScriptReview after
      a reload) delegates back here with progress already recorded; without the
      alreadyAt guards below, resuming from 85% would restart the pill at 25%. A
@@ -4123,12 +4281,26 @@ async function runMockReviewTimeline(bookId: string, entry: InFlightMockReview):
   await wait(500);
   throwIfCancelled();
   if (alreadyAt < 0.5) {
-    notePhase({ progress: 0.5, label: 'Reviewing script', chapterId: 3, chapterIndex: 2, totalChapters: 3, estRemainingMs: 20_000 });
+    notePhase({
+      progress: 0.5,
+      label: 'Reviewing script',
+      chapterId: 3,
+      chapterIndex: 2,
+      totalChapters: 3,
+      estRemainingMs: 20_000,
+    });
   }
   await wait(500);
   throwIfCancelled();
   if (alreadyAt < 0.85) {
-    notePhase({ progress: 0.85, label: 'Reviewing script', chapterId: 3, chapterIndex: 3, totalChapters: 3, estRemainingMs: 5_000 });
+    notePhase({
+      progress: 0.85,
+      label: 'Reviewing script',
+      chapterId: 3,
+      chapterIndex: 3,
+      totalChapters: 3,
+      estRemainingMs: 5_000,
+    });
   }
   await wait(400);
   throwIfCancelled();
@@ -4140,7 +4312,12 @@ async function runMockReviewTimeline(bookId: string, entry: InFlightMockReview):
   /* validate_instruct: strip_tag + validate_instruct on ch1 sentence 1. */
   noteOps(1, [
     { id: 1, op: 'strip_tag', newText: 'x', rationale: 'tag' },
-    { id: 1, op: 'validate_instruct', newInstruct: 'a calm tone', rationale: 'contradicts the line' },
+    {
+      id: 1,
+      op: 'validate_instruct',
+      newInstruct: 'a calm tone',
+      rationale: 'contradicts the line',
+    },
   ]);
   noteCheckpoint(1, 1);
   /* Progressive emission (#1496): yield here so a concurrent attach lands with
@@ -4153,7 +4330,12 @@ async function runMockReviewTimeline(bookId: string, entry: InFlightMockReview):
   /* fs-58 Unit B: off-roster reattribute on ch3 sentence 3, flag_nonstory on
      ch3 sentence 15. Both default OFF in the diff modal. */
   noteOps(3, [
-    { id: 3, op: 'reattribute', proposed: { name: 'Ferra', gender: 'female' }, rationale: 'speaker not in cast' },
+    {
+      id: 3,
+      op: 'reattribute',
+      proposed: { name: 'Ferra', gender: 'female' },
+      rationale: 'speaker not in cast',
+    },
     { id: 15, op: 'flag_nonstory', rationale: 'page number artefact' },
   ]);
   noteCheckpoint(3, 2);
@@ -4181,7 +4363,13 @@ async function runMockReviewTimeline(bookId: string, entry: InFlightMockReview):
    notePhase (that would clobber the running.lastPhase.progress a reattach
    reads back), so a reload never sees this as the last-known phase. */
 function onPhaseLoadingTick(emitPhase: (p: SubstagePhaseEvent) => void): void {
-  emitPhase({ progress: 0, label: 'Loading model', activityState: 'loading', engine: 'local', model: 'qwen3.5:9b' });
+  emitPhase({
+    progress: 0,
+    label: 'Loading model',
+    activityState: 'loading',
+    engine: 'local',
+    model: 'qwen3.5:9b',
+  });
 }
 
 // Finding 3 (PR review round 5): sourced from the generated
@@ -4210,7 +4398,9 @@ export type ScriptReviewStateDTO =
   | { kind: 'ledger'; entries: Record<string, LedgerEntryDTO> };
 
 async function realGetScriptReviewState(bookId: string): Promise<ScriptReviewStateDTO> {
-  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/script-review/state`, { method: 'GET' });
+  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/script-review/state`, {
+    method: 'GET',
+  });
   if (!res.ok) throw new Error(`Failed to load script-review state (${res.status}).`);
   return res.json();
 }
@@ -4271,7 +4461,16 @@ async function realCancelScriptReview(bookId: string): Promise<CancelScriptRevie
    expected, handled outcome (design spec §4.2), not a failure. */
 async function realAttachScriptReview(
   bookId: string,
-  { chapterId, signal, onPhase, onThrottle, onOps, onChapterFailed, onCheckpoint, onHeartbeat }: ReviewScriptOpts = {},
+  {
+    chapterId,
+    signal,
+    onPhase,
+    onThrottle,
+    onOps,
+    onChapterFailed,
+    onCheckpoint,
+    onHeartbeat,
+  }: ReviewScriptOpts = {},
 ): Promise<ReviewScriptResult | null> {
   const body: Record<string, unknown> = {};
   if (chapterId !== undefined) body.chapterId = chapterId;
@@ -4329,7 +4528,10 @@ async function realAttachScriptReview(
         break;
       case 'heartbeat':
         if (typeof p.chapterIndex === 'number') {
-          onHeartbeat?.({ chapterId: p.chapterIndex, streaming: typeof p.receivedBytes === 'number' });
+          onHeartbeat?.({
+            chapterId: p.chapterIndex,
+            streaming: typeof p.receivedBytes === 'number',
+          });
         }
         break;
       case 'result':
@@ -4370,7 +4572,11 @@ async function realAttachScriptReview(
 export async function mockGetScriptReviewState(bookId: string): Promise<ScriptReviewStateDTO> {
   const state = readMockScriptReviewState(bookId);
   if (state.running) {
-    return { kind: 'running', running: [{ replay: { lastPhase: state.running.lastPhase } }], entries: state.entries };
+    return {
+      kind: 'running',
+      running: [{ replay: { lastPhase: state.running.lastPhase } }],
+      entries: state.entries,
+    };
   }
   return { kind: 'ledger', entries: state.entries };
 }
@@ -4583,7 +4789,9 @@ async function realAcceptMergeSuggestion(
       /* not json */
     }
     /* R55 — `code` tells a `book_busy` refusal (an analysis holds the book) from a failure. */
-    throw Object.assign(new Error(detail || `Accept merge-suggestion failed (${res.status}).`), { code });
+    throw Object.assign(new Error(detail || `Accept merge-suggestion failed (${res.status}).`), {
+      code,
+    });
   }
   return res.json();
 }
@@ -5151,7 +5359,13 @@ async function realDeclineVoiceLink(args: DeclineVoiceLinkArgs): Promise<Decline
 
 async function mockDeclineVoiceLink(args: DeclineVoiceLinkArgs): Promise<DeclineVoiceLinkResponse> {
   await wait(80);
-  return { declinedVoiceFrom: [args.fromBookId], declinedVoiceUuids: [], voiceUuid: null, separated: false, movedCharacterIds: [] };
+  return {
+    declinedVoiceFrom: [args.fromBookId],
+    declinedVoiceUuids: [],
+    voiceUuid: null,
+    separated: false,
+    movedCharacterIds: [],
+  };
 }
 
 /* POST /api/books/:bookId/cast/:characterId/reject-orphan-match  (#2040 Task
@@ -5173,11 +5387,7 @@ export interface RejectOrphanMatchArgs {
     as a local literal union rather than importing the server type. `null`
     when it doesn't resolve at all. */
 export type RejectOrphanResolutionTier =
-  | 'exact'
-  | 'history'
-  | 'normalised-id'
-  | 'normalised-history'
-  | null;
+  'exact' | 'history' | 'normalised-id' | 'normalised-history' | null;
 export interface RejectOrphanMatchResponse {
   characterId: string;
   orphanedId: string;
@@ -5432,7 +5642,9 @@ async function realLinkOrphanMatch(args: LinkOrphanMatchArgs): Promise<LinkOrpha
   return res.json();
 }
 
-export async function mockLinkOrphanMatch(args: LinkOrphanMatchArgs): Promise<LinkOrphanMatchResponse> {
+export async function mockLinkOrphanMatch(
+  args: LinkOrphanMatchArgs,
+): Promise<LinkOrphanMatchResponse> {
   await wait(80);
   /* Linking a pair clears any mock-tracked rejection for it too — mirrors
      the real server durably clearing the rejection (via the frontend's
@@ -5782,7 +5994,10 @@ export async function mockReparseBook(bookId: string): Promise<ReparseBookRespon
   return { state: { chapters: [] }, chapterCount: 0, chapterTitles: [], chapters: [] };
 }
 
-export async function mockReplaceManuscript(bookId: string, _file: File): Promise<ReparseBookResponse> {
+export async function mockReplaceManuscript(
+  bookId: string,
+  _file: File,
+): Promise<ReparseBookResponse> {
   await wait(120);
   rotateMockEditEpoch(bookId);
   return { state: { chapters: [] }, chapterCount: 0, chapterTitles: [], chapters: [] };
@@ -6201,11 +6416,15 @@ async function realRunAnalysisForChapters(
     /* #3435 — refused while the book has a main analysis run, live or still
        stopping; the server's message goes on the row. */
     const body = await res.text().catch(() => '');
-    const refusal = analysisRefusalFromBody(res.status, body, ['main_analysis_running', 'chapters_restructuring']);
+    const refusal = analysisRefusalFromBody(res.status, body, [
+      'main_analysis_running',
+      'chapters_restructuring',
+    ]);
     if (refusal) throw refusal;
     throw new AnalysisError(`Subset analysis failed (${res.status}).`, ANALYSIS_STREAM_FAILED);
   }
-  if (!res.body) throw new AnalysisError(`Subset analysis failed (${res.status}).`, ANALYSIS_STREAM_FAILED);
+  if (!res.body)
+    throw new AnalysisError(`Subset analysis failed (${res.status}).`, ANALYSIS_STREAM_FAILED);
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -6474,7 +6693,8 @@ function realStreamGeneration({
            reconnect loop (below) delivers the chapter_failed + idle pair once,
            whichever shape produced it. */
         const busy = bookBusySentence(res.status, detail);
-        failureReason = busy ?? `Generation stream failed (${res.status}): ${detail || res.statusText}`;
+        failureReason =
+          busy ?? `Generation stream failed (${res.status}): ${detail || res.statusText}`;
         failureCode = busy != null ? 'book-busy' : undefined;
         return { shouldReconnect: false };
       }
@@ -6629,7 +6849,8 @@ async function realStreamSplice({
         type: 'chapter_failed',
         chapterId,
         errorReason:
-          bookBusySentence(res.status, body) ?? `Splice failed (${res.status}): ${body || res.statusText}`,
+          bookBusySentence(res.status, body) ??
+          `Splice failed (${res.status}): ${body || res.statusText}`,
       });
       return;
     }
@@ -6825,9 +7046,20 @@ export interface CastDesignCallbacks {
   onHeartbeat?: (e: { characterId: string }) => void;
   /** A character was designed + persisted; `voiceId` is the bespoke qwen name.
       srv-43: `voiceUuid` is present when the single-design SSE path emits it. */
-  onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean }) => void;
+  onCharacterDesigned?: (e: {
+    characterId: string;
+    voiceId: string;
+    voiceUuid?: string;
+    separated?: boolean;
+  }) => void;
   /** fe-32 — a designed emotion VARIANT was persisted (bulk job). */
-  onVariantDesigned?: (e: { characterId: string; emotion: Emotion; voiceId: string; viaFallback?: boolean; fallbackReason?: 'not-installed' | 'corrupt' }) => void;
+  onVariantDesigned?: (e: {
+    characterId: string;
+    emotion: Emotion;
+    voiceId: string;
+    viaFallback?: boolean;
+    fallbackReason?: 'not-installed' | 'corrupt';
+  }) => void;
   /** A character was skipped (already had a Qwen voice when its turn came). */
   onCharacterSkipped?: (e: { characterId: string }) => void;
   /** A character's design failed; the run continues past it. */
@@ -6960,7 +7192,9 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             characterId: e.characterId ?? '',
             name: e.name ?? e.characterId ?? '',
             mode: e.mode,
-            phase: (DESIGN_PHASE_ORDER as string[]).includes(e.phase as string) ? e.phase! : 'designing',
+            phase: (DESIGN_PHASE_ORDER as string[]).includes(e.phase as string)
+              ? e.phase!
+              : 'designing',
           });
         } else {
           cb.onResumeFrom?.({
@@ -7293,13 +7527,7 @@ async function mockPauseAnalysis(_: { manuscriptId: string }): Promise<void> {
    (these /api/models routes are local-ops only, not in the OpenAPI contract, so
    the shape is hand-mirrored rather than generated). */
 export type ModelInventoryId =
-  | 'kokoro'
-  | 'qwen-base'
-  | 'qwen-base17'
-  | 'qwen-design'
-  | 'coqui'
-  | 'whisper'
-  | `ollama:${string}`;
+  'kokoro' | 'qwen-base' | 'qwen-base17' | 'qwen-design' | 'coqui' | 'whisper' | `ollama:${string}`;
 
 export interface ModelInventoryItem {
   id: ModelInventoryId;
@@ -7309,7 +7537,8 @@ export interface ModelInventoryItem {
   sizeBytes: number | null;
   diskPath: string | null;
   loaded: boolean;
-  installState?: 'ready' | 'package-missing' | 'package-broken' | 'weights-missing' | 'not-installed' | 'loaded';
+  installState?:
+    'ready' | 'package-missing' | 'package-broken' | 'weights-missing' | 'not-installed' | 'loaded';
   tier?: 'standard' | 'secondary';
   isDefaultEngine: boolean;
   isFallbackEngine: boolean;
@@ -7668,11 +7897,16 @@ async function realPutGeminiKey(key: string | null): Promise<UserSettings> {
 
 async function realGetAnalyzerModels(refresh = false): Promise<AnalyzerCatalog> {
   const res = await fetch(`/api/analyzer/models${refresh ? '?refresh=1' : ''}`);
-  if (!res.ok) throw new Error(`Analyzer model list failed (${res.status}): ${(await res.text()) || res.statusText}`);
+  if (!res.ok)
+    throw new Error(
+      `Analyzer model list failed (${res.status}): ${(await res.text()) || res.statusText}`,
+    );
   return res.json();
 }
 
-async function realTestAnalyzerModel(body: AnalyzerModelTestRequest): Promise<ModelCapabilityRecord> {
+async function realTestAnalyzerModel(
+  body: AnalyzerModelTestRequest,
+): Promise<ModelCapabilityRecord> {
   const res = await fetch('/api/analyzer/models/test', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -7685,13 +7919,18 @@ async function realTestAnalyzerModel(body: AnalyzerModelTestRequest): Promise<Mo
   return res.json();
 }
 
-async function realPreviewAnalyzerEndpointModels(body: AnalyzerEndpointModelsPreviewRequest): Promise<AnalyzerEndpointModelsPreview> {
+async function realPreviewAnalyzerEndpointModels(
+  body: AnalyzerEndpointModelsPreviewRequest,
+): Promise<AnalyzerEndpointModelsPreview> {
   const res = await fetch('/api/analyzer/models/preview', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Model preview failed (${res.status}): ${(await res.text()) || res.statusText}`);
+  if (!res.ok)
+    throw new Error(
+      `Model preview failed (${res.status}): ${(await res.text()) || res.statusText}`,
+    );
   return res.json();
 }
 
@@ -7719,7 +7958,12 @@ async function analyzerEndpointRequest<T>(url: string, init: RequestInit): Promi
       code?: string;
       issues?: { path: string[]; message: string }[];
     };
-    throw new AnalyzerEndpointError(res.status, body.code ?? 'unknown', body.error ?? res.statusText, body.issues ?? []);
+    throw new AnalyzerEndpointError(
+      res.status,
+      body.code ?? 'unknown',
+      body.error ?? res.statusText,
+      body.issues ?? [],
+    );
   }
   return res.json() as Promise<T>;
 }
@@ -7727,16 +7971,25 @@ async function analyzerEndpointRequest<T>(url: string, init: RequestInit): Promi
 const endpointPath = (id: string) => `/api/analyzer/endpoints/${encodeURIComponent(id)}`;
 
 async function realCreateAnalyzerEndpoint(input: AnalyzerEndpointInput): Promise<UserSettings> {
-  return analyzerEndpointRequest('/api/analyzer/endpoints', { method: 'POST', body: JSON.stringify(input) });
+  return analyzerEndpointRequest('/api/analyzer/endpoints', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
 }
-async function realUpdateAnalyzerEndpoint(id: string, input: AnalyzerEndpointInput): Promise<UserSettings> {
+async function realUpdateAnalyzerEndpoint(
+  id: string,
+  input: AnalyzerEndpointInput,
+): Promise<UserSettings> {
   return analyzerEndpointRequest(endpointPath(id), { method: 'PUT', body: JSON.stringify(input) });
 }
 async function realDeleteAnalyzerEndpoint(id: string): Promise<UserSettings> {
   return analyzerEndpointRequest(endpointPath(id), { method: 'DELETE' });
 }
 async function realPutAnalyzerEndpointKey(id: string, key: string | null): Promise<UserSettings> {
-  return analyzerEndpointRequest(`${endpointPath(id)}/key`, { method: 'PUT', body: JSON.stringify({ key }) });
+  return analyzerEndpointRequest(`${endpointPath(id)}/key`, {
+    method: 'PUT',
+    body: JSON.stringify({ key }),
+  });
 }
 
 /* #3084 — Detect talks to a user-run server through the Castwright server. It
@@ -7746,7 +7999,10 @@ async function realPutAnalyzerEndpointKey(id: string, key: string | null): Promi
 export async function detectAnalyzerEndpointContext(
   body: AnalyzerEndpointDetectRequest,
 ): Promise<AnalyzerEndpointDetectResult> {
-  return analyzerEndpointRequest('/api/analyzer/endpoints/detect-context', { method: 'POST', body: JSON.stringify(body) });
+  return analyzerEndpointRequest('/api/analyzer/endpoints/detect-context', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
 }
 
 /* fs-1 — in-app upgrade + app-info endpoints. */
@@ -7812,7 +8068,8 @@ async function realDismissWhatsNew(): Promise<{ ok: boolean; corruptSettingsFile
   const body = (await res.json().catch(() => null)) as { corruptSettingsFile?: unknown } | null;
   return {
     ok: true,
-    corruptSettingsFile: typeof body?.corruptSettingsFile === 'boolean' ? body.corruptSettingsFile : undefined,
+    corruptSettingsFile:
+      typeof body?.corruptSettingsFile === 'boolean' ? body.corruptSettingsFile : undefined,
   };
 }
 async function realUpgradeStage(file: File): Promise<UpgradeStageResult> {
@@ -7890,7 +8147,11 @@ export function trimUnreleasedReleaseNotes(md: string, version: string): string 
   const running = toTuple(version);
   if (!running) return md;
   const atOrBelowRunning = (v: number[]) =>
-    v[0] !== running[0] ? v[0] < running[0] : v[1] !== running[1] ? v[1] < running[1] : v[2] <= running[2];
+    v[0] !== running[0]
+      ? v[0] < running[0]
+      : v[1] !== running[1]
+        ? v[1] < running[1]
+        : v[2] <= running[2];
   const lines = md.split(/\r?\n/);
   const start = lines.findIndex((l) => {
     /* H1 only, deliberately narrower than parseReleaseNotes' h1/h2 grammar:
@@ -8002,7 +8263,10 @@ async function mockCheckCompanionApk(): Promise<CompanionApkAvailability> {
   await wait(20);
   return { available: false, sizeBytes: null };
 }
-export async function mockDismissWhatsNew(): Promise<{ ok: boolean; corruptSettingsFile: boolean }> {
+export async function mockDismissWhatsNew(): Promise<{
+  ok: boolean;
+  corruptSettingsFile: boolean;
+}> {
   await wait(20);
   /* The latch alone carries the dismiss: buildMockAppInfo hardcodes
      showWhatsNew:false, so there is no state write to make. */
@@ -8042,11 +8306,15 @@ async function mockGetUserSettings(): Promise<UserSettings> {
   await wait(50);
   /* #3084 P31 e2e — a one-shot seed of dropped endpoint entries, consumed on the first settings
      read so mockAcknowledgeDroppedEndpointEntries can remove them afterwards. */
-  const seededDrops = (globalThis as { __SEED_DROPPED_ENDPOINT_ENTRIES__?: UserSettings['droppedEndpointEntries'] })
-    .__SEED_DROPPED_ENDPOINT_ENTRIES__;
+  const seededDrops = (
+    globalThis as { __SEED_DROPPED_ENDPOINT_ENTRIES__?: UserSettings['droppedEndpointEntries'] }
+  ).__SEED_DROPPED_ENDPOINT_ENTRIES__;
   if (seededDrops) {
-    (MOCK_USER_SETTINGS as { droppedEndpointEntries: UserSettings['droppedEndpointEntries'] }).droppedEndpointEntries = seededDrops;
-    delete (globalThis as { __SEED_DROPPED_ENDPOINT_ENTRIES__?: unknown }).__SEED_DROPPED_ENDPOINT_ENTRIES__;
+    (
+      MOCK_USER_SETTINGS as { droppedEndpointEntries: UserSettings['droppedEndpointEntries'] }
+    ).droppedEndpointEntries = seededDrops;
+    delete (globalThis as { __SEED_DROPPED_ENDPOINT_ENTRIES__?: unknown })
+      .__SEED_DROPPED_ENDPOINT_ENTRIES__;
   }
   return { ...MOCK_USER_SETTINGS };
 }
@@ -8121,33 +8389,54 @@ const MOCK_OLLAMA_NAMED_LEVELS = ['low', 'medium', 'high'] as const;
 const MOCK_GEMINI_LEVELS: Record<string, readonly MockReasoningLevel[]> = {
   'gemini-3.5-flash-lite': ['model-default', 'minimal', 'low', 'medium', 'high'],
 };
-const mockNormalizeTag = (tag: string): string => (tag.endsWith(':latest') ? tag.slice(0, -':latest'.length) : tag);
+const mockNormalizeTag = (tag: string): string =>
+  tag.endsWith(':latest') ? tag.slice(0, -':latest'.length) : tag;
 
 /** The levels the server's catalog would offer this Ollama model: the base levels, plus each named level
     the model's own Test record accepted (either tag form, N7). Also used by mockGetAnalyzerModels (5.2b). */
-function mockOllamaOffered(model: string, records: UserSettings['analyzerCapabilitiesByModel'] | undefined): readonly MockReasoningLevel[] {
+function mockOllamaOffered(
+  model: string,
+  records: UserSettings['analyzerCapabilitiesByModel'] | undefined,
+): readonly MockReasoningLevel[] {
   const key = mockNormalizeTag(model);
-  const record = records?.[key] ?? Object.entries(records ?? {}).find(([saved]) => mockNormalizeTag(saved) === key)?.[1];
-  const named = MOCK_OLLAMA_NAMED_LEVELS.filter((level) => record?.control.ok === true && record.reasoning[level] === 'accepted');
+  const record =
+    records?.[key] ??
+    Object.entries(records ?? {}).find(([saved]) => mockNormalizeTag(saved) === key)?.[1];
+  const named = MOCK_OLLAMA_NAMED_LEVELS.filter(
+    (level) => record?.control.ok === true && record.reasoning[level] === 'accepted',
+  );
   return [...MOCK_OLLAMA_BASE_LEVELS, ...named];
 }
 
-function mockReasoningIssues(next: NonNullable<UserSettingsPatch['analyzerReasoningByEngine']>): { path: string[]; message: string }[] {
+function mockReasoningIssues(
+  next: NonNullable<UserSettingsPatch['analyzerReasoningByEngine']>,
+): { path: string[]; message: string }[] {
   const stored = MOCK_USER_SETTINGS.analyzerReasoningByEngine ?? {};
   const issues: { path: string[]; message: string }[] = [];
   const writable: readonly string[] = [...MOCK_OLLAMA_BASE_LEVELS, ...MOCK_OLLAMA_NAMED_LEVELS];
   for (const [model, level] of Object.entries(next.ollama ?? {})) {
     const path = ['analyzerReasoningByEngine', 'ollama', model];
-    const before = Object.entries(stored.ollama ?? {}).find(([saved]) => mockNormalizeTag(saved) === mockNormalizeTag(model))?.[1];
+    const before = Object.entries(stored.ollama ?? {}).find(
+      ([saved]) => mockNormalizeTag(saved) === mockNormalizeTag(model),
+    )?.[1];
     if (before === level) continue; // N6 — an unchanged entry is saved back as it was
     if (engineForModelId(model) === 'openai') {
-      issues.push({ path, message: `Ollama reasoning map key "${model}" is an endpoint model id; endpoints carry their own Reasoning setting.` });
+      issues.push({
+        path,
+        message: `Ollama reasoning map key "${model}" is an endpoint model id; endpoints carry their own Reasoning setting.`,
+      });
     } else if (!writable.includes(level)) {
-      issues.push({ path, message: `Ollama reasoning "${level}" for ${model} is not an Ollama level (${writable.join(', ')}).` });
+      issues.push({
+        path,
+        message: `Ollama reasoning "${level}" for ${model} is not an Ollama level (${writable.join(', ')}).`,
+      });
     } else {
       const offered = mockOllamaOffered(model, MOCK_USER_SETTINGS.analyzerCapabilitiesByModel);
       if (!(offered as readonly string[]).includes(level)) {
-        issues.push({ path, message: `Ollama reasoning "${level}" for ${model} needs a Test of that model that accepted it (offered now: ${offered.join(', ')}).` });
+        issues.push({
+          path,
+          message: `Ollama reasoning "${level}" for ${model} needs a Test of that model that accepted it (offered now: ${offered.join(', ')}).`,
+        });
       }
     }
   }
@@ -8155,12 +8444,18 @@ function mockReasoningIssues(next: NonNullable<UserSettingsPatch['analyzerReason
     const path = ['analyzerReasoningByEngine', 'gemini', model];
     if (stored.gemini?.[model] === level) continue; // N6
     if (engineForModelId(model) !== 'gemini') {
-      issues.push({ path, message: `Gemini reasoning map key "${model}" is not a Gemini model id.` });
+      issues.push({
+        path,
+        message: `Gemini reasoning map key "${model}" is not a Gemini model id.`,
+      });
       continue;
     }
     const offered = MOCK_GEMINI_LEVELS[model] ?? ['model-default'];
     if (!(offered as readonly string[]).includes(level)) {
-      issues.push({ path, message: `Gemini reasoning "${level}" is not available for ${model} (offered: ${offered.join(', ')}).` });
+      issues.push({
+        path,
+        message: `Gemini reasoning "${level}" is not available for ${model} (offered: ${offered.join(', ')}).`,
+      });
     }
   }
   return issues;
@@ -8173,7 +8468,8 @@ async function mockPutUserSettings(patch: UserSettingsPatch): Promise<UserSettin
      endpointModelIdRefusals), which runs BEFORE writeUserSettings. PR 3d lifted the
      refusal of defaultAnalysisModel and the two phase-model knobs. */
   const ENDPOINT_ID_REFUSED_KNOBS = ['analyzer.ollama.model'] as const;
-  const incomingOverrides = (patch as Record<string, unknown>).configOverrides as Record<string, unknown> | undefined;
+  const incomingOverrides = (patch as Record<string, unknown>).configOverrides as
+    Record<string, unknown> | undefined;
   if (incomingOverrides && typeof incomingOverrides === 'object') {
     for (const knob of ENDPOINT_ID_REFUSED_KNOBS) {
       const value = incomingOverrides[knob];
@@ -8181,7 +8477,13 @@ async function mockPutUserSettings(patch: UserSettingsPatch): Promise<UserSettin
         throw new Error(
           `User settings save failed (400): ${JSON.stringify({
             error: 'Invalid user settings.',
-            issues: [{ path: ['configOverrides', knob], message: 'An OpenAI-compatible endpoint model cannot be used here: this setting is the Ollama model tag.' }],
+            issues: [
+              {
+                path: ['configOverrides', knob],
+                message:
+                  'An OpenAI-compatible endpoint model cannot be used here: this setting is the Ollama model tag.',
+              },
+            ],
           })}`,
         );
       }
@@ -8190,14 +8492,22 @@ async function mockPutUserSettings(patch: UserSettingsPatch): Promise<UserSettin
        analyzer.fallback.target: gemini needs a saved key, an endpoint target needs a saved endpoint. An
        unchanged value always saves. Messages are the server's, verbatim. */
     const fallbackTarget = incomingOverrides['analyzer.fallback.target'];
-    const storedOverrides = (MOCK_USER_SETTINGS as { configOverrides?: Record<string, unknown> }).configOverrides ?? {};
-    if (typeof fallbackTarget === 'string' && fallbackTarget.trim() !== storedOverrides['analyzer.fallback.target']) {
+    const storedOverrides =
+      (MOCK_USER_SETTINGS as { configOverrides?: Record<string, unknown> }).configOverrides ?? {};
+    if (
+      typeof fallbackTarget === 'string' &&
+      fallbackTarget.trim() !== storedOverrides['analyzer.fallback.target']
+    ) {
       const target = fallbackTarget.trim();
       const parsed = parseEndpointModelId(target);
       let message: string | null = null;
       if (target === 'gemini' && MOCK_USER_SETTINGS.apiKeyStatus !== 'set') {
-        message = 'analyzer.fallback.target: gemini needs a Gemini API key. Add one in Model Manager → Server configuration, or pick another target.';
-      } else if (parsed && !(MOCK_USER_SETTINGS.analyzerEndpoints ?? []).some((e) => e.id === parsed.endpointId)) {
+        message =
+          'analyzer.fallback.target: gemini needs a Gemini API key. Add one in Model Manager → Server configuration, or pick another target.';
+      } else if (
+        parsed &&
+        !(MOCK_USER_SETTINGS.analyzerEndpoints ?? []).some((e) => e.id === parsed.endpointId)
+      ) {
         message = `analyzer.fallback.target: no analyzer endpoint "${parsed.endpointId}" is saved. Add it in Model Manager → Analyzer endpoints, or pick another target.`;
       }
       if (message) {
@@ -8224,7 +8534,9 @@ async function mockPutUserSettings(patch: UserSettingsPatch): Promise<UserSettin
   if (patch.analyzerReasoningByEngine) {
     const issues = mockReasoningIssues(patch.analyzerReasoningByEngine);
     if (issues.length > 0) {
-      throw new Error(`User settings save failed (400): ${JSON.stringify({ error: 'Invalid user settings.', issues })}`);
+      throw new Error(
+        `User settings save failed (400): ${JSON.stringify({ error: 'Invalid user settings.', issues })}`,
+      );
     }
   }
   /* Strip read-only fields a misbehaving caller might submit so the mock
@@ -8261,7 +8573,14 @@ async function mockPutUserSettings(patch: UserSettingsPatch): Promise<UserSettin
         analyzerReasoningByEngine: analyzerReasoningByEngine && {
           ...analyzerReasoningByEngine,
           ...(analyzerReasoningByEngine.ollama
-            ? { ollama: Object.fromEntries(Object.entries(analyzerReasoningByEngine.ollama).map(([m, l]) => [mockNormalizeTag(m), l])) }
+            ? {
+                ollama: Object.fromEntries(
+                  Object.entries(analyzerReasoningByEngine.ollama).map(([m, l]) => [
+                    mockNormalizeTag(m),
+                    l,
+                  ]),
+                ),
+              }
             : {}),
         },
         /* 5b-D9 — passed through unjudged: protected keys are refused by the server only. */
@@ -8299,30 +8618,41 @@ function mockOrigin(url: string): string | null {
 
 /* #3084 PR 5a — the server's endpoint control-style levels (reasoning.ts levelsForReasoningStyle;
    fixture server/src/analyzer/__fixtures__/reasoning-style-levels.json). */
-const MOCK_STYLE_LEVELS: Record<'reasoning_effort' | 'enable_thinking' | 'not_controllable', readonly MockReasoningLevel[]> = {
+const MOCK_STYLE_LEVELS: Record<
+  'reasoning_effort' | 'enable_thinking' | 'not_controllable',
+  readonly MockReasoningLevel[]
+> = {
   reasoning_effort: ['model-default', 'none', 'minimal', 'low', 'medium', 'high'],
   enable_thinking: ['model-default', 'off', 'on'],
   not_controllable: ['model-default'],
 };
 
-function mockEndpointFromInput(input: AnalyzerEndpointInput, stored?: AnalyzerEndpoint): AnalyzerEndpoint {
+function mockEndpointFromInput(
+  input: AnalyzerEndpointInput,
+  stored?: AnalyzerEndpoint,
+): AnalyzerEndpoint {
   /* #3084 F5 — {path, message}, never the rejected value (mirrors the server). */
   const problems: { path: string[]; message: string }[] = [];
-  if (!MOCK_ENDPOINT_ID.test(input.id ?? '')) problems.push({ path: ['id'], message: 'must match ^[a-z0-9-]{1,40}$' });
+  if (!MOCK_ENDPOINT_ID.test(input.id ?? ''))
+    problems.push({ path: ['id'], message: 'must match ^[a-z0-9-]{1,40}$' });
   if (!input.name?.trim()) problems.push({ path: ['name'], message: 'required' });
   const baseOrigin = mockOrigin(input.baseUrl ?? '');
   if (!baseOrigin) problems.push({ path: ['baseUrl'], message: 'must be a URL' });
   if (typeof input.contextTokens !== 'number' || input.contextTokens < 512) {
     problems.push({ path: ['contextTokens'], message: 'required, at least 512' });
   }
-  if (problems.length > 0) throw new AnalyzerEndpointError(400, 'invalid', 'Invalid analyzer endpoint.', problems);
+  if (problems.length > 0)
+    throw new AnalyzerEndpointError(400, 'invalid', 'Invalid analyzer endpoint.', problems);
   /* #3084 — mirrors the server's parseEndpointInput level rule (PR 5a). A payload is accepted as sent:
      protected keys are refused by the server only (5b-D9). */
   const controlProblems: { path: string[]; message: string }[] = [];
   const style = input.reasoningStyle ?? 'not_controllable';
   const level = input.reasoning ?? 'model-default';
   /* A7, as the server — judge the level only when this save changes it or the style that decides it. */
-  const levelChanged = !stored || stored.reasoning !== level || (stored.reasoningStyle ?? 'not_controllable') !== style;
+  const levelChanged =
+    !stored ||
+    stored.reasoning !== level ||
+    (stored.reasoningStyle ?? 'not_controllable') !== style;
   if (levelChanged && !(MOCK_STYLE_LEVELS[style] as readonly string[]).includes(level)) {
     controlProblems.push({
       path: ['reasoning'],
@@ -8330,16 +8660,24 @@ function mockEndpointFromInput(input: AnalyzerEndpointInput, stored?: AnalyzerEn
     });
   }
   /* #4980, as the server: a new or changed Base URL that ends in the route itself is refused. */
-  const wrongRoute = stored && stored.baseUrl === input.baseUrl ? undefined : wrongRouteSuffix(input.baseUrl);
+  const wrongRoute =
+    stored && stored.baseUrl === input.baseUrl ? undefined : wrongRouteSuffix(input.baseUrl);
   if (wrongRoute) {
-    controlProblems.push({ path: ['baseUrl'], message: `Base URL should stop before ${wrongRoute}, e.g. http://127.0.0.1:8080/v1.` });
+    controlProblems.push({
+      path: ['baseUrl'],
+      message: `Base URL should stop before ${wrongRoute}, e.g. http://127.0.0.1:8080/v1.`,
+    });
   }
-  if (controlProblems.length > 0) throw new AnalyzerEndpointError(400, 'invalid', 'Invalid analyzer endpoint.', controlProblems);
+  if (controlProblems.length > 0)
+    throw new AnalyzerEndpointError(400, 'invalid', 'Invalid analyzer endpoint.', controlProblems);
   if (input.unloadUrl && mockOrigin(input.unloadUrl) !== baseOrigin) {
     /* F5 no-echo — names the field, never either URL. */
-    throw new AnalyzerEndpointError(400, 'unload-off-origin', 'The unload URL must be on the same scheme, host and port as the base URL.', [
-      { path: ['unloadUrl'], message: 'must be on the same scheme, host and port as baseUrl' },
-    ]);
+    throw new AnalyzerEndpointError(
+      400,
+      'unload-off-origin',
+      'The unload URL must be on the same scheme, host and port as the base URL.',
+      [{ path: ['unloadUrl'], message: 'must be on the same scheme, host and port as baseUrl' }],
+    );
   }
   return {
     ...input,
@@ -8358,10 +8696,16 @@ function mockSettingsWithEndpoints(endpoints: AnalyzerEndpoint[]): UserSettings 
   const status = Object.fromEntries(
     endpoints.map((e) => {
       const origin = mockEndpointKeyOrigins[e.id];
-      return [e.id, !origin ? 'unset' : origin === mockOrigin(e.baseUrl) ? 'set' : 'origin-mismatch'] as const;
+      return [
+        e.id,
+        !origin ? 'unset' : origin === mockOrigin(e.baseUrl) ? 'set' : 'origin-mismatch',
+      ] as const;
     }),
   );
-  Object.assign(MOCK_USER_SETTINGS, { analyzerEndpoints: endpoints, analyzerEndpointKeyStatus: status });
+  Object.assign(MOCK_USER_SETTINGS, {
+    analyzerEndpoints: endpoints,
+    analyzerEndpointKeyStatus: status,
+  });
   return { ...MOCK_USER_SETTINGS };
 }
 
@@ -8369,7 +8713,8 @@ const mockEndpoints = () => MOCK_USER_SETTINGS.analyzerEndpoints ?? [];
 
 function mockEndpointOrThrow(id: string): AnalyzerEndpoint {
   const found = mockEndpoints().find((e) => e.id === id);
-  if (!found) throw new AnalyzerEndpointError(404, 'not-found', `No analyzer endpoint with id "${id}".`);
+  if (!found)
+    throw new AnalyzerEndpointError(404, 'not-found', `No analyzer endpoint with id "${id}".`);
   return found;
 }
 
@@ -8377,15 +8722,23 @@ async function mockCreateAnalyzerEndpoint(input: AnalyzerEndpointInput): Promise
   await wait(50);
   const ep = mockEndpointFromInput(input);
   if (mockEndpoints().some((e) => e.id === ep.id)) {
-    throw new AnalyzerEndpointError(409, 'duplicate-id', `An analyzer endpoint with id "${ep.id}" already exists.`);
+    throw new AnalyzerEndpointError(
+      409,
+      'duplicate-id',
+      `An analyzer endpoint with id "${ep.id}" already exists.`,
+    );
   }
   return mockSettingsWithEndpoints([...mockEndpoints(), ep]);
 }
 
-async function mockUpdateAnalyzerEndpoint(id: string, input: AnalyzerEndpointInput): Promise<UserSettings> {
+async function mockUpdateAnalyzerEndpoint(
+  id: string,
+  input: AnalyzerEndpointInput,
+): Promise<UserSettings> {
   await wait(50);
   const stored = mockEndpointOrThrow(id);
-  if (input.id !== id) throw new AnalyzerEndpointError(400, 'invalid', 'An endpoint id cannot be changed.');
+  if (input.id !== id)
+    throw new AnalyzerEndpointError(400, 'invalid', 'An endpoint id cannot be changed.');
   const ep = mockEndpointFromInput(input, stored);
   return mockSettingsWithEndpoints(mockEndpoints().map((e) => (e.id === id ? ep : e)));
 }
@@ -8398,13 +8751,22 @@ async function mockDeleteAnalyzerEndpoint(id: string): Promise<UserSettings> {
      (defaultAnalysisModel — the phase models are config overrides only, #3084
      A5), then the four model-id overrides. `configOverrides` is server-side
      only in OpenAPI, so the mock reads it structurally. */
-  const names = (v: unknown) => typeof v === 'string' && parseEndpointModelId(v.trim())?.endpointId === id;
-  const overrides = (MOCK_USER_SETTINGS as { configOverrides?: Record<string, unknown> }).configOverrides ?? {};
+  const names = (v: unknown) =>
+    typeof v === 'string' && parseEndpointModelId(v.trim())?.endpointId === id;
+  const overrides =
+    (MOCK_USER_SETTINGS as { configOverrides?: Record<string, unknown> }).configOverrides ?? {};
   const refs = [
     ...(['defaultAnalysisModel'] as const)
       .filter((f) => names(MOCK_USER_SETTINGS[f]))
       .map((f) => `Account setting "${f}"`),
-    ...(['analyzer.phase0.model', 'analyzer.phase1.model', 'analyzer.personaGeneration.engine', 'analyzer.fallback.target'] as const)
+    ...(
+      [
+        'analyzer.phase0.model',
+        'analyzer.phase1.model',
+        'analyzer.personaGeneration.engine',
+        'analyzer.fallback.target',
+      ] as const
+    )
       .filter((k) => names(overrides[k]))
       .map((k) => `Advanced setting "${k}"`),
   ];
@@ -8458,7 +8820,9 @@ async function mockAcknowledgeDroppedEndpointEntries(archiveIds: string[]): Prom
      response-only on the real server — the acknowledge route is the only
      writer), so the mock mutates it through a mutable view, the same way
      `configOverrides` is persisted above. */
-  const mutable = MOCK_USER_SETTINGS as { droppedEndpointEntries: UserSettings['droppedEndpointEntries'] };
+  const mutable = MOCK_USER_SETTINGS as {
+    droppedEndpointEntries: UserSettings['droppedEndpointEntries'];
+  };
   mutable.droppedEndpointEntries = (MOCK_USER_SETTINGS.droppedEndpointEntries ?? []).filter(
     (e) => !acked.has(e.archiveId ?? ''),
   );
@@ -8479,7 +8843,6 @@ export function _setMockUserSettingsForTest(
 ): void {
   Object.assign(MOCK_USER_SETTINGS, patch);
 }
-
 
 /* ── Audiobook export ───────────────────────────────────────────────────
    POST /api/books/:bookId/exports creates a job. The modal polls
@@ -8652,10 +9015,17 @@ async function apiErrorFromResponse(res: Response, fallback: string): Promise<Ap
 
 async function realCreateDevicePairSession(body: { label: string; selfBind?: boolean }) {
   const res = await fetch('/api/devices/pair-session', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
   });
   if (!res.ok) throw await apiErrorFromResponse(res, `pair-session failed (${res.status})`);
-  return res.json() as Promise<{ url: string; code: string; expiresAt: number; friendlyUrl?: string }>;
+  return res.json() as Promise<{
+    url: string;
+    code: string;
+    expiresAt: number;
+    friendlyUrl?: string;
+  }>;
 }
 async function realListDevices() {
   const res = await fetch('/api/devices');
@@ -8705,15 +9075,18 @@ async function realGetLanCertStatus(): Promise<LanCertStatus> {
 }
 async function realRedeemBrowserPair(body: { code: string }) {
   const res = await fetch('/api/pair/redeem-browser', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
   });
   if (!res.ok) throw new ApiError(`redeem failed (${res.status})`, res.status);
   return res.json() as Promise<{ label: string; expiresAt: string }>;
 }
 
-const mockCreateDevicePairSession = async (
-  _b: { label: string; selfBind?: boolean },
-): Promise<{ url: string; code: string; expiresAt: number; friendlyUrl?: string }> => ({
+const mockCreateDevicePairSession = async (_b: {
+  label: string;
+  selfBind?: boolean;
+}): Promise<{ url: string; code: string; expiresAt: number; friendlyUrl?: string }> => ({
   url: `https://mock.local:8443/#/pair?c=MOCKCODEMOCKCODE`,
   code: 'MOCKCODEMOCKCODE',
   expiresAt: Date.now() + 300_000,
@@ -8734,8 +9107,10 @@ const mockGetLanCertStatus = async (): Promise<LanCertStatus> => ({
   uncoveredIps: [],
   expiresAt: null,
 });
-const mockRedeemBrowserPair = async (_b: { code: string }) =>
-  ({ label: 'This browser', expiresAt: new Date(Date.now() + 365 * 86_400_000).toISOString() });
+const mockRedeemBrowserPair = async (_b: { code: string }) => ({
+  label: 'This browser',
+  expiresAt: new Date(Date.now() + 365 * 86_400_000).toISOString(),
+});
 
 /* Plan 75 — portable book bundle (single .zip with state + manuscript +
    audio + cover + change-log for one book). The export returns the
@@ -9037,13 +9412,7 @@ async function mockGetGpuTripStatus(): Promise<GpuTripStatus> {
    Polled by the Admin view + the top-bar status dot (~30 s cadence). */
 export type DiagnosticsStatus = 'ok' | 'warn' | 'fail';
 export type DiagnosticsCheckId =
-  | 'gpu'
-  | 'sidecar'
-  | 'asr'
-  | 'analyzer'
-  | 'gemini'
-  | 'ffmpeg'
-  | 'disk';
+  'gpu' | 'sidecar' | 'asr' | 'analyzer' | 'gemini' | 'ffmpeg' | 'disk';
 
 export interface DiagnosticsCheck {
   id: DiagnosticsCheckId;
@@ -9148,7 +9517,8 @@ async function realGetModelsStatus(): Promise<ModelsStatus> {
    the query param is gone. */
 
 function mockBlocker(status: 'pass' | 'warn' | 'fail'): BlockerDiagnosis {
-  if (status === 'pass') return { status: 'pass', cause: 'pass', message: 'Ready', remediation: '' };
+  if (status === 'pass')
+    return { status: 'pass', cause: 'pass', message: 'Ready', remediation: '' };
   if (status === 'warn')
     return {
       status: 'warn',
@@ -9156,7 +9526,12 @@ function mockBlocker(status: 'pass' | 'warn' | 'fail'): BlockerDiagnosis {
       message: 'Analyzer ready — no backup analyzer configured.',
       remediation: '',
     };
-  return { status: 'fail', cause: 'venv-missing', message: 'Not set up', remediation: 'Set it up.' };
+  return {
+    status: 'fail',
+    cause: 'venv-missing',
+    message: 'Not set up',
+    remediation: 'Set it up.',
+  };
 }
 
 /* The sidecar's venv-missing failure in the notReady branch below, copied
@@ -9201,7 +9576,12 @@ export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
     : {
         ready: true,
         completedAt: '2026-06-12T00:00:00.000Z',
-        blockers: { sidecar: mockBlocker('pass'), ffmpeg: mockBlocker('pass'), tts: mockBlocker('pass'), analyzer: mockBlocker('pass') },
+        blockers: {
+          sidecar: mockBlocker('pass'),
+          ffmpeg: mockBlocker('pass'),
+          tts: mockBlocker('pass'),
+          analyzer: mockBlocker('pass'),
+        },
         info: { gpu: 'cuda · 1.2 / 8.0 GB reserved', vramTotalMb: 8192 },
       };
 }
@@ -9619,7 +9999,14 @@ async function mockGetOllamaHealth(): Promise<OllamaHealth> {
     modelPulled: true,
     resident: Array.from(MOCK_OLLAMA_RESIDENT),
     modelResident: MOCK_OLLAMA_RESIDENT.has('qwen3.5:4b'),
-    pullable: ['qwen3.5:4b', 'qwen3.5:9b', 'llama3.1:8b', 'llama3.2:3b', 'gemma3:4b', 'gemma-4-E4B-it-GGUF:UD-Q4_K_XL'],
+    pullable: [
+      'qwen3.5:4b',
+      'qwen3.5:9b',
+      'llama3.1:8b',
+      'llama3.2:3b',
+      'gemma3:4b',
+      'gemma-4-E4B-it-GGUF:UD-Q4_K_XL',
+    ],
   };
 }
 
@@ -9735,7 +10122,13 @@ function deriveMockConfigDefaults(): import('./types').ConfigValues {
   return Object.fromEntries(
     MOCK_CONFIG_DESCRIPTORS.map((d) => [
       d.key,
-      { key: d.key, effective: d.default, source: 'default' as const, locked: false, overridden: false },
+      {
+        key: d.key,
+        effective: d.default,
+        source: 'default' as const,
+        locked: false,
+        overridden: false,
+      },
     ]),
   );
 }
@@ -9782,7 +10175,13 @@ export async function mockGetGpuDevices(): Promise<GpuDevicesResponse> {
    differs from the control's + 1 when the mode is not `off`; all = the control + one request per
    other testable level + the schema and json checks. The mock's configured level is the control's.
    Group statuses follow the contract: Gemini without a key is `fallback`. */
-type MockCatalogSource = Pick<UserSettings, 'analyzerEndpoints' | 'analyzerCapabilitiesByModel' | 'apiKeyStatus' | 'analyzerExtraParamsByEngine'>;
+type MockCatalogSource = Pick<
+  UserSettings,
+  | 'analyzerEndpoints'
+  | 'analyzerCapabilitiesByModel'
+  | 'apiKeyStatus'
+  | 'analyzerExtraParamsByEngine'
+>;
 
 /* The level a W3 request is sent at, and so the record key (server capabilities.ts →
    reasoning.ts defaultReasoningLevel, P7): Ollama sends think:false, Gemini and endpoints send nothing. */
@@ -9792,11 +10191,15 @@ function mockLevelKey(modelId: string): string {
 
 function mockServerUrlFor(modelId: string, source: MockCatalogSource): string {
   const parsed = parseEndpointModelId(modelId);
-  if (parsed) return source.analyzerEndpoints?.find((e) => e.id === parsed.endpointId)?.baseUrl ?? '';
+  if (parsed)
+    return source.analyzerEndpoints?.find((e) => e.id === parsed.endpointId)?.baseUrl ?? '';
   return modelId.includes(':') ? 'http://localhost:11434' : 'gemini';
 }
 
-export async function mockGetAnalyzerModels(_refresh = false, source: MockCatalogSource = MOCK_USER_SETTINGS): Promise<AnalyzerCatalog> {
+export async function mockGetAnalyzerModels(
+  _refresh = false,
+  source: MockCatalogSource = MOCK_USER_SETTINGS,
+): Promise<AnalyzerCatalog> {
   await wait(30);
   const g = globalThis as unknown as {
     __SEED_ANALYZER_CATALOG__?: AnalyzerCatalog;
@@ -9804,17 +10207,31 @@ export async function mockGetAnalyzerModels(_refresh = false, source: MockCatalo
     __SEED_ANALYZER_CAPABILITIES__?: Record<string, ModelCapabilityRecord>;
   };
   if (g.__SEED_ANALYZER_CATALOG__) return g.__SEED_ANALYZER_CATALOG__;
-  const capabilities = { ...(source.analyzerCapabilitiesByModel ?? {}), ...(g.__SEED_ANALYZER_CAPABILITIES__ ?? {}) };
-  const entry = (id: string, engine: AnalyzerCatalogEntry['engine'], model: string, mode: StructuredOutputMode, droppedIfSchema: string[], offered: readonly MockReasoningLevel[]): AnalyzerCatalogEntry => {
+  const capabilities = {
+    ...(source.analyzerCapabilitiesByModel ?? {}),
+    ...(g.__SEED_ANALYZER_CAPABILITIES__ ?? {}),
+  };
+  const entry = (
+    id: string,
+    engine: AnalyzerCatalogEntry['engine'],
+    model: string,
+    mode: StructuredOutputMode,
+    droppedIfSchema: string[],
+    offered: readonly MockReasoningLevel[],
+  ): AnalyzerCatalogEntry => {
     const serverUrl = mockServerUrlFor(id, source).replace(/\/+$/, '');
     const stored = capabilities[id];
-    const record = stored && stored.serverUrl.replace(/\/+$/, '') === serverUrl ? stored : undefined;
+    const record =
+      stored && stored.serverUrl.replace(/\/+$/, '') === serverUrl ? stored : undefined;
     const dropped = mode === 'schema' ? droppedIfSchema : [];
     const level = mockLevelKey(id);
     /* The levels the Test probes besides the control's: Ollama tests all six (named ones included);
        Gemini and endpoints test what they offer, less `model-default`. */
-    const otherTestableLevels = engine === 'local' ? 5 : offered.filter((l) => l !== 'model-default').length;
-    const outcome = record?.structuredOutput[mode]?.[level] ?? (mode === 'off' && record?.control.ok ? 'accepted' : undefined);
+    const otherTestableLevels =
+      engine === 'local' ? 5 : offered.filter((l) => l !== 'model-default').length;
+    const outcome =
+      record?.structuredOutput[mode]?.[level] ??
+      (mode === 'off' && record?.control.ok ? 'accepted' : undefined);
     return {
       id,
       label: model,
@@ -9828,21 +10245,57 @@ export async function mockGetAnalyzerModels(_refresh = false, source: MockCatalo
         ...(outcome ? { outcome } : {}),
         ...(outcome && record ? { outcomeTestedAt: record.testedAt } : {}),
       },
-      testPlan: { configured: mode === 'off' ? 1 : 2, all: 1 + otherTestableLevels + 2, attempts: engine === 'local' ? 1 : 3 },
+      testPlan: {
+        configured: mode === 'off' ? 1 : 2,
+        all: 1 + otherTestableLevels + 2,
+        attempts: engine === 'local' ? 1 : 3,
+      },
       offeredReasoningLevels: [...offered],
       requestControlLabelParts: requestControlsLabelParts(
         engine === 'local' ? 'ollama' : engine,
         engine === 'openai'
-          ? source.analyzerEndpoints?.find((e) => e.id === parseEndpointModelId(id)?.endpointId)?.extraParams
-          : (source.analyzerExtraParamsByEngine?.[engine === 'local' ? 'ollama' : 'gemini'] as Record<string, unknown> | undefined),
+          ? source.analyzerEndpoints?.find((e) => e.id === parseEndpointModelId(id)?.endpointId)
+              ?.extraParams
+          : (source.analyzerExtraParamsByEngine?.[engine === 'local' ? 'ollama' : 'gemini'] as
+              Record<string, unknown> | undefined),
       ),
     };
   };
   return {
     groups: [
-      { kind: 'ollama', id: 'ollama', label: 'Local Ollama', status: 'ok', models: [entry('qwen3.5:4b', 'local', 'qwen3.5:4b', 'schema', [], mockOllamaOffered('qwen3.5:4b', capabilities))] },
+      {
+        kind: 'ollama',
+        id: 'ollama',
+        label: 'Local Ollama',
+        status: 'ok',
+        models: [
+          entry(
+            'qwen3.5:4b',
+            'local',
+            'qwen3.5:4b',
+            'schema',
+            [],
+            mockOllamaOffered('qwen3.5:4b', capabilities),
+          ),
+        ],
+      },
       source.apiKeyStatus === 'set'
-        ? { kind: 'gemini', id: 'gemini', label: 'Gemini API', status: 'ok', models: [entry('gemini-3.5-flash-lite', 'gemini', 'gemini-3.5-flash-lite', 'json', [], MOCK_GEMINI_LEVELS['gemini-3.5-flash-lite'])] }
+        ? {
+            kind: 'gemini',
+            id: 'gemini',
+            label: 'Gemini API',
+            status: 'ok',
+            models: [
+              entry(
+                'gemini-3.5-flash-lite',
+                'gemini',
+                'gemini-3.5-flash-lite',
+                'json',
+                [],
+                MOCK_GEMINI_LEVELS['gemini-3.5-flash-lite'],
+              ),
+            ],
+          }
         : { kind: 'gemini', id: 'gemini', label: 'Gemini API', status: 'fallback', models: [] },
       ...(source.analyzerEndpoints ?? []).map((e) => ({
         kind: 'endpoint' as const,
@@ -9850,18 +10303,31 @@ export async function mockGetAnalyzerModels(_refresh = false, source: MockCatalo
         label: e.name,
         status: 'ok' as const,
         models: (g.__SEED_ENDPOINT_MODELS__?.[e.id] ?? ['mock-model']).map((m) =>
-          entry(endpointModelId(e.id, m), 'openai', m, e.structuredOutput ?? 'schema', [], MOCK_STYLE_LEVELS[e.reasoningStyle ?? 'not_controllable']),
+          entry(
+            endpointModelId(e.id, m),
+            'openai',
+            m,
+            e.structuredOutput ?? 'schema',
+            [],
+            MOCK_STYLE_LEVELS[e.reasoningStyle ?? 'not_controllable'],
+          ),
         ),
       })),
     ],
   };
 }
 
-export async function mockTestAnalyzerModel(body: AnalyzerModelTestRequest): Promise<ModelCapabilityRecord> {
+export async function mockTestAnalyzerModel(
+  body: AnalyzerModelTestRequest,
+): Promise<ModelCapabilityRecord> {
   await wait(60);
-  const seeded = (globalThis as unknown as { __SEED_TEST_OUTCOME__?: 'enforced' | 'ignored' | 'rejected' }).__SEED_TEST_OUTCOME__ ?? 'enforced';
+  const seeded =
+    (globalThis as unknown as { __SEED_TEST_OUTCOME__?: 'enforced' | 'ignored' | 'rejected' })
+      .__SEED_TEST_OUTCOME__ ?? 'enforced';
   const catalog = await mockGetAnalyzerModels(false);
-  const mode = catalog.groups.flatMap((x) => x.models).find((m) => m.id === body.modelId)?.structuredOutput.mode ?? 'schema';
+  const mode =
+    catalog.groups.flatMap((x) => x.models).find((m) => m.id === body.modelId)?.structuredOutput
+      .mode ?? 'schema';
   const level = mockLevelKey(body.modelId);
   const record: ModelCapabilityRecord = {
     serverUrl: mockServerUrlFor(body.modelId, MOCK_USER_SETTINGS),
@@ -9869,20 +10335,37 @@ export async function mockTestAnalyzerModel(body: AnalyzerModelTestRequest): Pro
     control: { ok: true },
     structuredOutput:
       body.scope === 'all'
-        ? { schema: { [level]: seeded }, json: { [level]: 'accepted' }, off: { [level]: 'accepted' } }
+        ? {
+            schema: { [level]: seeded },
+            json: { [level]: 'accepted' },
+            off: { [level]: 'accepted' },
+          }
         : { [mode]: { [level]: mode === 'schema' ? seeded : 'accepted' } },
     reasoning: { [level]: 'accepted' },
   };
   Object.assign(MOCK_USER_SETTINGS, {
-    analyzerCapabilitiesByModel: { ...(MOCK_USER_SETTINGS.analyzerCapabilitiesByModel ?? {}), [body.modelId]: record },
+    analyzerCapabilitiesByModel: {
+      ...(MOCK_USER_SETTINGS.analyzerCapabilitiesByModel ?? {}),
+      [body.modelId]: record,
+    },
   });
   return record;
 }
 
-export async function mockPreviewAnalyzerEndpointModels(_body: AnalyzerEndpointModelsPreviewRequest): Promise<AnalyzerEndpointModelsPreview> {
+export async function mockPreviewAnalyzerEndpointModels(
+  _body: AnalyzerEndpointModelsPreviewRequest,
+): Promise<AnalyzerEndpointModelsPreview> {
   await wait(40);
-  const seeded = (globalThis as unknown as { __SEED_ENDPOINT_PREVIEW__?: AnalyzerEndpointModelsPreview }).__SEED_ENDPOINT_PREVIEW__;
-  return seeded ?? { status: 'ok', models: [{ model: 'mock-model', contextTokens: 32768 }], suggestedContextTokens: 32768 };
+  const seeded = (
+    globalThis as unknown as { __SEED_ENDPOINT_PREVIEW__?: AnalyzerEndpointModelsPreview }
+  ).__SEED_ENDPOINT_PREVIEW__;
+  return (
+    seeded ?? {
+      status: 'ok',
+      models: [{ model: 'mock-model', contextTokens: 32768 }],
+      suggestedContextTokens: 32768,
+    }
+  );
 }
 
 /* Plan 2 §2.4 — mocked analyzer device placement for the Advanced
@@ -9896,9 +10379,7 @@ export async function mockGetAnalyzerDevice(): Promise<AnalyzerDeviceResponse> {
    states in mock mode so Playwright specs can exercise the warning variants
    without relying on fixed mock data. Pure + exported so it's unit-tested
    directly. */
-export function readE2eAnalyzerGpuSplitOverride(
-  search: string,
-): AnalyzerGpuSplitResponse | null {
+export function readE2eAnalyzerGpuSplitOverride(search: string): AnalyzerGpuSplitResponse | null {
   try {
     const override = new URLSearchParams(search).get('e2eAnalyzerGpuSplit');
     if (override === 'split') {
@@ -9954,7 +10435,8 @@ export async function mockGetConfig(): Promise<ConfigResponse> {
     descriptors: MOCK_CONFIG_DESCRIPTORS,
     values: {
       ...MOCK_CONFIG_VALUES,
-      ...((globalThis as unknown as { __SEED_CONFIG_VALUES__?: ConfigValues }).__SEED_CONFIG_VALUES__ ?? {}),
+      ...((globalThis as unknown as { __SEED_CONFIG_VALUES__?: ConfigValues })
+        .__SEED_CONFIG_VALUES__ ?? {}),
     },
     restartPending: false,
     cudaEnvShadow: false,
@@ -10022,10 +10504,10 @@ function mockAsrPairError(
   const supported = MOCK_CT2_SUPPORTED_COMPUTE_TYPES[family];
   if (supported.includes(computeType)) return null;
   return (
-    `qa.asr.device=${device} + qa.asr.computeType=${computeType} is an unsupported pair — `
-    + `${computeType} is not available on ${family === 'cuda' ? 'a cuda' : 'a cpu (or auto)'} device. `
-    + `Supported compute types here: ${supported.join(', ')} `
-    + `(or the sentinels: ${MOCK_ASR_COMPUTE_TYPE_SENTINELS.join(', ')}).`
+    `qa.asr.device=${device} + qa.asr.computeType=${computeType} is an unsupported pair — ` +
+    `${computeType} is not available on ${family === 'cuda' ? 'a cuda' : 'a cpu (or auto)'} device. ` +
+    `Supported compute types here: ${supported.join(', ')} ` +
+    `(or the sentinels: ${MOCK_ASR_COMPUTE_TYPE_SENTINELS.join(', ')}).`
   );
 }
 
@@ -10110,7 +10592,9 @@ export async function mockResetConfig(body: {
   // already in effect. Runs before anything is actually cleared below.
   const clearing = new Set(keysToReset);
   if (clearing.has('qa.asr.device') || clearing.has('qa.asr.computeType')) {
-    const resetOverrides: Partial<Record<'qa.asr.device' | 'qa.asr.computeType', number | boolean | string>> = {};
+    const resetOverrides: Partial<
+      Record<'qa.asr.device' | 'qa.asr.computeType', number | boolean | string>
+    > = {};
     for (const k of ['qa.asr.device', 'qa.asr.computeType'] as const) {
       if (clearing.has(k)) {
         const d = MOCK_CONFIG_DESCRIPTORS.find((x) => x.key === k);
@@ -10180,7 +10664,9 @@ export function _resetMockConfig(): void {
 async function realGetGpuDevices(): Promise<GpuDevicesResponse> {
   const res = await fetch('/api/gpu/devices');
   if (!res.ok)
-    throw new Error(`GPU device fetch failed (${res.status}): ${(await res.text()) || res.statusText}`);
+    throw new Error(
+      `GPU device fetch failed (${res.status}): ${(await res.text()) || res.statusText}`,
+    );
   return res.json();
 }
 
@@ -10481,7 +10967,9 @@ async function realRedesignLibraryVoice(
     body: JSON.stringify(body),
   });
   if (!res.ok)
-    throw new Error((await failureSentence(res)) ?? `Voice library redesign failed (${res.status}).`);
+    throw new Error(
+      (await failureSentence(res)) ?? `Voice library redesign failed (${res.status}).`,
+    );
   return res.json();
 }
 
@@ -10489,14 +10977,11 @@ async function realPromoteLibraryRedesign(
   voiceUuid: string,
   body?: { persona?: string },
 ): Promise<VoiceLibraryEntry> {
-  const res = await fetch(
-    `/api/voice-library/${encodeURIComponent(voiceUuid)}/redesign/promote`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body ?? {}),
-    },
-  );
+  const res = await fetch(`/api/voice-library/${encodeURIComponent(voiceUuid)}/redesign/promote`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  });
   if (!res.ok)
     throw new Error(
       `Voice library redesign promote failed (${res.status}): ${(await res.text()) || res.statusText}`,
@@ -10505,10 +10990,9 @@ async function realPromoteLibraryRedesign(
 }
 
 async function realDiscardLibraryRedesign(voiceUuid: string): Promise<VoiceLibraryEntry> {
-  const res = await fetch(
-    `/api/voice-library/${encodeURIComponent(voiceUuid)}/redesign/discard`,
-    { method: 'POST' },
-  );
+  const res = await fetch(`/api/voice-library/${encodeURIComponent(voiceUuid)}/redesign/discard`, {
+    method: 'POST',
+  });
   if (!res.ok)
     throw new Error(
       `Voice library redesign discard failed (${res.status}): ${(await res.text()) || res.statusText}`,
@@ -10915,13 +11399,19 @@ export async function mockPromoteToLibrary(body: {
    arm below. */
 type MockCloneAssignBlock = 'failed' | 'no-clip' | 'no-transcript';
 
-const MOCK_CLONE_ENGINE_LABELS: Record<CloneEngineSlot, string> = { qwen: 'Qwen', coqui: 'Coqui XTTS v2' };
+const MOCK_CLONE_ENGINE_LABELS: Record<CloneEngineSlot, string> = {
+  qwen: 'Qwen',
+  coqui: 'Coqui XTTS v2',
+};
 
 function otherCloneEngineSlot(engine: CloneEngineSlot): CloneEngineSlot {
   return engine === 'qwen' ? 'coqui' : 'qwen';
 }
 
-function _mockClonedAssignBlock(entry: VoiceLibraryEntry, engine: CloneEngineSlot): MockCloneAssignBlock | null {
+function _mockClonedAssignBlock(
+  entry: VoiceLibraryEntry,
+  engine: CloneEngineSlot,
+): MockCloneAssignBlock | null {
   const slot = engine === 'coqui' ? entry.engines?.xtts : entry.engines?.qwen;
   if (slot?.status === 'failed') return 'failed';
   if (slot?.status === 'ready') return null;
@@ -10934,7 +11424,11 @@ function _mockClonedAssignBlock(entry: VoiceLibraryEntry, engine: CloneEngineSlo
  *  `blockMessage()` on the server, minus the character name (mock mode has
  *  no cast to read one from — see `mockAssignLibraryVoice`'s own doc
  *  comment for why). */
-function _mockBlockMessage(block: MockCloneAssignBlock, entry: VoiceLibraryEntry, engine: CloneEngineSlot): string {
+function _mockBlockMessage(
+  block: MockCloneAssignBlock,
+  entry: VoiceLibraryEntry,
+  engine: CloneEngineSlot,
+): string {
   const label = MOCK_CLONE_ENGINE_LABELS[engine];
   switch (block) {
     case 'failed':
@@ -10958,7 +11452,11 @@ function _mockBlockMessage(block: MockCloneAssignBlock, entry: VoiceLibraryEntry
 
 /** The 200 advisory (`warning` field) when the OTHER clone-capable engine
  *  is unusable — mirrors `advisoryMessage()` on the server. */
-function _mockAdvisoryMessage(block: MockCloneAssignBlock, entry: VoiceLibraryEntry, engine: CloneEngineSlot): string {
+function _mockAdvisoryMessage(
+  block: MockCloneAssignBlock,
+  entry: VoiceLibraryEntry,
+  engine: CloneEngineSlot,
+): string {
   const label = MOCK_CLONE_ENGINE_LABELS[engine];
   switch (block) {
     case 'failed':
@@ -11051,8 +11549,7 @@ export function _mockAssignGuardError(
    above. */
 export function _mockAssignWrittenSlots(entry: VoiceLibraryEntry): CloneEngineSlot[] {
   const coqui =
-    entry.provenance === 'cloned' ||
-    (entry.provenance === 'designed' && !!entry.engines?.xtts);
+    entry.provenance === 'cloned' || (entry.provenance === 'designed' && !!entry.engines?.xtts);
   return coqui ? ['qwen', 'coqui'] : ['qwen'];
 }
 
@@ -11121,7 +11618,9 @@ export async function mockSampleLibraryVoice(
  *  `transcriptSource: 'user'` for a transcript the user never touched (#1836). */
 /* #4864 — under VITE_DEMO_CAPTURE the "Whisper" text is a Hollow Tide line,
    so the clone-sample marketing shot shows a believable transcript. */
-const MOCK_WHISPER_TRANSCRIPT = DEMO_CAPTURE ? HOLLOW_TIDE_CLONE_TRANSCRIPT : 'the quick brown fox jumped';
+const MOCK_WHISPER_TRANSCRIPT = DEMO_CAPTURE
+  ? HOLLOW_TIDE_CLONE_TRANSCRIPT
+  : 'the quick brown fox jumped';
 
 export async function mockCloneVoiceSample(_form: FormData): Promise<CloneSampleCandidate> {
   await wait(300);
@@ -11157,7 +11656,8 @@ export async function mockCloneVoice(body: CloneVoiceBody): Promise<VoiceLibrary
      Without this guard, a missing consent would throw a raw TypeError here,
      diverging from the real path. */
   const consentDraft = body.consent as Record<string, unknown> | undefined;
-  const personName = typeof consentDraft?.personName === 'string' ? consentDraft.personName.trim() : '';
+  const personName =
+    typeof consentDraft?.personName === 'string' ? consentDraft.personName.trim() : '';
   const relationship = consentDraft?.relationship;
   const relationshipValid =
     relationship === 'self' ||
@@ -11186,9 +11686,7 @@ export async function mockCloneVoice(body: CloneVoiceBody): Promise<VoiceLibrary
   const attestedByTrimmed =
     typeof body.consent.attestedBy === 'string' ? body.consent.attestedBy.trim() : '';
   if (relationship !== 'self' && !attestedByTrimmed) {
-    throw new Error(
-      '`consent.attestedBy` is required when `consent.relationship` is not "self".',
-    );
+    throw new Error('`consent.attestedBy` is required when `consent.relationship` is not "self".');
   }
   const entry: VoiceLibraryEntry = {
     voiceUuid: `lib-clone-${makeSecureUuid()}`,
@@ -11491,11 +11989,7 @@ const real = {
      poller calls this every 120s for every book past the cast-pending
      stage. Server returns { byBookId: { [bookId]: RevisionsResponse } }
      and silently omits any bookId that's not on disk. */
-  pollRevisionsBulk: async ({
-    bookIds,
-  }: {
-    bookIds: string[];
-  }): Promise<BulkRevisionsResponse> => {
+  pollRevisionsBulk: async ({ bookIds }: { bookIds: string[] }): Promise<BulkRevisionsResponse> => {
     if (bookIds.length === 0) return { byBookId: {} };
     const url = `/api/revisions?bookIds=${bookIds.map(encodeURIComponent).join(',')}`;
     const res = await fetch(url);
@@ -11785,11 +12279,7 @@ const mock = {
   /* Plan 83 — mock fans out via the existing single-book mock for each id.
      Real server runs the per-book helper in parallel; the mock can do the
      same with no rate concerns since it's all in-memory. */
-  pollRevisionsBulk: async ({
-    bookIds,
-  }: {
-    bookIds: string[];
-  }): Promise<BulkRevisionsResponse> => {
+  pollRevisionsBulk: async ({ bookIds }: { bookIds: string[] }): Promise<BulkRevisionsResponse> => {
     const entries = await Promise.all(
       bookIds.map(async (bookId) => [bookId, await mockPollRevisions({ bookId })] as const),
     );
@@ -11841,7 +12331,8 @@ const mock = {
     const audioSec = recentChapters.reduce((s, c) => s + c.audioSec, 0);
     const synthSec = recentChapters.reduce((s, c) => s + c.synthSec, 0);
     const spanHours =
-      (Date.parse(recentChapters[0].at) - Date.parse(recentChapters[recentChapters.length - 1].at)) /
+      (Date.parse(recentChapters[0].at) -
+        Date.parse(recentChapters[recentChapters.length - 1].at)) /
       3_600_000;
     return {
       chapters: recentChapters.length,
@@ -11900,10 +12391,18 @@ const mock = {
     const base = [29.4, 28.9, 27.4, 26.0, 25.3, 24.1];
     const records: AnalyzerEvalRecord[] = base.map((tps, i) => ({
       at: new Date(Date.now() - i * 60_000).toISOString(),
-      manuscriptId: 'mock-nd', bookTitle: 'Ночной дозор', model: 'qwen36-castwright:latest',
-      stage: i % 3 === 0 ? 'stage1-ch' : 'stage2-ch', chapterId: base.length - i,
-      evalTokS: tps, promptTokS: tps * 12, evalCount: 1800, loadMs: i === 4 ? 610 : 0,
-      subCalls: i % 3 === 0 ? 1 : 3, chunkCount: i % 3 === 0 ? null : 3, outcome: 'ok',
+      manuscriptId: 'mock-nd',
+      bookTitle: 'Ночной дозор',
+      model: 'qwen36-castwright:latest',
+      stage: i % 3 === 0 ? 'stage1-ch' : 'stage2-ch',
+      chapterId: base.length - i,
+      evalTokS: tps,
+      promptTokS: tps * 12,
+      evalCount: 1800,
+      loadMs: i === 4 ? 610 : 0,
+      subCalls: i % 3 === 0 ? 1 : 3,
+      chunkCount: i % 3 === 0 ? null : 3,
+      outcome: 'ok',
     }));
     return { records: limit != null ? records.slice(0, limit) : records };
   },

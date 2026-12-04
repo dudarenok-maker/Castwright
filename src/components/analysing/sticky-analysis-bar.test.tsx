@@ -5,11 +5,18 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { accountSlice } from '../../store/account-slice';
+import { uiSlice, uiActions } from '../../store/ui-slice';
 import { StickyAnalysisBar } from './sticky-analysis-bar';
 
-function mount(props: React.ComponentProps<typeof StickyAnalysisBar>) {
+function mount(
+  props: React.ComponentProps<typeof StickyAnalysisBar>,
+  accountOverrides?: Partial<ReturnType<typeof accountSlice.getInitialState>>,
+) {
   const store = configureStore({
     reducer: { account: accountSlice.reducer },
+    preloadedState: {
+      account: { ...accountSlice.getInitialState(), ...accountOverrides },
+    },
   });
   return render(
     <Provider store={store}>
@@ -116,5 +123,61 @@ describe('StickyAnalysisBar', () => {
        fails fast and points the reviewer at the regression plan. */
     expect(bar.className).toContain('sticky');
     expect(bar.className).toContain('top-16');
+  });
+
+  it('shows the server-reported model on the chip when one has arrived (#4916)', () => {
+    /* The store's default says qwen3.5:4b (local); the job really ran
+       gemma-4-26b-a4b-it on Gemini. PhaseModelChip prefers serverModel
+       over the Redux-derived selection — the same rule the phase cards
+       rely on — so the bar's header chip must read the Gemma label, not
+       the saved local default (the #4916 report: chip read
+       "Qwen3.5 4B (local)" while the run used the Gemma model). */
+    mount(
+      {
+        activePhaseId: 0,
+        conn: 'streaming',
+        isRunning: true,
+        hasStartedOnce: true,
+        isAnalyzerReady: true,
+        onPauseOrResume: vi.fn(),
+        serverModel: 'gemma-4-26b-a4b-it',
+      },
+      { defaultAnalysisModel: 'qwen3.5:4b' },
+    );
+    const chip = screen.getByTestId('phase-model-chip-0');
+    expect(chip.textContent).toContain('Gemma 4 26B');
+    expect(chip.textContent).not.toContain('Qwen3.5 4B');
+  });
+
+  it('forwards manuscriptId so the chip reads the per-run phase pick like the card does (#4916)', () => {
+    /* No serverModel yet (pre-first-event, or a Retry before its first
+       event): the chip falls back to the manuscript's per-run pick. Without
+       manuscriptId forwarded the bar would ignore the pick and name the
+       account default instead. */
+    const store = configureStore({
+      reducer: { account: accountSlice.reducer, ui: uiSlice.reducer },
+      preloadedState: {
+        account: { ...accountSlice.getInitialState(), defaultAnalysisModel: 'qwen3.5:4b' },
+      },
+    });
+    store.dispatch(
+      uiActions.setPhaseModelPick({ manuscriptId: 'm1', phaseId: 0, modelId: 'gemma-4-26b-a4b-it' }),
+    );
+    render(
+      <Provider store={store}>
+        <StickyAnalysisBar
+          activePhaseId={0}
+          conn="streaming"
+          isRunning
+          hasStartedOnce
+          isAnalyzerReady
+          onPauseOrResume={vi.fn()}
+          manuscriptId="m1"
+        />
+      </Provider>,
+    );
+    const chip = screen.getByTestId('phase-model-chip-0');
+    expect(chip.textContent).toContain('Gemma 4 26B');
+    expect(chip.textContent).not.toContain('Qwen3.5 4B');
   });
 });

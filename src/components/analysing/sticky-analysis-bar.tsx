@@ -18,6 +18,16 @@ interface StickyAnalysisBarProps {
       header Pause button it shadows. */
   isAnalyzerReady: boolean;
   onPauseOrResume: () => void;
+  /** #4916 — Server-resolved model id for the ACTIVE phase, from the
+      `model` field on SSE `phase` events. Forwarded to the chip so the
+      bar reads what the server actually ran on, exactly like the phase
+      cards; while undefined (pre-stream) the chip's Redux fallback
+      applies. */
+  serverModel?: string;
+  /** #4916 — The manuscript this run belongs to, so the chip can read
+      this phase's per-run pick (if any). Mirrors the prop the phase
+      cards pass their chips. */
+  manuscriptId?: string;
 }
 
 /* CSS-only sticky status bar shown on the analysing-stage view. Pinned at
@@ -36,6 +46,8 @@ export function StickyAnalysisBar({
   hasStartedOnce,
   isAnalyzerReady,
   onPauseOrResume,
+  serverModel,
+  manuscriptId,
 }: StickyAnalysisBarProps) {
   const phaseConfig = ANALYSIS_PHASES.find((p) => p.id === activePhaseId);
   const phaseLabel = phaseConfig?.label ?? 'Analysing';
@@ -76,7 +88,12 @@ export function StickyAnalysisBar({
         Phase {activePhaseId} · {phaseLabel}
       </span>
       {(activePhaseId === 0 || activePhaseId === 1) && (
-        <PhaseModelChip phaseId={activePhaseId as 0 | 1} state={chipState} />
+        <PhaseModelChip
+          phaseId={activePhaseId as 0 | 1}
+          state={chipState}
+          serverModel={serverModel}
+          manuscriptId={manuscriptId}
+        />
       )}
       <button
         type="button"
