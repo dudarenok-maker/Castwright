@@ -1126,9 +1126,12 @@ export function AnalysingView({
         model: requestModel,
         /* #3435 — set only by the subset shrink banner's Accept. */
         allowStage1Shrink: opts.allowStage1Shrink || undefined,
-        onPhase: ({ phaseId, progress, live, analysisEngine, analysisGpu }) => {
+        onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu }) => {
           markEvent();
           setConn('streaming');
+          if (serverModel) {
+            setServerModelByPhase((prev) => ({ ...prev, [phaseId]: serverModel }));
+          }
           setProgressByPhase((prev) => ({ ...prev, [phaseId]: progress }));
           if (live) setLiveByPhase((prev) => ({ ...prev, [phaseId]: live }));
           const newMax = Math.max(maxPhaseRef.current, phaseId);

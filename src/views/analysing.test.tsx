@@ -3350,6 +3350,63 @@ describe('AnalysingView — failed-chapter retry', () => {
       expect(capturedSubsetCall).toBeUndefined();
     });
   });
+
+  /* The per-chapter Retry streams through its own onPhase (handleRetryChapter),
+     which must record the server's `model` exactly as the main stream does —
+     otherwise a Retry on Gemma shows the local default again (#4916 via Retry). */
+  it('a per-chapter Retry stream\'s phase event names the server model on both chip copies', async () => {
+    getBookStateImpl = () => Promise.resolve(makeBookState([44]));
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        analysis: analysisSlice.reducer,
+        account: accountSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+      },
+    });
+    render(
+      <Provider store={store}>
+        <AnalysingView
+          manuscriptId="m1"
+          bookId="b1"
+          title="the Coalfall Commission"
+          wordCount={2440}
+          onComplete={() => {}}
+        />
+      </Provider>,
+    );
+    /* Retry is gated on the main run: start it, then pause it. */
+    const startBtn = await screen.findByRole('button', { name: /start analysis/i });
+    await act(async () => {
+      fireEvent.click(startBtn);
+    });
+    await waitFor(() => expect(capturedOpts).toBeDefined());
+    await act(async () => {
+      capturedOpts!.onPhase!({ phaseId: 0, progress: 0.4 });
+    });
+    await screen.findByRole('button', { name: /retry chapter/i });
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: /pause analysis/i })[0]);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /retry chapter/i }));
+    });
+    expect(capturedSubsetCall).toBeDefined();
+    act(() => {
+      capturedSubsetCall!.opts!.onPhase!({
+        phaseId: 0,
+        progress: 0.1,
+        model: 'gemma-4-26b-a4b-it',
+      });
+    });
+    const chips = screen.getAllByTestId('phase-model-chip-0');
+    expect(chips).toHaveLength(2);
+    for (const chip of chips) {
+      expect(chip.textContent).toContain('Gemma 4 26B');
+      expect(chip.textContent).not.toContain('Qwen3.5 4B');
+    }
+  });
 });
 
 /* Mid-run recovery surface. With interim cast.json writes landing mid-run
