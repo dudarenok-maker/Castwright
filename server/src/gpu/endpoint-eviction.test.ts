@@ -335,7 +335,7 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     const state = admission();
     expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 2, unloaded: 0 });
     expect(servedModels('swap')).toEqual(['gone', 'stuck']);
-    expect(state.endpointOutcomes.get('swap')).toEqual({ freed: 0, failed: 2, notHeld: 0, noModelFailed: 0, busy: false });
+    expect(state.endpointOutcomes.get('swap')).toEqual({ freed: 0, failed: 2, notHeld: 0, noModelFailed: 0, paused: 0, busy: false });
     expect(warn.mock.calls.flat().join(' ')).toContain('returned 404');
     expect(info.mock.calls.flat().join(' ')).not.toContain('no longer holds');
     info.mockRestore();
@@ -358,7 +358,7 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     const state = admission();
     expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 1, unloaded: 0 });
     expect(servedModels('router')).toEqual([]);
-    expect(state.endpointOutcomes.get('router')).toEqual({ freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, busy: false });
+    expect(state.endpointOutcomes.get('router')).toEqual({ freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, paused: 0, busy: false });
     expect(warn).not.toHaveBeenCalled();
     expect(info.mock.calls.flat().join(' ')).toContain('does not hold');
     /* The note is truthful: not "every unload request failed", and not "check its Unload URL". */
@@ -383,7 +383,7 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     const state = admission();
     expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 1, unloaded: 0 });
     expect(servedModels('router')).toEqual(['m']);
-    expect(state.endpointOutcomes.get('router')).toEqual({ freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false });
+    expect(state.endpointOutcomes.get('router')).toEqual({ freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false });
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
@@ -408,7 +408,7 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     const state = admission();
     expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 1, unloaded: 0 });
     expect(JSON.parse((fetch.mock.calls[0] as unknown as [string, { body: string }])[1].body)).toEqual({});
-    expect(state.endpointOutcomes.get('router')).toEqual({ freed: 0, failed: 0, notHeld: 0, noModelFailed: 1, busy: false });
+    expect(state.endpointOutcomes.get('router')).toEqual({ freed: 0, failed: 0, notHeld: 0, noModelFailed: 1, paused: 0, busy: false });
     const notes = endpointUnloadNotes('cuda:0', s, none, state.endpointOutcomes);
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain('has no model on record for it');
@@ -458,8 +458,8 @@ describe('evictEndpointsOnDevice (#3084)', () => {
 
   /* N3: "something else is holding the card" only when not-held is the whole story. */
   it.each([
-    ['another unload failed', { freed: 0, failed: 1, notHeld: 1, noModelFailed: 0, busy: false }, /1 other unload request\(s\) failed/],
-    ['a later model was skipped as busy', { freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, busy: true }, /was also busy/],
+    ['another unload failed', { freed: 0, failed: 1, notHeld: 1, noModelFailed: 0, paused: 0, busy: false }, /1 other unload request\(s\) failed/],
+    ['a later model was skipped as busy', { freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, paused: 0, busy: true }, /was also busy/],
   ])('not-held with %s does not conclude that something else holds the card (N3)', (_name, outcome, extra) => {
     const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), () => ['m'], new Map([['swap', outcome]]));
     expect(notes).toHaveLength(1);
@@ -554,7 +554,7 @@ describe('evictEndpointsOnDevice (#3084)', () => {
   });
 
   it('not-held alone still concludes that something else holds the card (N3)', () => {
-    const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), () => ['m'], new Map([['swap', { freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, busy: false }]]));
+    const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), () => ['m'], new Map([['swap', { freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, paused: 0, busy: false }]]));
     expect(notes[0]).toContain('something else is holding the card');
   });
 
@@ -564,7 +564,7 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     const s = settings([ep('swap', 'cuda:0', 'http://127.0.0.1:8080/api/models/unload')]);
     const state = admission();
     expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 1, unloaded: 1 });
-    expect(state.endpointOutcomes.get('swap')).toEqual({ freed: 1, failed: 0, notHeld: 0, noModelFailed: 0, busy: false });
+    expect(state.endpointOutcomes.get('swap')).toEqual({ freed: 1, failed: 0, notHeld: 0, noModelFailed: 0, paused: 0, busy: false });
     info.mockRestore();
   });
 
@@ -627,7 +627,7 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     const out = await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state });
     expect(out).toEqual({ attempted: 1, unloaded: success ? 1 : 0 });
     expect(servedModels('swap')).toEqual(success ? [] : ['m']);
-    expect(state.endpointOutcomes.get('swap')).toEqual(success ? { freed: 1, failed: 0, notHeld: 0, noModelFailed: 0, busy: false } : { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false });
+    expect(state.endpointOutcomes.get('swap')).toEqual(success ? { freed: 1, failed: 0, notHeld: 0, noModelFailed: 0, paused: 0, busy: false } : { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false });
     expect(warn.mock.calls.length > 0).toBe(!success);
     info.mockRestore();
     warn.mockRestore();
@@ -668,9 +668,9 @@ describe('evictEndpointsOnDevice (#3084)', () => {
     const state = admission();
     await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, servedModels: none, isEndpointBusy: (id) => id === 'busy', forgetServedModel: () => {}, ...state });
     expect(Object.fromEntries(state.endpointOutcomes)).toEqual({
-      ok: { freed: 1, failed: 0, notHeld: 0, noModelFailed: 0, busy: false },
-      down: { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false },
-      busy: { freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, busy: true },
+      ok: { freed: 1, failed: 0, notHeld: 0, noModelFailed: 0, paused: 0, busy: false },
+      down: { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false },
+      busy: { freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, paused: 0, busy: true },
     });
     warn.mockRestore();
     info.mockRestore();
@@ -711,7 +711,7 @@ describe('LM Studio instance_id retry (#4993)', () => {
       expect(c[1] as Init & { method: string }).toMatchObject({ method: 'POST', signal: expect.any(AbortSignal) });
     }
     expect(servedModels('lms')).toEqual([]);
-    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 1, failed: 0, notHeld: 0, noModelFailed: 0, busy: false });
+    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 1, failed: 0, notHeld: 0, noModelFailed: 0, paused: 0, busy: false });
     expect(warn).not.toHaveBeenCalled();
     const lines = info.mock.calls.map((c) => c.join(' '));
     expect(lines.some((l) => l.includes('"LMS"') && l.includes('instance_id') && l.includes('retrying'))).toBe(true);
@@ -741,7 +741,7 @@ describe('LM Studio instance_id retry (#4993)', () => {
     const state = admission();
     expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 1, unloaded: 0 });
     expect(servedModels('lms')).toEqual([]);
-    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, busy: false });
+    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, paused: 0, busy: false });
     expect(warn).not.toHaveBeenCalled();
     info.mockRestore();
     warn.mockRestore();
@@ -754,7 +754,7 @@ describe('LM Studio instance_id retry (#4993)', () => {
     const state = admission();
     expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => settings([ep('lms', 'cuda:0', LMS_URL)]), isEndpointBusy: idle, ...state })).toEqual({ attempted: 1, unloaded: 0 });
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false });
+    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false });
     info.mockRestore();
     warn.mockRestore();
   });
@@ -769,7 +769,7 @@ describe('LM Studio instance_id retry (#4993)', () => {
     const s = settings([ep('lms', 'cuda:0', LMS_URL)]);
     const state = admission();
     expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 1, unloaded: 0 });
-    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false });
+    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false });
     expect(servedModels('lms')).toEqual(['m']);
     expect(fetch).toHaveBeenCalledTimes(2);
     info.mockRestore();
@@ -777,15 +777,15 @@ describe('LM Studio instance_id retry (#4993)', () => {
   });
 
   it.each([
-    ['llama-server "model is not running" (not-held)', 400, '{"error":{"code":400,"message":"model is not running","type":"invalid_request_error"}}', { freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, busy: false }],
-    ['llama-server "model is not found"', 400, '{"error":{"code":400,"message":"model is not found","type":"invalid_request_error"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
-    ['an unrelated 400', 400, '{"error":{"message":"bad request"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
-    ['a 400 that mentions instance_id without needing it', 400, '{"error":{"message":"unknown instance_id format"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
-    ['a 400 missing some other required field', 400, '{"error":{"message":"Missing required field \'name\'","type":"invalid_request"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
-    ['a 400 whose param is another field', 400, '{"error":{"message":"bad value","param":"model"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
-    ['a 404', 404, WANTS_INSTANCE, { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
-    ['a 415', 415, WANTS_INSTANCE, { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
-    ['a 500', 500, WANTS_INSTANCE, { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false }],
+    ['llama-server "model is not running" (not-held)', 400, '{"error":{"code":400,"message":"model is not running","type":"invalid_request_error"}}', { freed: 0, failed: 0, notHeld: 1, noModelFailed: 0, paused: 0, busy: false }],
+    ['llama-server "model is not found"', 400, '{"error":{"code":400,"message":"model is not found","type":"invalid_request_error"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false }],
+    ['an unrelated 400', 400, '{"error":{"message":"bad request"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false }],
+    ['a 400 that mentions instance_id without needing it', 400, '{"error":{"message":"unknown instance_id format"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false }],
+    ['a 400 missing some other required field', 400, '{"error":{"message":"Missing required field \'name\'","type":"invalid_request"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false }],
+    ['a 400 whose param is another field', 400, '{"error":{"message":"bad value","param":"model"}}', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false }],
+    ['a 404', 404, WANTS_INSTANCE, { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false }],
+    ['a 415', 415, WANTS_INSTANCE, { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false }],
+    ['a 500', 500, WANTS_INSTANCE, { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false }],
   ])('no retry for %s: one request', async (_name, status, body, expected) => {
     const { info, warn } = quiet();
     noteEndpointModelUsed('lms', 'm');
@@ -806,7 +806,7 @@ describe('LM Studio instance_id retry (#4993)', () => {
     expect(await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state })).toEqual({ attempted: 1, unloaded: 0 });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(JSON.parse((fetch.mock.calls[0][1] as Init).body)).toEqual({});
-    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 0, notHeld: 0, noModelFailed: 1, busy: false });
+    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 0, notHeld: 0, noModelFailed: 1, paused: 0, busy: false });
     info.mockRestore();
     warn.mockRestore();
   });
@@ -850,7 +850,7 @@ describe('LM Studio instance_id retry (#4993)', () => {
     const deps = { fetch: fetch as never, settings: () => s, isEndpointBusy: () => busy, ...state };
     expect(await evictEndpointsOnDevice('cuda:0', deps)).toEqual({ attempted: 0, unloaded: 0 });
     expect(bodies(fetch)).toEqual([{ model: 'm' }]);
-    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, busy: true });
+    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, paused: 0, busy: true });
     expect(warn).not.toHaveBeenCalled();
     expect(servedModels('lms')).toEqual(['m']);
     expect(info.mock.calls.map((c) => c.join(' ')).filter((l) => l.includes('busy; not unloading'))).toHaveLength(1);
@@ -887,7 +887,7 @@ describe('LM Studio instance_id retry (#4993)', () => {
     const state = admission();
     await evictEndpointsOnDevice('cuda:0', { fetch: fetch as never, settings: () => s, isEndpointBusy: idle, ...state });
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: false });
+    expect(state.endpointOutcomes.get('lms')).toEqual({ freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false });
     const notes = endpointUnloadNotes('cuda:0', s, servedModels, state.endpointOutcomes);
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain('every unload request Castwright sent it failed');
@@ -927,9 +927,9 @@ describe('endpointUnloadNotes (#3084)', () => {
       ep('elsewhere', 'cuda:1', PER_MODEL),
     ]);
     const outcomes = new Map<string, EndpointUnloadOutcome>([
-      ['busy', { freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, busy: true }],
-      ['down', { freed: 0, failed: 2, notHeld: 0, noModelFailed: 0, busy: false }],
-      ['spent', { freed: 2, failed: 0, notHeld: 0, noModelFailed: 0, busy: false }],
+      ['busy', { freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, paused: 0, busy: true }],
+      ['down', { freed: 0, failed: 2, notHeld: 0, noModelFailed: 0, paused: 0, busy: false }],
+      ['spent', { freed: 2, failed: 0, notHeld: 0, noModelFailed: 0, paused: 0, busy: false }],
     ]);
     const notes = endpointUnloadNotes('cuda:0', s, (id) => (id === 'fresh' ? [] : ['m']), outcomes);
     expect(notes).toHaveLength(5);
@@ -941,14 +941,14 @@ describe('endpointUnloadNotes (#3084)', () => {
   });
 
   it('an endpoint whose models were all just unloaded is never told "no model has run on it" (A6 precedence)', () => {
-    const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), none, new Map([['swap', { freed: 2, failed: 0, notHeld: 0, noModelFailed: 0, busy: false }]]));
+    const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), none, new Map([['swap', { freed: 2, failed: 0, notHeld: 0, noModelFailed: 0, paused: 0, busy: false }]]));
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain('unloaded 2 model');
     expect(notes[0]).not.toContain('since Castwright started');
   });
 
   it('busy at one poll and then POSTed is not "busy throughout" (A6)', () => {
-    const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), () => ['m'], new Map([['swap', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, busy: true }]]));
+    const notes = endpointUnloadNotes('cuda:0', settings([ep('swap', 'cuda:0', PER_MODEL)]), () => ['m'], new Map([['swap', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: true }]]));
     expect(notes[0]).toContain('every unload request');
     expect(notes[0]).not.toContain('busy for the whole wait');
   });

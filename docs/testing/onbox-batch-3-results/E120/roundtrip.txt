@@ -1,0 +1,98 @@
+== A: played to ~84 s, paused, left player, Wi-Fi up, library sync button tapped; no desktop record  2026-12-04T15:55:54.7485255+11:00
+GET listen-progress -> null [HTTP 200]
+listen-progress.json exists: False
+listen-stats.json exists: False
+phone: state=PlaybackState {state=PAUSED(2), position=84269, buffered position=0, speed=1.0, updated=587431, actions=3670015, custom actions=[], active item id=-1, error=null}
+== A2: after a further Wi-Fi off/on (auto-sync trigger) + 40 s; still no desktop record  2026-12-04T15:56:51.9402304+11:00
+GET listen-progress -> null [HTTP 200]
+listen-progress.json exists: False
+listen-stats.json exists: False
+phone: state=PlaybackState {state=PAUSED(2), position=84269, buffered position=0, speed=1.0, updated=587431, actions=3670015, custom actions=[], active item id=-1, error=null}
+== B: seed a desktop record from loopback (stamp older than the phone's session)
+{"chapterId":3,"chapterUuid":"1017f4fa-5728-431e-8c60-a784def0fa3e","currentSec":0,"updatedAt":"2026-12-01T00:00:00Z"}
+== B0: seeded  2026-12-04T15:56:57.7234495+11:00
+GET listen-progress -> {"chapterId":3,"chapterUuid":"1017f4fa-5728-431e-8c60-a784def0fa3e","currentSec":0,"updatedAt":"2026-12-01T00:00:00.000Z"} [HTTP 200]
+listen-stats.json exists: False
+== B1: after one Wi-Fi off/on + 40 s  2026-12-04T15:57:46.1510070+11:00
+GET listen-progress -> {"chapterId":3,"chapterUuid":"1017f4fa-5728-431e-8c60-a784def0fa3e","currentSec":84.269,"updatedAt":"2026-12-04T04:54:12.075Z"} [HTTP 200]
+listen-stats.json exists: False
+== B2: second Wi-Fi off/on + 60 s  2026-12-04T15:59:09.9020911+11:00
+listen-stats.json exists: False
+phone buffer:
+playback ['book_id', 'chapter_uuid', 'position_ms', 'updated_at']
+  ('castwright__coalfall-saga__the-coalfall-commission', '1017f4fa-5728-431e-8c60-a784def0fa3e', 84269, '2026-12-04T04:54:12.075655Z')
+listen_stats_buffer ['session_id', 'book_id', 'date', 'seconds']
+  ('MX8I60YH', 'castwright__coalfall-saga__the-coalfall-commission', '2026-12-04', 81)
+== C: control - every other book given a desktop record from loopback (6 books), then one Wi-Fi off/on + 50 s  2026-12-04T16:00:26.1740214+11:00
+listen-stats.json exists: True
+{
+  "schema": 1,
+  "perDay": [
+    {
+      "date": "2026-12-04",
+      "sessions": [
+        {
+          "sessionId": "MX8I60YH",
+          "seconds": 81
+        }
+      ]
+    }
+  ]
+}
+phone buffer:
+playback ['book_id', 'chapter_uuid', 'position_ms', 'updated_at']
+  ('castwright__coalfall-saga__the-coalfall-commission', '1017f4fa-5728-431e-8c60-a784def0fa3e', 84269, '2026-12-04T04:54:12.075655Z')
+  ('castwright__coalfall-saga__the-coalfall-commission-ii', '3ccb8d66-256e-4b42-b218-c205b81b09e0', 0, '2026-12-01T00:00:00.000Z')
+  ('e110-measurement__standalones__e110-timing-gemini-3-5-flash-lite', '0c038b67-eaea-4278-94e2-336c9f325055', 0, '2026-12-01T00:00:00.000Z')
+  ('e110-measurement__standalones__e110-timing-gemini-3-6-flash-measured', 'f59a1cdb-4502-4903-b1c4-1bd44a3fef82', 0, '2026-12-01T00:00:00.000Z')
+  ('e110-measurement__standalones__e110-timing-gemma-4-31b-it', '76ca9799-6b14-46ab-99d8-407fd964dd0d', 0, '2026-12-01T00:00:00.000Z')
+  ('e110-measurement__standalones__e110-timing-gemma-4-31b-it-attempt2', '117a378f-a1e2-4509-878d-3435619d87ff', 0, '2026-12-01T00:00:00.000Z')
+  ('e110-measurement__standalones__e110-timing-gemma-4-31b-it-measured', '06929873-b756-4cd8-8bc5-b81a0277d967', 0, '2026-12-01T00:00:00.000Z')
+listen_stats_buffer ['session_id', 'book_id', 'date', 'seconds']
+== D: finished chapter 4 (shelf), then sought to the middle, played ~25 s, paused, left player  2026-12-04T16:02:37.2957226+11:00
+phone: state=PlaybackState {state=PAUSED(2), position=411871, buffered position=0, speed=1.0, updated=1076761, actions=3670015, custom actions=[], active item id=-1, error=null}
+listen-progress.json: {
+  "chapterId": 4,
+  "chapterUuid": "4934a15c-411e-4d16-a073-7d27eaca15ce",
+  "currentSec": 411.871,
+  "updatedAt": "2026-12-04T05:02:21.270Z",
+  "finished": true,
+  "finishedAt": "2026-12-04T05:01:08.589Z"
+}
+listen-stats.json: {
+  "schema": 1,
+  "perDay": [
+    {
+      "date": "2026-12-04",
+      "sessions": [
+        {
+          "sessionId": "MX8I60YH",
+          "seconds": 81
+        }
+      ]
+    }
+  ]
+}
+== D1: after one Wi-Fi off/on + 40 s (stats flush)  2026-12-04T16:03:25.7571594+11:00
+listen-stats.json: {
+  "schema": 1,
+  "perDay": [
+    {
+      "date": "2026-12-04",
+      "sessions": [
+        {
+          "sessionId": "MX8I60YH",
+          "seconds": 171
+        }
+      ]
+    }
+  ]
+}
+listen-progress.json: {
+  "chapterId": 4,
+  "chapterUuid": "4934a15c-411e-4d16-a073-7d27eaca15ce",
+  "currentSec": 411.871,
+  "updatedAt": "2026-12-04T05:02:21.270Z",
+  "finished": true,
+  "finishedAt": "2026-12-04T05:01:08.589Z"
+}

@@ -353,3 +353,42 @@ describe('#3435 refusal codes map to AnalysisError(message, code)', () => {
     });
   });
 });
+
+describe('#5001 a 409 design_in_progress body maps to AnalysisError(server sentence, code)', () => {
+  const DESIGN_BUSY = {
+    error:
+      'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before re-analysing.',
+    code: 'design_in_progress',
+  };
+  const refused = {
+    ok: false,
+    status: 409,
+    statusText: 'Conflict',
+    body: null,
+    text: () => Promise.resolve(JSON.stringify(DESIGN_BUSY)),
+  } as unknown as Response;
+
+  it('realAnalyseManuscript rejects with the server sentence', async () => {
+    const { api, AnalysisError } = await import('./api');
+    fetchMock.mockResolvedValueOnce(refused);
+    const err = await api.analyseManuscript('mns-1', {}).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(AnalysisError);
+    expect((err as Error).message).toBe(DESIGN_BUSY.error);
+    expect((err as InstanceType<typeof AnalysisError>).code).toBe('design_in_progress');
+  });
+
+  it('realRunAnalysisForChapters rejects with the server sentence', async () => {
+    const { api, AnalysisError } = await import('./api');
+    fetchMock.mockResolvedValueOnce(refused);
+    const err = await api.runAnalysisForChapters('mns-1', [4], {}).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(AnalysisError);
+    expect((err as Error).message).toBe(DESIGN_BUSY.error);
+    expect((err as InstanceType<typeof AnalysisError>).code).toBe('design_in_progress');
+  });
+});

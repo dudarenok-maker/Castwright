@@ -355,7 +355,7 @@ PASS.
   anywhere useful before it's cleaned up):
   `a10-sidecar-unreachable-recovering.png` (the clean single-kill ride-out) and
   `a10-recycle-storm-failure.png` (the terminal failure card) at
-  `C:\Users\dudar\AppData\Local\Temp\open-engine-ringer\oe-heartbeat-claude-2967-20260906-020400\oe-heartbeat-claude\`.
+  `C:\Users\you\AppData\Local\Temp\open-engine-ringer\oe-heartbeat-claude-2967-20260906-020400\oe-heartbeat-claude\`.
 - Book 2, "The Coalfall Commission II" (from step 2, series-propagation
   harness), was not touched this session — its "Analysing" state visible at
   session start pre-dates this run and was left exactly as found.

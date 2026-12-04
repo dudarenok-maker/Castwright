@@ -1,0 +1,18 @@
+// Set every cast row's engine through the app's own PUT /state cast slice.
+// usage: node cast.mjs kokoro | node cast.mjs restore <orig-cast.json>
+import { readFileSync } from 'node:fs';
+
+const url = 'http://localhost:8210/api/books/castwright__coalfall-saga__the-coalfall-commission/state';
+const [mode, orig] = process.argv.slice(2);
+const cur = await (await fetch(url)).json();
+let characters;
+if (mode === 'restore') characters = JSON.parse(readFileSync(orig, 'utf8')).characters;
+else characters = cur.cast.characters.map((c) => ({ ...c, ttsEngine: mode }));
+const res = await fetch(url, {
+  method: 'PUT',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ slice: 'cast', patch: { characters }, baseRevision: cur.sliceRevisions?.cast }),
+});
+console.log(res.status, (await res.text()).slice(0, 300));
+const after = await (await fetch(url)).json();
+console.log(after.cast.characters.map((c) => `${c.id}:${c.ttsEngine}`).join(' '));

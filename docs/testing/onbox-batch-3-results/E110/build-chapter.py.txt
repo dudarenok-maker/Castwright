@@ -1,0 +1,17 @@
+import sys, re, hashlib
+src, out = sys.argv[1], sys.argv[2]
+text = open(src, encoding='utf-8').read().replace('\r\n', '\n')
+# keep prose paragraphs only: drop headings, rules and the italic byline
+paras = [p.strip() for p in re.split(r'\n\s*\n', text) if p.strip()]
+start = next(i for i, p in enumerate(paras) if p.startswith('## '))
+body = [p for p in paras[start:] if not p.startswith('#') and p != '---']
+chosen = []
+i = 0
+while len('\n\n'.join(chosen)) < 19800:
+    chosen.append(body[i % len(body)]); i += 1
+joined = '\n\n'.join(chosen)
+open(out, 'w', encoding='utf-8', newline='\n').write('## Chapter One\n\n' + joined + '\n')
+print('fixture body paragraphs', len(body), 'chars', len('\n\n'.join(body)))
+print('used paragraphs', len(chosen), '(wrapped: %d repeated)' % max(0, len(chosen) - len(body)))
+print('chapter body chars', len(joined), 'sha256', hashlib.sha256(joined.encode()).hexdigest())
+print('last paragraph:', chosen[-1][:120])

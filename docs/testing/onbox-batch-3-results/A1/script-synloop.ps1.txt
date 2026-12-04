@@ -1,0 +1,6 @@
+param($name,$s)
+while(-not (Test-Path "$s\synloop.stop")){
+  $r = curl.exe -s -m 300 -X POST http://localhost:9130/synthesize -H "Content-Type: application/json" --data-binary "@$s\syn-$name.json" -o "$s\syn-$name.out" -w "HTTP %{http_code} t=%{time_total} bytes=%{size_download}"
+  Add-Content "$s\ev\b12-load-$name.log" "$(Get-Date -Format HH:mm:ss) $r"
+  if($r -notmatch 'HTTP 200'){ Add-Content "$s\ev\b12-load-$name.log" ((Get-Content "$s\syn-$name.out" -Raw -ErrorAction SilentlyContinue) -replace '\s+',' ' | ForEach-Object { $_.Substring(0,[Math]::Min(300,$_.Length)) }); Start-Sleep 5 }
+}

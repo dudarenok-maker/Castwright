@@ -1,0 +1,12 @@
+57084 ppid=65540 node.exe 3:56:09 PM :: "C:\Program Files\nodejs\node.exe" "%USERPROFILE%\AppData\Local\Temp\open-engine-scratch\claude-4932-20261129-044855\ollama-proxy.mjs" 11555 "%USERPROFILE%\AppData\Loca
+51880 ppid=57084 conhost.exe 3:56:09 PM :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+63832 ppid=65540 node.exe 3:56:09 PM :: "C:\Program Files\nodejs\node.exe" "C:\Claude\Projects\wt-onbox-batch-3\scripts\dev-server.mjs"
+48280 ppid=63832 conhost.exe 3:56:09 PM :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+45412 ppid=63832 node.exe 3:56:10 PM :: "C:\Program Files\nodejs\node.exe" C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\tsx\dist\cli.mjs watch --include=.env --report-exclude-env --report-exclude-net
+58488 ppid=45412 node.exe 3:56:10 PM :: "C:\Program Files\nodejs\node.exe" --require C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\tsx\dist\preflight.cjs --import file:///C:/Claude/Projects/wt-onbox-b
+63796 ppid=58488 powershell.exe 3:56:39 PM :: powershell.exe -ExecutionPolicy Bypass -NoProfile -File C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\start.ps1
+33156 ppid=63796 python.exe 3:56:40 PM :: "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\.venv\Scripts\python.exe" -m uvicorn main:app --host 127.0.0.1 --port 9130
+55068 ppid=33156 python.exe 3:56:40 PM :: "%USERPROFILE%\AppData\Local\Programs\Python\Python312\python.exe" -m uvicorn main:app --host 127.0.0.1 --port 9130
+9324 ppid=58488 esbuild.exe 4:07:23 PM :: C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\@esbuild\win32-x64\esbuild.exe --service=0.28.1 --ping
+53488 ppid=58004 node.exe 4:00:50 PM :: "C:\Program Files\nodejs\node.exe" "C:\Claude\Projects\wt-onbox-batch-3\node_modules\vite\bin\vite.js" --config "%USERPROFILE%\AppData\Local\Temp\open-engine-scratch\cla
+25824 ppid=53488 conhost.exe 4:00:50 PM :: \??\C:\WINDOWS\system32\conhost.exe 0x4

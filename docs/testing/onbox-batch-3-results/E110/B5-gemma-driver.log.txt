@@ -1,0 +1,19 @@
+2026-11-29T06:06:53.235Z server.log offset at start: 27854
+2026-11-29T06:06:53.251Z POST /manuscripts/mns_2maoK96178/analysis {"model":"gemma-4-31b-it"}
+2026-11-29T06:06:53.339Z response 200 text/event-stream
+2026-11-29T06:06:53.370Z sse rejoin-miss: {"kind":"rejoin-miss","reason":"previous job ended with error (analyzer-unreachable)","priorOutcome":{"kind":"error","code":"analyzer-unreachable","message":"Gemma 4 31B returned 503 (UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","endedAt":1795932405400}}
+2026-11-29T06:06:53.401Z sse log p0: Manuscript: 3,720 words, 19,911 characters, 1 chapter
+2026-11-29T06:06:53.431Z sse log p0: Estimated total time: ~1m 59s (refined after stage 1)
+2026-11-29T06:06:53.465Z sse log p0: Resuming — Phase 0 already complete (13 characters cached).
+2026-11-29T06:06:53.478Z first phase frame for phaseId 0 (progress 1) logSize=28431
+2026-11-29T06:06:53.589Z first phase frame for phaseId 1 (progress 0.02) logSize=28911
+2026-11-29T06:06:53.604Z sse log p1: Attributing 1 chapter with Gemma 4 31B…
+2026-11-29T06:06:53.605Z sse log p1: Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+2026-11-29T06:06:53.608Z sse log p1: Running 1 chapter with up to 2 in parallel.
+2026-11-29T06:06:53.637Z sse log p1: Chapter 1/1 — Chapter One (19,911 chars, ~1m 40s) via Gemma 4 31B…
+2026-11-29T06:14:40.846Z sse throttle: {"kind":"throttle","phaseId":1,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":1228,"reason":"retry-after"}
+2026-11-29T06:14:43.046Z sse throttle: {"kind":"throttle","phaseId":1,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":6950,"reason":"retry-after"}
+2026-11-29T06:14:50.007Z sse throttle: {"kind":"throttle","phaseId":1,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":49844,"reason":"tpm"}
+2026-11-29T06:16:08.026Z sse chapter-failed: {"kind":"chapter-failed","chapterId":1,"message":"Gemma 4 31B returned 503 (UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","code":"analyzer-unreachable","remediation":"Gemini is temporarily unavailable. Retry the chapter, or resume the run later.","phase":"attribution"}
+2026-11-29T06:16:08.028Z sse error: {"kind":"error","code":"analyzer-unreachable","message":"Gemma 4 31B returned 503 (UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","remediation":"Gemini is temporarily unavailable. Retry the chapter, or resume the run later.","detail":"status: UNAVAILABLE"}
+2026-11-29T06:16:08.040Z stream closed; terminal=error; server.log offset at end: 29523

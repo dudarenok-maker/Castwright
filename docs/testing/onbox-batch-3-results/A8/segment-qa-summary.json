@@ -1,0 +1,83 @@
+[
+  {
+    "chapter": "03-chapter-one-the-knock",
+    "synthesizedAt": "2026-12-03T21:32:41.275Z",
+    "segments": 48,
+    "signalQa": "ok=47",
+    "asr": "inconclusive=5 ok=42",
+    "rerecordedSegments": []
+  },
+  {
+    "chapter": "04-chapter-two-the-pour",
+    "synthesizedAt": "2026-12-03T21:46:51.612Z",
+    "segments": 175,
+    "signalQa": "ok=174",
+    "asr": "inconclusive=12 ok=162",
+    "rerecordedSegments": [
+      {
+        "groupIndex": 9,
+        "characterId": "maerin-the-reeve",
+        "sentenceIds": [
+          10
+        ],
+        "textHash": "t7vyyh",
+        "startSec": 60.12,
+        "endSec": 67.32,
+        "voiceName": "qwen-ckkkmPIa-mYRayAkrFF__",
+        "baseVoiceName": "qwen-ckkkmPIa-mYRayAkrFF__",
+        "qa": {
+          "status": "ok",
+          "reasons": [],
+          "rms": 0.09883043524174309,
+          "longestSilenceSec": 0.5958333333333333,
+          "durationSec": 7.2,
+          "expectedSec": 8.214285714285714
+        },
+        "qaRetries": 1,
+        "asr": {
+          "verdict": "ok",
+          "wer": 0.047619047619047616,
+          "sub": 1,
+          "del": 0,
+          "ins": 0,
+          "longestDeletionRun": 0,
+          "transcript": "Tam Hollis, said Marin, who had never left, you woke half the valley over a hay wagon in the dark last lamas.",
+          "reasons": []
+        },
+        "resolvedCharacterId": "maerin-the-reeve"
+      },
+      {
+        "groupIndex": 134,
+        "characterId": "narrator",
+        "sentenceIds": [
+          135
+        ],
+        "textHash": "xvp0ry",
+        "startSec": 641.4800833333334,
+        "endSec": 642.9200833333333,
+        "voiceName": "qwen-8434989a52184d08be265",
+        "baseVoiceName": "qwen-8434989a52184d08be265",
+        "qa": {
+          "status": "ok",
+          "reasons": [],
+          "rms": 0.04732846570912278,
+          "longestSilenceSec": 0.428875,
+          "durationSec": 1.68,
+          "expectedSec": 1
+        },
+        "asr": {
+          "verdict": "ok",
+          "wer": 0,
+          "sub": 0,
+          "del": 0,
+          "ins": 0,
+          "longestDeletionRun": 0,
+          "transcript": "said Colfaw.",
+          "reasons": []
+        },
+        "asrRetries": 1,
+        "resolvedCharacterId": "narrator"
+      }
+    ]
+  }
+]

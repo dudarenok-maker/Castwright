@@ -1,0 +1,10 @@
+# final check 2026-11-29T15:07:41.2244541+11:00
+process trees in pids.txt: 0 alive after Stop-Process; the first Vite (pid 57468, see RESULT.md) was stopped mid-run
+alive from pids.txt + 57468 now: 0
+chrome-headless-shell.exe processes now: 0
+listeners on 8210, 5303, 9130 now: 0
+the only processes still naming this worktree or run directory were this lane's own harness (ringer.py and its claude.exe), i.e. the probe's ancestry
+junctions removed (link only): server\tts-sidecar\.venv exists=False, server\tts-sidecar\voices exists=False
+primary checkout: venv python.exe present, both Kokoro weight files unchanged, 0 files in .venv written since 14:36 local
+portable ffmpeg directory exists: False
+castwright-workspace\.telemetry (written by this run's server) removed

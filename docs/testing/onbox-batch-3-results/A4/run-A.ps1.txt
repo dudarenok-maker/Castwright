@@ -1,0 +1,26 @@
+param([int]$BallastMiB = 5200)
+. "$PSScriptRoot\a4-lib.ps1"
+"=== Run A: Coqui audition refused for capacity, Coqui resident ==="
+"footprints: $((Invoke-RestMethod "$Side/debug/memory" -TimeoutSec 5).footprints | Select-Object coqui,qwen | ConvertTo-Json -Compress)"
+Get-State 'A baseline, Coqui loaded, no ballast'
+Start-Ballast $BallastMiB 'ballastA'
+Get-State 'A ballast held'
+$st = Get-State 'A floor check'
+$freeMiB = [int](($st -replace '.*nvidia-smi used,free=\d+ MiB, (\d+) MiB.*', '$1'))
+if ($freeMiB -lt 560) {
+    "ABORT: nvidia-smi free $freeMiB MiB is under the floor"
+    Stop-Ballast 'ballastA'
+    return
+}
+$sampler = Start-Sampler 'samplerA'
+try {
+    Invoke-Audition 'A pressure' '/api/voices/raw-coqui-a4/sample' (New-CoquiBody 'A four pressure line, first Coqui audition under ballast.')
+    Get-State 'A right after refusal'
+}
+finally {
+    Stop-Worker 'samplerA' $sampler
+    Stop-Ballast 'ballastA'
+}
+Get-State 'A ballast released'
+Invoke-Audition 'A control (ballast released, Coqui still resident)' '/api/voices/raw-coqui-a4/sample' (New-CoquiBody 'A four pressure line, first Coqui audition under ballast.')
+Get-State 'A after control'

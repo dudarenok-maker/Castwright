@@ -147,7 +147,7 @@ export default defineConfig({
        it were named that — flipping mocks on for unit tests that expect
        the real-api code path. `--port <playwrightPort>` keeps it off the
        dev port (and off other worktrees' e2e ports). */
-    command: `npx vite --mode e2e --port ${playwrightPort} --strictPort`,
+    command: `node scripts/clear-stale-vite-lock.mjs && npx vite --mode e2e --port ${playwrightPort} --strictPort`,
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     stdout: 'pipe',

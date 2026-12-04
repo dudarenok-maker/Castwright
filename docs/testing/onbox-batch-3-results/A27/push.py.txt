@@ -1,0 +1,25 @@
+"""A27 pressure driver: real Qwen 1.7B batch synth INSIDE the sidecar, one batch of
+N items of about CHARS characters each, text from the Coalfall fixture."""
+import json, re, sys, time, urllib.request
+
+n_items, chars = int(sys.argv[1]), int(sys.argv[2])
+src = open(r"C:\Claude\Projects\wt-onbox-batch-3\server\src\__fixtures__\the-coalfall-commission.md", encoding="utf-8").read()
+words = re.sub(r"[#*_>\[\]\"]", " ", src).split()
+items, i = [], 400
+for k in range(n_items):
+    buf = []
+    while len(" ".join(buf)) < chars:
+        buf.append(words[i % len(words)])
+        i += 1
+    items.append({"voice": "qwen-8434989a52184d08be265", "text": " ".join(buf)})
+body = json.dumps({"engine": "qwen", "model": "1.7b", "items": items}).encode()
+total = sum(len(x["text"]) for x in items)
+print(time.strftime("%H:%M:%S"), f"send items={n_items} total_chars={total}", flush=True)
+req = urllib.request.Request("http://127.0.0.1:9130/synthesize-batch", data=body, headers={"content-type": "application/json"})
+try:
+    r = urllib.request.urlopen(req, timeout=540)
+    print(time.strftime("%H:%M:%S"), "HTTP", r.status, "bytes", len(r.read()), flush=True)
+except urllib.error.HTTPError as e:
+    print(time.strftime("%H:%M:%S"), "HTTP", e.code, e.read()[:600], flush=True)
+except Exception as e:
+    print(time.strftime("%H:%M:%S"), "ERR", repr(e), flush=True)

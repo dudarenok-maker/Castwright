@@ -1,0 +1,30 @@
+=== full-1 start 09:54:09 k='not qwen_duration' GOLDEN_ASR=
+A20RTF n=5 gen_ms=30374 audio_ms=26480 rtf=1.1470 longest_item_s=5.84 gen_s_per_longest_s=5.20 proc_cpu_s=70.5 free_before_MiB=7068 whisper_loaded=True ort_loaded=True at=09:55:33
+A20RTF n=15 gen_ms=45487 audio_ms=58480 rtf=0.7778 longest_item_s=5.28 gen_s_per_longest_s=8.62 proc_cpu_s=124.2 free_before_MiB=1510 whisper_loaded=True ort_loaded=True at=09:56:27
+============================== warnings summary ===============================
+=========================== short test summary info ===========================
+=== full-1 exit 0
+=== alone-1 start 09:56:30 k='live_instruct_golden' GOLDEN_ASR=
+A20RTF n=5 gen_ms=27100 audio_ms=27120 rtf=0.9992 longest_item_s=6.00 gen_s_per_longest_s=4.52 proc_cpu_s=85.7 free_before_MiB=7068 whisper_loaded=False ort_loaded=True at=09:57:26
+A20RTF n=15 gen_ms=37622 audio_ms=56480 rtf=0.6661 longest_item_s=5.60 gen_s_per_longest_s=6.72 proc_cpu_s=157.9 free_before_MiB=1510 whisper_loaded=False ort_loaded=True at=09:58:12
+============================== warnings summary ===============================
+=== alone-1 exit 0
+=== full-noasr start 09:58:15 k='not qwen_duration' GOLDEN_ASR=0
+A20RTF n=5 gen_ms=24424 audio_ms=25680 rtf=0.9511 longest_item_s=5.28 gen_s_per_longest_s=4.63 proc_cpu_s=82.4 free_before_MiB=7068 whisper_loaded=False ort_loaded=True at=09:59:20
+A20RTF n=15 gen_ms=34795 audio_ms=57120 rtf=0.6092 longest_item_s=5.28 gen_s_per_longest_s=6.59 proc_cpu_s=149.7 free_before_MiB=1514 whisper_loaded=False ort_loaded=True at=10:00:03
+============================== warnings summary ===============================
+=========================== short test summary info ===========================
+SKIPPED [1] tests\golden\test_golden_regression.py:358: GOLDEN_ASR=0 ù content-drift check disabled for this run.
+=== full-noasr exit 0
+=== full-2 start 10:00:06 k='not qwen_duration' GOLDEN_ASR=
+A20RTF n=5 gen_ms=29525 audio_ms=27440 rtf=1.0760 longest_item_s=5.76 gen_s_per_longest_s=5.13 proc_cpu_s=70.3 free_before_MiB=7068 whisper_loaded=True ort_loaded=True at=10:01:31
+A20RTF n=15 gen_ms=48770 audio_ms=59040 rtf=0.8261 longest_item_s=6.00 gen_s_per_longest_s=8.13 proc_cpu_s=130.5 free_before_MiB=1512 whisper_loaded=True ort_loaded=True at=10:02:28
+============================== warnings summary ===============================
+=========================== short test summary info ===========================
+=== full-2 exit 0
+=== alone-2 start 10:02:31 k='live_instruct_golden' GOLDEN_ASR=
+A20RTF n=5 gen_ms=24808 audio_ms=26720 rtf=0.9284 longest_item_s=5.52 gen_s_per_longest_s=4.49 proc_cpu_s=83.0 free_before_MiB=7068 whisper_loaded=False ort_loaded=True at=10:03:24
+A20RTF n=15 gen_ms=35068 audio_ms=57200 rtf=0.6131 longest_item_s=5.28 gen_s_per_longest_s=6.64 proc_cpu_s=149.2 free_before_MiB=1512 whisper_loaded=False ort_loaded=True at=10:04:07
+============================== warnings summary ===============================
+=== alone-2 exit 0
+EXIT=0

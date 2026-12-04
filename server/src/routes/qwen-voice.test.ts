@@ -558,6 +558,28 @@ describe('POST /api/books/:bookId/cast/:characterId/design-voice', () => {
     expect(res.body.error).not.toMatch(/returned 500/);
   });
 
+  /* #5001 — the 409 names the design that is actually live. */
+  describe.each([
+    ['bulk', /"Design full cast" run is in progress/],
+    ['single', /single voice design is in progress/],
+  ] as const)('409s while a %s design is live', (kind, sentence) => {
+    it('answers the sentence for that kind and never reaches the sidecar', async () => {
+      const { markDesignBusy, clearDesignBusy } = await import('../tts/design-lock.js');
+      const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, BOOK);
+      markDesignBusy(bookDir, kind);
+      try {
+        const res = await request(app)
+          .post(`/api/books/${bookId}/cast/maerin/design-voice`)
+          .send(designBody);
+        expect(res.status).toBe(409);
+        expect(res.body.error).toMatch(sentence);
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        clearDesignBusy(bookDir);
+      }
+    });
+  });
+
   it('404s for an unknown bookId', async () => {
     const res = await request(app).post('/api/books/nope/cast/maerin/design-voice').send(designBody);
     expect(res.status).toBe(404);

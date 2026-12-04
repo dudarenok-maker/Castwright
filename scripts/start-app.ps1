@@ -131,10 +131,17 @@ function Get-ServedHealth($port, $useHttps) {
     } catch { return $null }
 }
 
+# vite >= 8.4.0 leaves node_modules\.vite\lock\*.json behind after a
+# taskkill /T /F and then refuses to start. Drop every lock whose PID is not a
+# live node process (port-independent; see scripts/clear-stale-vite-lock.mjs).
+# Best-effort: a failure here must not stop the launch.
+try { & node (Join-Path $PSScriptRoot "clear-stale-vite-lock.mjs") | Out-Null } catch {}
+
 $toStart = @()
 foreach ($svc in $services) {
     $pidPath = Join-Path $runDir "$($svc.Name).pid"
-    if (Test-PortListening $svc.Port) {
+    $portBusy = Test-PortListening $svc.Port
+    if ($portBusy) {
         if ($svc.Name -eq 'server') {
             $h = Get-ServedHealth $svc.Port $lanHttps
             if ($null -eq $h) {

@@ -1,0 +1,20 @@
+2026-12-04 14:56:27.568 [analysis] request received manuscript="mns_LLvMN31_Pf" model="qwen3.5:4b" fresh=true
+2026-12-04 14:56:27.644 [analysis] start manuscript="mns_LLvMN31_Pf" engine=local model="qwen3.5:4b"
+2026-12-04 14:56:27.668 [analysis] mns=mns_LLvMN31_Pf phase=0 Discarded cached progress — starting from scratch.
+2026-12-04 14:56:27.680 [analysis] mns=mns_LLvMN31_Pf phase=0 Manuscript: 657 words, 3,485 characters, 2 chapters
+2026-12-04 14:56:27.680 [analysis] mns=mns_LLvMN31_Pf phase=0 Estimated total time: ~21s (refined after stage 1)
+2026-12-04 14:56:27.681 [analysis] mns=mns_LLvMN31_Pf phase=0 Detecting cast chapter-by-chapter across 2 chapters via Ollama (qwen3.5:4b)…
+2026-12-04 14:56:27.681 [analysis] mns=mns_LLvMN31_Pf phase=0 Running 2 chapter cast-detections with up to 2 in parallel.
+2026-12-04 14:56:27.681 [analysis] mns=mns_LLvMN31_Pf phase=0 Chapter 1/2 cast — Chapter 1 (38 chars) via Ollama (qwen3.5:4b)…
+2026-12-04 14:56:27.681 [analysis] mns=mns_LLvMN31_Pf phase=0 Chapter 2/2 cast — Chapter One — The Knock (3,445 chars) via Ollama (qwen3.5:4b)…
+2026-12-04 14:56:27.681 [analysis] mns=mns_LLvMN31_Pf phase=1 Attributing 2 chapters with Ollama (qwen3.5:4b)…
+2026-12-04 14:56:27.681 [analysis] mns=mns_LLvMN31_Pf phase=1 Estimated stage time: ~17s (pre-flight estimate, refined after stage 1)
+2026-12-04 14:56:27.681 [analysis] mns=mns_LLvMN31_Pf phase=1 Running 2 chapters with up to 2 in parallel.
+2026-12-04 14:56:27.701 [analysis] mns=mns_LLvMN31_Pf phase=0 ❌ Chapter 2/2 cast FAILED — Chapter One — The Knock: Ollama http://127.0.0.1:18292 returned 500 Internal Server Error: {"error":"option \"num_keep\" must be of type integer"}
+2026-12-04 14:56:27.701 [analysis] mns=mns_LLvMN31_Pf phase=0 Continuing without chapter 2 in the cast roster (0s spent). Re-run analysis to retry.
+2026-12-04 14:56:27.703 [analysis] mns=mns_LLvMN31_Pf phase=0 ❌ Chapter 1/2 cast FAILED — Chapter 1: Ollama http://127.0.0.1:18292 returned 500 Internal Server Error: {"error":"option \"num_keep\" must be of type integer"}
+2026-12-04 14:56:27.703 [analysis] mns=mns_LLvMN31_Pf phase=0 Continuing without chapter 1 in the cast roster (0s spent). Re-run analysis to retry.
+2026-12-04 14:56:27.711 [analysis] mns=mns_LLvMN31_Pf phase=0 Cast detection: peaked at 2 concurrent analyzer calls (K=2). — app dispatched K=2-wide; if wall-clock didn't improve, Ollama is serving <K slots (raise OLLAMA_NUM_PARALLEL and/or lower num_ctx so K slots fit VRAM).
+2026-12-04 14:56:27.712 [analysis] mns=mns_LLvMN31_Pf phase=0 Phase 0 paused — 2 chapters still need cast detection (see ❌ lines above). Phase 1 won't start until every chapter has a roster — retry below or re-run analysis.
+2026-12-04 14:56:27.712 [analysis] mns=mns_LLvMN31_Pf phase=1 Attribution: peaked at 2 concurrent analyzer calls (K=2). — app dispatched K=2-wide; if wall-clock didn't improve, Ollama is serving <K slots (raise OLLAMA_NUM_PARALLEL and/or lower num_ctx so K slots fit VRAM).
+2026-12-04 14:56:27.712 [analysis] main run drained manuscript=mns_LLvMN31_Pf
