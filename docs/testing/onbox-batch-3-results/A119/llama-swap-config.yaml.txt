@@ -9,7 +9,7 @@ models:
   "qwen35-4b":
     cmd: |
       C:\Claude\llama-cpp\bin\llama-server.exe
-      -m C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-4943-20261204-032027\a119\gguf\Qwen3.5-4B-Q4_K_M.gguf
+      -m C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4943-20261204-032027\a119\gguf\Qwen3.5-4B-Q4_K_M.gguf
       --host 127.0.0.1 --port ${PORT}
       -c 24576
       -np 1
@@ -23,7 +23,7 @@ models:
   "qwen35-4b-reject":
     cmd: |
       C:\Claude\llama-cpp\bin\llama-server.exe
-      -m C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-4943-20261204-032027\a119\gguf\Qwen3.5-4B-Q4_K_M.gguf
+      -m C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4943-20261204-032027\a119\gguf\Qwen3.5-4B-Q4_K_M.gguf
       --host 127.0.0.1 --port ${PORT}
       -c 24576
       -np 1
@@ -31,14 +31,14 @@ models:
       -ctk q8_0 -ctv q8_0
       --device CUDA0 -sm none
       --jinja
-      --chat-template-file C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-4943-20261204-032027\a119\reject-template.jinja
+      --chat-template-file C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4943-20261204-032027\a119\reject-template.jinja
       -lv 5
     ttl: 0
 
   "qwen35-4b-ncap":
     cmd: |
       C:\Claude\llama-cpp\bin\llama-server.exe
-      -m C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-4943-20261204-032027\a119\gguf\Qwen3.5-4B-Q4_K_M.gguf
+      -m C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4943-20261204-032027\a119\gguf\Qwen3.5-4B-Q4_K_M.gguf
       --host 127.0.0.1 --port ${PORT}
       -c 24576
       -np 1

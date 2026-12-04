@@ -1,4 +1,4 @@
-$S = 'C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-4934-20261129-062200'
+$S = 'C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4934-20261129-062200'
 $Py = 'C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\.venv\Scripts\python.exe'
 $Api = 'http://127.0.0.1:8210'
 $Side = 'http://127.0.0.1:9130'

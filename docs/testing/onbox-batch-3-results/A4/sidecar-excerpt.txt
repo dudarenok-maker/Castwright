@@ -69,10 +69,10 @@ Traceback (most recent call last):
   File "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\main.py", line 13068, in synthesize
     result = await asyncio.to_thread(engine.synthesize, model, voice, text, language)
              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\dudar\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
+  File "C:\Users\you\AppData\Local\Programs\Python\Python312\Lib\asyncio\threads.py", line 25, in to_thread
     return await loop.run_in_executor(None, func_call)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\dudar\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+  File "C:\Users\you\AppData\Local\Programs\Python\Python312\Lib\concurrent\futures\thread.py", line 59, in run
     result = self.fn(*self.args, **self.kwargs)
              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   File "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\main.py", line 2548, in synthesize

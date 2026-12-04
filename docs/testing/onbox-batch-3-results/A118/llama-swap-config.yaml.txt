@@ -5,7 +5,7 @@ models:
   "qwen36-35b-a3b-q2":
     cmd: |
       C:\Claude\llama-cpp\bin\llama-server.exe
-      -m C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-4942-20261204-005431\gguf\Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf
+      -m C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4942-20261204-005431\gguf\Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf
       --host 127.0.0.1 --port ${PORT}
       -c 32768
       -np 1

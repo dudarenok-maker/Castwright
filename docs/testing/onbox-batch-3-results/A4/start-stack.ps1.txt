@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$scratch = 'C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-4934-20261129-062200'
+$scratch = 'C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4934-20261129-062200'
 $wt = 'C:\Claude\Projects\wt-onbox-batch-3'
 $env:USER_SETTINGS_FILE = Join-Path $scratch 'user-settings.json'
 $env:BROWSER = 'none'

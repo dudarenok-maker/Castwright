@@ -21,12 +21,12 @@ footprints: {"coqui":{"seed_mb":3584,"learned_mb":0,"sample_count":3},"qwen":{"s
 ballast launcher pid=64728 :: 17:49:54 allocated pid=45224 held_MiB=5100 own_view_free_MiB=102 total_MiB=8187
 17:49:57.748 [B ballast held] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=3392 torch_reserved_mb=1984 | nvidia-smi used,free=7335 MiB, 614 MiB | pytest_procs=2
 first keep-alive result:
-Get-Content: C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-4934-20261129-062200\run-B.ps1:32
+Get-Content: C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4934-20261129-062200\run-B.ps1:32
 Line |
   32 |      "first keep-alive result:"; Get-Content "$S\keepaliveB.log"
      |                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
      | Cannot find path
-     | 'C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-4934-20261129-062200\keepaliveB.log' because it
+     | 'C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4934-20261129-062200\keepaliveB.log' because it
      | does not exist.
 
 17:50:41.725 [B before Qwen audition] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=3392 torch_reserved_mb=1984 | nvidia-smi used,free=7335 MiB, 614 MiB | pytest_procs=2

@@ -6,5 +6,5 @@ pid=55084 ppid=45964 node.exe created=17:31:05 "C:\Program Files\nodejs\node.exe
 pid=63852 ppid=55084 node.exe created=17:31:05 "C:\Program Files\nodejs\node.exe" --require C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\tsx\dist\preflight.cjs --import file:///C:/Claude/Projects/wt-onbox-batch-3/server/node_modules/tsx/dist/loader.mjs --r
 pid=66832 ppid=63852 powershell.exe created=17:31:21 powershell.exe -ExecutionPolicy Bypass -NoProfile -File C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\start.ps1
 pid=57536 ppid=66832 python.exe created=17:31:22 "C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\.venv\Scripts\python.exe" -m uvicorn main:app --host 127.0.0.1 --port 9130
-pid=44964 ppid=57536 python.exe created=17:31:22 "C:\Users\dudar\AppData\Local\Programs\Python\Python312\python.exe" -m uvicorn main:app --host 127.0.0.1 --port 9130
+pid=44964 ppid=57536 python.exe created=17:31:22 "C:\Users\you\AppData\Local\Programs\Python\Python312\python.exe" -m uvicorn main:app --host 127.0.0.1 --port 9130
 pid=57736 ppid=63852 esbuild.exe created=17:35:33 C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\@esbuild\win32-x64\esbuild.exe --service=0.28.1 --ping
