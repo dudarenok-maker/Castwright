@@ -401,6 +401,14 @@ describe('endpointUnloadNotes — wording on the outside-usage path (#4995 revie
     expect(ordinary).toContain('Let that finish');
   });
 
+  it('a busy endpoint with a paused model says both: busy, and its unload requests were not sent again (#5026)', () => {
+    const both = new Map([['swap', { freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, paused: 1, busy: true }]]);
+    const note = endpointUnloadNotes('cuda:0', swap, noRecord, both, true).join(' ');
+    expect(note).toContain('was busy, so Castwright did not unload it');
+    expect(note).toContain('failed recently, so Castwright did not send those again');
+    expect(note).toContain('Unload URL');
+  });
+
   /* #5026 — two admissions 5 s apart on the injected clock. In the first, every model without an entry in `second`
      fails; the second admission therefore skips it, and the others answer as `second` says. Returns what the second
      admission learned. */

@@ -406,8 +406,11 @@ export function endpointUnloadNotes(
       ];
     }
     if (outcome && outcome.busy && outcome.freed === 0 && outcome.failed === 0 && outcome.notHeld === 0 && outcome.noModelFailed === 0) {
+      /* Busy for one model and paused for another: say both, or the failing Unload URL goes unmentioned. */
       return [
-        busyNote(e.name),
+        outcome.paused > 0
+          ? `${busyNote(e.name)} Its unload requests for another model failed recently, so Castwright did not send those again this time — check its Unload URL and that the server is answering.`
+          : busyNote(e.name),
       ];
     }
     if (outcome && outcome.paused > 0 && outcome.freed === 0 && outcome.failed === 0 && outcome.notHeld === 0) {
