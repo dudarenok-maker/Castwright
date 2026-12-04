@@ -44,8 +44,10 @@ const HOME_PATHS = [
   ),
   // Linux home
   new RegExp(`${NOT_PATH_CHAR}/home/${NAME}`, 'g'),
-  // Claude Code's projects folder name for a Windows home: C--Users-<n>-...
-  /[A-Za-z]--Users-([^-\s]+)-/g,
+  // Claude Code's projects folder name for a Windows home: C--Users-<n>-... or,
+  // for a session started in the home root itself, a bare C--Users-<n>. The name
+  // ends at a dash, separator, whitespace or quote, so a bare or quoted mention counts.
+  new RegExp(String.raw`[A-Za-z]--users-([^-\\/\s'"` + '`' + String.raw`]+)`, 'gi'),
 ];
 
 // %XX runs decoded once, so every URL-encoded spelling (any separator case,

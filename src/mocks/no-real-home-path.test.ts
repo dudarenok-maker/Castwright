@@ -38,6 +38,11 @@ describe('home-path matcher spellings', () => {
     ['lowercase-hex slash, no drive', '%2fUsers%2fbob'],
     ['lowercase-hex slash, lowercase users', '%2fusers%2fbob'],
     ['Claude projects folder name', 'C--Users-bob-AppData'],
+    ['Claude projects folder name, home root, bare', 'C--Users-bob'],
+    ['Claude projects folder name, home root, then separator', 'C--Users-bob\\<uuid>.jsonl'],
+    ['Claude projects folder name, lowercase', 'c--users-bob-x'],
+    ['Claude projects folder name, backticked', 'the `C--Users-bob` folder'],
+    ['Claude projects folder name, quoted', 'folder "C--Users-bob"'],
   ])('flags %s', (_label, text) => {
     expect(realHomeNameLengths(text).length).toBeGreaterThan(0);
   });
@@ -63,6 +68,11 @@ describe('home-path matcher spellings', () => {
     ['CI runner', '/home/runner/work'],
     ['CI runneradmin', 'C:\\Users\\runneradmin\\x'],
     ['Claude projects folder name, fake name', 'C--Users-you-AppData'],
+    ['Claude projects folder name, fake name, bare', 'C--Users-you'],
+    ['Claude projects folder name, fake name, backticked', 'the `C--Users-you` folder'],
+    ['Claude projects folder name, angle placeholder', 'C--Users-<name>-AppData'],
+    ['Claude projects folder name, angle placeholder, bare', 'C--Users-<name>'],
+    ['Claude projects folder name, lowercase fake name', 'c--users-you-x'],
   ])('allows %s', (_label, text) => {
     expect(realHomeNameLengths(text)).toEqual([]);
   });
