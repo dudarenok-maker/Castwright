@@ -25,8 +25,9 @@
    signal, so one chapter's abort (e.g. its stall watchdog) rejects only that chapter. The one
    exception is the LAST waiter: when every chapter waiting on the flight has aborted (the user
    paused), nobody wants its answer, so the flight is aborted too — its signal reaches
-   `withCapacityRetry` and the levers, and no further sidecar or lever request starts (one
-   already in flight finishes). Cost when the tier is already loaded: one `GET /health` per
+   `withCapacityRetry` and the levers, and no further sidecar or lever request starts, and an endpoint
+   POST or sidecar request already in flight is cut by the same signal (only an Ollama eviction already under
+   way, which takes no signal, or a capacity read runs to completion). Cost when the tier is already loaded: one `GET /health` per
    chapter start (shared by concurrent starters). */
 
 import {

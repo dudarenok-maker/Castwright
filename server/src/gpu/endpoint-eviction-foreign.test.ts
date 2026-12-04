@@ -307,6 +307,50 @@ describe('evictEndpointsOnDevice — a POST cut short by the phase budget is not
     expect(out.attempted).toBe(2);
   });
 
+  describe('each half of the clipped-POST test is needed', () => {
+    const run = async (fetch: (...a: never[]) => Promise<never>, clock: { v: number }) => {
+      const outcomes = new Map();
+      const attempted = new Set<string>();
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await evictEndpointsOnDevice('cuda:0', {
+        fetch: fetch as never,
+        settings: () => settings([ep('e1', 'cuda:0', PER_MODEL)]),
+        servedModels: () => ['a'],
+        isEndpointBusy: idle,
+        endpointOutcomes: outcomes,
+        attemptedEndpoints: attempted,
+        outsideUsage: { allowAny: false },
+        limits: { deadline: 1_000 + 5_000, now: () => clock.v }, // 5 s left: the POST's timeout is clipped
+      });
+      return { failed: outcomes.get('e1')?.failed ?? 0, slots: attempted.size };
+    };
+
+    it('a timeout-shaped error is enough even when the injected clock is short of the deadline', async () => {
+      const clock = { v: 1_000 };
+      const r = await run(async () => {
+        throw new DOMException('timeout', 'TimeoutError');
+      }, clock);
+      expect(r).toEqual({ failed: 0, slots: 0 });
+    });
+
+    it('a plain error is enough once the clock is at the deadline (the timeout fired but its error was wrapped)', async () => {
+      const clock = { v: 1_000 };
+      const r = await run(async () => {
+        clock.v += 5_000;
+        throw new Error('fetch failed');
+      }, clock);
+      expect(r).toEqual({ failed: 0, slots: 0 });
+    });
+
+    it('a plain error well before the deadline is still a failure (a refused connection is the endpoint own)', async () => {
+      const clock = { v: 1_000 };
+      const r = await run(async () => {
+        throw new Error('connect ECONNREFUSED');
+      }, clock);
+      expect(r).toEqual({ failed: 1, slots: 1 });
+    });
+  });
+
   it('without the limits option a hanging POST is still a failure (today)', async () => {
     const fetch = vi.fn(async () => {
       throw new DOMException('timeout', 'TimeoutError');
