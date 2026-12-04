@@ -1,7 +1,8 @@
-/* #4321 step 12 (spec 2026-11-13-chapter-take-lifecycle-design.md §5.A "Scoring", R7-8) —
-   generation's scoring writes: a finalized chapter's attempted marker is written only
-   while its committed take is still live, and neither it nor the score pass's spans run
-   the audio model-key backfill. Runs against a real temp workspace. */
+/* #4321 steps 12 and 13 (spec 2026-11-13-chapter-take-lifecycle-design.md §5.A "Scoring",
+   R7-8) — generation's scoring writes: a finalized chapter's attempted marker is written
+   only while its committed take is still live, neither it nor the score pass's spans run
+   the audio model-key backfill, and a mid-pass take change re-runs the pass at most once
+   per trigger. Runs against a real temp workspace. */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,15 +11,38 @@ import { join } from 'node:path';
 import type * as Aggregate from '../audio/render-integrity/aggregate.js';
 import type * as Scan from '../workspace/scan.js';
 
-/* `scoreBook` is the real one unless a test stubs it. */
-const scoring = vi.hoisted(() => ({ stub: false, calls: 0 }));
+/* `scoreBook` is the real one unless a test stubs it. `midPass` runs inside a real pass,
+   after its reads and before its verdict spans; `passes` records what each pass was asked. */
+const scoring = vi.hoisted(() => ({
+  stub: false,
+  calls: 0,
+  midPass: null as null | ((pass: number) => void | Promise<void>),
+  passes: [] as { justFinalized: string[]; runModelKey: string | undefined }[],
+}));
 vi.mock('../audio/render-integrity/aggregate.js', async (importOriginal) => {
   const actual = await importOriginal<typeof Aggregate>();
   return {
     ...actual,
     scoreBook: async (...args: Parameters<typeof Aggregate.scoreBook>) => {
       scoring.calls += 1;
-      if (!scoring.stub) return actual.scoreBook(...args);
+      const pass = scoring.calls;
+      const [bookDir, chapters, justFinalized, opts] = args;
+      const slugs = [...(justFinalized ?? [])];
+      scoring.passes.push({ justFinalized: slugs, runModelKey: opts?.runModelKey });
+      if (!scoring.stub) {
+        let hooked: void | Promise<void>;
+        return actual.scoreBook(bookDir, chapters, slugs, {
+          ...opts,
+          onRosterKnown: (total) => {
+            opts?.onRosterKnown?.(total);
+            hooked = scoring.midPass?.(pass);
+          },
+          commit: async (fn) => {
+            await hooked;
+            return opts!.commit!(fn);
+          },
+        });
+      }
       return { usedQwenTiers: { keep06: false, keep17: false }, mismatchCount: 0 };
     },
   };
@@ -64,6 +88,8 @@ afterAll(() => {
 beforeEach(() => {
   scoring.stub = false;
   scoring.calls = 0;
+  scoring.midPass = null;
+  scoring.passes = [];
   backfills.count = 0;
   const real = config.configValue;
   vi.spyOn(config, 'configValue').mockImplementation(((key: string) =>
@@ -72,6 +98,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  generation.__setPostAuditionReconcileForTests(null);
   vi.restoreAllMocks();
 });
 
@@ -205,5 +232,101 @@ describe("scoring's spans are backfill-free (R7-8)", () => {
     await finalize(finalized, TAKE_A);
     expect(marker(finalized)).toBe(true);
     expect(backfills.count).toBe(registration);
+  });
+});
+
+/* A later commit lands: the chapter's files now belong to another take. */
+function replaceTake(book: Book, takeId: string, parts = ['segments', 'embeddings']): void {
+  for (const part of parts) {
+    const path = join(book.dir, 'audio', `${SLUG}.${part}.json`);
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), takeId }));
+  }
+}
+
+/* The takes keep changing under the first `MOVING_PASSES` passes only, so a pass that
+   re-arms without bound still settles, and shows as too many passes rather than a hang. */
+const MOVING_PASSES = 4;
+const takeOfPass = (pass: number) => String(pass).repeat(16);
+
+describe('the score re-run bound (#4321)', () => {
+  const trigger = (book: Book) => ({
+    source: 'partial' as const,
+    bookId: book.id,
+    bookDir: book.dir,
+    chapters: book.chapters,
+    justFinalizedSlugs: [] as string[],
+  });
+
+  it('re-runs a pass once for a mid-pass mismatch, naming the mismatched chapters at its run key', async () => {
+    const book = await newBook();
+    scoring.midPass = (pass) => {
+      if (pass === 1) replaceTake(book, takeOfPass(pass));
+    };
+    await generation.triggerScoring({ ...trigger(book), runModelKey: 'qwen3-tts-0.6b' });
+    await generation.__awaitScoringSettled(book.id);
+    expect(scoring.passes).toEqual([
+      { justFinalized: [], runModelKey: 'qwen3-tts-0.6b' },
+      { justFinalized: [SLUG], runModelKey: 'qwen3-tts-0.6b' },
+    ]);
+    expect(verdicts(book)).toBe(true);
+  });
+
+  it('does not re-arm when the mismatch-requested re-run mismatches again', async () => {
+    const book = await newBook();
+    scoring.midPass = (pass) => {
+      if (pass <= MOVING_PASSES) replaceTake(book, takeOfPass(pass));
+    };
+    await generation.triggerScoring(trigger(book));
+    await generation.__awaitScoringSettled(book.id);
+    expect(scoring.calls).toBe(2);
+  });
+
+  it('does not re-arm for embeddings and segments that stay of different takes', async () => {
+    const book = await newBook();
+    replaceTake(book, TAKE_B, ['embeddings']);
+    await generation.triggerScoring(trigger(book));
+    await generation.__awaitScoringSettled(book.id);
+    expect(scoring.calls).toBe(1);
+    expect(verdicts(book)).toBe(false);
+  });
+
+  it('does not re-arm for a chapter skipped because a journal names it', async () => {
+    const book = await newBook();
+    scoring.midPass = () => {
+      writeFileSync(join(book.dir, 'audio', `${SLUG}.take-journal.cccccccccccccccc.json`), '{}');
+    };
+    await generation.triggerScoring(trigger(book));
+    await generation.__awaitScoringSettled(book.id);
+    expect(scoring.calls).toBe(1);
+    expect(verdicts(book)).toBe(false);
+  });
+
+  it('re-arms again once a real trigger merges into the queued mismatch re-run', async () => {
+    const book = await newBook();
+    scoring.midPass = (pass) => {
+      if (pass <= MOVING_PASSES) replaceTake(book, takeOfPass(pass));
+    };
+    /* The first pass's own reconcile runs after it has queued its re-run. */
+    let merged = 0;
+    generation.__setPostAuditionReconcileForTests(async () => {
+      merged += 1;
+      await generation.triggerScoring(trigger(book));
+      return true;
+    });
+    await generation.triggerScoring({ ...trigger(book), source: 'render', keep: { keep06: true, keep17: false } });
+    await generation.__awaitScoringSettled(book.id);
+    expect(merged).toBe(1);
+    expect(scoring.calls).toBe(3);
+  });
+
+  it('leaves a real trigger that was queued first able to re-arm', async () => {
+    const book = await newBook();
+    scoring.midPass = async (pass) => {
+      if (pass === 1) await generation.triggerScoring(trigger(book));
+      if (pass <= MOVING_PASSES) replaceTake(book, takeOfPass(pass));
+    };
+    await generation.triggerScoring(trigger(book));
+    await generation.__awaitScoringSettled(book.id);
+    expect(scoring.calls).toBe(3);
   });
 });

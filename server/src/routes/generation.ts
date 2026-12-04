@@ -176,7 +176,11 @@ interface PendingScoringPass {
   runModelKey: TtsModelKey | undefined;
   /** Keyed by the ref's own identity, so merged triggers name a chapter once. */
   justFinalizedChapters: Map<string, ChapterRef>;
+  /** The triggers merged into the entry; empty for a mismatch-requested re-run. */
   sources: Set<ScoringSource>;
+  /** #4321 — only a mid-pass take mismatch asked for this entry, so its pass asks for no
+      further one. A trigger merging in clears it: new triggers always re-arm. */
+  mismatchRequested: boolean;
 }
 
 /* Per book, oldest first, one entry per distinct `runModelKey` (the resume route's absent
@@ -344,6 +348,8 @@ interface ScoringPass {
   /** Called as the pass starts, before its auditions; null for a pass that never
       reconciles. */
   atStart: (() => PostAudition) | null;
+  /** #4321 — see `PendingScoringPass`. */
+  mismatchRequested: boolean;
 }
 
 /* Hardening: re-assert Qwen tier hygiene AFTER a render's audition pass. The
@@ -468,25 +474,35 @@ function atStartReconcile(trigger: ScoringTrigger): ScoringPass['atStart'] {
 const chapterRefKey = (ref: ChapterRef): string =>
   'uuid' in ref ? `uuid:${ref.uuid}` : `chapter:${ref.id}:${ref.slug}`;
 
-/** Merge a trigger into its book's pending entry of the same run key, or append one. */
-function queueScoringTrigger(trigger: ScoringTrigger): void {
-  const queue = pendingScoring.get(trigger.bookId) ?? [];
-  pendingScoring.set(trigger.bookId, queue);
-  let entry = queue.find((e) => e.runModelKey === trigger.runModelKey);
+/** The book's pending entry of this run key; a new one, marked `mismatchRequested` as
+    given, is appended when there is none. */
+function pendingEntry(
+  bookId: string,
+  runModelKey: TtsModelKey | undefined,
+  mismatchRequested: boolean,
+): PendingScoringPass {
+  const queue = pendingScoring.get(bookId) ?? [];
+  pendingScoring.set(bookId, queue);
+  let entry = queue.find((e) => e.runModelKey === runModelKey);
   if (!entry) {
-    entry = {
-      runModelKey: trigger.runModelKey,
-      justFinalizedChapters: new Map(),
-      sources: new Set(),
-    };
+    entry = { runModelKey, justFinalizedChapters: new Map(), sources: new Set(), mismatchRequested };
     queue.push(entry);
   }
-  entry.sources.add(trigger.source);
-  for (const slug of trigger.justFinalizedSlugs) {
-    const chapter = trigger.chapters.find((c) => c.slug === slug);
+  return entry;
+}
+
+/** Add the chapters these slugs name to a pending entry. */
+function addPendingChapters(
+  bookId: string,
+  entry: PendingScoringPass,
+  slugs: Iterable<string>,
+  chapters: ScoringChapter[],
+): void {
+  for (const slug of slugs) {
+    const chapter = chapters.find((c) => c.slug === slug);
     if (!chapter) {
       console.warn(
-        `[generation] queued score pass for ${trigger.bookId}: no chapter has the slug ${slug}; skipped`,
+        `[generation] queued score pass for ${bookId}: no chapter has the slug ${slug}; skipped`,
       );
       continue;
     }
@@ -495,6 +511,25 @@ function queueScoringTrigger(trigger: ScoringTrigger): void {
       : { id: chapter.id, slug: chapter.slug };
     entry.justFinalizedChapters.set(chapterRefKey(ref), ref);
   }
+}
+
+/** Merge a trigger into its book's pending entry of the same run key, or append one. */
+function queueScoringTrigger(trigger: ScoringTrigger): void {
+  const entry = pendingEntry(trigger.bookId, trigger.runModelKey, false);
+  entry.mismatchRequested = false;
+  entry.sources.add(trigger.source);
+  addPendingChapters(trigger.bookId, entry, trigger.justFinalizedSlugs, trigger.chapters);
+}
+
+/* #4321 — chapters whose take changed mid-pass had their writes dropped: queue them again
+   at the pass's own run key. An entry a trigger already queued there keeps its re-arm. */
+function queueMismatchRerun(
+  bookId: string,
+  runModelKey: TtsModelKey | undefined,
+  slugs: string[],
+  chapters: ScoringChapter[],
+): void {
+  addPendingChapters(bookId, pendingEntry(bookId, runModelKey, true), slugs, chapters);
 }
 
 /** The slugs a queued entry's chapters have now: by `uuid`, else by `id` and `slug`. */
@@ -527,7 +562,9 @@ function startQueuedScoringPass(bookId: string): void {
   if (queue?.length === 0) pendingScoring.delete(bookId);
   if (!next) return;
   console.log(
-    `[generation] starting a queued score pass for ${bookId} (${[...next.sources].join(', ')})`,
+    `[generation] starting a queued score pass for ${bookId} (${
+      [...next.sources].join(', ') || 'take mismatch'
+    })`,
   );
   void startScoringPass(bookId, {
     runModelKey: next.runModelKey,
@@ -536,6 +573,7 @@ function startQueuedScoringPass(bookId: string): void {
       justFinalizedSlugs: currentSlugs(bookId, next.justFinalizedChapters.values(), current),
     }),
     atStart: null,
+    mismatchRequested: next.mismatchRequested,
   });
 }
 
@@ -585,6 +623,10 @@ function startScoringPass(bookId: string, pass: ScoringPass): Promise<unknown> {
         });
       },
     });
+    /* #4321 — a mismatch-requested re-run never asks for another: a chain re-arms once. */
+    if (!pass.mismatchRequested && result.casMismatchedSlugs) {
+      queueMismatchRerun(bookId, pass.runModelKey, result.casMismatchedSlugs, chapters);
+    }
     broadcastToBook(bookId, {
       type: 'scoring_complete',
       charactersChecked: finalCharactersChecked,
@@ -643,6 +685,7 @@ export async function triggerScoring(trigger: ScoringTrigger): Promise<void> {
       justFinalizedSlugs: trigger.justFinalizedSlugs,
     }),
     atStart: atStartReconcile(trigger),
+    mismatchRequested: false,
   });
   await registration.then(
     () => undefined,
