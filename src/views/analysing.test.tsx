@@ -3586,6 +3586,33 @@ describe('AnalysingView — failed-chapter retry', () => {
       expect(within(bar).getByTestId('phase-model-chip-0').textContent).toContain('Qwen3.5 4B');
       expect(within(bar).getByTestId('phase-model-chip-0').textContent).not.toContain('Gemma');
     });
+
+    /* #5156: the Retry's model must not reach a main-run card the main run has not reported. */
+    it('after a Retry ends, a resumed main run never shows the Retry model on a card it has not reported', async () => {
+      await renderPausedAtPhase1();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /retry chapter/i }));
+      });
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 0, progress: 1, model: 'gemma-4-26b-a4b-it' });
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 1, progress: 0.1, model: 'gemma-4-26b-a4b-it' });
+      });
+      expect(cardChipText(1)).toContain('Gemma 4 26B');
+      await act(async () => {
+        resolveSubset!({ characters: [], phases: [] } as never);
+      });
+      const resumeBtn = await screen.findByRole('button', { name: /resume analysis|start analysis/i });
+      capturedOpts = undefined;
+      await act(async () => {
+        fireEvent.click(resumeBtn);
+      });
+      await waitFor(() => expect(capturedOpts).toBeDefined());
+      act(() => {
+        capturedOpts!.onPhase!({ phaseId: 0, progress: 0.2, model: 'qwen3.5:4b' });
+      });
+      expect(cardChipText(1)).not.toContain('Gemma');
+      expect(cardChipText(1)).toContain('Starting');
+    });
   });
 
   /* #5156 owner ruling (b) — while a per-chapter Retry is live, a FINISHED card
@@ -3672,6 +3699,17 @@ describe('AnalysingView — failed-chapter retry', () => {
       expect(cardChip(0)).toHaveAttribute('data-phase-state', 'done');
       expect(cardChip(0).textContent).toContain('Gemini 3.1 Flash Lite');
       expect(cardChip(0).textContent).not.toContain('Starting');
+    });
+
+    it('R3: during a Retry the live and pending cards with no model still read "Starting…"', async () => {
+      await renderPausedWithNoMainModel();
+      expect(cardChip(0).textContent).toContain('Starting');
+      expect(cardChip(1).textContent).toContain('Starting');
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 0, progress: 0.3 });
+      });
+      expect(cardChip(0).textContent).toContain('Starting');
+      expect(cardChip(1).textContent).toContain('Starting');
     });
   });
 
