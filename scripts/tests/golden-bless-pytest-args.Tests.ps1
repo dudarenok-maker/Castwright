@@ -99,18 +99,18 @@ Describe 'Get-GoldenBlessPytestArgs' {
 }
 
 # Get-GoldenSplitPytestArgs -- #5007 step 1 of 2 (task #5038). The instruct
-# golden must run in its own pytest process: in today's single process the
-# Whisper content check and the Kokoro goldens load first and slow the
-# instruct golden's measured throughput by 20 to 30%, enough to refuse a
-# routine --bless on tolerances.rtf_max (#5007 measurements table). These
-# cases pin the split EXACTLY, the same full-argv way as above: the split
-# is by TEST PATH ONLY -- Rest is the normal argv plus
-# `--ignore=<TestsDir>\test_instruct_golden.py` at the end, Instruct is
-# the normal argv with element 0 (the tests dir) replaced by the instruct
-# golden's file -- and any caller -k, separate `-k EXPR` or attached
-# `-kEXPR`, is carried into BOTH halves exactly once, never rewritten or
-# combined, because both halves are built by Get-GoldenBlessPytestArgs
-# itself.
+# golden runs in its own pytest process: in a single process, as the runner
+# did before #5007, the Whisper content check and the Kokoro goldens loaded
+# first and slowed the instruct golden's measured throughput by 20 to 30%,
+# enough to refuse a routine --bless on tolerances.rtf_max (#5007
+# measurements table). These cases pin the split EXACTLY, the same
+# full-argv way as above: the split is by TEST PATH ONLY -- Rest is the
+# base argv plus `--ignore=<TestsDir>\test_instruct_golden.py` at the end,
+# Instruct is the base argv with element 0 (the tests dir) replaced by the
+# instruct golden's file -- and any caller -k, separate `-k EXPR` or
+# attached `-kEXPR`, is carried into BOTH halves exactly once, never
+# rewritten or combined, because both halves are built by
+# Get-GoldenBlessPytestArgs itself.
 
 Describe 'Get-GoldenSplitPytestArgs' {
     BeforeAll {
