@@ -485,11 +485,17 @@ the tier this run is about to keep.
   keeps only the full-cast fall-back at the request's engine and key. Under a
   Coqui request, a character cloned on both with no eligible engine of their own
   reads as Coqui there, while the entry's own POST (at its session model) may
-  retarget them to Qwen, so that case can still cost one reload. What
-  "unknown" should mean for it (for example, the union of the cast forced at
-  every eligible engine) is an owner decision, filed as
-  [#4989](https://github.com/dudarenok-maker/Castwright/issues/4989). A parked unknown
+  retarget them to Qwen, so that case can still cost one reload. That is the
+  decision of record, not an open question: "unknown" for such an entry means
+  today's behaviour, the full-cast fall-back at the request's engine and Qwen
+  key, with the one model reload an engine or tier switch at dispatch may cost
+  accepted in exchange for the smaller VRAM footprint (option (a), owner
+  decision 2026-12-04,
+  [#4989](https://github.com/dudarenok-maker/Castwright/issues/4989)). A parked unknown
   entry also holds the full cast's tiers for as long as it stays parked.
+  *2026-12-04 (#4989): closes what "unknown" should mean for an unstamped
+  entry; keep today's behaviour, reload cost accepted for the smaller VRAM
+  footprint.*
   *2026-11-28 (#4587): replaces the accepted residual that applied the forcing
   once, at the request's engine.*
 - **The inter-chapter gap.** Another book's reconcile in the gap evicts this
