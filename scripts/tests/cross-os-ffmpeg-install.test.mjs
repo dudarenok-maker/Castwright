@@ -734,9 +734,9 @@ for (const path of new Set([...COMPOSITE_CALLERS, ...WINDOWS_FFMPEG_WORKFLOWS]))
 // #3696: the macOS + Windows cross-os-verify matrix runs the full
 // verify:quick (test:all) + build (cross-os.yml also audits). Windows' Verify
 // step grew from 10.8 to 17.8 min (job 12.8 -> ~20.3 min); run 38498989695 was
-// cancelled at 20m07s by the old 20-min cap. 30 was verify.yml's windows-tests
-// cap (now 45, #5225); these legs keep the old 30 as their floor -- it is not a measurement.
-const CROSS_OS_VERIFY_MIN_TIMEOUT = 30;
+// cancelled at 20m07s by the old 20-min cap. These legs stay level with
+// verify.yml's windows-tests cap, now 45 (#5225).
+const CROSS_OS_VERIFY_MIN_TIMEOUT = 45;
 
 // Parsed (not text-sliced) so a comment or reordering near a job key can never
 // make the cap be read from a neighbouring job.
@@ -756,16 +756,16 @@ for (const path of WORKFLOWS) {
     const cap = jobTimeout(path, 'cross-os-verify');
     assert.ok(
       cap >= CROSS_OS_VERIFY_MIN_TIMEOUT,
-      `cross-os-verify timeout-minutes is ${cap}, below the ${CROSS_OS_VERIFY_MIN_TIMEOUT}-min floor (verify.yml's windows-tests cap) (#3696)`,
+      `cross-os-verify timeout-minutes is ${cap}, below the ${CROSS_OS_VERIFY_MIN_TIMEOUT}-min floor (level with verify.yml's windows-tests cap) (#3696, #5225)`,
     );
   });
 }
 
 // #3696: release.yml's Ubuntu `verify` leg runs the full `npm run verify`
 // (incl. e2e/a11y/build) serially. v1.14.0 (run 30049534151) took 25m14s and
-// the Ubuntu work has grown ~34% since, so a 30-min cap would cancel the next
-// release after the tag is pushed, skipping companion-apk-build + publish.
-const RELEASE_VERIFY_MIN_TIMEOUT = 45;
+// run 43375535330 took 43.3 min, so a 45-min cap would cancel the next release
+// after the tag is pushed, skipping companion-apk-build + publish.
+const RELEASE_VERIFY_MIN_TIMEOUT = 60;
 
 test(`release.yml: verify job timeout-minutes is >= ${RELEASE_VERIFY_MIN_TIMEOUT} (#3696)`, () => {
   const cap = jobTimeout(resolve(repoRoot, '.github', 'workflows', 'release.yml'), 'verify');
