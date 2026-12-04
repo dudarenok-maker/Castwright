@@ -5,7 +5,9 @@
 // silently: on 2026-07-28 the glance table read `E = 5` against a body with
 // 7 rows, and `31 owed` against a body totalling 35 — under-reporting
 // outstanding debt by four rows for weeks. See the register's own header
-// and CLAUDE.md Before-shipping checklist step 3.
+// and CLAUDE.md Before-shipping checklist step 3. Since #3398 the default run
+// also requires each live-view row to mirror its register row's Owed items,
+// dates and issue/PR numbers.
 //
 // Any tightening of `checkRegister` is retro-applied to `origin/main`'s copy of
 // the register, because `resolveBaselineGroups` runs the CURRENT checker over
@@ -314,14 +316,14 @@ export function parseAllRowHeadings(strippedText) {
   return found;
 }
 
-// #2599/A41: per-row content hashing for `--against-published`. Row PROSE is
-// not expected to be word-for-word identical between the markdown register
-// and its hand-authored HTML twin — they are deliberately different
-// documents that only have to agree on structure (this file's own header;
-// `checkLiveView`'s 'both'-direction comment) — so hashing markdown text
-// against HTML text produces a mismatch for nearly every row even in a
-// healthy, nothing-wrong state (confirmed against this repo's own committed
-// register + live view while building this check). The two documents that
+// #2599/A41: per-row content hashing for `--against-published`. Whole-row PROSE
+// is not expected to be word-for-word identical between the markdown register
+// and its hand-authored HTML twin: they are deliberately different documents.
+// Since #3398, though, each row's Owed items, dates and issue/PR numbers must
+// match, checked by `compareRegisterToLiveView` in the default run. Hashing
+// markdown text against HTML text would still produce a mismatch for nearly
+// every row even in a healthy, nothing-wrong state (confirmed against this
+// repo's own committed register + live view while building this check). The two documents that
 // ARE supposed to carry byte-for-byte the same row content are the TRACKED
 // `docs/testing/onbox-acceptance-register-live-view.html` and whatever is
 // actually live: "the published page IS the tracked live-view.html's own
@@ -456,25 +458,33 @@ const MIRROR_BLOCK_TAGS = /<\/?(?:p|br|div|ul|ol|li|summary|details)(?=[\s/>])[^
 const MIRROR_INLINE_TAGS = /<\/?(?:a|b|strong|em|i|code|span|sup|sub|kbd|pre|s|del|u)(?=[\s/>])[^<>]*>/gi;
 const MARKDOWN_LINK = /\[((?:[^[\]]|\[[^[\]]*\])*)\]\((?:[^()\s]|\([^()\s]*\))*\)/g;
 
+// A page `<code>` element (group 1) or a markdown backtick span (group 3),
+// whichever starts first. A backtick span does not cross a blank line.
+const CODE_SPAN =
+  /<code(?=[\s>])[^<>]*>([\s\S]*?)<\/code\s*>|(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n)[\s\S])*?)(?<!`)\2(?!`)/gi;
+
+const stripMirrorTags = (text) => text.replace(MIRROR_BLOCK_TAGS, ' ').replace(MIRROR_INLINE_TAGS, '');
+
 // Reduces markdown or HTML to the same comparable text.
 export function normaliseMirrorText(source) {
-  const marked = source
-    .replace(/<\/?code(?=[\s>])[^<>]*>/gi, '`')
-    .replace(MIRROR_BLOCK_TAGS, ' ')
-    .replace(MIRROR_INLINE_TAGS, '')
-    .replace(MARKDOWN_LINK, '$1');
-  // Odd segments are code spans, where `*` and `_` are literal.
-  const unmarked = marked
-    .split('`')
-    .map((part, i) =>
-      i % 2 === 1
-        ? part
-        : part
-            .replace(/\*|~~/g, '')
-            .replace(/(?<![\p{L}\p{N}])_(?=\S)([^_]*?[^_\s])_(?![\p{L}\p{N}])/gu, '$1'),
-    )
-    .join('');
+  // Code spans come out first and are put back last. A register span is literal
+  // (tags and entities included); the page has to escape those characters, so
+  // only its spans are decoded.
+  const spans = [];
+  const held = source.replace(CODE_SPAN, (match, pageCode, ticks, registerCode) => {
+    spans.push(
+      pageCode === undefined
+        ? registerCode.replace(/^ ([\s\S]*\S[\s\S]*) $/, '$1')
+        : decodeHtmlEntities(stripMirrorTags(pageCode)),
+    );
+    return `\u{E000}${spans.length - 1}\u{E001}`;
+  });
+  const unmarked = stripMirrorTags(held)
+    .replace(MARKDOWN_LINK, '$1')
+    .replace(/\*|~~/g, '')
+    .replace(/(?<![\p{L}\p{N}])_(?=\S)([^_]*?[^_\s])_(?![\p{L}\p{N}])/gu, '$1');
   return decodeHtmlEntities(unmarked)
+    .replace(/\u{E000}(\d+)\u{E001}/gu, (match, index) => spans[Number(index)])
     .replace(/[‘’‚‛]/g, "'")
     .replace(/[“”„‟]/g, '"')
     .replace(/[‐‑‒–—―−]/g, '-')
@@ -487,6 +497,9 @@ const MD_ROW_HEADING = /^### ((?:BLK|[A-Z])\d+)(?=\s|$)/;
 const MD_UNCONFIRMED_BULLET = /^- \*\*(UNC\d+)(?=\s|\*)/;
 const MD_OWED_LABEL = /^\*\*Owed\s*(?:\([^*]*\))?\s*:?\*\*/;
 const MD_LIST_ITEM = /^(?:[-*+]|\d+[.)])\s+(.*)$/;
+// A block that starts at column 0 ends the list item above it, blank line or
+// not: block quote, heading, fence, HTML comment, thematic break.
+const MD_ENDS_ITEM = /^(?:>|#{1,6}(?:\s|$)|```|~~~|<!--|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
 
 // The top-level list items between the `**Owed…**` label and the next bold
 // label, or null when the row has no label.
@@ -502,11 +515,12 @@ function markdownOwedItems(lines) {
       afterBlank = true;
       continue;
     }
-    const item = line.match(MD_LIST_ITEM);
+    const ends = MD_ENDS_ITEM.test(line);
+    const item = ends ? null : line.match(MD_LIST_ITEM);
     if (item) {
       items.push(item[1].trim());
       open = true;
-    } else if (open && (/^\s/.test(line) || !afterBlank)) {
+    } else if (!ends && open && (/^\s/.test(line) || !afterBlank)) {
       const rest = line.trim();
       items[items.length - 1] += ` ${rest.match(MD_LIST_ITEM)?.[1] ?? rest}`;
     } else {
@@ -3294,7 +3308,8 @@ function runCheckOnboxRegisterCli() {
   // explicitly -- that is CI's comparison. Un-merged, the result mixes main's
   // changes with yours; see the header comment on resolveStampedSinceBaseline.
   // #3398: report only. Lists where a live-view row does not mirror its
-  // register row, and exits 0 whatever it finds.
+  // register row, and exits 0 whatever it finds. The default run below fails on
+  // the same findings.
   if (process.argv.includes('--mirror-report')) {
     if (process.argv.length > 3) {
       console.error('--mirror-report takes no other arguments. Run it on its own.');
@@ -4121,15 +4136,23 @@ function runCheckOnboxRegisterCli() {
     parseLiveViewRowBodies(stripHtmlComments(liveViewHtml)).errors,
   );
 
+  // #3398: each live-view row mirrors its register row's Owed items, dates and
+  // issue/PR numbers.
+  const mirrorFailed = report(
+    `${LIVE_VIEW} rows do not mirror ${REGISTER}`,
+    compareRegisterToLiveView(text, liveViewHtml).map((f) => `Row ${f.id}: ${f.kind}: ${f.detail}`),
+  );
+  const failed = registerFailed || liveViewFailed || rowMarkupFailed || mirrorFailed;
+
   // Same silent-success gap as --against-published above, closed the same
   // way: a broken `invokedAsCli` and a genuine pass both used to read as
   // "exit 0, no output" — indistinguishable to a test asserting only on the
   // exit code.
-  if (!registerFailed && !liveViewFailed && !rowMarkupFailed) {
+  if (!failed) {
     console.log(`check:onbox-register: OK — ${REGISTER} and ${LIVE_VIEW} agree.`);
   }
 
-  if (registerFailed || liveViewFailed || rowMarkupFailed) throw new CliExitError(1);
+  if (failed) throw new CliExitError(1);
 }
 
 if (isDirectlyInvoked(import.meta.url)) {

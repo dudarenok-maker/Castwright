@@ -2,13 +2,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   compareRegisterToLiveView,
   normaliseMirrorText,
   parseLiveViewRowMirrors,
   parseRegisterRowBodies,
 } from '../check-onbox-register.mjs';
-import { CLI_PATH, item } from './check-onbox-register-test-support.mjs';
+import {
+  CLI_PATH,
+  buildRowContentLiveView,
+  buildSingleGroupRegister,
+  item,
+  withCliRepo,
+  PROV_LIVE,
+  PROV_REGISTER,
+} from './check-onbox-register-test-support.mjs';
 
 const mdRow = (id, body) => `## Group A — box\n\n### ${id} · Thing (#12)\n\n${body}\n\n---\n`;
 const htmlRow = (id, body) =>
@@ -147,4 +157,88 @@ test('mirror: --mirror-report refuses to be combined with another flag', () => {
   });
   assert.equal(run.status, 1);
   assert.match(run.stderr, /--mirror-report takes no other arguments/);
+});
+
+// Shaped like row A30: a `> …` block quote directly after the last Owed bullet.
+test('mirror: a block quote directly after the last Owed bullet is not part of it', () => {
+  const md = [
+    '**Owed:**',
+    '',
+    '- First.',
+    '- If practical, force a swap-step failure',
+    '  and read the log.',
+    '> **Known limitation (#2583):** the swap step is not retried.',
+    '> A second quoted line.',
+    '',
+    '**Setup:** a box.',
+  ].join('\n');
+  assert.deepEqual(parseRegisterRowBodies(mdRow('A101', md)).get('A101').owed, [
+    'First.',
+    'If practical, force a swap-step failure and read the log.',
+  ]);
+});
+
+test('mirror: a heading, fence or thematic break at column 0 also ends an Owed item', () => {
+  for (const ender of ['#### Notes', '***', '___', '<!-- note -->']) {
+    const row = parseRegisterRowBodies(mdRow('A101', `**Owed:**\n\n- one\n${ender}\ntail`)).get('A101');
+    assert.deepEqual(row.owed, ['one'], ender);
+  }
+});
+
+// Shaped like row A127: literal markup and an entity inside register code spans.
+test('mirror: register code spans keep literal tags and entities, the page side is decoded', () => {
+  const md = owedMd(
+    'What version 2 changes: `<div class="dropcap">T</div>he night was cold.` and `&amp;` stay.',
+  );
+  const html = owedHtml(
+    'What version 2 changes: <code>&lt;div class=&quot;dropcap&quot;&gt;T&lt;/div&gt;he night was cold.</code> and <code>&amp;amp;</code> stay.',
+  );
+  assert.deepEqual(compare(md, html), []);
+  // The code span's content still has to match.
+  assert.equal(compare(owedMd('`&amp;`'), owedHtml('<code>&amp;</code>'))[0].kind, 'owed-item');
+});
+
+// Shaped like row E108: a placeholder that starts like a real tag name.
+test('mirror: a register code-span placeholder that looks like an <a> tag survives', () => {
+  const md = owedMd('Run `node vitest.mjs run <a test file whose test never resolves>`, or wait.');
+  const html = owedHtml(
+    'Run <code>node vitest.mjs run &lt;a test file whose test never resolves&gt;</code>, or wait.',
+  );
+  assert.deepEqual(compare(md, html), []);
+});
+
+test('mirror: code spans inside link text and emphasis still compare equal', () => {
+  assert.deepEqual(
+    compare(
+      owedMd('See [the `a_b` flag](x.md) and **`c*d`** and `` e`f ``.'),
+      owedHtml('See <a href="x">the <code>a_b</code> flag</a> and <strong><code>c*d</code></strong> and <code>e`f</code>.'),
+    ),
+    [],
+  );
+});
+
+// The default (no-flag) run, spawned against a throwaway copy of the CLI.
+function runDefault(registerBody, pageBody) {
+  return withCliRepo((repo, cli) => {
+    mkdirSync(join(repo, 'docs', 'testing'), { recursive: true });
+    const register = buildSingleGroupRegister('B', [101], 102).replace('Body text.', registerBody);
+    writeFileSync(join(repo, PROV_REGISTER), register);
+    const view = buildRowContentLiveView([{ id: 'B101', body: pageBody, title: 'thing 101' }], 'B');
+    writeFileSync(join(repo, PROV_LIVE), view);
+    return cli([]);
+  });
+}
+
+test('mirror: the default run passes a mirrored pair', () => {
+  const run = runDefault('Seen on 2026-09-06.', 'Seen on 2026-09-06.');
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /check:onbox-register: OK/);
+});
+
+test('mirror: the default run fails a date-missing drift and names the row', () => {
+  const run = runDefault('Seen on 2026-09-06.', 'Seen.');
+  assert.equal(run.status, 1, run.stdout);
+  assert.match(run.stderr, /rows do not mirror/);
+  assert.match(run.stderr, /B101: date-missing: 2026-09-06/);
+  assert.doesNotMatch(run.stdout, /check:onbox-register: OK/);
 });
