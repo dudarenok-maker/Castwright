@@ -29,7 +29,7 @@ def _devs():
     ]
 
 
-def _make(devs, seen, resident=None):
+def _make(devs, seen, resident=None, tier=None):
     fp = type("F", (), {"peak_mb": lambda *_: PEAK, "record": lambda *_: None})()
 
     def steps(dk, eng):
@@ -44,6 +44,7 @@ def _make(devs, seen, resident=None):
         idle_evict_steps=steps,
         is_resident=resident or (lambda e: None),
         reclaim=lambda dk: False,
+        own_resident_tier=tier,
     )
 
 
@@ -154,9 +155,9 @@ def test_ladder_does_not_log_a_step_that_freed_nothing_or_raised(caplog):
 # --- #4997: the refusal reports that the pin is what blocks the op ------------
 
 
-def _refusal(devs, resident=None, pinned=None):
+def _refusal(devs, resident=None, pinned=None, tier=None):
     """The `noCapacity` dict `reservation()` answers for a coqui op."""
-    pc = _make(devs, [], resident)
+    pc = _make(devs, [], resident, tier)
 
     async def once():
         async with pc.reservation("coqui", None, {}, cpu_capable=False, heavy=True, pinned=pinned) as adm:
@@ -199,5 +200,22 @@ def test_unpinned_refusal_sets_neither_field():
 
 def test_resident_on_the_short_card_with_a_pin_elsewhere_sets_neither_field():
     nc = _refusal(_devs(), resident=lambda e: "cuda:0", pinned="cuda:1")
+    assert nc["deviceKey"] == "cuda:0"
+    assert "pinBlocked" not in nc and "roomDeviceKey" not in nc
+
+
+def test_resident_on_its_pinned_short_card_with_room_elsewhere_sets_neither_field():
+    # The pin and the resident card agree (cuda:0, short) and cuda:1 has room:
+    # the engine is already loaded there, so "change or clear the device
+    # setting" is not the advice; the `resident is None` clause keeps it off.
+    nc = _refusal(_devs(), resident=lambda e: "cuda:0", pinned="cuda:0")
+    assert nc["deviceKey"] == "cuda:0"
+    assert "pinBlocked" not in nc and "roomDeviceKey" not in nc
+
+
+def test_own_tier_credit_on_the_pinned_short_card_with_room_elsewhere_sets_neither_field():
+    # A credited op (own resident tier on cuda:0, too small to cover PEAK even
+    # with the credit) is reported against the credited card, not as a cold pin.
+    nc = _refusal(_devs(), pinned="cuda:0", tier=lambda e, m, c: ("qwen.base17", 1200, "cuda:0"))
     assert nc["deviceKey"] == "cuda:0"
     assert "pinBlocked" not in nc and "roomDeviceKey" not in nc
