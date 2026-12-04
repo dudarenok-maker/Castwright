@@ -11,6 +11,7 @@ import {
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   runStepProcess,
   _internals,
@@ -161,9 +162,20 @@ const RESWEEP_TEST_GRACE_MS = 100;
 const NO_CENSUS = () => {};
 // Outlives the root-exit backstop, so a stuck root reports "root never exited".
 const RECYCLED_TEST_TIMEOUT_MS = ROOT_EXIT_BACKSTOP_MS + 60_000;
-// In those tests the leaked holder must still hold the pipe whenever the root
+// In the leak-fixture ones the leaked holder must still hold the pipe whenever the root
 // exits within the backstop, or 'close' fires and the re-sweep never runs.
 const HELD_LEAK_HOLDER_MS = ROOT_EXIT_BACKSTOP_MS + 30_000;
+
+// Resolves once the hang fixture has written its pid. It polls on a timer from
+// node:timers/promises, which holdStepTimers() does not hold.
+async function hangFixtureStarted(dir) {
+  const deadline = Date.now() + ROOT_EXIT_BACKSTOP_MS;
+  while (readHangPid(dir) === null) {
+    assert.ok(Date.now() < deadline, `the hang fixture never started within ${ROOT_EXIT_BACKSTOP_MS}ms`);
+    await sleep(50);
+  }
+}
+
 // A fixture step plus the harness shared by the DI tests: `killTreeFn` captures
 // the child (to clean it up) and does nothing else, i.e. the kill missed.
 function resweepHarness(dir) {
@@ -372,48 +384,48 @@ test('runStepProcess re-sweep: a stale-ppid process older than its parent is not
 
 test('runStepProcess re-sweep: a recycled root pid (new holder + its child) is not swept (#3695)', { timeout: RECYCLED_TEST_TIMEOUT_MS }, async () => {
   const dir = mkTmp();
-  writeLeakFixture(dir, { holderMs: HELD_LEAK_HOLDER_MS });
+  const h = resweepHarness(dir); // the kill misses, so the root stays alive
   const KID = 2147480020;
+  const T = Date.now();
   const step = holdStepTimers();
-  let rootStart;
   let calls = 0;
-  const swept = [];
   try {
-    await step.run(
+    const result = await step.run(
       () =>
-        runStepProcess('leak', {
+        runStepProcess('hang', {
           cwd: dir,
           env: process.env,
           retryKey: 'test:server',
           timeoutMs: 1000,
-          killTreeFn: () => {},
+          killTreeFn: h.killTreeFn,
           snapshotFn: (root) => {
             step.noteSnapshot();
             calls += 1;
-            // Pre-kill: the root is alive.
-            if (calls === 1) return [row(root, 1, (rootStart = Date.now()))];
-            // The root pid is now held by an unrelated, newer process with its own child.
-            const x = step.exitSeenAt;
-            return [row(root, 1, x), row(KID, root, x + 1)];
+            // Pre-kill: the live root, recorded with exact start T.
+            if (calls === 1) return [row(root, 1, T)];
+            // Re-sweep: the same pid with a later start, plus that holder's child.
+            return [row(root, 1, T + 9000), row(KID, root, T + 9100)];
           },
           censusFn: NO_CENSUS,
-          logFn: () => {},
+          logFn: h.logFn,
           windows: true,
           resweepGraceMs: RESWEEP_TEST_GRACE_MS,
           resweepMax: 1,
-          sweepKillFn: (pid) => swept.push(pid),
+          sweepKillFn: (pid) => h.swept.push(pid),
         }),
       async () => {
-        step.fireTimer(); // budget: fires while the root is still alive
-        await step.rootExit();
+        // So the cleanup's tree kill finds the whole fixture, not a half-started one.
+        await hangFixtureStarted(dir);
+        step.fireTimer(); // budget
         step.fireTimer(); // re-sweep
-        step.fireTimer(); // give up: the leaked holder never lets 'close' fire
+        step.fireTimer(); // give up: the live root never lets 'close' fire
       },
     );
-    assert.ok(rootStart !== undefined && calls === 2, `expected a pre-kill and a re-sweep snapshot, got ${calls} ${step.describeRoot()}`);
-    assert.deepEqual(swept, [], `neither the recycled holder nor its child may be swept: ${JSON.stringify(swept)} ${step.describeRoot()}`);
+    assert.equal(result.timedOut, true, step.describeRoot());
+    assert.ok(calls === 2 && step.exitSeenAt === null, `expected a pre-kill and a re-sweep snapshot of a live root, got ${calls} ${step.describeRoot()}`);
+    assert.deepEqual(h.swept, [], `neither the recycled holder nor its child may be swept: ${JSON.stringify(h.swept)} ${step.describeRoot()}`);
   } finally {
-    killLeakHolder(dir);
+    h.cleanup();
   }
 });
 
@@ -622,7 +634,7 @@ test('runStepProcess re-sweep: pre-kill snapshot failed + short budget + root pi
           cwd: dir,
           env: process.env,
           retryKey: 'test:server',
-          // A run-deadline-clamped budget, far under 5s.
+          // The budget timer is held and fired by hand below, so this value does not set when it fires.
           timeoutMs: 500,
           killTreeFn: () => {},
           snapshotFn: (root) => {
@@ -643,7 +655,7 @@ test('runStepProcess re-sweep: pre-kill snapshot failed + short budget + root pi
           sweepKillFn: (pid) => swept.push(pid),
         }),
       async () => {
-        step.fireTimer(); // budget: short, so it fires while the root is still alive
+        step.fireTimer(); // budget: fired by hand right after the spawn, before Node can see the root exit
         await step.rootExit();
         step.fireTimer(); // re-sweep, after the root's exit
         step.fireTimer(); // give up: the leaked holder never lets 'close' fire

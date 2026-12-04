@@ -254,11 +254,12 @@ export function writeHangingFixture(dir, npmScriptName) {
 export const ROOT_EXIT_BACKSTOP_MS = 120_000;
 
 // #4983: the re-sweep "recycled root pid" tests feed a fake process snapshot
-// that is only true once the step's real root has exited. Instead of guessing a
-// wall-clock moment for that, this holds runStepProcess's timers (the budget,
-// then each re-sweep grace) so the test fires them one at a time around the
-// root's real 'exit' event. Valid only because runStepProcess spawns and arms
-// its budget timer before its first await, and never has two timers pending.
+// that depends on whether Node has seen the step's real root exit. Instead of
+// guessing a wall-clock moment for that, this holds runStepProcess's timers (the
+// budget, then each re-sweep grace) so the test fires them one at a time, before
+// or after the root's real 'exit' event. Valid only because runStepProcess spawns
+// and arms its budget timer before its first await, and never has two timers
+// pending.
 export function holdStepTimers() {
   const pending = [];
   const snapshots = [];
@@ -404,9 +405,9 @@ function makeBeatingStepFixture() {
   return dir;
 }
 
-// Castwright#3361 behavioural pair. Both measure the span the hanging step was
-// ALIVE for (first heartbeat -> last heartbeat, written by the fixture itself),
-// not the `[timeout] ... after Ns` figure: that one also contains taskkill plus
+// Used by the Castwright#3361 pipeline-budget behavioural test. Measures the
+// span the hanging step was ALIVE for (first heartbeat -> last heartbeat,
+// written by the fixture itself), not the `[timeout] ... after Ns` figure: that one also contains taskkill plus
 // a synchronous runCensus (a PowerShell CIM spawn, 0.8-3.5s measured on a real
 // one), which is variance unrelated to the budget under test. withInstantCensus
 // stubs that spawn in this helper, so the figure no longer includes census time
