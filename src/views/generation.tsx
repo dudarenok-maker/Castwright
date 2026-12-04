@@ -141,6 +141,7 @@ import { castActions, selectCharacterNamesById } from '../store/cast-slice';
 import { manuscriptActions } from '../store/manuscript-slice';
 import { analysisActions, isStaleIncludeSnapshot, selectMainAnalysisLive } from '../store/analysis-slice';
 import { selectIsOpenBook } from '../store/open-book';
+import { selectLoadedBook } from '../store/loaded-book-slice';
 import { uiActions } from '../store/ui-slice';
 import { selectGenerationActivityCount } from '../store/queue-slice';
 import { enqueueQueueEntries } from '../store/queue-thunks';
@@ -162,6 +163,7 @@ import { CHAR_COLORS } from '../lib/colors';
 import { deriveIssues } from '../lib/chapter-issues';
 import { Waveform } from '../components/waveform';
 import { stripChapterPrefix } from '../lib/format-chapter-title';
+import { isSkippedNoTextChapter } from '../lib/skipped-chapter';
 import {
   isChapterStaleFromReassign,
   isChapterReassignedSinceRender,
@@ -332,7 +334,8 @@ export function GenerationView({
      chapterId or compares against render maps that still carry raw ids, so
      they keep the raw list. */
   const characterIdAliases = useAppSelector((s) => s.chapters.characterIdAliases);
-  const manuscriptId = useAppSelector((s) => s.manuscript.manuscriptId);
+  /* #3519 — the manuscript this view acts on is the one the slices hold. */
+  const manuscriptId = useAppSelector((s) => selectLoadedBook(s).loadedManuscriptId);
   const characterNames = useAppSelector(selectCharacterNamesById);
   /* #3435 decision A — the server refuses a subset run (Re-analyse, Include)
      while this book's main analysis run is live, so both controls are
@@ -2225,6 +2228,9 @@ function ChapterRow({
   /* #3435 — the action row below (done, or failed without a message)
      already carries Re-analyse; every other row gets it on the gap note. */
   const actionRowShown = chapter.state === 'done' || (chapter.state === 'failed' && !chapter.errorReason);
+  /* #3507 — the flag is set by a skip; a later run that moves the row off
+     `done` shows the normal controls again. */
+  const skipped = isSkippedNoTextChapter(chapter);
 
   const assembling = chapter.phase === 'assembling';
   const verifying = chapter.phase === 'verifying';
@@ -2561,15 +2567,27 @@ function ChapterRow({
               phone. Relative label (matches the Activity feed) with the exact
               date/time on hover. Guarded on the field so legacy chapters
               rendered before it existed simply omit the line. */}
-          {chapter.state === 'done' && chapter.audioRenderedAt && (
+          {/* #3507 — a skipped no-text chapter has no audio: say why here, and
+              offer no Preview or Regenerate below. */}
+          {skipped ? (
             <span
-              className="mr-auto text-[11px] text-ink/40 tabular-nums"
-              title={new Date(chapter.audioRenderedAt).toLocaleString()}
+              className="mr-auto text-[11px] text-ink/40"
+              data-testid={`chapter-row-${chapter.id}-no-text`}
             >
-              Generated {relativeTime(chapter.audioRenderedAt)}
+              No text to narrate. Skipped and counted as complete.
             </span>
+          ) : (
+            chapter.state === 'done' &&
+            chapter.audioRenderedAt && (
+              <span
+                className="mr-auto text-[11px] text-ink/40 tabular-nums"
+                title={new Date(chapter.audioRenderedAt).toLocaleString()}
+              >
+                Generated {relativeTime(chapter.audioRenderedAt)}
+              </span>
+            )
           )}
-          {chapter.state === 'done' && (
+          {chapter.state === 'done' && !skipped && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -2623,19 +2641,21 @@ function ChapterRow({
           {mainAnalysisLive && (
             <span className="text-[11px] text-ink/45">Pause the analysis first</span>
           )}
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onRegenerate(chapter);
-            }}
-            aria-label={chapter.state === 'failed' ? 'Retry chapter' : 'Regenerate this chapter'}
-            disabled={jobStartBlockedReason != null}
-            title={jobStartBlockedReason}
-            className="inline-flex items-center gap-1.5 min-h-[44px] px-2 text-xs font-medium text-ink/60 hover:text-magenta disabled:opacity-40 transition-colors"
-          >
-            <IconRefresh className="w-3.5 h-3.5" />{' '}
-            {chapter.state === 'failed' ? 'Retry chapter' : 'Regenerate'}
-          </button>
+          {!skipped && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onRegenerate(chapter);
+              }}
+              aria-label={chapter.state === 'failed' ? 'Retry chapter' : 'Regenerate this chapter'}
+              disabled={jobStartBlockedReason != null}
+              title={jobStartBlockedReason}
+              className="inline-flex items-center gap-1.5 min-h-[44px] px-2 text-xs font-medium text-ink/60 hover:text-magenta disabled:opacity-40 transition-colors"
+            >
+              <IconRefresh className="w-3.5 h-3.5" />{' '}
+              {chapter.state === 'failed' ? 'Retry chapter' : 'Regenerate'}
+            </button>
+          )}
         </div>
       )}
       {/* For queued chapters (no other action row visible), surface a
@@ -2787,7 +2807,7 @@ function ChapterRow({
                       'Queued'
                     )}
                   </span>
-                  {status !== 'skipped' && (
+                  {status !== 'skipped' && !skipped && (
                     /* Hover-reveal is mouse-only. Gate the hide on `fine-pointer:`
                        (mice) rather than the `sm:` width breakpoint: `fine-pointer`
                        and `coarse-pointer` are mutually-exclusive media queries, so
@@ -2842,7 +2862,7 @@ function ChapterRow({
                 </span>
               </div>
             )}
-          {chapter.state === 'done' && (
+          {chapter.state === 'done' && !skipped && (
             <ChapterSegmentStrip chapter={chapter} bookId={bookId} characters={characters} />
           )}
         </div>

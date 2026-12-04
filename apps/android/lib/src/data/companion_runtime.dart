@@ -240,6 +240,7 @@ class CompanionRuntime {
         }
         return null;
       },
+      onPulled: player.applyPulledResume,
     );
 
     // fs-16: listen-stats flush service — PUTs buffered absolutes to the server.
@@ -311,6 +312,7 @@ class CompanionRuntime {
 
   /// Bind [runActivateBook] to this runtime's live collaborators (app-21).
   Future<void> activateBook(String bookId, {required String title, String? artPath}) {
+    final leaving = leavingBookBindings(player, resumeSync);
     return runActivateBook(
       bookId: bookId,
       title: title,
@@ -318,8 +320,9 @@ class CompanionRuntime {
       currentBookId: player.currentBookId,
       ensureDetail: sync.ensureDetail,
       coverThumbPath: library.coverThumbPath,
-      saveNow: player.saveNow,
+      saveIfChanged: leaving.saveIfChanged,
       syncBook: resumeSync.syncBook,
+      syncLeavingBook: leaving.syncLeavingBook,
       switchBook: (b, t, a) => player.switchBook(b, bookTitle: t, artPath: a),
       openBook: (b, t, a) => player.openBook(b, bookTitle: t, artPath: a),
       markPlayed: (b) => library.markPlayed(b, DateTime.now().toIso8601String()),
@@ -359,3 +362,14 @@ class CompanionRuntime {
     await library.close();
   }
 }
+
+/// [CompanionRuntime.activateBook]'s two outgoing-book bindings, apart so a test
+/// can pin them: an unchanged position is not rewritten, and the outgoing
+/// book's sync never moves the player (#4722).
+({
+  Future<void> Function() saveIfChanged,
+  Future<void> Function(String bookId) syncLeavingBook,
+}) leavingBookBindings(PlayerController player, ResumeSyncService resumeSync) => (
+      saveIfChanged: player.saveIfChanged,
+      syncLeavingBook: (b) => resumeSync.syncBook(b, applyPull: false),
+    );

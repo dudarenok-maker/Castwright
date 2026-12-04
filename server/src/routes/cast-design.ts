@@ -76,6 +76,7 @@ import {
   AnalyzerTimeoutError,
   AnalyzerReasoningUnavailableError,
   AnalyzerCapabilityRejectedError,
+  endpoint404Hint,
 } from '../analyzer/errors.js';
 import { classifyAnalysisFailure } from './failure-taxonomy.js';
 import { preparePersonaBatch } from '../tts/persona-gpu-plan.js';
@@ -372,7 +373,7 @@ async function runPersonaPrePass(job: DesignJob, tasks: DesignTask[], sharesGpu:
         }
         // Per-character failure: record + skip; the design loop will skip this char.
         const message = (err as Error).message || 'Persona generation failed.';
-        const reason = itemFailureReason(err, requestFailureMessageFs(err, message));
+        const reason = `${itemFailureReason(err, requestFailureMessageFs(err, message))}${endpoint404Hint(err)}`;
         job.failures.push({ characterId, name: character.name ?? characterId, error: reason });
         broadcast(job, {
           type: 'character_failed',
@@ -632,7 +633,7 @@ async function runDesignJob(
              character_failed, and continue to the NEXT character. Do not
              rethrow — one persona failure must not fail the other N. */
           const message = (e as Error).message || 'Persona generation failed.';
-          const reason = itemFailureReason(e, requestFailureMessageFs(e, message));
+          const reason = `${itemFailureReason(e, requestFailureMessageFs(e, message))}${endpoint404Hint(e)}`;
           job.failures.push({ characterId, name: character.name ?? characterId, error: reason });
           broadcast(job, {
             type: 'character_failed',

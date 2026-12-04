@@ -42,7 +42,8 @@ import {
   castWrittenSince,
   castEraClearedSince,
 } from '../store/persistence-middleware';
-import { selectIsOpenBook, stageNamesBook } from '../store/open-book';
+import { selectHoldsBook, selectIsOpenBook, stageNamesBook } from '../store/open-book';
+import { selectEditsGated, selectHeldBookId, selectLoadedBook } from '../store/loaded-book-slice';
 import { handleCastIdentityBusy, rehydrateCastAfterAnalysis, selectCastReadOnly } from '../store/cast-gate';
 import { CastEditsPausedStatus } from './cast-edits-paused-banner';
 import { chapterHoldsAudio } from '../store/chapter-holds-audio';
@@ -62,7 +63,8 @@ import {
   buildNameChangeEvent,
 } from '../lib/change-log';
 import { api, ApiError, type SeriesRosterEntry } from '../lib/api';
-import type { Character, BookExportJob, Revision } from '../lib/types';
+import type { Chapter, Character, BookExportJob, Revision } from '../lib/types';
+import { isSkippedNoTextChapter } from '../lib/skipped-chapter';
 import { engineForModelKey } from '../lib/tts-models';
 import { computeOverallProgress } from '../lib/analysis-progress';
 import { renderedChaptersForCharacter } from '../lib/stale-chapters';
@@ -223,15 +225,16 @@ export function _resetRevisionPollWarningsForTests(): void {
 }
 
 /* #3435 — the book the emotion-detection open trigger serves: the book open
-   on Confirm or a Ready view, once the slices hold it (the manuscript slice
-   names it and carries its manuscriptId). Null on any other stage. */
+   on Confirm or a Ready view, once the slices hold it (the loaded-book pair
+   names it and carries its manuscriptId, #3519). Null on any other stage. */
 function selectOpenProsodyBookId(s: RootState): string | null {
   const stage = s.ui.stage as { kind: string; bookId?: string };
   const id = stage.bookId ?? null;
+  const { loadedBookId, loadedManuscriptId } = selectLoadedBook(s);
   return (stage.kind === 'confirm' || stage.kind === 'ready') &&
     id &&
-    s.manuscript.bookId === id &&
-    s.manuscript.manuscriptId
+    loadedBookId === id &&
+    loadedManuscriptId
     ? id
     : null;
 }
@@ -520,8 +523,14 @@ export function Layout() {
   const trackChapter =
     ui.currentTrack != null ? (chapters.find((c) => c.id === ui.currentTrack) ?? null) : null;
   const trackIdx = trackChapter ? chapters.indexOf(trackChapter) : -1;
-  const prevTrackAvailable = trackIdx > 0;
-  const nextTrackAvailable = trackIdx >= 0 && trackIdx < chapters.length - 1;
+  /* #3507 — previous / next (and so auto-advance) go to the nearest chapter
+     in that direction that was not skipped for having no text: it has no
+     audio, so the player would error on it and never reach its end. */
+  const hasTrackAudio = (c: Chapter) => !isSkippedNoTextChapter(c);
+  const prevTrack =
+    trackIdx >= 0 ? chapters.slice(0, trackIdx).reverse().find(hasTrackAudio) : undefined;
+  const nextTrack =
+    trackIdx >= 0 ? chapters.slice(trackIdx + 1).find(hasTrackAudio) : undefined;
   /* fs-15 / Task 4 — final listenable chapter for auto-finish.
      "Final listenable" = the LAST chapter satisfying
        !c.excluded && c.state === 'done' && parseDuration(c.duration) > 0.
@@ -905,6 +914,20 @@ export function Layout() {
   const fullReadInFlight = useRef<string | null>(null);
   const marksFor = (id: string) => store.getState().bookMeta.needsFullRead?.[id] ?? 0;
 
+  /* #3519 — the book whose full read landed empty. An empty read with nothing
+     held stamps the pair (below), so the gate clears on the pair; this is what
+     clears it while an upload's manuscript (no book id yet) leaves the pair
+     naming no book: there is nothing for an edit to land in but this book.
+
+     Anything rendered outside the gated view that can edit the held book
+     (the profile drawer, the modals, the player) checks `editsGated` too. */
+  const [emptyReadBookId, setEmptyReadBookId] = useState<string | null>(null);
+  const editsGated = useAppSelector(
+    (s) =>
+      selectEditsGated(s) &&
+      !(selectLoadedBook(s).loadedBookId === null && emptyReadBookId === bookId),
+  );
+
   /* Per-book hydration. When the user opens a book whose redux state isn't
      populated (page refresh, library click on a previously analysed book, or
      library click on a book mid-analysis), fetch the on-disk .audiobook/*.json
@@ -912,11 +935,12 @@ export function Layout() {
   useEffect(() => {
     if (!bookId) return;
     if (stageKind !== 'analysing' && stageKind !== 'confirm' && stageKind !== 'ready') return;
-    /* Short-circuit only when the slice already reflects THIS book. Without
-       the bookId check, navigating from analysing Book A to generating Book B
-       (e.g. the user clicks the global generation pill) would skip the disk
-       hydrate and leave every per-book slice — manuscript title, chapters,
-       cast, revisions, change log, book meta — pinned to Book A.
+    /* Short-circuit only when the slices already hold THIS book, as the
+       loaded-book pair records it (#3519). Without that check, navigating from
+       analysing Book A to generating Book B (e.g. the user clicks the global
+       generation pill) would skip the disk hydrate and leave every per-book
+       slice — manuscript title, chapters, cast, revisions, change log, book
+       meta — pinned to Book A.
 
        The cast-non-empty leg only applies to confirm/ready: analysing
        legitimately starts with cast=[] and grows it via streamed Phase 0a
@@ -929,8 +953,11 @@ export function Layout() {
        to the fetch so disk fills the gap. */
     const needsCast = stageKind === 'confirm' || stageKind === 'ready';
     const castReady = !needsCast || characters.length > 0;
+    /* The pair starts empty after a reload, so that read is a full one even
+       when the restored manuscript fields name this book. */
+    const { loadedBookId } = selectLoadedBook(store.getState());
     const manuscriptReady =
-      !!(manuscript.bookId === bookId && manuscript.manuscriptId && manuscript.title) && castReady;
+      !!(loadedBookId === bookId && manuscript.manuscriptId && manuscript.title) && castReady;
     /* Plan 286 — revisions are server-owned: every arrival at a book re-reads
        them (one GET), so a take recorded while the user was away (#3397) — or a
        delete + re-import in another tab — is picked up. A stage change within
@@ -1008,11 +1035,37 @@ export function Layout() {
                  then persist to it, not get dropped by the gate). Read live;
                  a null identity means an in-flight upload of THIS book, so
                  leave the slices on their in-memory defaults. Non-persisted
-                 actions only: the reset itself must never PUT (#3376). */
-              const held = store.getState().manuscript.bookId;
+                 actions only: the reset itself must never PUT (#3376).
+                 #3519 — after a reload the restored id counts as held too
+                 (selectHeldBookId). */
+              const live = store.getState();
+              const held = selectHeldBookId(live);
+              /* Nothing held and no manuscript either (a fresh boot, or the
+                 manuscript and cast cleared by a re-parse or a replace): the
+                 reset names this book in the pair (and in the rows' record),
+                 which writers ask. A re-parse leaves the old book's chapter
+                 rows and change log behind, so they are emptied too, or the
+                 stamp would name this book over them. A manuscript with no
+                 book is an upload's. */
+              const nothingAtAll =
+                held === null &&
+                live.loadedBook.loadedManuscriptId === null &&
+                live.manuscript.manuscriptId === null;
               if (held !== null && held !== bookId) {
                 resetBookSlices(dispatch, bookId);
+              } else if (nothingAtAll) {
+                dispatch(manuscriptActions.resetForBook(bookId));
+                dispatch(changeLogActions.hydrateFromBookState(null));
+                dispatch(
+                  chaptersActions.hydrateFromBookState({
+                    bookId,
+                    chapters: [],
+                    completedSlugs: [],
+                    characters: [],
+                  }),
+                );
               }
+              setEmptyReadBookId(bookId);
             }
             return;
           }
@@ -1311,6 +1364,8 @@ export function Layout() {
     return () => {
       cancelled = true;
       fullReadInFlight.current = null;
+      /* The next run reads again, so an earlier empty read no longer counts. */
+      setEmptyReadBookId(null);
       readCtrl?.abort();
       if (retryTimer) clearTimeout(retryTimer);
       for (const t of boundTimers) clearTimeout(t);
@@ -1372,7 +1427,7 @@ export function Layout() {
      mutation (Phase 0a snapshots, applyVoiceMatches itself, profile
      edits). A match cancelled by its own cleanup before it answered (a
      character added or removed mid-match) re-arms the guard, so the re-run
-     matches the current roster. The `manuscript.bookId` check closes the same race one level
+     matches the current roster. The `holdsStageBook` check closes the same race one level
      up: until the per-book read lands, the slices can still hold ANOTHER
      book's cast (a skipped analysis result, a library open after viewing
      book B), and applyVoiceMatches is a persisted action — it would PUT
@@ -1388,6 +1443,7 @@ export function Layout() {
      it waits until the book's cast is editable. Skipped before the once-guard
      arms, it runs once after the gate's re-hydrate releases the cast. */
   const castReadOnly = useAppSelector((s) => (bookId ? selectCastReadOnly(s, bookId) : false));
+  const holdsStageBook = useAppSelector((s) => bookId != null && selectHoldsBook(s, bookId));
   useEffect(() => {
     if (stageKind !== 'confirm') {
       /* Clear the once-guard when leaving the confirm stage so a
@@ -1400,7 +1456,7 @@ export function Layout() {
     }
     if (!bookId) return;
     if (characters.length === 0) return;
-    if (manuscript.bookId !== bookId) return;
+    if (!holdsStageBook) return;
     if (castReadOnly) return;
     if (voiceMatchFiredFor.current === bookId) return;
     voiceMatchFiredFor.current = bookId;
@@ -1424,7 +1480,7 @@ export function Layout() {
       if (!settled && voiceMatchFiredFor.current === bookId) voiceMatchFiredFor.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stageKind, bookId, rosterKey, manuscript.bookId, castReadOnly]);
+  }, [stageKind, bookId, rosterKey, holdsStageBook, castReadOnly]);
 
   /* Revisions + drift poll — active book on a 30 s tick (existing behavior).
      Plan 83 layered a 120 s background fan-out across non-active books past
@@ -1856,8 +1912,34 @@ export function Layout() {
      pass through. The Resume / Pause toggle in generation.tsx has its
      own instance of this hook so the Generate view's button is
      gated symmetrically. */
-  const { guard: reverseAnalyzerGuard, modal: reverseAnalyzerGuardModal } =
-    useReverseLocalAnalyzerGuard();
+  const {
+    guard: reverseAnalyzerGuard,
+    dismiss: dismissReverseAnalyzerGuard,
+    modal: reverseAnalyzerGuardModal,
+  } = useReverseLocalAnalyzerGuard();
+
+  /* #3519 — a book-scoped surface left open when the stage moves to another
+     book is closed there. Its ids (character, chapter, revision) are the old
+     book's: the edit gate only hides it while the slices catch up, so without
+     this it would show again over the new book once they do. The first run is
+     the mount, which closes nothing: a reload keeps the stage's own open
+     surfaces (the profile drawer's id rides the URL). */
+  const lastStageBookId = useRef(bookId);
+  useEffect(() => {
+    if (lastStageBookId.current === bookId) return;
+    lastStageBookId.current = bookId;
+    dispatch(uiActions.setMatchDetailFor(null));
+    dispatch(uiActions.closeStartGenPrompt());
+    dispatch(uiActions.setRegenChapter(null));
+    dispatch(uiActions.setRegenCharacterCtx(null));
+    dispatch(uiActions.setShowDriftReport(false));
+    dispatch(uiActions.setOpenRevision(null));
+    setDuplicateReviewOpen(false);
+    setReassignSource(null);
+    setFixAudioFor(null);
+    setFixAudioPreScoped(null);
+    dismissReverseAnalyzerGuard();
+  }, [bookId, dispatch, dismissReverseAnalyzerGuard]);
   /* Task 9 (#2246) — the global language-guard host. The four 409 sites in
      src/lib/api.ts route a language-unset failure here (via the shared bus)
      instead of surfacing a generic error toast; this hook owns the one modal
@@ -2378,7 +2460,7 @@ export function Layout() {
       {/* fs-1 — post-upgrade "What's new" banner, top of every view. Self-gated
           on the server's showWhatsNew flag (no-op in mock mode). */}
       <WhatsNewBanner />
-      <BulkReassignUndoBanner />
+      {!editsGated && <BulkReassignUndoBanner />}
       <SettingsCorruptBanner />
       <DuplicateBookRepairBanner />
       {/* #3713 — shown only when the repaired-id reload would loop (lib/repair-epoch.ts). */}
@@ -2410,9 +2492,29 @@ export function Layout() {
           150 ms delay (DelayedSpinner default) means cached routes swap
           in with no visible spinner; only genuinely-cold chunk downloads
           paint the loading state. */}
-      <Suspense fallback={<DelayedSpinner />}>
-        <Outlet context={ctx} />
-      </Suspense>
+      {/* #3519 — while the slices hold another book than the stage names, the
+          view is inert under a loading overlay: the persistence gate would
+          drop an edit made there (#3624). Both wrappers stay mounted so the
+          view is not remounted when the gate clears. Global chrome sits
+          outside, so the user can still leave. */}
+      <div className={editsGated ? 'relative' : undefined}>
+        <div
+          inert={editsGated}
+          aria-busy={editsGated || undefined}
+          className={editsGated ? 'isolate' : undefined}
+        >
+          <Suspense fallback={<DelayedSpinner />}>
+            <Outlet context={ctx} />
+          </Suspense>
+        </div>
+        {editsGated && (
+          <div data-testid="book-loading" className="absolute inset-0 z-10 bg-canvas/70">
+            <div className="sticky top-16">
+              <DelayedSpinner label="Loading this book…" />
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Plan 124 — build-version footer. Last in-flow child of the shell so it
           sits at the bottom of page content on every stage. The fixed MiniPlayer
@@ -2426,18 +2528,17 @@ export function Layout() {
 
       {stageKind === 'ready' && bookId && (
         <MiniPlayer
-          chapter={trackChapter}
+          /* #3519 — no chapter while gated, so the player renders nothing and
+             saves nothing against the stage's book from a held chapter. It
+             stays mounted: its book-switch flush of listening time still runs. */
+          chapter={editsGated ? null : trackChapter}
           bookId={bookId}
           autoSeekToIssues={view === 'generate'}
           onClose={() => dispatch(uiActions.setCurrentTrack(null))}
-          onPrev={() =>
-            prevTrackAvailable && dispatch(uiActions.setCurrentTrack(chapters[trackIdx - 1].id))
-          }
-          onNext={() =>
-            nextTrackAvailable && dispatch(uiActions.setCurrentTrack(chapters[trackIdx + 1].id))
-          }
-          prevAvailable={prevTrackAvailable}
-          nextAvailable={nextTrackAvailable}
+          onPrev={() => prevTrack && dispatch(uiActions.setCurrentTrack(prevTrack.id))}
+          onNext={() => nextTrack && dispatch(uiActions.setCurrentTrack(nextTrack.id))}
+          prevAvailable={prevTrack != null}
+          nextAvailable={nextTrack != null}
           /* fs-15 / Task 4 — auto-finish: only fire when the currently-loaded
              chapter IS the final listenable chapter so mid-book chapter ends
              don't incorrectly mark the book finished. */
@@ -2457,7 +2558,7 @@ export function Layout() {
         />
       )}
 
-      {ui.matchDetailFor && (
+      {ui.matchDetailFor && !editsGated && (
         <MatchDetailDrawer
           character={matchCharacter}
           voice={matchVoice}
@@ -2476,7 +2577,7 @@ export function Layout() {
           }}
         />
       )}
-      {ui.startGenPrompt && (
+      {ui.startGenPrompt && !editsGated && (
         <StartGenerationModal
           defaultTier={
             characters.some((c) => c.ttsModelKey === 'qwen3-tts-1.7b')
@@ -2565,9 +2666,11 @@ export function Layout() {
                 await Promise.all(targetIds.map((id) => api.setCastTier(bookId, id, pin)));
               }
               const targetChars = tier === 'qwen3-tts-1.7b' ? eligibleQwenMembers : qwenMembers;
-              targetChars.forEach((c) =>
-                dispatch(castActions.updateCharacter({ ...c, ttsModelKey: pin }, { routeBacked: true })),
-              );
+              /* #3519 — saved on the server; mirrored only into the slices that hold this book. */
+              if (!bookId || selectHoldsBook(store.getState(), bookId))
+                targetChars.forEach((c) =>
+                  dispatch(castActions.updateCharacter({ ...c, ttsModelKey: pin }, { routeBacked: true })),
+                );
               setStartGenBusy(false);
               const fallbackConfirmed = ui.startGenPrompt?.fallbackConfirmed;
               dispatch(uiActions.closeStartGenPrompt());
@@ -2584,9 +2687,9 @@ export function Layout() {
           }}
         />
       )}
-      <VoiceReadinessGateModal />
-      <CloneReadinessGateModal />
-      {ui.regenChapter && (
+      {!editsGated && <VoiceReadinessGateModal />}
+      {!editsGated && <CloneReadinessGateModal />}
+      {ui.regenChapter && !editsGated && (
         <RegenerateModal
           chapter={ui.regenChapter}
           defaultScope={ui.regenInitialScope ?? 'this'}
@@ -2647,7 +2750,7 @@ export function Layout() {
           }}
         />
       )}
-      {ui.regenCharacterCtx && (
+      {ui.regenCharacterCtx && !editsGated && (
         <CharacterRegenerateModal
           character={regenCharacter}
           chapters={chapters}
@@ -2702,7 +2805,7 @@ export function Layout() {
           }}
         />
       )}
-      {ui.showDriftReport && (
+      {ui.showDriftReport && !editsGated && (
         <DriftReportModal
           /* Multi-book grouping: each entry in driftGroupsByBook is one
              book's pre-grouped (character × snapshot) drift cards. Cast
@@ -2722,9 +2825,14 @@ export function Layout() {
              the per-character path was removed). The drifted chapter is
              re-rendered in full and applied directly — no A/B gate (the
              opt-in preview is anchored to the profile-change flow). */
-          onRegenerateChapter={(_evBookId, charId, chapterId) => {
+          onRegenerateChapter={(evBookId, charId, chapterId) => {
             dispatch(uiActions.setShowDriftReport(false));
-            const character = characters.find((c) => c.id === charId);
+            /* The series scope lists the other books' events: queue the
+               event's own book, and only the open book has a cast and a
+               change log to name the character in or a Generate view to land
+               on. */
+            const ownBook = evBookId === bookId;
+            const character = ownBook ? characters.find((c) => c.id === charId) : undefined;
             reverseAnalyzerGuard(() => {
               if (character) {
                 dispatch(
@@ -2738,20 +2846,18 @@ export function Layout() {
                   ),
                 );
               }
-              if (bookId) {
-                const rand = Math.random().toString(36).slice(2, 8);
-                void dispatch(
-                  enqueueQueueEntries([
-                    {
-                      id: `drift-regen-${bookId}-${charId}-${chapterId}-${rand}`,
-                      bookId,
-                      chapterId,
-                      scope: 'this',
-                    },
-                  ]),
-                );
-              }
-              dispatch(uiActions.changeView('generate'));
+              const rand = Math.random().toString(36).slice(2, 8);
+              void dispatch(
+                enqueueQueueEntries([
+                  {
+                    id: `drift-regen-${evBookId}-${charId}-${chapterId}-${rand}`,
+                    bookId: evBookId,
+                    chapterId,
+                    scope: 'this',
+                  },
+                ]),
+              );
+              if (ownBook) dispatch(uiActions.changeView('generate'));
             });
           }}
           /* Plan 20 C1+C2: severe drift events skip the confirmation click.
@@ -2759,9 +2865,14 @@ export function Layout() {
              114 — no per-character scope). The reverse local-analyzer guard
              still gates the action so a live local analysis prompts before
              TTS starts. */
-          onAutoQueueRegenerate={(_evBookId, charId, chapterId) => {
+          onAutoQueueRegenerate={(evBookId, charId, chapterId) => {
             dispatch(uiActions.setShowDriftReport(false));
-            const character = characters.find((c) => c.id === charId);
+            /* The series scope lists the other books' events: queue the
+               event's own book, and only the open book has a cast and a
+               change log to name the character in or a Generate view to land
+               on. */
+            const ownBook = evBookId === bookId;
+            const character = ownBook ? characters.find((c) => c.id === charId) : undefined;
             reverseAnalyzerGuard(() => {
               if (character) {
                 dispatch(
@@ -2775,26 +2886,25 @@ export function Layout() {
                   ),
                 );
               }
-              if (bookId) {
-                const rand = Math.random().toString(36).slice(2, 8);
-                void dispatch(
-                  enqueueQueueEntries([
-                    {
-                      id: `drift-auto-${bookId}-${charId}-${chapterId}-${rand}`,
-                      bookId,
-                      chapterId,
-                      scope: 'this',
-                    },
-                  ]),
-                );
-              }
-              dispatch(uiActions.changeView('generate'));
+              const rand = Math.random().toString(36).slice(2, 8);
+              void dispatch(
+                enqueueQueueEntries([
+                  {
+                    id: `drift-auto-${evBookId}-${charId}-${chapterId}-${rand}`,
+                    bookId: evBookId,
+                    chapterId,
+                    scope: 'this',
+                  },
+                ]),
+              );
+              if (ownBook) dispatch(uiActions.changeView('generate'));
             });
           }}
           onDismiss={(eventId) => void dispatch(dismissDriftOp(eventId))}
         />
       )}
       {profileCharacter &&
+        !editsGated &&
         (() => {
           /* Build the manual-link picker's prior-roster list. Drop any
            candidate the cast has already pinned to a canonical identity —
@@ -2831,6 +2941,7 @@ export function Layout() {
                         }
                         throw err;
                       }
+                      if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
                       dispatch(castActions.applyMerge({ characters: res.characters }));
                       /* Source character has just disappeared from the cast — drop the
                drawer so React doesn't try to render a profile for a missing
@@ -2842,7 +2953,9 @@ export function Layout() {
               onLinkPrior={
                 bookId
                   ? async (sourceId, targetBookId, targetCharacterId) => {
-                      const openBook = { manuscriptId: store.getState().manuscript.manuscriptId as string };
+                      const openBook = {
+                        manuscriptId: selectLoadedBook(store.getState()).loadedManuscriptId as string,
+                      };
                       const res = await api.linkPriorCharacter({
                         bookId,
                         sourceCharacterId: sourceId,
@@ -2888,6 +3001,8 @@ export function Layout() {
                           dispatch(handleCastIdentityBusy(bookId, err));
                           throw err;
                         }
+                        /* #3519 — neither the row nor the Reassign Lines modal over another book. */
+                        if (!selectHoldsBook(store.getState(), bookId)) return;
                         dispatch(
                           castActions.applyUnlinkAlias({
                             sourceCharacterId,
@@ -2913,6 +3028,7 @@ export function Layout() {
                           aliasName,
                           targetCharacterId,
                         });
+                        if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
                         dispatch(
                           castActions.applyRepointAlias({
                             sourceCharacterId,
@@ -2936,6 +3052,7 @@ export function Layout() {
                 bookId
                   ? async (characterId, aliasName) => {
                       await api.addAlias({ bookId, characterId, aliasName });
+                      if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
                       dispatch(castActions.applyAddAlias({ characterId, aliasName }));
                     }
                   : undefined
@@ -3060,7 +3177,7 @@ export function Layout() {
           modal already dispatches the near-side reducer; we clear the open
           flag so a re-open recomputes against the now-suppressed candidate. */}
       <DuplicateReviewModal
-        open={duplicateReviewOpen && duplicateReviewPair !== null}
+        open={!editsGated && duplicateReviewOpen && duplicateReviewPair !== null}
         pair={duplicateReviewPair}
         loading={duplicateReviewLoading}
         onClose={() => setDuplicateReviewOpen(false)}
@@ -3070,12 +3187,12 @@ export function Layout() {
         }}
       />
 
-      {reassignSource && (
+      {reassignSource && !editsGated && (
         <ReassignLinesModal source={reassignSource} onClose={() => setReassignSource(null)} />
       )}
 
       {/* fs-26 — per-character "Fix audio" (loudness boost / re-record splice). */}
-      {fixAudioFor && bookId && (
+      {fixAudioFor && bookId && !editsGated && (
         <FixCharacterAudioModal
           characterId={fixAudioFor}
           characterName={characters.find((c) => c.id === fixAudioFor)?.name ?? 'Character'}
@@ -3089,7 +3206,7 @@ export function Layout() {
       )}
       <QueueModalContainer />
 
-      {shownRevision && openRevision && bookId && (
+      {shownRevision && openRevision && bookId && !editsGated && (
         <RevisionDiffPlayer
           revision={shownRevision}
           bookId={bookId}
@@ -3192,7 +3309,7 @@ export function Layout() {
           onClose={() => setResultDialog(null)}
         />
       )}
-      {reverseAnalyzerGuardModal}
+      {!editsGated && reverseAnalyzerGuardModal}
       {languageGuardModal}
       <TourOverlay />
     </div>

@@ -35,7 +35,9 @@ import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad, type SampleStatus } from '../lib/play-sample-with-auto-load';
 import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
 import { gradientForTtsVoice } from '../lib/voice-palette';
-import { useAppDispatch, useAppSelector } from '../store';
+import { useStore } from 'react-redux';
+import { useAppDispatch, useAppSelector, type RootState } from '../store';
+import { selectHoldsBook } from '../store/open-book';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
 import { voicesActions } from '../store/voices-slice';
 import { notificationsActions } from '../store/notifications-slice';
@@ -270,6 +272,7 @@ export function ProfileDrawer({
      merge, aliases and the library assign save through their own routes and
      stay live. */
   const readOnly = useCastReadOnly();
+  const store = useStore<RootState>();
   const ttsModelKey = useAppSelector((s) => s.ui.ttsModelKey);
   /* #3084 W4 — a persona engine on the Voice engine's card pauses a running render first. */
   const { guard: personaGuard, modal: personaGuardModal } = useLocalAnalyzerGuard({ purpose: 'design' });
@@ -386,6 +389,8 @@ export function ProfileDrawer({
     character.ttsModelKey === 'qwen3-tts-1.7b' ? 'qwen3-tts-1.7b' : null,
   );
   const [persona, setPersona] = useState<string>(character.voiceStyle ?? '');
+  const personaRef = useRef(persona);
+  personaRef.current = persona;
   const [personaBusy, setPersonaBusy] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   /* Designed voiceId staged this session — set by Design & preview, read
@@ -501,6 +506,7 @@ export function ProfileDrawer({
          off `written` makes the optimistic write settle on what the server
          actually persisted. */
       const routedEngine = engineForModelKey(intendedModelKey);
+      if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
       for (const engine of written) {
         dispatch(
           castActions.setOverrideVoiceName({
@@ -566,6 +572,7 @@ export function ProfileDrawer({
       const { cleared } = await dispatch(
         unassignVoice({ voiceUuid, bookId, characterId: character.id }),
       ).unwrap();
+      if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
       for (const engine of cleared) {
         dispatch(
           castActions.clearOverrideVoiceSlot({
@@ -1036,7 +1043,8 @@ export function ProfileDrawer({
     try {
       const { voiceStyle } = await api.generateVoiceStyle(bookId, character.id);
       setPersona(voiceStyle);
-      dispatch(castActions.setVoiceStyle({ characterId: character.id, voiceStyle }));
+      if (selectHoldsBook(store.getState(), bookId)) // #3519
+        dispatch(castActions.setVoiceStyle({ characterId: character.id, voiceStyle }));
     } catch (e) {
       setEngineError((e as Error).message || 'Voice-style generation failed.');
     } finally {
@@ -1051,24 +1059,29 @@ export function ProfileDrawer({
      copies the override but not the persona — so reused/origin characters
      showed a blank textarea and couldn't re-design (the design route 400s on
      an empty persona). Fetches lazily, mirrors into redux like generatePersona,
-     and never clobbers a persona the user has started typing. */
+     and never clobbers a persona the user has started typing.
+     #3519 — only while the slices hold the book, so the textarea and redux
+     agree: a persona shown in the textarea alone would never reach the cast.
+     `holdsBook` re-runs the lookup once they do. */
+  const holdsBook = useAppSelector(
+    // Same answer as selectHoldsBook; a store built without the slice (a test's) holds nothing.
+    (s) => (bookId ? s.loadedBook?.loadedBookId === bookId : false),
+  );
   useEffect(() => {
-    if (!bookId || !designedVoiceId) return;
+    if (!bookId || !designedVoiceId || !holdsBook) return;
     if ((character.voiceStyle ?? '').trim()) return;
     let cancelled = false;
     void (async () => {
       try {
         const { instruct } = await api.fetchDesignedPersona(bookId, character.id);
         if (cancelled || !instruct.trim()) return;
-        let seeded = false;
-        setPersona((prev) => {
-          if (prev.trim()) return prev;
-          seeded = true;
-          return instruct;
-        });
-        if (seeded) {
-          dispatch(castActions.setVoiceStyle({ characterId: character.id, voiceStyle: instruct }));
-        }
+        if (!selectHoldsBook(store.getState(), bookId)) return;
+        /* Read the typed persona now, not from a setState updater: an updater
+           runs when React renders, after this point, so a flag set in one is
+           still false here and redux was never told. */
+        if (personaRef.current.trim()) return;
+        setPersona(instruct);
+        dispatch(castActions.setVoiceStyle({ characterId: character.id, voiceStyle: instruct }));
       } catch {
         /* benign — leave the textarea empty exactly as before */
       }
@@ -1076,7 +1089,7 @@ export function ProfileDrawer({
     return () => {
       cancelled = true;
     };
-  }, [bookId, character.id, character.voiceStyle, designedVoiceId, dispatch]);
+  }, [bookId, character.id, character.voiceStyle, designedVoiceId, holdsBook, dispatch, store]);
 
   /* First-design completion while the drawer is open: the middleware persisted
      the override + mirrored it into the cast slice. Reflect the designed
@@ -1563,26 +1576,29 @@ export function ProfileDrawer({
                     /* srv-43: seed the uuid so "Play 12s" can resolve the
                        uuid-keyed cache entry before the next cast refetch. */
                     if (approvedUuid) setStagedVoiceUuid(approvedUuid);
-                    dispatch(
-                      castActions.setVoiceStyle({
-                        characterId: character.id,
-                        voiceStyle: approvedPersona,
-                      }),
-                    );
-                    /* The promoted preview is a fresh base embedding, so any
-                       emotion variants (minted from the OLD one) are now stale on
-                       the server (#4040: dropped from the book GET, the cast PUT
-                       and render). Clear this row's immediately so the save-path
-                       spreads don't re-persist the stale slots and the cast's
-                       "Emotion variants" demand re-surfaces them (the instant
-                       half, and the only one a mock backend serves), then prune
-                       every OTHER row on the same voice key from the server's
-                       read (only rows of the loaded book on this voice key, and
-                       only variants present now). No-op on a first design (no
-                       variants existed). */
-                    dispatch(
-                      castActions.clearCharacterEmotionVariants({ characterId: character.id }),
-                    );
+                    /* #3519 — the promote answered late: mirror it only into its own book. */
+                    if (selectHoldsBook(store.getState(), bookId)) {
+                      dispatch(
+                        castActions.setVoiceStyle({
+                          characterId: character.id,
+                          voiceStyle: approvedPersona,
+                        }),
+                      );
+                      /* The promoted preview is a fresh base embedding, so any
+                         emotion variants (minted from the OLD one) are now stale on
+                         the server (#4040: dropped from the book GET, the cast PUT
+                         and render). Clear this row's immediately so the save-path
+                         spreads don't re-persist the stale slots and the cast's
+                         "Emotion variants" demand re-surfaces them (the instant
+                         half, and the only one a mock backend serves), then prune
+                         every OTHER row on the same voice key from the server's
+                         read (only rows of the loaded book on this voice key, and
+                         only variants present now). No-op on a first design (no
+                         variants existed). */
+                      dispatch(
+                        castActions.clearCharacterEmotionVariants({ characterId: character.id }),
+                      );
+                    }
                     if (bookId) void dispatch(refreshEmotionVariants(bookId, character.id));
                     setVoiceCompareInitial(null);
                     /* Resolving the compare ends the single-design lifecycle —

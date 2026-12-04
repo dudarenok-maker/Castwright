@@ -171,17 +171,25 @@ describe('a Gemini request thinks per its level (P27, N1)', () => {
   });
 });
 
-describe('an empty MAX_TOKENS finish: Gemma at on overflows, Gemma at off or its default splits (G1, P27 as amended)', () => {
-  /* One stream for all three: an empty answer cut off at the cap, with thought tokens reported and no
-     thought parts. Only the request's own level decides whether that count is reasoning evidence. */
-  const truncatedAfterThinking = () =>
+describe('an empty MAX_TOKENS finish: a reported thoughtsTokenCount that comes with a thought part is reasoning evidence at any level (G1, #4851)', () => {
+  /* #4851 supersedes P27's "only the request's own level decides" for a count that arrives with a thought
+     part: then the model thought, whatever level was requested. At `off` Gemma sends an empty
+     `{text:'',thought:true}` placeholder first (raw-stream-minimal-64.txt); that placeholder is the real
+     part, and no E111 capture at `off` reports thoughtsTokenCount, so placeholder plus count is a pinned
+     rule, not a captured shape. A bare count with no thought part still counts only on a request that
+     asked for thoughts (includeThoughts); a placeholder with no count stays a truncation and keeps the
+     #528 split recovery. */
+  const streamOf = (items: unknown[]) => () =>
     Promise.resolve(
       (async function* () {
-        yield chunk([], { finishReason: 'MAX_TOKENS', thoughtsTokenCount: 900 });
+        for (const item of items) yield item;
       })(),
     );
-  const thrownFinish = async (reasoning: 'on' | 'off' | undefined): Promise<unknown> => {
-    const result = await transport('gemma-4-31b-it', vi.fn().mockImplementation(truncatedAfterThinking)).send(request({ reasoning }));
+  const noPlaceholder = streamOf([chunk([], { finishReason: 'MAX_TOKENS', thoughtsTokenCount: 900 })]);
+  const placeholderWithCount = streamOf([chunk([{ text: '', thought: true }], { finishReason: 'MAX_TOKENS', thoughtsTokenCount: 900 })]);
+  const placeholderOnly = streamOf([chunk([{ text: '', thought: true }], { finishReason: 'MAX_TOKENS' })]);
+  const thrownFinish = async (stream: () => Promise<unknown>, reasoning: 'on' | 'off' | undefined): Promise<unknown> => {
+    const result = await transport('gemma-4-31b-it', vi.fn().mockImplementation(stream)).send(request({ reasoning }));
     try {
       mapFinish(result, { kind: 'gemini', model: 'gemma-4-31b-it' });
     } catch (e) {
@@ -191,13 +199,23 @@ describe('an empty MAX_TOKENS finish: Gemma at on overflows, Gemma at off or its
   };
 
   it('at on the thought tokens are evidence, so the finish is a reasoning overflow that stops the run (P6, P20)', async () => {
-    const err = await thrownFinish('on');
+    const err = await thrownFinish(noPlaceholder, 'on');
     expect(err).toBeInstanceOf(AnalyzerReasoningOverflowError);
     expect((err as AnalyzerReasoningOverflowError).reasoningTokens).toBe(900);
   });
 
-  it.each([['off'], [undefined]] as const)('at %s the request asked for no thoughts, so the same finish splits (#528 recovery)', async (reasoning) => {
-    const err = await thrownFinish(reasoning);
+  it.each([['off'], [undefined]] as const)('at %s an empty thought placeholder plus a reported thoughtsTokenCount is a reasoning overflow (the placeholder is the real part; the count is the pinned evidence)', async (reasoning) => {
+    expect(await thrownFinish(placeholderWithCount, reasoning)).toBeInstanceOf(AnalyzerReasoningOverflowError);
+  });
+
+  it.each([['off'], [undefined]] as const)('at %s an empty thought placeholder with no reported thoughtsTokenCount stays a truncation (#528 recovery)', async (reasoning) => {
+    const err = await thrownFinish(placeholderOnly, reasoning);
+    expect(err).toBeInstanceOf(AnalyzerTruncatedError);
+    expect(err).not.toBeInstanceOf(AnalyzerReasoningOverflowError);
+  });
+
+  it.each([['off'], [undefined]] as const)('at %s a thoughtsTokenCount with no thought part at all stays a truncation (a bare count counts only when the request asked for thoughts)', async (reasoning) => {
+    const err = await thrownFinish(noPlaceholder, reasoning);
     expect(err).toBeInstanceOf(AnalyzerTruncatedError);
     expect(err).not.toBeInstanceOf(AnalyzerReasoningOverflowError);
   });

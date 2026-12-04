@@ -24,6 +24,7 @@ beforeEach(() => {
   process.env.HF_HUB_CACHE = hubCache;
   delete process.env.HF_HOME;
   delete process.env.ASR_MODEL; // use the default `base`
+  delete process.env.SIDECAR_VENV_DIR; // default venv, not a versioned-install override
 });
 
 afterEach(() => {

@@ -30,6 +30,8 @@ import { CHAR_COLORS } from '../lib/colors';
 import { stripChapterPrefix } from '../lib/format-chapter-title';
 import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector, type RootState } from '../store';
+import { selectHoldsBook } from '../store/open-book';
+import { selectLoadedBook } from '../store/loaded-book-slice';
 import {
   ANALYSIS_RUNNING_REASON,
   RESTRUCTURING_REASON,
@@ -168,7 +170,7 @@ export function ManuscriptView({
      reducer entirely (they predate this view needing any `ui` state). */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const startGenerationPending = useAppSelector((s) => Boolean((s as any).ui?.startGenerationPending));
-  const manuscriptId = useAppSelector((s) => s.manuscript.manuscriptId);
+  const manuscriptId = useAppSelector((s) => selectLoadedBook(s).loadedManuscriptId);
   const [reviewLoading, setReviewLoading] = useState(false);
   const analysisBusy = useAppSelector((s) => (bookId ? selectAnalysisBusyForBook(s, bookId) : false));
   const analysisRunning = useAppSelector((s) => selectAnalysisRunningForBook(s, bookId));
@@ -817,7 +819,8 @@ export function ManuscriptView({
       if (!bookId) return;
       try {
         const result = await api.createCharacter(bookId, fields as Parameters<typeof api.createCharacter>[1]);
-        dispatch(castActions.addCharacter(result.character));
+        if (selectHoldsBook(store.getState(), bookId)) // #3519
+          dispatch(castActions.addCharacter(result.character));
       } catch (err) {
         /* R57 — refused while an analysis runs (R55): the read-only path (the form stays open). */
         if (dispatch(handleCastIdentityBusy(bookId, err))) throw err;
@@ -831,7 +834,7 @@ export function ManuscriptView({
         throw err;
       }
     },
-    [bookId, dispatch],
+    [bookId, dispatch, store],
   );
 
   /* fs-58 Task 10 — unresolved-findings badges on the Review Script button

@@ -51,6 +51,7 @@ vi.mock('../store', async () => {
 });
 
 import { RestructureView } from './restructure';
+import { loadedBookSlice } from '../store/loaded-book-slice';
 
 type S = { id: number; chapterId: number; characterId: string; text: string };
 const s = (chapterId: number, id: number, text: string): S => ({ id, chapterId, characterId: 'c', text });
@@ -86,6 +87,7 @@ function makeStore() {
       ui: uiSlice.reducer,
       chapters: chaptersSlice.reducer,
       manuscript: manuscriptSlice.reducer,
+      loadedBook: loadedBookSlice.reducer,
       library: librarySlice.reducer,
       notifications: notificationsSlice.reducer,
       cast: castSlice.reducer,
@@ -338,5 +340,28 @@ describe('#4227 the learn after a restructure is scoped to the manuscript slice'
     const { sent } = await restructureThenFailFirstSave('state', (store) => store.dispatch({ type: 'ui/confirmCast' })); 
     expect(sent.length).toBeGreaterThanOrEqual(2);
     expect(sent[1].baseRevision).toEqual({ castConfirmed: 'state-old' });
+  });
+});
+
+/* #3507 — the post-restructure re-hydrate must hand the slice the re-read's
+   `analysis`, or a skipped no-text chapter drops back to Queued until the next
+   full book read. */
+describe('#3507 a restructure keeps a skipped no-text chapter done', () => {
+  it("the re-read's noTextChapterIds reach the chapters slice", async () => {
+    const store = makeStore();
+    apiMock.getBookState.mockResolvedValue({
+      state: {
+        chapters: [
+          { id: 1, title: 'One', slug: '01-one' },
+          { id: 2, title: 'Two', slug: '02-two' },
+        ],
+      },
+      completedSlugs: [],
+      manuscriptEdits: { sentences: CLIENT },
+      analysis: { failedChapterIds: [], noTextChapterIds: [2] },
+    });
+    apiMock.refreshChapterTitles.mockResolvedValue({ sentenceRemap: identity(CLIENT), warnings: [] });
+    await run(store, 'refresh');
+    expect(store.getState().chapters.chapters[1]).toMatchObject({ state: 'done', skippedNoText: true });
   });
 });

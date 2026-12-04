@@ -45,6 +45,7 @@ class ResumeSyncService {
     required ListenProgressApi progressApi,
     required PlaybackStore playbackStore,
     required ChapterIdResolver chapterIdResolver,
+    this.onPulled,
   })  : _api = progressApi,
         _store = playbackStore,
         _resolveChapterId = chapterIdResolver;
@@ -53,7 +54,13 @@ class ResumeSyncService {
   final PlaybackStore _store;
   final ChapterIdResolver _resolveChapterId;
 
-  Future<ResumeAction> syncBook(String bookId) async {
+  /// Awaited after a pull has written the store, so an open player can adopt
+  /// the new resume point.
+  final Future<void> Function(String bookId)? onPulled;
+
+  /// [applyPull] false writes a pulled row without calling [onPulled] — for a
+  /// book being switched away from, which the player must not load (#4722).
+  Future<ResumeAction> syncBook(String bookId, {bool applyPull = true}) async {
     final remote = await _api.getListenProgress(bookId);
     final local = await _store.loadPlayback(bookId);
     final localListenedAt =
@@ -85,6 +92,9 @@ class ResumeSyncService {
             (remote.currentSec * 1000).round(),
             remote.updatedAt,
           );
+          try {
+            if (applyPull) await onPulled?.call(bookId);
+          } catch (_) {} // A failed re-seek must not abort syncAll's other books.
         }
       case ResumeAction.noop:
         break;

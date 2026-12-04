@@ -214,6 +214,45 @@ describe('ExportAudiobookModal', () => {
     expect(screen.getByText('07-epilogue')).toBeInTheDocument();
   });
 
+  /* #3507 — an all-no-text book: the 409 names only chapters generation
+     skipped as having no narratable text, so "generate those chapters" would
+     send the user to rows with no Regenerate. */
+  describe('missing banner for no-text chapters', () => {
+    async function submitWith(missing: string[], noTextChapterIds: number[]) {
+      mockedApi.createBookExport.mockRejectedValue(new ExportIncompleteError(missing));
+      render(
+        <Provider store={makeStore()}>
+          <ExportAudiobookModal
+            open={true}
+            bookId="demo__sa__test"
+            noTextChapterIds={noTextChapterIds}
+            onClose={vi.fn()}
+          />
+        </Provider>,
+      );
+      const submit = await waitFor(() => {
+        const btn = screen.getByTestId('export-submit');
+        if ((btn as HTMLButtonElement).disabled) throw new Error('still disabled');
+        return btn;
+      });
+      fireEvent.click(submit);
+      return screen.findByTestId('export-missing-banner');
+    }
+
+    it('says there is no narratable text when every named chapter is a skipped no-text chapter', async () => {
+      const banner = await submitWith(['01-chapter-1', '02-chapter-2'], [1, 2, 3]);
+      expect(banner).toHaveTextContent('No narratable text to export.');
+      expect(banner).not.toHaveTextContent('Generate those chapters');
+      expect(banner).not.toHaveTextContent('still need audio');
+    });
+
+    it('keeps the generate copy when any named chapter is not a no-text chapter', async () => {
+      const banner = await submitWith(['01-chapter-1', '02-chapter-2'], [1]);
+      expect(banner).toHaveTextContent('Some chapters still need audio.');
+      expect(banner).toHaveTextContent('Generate those chapters');
+    });
+  });
+
   it('cancels a running export and returns the modal to the picker', async () => {
     mockedApi.createBookExport.mockResolvedValue(
       makeJob({ id: 'exp_run', status: 'in_progress', progress: 0 }),

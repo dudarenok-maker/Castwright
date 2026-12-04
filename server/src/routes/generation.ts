@@ -53,7 +53,7 @@ import {
 import { isNonEnglish, sidecarLanguageName, resolveEligibleEngines } from '../tts/language.js';
 import { ALL_TTS_ENGINES } from '../tts/model-keys.js';
 import { chapterAudioExists } from '../workspace/chapter-take.js';
-import { loadAnalysisCache } from '../store/analysis-cache.js';
+import { isNoTextChapter, loadAnalysisCache } from '../store/analysis-cache.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import {
   canonicalModelKeyForEngine,
@@ -65,7 +65,7 @@ import {
   type TtsProvider,
 } from '../tts/index.js';
 import { resolveCharacterEngine, computeUsedQwenTiers } from '../tts/per-character-engine.js';
-import { resolveClonedRetargetEngine } from '../tts/clone-engines.js';
+import { nonEnglishEngineFor } from '../tts/clone-engines.js';
 import { finalizeChapterAudioWrite } from '../audio/finalize-chapter-write.js';
 import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-language.js';
 import {
@@ -93,6 +93,8 @@ import {
   reconcileResidentQwenTiers,
   SIDECAR_ENGINES,
 } from '../tts/ensure-sidecar-loaded.js';
+import { preflightQwenLoad } from '../tts/qwen-render-preflight.js';
+import { qwenPreflightModel } from '../tts/qwen-preflight-model.js';
 import {
   asrEnabled,
   resolveAsrRerecords,
@@ -1108,21 +1110,24 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
   const nonEnglishBook = isNonEnglish(bookLanguage);
   const eligibleEngines = resolveEligibleEngines(bookLanguage, ALL_TTS_ENGINES);
   const coquiEligible = eligibleEngines.includes('coqui');
+  /* #4587 — the cast the run needs re-force per pending entry: each character's `ttsEngine` from
+     BEFORE the forcing below, its voices from AFTER the clearing (a cleared voice stays cleared). */
+  let unforcedCast: CastCharacter[] = [];
   if (nonEnglishBook) {
+    const originalEngineById = new Map(cast.characters.map((c) => [c.id, c.ttsEngine]));
     /* fs-60 — honor an already-eligible manual engine choice (e.g. a character
        explicitly cast on Coqui via the now-unlocked picker) instead of blindly
        overwriting it. Anything NOT already eligible (unset, or an engine this
        book's language can't use — e.g. Kokoro) still forces to Qwen exactly as
        before. */
     for (const c of cast.characters) {
-      if (c.ttsEngine && eligibleEngines.includes(c.ttsEngine)) continue;
       /* fs-38 Wave 3c — a coqui/qwen-cloned character riding the book default
          must retarget to whichever eligible clone-capable engine actually
          carries its cloned slot (preferring the current default `engine`
          when both qualify), NOT get force-moved to qwen where it has no
          voice at all. Falls back to the historical blind 'qwen' force for a
          non-cloned (or cloned-but-ineligible) character. */
-      c.ttsEngine = resolveClonedRetargetEngine(c, eligibleEngines, engine) ?? 'qwen';
+      c.ttsEngine = nonEnglishEngineFor(c, eligibleEngines, engine);
     }
     /* fs-2 / fs-32c — force re-design on cross-language reuse. Shared with the
        splice re-record path: clears any designed Qwen voice whose baked
@@ -1151,6 +1156,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
           `different language than this book — re-design ${names} before generating.`,
       });
     }
+    unforcedCast = cast.characters.map((c) => ({ ...c, ttsEngine: originalEngineById.get(c.id) }));
   }
 
   /* Per-character engine routing (plan 108). Engine is no longer one global
@@ -1322,7 +1328,12 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
      fallback taken into account (`computeRunQwenNeeds`). A tier only a finished
      chapter, a silent cast member or a Kokoro-fallback character used is NOT
      kept, so a stray same-tier base can be evicted. A run that needs no tier
-     does not reconcile at all (D3).
+     does not reconcile at all (D3). On a non-English book each stamped pending
+     entry is evaluated at its own engine, and an unknown one (unstamped, or
+     stamped with an ineligible engine) keeps the full cast's tiers, whoever
+     speaks; an ineligible-stamped one also keeps the full cast as its own POST
+     forces it, at its stamp's Qwen key, so it never keeps less than it renders
+     at (#4587).
 
      Read for BOTH the run-start VRAM reconcile and `usesQuality17` (the render
      lease). The post-score reconcile passes this as `keep` too, but re-reads the
@@ -1338,6 +1349,10 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
      still cost a reload. The same-book job union is below (#4557). */
   const fullCastQwenTiers = () =>
     computeUsedQwenTiers(cast.characters, engine, resolveForEngine('qwen').modelKey);
+  /* #4587 — fed to both needs reads (run start and post-score); absent for an English book. */
+  const nonEnglishNeeds: RunQwenNeedsInput['nonEnglish'] = nonEnglishBook
+    ? { eligibleEngines, unforcedCast, fullCastKeep: fullCastQwenTiers() }
+    : undefined;
   /* This run's own needs (#4556). `usedQwenTiers` below widens it to K(book). */
   let runNeeds: { keep06: boolean; keep17: boolean } = { keep06: false, keep17: false };
   let postScoreCastIdHistory: RunQwenNeedsInput['castIdHistory'];
@@ -1356,6 +1371,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
         defaultEngine: engine,
         requestQwenModelKey: resolveForEngine('qwen').modelKey,
         qwenUnavailable,
+        ...(nonEnglishNeeds ? { nonEnglish: nonEnglishNeeds } : {}),
       });
     } catch (e) {
       console.warn(
@@ -1577,14 +1593,17 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
   abortInFlightSplice(bookId, jobChapterId);
   const controller = new AbortController();
   /* Bug E — seed run-level aggregates from disk state. runTotal = all
-     non-excluded chapters; runDoneBase = non-excluded chapters whose
-     audio exists on disk AND aren't in this run's scope (force-regen of
-     a chapter drops it from "done base" because it's about to be
-     overwritten — done count rebounds via completedThisRun as it
+     non-excluded chapters; runDoneBase = non-excluded chapters that aren't
+     in this run's scope AND are already done: audio exists on disk, or
+     (#3507) there is no narratable text, so no audio will ever exist
+     (force-regen of a chapter drops it from "done base" because it's about
+     to be overwritten — done count rebounds via completedThisRun as it
      finishes). */
   const nonExcluded = state.chapters.filter((c) => !c.excluded);
   const runDoneBase = nonExcluded.filter(
-    (c) => !targetIdSet.has(c.id) && chapterAudioExists(audioRoot, c.slug),
+    (c) =>
+      !targetIdSet.has(c.id) &&
+      (chapterAudioExists(audioRoot, c.slug) || isNoTextChapter(analysis, c.id)),
   ).length;
   const job: RunningJob = {
     controller,
@@ -1712,20 +1731,39 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
       /* Bug E: drop from in-flight before continuing so the aggregate
          stays accurate when the next chapter is added. */
       job.runInProgress.delete(chapter.id);
-      /* Plan 287 decision C — a `[]` take is a finished analysis (decision B),
-         so say why it produced no audio. With no failure record the chapter
-         had no words to attribute; with one, attribution ran and found no
+      /* #3507 — no narratable text: nothing to render, so skip the chapter and
+         count it complete. Nothing is persisted; the predicate is re-derived
+         from the analysis cache on every run. */
+      if (isNoTextChapter(analysis, chapter.id)) {
+        if (job.currentChapterId === chapter.id) {
+          job.currentChapterId = null;
+          job.lastProgressTick = null;
+        }
+        job.completedThisRun.add(chapter.id);
+        console.info(
+          `[generation] chapter ${chapter.id} "${chapter.title ?? ''}" has no narratable text: ` +
+            'skipped, counted complete',
+        );
+        broadcast(job, {
+          type: 'chapter_complete',
+          chapterId: chapter.id,
+          characterId: null,
+          progress: 1,
+          currentLine: 0,
+          totalLines: 0,
+          skippedNoText: true,
+        });
+        return;
+      }
+      /* Plan 287 decision C — say why the chapter produced no audio. A `[]` take
+         that reaches here has a failure record: attribution ran and found no
          lines. No own key at all is the incomplete-cache case. */
-      const hasKey = Object.hasOwn(analysis.chapters, chapter.id);
-      const flagged = analysis.failedChapterIds?.includes(chapter.id) === true;
       broadcast(job, {
         type: 'chapter_failed',
         chapterId: chapter.id,
-        errorReason: !hasKey
-          ? 'No sentences available for this chapter — analysis cache is incomplete.'
-          : flagged
-            ? 'Speaker attribution found no lines in this chapter. Re-analyse it, or exclude it.'
-            : 'This chapter has no text to narrate — exclude it to finish the book.',
+        errorReason: Object.hasOwn(analysis.chapters, chapter.id)
+          ? 'Speaker attribution found no lines in this chapter. Re-analyse it, or exclude it.'
+          : 'No sentences available for this chapter — analysis cache is incomplete.',
       });
       return;
     }
@@ -1868,6 +1906,14 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          `_base_load_lock` is the correctness guarantee; this is the explicit
          "wait until ready" on top). Honours the run abort. */
       await ensureReadyOrPause(engine, chapterSignal);
+      /* #4995 — a CHECK-ONLY outside-usage probe for the Qwen tier this render uses, because
+         /synthesize-batch has no admission and the gate above never loads. It loads and evicts
+         nothing of the sidecar's: the model still loads lazily as before. Never fails or
+         changes the render (it logs and carries on); only a Pause/cancel propagates. */
+      if (qwenInUse && !qwenUnavailable) {
+        const preflightModel = qwenPreflightModel(usedQwenTiers, resolveForEngine('qwen').modelKey);
+        if (preflightModel) await preflightQwenLoad(preflightModel, chapterSignal);
+      }
       /* Warm Kokoro ONLY when this chapter will actually render a Qwen→Kokoro
          fallback — either the whole-cast `qwenUnavailable` case, or a confirmed
          per-character undesigned-voice fallback (an unconfirmed one parked the
@@ -2278,6 +2324,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
                   requestQwenModelKey: resolveForEngine('qwen').modelKey,
                   qwenUnavailable,
                   fullCastKeep: fullCastQwenTiers(),
+                  ...(nonEnglishNeeds ? { nonEnglish: nonEnglishNeeds } : {}),
                 }),
                 fullCastKeep: fullCastQwenTiers(),
               }

@@ -119,6 +119,7 @@ async function fixture(opts: { mergedAwayKeys?: string[] } = {}): Promise<Fixtur
       editsSha256: sha(editsBytes),
       chapters: result.state.chapters.map((c) => ({ id: c.id, uuid: c.uuid! })),
       remap: result.remap,
+      carryNoText: { 1: 1, 2: 1, 3: 2 },
     },
   };
   writeFileSync(f.editsPath, editsBytes);
@@ -140,7 +141,7 @@ describe('restructure edits journal replay (#4227)', () => {
     expect(readEdits(f).sentences.some((s) => s.chapterId === 3)).toBe(false);
     expect(existsSync(f.journalPath)).toBe(false);
     expect(refresh).toHaveBeenCalledTimes(1);
-    expect(refresh.mock.calls[0]![2]).toEqual({ mode: 'replace' });
+    expect(refresh.mock.calls[0]![2]).toEqual({ mode: 'replace', carryNoText: f.entry.carryNoText });
   });
 
   it('J2 carries the merged-away tombstones. Red if: the mergedAwayKeys carry is dropped from the rewrite', async () => {
