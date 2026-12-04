@@ -2565,7 +2565,33 @@ async function findVerifiedFreeRange(rangeSize, host = '127.0.0.1') {
   throw new Error(`could not find ${rangeSize} consecutive free ports after 25 attempts`);
 }
 
+/** (#5050) `findVerifiedFreeRange` releases its ports before returning, so a
+ *  concurrently running test can bind one of them before the probe connects
+ *  (a check-then-use race on a shared runner). For a test asserting the probe
+ *  reports NOTHING on an idle range, that is interference, not a defect:
+ *  retry against a fresh range, and pass as soon as one attempt is clean.
+ *  Every attempt is kept so a real failure (a probe that mis-reports a
+ *  genuinely idle range) still fails ALL attempts and names each one. */
+async function probeIdleRange({ find, probe, attempts = 5 }) {
+  const seen = [];
+  for (let i = 0; i < attempts; i += 1) {
+    const base = await find();
+    const notRefused = await probe(base);
+    if (notRefused.length === 0) return { base, notRefused, seen };
+    seen.push({ base, notRefused });
+  }
+  return { base: seen[seen.length - 1].base, notRefused: seen[seen.length - 1].notRefused, seen };
+}
+
 describe('probePortRangeRefused (#2090)', () => {
+  function listenOnPort(port) {
+    return new Promise((resolve, reject) => {
+      const server = net.createServer();
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', () => resolve(server));
+    });
+  }
+
   function listenOnEphemeralPort() {
     return new Promise((resolve, reject) => {
       const server = net.createServer();
@@ -2589,9 +2615,48 @@ describe('probePortRangeRefused (#2090)', () => {
   });
 
   test('every port in the range gives a clean ECONNREFUSED when nothing is listening', async () => {
-    const base = await findVerifiedFreeRange(AUTO_REBIND_RANGE, '127.0.0.1');
-    const notRefused = await probePortRangeRefused(base, '127.0.0.1');
-    assert.deepEqual(notRefused, []);
+    const { notRefused, seen } = await probeIdleRange({
+      find: () => findVerifiedFreeRange(AUTO_REBIND_RANGE, '127.0.0.1'),
+      probe: (base) => probePortRangeRefused(base, '127.0.0.1'),
+    });
+    assert.deepEqual(notRefused, [], `every attempt reported a non-refused port: ${JSON.stringify(seen)}`);
+  });
+
+  test('#5050: a port raced away between range selection and the probe is retried on a fresh range, not failed', async () => {
+    // Deterministic stand-in for the CI race: the FIRST selected range gets a
+    // port bound inside it before the probe runs (what a concurrent test did),
+    // the second is left alone. The single-shot shape this replaced reads the
+    // raced range as non-empty; probeIdleRange must move on and pass.
+    const racers = [];
+    let calls = 0;
+    const find = async () => {
+      const base = await findVerifiedFreeRange(AUTO_REBIND_RANGE, '127.0.0.1');
+      calls += 1;
+      if (calls === 1) racers.push(await listenOnPort(base + 3));
+      return base;
+    };
+    const probe = (base) => probePortRangeRefused(base, '127.0.0.1');
+    try {
+      const single = await probe(await find());
+      assert.equal(single.length, 1, 'old single-shot shape sees the raced port as not refused');
+      calls = 0;
+      const { notRefused, seen } = await probeIdleRange({ find, probe });
+      assert.deepEqual(notRefused, []);
+      assert.equal(seen.length, 1, 'exactly the raced attempt was discarded');
+      assert.equal(seen[0].notRefused.length, 1);
+    } finally {
+      await Promise.all(racers.map((s) => new Promise((resolve) => s.close(resolve))));
+    }
+  });
+
+  test('#5050: a probe that mis-reports every range still fails — retry does not loosen the assertion', async () => {
+    const { notRefused, seen } = await probeIdleRange({
+      find: async () => 40000,
+      probe: async () => [40001],
+      attempts: 3,
+    });
+    assert.deepEqual(notRefused, [40001]);
+    assert.equal(seen.length, 3);
   });
 
   test('I3 (pre-merge review, 2026-08-05): a listener at the EXACT configured port is caught — pins that the range starts at i=0, not i=1', async () => {
@@ -2732,8 +2797,10 @@ describe('probePortRangeRefused (#2090)', () => {
   });
 
   test('C1: a valid startPort is unaffected by the new guard — still probes the full range', async () => {
-    const base = await findVerifiedFreeRange(AUTO_REBIND_RANGE, '127.0.0.1');
-    const notRefused = await probePortRangeRefused(base, '127.0.0.1');
+    const { notRefused } = await probeIdleRange({
+      find: () => findVerifiedFreeRange(AUTO_REBIND_RANGE, '127.0.0.1'),
+      probe: (base) => probePortRangeRefused(base, '127.0.0.1'),
+    });
     // A verified-free range should read as fully refused (empty array) —
     // same as before this fix. Pins that the new guard doesn't over-refuse
     // a legitimate, in-range startPort.
