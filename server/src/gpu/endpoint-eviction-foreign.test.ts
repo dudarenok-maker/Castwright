@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { evictEndpointsOnDevice, endpointUnloadNotes } from './endpoint-eviction.js';
+import {
+  evictEndpointsOnDevice,
+  endpointUnloadNotes,
+  __resetEndpointUnloadPausesForTest,
+  ENDPOINT_UNLOAD_PAUSE_BASE_MS,
+  ENDPOINT_UNLOAD_PAUSE_MAX_MS,
+  ENDPOINT_UNLOAD_PAUSE_RESET_MS,
+} from './endpoint-eviction.js';
 import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
 import { DEFAULT_USER_SETTINGS, type UserSettings } from '../workspace/user-settings.js';
 import { _resetEndpointBusyForTest } from '../analyzer/analyzer-concurrency.js';
@@ -11,6 +18,7 @@ import { _resetEndpointRuntimeForTest } from '../analyzer/transports/endpoint-ru
 beforeEach(() => {
   _resetEndpointBusyForTest();
   _resetEndpointRuntimeForTest();
+  __resetEndpointUnloadPausesForTest();
 });
 
 const ep = (id: string, gpu: string, unloadUrl?: string) =>
@@ -390,5 +398,138 @@ describe('endpointUnloadNotes — wording on the outside-usage path (#4995 revie
     const ordinary = endpointUnloadNotes('cuda:0', swap, noRecord, busy).join(' ');
     expect(ordinary).toContain('was busy for the whole wait');
     expect(ordinary).toContain('Let that finish');
+  });
+});
+
+describe('evictEndpointsOnDevice — per-(endpoint, model) pause after a failed unload (#5026)', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  type Mode = 'ok' | '500' | 'throw' | 'notHeld' | 'clipped';
+
+  /* One endpoint on the card; each model answers by its entry in `modes`. The fake fetch advances the injected
+     clock by 1 s, so every pause is measured from when the failure was seen, not from when the call began. */
+  function pauseWorld(models: string[] = ['a']) {
+    let clock = 1_000;
+    const modes: Record<string, Mode> = {};
+    const sent: string[] = [];
+    const fetch = vi.fn(async (_url: string, init?: unknown) => {
+      const { model } = JSON.parse((init as { body: string }).body) as { model: string };
+      sent.push(model);
+      clock += 1_000;
+      const mode = modes[model] ?? '500';
+      if (mode === 'throw') throw new Error('connect ECONNREFUSED');
+      if (mode === 'clipped') throw new DOMException('timeout', 'TimeoutError');
+      if (mode === 'notHeld') return new Response('{"error":"model is not running"}', { status: 400 });
+      return mode === 'ok' ? new Response('OK') : new Response('boom', { status: 500 });
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    const s = settings([ep('swap', 'cuda:0', PER_MODEL)]);
+    const world = {
+      modes,
+      busy: false,
+      now: () => clock,
+      setClock: (t: number) => {
+        clock = t;
+      },
+      /** One call; returns the models it POSTed. */
+      async call(opts: { outside?: boolean; budgetMs?: number } = {}) {
+        sent.length = 0;
+        const result = await evictEndpointsOnDevice('cuda:0', {
+          fetch: fetch as never,
+          settings: () => s,
+          servedModels: () => models,
+          isEndpointBusy: () => world.busy,
+          forgetServedModel: () => {},
+          ...(opts.outside === false ? {} : { outsideUsage: { allowAny: false } }),
+          limits: { deadline: clock + (opts.budgetMs ?? 25_000), now: () => clock },
+        });
+        return { sent: [...sent], ...result };
+      },
+    };
+    return world;
+  }
+
+  it('the pause bounds are 30 s, 10 minutes and 10 minutes', () => {
+    expect([ENDPOINT_UNLOAD_PAUSE_BASE_MS, ENDPOINT_UNLOAD_PAUSE_MAX_MS, ENDPOINT_UNLOAD_PAUSE_RESET_MS]).toEqual([
+      30_000, 600_000, 600_000,
+    ]);
+  });
+
+  it.each(['500', 'throw'] as const)('a model whose POST failed (%s) is not POSTed 29 s later and is POSTed 31 s later', async (mode) => {
+    const w = pauseWorld();
+    w.modes.a = mode;
+    expect((await w.call()).sent).toEqual(['a']);
+    const failedAt = w.now();
+    w.setClock(failedAt + 29_000);
+    expect(await w.call()).toEqual({ sent: [], attempted: 0, unloaded: 0 });
+    w.setClock(failedAt + 31_000);
+    expect((await w.call()).sent).toEqual(['a']);
+  });
+
+  it('each further failure doubles the pause up to 600 s; after 10 minutes with no failure it is 30 s again', async () => {
+    const w = pauseWorld();
+    await w.call();
+    let failedAt = w.now();
+    const expectPause = async (seconds: number) => {
+      w.setClock(failedAt + seconds * 1_000 - 1_000);
+      expect((await w.call()).sent, `still paused 1 s before ${seconds} s`).toEqual([]);
+      w.setClock(failedAt + seconds * 1_000 + 1_000);
+      expect((await w.call()).sent, `sent again 1 s after ${seconds} s`).toEqual(['a']);
+      failedAt = w.now();
+    };
+    for (const seconds of [30, 60, 120, 240, 480, 600, 600]) await expectPause(seconds);
+    // The last failure's pause (600 s) ends, then 10 quiet minutes pass.
+    w.setClock(failedAt + 600_000 + 600_000 + 1_000);
+    expect((await w.call()).sent).toEqual(['a']);
+    failedAt = w.now();
+    await expectPause(30);
+  });
+
+  it('only the failing model of an endpoint is paused; the other is still POSTed every call', async () => {
+    const w = pauseWorld(['bad', 'good']);
+    w.modes.good = 'ok';
+    expect((await w.call()).sent).toEqual(['bad', 'good']);
+    expect(await w.call()).toEqual({ sent: ['good'], attempted: 1, unloaded: 1 });
+    expect((await w.call()).sent).toEqual(['good']);
+  });
+
+  it.each(['ok', 'notHeld'] as const)('a %s answer clears the pause: the next failure starts at 30 s again', async (mode) => {
+    const w = pauseWorld();
+    await w.call();
+    w.setClock(w.now() + 31_000);
+    w.modes.a = mode;
+    expect((await w.call()).sent).toEqual(['a']);
+    w.modes.a = '500';
+    expect((await w.call()).sent).toEqual(['a']);
+    w.setClock(w.now() + 31_000); // a kept streak would pause 60 s or more here
+    expect((await w.call()).sent).toEqual(['a']);
+  });
+
+  it('a busy skip starts no pause', async () => {
+    const w = pauseWorld();
+    w.busy = true;
+    expect((await w.call()).sent).toEqual([]);
+    w.busy = false;
+    expect((await w.call()).sent).toEqual(['a']);
+  });
+
+  it('a POST clipped by the phase budget starts no pause', async () => {
+    const w = pauseWorld();
+    w.modes.a = 'clipped';
+    expect((await w.call({ budgetMs: 5_000 })).sent).toEqual(['a']);
+    expect((await w.call()).sent).toEqual(['a']);
+  });
+
+  it('without outsideUsage a failed model is POSTed again at once, and that path neither reads nor writes the pauses', async () => {
+    const w = pauseWorld();
+    expect((await w.call({ outside: false })).sent).toEqual(['a']);
+    expect((await w.call({ outside: false })).sent).toEqual(['a']);
+    // Nothing was written: the outside path still sends it.
+    expect((await w.call()).sent).toEqual(['a']);
+    // Now paused on the outside path: the other path ignores it, and its success does not clear it.
+    w.modes.a = 'ok';
+    expect((await w.call({ outside: false })).sent).toEqual(['a']);
+    expect((await w.call()).sent).toEqual([]);
   });
 });

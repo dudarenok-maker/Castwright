@@ -25,6 +25,15 @@ export const ENDPOINT_UNLOAD_TIMEOUT_MS = 10_000;
     budget: it could only be cut short, and a cut-short POST proves nothing about the endpoint. */
 const MIN_PHASE_POST_MS = 2_000;
 
+/** #5026 — on the outside-usage path, an (endpoint, model) whose unload request failed is not sent again until its
+    own pause ends: this long after the first failure, ... */
+export const ENDPOINT_UNLOAD_PAUSE_BASE_MS = 30_000;
+/** ... which doubles each time it fails again within `ENDPOINT_UNLOAD_PAUSE_RESET_MS` of the END of its previous
+    pause, up to this cap ... */
+export const ENDPOINT_UNLOAD_PAUSE_MAX_MS = 600_000;
+/** ... and starts over at the base after this long without a failure. A 2xx or a not-held answer clears it. */
+export const ENDPOINT_UNLOAD_PAUSE_RESET_MS = 600_000;
+
 /** What one admission learned about one endpoint, read by endpointUnloadNotes (A6). */
 export interface EndpointUnloadOutcome {
   /** POSTs answered 2xx — the server no longer holds that model. */
@@ -106,6 +115,35 @@ function attemptKey(endpointId: string, model: string | undefined): string {
   return `${endpointId}::${model ?? ''}`;
 }
 
+/* #5026 — module-level, keyed by attemptKey(endpoint, model), so it outlasts one admission. `until` is when the
+   current pause ends; `failUntil` / `failLen` are the end and length of the last failure's pause: the streak the next
+   failure doubles. The entry outlives `until` by ENDPOINT_UNLOAD_PAUSE_RESET_MS. */
+const unloadPauses = new Map<string, { until: number; failUntil: number; failLen: number }>();
+
+function pruneUnloadPauses(nowMs: number): void {
+  for (const [key, p] of unloadPauses) if (p.until + ENDPOINT_UNLOAD_PAUSE_RESET_MS <= nowMs) unloadPauses.delete(key);
+}
+
+function isUnloadPaused(key: string, nowMs: number): boolean {
+  pruneUnloadPauses(nowMs);
+  const p = unloadPauses.get(key);
+  return p !== undefined && p.until > nowMs;
+}
+
+/* An unload request for `key` just failed: start its pause, or double the previous one. */
+function startUnloadPause(key: string, nowMs: number): void {
+  pruneUnloadPauses(nowMs);
+  const prev = unloadPauses.get(key);
+  const streak = prev !== undefined && nowMs - prev.failUntil <= ENDPOINT_UNLOAD_PAUSE_RESET_MS;
+  const length = streak ? Math.min(prev.failLen * 2, ENDPOINT_UNLOAD_PAUSE_MAX_MS) : ENDPOINT_UNLOAD_PAUSE_BASE_MS;
+  unloadPauses.set(key, { until: nowMs + length, failUntil: nowMs + length, failLen: length });
+}
+
+/** Test-only: forget every (endpoint, model) unload pause. Never called in production. */
+export function __resetEndpointUnloadPausesForTest(): void {
+  unloadPauses.clear();
+}
+
 function outcomeFor(outcomes: Map<string, EndpointUnloadOutcome> | undefined, endpointId: string): EndpointUnloadOutcome | undefined {
   if (!outcomes) return undefined;
   let outcome = outcomes.get(endpointId);
@@ -135,7 +173,8 @@ export async function evictEndpointsOnDevice(
         one ATTEMPT per (endpoint, model) per admission. An attempt is one POST, or two when the
         server asks for `instance_id` (probe + retry, #4993). A probe whose retry is skipped because
         the endpoint turned busy hands its slot back (the entry is deleted), so it may be sent again
-        on a later poll. There is no latch (A1). */
+        on a later poll. There is no latch (A1). On the outside-usage path (`outsideUsage`) a failed
+        model is then also paused across admissions (#5026, ENDPOINT_UNLOAD_PAUSE_BASE_MS). */
     attemptedEndpoints?: Set<string>;
     /** Per-endpoint outcomes for the give-up notes (one map per withCapacityRetry call, A6). */
     endpointOutcomes?: Map<string, EndpointUnloadOutcome>;
@@ -145,7 +184,8 @@ export async function evictEndpointsOnDevice(
     /** #4995 — the outside-usage path (the card is full because of OTHER processes). Narrower than
         today's: only endpoints whose `gpu` is exactly this card (`any` too when `allowAny`, i.e. a
         single-CUDA-device box), and only per-model POSTs for models on record — the model-less `{}`
-        POST (llama-swap's unload-everything) is never sent. Absent = today's behaviour, unchanged. */
+        POST (llama-swap's unload-everything) is never sent. A model whose POST failed is skipped
+        until its pause ends (#5026). Absent = today's behaviour, unchanged. */
     outsideUsage?: { allowAny: boolean };
     /** #4995 — the outside-usage phase's own bounds. `deadline` (ms on `now`) is checked before each
         POST (past it, the lever stops and reports what it did) and caps each POST's timeout to the
@@ -208,6 +248,8 @@ export async function evictEndpointsOnDevice(
          latch abandoned every other endpoint on the card. */
       const key = attemptKey(endpoint.id, model);
       if (attemptedEndpoints?.has(key)) continue;
+      /* #5026: still paused after a failed unload: nothing is sent and no slot is spent. */
+      if (outside && isUnloadPaused(key, nowMs())) continue;
       const url = resolveUnloadUrl(endpoint, model);
       if (!url) continue;
       if (stored && !keyOriginMatches(stored, url)) continue;
@@ -282,7 +324,9 @@ export async function evictEndpointsOnDevice(
           /* #4980: a 404 is a failure, not "already gone" — llama-swap answers 200 for a model that is
              not running; 404 means an unknown model or a wrong route. Only a 2xx removes the model
              from the served set; a failed one stays in it and is re-POSTed once per later admission,
-             exactly like a 500. */
+             exactly like a 500 — except on the outside-usage path, where a failed model is then
+             paused (#5026) and re-POSTed only by an admission after the pause ends. */
+          if (outside) unloadPauses.delete(key);
           forgetServed(endpoint.id, model);
           if (outcome) outcome.freed += 1;
           unloaded++;
@@ -293,10 +337,12 @@ export async function evictEndpointsOnDevice(
             /* The server holds nothing under that name any more (it evicted the model itself, or was
                restarted). No memory was freed — `unloaded` stays put, so admission is not retried on its
                account — and nothing failed: forget it so it is not re-POSTed on every later admission. */
+            if (outside) unloadPauses.delete(key);
             forgetServed(endpoint.id, model);
             if (outcome) outcome.notHeld += 1;
             console.info(`[gpu] analyzer endpoint "${endpoint.name}" does not hold ${model} (HTTP ${res.status}); nothing to unload`);
           } else {
+            if (outside) startUnloadPause(key, nowMs());
             if (outcome) {
               if (model === undefined) outcome.noModelFailed += 1;
               else outcome.failed += 1;
@@ -318,6 +364,7 @@ export async function evictEndpointsOnDevice(
         }
         /* Only the unload fetch runs here: no stage call, so no stop-the-run error (P20) can reach it. */
         /* A throw means the server did not answer at all, so "check the URL and that it is answering" is right even with no model named. */
+        if (outside) startUnloadPause(key, nowMs());
         if (outcome) outcome.failed += 1;
         console.warn(safe(`[gpu] unload request for analyzer endpoint "${endpoint.name}" failed: ${err instanceof Error ? err.message : String(err)}`));
       }
