@@ -71,7 +71,7 @@ const {
 const EXAMPLE = ['# comment', 'PORT=8080', 'WORKSPACE_DIR=../audiobook-workspace', 'OTHER=keep-me'].join('\n');
 
 test('defaultLibraryDir: absolute homedir -> <home>/Castwright', () => {
-  assert.equal(defaultLibraryDir('/home/me'), require('node:path').join('/home/me', 'Castwright'));
+  assert.equal(defaultLibraryDir('/home/you'), require('node:path').join('/home/you', 'Castwright'));
 });
 test('defaultLibraryDir: empty/relative homedir -> null', () => {
   assert.equal(defaultLibraryDir(''), null);
@@ -79,11 +79,11 @@ test('defaultLibraryDir: empty/relative homedir -> null', () => {
 });
 
 test('chooseFreshWorkspaceDir: fresh install, usable home -> <home>/Castwright', () => {
-  const out = chooseFreshWorkspaceDir({ appDir: '/app', homedir: '/home/me', workspaceExists: false });
-  assert.equal(out, require('node:path').join('/home/me', 'Castwright'));
+  const out = chooseFreshWorkspaceDir({ appDir: '/app', homedir: '/home/you', workspaceExists: false });
+  assert.equal(out, require('node:path').join('/home/you', 'Castwright'));
 });
 test('chooseFreshWorkspaceDir: existing <appDir>/workspace -> keep it (migration guard)', () => {
-  const out = chooseFreshWorkspaceDir({ appDir: '/app', homedir: '/home/me', workspaceExists: true });
+  const out = chooseFreshWorkspaceDir({ appDir: '/app', homedir: '/home/you', workspaceExists: true });
   assert.equal(out, '/app/workspace');
 });
 test('chooseFreshWorkspaceDir: unusable home -> install-local fallback', () => {
@@ -95,7 +95,7 @@ test('buildEnvContents: returns null when .env exists (idempotent)', () => {
   assert.equal(buildEnvContents({ exampleText: EXAMPLE, workspaceDir: '/x', envExists: true }), null);
 });
 test('buildEnvContents: rewrites only the WORKSPACE_DIR line', () => {
-  const out = buildEnvContents({ exampleText: EXAMPLE, workspaceDir: '/home/me/Castwright', envExists: false });
+  const out = buildEnvContents({ exampleText: EXAMPLE, workspaceDir: '/home/you/Castwright', envExists: false });
   assert.match(out, /^WORKSPACE_DIR=\/home\/me\/Castwright$/m);
   assert.match(out, /^PORT=8080$/m);
   assert.match(out, /^OTHER=keep-me$/m);
@@ -211,16 +211,16 @@ import { join } from 'node:path';
 import { defaultLibraryDir, chooseWorkspaceDir, ensureWorkspaceWritable, planLaunch } from '../../launch.mjs';
 
 test('defaultLibraryDir: absolute -> <home>/Castwright; empty -> null', () => {
-  assert.equal(defaultLibraryDir('/home/me'), join('/home/me', 'Castwright'));
+  assert.equal(defaultLibraryDir('/home/you'), join('/home/you', 'Castwright'));
   assert.equal(defaultLibraryDir(''), null);
 });
 
 test('chooseWorkspaceDir: fresh install + usable home -> ~/Castwright', () => {
-  const out = chooseWorkspaceDir({ installRoot: '/inst', homedir: '/home/me', exists: () => false });
-  assert.equal(out, join('/home/me', 'Castwright'));
+  const out = chooseWorkspaceDir({ installRoot: '/inst', homedir: '/home/you', exists: () => false });
+  assert.equal(out, join('/home/you', 'Castwright'));
 });
 test('chooseWorkspaceDir: existing <install>/workspace -> keep it', () => {
-  const out = chooseWorkspaceDir({ installRoot: '/inst', homedir: '/home/me', exists: (p) => p === join('/inst', 'workspace') });
+  const out = chooseWorkspaceDir({ installRoot: '/inst', homedir: '/home/you', exists: (p) => p === join('/inst', 'workspace') });
   assert.equal(out, join('/inst', 'workspace'));
 });
 test('chooseWorkspaceDir: unusable home -> install-local', () => {
@@ -241,13 +241,13 @@ test('planLaunch: release mode, fresh install, uses ~/Castwright for WORKSPACE_D
   const plan = planLaunch({
     installRoot: '/inst',
     baseEnv: {},
-    homedir: '/home/me',
+    homedir: '/home/you',
     exists: (p) => p === '/inst/releases' || p === '/inst/.current-version' || p === '/inst/releases/v1.0.0',
     readDir: () => ['v1.0.0'],
     readPointer: () => '1.0.0',
   });
   assert.equal(plan.mode, 'release');
-  assert.equal(plan.envOverrides.WORKSPACE_DIR, join('/home/me', 'Castwright'));
+  assert.equal(plan.envOverrides.WORKSPACE_DIR, join('/home/you', 'Castwright'));
 });
 ```
 
@@ -384,9 +384,9 @@ beforeEach(() => {
 
 describe('StepLibrary', () => {
   it('shows the resolved workspaceRoot as read-only display', async () => {
-    render(<Provider store={makeStore({ workspaceRoot: 'C:\\Users\\me\\Castwright', workspaceSource: 'default' })}>
+    render(<Provider store={makeStore({ workspaceRoot: 'C:\\Users\\you\\Castwright', workspaceSource: 'default' })}>
       <StepLibrary readiness={READINESS} /></Provider>);
-    expect(await screen.findByText(/C:\\Users\\me\\Castwright/)).toBeInTheDocument();
+    expect(await screen.findByText(/C:\\Users\\you\\Castwright/)).toBeInTheDocument();
   });
 
   it('with no override: input empty, not dirty, no restart badge, Save disabled, no dispatch', async () => {

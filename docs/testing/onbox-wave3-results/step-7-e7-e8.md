@@ -93,8 +93,8 @@ The Windows Subsystem for Linux is not installed. You can install by running 'ws
 $ find /c/Claude -iname "ffmpeg.exe"
 (no match)
 
-$ find /c/Users/dudar -iname "ffmpeg.exe"
-C:\Users\dudar\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.1.1-full_build\bin\ffmpeg.exe
+$ find /c/Users/you -iname "ffmpeg.exe"
+C:\Users\you\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.1.1-full_build\bin\ffmpeg.exe
 ```
 
 The only other `ffmpeg.exe` on the box is the WinGet package backing the same `8.1.1-full_build-www.gyan.dev` binary already on `PATH` — not a different build. No Docker, no WSL, no container runtime of any kind is installed, and no second machine is available to this run.

@@ -771,6 +771,10 @@ test('stepTouchedByDiff: server/src/tts/clone-engines.ts matches the frontend te
   assert.equal(stepTouchedByDiff(stepByName['test'], ['server/src/tts/clone-engines.ts']), true);
 });
 
+test('stepTouchedByDiff: scripts/lib/home-path.mjs matches the frontend test step (no-real-home-path.test.ts imports it, #4915)', () => {
+  assert.equal(stepTouchedByDiff(stepByName['test'], ['scripts/lib/home-path.mjs']), true);
+});
+
 test('stepTouchedByDiff: server/src/workspace/analyzer-endpoints.ts matches the frontend test step (#4980 drift test)', () => {
   assert.equal(stepTouchedByDiff(stepByName['test'], ['server/src/workspace/analyzer-endpoints.ts']), true);
 });
