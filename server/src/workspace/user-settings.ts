@@ -1328,7 +1328,10 @@ async function performUserSettingsRead(): Promise<UserSettings> {
           !sweepDeadWriteMarkers(USER_SETTINGS_PATH, false)
         ) {
           try {
-            await writeJsonAtomic(USER_SETTINGS_PATH, raw, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
+            /* The migrated shape, not `raw`: the migration write-back below skips a
+               strand, so this is the one write (a second would rotate a backup away). */
+            const { migrated } = deriveSettingsFromRaw(raw, new Date());
+            await writeJsonAtomic(USER_SETTINGS_PATH, migrated, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
             readStamp = statFileStamp();
             mainSeenAt = Date.now();
           } catch (writeErr) {
@@ -1438,7 +1441,10 @@ async function performUserSettingsRead(): Promise<UserSettings> {
   // The migrations, the endpoint drop and the schema parse: one derivation, shared
   // with primeUserSettingsCacheReadOnly. The write-back and the archive stay here, in the same order as before.
   const { settings, migrated, dropped } = deriveSettingsFromRaw(raw, new Date());
-  if (migrated !== raw) {
+  /* Not for a strand (I3): under a live marker the stamp is STAMP_FORCE_REREAD, so a
+     later read migrates once the sibling is done; under a dead one the strand
+     write-back above already wrote `migrated`. */
+  if (migrated !== raw && !stranded) {
     await writeJsonAtomic(USER_SETTINGS_PATH, migrated, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } }).catch(
       (err) => {
         console.warn('[user-settings] legacy-field migration write failed (non-fatal):', err);

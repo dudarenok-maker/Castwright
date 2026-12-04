@@ -2,8 +2,8 @@
    `writeJsonAtomic(USER_SETTINGS_PATH, …)` in user-settings.ts must write a
    `const` assigned from `toDiskShape(...)`, so a change to the on-disk shape is
    made in one place. The only exceptions are the two raw write-backs, which copy
-   file content: the stranded-backup recovery (`raw`) and the read-time migration
-   (`migrated`). */
+   file content (migrated): the stranded-backup recovery and the read-time
+   migration. */
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 const SOURCE = readFileSync(fileURLToPath(new URL('./user-settings.ts', import.meta.url)), 'utf8');
 
-const RAW_WRITE_BACKS = ['migrated', 'raw'];
+const RAW_WRITE_BACKS = ['migrated', 'migrated'];
 
 function isCallTo(node: ts.Node, name: string): node is ts.CallExpression {
   return (

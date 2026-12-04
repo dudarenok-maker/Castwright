@@ -416,6 +416,38 @@ describe('I3 — a crash mid-write is recovered from backup at most once, then m
     expect(markers()).toHaveLength(1);
   });
 
+  /* #2639 review 1: a backup an older build left carries a factory `sidecarUrl`,
+     which the read migrates - and that migration write-back must obey I3 too. */
+  it.each([
+    ['an unstamped factory-URL backup (pre-upgrade file)', { schemaVersion: undefined, sidecarUrl: 'http://localhost:9000/' }],
+    ['a stamped exact-factory backup (an older build wrote it)', { sidecarUrl: 'http://localhost:9000' }],
+  ])('a LIVE marker over %s: served migrated, main is not written under it', async (_label, over) => {
+    writeFileSync(bak(1), settings({ displayName: 'Sibling', ...over }));
+    foreignMarker(0);
+    const got = await mod.readUserSettings();
+    expect(got.displayName).toBe('Sibling');
+    expect(got.sidecarUrl).toBeNull();
+    expect(existsSync(P)).toBe(false);
+    expect(markers()).toHaveLength(1);
+  });
+
+  it('a DEAD marker over a migratable backup writes the migrated content once', async () => {
+    const realNow = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(realNow - 10_000);
+    writeFileSync(P, settings({ displayName: 'Mine' }));
+    await mod.readUserSettings(); // warm: this process saw main 10 s ago
+    clock.mockRestore();
+    rmSync(P); // a sibling's rename-away; it is killed before its rename-in
+    writeFileSync(bak(1), settings({ displayName: 'Sibling', sidecarUrl: 'http://localhost:9000' }));
+    foreignMarker(0);
+    vi.spyOn(Date, 'now').mockReturnValue(realNow + HOUR); // the marker is dead
+    expect((await mod.readUserSettings()).displayName).toBe('Sibling');
+    vi.restoreAllMocks();
+    expect(onDisk()).toMatchObject({ displayName: 'Sibling' });
+    expect(onDisk()).not.toHaveProperty('sidecarUrl');
+    expect(existsSync(bak(2))).toBe(false); // one write, so nothing was rotated a second time
+  });
+
   /* Pass 7 🟠1, probe P-LIVE: a strand served under a live marker wrote nothing
      and committed a `null` stamp, which an absent main matches, so no later read
      re-ran the decision once the marker died; the next restart (cold, dead
