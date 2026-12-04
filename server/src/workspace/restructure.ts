@@ -802,6 +802,21 @@ export class HintsOutOfSyncError extends Error {
   }
 }
 
+/** #5145 -- the sentence check refused a chapter whose saved sentences are in NO chapter of the
+    book (`alt === 0`): saved analysis text that is not from this book. The chapters did not shift,
+    so re-parsing is the wrong advice; Start fresh rebuilds the analysis (it keeps cast.json, the
+    voices and the merge decisions, and discards the cached progress and the per-sentence edits).
+    Answered with the same 409 status and the same `{ error, code }` shape as HintsOutOfSyncError. */
+export class ChapterAnalysisMismatchError extends Error {
+  readonly code = 'chapter_analysis_mismatch';
+  constructor(chapterId: number, chapterTitle: string) {
+    super(
+      `The saved analysis of chapter ${chapterId} ("${chapterTitle}") does not match its text. Run the analysis again with Start fresh to rebuild it; Start fresh discards the analysis progress and sentence attributions but keeps the cast, its voices and your merge decisions. There is no need to re-parse the book.`,
+    );
+    this.name = 'ChapterAnalysisMismatchError';
+  }
+}
+
 /** Whether a fresh parse's titles agree with state.json's, position by position.
     Exact comparison, like `backfillTitleSynthesized`: state titles come from the
     parse verbatim (import, re-parse, title refresh). Two kinds of position are

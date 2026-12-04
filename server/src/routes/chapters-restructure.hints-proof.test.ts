@@ -275,6 +275,30 @@ describe('a same-count reorder with remapped sentences is refused', () => {
   });
 });
 
+/* #5145 -- saved sentences that are in NO chapter of the book (`alt === 0`) are not a
+   shifted chapter list: the refusal keeps its 409 but names the chapter and says Start fresh. */
+describe('a chapter whose saved sentences are in no chapter is refused with its own code (#5145)', () => {
+  const INVENTED = [
+    'The invented sentence about a dragon over the harbour.',
+    'Another made up line that appears nowhere in the book.',
+    'A third fabricated sentence the model produced alone.',
+  ];
+  it.each(REFUSING_OPS)('%s answers 409 chapter_analysis_mismatch naming chapter 2, every file byte-identical', async (_name, path, body) => {
+    seedState(pairedTitles());
+    seedEdits([LINES.harbour, INVENTED, LINES.storm]);
+    const before = snapshotDisk();
+    const res = await post(path, body);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('chapter_analysis_mismatch');
+    expect(res.body.error).toContain('chapter 2 ("The Lighthouse")');
+    expect(res.body.error).toContain('Start fresh');
+    expect(res.body.error).not.toMatch(/re-parsing discards/i);
+    expect(snapshotDisk()).toEqual(before);
+    const verdict = proof.results[0] as { paired: boolean; reason?: string; alt?: number };
+    expect([verdict.paired, verdict.reason, verdict.alt]).toEqual([false, 'score', 0]);
+  });
+});
+
 describe('exclude/include: a toggle writes no hints file (round 8, decision 2)', () => {
   it('on a paired book: 200, no hints file', async () => {
     seedState(pairedTitles());

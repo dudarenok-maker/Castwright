@@ -269,6 +269,30 @@ describe('#3435 refusal codes map to AnalysisError(message, code)', () => {
     }
   });
 
+  /* #5145 - a chapter whose saved sentences are in no chapter is the same 409 shape under its own
+     code: the user must see the server's sentence (Start fresh, not re-parse). */
+  it('maps a 409 chapter_analysis_mismatch body to AnalysisError(error sentence, code) on both readers', async () => {
+    const { api, AnalysisError } = await import('./api');
+    const MISMATCH = {
+      error:
+        'The saved analysis of chapter 2 ("The Lighthouse") does not match its text. Run the analysis again with Start fresh to rebuild it.',
+      code: 'chapter_analysis_mismatch',
+    };
+    for (const start of [
+      () => api.analyseManuscript('mns-1', {}),
+      () => api.runAnalysisForChapters('mns-1', [4], {}),
+    ]) {
+      fetchMock.mockResolvedValueOnce(refusedResponse(MISMATCH));
+      const err = await start().then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(AnalysisError);
+      expect((err as InstanceType<typeof AnalysisError>).code).toBe('chapter_analysis_mismatch');
+      expect((err as Error).message).toBe(MISMATCH.error);
+    }
+  });
+
   /* #3436 - a start while the book is rendering is a 409 `{ error: <curated sentence>, code:
      'book_busy' }` before the stream opens, or a terminal SSE `error` frame (code `book_busy`,
      the sentence in `message`) when a render registered ahead of it. Either way the user must see

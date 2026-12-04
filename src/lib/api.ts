@@ -3259,7 +3259,12 @@ function analysisRefusalFromBody(status: number, body: string, codes: readonly s
   const { error, message, code } = (parsed ?? {}) as { error?: unknown; message?: unknown; code?: unknown };
   /* #3829 - the restructure routes' shape: the curated sentence is in `error`, the code in `code`. */
   /* #3436 - `book_busy` (the book is rendering) carries the same shape. */
-  if ((code === 'hints_out_of_sync' || code === 'book_busy') && typeof error === 'string' && error) {
+  /* #5145 - `chapter_analysis_mismatch` (a chapter's saved sentences are in no chapter) carries the same shape. */
+  if (
+    (code === 'hints_out_of_sync' || code === 'chapter_analysis_mismatch' || code === 'book_busy') &&
+    typeof error === 'string' &&
+    error
+  ) {
     return new AnalysisError(error, code);
   }
   if (typeof error !== 'string' || !codes.includes(error)) return null;

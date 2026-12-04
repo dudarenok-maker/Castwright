@@ -420,6 +420,51 @@ describe.each(['main', 'subset'] as const)(
     expect(existsSync(join(bookDir, '.audiobook', 'manuscript-hints.json'))).toBe(false);
   }, 60_000);
 
+  it('a reordered book (saved sentences found in ANOTHER chapter) still answers hints_out_of_sync with the re-parse advice', async () => {
+    const { manuscriptId } = await seedReordered(`reorder-text-${kind}`);
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(manuscriptId);
+    const res = await start(await analysisApp(), manuscriptId);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('hints_out_of_sync');
+    expect(res.body.error).toMatch(/Re-parse it from the book's menu/);
+  }, 60_000);
+
+  /* #5145 -- chapter 2's saved sentences are in no chapter of the book (own 0, alt 0). */
+  it('a chapter whose saved sentences are in no chapter answers chapter_analysis_mismatch naming it', async () => {
+    const { manuscriptId, bookDir } = await seedBook(
+      `invented-${kind}`,
+      FLAGGED_MANUSCRIPT,
+      [{ title: 'Alpha' }, { title: 'Prologue' }, { title: 'Epilogue' }],
+      (i) => (i === 1 ? ['An invented sentence the model made up entirely.', 'Another invented sentence found in no chapter.'] : lineFor(i + 1)),
+    );
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(manuscriptId);
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const before = readFileSync(statePath);
+    const res = await start(await analysisApp(), manuscriptId);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('chapter_analysis_mismatch');
+    expect(res.body.error).toContain('chapter 2 ("Prologue")');
+    expect(res.body.error).toContain('Start fresh');
+    expect(res.body.error).not.toMatch(/Re-parse it/);
+    expect(readFileSync(statePath).equals(before)).toBe(true);
+  }, 60_000);
+
+  it.runIf(kind === 'main')('Start fresh on a book with invented saved sentences is not refused (the advice is reachable)', async () => {
+    const { manuscriptId } = await seedBook(
+      `invented-fresh-${kind}`,
+      FLAGGED_MANUSCRIPT,
+      [{ title: 'Alpha' }, { title: 'Prologue' }, { title: 'Epilogue' }],
+      (i) => (i === 1 ? ['An invented sentence the model made up entirely.'] : lineFor(i + 1)),
+    );
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(manuscriptId);
+    const res = await start(await analysisApp(), manuscriptId, { fresh: true });
+    expect(res.body?.code).not.toBe('chapter_analysis_mismatch');
+    expect(res.status).toBe(200);
+  }, 60_000);
+
   it.runIf(kind === 'main')('Start fresh on the same reordered book is not refused (count/id only)', async () => {
     const { manuscriptId } = await seedReordered(`reorder-fresh-${kind}`);
     const { removeManuscript } = await import('../store/manuscripts.js');

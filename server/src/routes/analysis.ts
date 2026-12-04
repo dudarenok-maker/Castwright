@@ -198,7 +198,7 @@ import { BOOK_GONE, BookStateUnreadableError, bookJobKinds, peekBook } from '../
 import { busySentence } from '../workspace/busy-sentence.js';
 import { checkParseHintsPairing } from '../workspace/hints-proof.js';
 import { readEditsForHintsCheck, sentencesOf } from '../workspace/hints-proof-io.js';
-import { assertHintsPairWithState, HintsOutOfSyncError } from '../workspace/restructure.js';
+import { assertHintsPairWithState, ChapterAnalysisMismatchError, HintsOutOfSyncError } from '../workspace/restructure.js';
 import { runBookJob, type BookJobLease } from '../workspace/book-jobs.js';
 import { markAnalysisBusy, clearAnalysisBusy, isDesignBusy, isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
 import { scanSeriesCharactersForBookId } from '../workspace/series-cast-scan.js';
@@ -5234,7 +5234,19 @@ type StartHintsVerdict =
       kind: 'proceed';
       why: 'not-parse' | 'not-on-disk' | 'book-gone' | 'state-unreadable' | 'foreign-state' | 'fresh' | 'main-rule' | 'checked';
     }
-  | { kind: 'refuse'; why: 'count-id' | 'score' | 'displaced-block' };
+  | { kind: 'refuse'; why: 'count-id' | 'score' | 'displaced-block' }
+  /* #5145 -- `score` with `alt === 0`: the chapter's saved sentences are in no chapter of the book. */
+  | { kind: 'refuse'; why: 'chapter-mismatch'; chapterId: number; chapterTitle: string };
+
+/** The 409 body for a refused start: the chapter-mismatch refusal carries its own code and text
+    (#5145); every other refusal is today's `hints_out_of_sync`. */
+function hintsRefusalBody(verdict: Extract<StartHintsVerdict, { kind: 'refuse' }>): { error: string; code: string } {
+  const e =
+    verdict.why === 'chapter-mismatch'
+      ? new ChapterAnalysisMismatchError(verdict.chapterId, verdict.chapterTitle)
+      : new HintsOutOfSyncError();
+  return { error: e.message, code: e.code };
+}
 
 /** #3829 / #3837 -- a START on a book whose hints came from a fresh parse that does not pair with
     state.json would rebuild `state.chapters` from the wrong bodies: chapters reappear, a uuid lands on
@@ -5314,6 +5326,10 @@ async function parseHintsStartCheck(
   });
   if (result.paired) return { kind: 'proceed', why: 'checked' };
   console.warn(`[analysis] ${JSON.stringify(manuscriptId)}: parse-fallback hints do not pair with state`, result);
+  if (result.reason === 'score' && result.alt === 0) {
+    const chapterTitle = state.chapters.find((c) => c.id === result.chapterId)?.title ?? '';
+    return { kind: 'refuse', why: 'chapter-mismatch', chapterId: result.chapterId, chapterTitle };
+  }
   return { kind: 'refuse', why: result.reason === 'displaced-block' ? 'displaced-block' : 'score' };
 }
 
@@ -5388,8 +5404,7 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
       const verdict = rec ? await parseHintsStartCheck(manuscriptId, rec, { fresh: requestedFresh }) : null;
       if (verdict?.kind === 'refuse') {
         console.log(`[analysis] refused hints_out_of_sync manuscript=${JSON.stringify(manuscriptId)} why=${verdict.why}`);
-        const e = new HintsOutOfSyncError();
-        return res.status(409).json({ error: e.message, code: e.code });
+        return res.status(409).json(hintsRefusalBody(verdict));
       }
       /* #3436 -- render and analysis on one book are mutually exclusive: a START is refused while
          the book has a live render job. The late check (runBookJob's `refuseIfLive`, below) closes
@@ -9202,8 +9217,7 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
       const verdict = rec ? await parseHintsStartCheck(manuscriptId, rec, { fresh: false }) : null;
       if (verdict?.kind === 'refuse') {
         console.log(`[analysis-subset] refused hints_out_of_sync manuscript=${JSON.stringify(manuscriptId)} why=${verdict.why}`);
-        const e = new HintsOutOfSyncError();
-        return res.status(409).json({ error: e.message, code: e.code });
+        return res.status(409).json(hintsRefusalBody(verdict));
       }
       /* #3436 -- render and analysis on one book are mutually exclusive: a START is refused while
          the book has a live render job. The late check (runBookJob's `refuseIfLive`, below) closes

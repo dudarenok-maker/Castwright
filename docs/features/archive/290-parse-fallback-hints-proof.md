@@ -171,7 +171,7 @@ type StartHintsVerdict =
   | { kind: 'refuse'; why: 'count-id' | 'score' | 'displaced-block' };
 ```
 
-`refuse` answers the existing `{ error, code: 'hints_out_of_sync' }` 409 built from `new HintsOutOfSyncError()`. The `why` goes only on the existing `[analysis] refused hints_out_of_sync` log line. A thrown error that is not `HintsOutOfSyncError` propagates as today's rethrow does. The check adds no `requestFailureMessage*` call site.
+`refuse` answers the existing `{ error, code: 'hints_out_of_sync' }` 409 built from `new HintsOutOfSyncError()`, except a `score` refusal with `alt === 0` (#5145, below), which answers `chapter_analysis_mismatch`. The `why` goes only on the existing `[analysis] refused hints_out_of_sync` log line. A thrown error that is not `HintsOutOfSyncError` propagates as today's rethrow does. The check adds no `requestFailureMessage*` call site.
 
 **No second span after registration.** The window between the pre-stream check and the job token can only change the pairing through these writers:
 
@@ -344,7 +344,8 @@ Because duplicates are separate items, one line saved three times that the parse
 | Pre-#3703 merge | refused by count/id (as today) | refused by count/id |
 | Impure record, ids out of order, or edits corrupt / unreadable | `main`'s rule | `main`'s rule |
 | Orphan sentences (plan 70a) | ignored | ignored; orphan recovery runs as today |
-| Analysed chapter rewritten past 40% / 4× (heavy script-review edits) | **refused**; **Start fresh** still starts | refused; re-parse sets the marker, then proceeds |
+| Analysed chapter rewritten past 40% / 4× (heavy script-review edits) | **refused** (`hints_out_of_sync`, or `chapter_analysis_mismatch` when its sentences are in no chapter, `alt === 0`); **Start fresh** still starts | refused likewise; re-parse sets the marker, then proceeds |
+| A chapter whose saved sentences are in NO chapter of the book (`score`, `alt === 0`: a model invented the text, #5145) | **refused** with `chapter_analysis_mismatch`: names the chapter, says to run the analysis again with Start fresh, does not say to re-parse; **Start fresh** starts | refused with `chapter_analysis_mismatch` |
 | Exclude/include toggle on any book | — | proceeds; **writes no hints file** (today: writes when titles pair) |
 | Exclude/include that prunes, record with no `hintsSource` (in-session after re-parse / replace / import) | — | proceeds and writes hints, as today |
 | Exclude/include that prunes, on a paired or persisted book | — | proceeds and writes hints, as today |
@@ -380,7 +381,7 @@ Because duplicates are separate items, one line saved three times that the parse
 - The check never runs inside `withStateJsonLock` (A6).
 - The check writes nothing: no new caller of `writeManuscriptHints`, `writeStateJsonAtomic` or any edits writer.
 - Books with no evidence, books with the marker set, count/id failures, impure records, ids out of order, corrupt or unreadable edits, and Start fresh: behaviour identical to `main` at both seams. The one exception is the exclude/include write rule (round 8, decision 2).
-- `hints_out_of_sync` is a pre-stream 409 only, never an SSE event. Its body is the existing `HintsOutOfSyncError` one; the reason is only logged.
+- `hints_out_of_sync` is a pre-stream 409 only, never an SSE event. Its body is the existing `HintsOutOfSyncError` one; the reason is only logged. The one exception (#5145) is a `score` refusal with `alt === 0`, which keeps the 409 but answers `code: 'chapter_analysis_mismatch'` (`ChapterAnalysisMismatchError`, `workspace/restructure.ts`) at all three entry points; `count-id`, `displaced-block` and `score` with `alt > 0` are unchanged. The check and its thresholds are untouched.
 - `util/text-match.ts` `normaliseForMatch` output is unchanged.
 - `workspace/hints-proof.ts` imports only `parsers/audio-tags.ts` and `workspace/restructure.ts`'s title predicate. `npm run check:cycles` reports no new cycle.
 - Plan 70a orphan recovery (`chapters-restructure.test.ts`, "plan 70a — orphan recovery (Part F)", about lines 858–946) keeps passing unchanged.
@@ -785,6 +786,13 @@ Findings:
 - **Without the marker, the re-parse remedy loops** (both books refused after their own remedy). With it, both proceed. That is round 8, decision 1.
 - **Corrections carried forward.** Keeper of the Lost Cities #1's round-4 harness result was `no-alignment`; it never reaches the check, because count/id refuses it. The round-4 claim that Unlocked's 164 pieces "agree with their owning chapter" was circular and is dropped.
 - **Runtime.** The largest check took 0.75 s (Stellarlune) on a loaded box, and 0.33–0.45 s on earlier runs; the index alone is 157–268 ms synchronous with a 61–82 MB transient heap ("Cost").
+
+## Post-ship note (#5145): invented saved sentences, and what stops them
+
+The check refused a book whose chapter 2 held five long sentences that appear in no chapter (own 0, alt 0, evidence 5) and told the user to re-parse, which discards analysis, cast and audio. Those sentences were saved by a one-chapter re-analysis: the stage-2 coverage ratio is not evaluable below five source words, so a model's invented text on a 38-character chapter passed. Two changes, owner decision 2026-12-04, with the check and its thresholds as calibrated:
+
+- **A take whose text is not the chapter's is not saved** (`attribution-ungrounded`, `measureTakeGrounding` in `analyzer/stage2-coverage.ts`). It judges the take's sentences of 24+ normalised characters against the chapter's title + body with this check's own normalisation, floor and 2/5 bar, at every chapter size (it is not a ratio over source words); a chapter with no such sentence is not judged. In a chunked chapter it judges the whole chapter's take, not each section. A failing take counts as failed in the retry scoring; if the best take after retries still fails, attribution throws before anything is written, so the chapter keeps its earlier sentences and halts the run at that chapter like any thrown attribution failure.
+- **The refusal for a book that already carries such text says what to do.** `score` with `alt === 0` answers 409 `chapter_analysis_mismatch` (analysis start, subset start and every restructure operation that refuses on this check), naming the chapter and saying to run the analysis again with Start fresh. Start fresh skips the sentence check (count/id only), discards the analysis cache except the rule-11 ledger, removes `manuscript-edits.json` and un-confirms the book; it keeps `cast.json`, its voices, the merge journal's decisions, and it deletes no audio. The subset start is itself refused by this check, so re-analysing just that chapter is not offered.
 
 ## Open questions
 
