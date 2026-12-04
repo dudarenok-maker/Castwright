@@ -842,7 +842,9 @@ test('main dry-run: an unparseable cast.json.bak.* downgrades a would-be confirm
  *  speculatively for a single other caller. */
 async function findVerifiedFreeRange(rangeSize, host = '127.0.0.1') {
   for (let attempt = 0; attempt < 25; attempt += 1) {
-    const base = 40000 + Math.floor(Math.random() * 20000);
+    // Below Linux's (32768+), Windows' and macOS's (49152+) ephemeral ranges, so
+    // neither another process's outgoing socket nor a TCP self-connect lands here.
+    const base = 10000 + Math.floor(Math.random() * 20000);
     const servers = [];
     try {
       for (let i = 0; i < rangeSize; i += 1) {
