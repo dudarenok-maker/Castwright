@@ -1601,6 +1601,70 @@ describe('parseNoCapacity', () => {
   });
 });
 
+describe('pinned engine refused while another card has room (#4997)', () => {
+  const refusal = (extra: Record<string, unknown>) =>
+    new Response(JSON.stringify({ noCapacity: true, neededMb: 6_000, deviceKey: 'cuda:0', ...extra }), {
+      status: 503,
+      headers: { 'content-type': 'application/json' },
+    });
+  const giveUp = (extra: Record<string, unknown>) =>
+    withCapacityRetry(vi.fn(async () => refusal(extra)), {
+      engine: 'qwen',
+      capacityProbe: { read: async () => fakeDevices('cuda:0', 100) },
+      analyzerEvictWouldHelp: async () => false,
+      evictIdleTts: async () => false,
+      evictEndpoints: async () => ({ attempted: 0, unloaded: 0 }),
+      describeBlockers: async () => [],
+      endpointUnloadNotes: () => [],
+      pollMs: 0,
+      maxAttempts: 2,
+    }).then(
+      () => null,
+      (e: Error) => e,
+    );
+
+  it('parseNoCapacity keeps pinBlocked and roomDeviceKey, on both return shapes', async () => {
+    const fields = { pinBlocked: true, roomDeviceKey: 'cuda:1' };
+    expect(await parseNoCapacity(refusal(fields))).toEqual({ neededMb: 6_000, deviceKey: 'cuda:0', ...fields });
+    expect(await parseNoCapacity(refusal({ ...fields, foreignOnly: true }))).toEqual({
+      neededMb: 6_000,
+      deviceKey: 'cuda:0',
+      foreignOnly: true,
+      ...fields,
+    });
+  });
+
+  it.each([
+    {},
+    { pinBlocked: false, roomDeviceKey: null },
+    { pinBlocked: 'yes', roomDeviceKey: '' },
+    { pinBlocked: 1, roomDeviceKey: 2 },
+  ])('parseNoCapacity omits absent or malformed pin fields: %j', async (extra) => {
+    expect(await parseNoCapacity(refusal(extra))).toStrictEqual({ neededMb: 6_000, deviceKey: 'cuda:0' });
+  });
+
+  it('names both cards and the device setting, and does not advise attaching a second GPU', async () => {
+    const err = await giveUp({ pinBlocked: true, roomDeviceKey: 'cuda:1' });
+    expect(err).toBeInstanceOf(NoCapacityError);
+    expect(err?.message).toBe(
+      'Not enough GPU memory for qwen (6000MB). This engine is set to use cuda:0 only; cuda:1 has room. Change or clear its device setting to use it.',
+    );
+    expect(err?.message).not.toContain('attach a second GPU');
+  });
+
+  it('marks the thrown error as pin-blocked, and only that one', async () => {
+    const pinned = await giveUp({ pinBlocked: true, roomDeviceKey: 'cuda:1' });
+    expect((pinned as NoCapacityError).pinBlocked).toBe(true);
+    const unpinned = await giveUp({ pinBlocked: false, roomDeviceKey: null });
+    expect((unpinned as NoCapacityError).pinBlocked).toBe(false);
+  });
+
+  it('without pinBlocked the message is unchanged', async () => {
+    const err = await giveUp({ pinBlocked: false, roomDeviceKey: null });
+    expect(err?.message).toBe('Not enough GPU memory for qwen (6000MB) — free VRAM or attach a second GPU.');
+  });
+});
+
 describe('withCapacityRetry — Kokoro exception on a card other than Kokoro (#4079)', () => {
   it('a refusal on any card asks the hook once and never loops, even when it unloads nothing', async () => {
     const freeKokoroForRender = vi.fn(async () => false);
