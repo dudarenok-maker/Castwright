@@ -15,7 +15,7 @@
        npx tsx scripts/audit-stage2-coverage.mts
 
    Env overrides:
-     WORKSPACE_DIR  workspace root containing books/ (default: the folder saved in Settings, then $WORKSPACE_DIR, then ../castwright-workspace)
+     WORKSPACE_DIR  workspace root containing books/ (WORKSPACE_DIR set in the shell for THIS run wins (a relative value resolves against the cwd); otherwise the folder saved in Settings, then WORKSPACE_DIR in server/.env (relative to server/), then ../castwright-workspace -- the server's own order)
      CACHE_DIR      analysis cache dir (default: server/handoff/cache)
 
    Only EPUB-sourced books are audited (the coverage check needs the parsed

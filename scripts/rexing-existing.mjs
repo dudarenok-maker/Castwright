@@ -20,8 +20,8 @@
    Usage:
      node scripts/rexing-existing.mjs                # repair every chapter under the configured workspace
      node scripts/rexing-existing.mjs --dry-run      # print planned repairs without touching disk
-     node scripts/rexing-existing.mjs --workspace X  # override workspace root (otherwise the folder saved in
-                                                     # Settings, WORKSPACE_DIR, or the ../castwright-workspace default)
+     node scripts/rexing-existing.mjs --workspace X  # override workspace root (otherwise WORKSPACE_DIR set in the shell for
+                                                     # this run, the folder saved in Settings, server/.env, or the default)
      node scripts/rexing-existing.mjs --filter SUB   # only chapters whose relative path contains SUB */
 
 import { spawn } from 'node:child_process';
@@ -80,20 +80,21 @@ already-tagged files are skipped, so it is safe to re-run.
 
 Options:
   --dry-run         print planned repairs without modifying any file
-  --workspace <p>   override workspace root (defaults to the folder saved in Settings,
-                    then WORKSPACE_DIR, then ../castwright-workspace)
+  --workspace <p>   override workspace root (defaults to WORKSPACE_DIR set in the shell for
+                    this run, else the folder saved in Settings, then server/.env,
+                    then ../castwright-workspace)
   --filter <sub>    only chapters whose relative path contains <sub>
   --help, -h        print this help and exit`);
   throw new CliError('help', code);
 }
 
-/* Resolve the workspace root the way server/src/workspace/paths.ts does at
-   boot — the folder saved in Settings, then WORKSPACE_DIR (shell, then
-   server/.env), then the ../castwright-workspace default — so this script and
-   a running server agree on the layout (shared: lib/resolve-workspace.mjs). */
+/* An explicit per-run workspace (--workspace, or WORKSPACE_DIR set in the shell for
+   this run) wins; otherwise resolve the way server/src/workspace/paths.ts does at
+   boot — the folder saved in Settings, then WORKSPACE_DIR in server/.env, then the
+   ../castwright-workspace default — so this script and a running server agree on
+   the layout (shared: lib/resolve-workspace.mjs, #5159). */
 function resolveWorkspaceRoot(explicit) {
-  if (explicit) return resolve(process.cwd(), explicit);
-  return resolveSharedWorkspaceRoot({ serverRoot: SERVER_ROOT });
+  return resolveSharedWorkspaceRoot({ flag: explicit, serverRoot: SERVER_ROOT });
 }
 
 /* Walk every `audio/` directory under `<workspace>/books/` and yield every

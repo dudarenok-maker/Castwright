@@ -38,9 +38,10 @@
  *     the aligner.
  *
  * Env:
- *   BASE / WORKSPACE_DIR / AUDIOBOOK_WORKSPACE   workspace root (checked in
- *                                                 that order); default
- *                                                 <home>/AudiobookWorkspace
+ *   Workspace (shared rule, scripts/lib/resolve-workspace.mjs): BASE / WORKSPACE_DIR / AUDIOBOOK_WORKSPACE set in the shell
+ *   for THIS run is explicit and wins (a relative one resolves against the cwd). Otherwise it
+ *   resolves like the server: the folder saved in Settings, then WORKSPACE_DIR in server/.env, then
+ *   ../castwright-workspace. A WORKSPACE_DIR that only comes from server/.env is not explicit.
  *   REPORT_PATH   where the JSON report is written; default
  *                 server/handoff/cache/attribution-measurement-report.json
  *                 (git-ignored scratch space — server/handoff/cache/* per
@@ -56,9 +57,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -204,12 +205,7 @@ export function printReport(rows) {
 // ---------------------------------------------------------------------------
 
 function resolveWorkspaceDir() {
-  return (
-    (process.env.BASE && path.resolve(process.env.BASE)) ||
-    (process.env.WORKSPACE_DIR && path.resolve(process.env.WORKSPACE_DIR)) ||
-    (process.env.AUDIOBOOK_WORKSPACE && path.resolve(process.env.AUDIOBOOK_WORKSPACE)) ||
-    path.join(os.homedir(), 'AudiobookWorkspace')
-  );
+  return resolveWorkspaceRoot({ explicitEnvKeys: ['BASE', 'WORKSPACE_DIR', 'AUDIOBOOK_WORKSPACE'] });
 }
 
 function resolveReportPath() {

@@ -46,8 +46,7 @@
 
    Env:
      BASE           server base URL (default http://localhost:8080)
-     WORKSPACE_DIR  workspace root containing books/ (default: the folder saved in Settings, then $WORKSPACE_DIR,
-                   then ../castwright-workspace -- the server's own order) */
+     WORKSPACE_DIR  workspace root containing books/ (WORKSPACE_DIR set in the shell for THIS run wins (a relative value resolves against the cwd); otherwise the folder saved in Settings, then WORKSPACE_DIR in server/.env (relative to server/), then ../castwright-workspace -- the server's own order) */
 
 import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';

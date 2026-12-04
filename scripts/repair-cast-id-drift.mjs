@@ -183,24 +183,15 @@
  * (spec §10).
  *
  * Env:
- *   BASE                 workspace root (overrides everything)
- *   WORKSPACE_DIR        workspace root (same var the server's .env uses —
- *                        but this script does NOT read server/.env itself,
- *                        deliberately: it must be pointed at the workspace
- *                        explicitly, the same way CACHE_DIR is. #2108: a
- *                        bare invocation on a box whose real workspace is
- *                        configured only in server/.env silently falls
- *                        through to the <home>/AudiobookWorkspace default
- *                        below, scanning ZERO books — `--apply` now refuses
- *                        outright on a zero-book scan rather than reading
- *                        that as a clean, fully-examined workspace (see
- *                        `shouldRefuseApplyForEmptyScan`). Resolving
- *                        WORKSPACE_DIR from server/.env automatically was
- *                        considered and deliberately deferred — a design
- *                        call about where this script's own configuration
- *                        comes from, not a safety fix.
- *   AUDIOBOOK_WORKSPACE  workspace root
- *   default              <home>/AudiobookWorkspace
+ *   Workspace (shared rule, scripts/lib/resolve-workspace.mjs): BASE / WORKSPACE_DIR /
+ *                        AUDIOBOOK_WORKSPACE set in the shell for THIS run is explicit and
+ *                        wins (a relative one resolves against the cwd). Otherwise it
+ *                        resolves like the server: the folder saved in Settings, then
+ *                        WORKSPACE_DIR in server/.env, then ../castwright-workspace. A
+ *                        WORKSPACE_DIR that only comes from server/.env is not explicit.
+ *                        #2108: `--apply` still refuses a zero-book scan (see
+ *                        `shouldRefuseApplyForEmptyScan`) rather than reading it as a
+ *                        clean, fully-examined workspace.
  *   CACHE_DIR            analysis-cache root — default `<repo>/server/handoff/cache`.
  *                        IMPORTANT: that directory is git-ignored and
  *                        per-checkout (`.gitignore:94`), so a worktree's own
@@ -312,10 +303,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1469,9 +1460,8 @@ export function formatReportRowSummary(r) {
 }
 
 /** #2108: `--apply` must refuse outright when nothing was scanned. A wrong
- *  `WORKSPACE_DIR` (this script does not read `server/.env`, so a bare
- *  invocation defaults to `<home>/AudiobookWorkspace`, not necessarily
- *  where the real books live) scans ZERO books — and absent this check,
+ *  workspace folder (a stale Settings folder, a mistyped shell
+ *  `WORKSPACE_DIR`, ...) scans ZERO books — and absent this check,
  *  that reads as "clean" rather than "unknown": `booksMissingCache` stays
  *  `0` (nothing to be missing evidence when nothing was scanned), so the
  *  round-2 fail-closed guard can never fire, and `--apply` would exit `0`
@@ -1501,7 +1491,7 @@ export function formatBooksScannedLine(booksScanned) {
     `books scanned: ${booksScanned}` +
     (booksScanned === 0
       ? ' — WARNING: nothing was examined; every count below is a row of clean zeros because NOTHING WAS ' +
-        'SCANNED, not because the workspace is healthy. Check WORKSPACE_DIR before trusting anything else here.'
+        'SCANNED, not because the workspace is healthy. Check the workspace folder (a saved Settings folder or WORKSPACE_DIR) before trusting anything else here.'
       : '')
   );
 }
@@ -1531,12 +1521,7 @@ export function formatNotYetAnalysedLine(count) {
 // ---------------------------------------------------------------------------
 
 function resolveWorkspaceDir() {
-  return (
-    (process.env.BASE && path.resolve(process.env.BASE)) ||
-    (process.env.WORKSPACE_DIR && path.resolve(process.env.WORKSPACE_DIR)) ||
-    (process.env.AUDIOBOOK_WORKSPACE && path.resolve(process.env.AUDIOBOOK_WORKSPACE)) ||
-    path.join(os.homedir(), 'AudiobookWorkspace')
-  );
+  return resolveWorkspaceRoot({ explicitEnvKeys: ['BASE', 'WORKSPACE_DIR', 'AUDIOBOOK_WORKSPACE'] });
 }
 
 function resolveCacheDir() {
@@ -2633,9 +2618,8 @@ async function main() {
     return;
   }
 
-  // #2108: a wrong WORKSPACE_DIR (the script does not read server/.env, so a
-  // bare invocation defaults to <home>/AudiobookWorkspace, not necessarily
-  // where the real books live) scans ZERO books — and without this check,
+  // #2108: a wrong workspace folder (a stale Settings folder, a mistyped shell
+  // WORKSPACE_DIR, ...) scans ZERO books — and without this check,
   // that reads as "clean" rather than "unknown": booksMissingCache stays 0
   // (there is nothing to be missing evidence when nothing was scanned), so
   // the round-2 fail-closed guard can never fire, and --apply would run to
@@ -2649,9 +2633,9 @@ async function main() {
   if (shouldRefuseApplyForEmptyScan(apply, books.length)) {
     console.error(
       `\nRefusing --apply: 0 books found at workspace (${workspaceDir}). This usually means ` +
-        `WORKSPACE_DIR is wrong — this script does not read server/.env, so a bare invocation ` +
-        `defaults to <home>/AudiobookWorkspace, which may not be where the real workspace lives. ` +
-        `Point WORKSPACE_DIR (or BASE/AUDIOBOOK_WORKSPACE) at the real workspace root and re-run.`,
+        `the workspace folder is wrong (a saved Settings folder, WORKSPACE_DIR in server/.env, or a ` +
+        `BASE / WORKSPACE_DIR / AUDIOBOOK_WORKSPACE set in this shell). Point one of them at the real ` +
+        `workspace root and re-run.`,
     );
     process.exitCode = 1;
     return;

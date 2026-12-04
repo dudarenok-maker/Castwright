@@ -45,22 +45,22 @@
  * disk. Pass --apply to write each changed cast.json (a .bak is written first).
  *
  * Env:
- *   BASE                 workspace root (overrides everything)
- *   WORKSPACE_DIR        workspace root (same var the server's .env uses)
- *   AUDIOBOOK_WORKSPACE  workspace root
- *   default              <home>/AudiobookWorkspace
+ *   Workspace (shared rule, scripts/lib/resolve-workspace.mjs): BASE / WORKSPACE_DIR / AUDIOBOOK_WORKSPACE set in the shell
+ *   for THIS run is explicit and wins (a relative one resolves against the cwd). Otherwise it
+ *   resolves like the server: the folder saved in Settings, then WORKSPACE_DIR in server/.env, then
+ *   ../castwright-workspace. A WORKSPACE_DIR that only comes from server/.env is not explicit.
  *   LOW_QUOTES           thin-quote bar (default 5) — fill members below it
  *   LOW_ATTRS            thin-attribute bar (default 5)
  *
  * Usage:
  *   node scripts/repair-linked-character-attributes.mjs                       # dry run
  *   node scripts/repair-linked-character-attributes.mjs --apply               # write
- *   BASE="C:/AudiobookWorkspace" node scripts/repair-linked-character-attributes.mjs
+ *   BASE="D:/books-lib" node scripts/repair-linked-character-attributes.mjs
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 const APPLY = process.argv.includes('--apply');
 
@@ -71,11 +71,7 @@ const APPLY = process.argv.includes('--apply');
 const LOW_QUOTES = Number(process.env.LOW_QUOTES ?? 5);
 const LOW_ATTRS = Number(process.env.LOW_ATTRS ?? 5);
 
-const BASE =
-  (process.env.BASE && path.resolve(process.env.BASE)) ||
-  (process.env.WORKSPACE_DIR && path.resolve(process.env.WORKSPACE_DIR)) ||
-  (process.env.AUDIOBOOK_WORKSPACE && path.resolve(process.env.AUDIOBOOK_WORKSPACE)) ||
-  path.join(os.homedir(), 'AudiobookWorkspace');
+const BASE = resolveWorkspaceRoot({ explicitEnvKeys: ['BASE', 'WORKSPACE_DIR', 'AUDIOBOOK_WORKSPACE'] });
 
 const BOOKS_ROOT = path.join(BASE, 'books');
 

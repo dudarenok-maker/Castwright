@@ -134,11 +134,15 @@ function Invoke-CastReconciliation {
     }
 }
 
-# Workspace resolution -- mirrors server/src/workspace/paths.ts precedence
-# (#2347): the saved `workspaceDirOverride` (USER_SETTINGS_FILE, else the shared
-# ~/.castwright/user-settings.json, else -- only with no USER_SETTINGS_FILE --
-# the pre-plan-122 server\user-settings.json) > process WORKSPACE_DIR > server\.env WORKSPACE_DIR >
-# <repo>\castwright-workspace. Relative paths resolve against server\.
+# Workspace resolution (#2347, #5159) is ONE implementation, scripts/lib/resolve-workspace.mjs,
+# so this script cannot drift from the Node scripts or the server. An explicit
+# -Override, or a WORKSPACE_DIR set in the shell for this run, wins. Otherwise the
+# server's order: the saved `workspaceDirOverride` (USER_SETTINGS_FILE -- which
+# server\.env may set -- else ~/.castwright/user-settings.json, else, only with no
+# USER_SETTINGS_FILE, the pre-plan-122 server\user-settings.json) > WORKSPACE_DIR in
+# server\.env > <repo>\castwright-workspace. server\.env is read by Node's own
+# dotenv parser (quotes, inline comments). The parameters default to the shell and
+# exist so tests can pin each input; an empty one means "unset".
 function Resolve-WorkspaceDir {
     param(
         [string] $Override,
@@ -147,45 +151,27 @@ function Resolve-WorkspaceDir {
         [string] $HomeDir = $HOME,
         [string] $EnvWorkspaceDir = $env:WORKSPACE_DIR
     )
-    $serverDir = Join-Path $RepoRoot 'server'
-    $resolveAgainstServer = {
-        param([string] $Path)
-        if (-not (Split-Path $Path -IsAbsolute)) { $Path = Join-Path $serverDir $Path }
-        (Resolve-Path $Path).Path
+    $resolver = Join-Path $PSScriptRoot 'resolve-workspace.mjs'
+    $nodeArgs = @($resolver, '--server-root', (Join-Path $RepoRoot 'server'), '--home', $HomeDir)
+    if ($Override) { $nodeArgs += @('--workspace', $Override) }
+
+    $savedUser = $env:USER_SETTINGS_FILE
+    $savedWorkspace = $env:WORKSPACE_DIR
+    $prevEncoding = [Console]::OutputEncoding
+    try {
+        if ($UserSettingsFile) { $env:USER_SETTINGS_FILE = $UserSettingsFile } else { Remove-Item Env:\USER_SETTINGS_FILE -ErrorAction SilentlyContinue }
+        if ($EnvWorkspaceDir) { $env:WORKSPACE_DIR = $EnvWorkspaceDir } else { Remove-Item Env:\WORKSPACE_DIR -ErrorAction SilentlyContinue }
+        # Node writes UTF-8; Windows PowerShell 5.1 would decode it as the OEM code page.
+        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+        $root = & node @nodeArgs
+        if ($LASTEXITCODE -ne 0 -or -not $root) { throw "Could not resolve the workspace folder (node exited $LASTEXITCODE)." }
+        $root = "$root".Trim()
+    } finally {
+        [Console]::OutputEncoding = $prevEncoding
+        if ($null -ne $savedUser) { $env:USER_SETTINGS_FILE = $savedUser } else { Remove-Item Env:\USER_SETTINGS_FILE -ErrorAction SilentlyContinue }
+        if ($null -ne $savedWorkspace) { $env:WORKSPACE_DIR = $savedWorkspace } else { Remove-Item Env:\WORKSPACE_DIR -ErrorAction SilentlyContinue }
     }
-    $readOverride = {
-        param([string] $File)
-        if (-not (Test-Path $File)) { return $null }
-        try {
-            $parsed = Get-Content $File -Raw -Encoding UTF8 | ConvertFrom-Json
-            $value = "$($parsed.workspaceDirOverride)".Trim()
-            if ($value) { return $value }
-        } catch { }
-        return $null
-    }
-
-    if ($Override) { return (Resolve-Path $Override).Path }
-
-    $explicit = $UserSettingsFile -and $UserSettingsFile.Trim()
-    $sharedFile = if ($explicit) { $UserSettingsFile.Trim() } else { Join-Path $HomeDir '.castwright\user-settings.json' }
-    $saved = & $readOverride $sharedFile
-    if (-not $saved -and -not $explicit) { $saved = & $readOverride (Join-Path $serverDir 'user-settings.json') }
-    if ($saved) { return (& $resolveAgainstServer $saved) }
-
-    # A shell-exported WORKSPACE_DIR beats server\.env: the server's loadEnvFile
-    # never overwrites a variable that is already set.
-    if ($EnvWorkspaceDir -and $EnvWorkspaceDir.Trim()) { return (& $resolveAgainstServer $EnvWorkspaceDir.Trim()) }
-
-    $envFile = Join-Path $serverDir '.env'
-    if (Test-Path $envFile) {
-        $envVal = Get-Content $envFile -Encoding UTF8 | Where-Object { $_ -match '^\s*WORKSPACE_DIR\s*=' }
-        if ($envVal) {
-            $val = ($envVal -replace '^\s*WORKSPACE_DIR\s*=\s*', '').Trim()
-            if ($val) { return (& $resolveAgainstServer $val) }
-        }
-    }
-
-    return (Resolve-Path (Join-Path $RepoRoot 'castwright-workspace')).Path
+    return (Resolve-Path -LiteralPath $root).Path
 }
 
 Export-ModuleMember -Function Get-CastReconciliationSummary, Invoke-CastReconciliation, Resolve-WorkspaceDir

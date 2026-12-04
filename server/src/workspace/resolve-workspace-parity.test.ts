@@ -1,13 +1,16 @@
 /* #2347 — scripts/lib/resolve-workspace.mjs is the Node scripts' copy of this
    module's workspace precedence (a script cannot import paths.ts: it resolves
    at import time and pulls in server runtime code). Run both on the same
-   fixtures so the copy cannot drift. Dynamic import after setting the env
+   fixtures so the copy cannot drift. The server's own order is
+   resolveServerWorkspaceRoot; the explicit per-run tier one-off scripts put in
+   front of it (#5159) is not part of the server and is tested in
+   scripts/tests/resolve-workspace.test.mjs. Dynamic import after setting the env
    vars is required: paths.js resolves everything at module-eval time. */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as scriptResolver from '../../../scripts/lib/resolve-workspace.mjs';
 
@@ -56,13 +59,80 @@ describe('scripts/lib/resolve-workspace.mjs matches paths.ts (#2347)', () => {
       if (envLib !== undefined) process.env.WORKSPACE_DIR = envLib.trim() ? join(dir, envLib) : envLib;
 
       const server = (await import('./paths.js')).WORKSPACE_ROOT;
-      const script = scriptResolver.resolveWorkspaceRoot({
+      const script = scriptResolver.resolveServerWorkspaceRoot({
         serverRoot: SERVER_ROOT,
         env: process.env,
         envFilePath: join(dir, 'no-such.env'),
       });
 
       expect(script).toBe(server);
+    });
+  });
+
+  /* The server loads server/.env (process.loadEnvFile: never overwrites a key
+     the process already has) BEFORE paths.ts evaluates, so a USER_SETTINGS_FILE
+     or WORKSPACE_DIR there counts. The script side is handed the env as it was
+     BEFORE the load, plus the same file, and must overlay it itself. */
+  describe('with a real server/.env', () => {
+    const save = (path: string, saved: string) => writeFileSync(path, JSON.stringify({ workspaceDirOverride: saved }));
+    const agree = async (envLines: string[], processEnv: Record<string, string> = {}) => {
+      const dotenv = join(dir, '.env');
+      writeFileSync(dotenv, envLines.join('\n') + '\n');
+      delete process.env.USER_SETTINGS_FILE;
+      delete process.env.WORKSPACE_DIR;
+      Object.assign(process.env, processEnv);
+      const before = { ...process.env };
+      process.loadEnvFile(dotenv);
+      const server = (await import('./paths.js')).WORKSPACE_ROOT;
+      const script = scriptResolver.resolveServerWorkspaceRoot({
+        serverRoot: SERVER_ROOT,
+        env: before,
+        envFilePath: dotenv,
+      });
+      expect(script).toBe(server);
+      return server;
+    };
+
+    it('honours USER_SETTINGS_FILE from .env (absolute): its saved folder beats the .env WORKSPACE_DIR', async () => {
+      const settings = join(dir, 'isolated.json');
+      save(settings, join(dir, 'saved-lib'));
+      const got = await agree([`USER_SETTINGS_FILE=${settings}`, `WORKSPACE_DIR=${join(dir, 'env-lib')}`]);
+      expect(got).toBe(join(dir, 'saved-lib'));
+    });
+
+    it('resolves a relative USER_SETTINGS_FILE from .env against server/ (the server cwd)', async () => {
+      expect(process.cwd()).toBe(SERVER_ROOT);
+      const settings = join(dir, 'isolated.json');
+      save(settings, join(dir, 'saved-lib'));
+      const got = await agree([`USER_SETTINGS_FILE=${relative(SERVER_ROOT, settings)}`]);
+      expect(got).toBe(join(dir, 'saved-lib'));
+    });
+
+    it('an isolating USER_SETTINGS_FILE with no saved folder falls through to the .env WORKSPACE_DIR', async () => {
+      const got = await agree([`USER_SETTINGS_FILE=${join(dir, 'absent.json')}`, `WORKSPACE_DIR=${join(dir, 'wt-lib')}`]);
+      expect(got).toBe(join(dir, 'wt-lib'));
+    });
+
+    it('a process USER_SETTINGS_FILE beats the one in .env', async () => {
+      const a = join(dir, 'a.json');
+      const b = join(dir, 'b.json');
+      save(a, join(dir, 'a-lib'));
+      save(b, join(dir, 'b-lib'));
+      const got = await agree([`USER_SETTINGS_FILE=${b}`], { USER_SETTINGS_FILE: a });
+      expect(got).toBe(join(dir, 'a-lib'));
+    });
+
+    it('a blank process WORKSPACE_DIR blocks the .env one', async () => {
+      const got = await agree([`USER_SETTINGS_FILE=${join(dir, 'absent.json')}`, `WORKSPACE_DIR=${join(dir, 'wt-lib')}`], {
+        WORKSPACE_DIR: '  ',
+      });
+      expect(got).toBe(resolve(SERVER_ROOT, '..', 'castwright-workspace'));
+    });
+
+    it('parses a quoted value and an inline comment the same way', async () => {
+      const spaced = join(dir, 'My Books');
+      const got = await agree([`USER_SETTINGS_FILE=${join(dir, 'absent.json')}`, `WORKSPACE_DIR="${spaced}" # a note`]);
+      expect(got).toBe(spaced);
     });
   });
 

@@ -26,7 +26,9 @@
      node scripts/relink-stripped-qwen-voices.mjs --book The Drowning Bell
      node scripts/relink-stripped-qwen-voices.mjs --apply --book The Drowning Bell
 
-   Workspace: the folder saved in Settings, then WORKSPACE_DIR, then ../castwright-workspace (the server's own order). */
+   Workspace: WORKSPACE_DIR set in the shell for THIS run wins (a relative value resolves against the cwd); otherwise
+   the folder saved in Settings, then WORKSPACE_DIR in server/.env (relative to server/), then ../castwright-workspace
+   (the server's own order). */
 
 import { readFileSync, writeFileSync, existsSync, readdirSync, copyFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';

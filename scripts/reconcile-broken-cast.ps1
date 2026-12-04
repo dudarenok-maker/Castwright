@@ -7,16 +7,21 @@
 #
 # Use only after the in-route guards (A1/A2/A3) are live -- this script is
 # the wipe step for books whose data drifted before those guards landed.
-# Invoke via `npm run reconcile-cast -- --book-id=<id>`.
+# Invoke via `npm run reconcile-cast -- -BookId <id>`.
 #
 # Parameters:
 #   -BookId         Required. The fully-slugged bookId, e.g.
 #                   shannon-messenger__the-hollow-tide__unlocked
-#   -WorkspaceDir   Optional override. Defaults to:
-#                     1. `workspaceDirOverride` from $env:USER_SETTINGS_FILE, else
-#                        ~/.castwright/user-settings.json (else, with no
-#                        USER_SETTINGS_FILE, the legacy server/user-settings.json)
-#                     2. WORKSPACE_DIR from the shell, else server/.env
+#   -WorkspaceDir   Optional. An explicit per-run workspace; wins over everything
+#                   below, as does a WORKSPACE_DIR set in the shell for this run
+#                   (a relative value resolves against the current directory).
+#                   Otherwise it resolves exactly as the server does, via
+#                   scripts/lib/resolve-workspace.mjs (#5159):
+#                     1. `workspaceDirOverride` from USER_SETTINGS_FILE (the shell
+#                        or server/.env), else ~/.castwright/user-settings.json
+#                        (else, with no USER_SETTINGS_FILE, the legacy
+#                        server/user-settings.json)
+#                     2. WORKSPACE_DIR in server/.env (relative to server/)
 #                     3. <repo>/castwright-workspace
 #   -SkipConfirm    Bypass the y/N prompt. Used by Pester tests; do not
 #                   pass in production unless you really mean it.

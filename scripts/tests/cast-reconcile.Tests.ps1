@@ -160,8 +160,9 @@ Describe 'Invoke-CastReconciliation' {
     }
 }
 
-# Mirrors server/src/workspace/paths.ts precedence (#2347): the saved folder
-# (USER_SETTINGS_FILE, else ~/.castwright/user-settings.json, else the legacy
+# Resolve-WorkspaceDir delegates to scripts/lib/resolve-workspace.mjs (#2347, #5159):
+# an explicit -Override or shell WORKSPACE_DIR > the saved folder (USER_SETTINGS_FILE,
+# which server\.env may set, else ~/.castwright/user-settings.json, else the legacy
 # server\user-settings.json) > WORKSPACE_DIR in server\.env > castwright-workspace.
 Describe 'Resolve-WorkspaceDir' {
     BeforeEach {
@@ -212,9 +213,35 @@ Describe 'Resolve-WorkspaceDir' {
         Resolve-Under @{ EnvWorkspaceDir = $script:fromEnv } | Should -Be (Resolve-Path $script:fromEnv).Path
     }
 
-    It 'still lets the saved folder beat a process WORKSPACE_DIR' {
+    It 'lets a shell WORKSPACE_DIR beat the saved folder: it is an explicit per-run choice (#5159)' {
         Set-Settings $script:sharedFile $script:saved
-        Resolve-Under @{ EnvWorkspaceDir = $script:fromEnv } | Should -Be (Resolve-Path $script:saved).Path
+        Resolve-Under @{ EnvWorkspaceDir = $script:fromEnv } | Should -Be (Resolve-Path $script:fromEnv).Path
+    }
+
+    It 'does not treat a WORKSPACE_DIR that only comes from server\.env as explicit: the saved folder wins' {
+        Set-Settings $script:sharedFile $script:saved
+        "WORKSPACE_DIR=$($script:fromEnv)" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under | Should -Be (Resolve-Path $script:saved).Path
+    }
+
+    It 'honours USER_SETTINGS_FILE set in server\.env (the per-worktree isolation the boot warning advises)' {
+        $isolated = Join-Path $script:root 'isolated.json'
+        Set-Settings $isolated $script:saved
+        Set-Settings $script:sharedFile $script:fromEnv
+        "USER_SETTINGS_FILE=$isolated" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under | Should -Be (Resolve-Path $script:saved).Path
+    }
+
+    It 'treats a whitespace-only shell WORKSPACE_DIR as unset yet blocking server\.env, as the server does' {
+        "WORKSPACE_DIR=$($script:fromEnv)" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under @{ EnvWorkspaceDir = '   ' } | Should -Be (Resolve-Path (Join-Path $script:repo 'castwright-workspace')).Path
+    }
+
+    It 'reads a quoted server\.env value with an inline comment the way Node does' {
+        $spaced = Join-Path $script:root 'env lib spaced'
+        New-Item -ItemType Directory -Path $spaced -Force | Out-Null
+        "WORKSPACE_DIR=`"$spaced`" # a note" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under | Should -Be (Resolve-Path $spaced).Path
     }
 
     It 'falls back to the legacy server\user-settings.json when the shared file has no override' {

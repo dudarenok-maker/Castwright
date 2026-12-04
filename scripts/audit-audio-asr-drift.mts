@@ -14,7 +14,8 @@
      WORKSPACE_DIR=C:/AudiobookWorkspace npx tsx scripts/audit-audio-asr-drift.mts
 
    Env overrides:
-     WORKSPACE_DIR  workspace root containing books/ (default: the folder saved in Settings, then ../castwright-workspace)
+     WORKSPACE_DIR  workspace root containing books/ (explicit and wins when set in the shell for this run, relative to the cwd;
+                    else the folder saved in Settings, then WORKSPACE_DIR in server/.env (relative to server/), then ../castwright-workspace)
      ASR_DEVICE     cpu (default) | cuda — where the sidecar runs Whisper
      SEG_ASR_*      the same WER thresholds the live gate reads (segment-asr-qa.ts) */
 
