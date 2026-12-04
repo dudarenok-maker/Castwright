@@ -153,3 +153,39 @@ describe('#5156 — the analysis restore answer carries the last reported model 
     });
   });
 });
+
+describe('#5156 — the catch-up replay carries each phase\'s last reported model', () => {
+  function replayed(job: AnalysisJob): Array<Record<string, unknown>> {
+    const sent: unknown[] = [];
+    analysis.replayCatchUp(job, (ev) => sent.push(ev));
+    return sent as Array<Record<string, unknown>>;
+  }
+
+  it('the replayed phase event carries a phaseModels map naming every phase that reported one', () => {
+    const { job } = seedJob('replay-map');
+    phase(job, 0, { model: 'm0' });
+    phase(job, 0, { model: 'm0b' });
+    phase(job, 1, { model: 'm1' });
+    phase(job, 2);
+
+    const ev = replayed(job).find((e) => e.kind === 'phase');
+    expect(ev).toMatchObject({ phaseId: 2, phaseModels: { 0: 'm0b', 1: 'm1' } });
+  });
+
+  it('omits the map while no phase has reported a model, and ignores an empty model', () => {
+    const { job } = seedJob('replay-no-map');
+    phase(job, 0, { model: '' });
+
+    const ev = replayed(job).find((e) => e.kind === 'phase');
+    expect(ev).toBeDefined();
+    expect(ev).not.toHaveProperty('phaseModels');
+  });
+
+  it('does not write the map onto the stored phase event', () => {
+    const { job } = seedJob('replay-no-mutate');
+    phase(job, 0, { model: 'm0' });
+    replayed(job);
+
+    expect(job.replay.lastPhase).not.toHaveProperty('phaseModels');
+  });
+});

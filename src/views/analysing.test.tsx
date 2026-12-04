@@ -3629,6 +3629,52 @@ describe('AnalysingView — failed-chapter retry', () => {
     expect(chips[0].textContent).not.toContain('Gemma 4 26B');
     expect(chips[0].textContent).toBe(chips[1].textContent);
   });
+
+  it('a rejoined live run names the model of each phase it already passed, not "Starting…"', async () => {
+    getBookStateImpl = () => Promise.resolve(makeBookState([44]));
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        analysis: analysisSlice.reducer,
+        account: accountSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+      },
+    });
+    render(
+      <Provider store={store}>
+        <AnalysingView
+          manuscriptId="m1"
+          bookId="b1"
+          title="the Coalfall Commission"
+          wordCount={2440}
+          onComplete={() => {}}
+        />
+      </Provider>,
+    );
+    const startBtn = await screen.findByRole('button', { name: /start analysis/i });
+    await act(async () => {
+      fireEvent.click(startBtn);
+    });
+    await waitFor(() => expect(capturedOpts).toBeDefined());
+    /* The server's catch-up replay: the frontier phase event, carrying the earlier phases' models. */
+    act(() => {
+      capturedOpts!.onPhase!({
+        phaseId: 1,
+        progress: 0.4,
+        model: 'gemini-3.1-flash-lite',
+        phaseModels: { 0: 'qwen3.5:4b', 1: 'gemini-3.1-flash-lite' },
+      });
+    });
+    const done = screen.getAllByTestId('phase-model-chip-0')[0];
+    expect(done.textContent).not.toContain('Starting…');
+    expect(done.textContent).toContain('Qwen');
+    /* A model this view received itself is not overwritten by a later replayed map. */
+    act(() => {
+      capturedOpts!.onPhase!({ phaseId: 1, progress: 0.5, model: 'gemini-3.1-flash-lite', phaseModels: { 0: 'other-model' } });
+    });
+    expect(screen.getAllByTestId('phase-model-chip-0')[0].textContent).toContain('Qwen');
+  });
 });
 
 /* Mid-run recovery surface. With interim cast.json writes landing mid-run

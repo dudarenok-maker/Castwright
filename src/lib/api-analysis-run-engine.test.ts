@@ -69,3 +69,20 @@ describe('analysisEngine / analysisGpu reach onPhase over the real SSE wire', ()
     expect(phases[0].analysisEngine).toBeUndefined();
   });
 });
+
+describe('#5156 — the catch-up replay\'s phaseModels map reaches onPhase', () => {
+  it('realAnalyseManuscript parses the map and drops entries that are not a model keyed by a phase number', async () => {
+    const { api } = await import('./api');
+    fetchMock.mockResolvedValueOnce(
+      sseResponse([
+        JSON.stringify({ kind: 'phase', phaseId: 2, progress: 0.4, phaseModels: { 0: 'm0', 1: 'm1', x: 'bad', 2: '', 3: 7 } }),
+        PLAIN_PHASE,
+        RESULT_FRAME,
+      ]),
+    );
+    const phases: Array<Record<string, unknown>> = [];
+    await api.analyseManuscript('mns-1', { onPhase: (p) => phases.push(p) });
+    expect(phases[0].phaseModels).toEqual({ 0: 'm0', 1: 'm1' });
+    expect(phases[1].phaseModels).toBeUndefined();
+  });
+});

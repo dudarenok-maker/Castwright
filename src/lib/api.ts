@@ -246,6 +246,8 @@ export interface AnalyseOpts {
         run's combined engine and the card an endpoint target holds. The live snapshot follows them. */
     analysisEngine?: AnalysisEngine;
     analysisGpu?: string;
+    /** #5156 — set only on the catch-up replay: each phase's last reported model, by phase id. */
+    phaseModels?: Record<number, string>;
   }) => void;
   /** Narrative log lines streamed from the server. Surface them in the
       active phase so the user sees real progress (e.g. detected characters,
@@ -3145,6 +3147,8 @@ interface AnalysisStreamEvent {
   /** `phase` — the run's combined engine and endpoint card after a fallback switch (J). */
   analysisEngine?: string;
   analysisGpu?: string;
+  /** `phase` — #5156: set only on the catch-up replay; each phase's last reported model, by phase id. */
+  phaseModels?: Record<string, unknown>;
   response?: AnalyseResponse;
   message?: string;
   code?: string;
@@ -3278,6 +3282,17 @@ function runEngineOf(payload: AnalysisStreamEvent): { analysisEngine: AnalysisEn
   return { analysisEngine: known, analysisGpu: known && typeof payload.analysisGpu === 'string' ? payload.analysisGpu : undefined };
 }
 
+/* #5156 — the per-phase model map a catch-up replay carries; entries that are not a string model
+   keyed by a phase number are dropped. */
+function phaseModelsOf(payload: AnalysisStreamEvent): Record<number, string> | undefined {
+  if (!payload.phaseModels || typeof payload.phaseModels !== 'object') return undefined;
+  const out: Record<number, string> = {};
+  for (const [k, v] of Object.entries(payload.phaseModels)) {
+    if (typeof v === 'string' && v && Number.isInteger(Number(k))) out[Number(k)] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 async function realAnalyseManuscript(
   manuscriptId: string,
   opts: AnalyseOpts = {},
@@ -3359,6 +3374,7 @@ async function realAnalyseManuscript(
           progress: payload.progress,
           live: payload.live,
           model: typeof payload.model === 'string' ? payload.model : undefined,
+          phaseModels: phaseModelsOf(payload),
           ...runEngineOf(payload),
         });
       }

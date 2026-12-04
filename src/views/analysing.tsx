@@ -659,10 +659,13 @@ export function AnalysingView({
               : phase1Pick ?? phase1Model ?? defaultAnalysisModel,
           fresh: retry.fresh || undefined,
           allowStage1Shrink: retry.allowStage1Shrink || undefined,
-          onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu }) => {
+          onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu, phaseModels }) => {
             if (cancelled) return;
             setConn('streaming');
             markEvent();
+            /* #5156 — a rejoin's catch-up names the phases it has already passed. A model this view
+               already holds for a phase wins over the replayed one. */
+            if (phaseModels) setServerModelByPhase((prev) => ({ ...phaseModels, ...prev }));
             if (serverModel) {
               setServerModelByPhase((prev) => ({ ...prev, [phaseId]: serverModel }));
             }

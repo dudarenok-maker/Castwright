@@ -5232,6 +5232,14 @@ export interface components {
              *     tag that target holds (`none` | `any` | `cuda:N`).
              */
             analysisGpu?: string;
+            /**
+             * @description #5156 — present only on the catch-up replay a rejoining client receives, and only once a
+             *     phase has reported a model: the last model each phase reported, keyed by phase id. Lets
+             *     the client name the model of a phase the run has already passed.
+             */
+            phaseModels?: {
+                [key: string]: string;
+            };
         };
         /**
          * @description One shape for both answers of `GET /api/books/{bookId}/analysis/state` (#3787): the persisted

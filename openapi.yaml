@@ -7660,6 +7660,13 @@ components:
           description: |
             Present only with `analysisEngine`, and only when an endpoint target took over: the card
             tag that target holds (`none` | `any` | `cuda:N`).
+        phaseModels:
+          type: object
+          additionalProperties: { type: string }
+          description: |
+            #5156 — present only on the catch-up replay a rejoining client receives, and only once a
+            phase has reported a model: the last model each phase reported, keyed by phase id. Lets
+            the client name the model of a phase the run has already passed.
 
     AnalysisState:
       type: object

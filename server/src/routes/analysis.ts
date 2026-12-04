@@ -4164,6 +4164,10 @@ export interface AnalysisJobReplayState {
       event's phase. A phase event without a model leaves it unchanged.
       Optional only because test harnesses build jobs by hand. */
   lastModel?: { model: string; phaseId: number } | null;
+  /** #5156 — the last model each phase reported, by phase id. Replayed on the
+      catch-up phase event so a rejoining client names the model of a phase the
+      run has already passed. Optional only because test harnesses build jobs by hand. */
+  modelByPhase?: Record<number, string>;
   /** Latest ETA event (kind:'eta'). */
   lastEta: { kind: 'eta'; remainingMs: number } | null;
   /** Latest full cast-update snapshot. cast-update events are cumulative
@@ -4843,6 +4847,7 @@ export function trackForReplay(job: AnalysisJob, payload: unknown): void {
       const { model, phaseId } = ev as { model?: unknown; phaseId?: unknown };
       if (typeof model === 'string' && model && typeof phaseId === 'number') {
         job.replay.lastModel = { model, phaseId };
+        (job.replay.modelByPhase ??= {})[phaseId] = model;
       }
       /* Fire-and-forget cold-boot snapshot write. Throttled in
          persistRunningSnapshot so dense Phase 0a sub-ticks don't
@@ -4910,7 +4915,11 @@ export function trackForReplay(job: AnalysisJob, payload: unknown): void {
 }
 
 export function replayCatchUp(job: AnalysisJob, send: (ev: unknown) => void): void {
-  if (job.replay.lastPhase) send(job.replay.lastPhase);
+  if (job.replay.lastPhase) {
+    /* #5156 — the phase event is cumulative, so the earlier phases' models ride on it. */
+    const phaseModels = job.replay.modelByPhase;
+    send(phaseModels && Object.keys(phaseModels).length > 0 ? { ...job.replay.lastPhase, phaseModels } : job.replay.lastPhase);
+  }
   for (const log of job.replay.logs) send(log);
   if (job.replay.lastEta) send(job.replay.lastEta);
   if (job.replay.lastCastUpdate) send(job.replay.lastCastUpdate);
@@ -5654,6 +5663,7 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
       logs: [],
       lastPhase: null,
       lastModel: null,
+      modelByPhase: {},
       lastEta: null,
       lastCastUpdate: null,
       failedByChapterId: new Map(),
@@ -9491,6 +9501,7 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
       logs: [],
       lastPhase: null,
       lastModel: null,
+      modelByPhase: {},
       lastEta: null,
       lastCastUpdate: null,
       failedByChapterId: new Map(),
