@@ -5365,7 +5365,7 @@ export interface components {
          *     classifier can name something actionable); the route's own terminal
          *     codes (`language_unset`, `cast_incomplete`, `stage1_shrink_refused`,
          *     `resume_required`, `aborted`, `STALE_BOOK_DIR`, `unknown_manuscript`,
-         *     `design_in_progress`, `bad_request`, `chapter_excluded`,
+         *     `bad_request`, `chapter_excluded`,
          *     `main_analysis_running`, `subset_analysis_running`,
          *     `chapters_restructuring`, `analysis_cache_legacy`) carry `code`
          *     and `message` only — `main_analysis_running` also carries
@@ -9073,6 +9073,9 @@ export interface operations {
              *     `error` event with `code: book_busy` and the sentence in `message`. A
              *     request that joins a running analysis is never refused. Wait for the
              *     render to finish, then try again.
+             *     `design_in_progress` (#5001): a start is refused while a "Design full cast" run is live for
+             *     the book (body `{ error: <curated sentence>, code: design_in_progress }`; a 409 only, never
+             *     an SSE event).
              */
             409: {
                 headers: {
@@ -9082,10 +9085,10 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /**
-                         * @description Present only on `hints_out_of_sync` (#3829) and `book_busy` (#3436); then `error` holds the curated sentence rather than a code.
+                         * @description Present only on `hints_out_of_sync` (#3829), `book_busy` (#3436) and `design_in_progress` (#5001); then `error` holds the curated sentence rather than a code.
                          * @enum {string}
                          */
-                        code?: "hints_out_of_sync" | "book_busy";
+                        code?: "hints_out_of_sync" | "book_busy" | "design_in_progress";
                         /** @description User-facing reason (both #3435 refusals). */
                         message?: string;
                         /** @description Present on `main_analysis_running`: always true here. */
@@ -9159,7 +9162,9 @@ export interface operations {
              *     splice remix or a dry-run scan), so the run was not started (body `{ error: <curated sentence>,
              *     code: book_busy }`; arrives as a terminal SSE `error` event with
              *     `code: book_busy` and the sentence in `message` when the render registered
-             *     after the stream opened). Nothing was written.
+             *     after the stream opened). Nothing was written. `design_in_progress` (#5001): a start is
+             *     refused while a "Design full cast" run is live for the book (body `{ error: <curated
+             *     sentence>, code: design_in_progress }`; a 409 only, never an SSE event).
              */
             409: {
                 headers: {
@@ -9173,10 +9178,10 @@ export interface operations {
                         draining?: boolean;
                         message: string;
                     } | {
-                        /** @description Curated sentence: re-parse the book from its Library menu. */
+                        /** @description Curated sentence for the refusal; for `hints_out_of_sync` it says to re-parse the book from its Library menu. */
                         error: string;
                         /** @enum {string} */
-                        code: "hints_out_of_sync" | "book_busy";
+                        code: "hints_out_of_sync" | "book_busy" | "design_in_progress";
                     };
                 };
             };
