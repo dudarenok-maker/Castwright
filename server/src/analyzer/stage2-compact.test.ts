@@ -204,6 +204,25 @@ describe('rehydrateCompactStage2: boundary rule', () => {
     ).toEqual(['Il attendit.', 'Il dit :', '« Viens vite. »', 'Puis il partit.']);
   });
 
+  it.each([
+    ['NBSP', ' '],
+    ['U+202F', ' '],
+  ])('keeps a French guillemet that a %s parts from its words', (_label, space) => {
+    const body = `Il attendit. Il dit :${space}«${space}Viens vite.${space}» Puis il partit.`;
+    expect(
+      textsOf(body, ['Il attendit.', 'Il dit :', 'Viens vite.', 'Puis il partit.'], 'Puis il partit'),
+    ).toEqual(['Il attendit.', 'Il dit :', '« Viens vite. »', 'Puis il partit.']);
+  });
+
+  it.each([
+    ['spaced', 'Il dit : ‹ Viens vite. › Puis il partit.', '‹ Viens vite. ›'],
+    ['unspaced', 'Il dit : ‹Viens vite.› Puis il partit.', '‹Viens vite.›'],
+  ])('keeps a single guillemet (%s) with the words it opens', (_label, body, quoted) => {
+    expect(
+      textsOf(body, ['Il dit :', 'Viens vite.', 'Puis il partit.'], 'Puis il partit'),
+    ).toEqual(['Il dit :', quoted, 'Puis il partit.']);
+  });
+
   it('keeps a word-free scene rule in the first sentence', () => {
     const body = '---\n\nThe forge had gone cold.';
     expect(textsOf(body, ['The forge had gone'], 'forge had gone cold')).toEqual([
