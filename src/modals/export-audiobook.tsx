@@ -44,6 +44,10 @@ interface Props {
       The generic header pill + non-app-specific entry points pass
       `prefill={undefined}` to keep the full UX. */
   prefill?: ExportPrefill;
+  /** #3507 — ids of the book's skipped no-text chapters. When a 409 names only
+      these, generating can't fix it, so the banner says there is no narratable
+      text instead. */
+  noTextChapterIds?: number[];
   onClose: () => void;
 }
 
@@ -161,6 +165,7 @@ export function ExportAudiobookModal({
   bookId,
   initialTab = 'download',
   prefill,
+  noTextChapterIds,
   onClose,
 }: Props) {
   const dispatch = useAppDispatch();
@@ -182,6 +187,11 @@ export function ExportAudiobookModal({
   const [whisperAvailable, setWhisperAvailable] = useState(true);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [missing, setMissing] = useState<string[] | null>(null);
+  /* Missing slugs lead with the zero-padded chapter id. */
+  const missingAllNoText =
+    !!missing &&
+    missing.length > 0 &&
+    missing.every((slug) => noTextChapterIds?.includes(Number.parseInt(slug, 10)));
   const [submitting, setSubmitting] = useState(false);
   const [syncFolderDraft, setSyncFolderDraft] = useState(account.exportSyncFolder ?? '');
   const [syncFolderSaving, setSyncFolderSaving] = useState(false);
@@ -517,7 +527,11 @@ export function ExportAudiobookModal({
                 data-testid="export-missing-banner"
                 className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-rose-800"
               >
-                <p className="font-semibold text-sm">Some chapters still need audio.</p>
+                <p className="font-semibold text-sm">
+                  {missingAllNoText
+                    ? 'No narratable text to export.'
+                    : 'Some chapters still need audio.'}
+                </p>
                 <ul className="mt-1 text-xs list-disc list-inside">
                   {missing.slice(0, 6).map((slug) => (
                     <li key={slug}>{slug}</li>
@@ -525,7 +539,9 @@ export function ExportAudiobookModal({
                   {missing.length > 6 && <li>… and {missing.length - 6} more.</li>}
                 </ul>
                 <p className="mt-2 text-xs">
-                  Generate those chapters from the Generate view, then try the export again.
+                  {missingAllNoText
+                    ? 'These chapters have no text to narrate, so there is no audio to put in the file.'
+                    : 'Generate those chapters from the Generate view, then try the export again.'}
                 </p>
               </div>
             )}
