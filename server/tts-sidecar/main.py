@@ -13504,6 +13504,7 @@ async def synthesize(req: Request) -> Response:
             cap = _ENGINE_CAPACITY_PROFILE.get(engine_id, {"cpu_capable": False, "heavy": True})
             async with _placement.reservation(
                 engine_id, model, {}, cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
+                pinned=_engine_env_pin(engine_id),
                 foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
