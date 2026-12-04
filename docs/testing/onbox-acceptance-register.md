@@ -878,8 +878,8 @@ On the Windows card this was measured on (the display-attached 4070 laptop GPU, 
 
 **Owed:**
 
-- **The pin check costs nothing per sentence.** On the box, with an engine pinned by its device setting (`QWEN_DEVICE`, `COQUI_DEVICE` or `KOKORO_DEVICE`), render a chapter of at least 100 sentences and compare per-sentence `/synthesize` time with the same chapter rendered on `main` before this change. The pin check must add no measurable time per sentence: state both medians and the difference.
-- **The refusal names both cards.** Force the refusal once: pin the engine, not yet loaded, to a card held short while another card has room, and record the message, which must name both cards.
+- **The pin check costs nothing per sentence.** On the box, with Coqui pinned by `COQUI_DEVICE` (a Coqui render calls `/synthesize` once per sentence; Qwen with `tts.batch.size=1` is the other engine that does), render a chapter of at least 100 sentences and compare per-sentence `/synthesize` time with the same chapter rendered on `main` before this change. Do not use Qwen at its default `tts.batch.size` of 32, which posts to `/synthesize-batch` (this change does not touch it), or Kokoro. The pin check must add no measurable time per sentence: state both medians, the difference and the count of `/synthesize` calls the timing covered (at least 100).
+- **The refusal names both cards.** Force the refusal once: pin Coqui (`COQUI_DEVICE`), not yet loaded, to a card held short while another card has room, and record the message, which must name both cards. Kokoro cannot be used: its profile is CPU-capable and not heavy, so a short pinned card admits it on the CPU instead of refusing it. A Qwen render's only admission is the check-only pre-flight, which never sets `pinBlocked`.
 
 **Proven so far:** Nothing on the box.
 
