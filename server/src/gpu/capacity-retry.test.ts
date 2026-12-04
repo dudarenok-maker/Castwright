@@ -1449,6 +1449,18 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     expect(msg).toContain('free VRAM or attach a second GPU');
   });
 
+  it('#5000: a refused Coqui op is never told to stop Coqui — wait only', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true, devices: { coqui: 'cuda' } },
+      kokoroPreload: false,
+      generationActive: false,
+      engine: 'coqui',
+    });
+    expect(msg).toContain('Coqui XTTS is loaded');
+    expect(msg).not.toContain('Stop Coqui XTTS');
+    expect(msg).toContain('wait for it to finish');
+  });
+
   it('keeps the Preload Kokoro remedy when the setting really is on', async () => {
     const msg = await giveUpMessage({
       health: { kokoroLoaded: true, devices: { kokoro: 'cuda' } },

@@ -88,6 +88,11 @@ export interface VramBlockerHealth {
       the one asking for capacity and is never named as what holds the Qwen
       model. Kokoro and Coqui still get the wait remedy during a render. */
   blockedOpIsRender?: boolean;
+  /** #5000 — the engine of the refused op. When it is 'coqui', Stop Coqui is
+      never advised: the sidecar's own eviction leaves Coqui out for a Coqui op
+      (it would unload the model that op is about to reload), so the only
+      remedy is to wait. */
+  blockedEngine?: string;
   /** #4533 — a voice design is in flight, so the lever held the standard Qwen
       base back for it. */
   designInFlight?: boolean;
@@ -108,7 +113,9 @@ export function describeVramBlockers(health: VramBlockerHealth): VramBlocker[] {
       model: 'Coqui XTTS',
       remedy: health.generationActive
         ? inUseWait
-        : 'If it is busy, wait for it to finish; otherwise press "Stop Coqui XTTS" in the "Voice engines loaded" row under the top bar.',
+        : health.blockedEngine === 'coqui'
+          ? 'If it is busy, wait for it to finish, then try again.'
+          : 'If it is busy, wait for it to finish; otherwise press "Stop Coqui XTTS" in the "Voice engines loaded" row under the top bar.',
     });
   }
   if (health.kokoroLoaded && health.kokoroDevice !== 'cpu') {

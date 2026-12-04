@@ -32,6 +32,15 @@ describe('describeVramBlockers', () => {
     expect(describeVramBlockers({ coquiLoaded: true, coquiDevice: 'cuda' }).map((b) => b.model)).toEqual(['Coqui XTTS']);
   });
 
+  it('#5000: when the blocked op is itself Coqui the remedy is wait-only, no Stop', () => {
+    const out = describeVramBlockers({ coquiLoaded: true, blockedEngine: 'coqui' });
+    expect(out).toHaveLength(1);
+    expect(out[0].model).toBe('Coqui XTTS');
+    expect(out[0].remedy).not.toContain('Stop');
+    expect(out[0].remedy).toContain('wait for it to finish');
+    expect(describeVramBlockers({ coquiLoaded: true, blockedEngine: 'qwen' })[0].remedy).toContain('Stop Coqui XTTS');
+  });
+
   it('#5000: does not name Coqui when it is not loaded', () => {
     expect(describeVramBlockers({ coquiLoaded: false })).toEqual([]);
     expect(describeVramBlockers({})).toEqual([]);
