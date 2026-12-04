@@ -356,7 +356,8 @@ Design rationale:
   `transcript` at tolerance 0. Real Qwen carries a duration-only golden
   baseline (#1994) — each fixture line's length vs `qwen-duration-baseline.json`
   within tolerance, no Whisper check. Triple-gated (venv / pytest / Kokoro OR
-  Qwen OR Coqui weights), SKIP+exit-0 when absent. Partials:
+  Qwen OR Coqui weights), SKIP+exit-0 when absent. Suite A runs as two pytest
+  processes, the instruct golden alone in the second (#5007). Partials:
   `npm run test:golden-audio:assembly` (Node-side audio changes, runs
   anywhere) and `npm run test:golden-audio:sidecar` (engine changes, box with
   weights). Flags via the full runner: `--assembly-only`, `--sidecar-only`,

@@ -105,6 +105,28 @@ describe('SidecarTtsProvider → withCapacityRetry wiring (#4066)', () => {
     expect(msg).not.toMatch(/chapter render/);
   });
 
+  describe('#5162: default repair-count wiring with Kokoro on the GPU and only repairs in flight', () => {
+    async function giveUp(repairs: number): Promise<string> {
+      mockFetch.mockImplementation((async () => noCapacity('cuda:0')) as unknown as typeof undiciFetch);
+      setActiveGenerationBooksProvider(() => []); // no render, only repairs
+      setInFlightSpliceCounter(() => repairs);
+      setProbeSidecarHealthProvider(async () => ({ kokoroLoaded: true, devices: { kokoro: 'cuda' } }));
+      return messageOf(() => makeProvider().synthesize({ ...INPUT, renderSynth: true }));
+    }
+
+    it('a lone repair is not told to wait for itself: it names Stop Kokoro', async () => {
+      const msg = await giveUp(1);
+      expect(msg).toMatch(/Kokoro is loaded — Press "Stop Kokoro"/);
+      expect(msg).not.toContain('repair is in progress');
+    });
+
+    it('with a second repair in flight, the wait for the other repair is kept', async () => {
+      const msg = await giveUp(2);
+      expect(msg).toContain('A chapter repair is in progress');
+      expect(msg).not.toContain('Stop Kokoro');
+    });
+  });
+
   it('a chapter render synth (renderSynth) is never told it is blocked by itself', async () => {
     arrangeRenderInFlight();
     const msg = await messageOf(() => makeProvider().synthesize({ ...INPUT, renderSynth: true }));
