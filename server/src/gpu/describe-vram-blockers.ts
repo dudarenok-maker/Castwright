@@ -1,8 +1,9 @@
 /* Turns "the GPU is full" into "THIS is what's holding it, and here is the
    button that frees it" (#1839).
 
-   Only lists models the USER controls and that admission deliberately will not
-   auto-evict. An IDLE resident Qwen base is excluded on purpose: evict-idle-tts.ts
+   Lists models the USER controls whose VRAM admission has not freed for the
+   refused op (a model in use, or that the sidecar's ladder exempts). An
+   IDLE resident Qwen base is excluded on purpose: evict-idle-tts.ts
    already frees an idle one, so naming it here would be noise on top of an
    action already taken — and (since finding 5) that holds regardless of
    whether the blocked op is itself Qwen or a non-Qwen engine (Coqui/Kokoro):
@@ -67,9 +68,11 @@ export interface VramBlockerHealth {
       retry, not of the request that has already been denied, so "wait it
       out" is still the whole correct remedy either way: either the
       in-flight design finishes, or the next retry's own admission ladder
-      sweeps the idle one. So unlike Qwen base/Coqui/Kokoro this is the one
+      sweeps the idle one. So unlike an idle Qwen base this is the one
       blocker where "wait it out" is the whole remedy, not noise on top of
-      an action already taken (#2678). */
+      an action already taken (#2678). A resident Coqui is also named
+      (#5000), with its Stop button as the remedy unless a render or a Coqui
+      op is the one waiting. */
   qwenDesignResident?: boolean;
   /** #4066 — the effective "Preload Kokoro at startup" setting. Only when it
       is on is the setting the remedy for a resident Kokoro. */
