@@ -128,6 +128,9 @@ test('while a re-analysis runs the cast is read-only and nothing is saved; when 
     'aria-disabled',
     'true',
   );
+  /* The drawer slides in over 0.28 s (translateX); a forced click while it is
+     still off-screen throws "Element is outside of the viewport". */
+  await expect(rename).toBeInViewport();
   await rename.click({ force: true });
   await expect(drawer.getByRole('textbox', { name: 'Character name' })).toHaveCount(0);
 
