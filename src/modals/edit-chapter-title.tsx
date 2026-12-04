@@ -27,6 +27,7 @@ import {
 import { chaptersActions } from '../store/chapters-slice';
 import { notificationsActions } from '../store/notifications-slice';
 import { api } from '../lib/api';
+import { mismatchedChapterGap } from '../lib/mismatched-chapter-gap';
 import type { Chapter } from '../lib/types';
 import { stripChapterPrefix } from '../lib/format-chapter-title';
 import { MAX_TITLE_LEN } from '../lib/chapter-title';
@@ -76,6 +77,9 @@ export function EditChapterTitleModal({ open, bookId, chapter, onClose }: Props)
         dispatch(chaptersActions.renameChapter({ chapterId: chapter.id, title: trimmed }));
       onClose();
     } catch (err) {
+      /* #5145 — a mismatch refusal names a chapter: its Generate row gets the gap note (and a Re-analyse), beside the toast. */
+      const gap = mismatchedChapterGap(err, store.getState().chapters.chapters);
+      if (gap && selectHoldsBook(store.getState(), bookId)) dispatch(chaptersActions.setAnalysisGap(gap));
       dispatch(
         notificationsActions.pushToast({
           kind: 'error',

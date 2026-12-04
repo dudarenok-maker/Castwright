@@ -5934,10 +5934,22 @@ async function realRenameChapter(
   });
   if (!res.ok) {
     let detail = '';
+    let code: unknown;
+    let refusedChapterId: unknown;
     try {
-      detail = ((await res.json()) as { error?: string }).error ?? '';
+      ({ error: detail = '', code, chapterId: refusedChapterId } = (await res.json()) as {
+        error?: string;
+        code?: unknown;
+        chapterId?: unknown;
+      });
     } catch {
       /* not json */
+    }
+    /* #5145 - the mismatch refusal keeps its message but carries the chapter to re-analyse (as postRestructure). */
+    if (res.status === 409 && code === 'chapter_analysis_mismatch' && detail) {
+      const refusal = new AnalysisError(detail, code);
+      if (typeof refusedChapterId === 'number') refusal.chapterId = refusedChapterId;
+      throw refusal;
     }
     throw new Error(detail || `Chapter rename failed (${res.status}).`);
   }
