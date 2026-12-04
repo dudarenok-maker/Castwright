@@ -86,3 +86,20 @@ describe('#5156 — the catch-up replay\'s phaseModels map reaches onPhase', () 
     expect(phases[1].phaseModels).toBeUndefined();
   });
 });
+
+describe('#5156 — the subset (Retry) stream parses the replay phaseModels map too', () => {
+  it('realRunAnalysisForChapters parses the map and drops malformed entries', async () => {
+    const { api } = await import('./api');
+    fetchMock.mockResolvedValueOnce(
+      sseResponse([
+        JSON.stringify({ kind: 'phase', phaseId: 1, progress: 0.4, phaseModels: { 0: 'm0', 1: 'm1', x: 'bad', 2: '', 3: 7 } }),
+        PLAIN_PHASE,
+        RESULT_FRAME,
+      ]),
+    );
+    const phases: Array<Record<string, unknown>> = [];
+    await api.runAnalysisForChapters('mns-1', [1], { onPhase: (p) => phases.push(p) });
+    expect(phases[0].phaseModels).toEqual({ 0: 'm0', 1: 'm1' });
+    expect(phases[1].phaseModels).toBeUndefined();
+  });
+});

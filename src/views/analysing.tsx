@@ -243,9 +243,16 @@ export function AnalysingView({
      Retry's OWN current phase and model. The Retry never writes
      serverModelByPhase: a phase card shows the Retry's model only while the
      Retry is live on that phase and the card is active, then reverts to the
-     main run's model (the cards are not otherwise reset). Null whenever no
+     main run's model (the cards are not otherwise reset); a finished card
+     falls back to retryModelByPhase only when this view holds no main-run
+     model. Null whenever no
      Retry is streaming, so the bar reads the main run again. */
   const [retryBar, setRetryBar] = useState<{ phase: number; model?: string } | null>(null);
+  /* #5156 — the Retry's last model for EVERY phase it has reported (its own
+     events plus a joined subset run's replayed `phaseModels`), so a finished
+     card can name a model this view never received from the main run. Empty
+     whenever no Retry is streaming. */
+  const [retryModelByPhase, setRetryModelByPhase] = useState<Record<number, string>>({});
   /* Server-refined total-remaining-ms. Null until the first chapter
      completes — then the heading swaps from the static describeSize
      string (Gemini-calibrated 22ms/word) to a value that reflects the
@@ -1054,6 +1061,7 @@ export function AnalysingView({
     if (retryingChapterId !== null) return;
     setRetryingChapterId(chapterId);
     setRetryBar({ phase: 0 });
+    setRetryModelByPhase({});
     /* #3435 — the refused-start line is about that start; a Retry supersedes it.
        So does the failed main run's red banner: whatever this Retry ends in is
        what the screen shows. */
@@ -1140,9 +1148,14 @@ export function AnalysingView({
         model: requestModel,
         /* #3435 — set only by the subset shrink banner's Accept. */
         allowStage1Shrink: opts.allowStage1Shrink || undefined,
-        onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu }) => {
+        onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu, phaseModels }) => {
           markEvent();
           setConn('streaming');
+          setRetryModelByPhase((prev) => ({
+            ...phaseModels,
+            ...prev,
+            ...(serverModel ? { [phaseId]: serverModel } : {}),
+          }));
           setRetryBar((prev) => ({
             phase: phaseId,
             model: serverModel ?? (prev?.phase === phaseId ? prev.model : undefined),
@@ -1360,6 +1373,7 @@ export function AnalysingView({
       .finally(() => {
         setRetryingChapterId(null);
         setRetryBar(null);
+        setRetryModelByPhase({});
         setDroppedQuotesRefreshKey((k) => k + 1);
         /* #3435 (C-8) — re-read the book-state facts after the subset ended. */
         setBookStateRefreshKey((k) => k + 1);
@@ -2016,10 +2030,14 @@ export function AnalysingView({
                 throttle={throttleByPhase[p.id]}
                 serverModelByPhase={
                   retryBar?.model !== undefined && retryBar.phase === p.id && phaseState === 'active'
-                    ? { ...cardModelByPhase, [p.id]: retryBar.model }
-                    : cardModelByPhase
+                    ? { ...retryModelByPhase, ...cardModelByPhase, [p.id]: retryBar.model }
+                    : retryBar
+                      ? { ...retryModelByPhase, ...cardModelByPhase }
+                      : cardModelByPhase
                 }
-                unreportedModel={unreportedModel}
+                unreportedModel={
+                  retryBar && phaseState === 'done' ? 'not-reported' : unreportedModel
+                }
                 isLocalAnalyzer={isLocalAnalyzer}
                 analysisStarted={analysisStarted}
                 conn={conn}

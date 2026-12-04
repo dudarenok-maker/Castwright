@@ -5221,6 +5221,11 @@ export interface components {
             progress: number;
             label?: string;
             /**
+             * @description The model the phase is running on, as the server resolved it. Sent on main and subset phase
+             *     events once the run has one; absent until then. `phaseModels` is the history of this field.
+             */
+            model?: string;
+            /**
              * @description Present only once the run has switched to a fallback target. The run's combined engine:
              *     whoever holds a card across both phases (Ollama over an endpoint over Gemini) — the same
              *     value the cold-boot snapshot reports. Lets a live client follow the switch.

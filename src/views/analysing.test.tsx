@@ -3588,6 +3588,93 @@ describe('AnalysingView — failed-chapter retry', () => {
     });
   });
 
+  /* #5156 owner ruling (b) — while a per-chapter Retry is live, a FINISHED card
+     names the main run's model if this view holds it, else the Retry's own last
+     model for that phase (its events + a joined subset run's replayed
+     `phaseModels`), else "Model not reported" — never "Starting…". The preloaded
+     snapshot is what a reload / navigate-back leaves: the view holds no main-run
+     model for phase 0. */
+  describe('AnalysingView — a finished card during a Retry never reads "Starting…" (#5156)', () => {
+    async function renderPausedWithNoMainModel() {
+      getBookStateImpl = () => Promise.resolve(makeBookState([44]));
+      const store = configureStore({
+        reducer: {
+          ui: uiSlice.reducer,
+          cast: castSlice.reducer,
+          analysis: analysisSlice.reducer,
+          account: accountSlice.reducer,
+          bookMeta: bookMetaSlice.reducer,
+        },
+        preloadedState: {
+          analysis: {
+            activeStream: {
+              bookId: 'b1',
+              manuscriptId: 'm1',
+              bookTitle: 'the Coalfall Commission',
+              engine: 'gemini' as const,
+              phaseId: 1,
+              phaseLabel: 'Attributing speakers',
+              phaseProgress: 0.3,
+              remainingMs: null,
+              lastTickAt: Date.now() - 2_000,
+              state: 'paused' as const,
+              model: 'qwen3.5:4b',
+              modelPhaseId: 1,
+            },
+          },
+        },
+      });
+      render(
+        <Provider store={store}>
+          <AnalysingView manuscriptId="m1" bookId="b1" title="the Coalfall Commission" wordCount={2440} onComplete={() => {}} />
+        </Provider>,
+      );
+      const retryBtn = await screen.findByRole('button', { name: /retry chapter/i });
+      await act(async () => {
+        fireEvent.click(retryBtn);
+      });
+      expect(capturedSubsetCall).toBeDefined();
+    }
+    const cardChip = (phaseId: number) => getPhaseCardChip(phaseId);
+
+    it('R1: a fresh Retry that moves to phase 1 names its own phase-0 model on the finished card', async () => {
+      await renderPausedWithNoMainModel();
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 0, progress: 1, model: 'gemma-4-26b-a4b-it' });
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 1, progress: 0.1, model: 'gemma-4-26b-a4b-it' });
+      });
+      expect(cardChip(0)).toHaveAttribute('data-phase-state', 'done');
+      expect(cardChip(0).textContent).toContain('Gemma 4 26B');
+      expect(cardChip(0).textContent).not.toContain('Starting');
+    });
+
+    it('R1b: a finished card the Retry reported no model for reads "Model not reported"', async () => {
+      await renderPausedWithNoMainModel();
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 0, progress: 1 });
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 1, progress: 0.1, model: 'gemma-4-26b-a4b-it' });
+      });
+      expect(cardChip(0)).toHaveAttribute('data-phase-state', 'done');
+      expect(cardChip(0).textContent).toContain('Model not reported');
+      expect(cardChip(0).textContent).not.toContain('Starting');
+    });
+
+    it('R2: a Retry joining a running subset run names the replayed phase-0 model on the finished card', async () => {
+      await renderPausedWithNoMainModel();
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({
+          phaseId: 1,
+          progress: 0.4,
+          model: 'gemma-4-26b-a4b-it',
+          phaseModels: { 0: 'gemini-3.1-flash-lite', 1: 'gemma-4-26b-a4b-it' },
+        });
+      });
+      expect(cardChip(0)).toHaveAttribute('data-phase-state', 'done');
+      expect(cardChip(0).textContent).toContain('Gemini 3.1 Flash Lite');
+      expect(cardChip(0).textContent).not.toContain('Starting');
+    });
+  });
+
   /* #5156 — with a per-run pick and no server-reported model, a live run
      names neither the pick nor the default, and both copies agree. */
   it('sticky bar and card chips both read "Starting…" while a live phase has no reported model', async () => {

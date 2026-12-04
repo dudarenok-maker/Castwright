@@ -7648,6 +7648,11 @@ components:
         phaseId: { type: integer, minimum: 0 }
         progress: { type: number, minimum: 0, maximum: 1 }
         label: { type: string }
+        model:
+          type: string
+          description: |
+            The model the phase is running on, as the server resolved it. Sent on main and subset phase
+            events once the run has one; absent until then. `phaseModels` is the history of this field.
         analysisEngine:
           type: string
           enum: [local, openai, gemini]

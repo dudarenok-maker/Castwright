@@ -6234,6 +6234,7 @@ async function realRunAnalysisForChapters(
           progress: payload.progress,
           live: payload.live,
           model: typeof payload.model === 'string' ? payload.model : undefined,
+          phaseModels: phaseModelsOf(payload),
           ...runEngineOf(payload),
         });
       }
