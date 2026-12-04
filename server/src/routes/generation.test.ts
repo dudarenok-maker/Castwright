@@ -118,11 +118,11 @@ vi.mock('../tts/language.js', async (importOriginal) => {
 });
 
 /* Plan 285 — passthrough spy so a test can (1) assert generation passes NO
-   review request (`review: null`) to finalize and (2) force `reviewOutcome:'failed'` to prove
-   it reaches chapter_complete. Every other test still runs the real write. */
-vi.mock('../audio/finalize-chapter-write.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../audio/finalize-chapter-write.js')>();
-  return { ...real, finalizeChapterAudioWrite: vi.fn(real.finalizeChapterAudioWrite) };
+   review request (`review: null`) to the commit and (2) force `reviewOutcome:'failed'` to prove
+   it reaches chapter_complete. Every other test still runs the real commit. */
+vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../workspace/chapter-take.js')>();
+  return { ...real, commitTake: vi.fn(real.commitTake) };
 });
 
 const AUTHOR = 'Test Author';
@@ -801,9 +801,10 @@ describe('POST /api/books/:bookId/generation', () => {
       'PRIOR-mp3-bytes',
     );
     expect(fs.existsSync(join(audioRoot, '01-chapter-one.previous.segments.json'))).toBe(true);
+    /* The prior content, plus the take id the commit mints for an id-less take. */
     expect(
       JSON.parse(fs.readFileSync(join(audioRoot, '01-chapter-one.previous.segments.json'), 'utf8')),
-    ).toEqual({ prior: true });
+    ).toEqual({ prior: true, takeId: expect.any(String) });
   });
 
   it('catch-up replay skips in-scope chapters so a force-regen does not snap back to "Done"', async () => {
@@ -1680,9 +1681,62 @@ describe('POST /api/books/:bookId/generation — [] takes (plan 287)', () => {
     }
   });
 
-  it('a [] take with no record fails with "This chapter has no text to narrate — exclude it to finish the book."', async () => {
+  /* #3507 — a `[]` take with no failure record has nothing to narrate: generation
+     skips it and counts it complete, so the book finishes with no user action. */
+  async function generateWithNoTextChapterOne(body: Record<string, unknown> = {}): Promise<ParsedTick[]> {
     await cacheModule.saveAnalysisCache(MANUSCRIPT_ID, { chapters: { 1: [], 2: WORLD } });
-    expect(await chapterOneFailure()).toBe('This chapter has no text to narrate — exclude it to finish the book.');
+    const res = await request(app)
+      .post(`/api/books/${bookId}/generation`)
+      .send({ modelKey: 'gemini-2.5-flash', force: true, ...body });
+    expect(res.status).toBe(200);
+    return parseTicks(res.text);
+  }
+
+  it('skips a no-text chapter: chapter_complete with skippedNoText, no failure, no audio, no state write', async () => {
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const original = fsModule.readFileSync(statePath, 'utf8');
+    const state = JSON.parse(original);
+    /* Earlier cases may have stamped chapter 1; start it unrendered. */
+    const unrendered = { id: 1, title: 'Chapter 1', slug: '01-chapter-one' };
+    state.chapters = state.chapters.map((c: { id: number }) => (c.id === 1 ? unrendered : c));
+    fsModule.writeFileSync(statePath, JSON.stringify(state));
+    try {
+      const ticks = await generateWithNoTextChapterOne();
+
+      expect(ticks.find((t) => t.type === 'chapter_complete' && t.chapterId === 1)).toMatchObject({
+        skippedNoText: true,
+        progress: 1,
+        currentLine: 0,
+        totalLines: 0,
+      });
+      expect(ticks.filter((t) => t.type === 'chapter_failed' && t.chapterId === 1)).toEqual([]);
+      expect(fsModule.existsSync(join(bookDir, 'audio', '01-chapter-one.mp3'))).toBe(false);
+      /* Control: the same run did write the narratable chapter, at the sibling path. */
+      expect(fsModule.existsSync(join(bookDir, 'audio', '02-chapter-two.mp3'))).toBe(true);
+      const after = JSON.parse(fsModule.readFileSync(statePath, 'utf8'));
+      expect(after.chapters.find((c: { id: number }) => c.id === 1)).toEqual(unrendered);
+    } finally {
+      fsModule.writeFileSync(statePath, original);
+    }
+  });
+
+  it('finishes the run with the skipped chapter counted in runDone', async () => {
+    const ticks = await generateWithNoTextChapterOne();
+
+    const completes = ticks.filter((t) => t.type === 'chapter_complete');
+    expect(completes.map((t) => [t.chapterId, t.runDone, t.runTotal, t.runInProgress])).toEqual([
+      [1, 1, 2, 0],
+      [2, 2, 2, 0],
+    ]);
+    expect(ticks.at(-1)?.type).toBe('idle');
+  });
+
+  it('counts an untargeted no-text chapter in runDone on a single-chapter run', async () => {
+    const ticks = await generateWithNoTextChapterOne({ chapterIds: [2] });
+
+    const complete = ticks.find((t) => t.type === 'chapter_complete' && t.chapterId === 2);
+    expect(complete).toMatchObject({ runDone: 2, runTotal: 2 });
+    expect(ticks.at(-1)?.type).toBe('idle');
   });
 
   it('a [] take with a record fails with "Speaker attribution found no lines in this chapter. Re-analyse it, or exclude it."', async () => {
@@ -2379,6 +2433,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
     const scoreBookSpy = vi.spyOn(aggregateModule, 'scoreBook');
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: 'trig-off',
         bookDir: '/tmp/trig-off',
         chapters: [],
@@ -2401,6 +2456,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
     ]);
     try {
       await triggerScoring({
+        source: 'render',
         bookId: 'trig-keep-supplied',
         bookDir: bookDirFixture,
         chapters: [{ id: 1, slug: 'ch1' }],
@@ -2423,6 +2479,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
     ]);
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: 'trig-keep-omitted',
         bookDir: bookDirFixture,
         chapters: [{ id: 1, slug: 'ch1' }],
@@ -2458,6 +2515,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
     ]);
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: scoringBookId,
         bookDir: bookDirFixture,
         chapters: [{ id: 1, slug: 'ch1' }],
@@ -2498,6 +2556,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: 'trig-no-such-book',
         bookDir: join(workspaceRoot, 'nowhere'),
         chapters: [{ id: 1, slug: 'ch1' }],
@@ -2522,6 +2581,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
     ]);
     try {
       await triggerScoring({
+        source: 'resume',
         bookId: 'trig-resume-no-job',
         bookDir: bookDirFixture,
         chapters: [{ id: 1, slug: 'ch1' }],
@@ -2534,7 +2594,7 @@ describe('triggerScoring (srv-36 hardening)', () => {
   });
 });
 describe('POST /api/books/:bookId/generation — run key reaches the score pass (#3524)', () => {
-  it("hands scoreBook the chapter just finalized and the run's own model key", async () => {
+  it("hands scoreBook the chapter just finalized, its uuid and the run's own model key", async () => {
     // Only the speaker-QA gate is forced on: the real finalize (loudnorm etc.)
     // reads other config keys and must keep their real values.
     const realConfigValue = configModule.configValue;
@@ -2543,6 +2603,11 @@ describe('POST /api/books/:bookId/generation — run key reaches the score pass 
       .mockImplementation(((key: string) =>
         key === 'qa.speaker.enabled' ? true : realConfigValue(key as never)) as typeof realConfigValue);
     const scoreBookSpy = vi.spyOn(aggregateModule, 'scoreBook');
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const originalState = readFileSync(statePath, 'utf8');
+    const state = JSON.parse(originalState) as { chapters: Array<{ uuid?: string }> };
+    state.chapters[0].uuid = 'uuid-chapter-one';
+    writeFileSync(statePath, JSON.stringify(state));
     try {
       const res = await request(app)
         .post(`/api/books/${bookId}/generation`)
@@ -2552,9 +2617,14 @@ describe('POST /api/books/:bookId/generation — run key reaches the score pass 
       await vi.waitFor(() => expect(scoreBookSpy).toHaveBeenCalled());
       const args = scoreBookSpy.mock.calls[0];
       expect(args[2]).toEqual(['01-chapter-one']);
+      /* #4320 — a queued pass maps its chapters by uuid, so the render's list carries it. */
+      expect(args[1]).toContainEqual(
+        expect.objectContaining({ slug: '01-chapter-one', uuid: 'uuid-chapter-one' }),
+      );
       expect(args[3]).toMatchObject({ runModelKey: 'gemini-2.5-flash' });
       await __awaitScoringSettled(bookId);
     } finally {
+      writeFileSync(statePath, originalState);
       configSpy.mockRestore();
       scoreBookSpy.mockRestore();
     }
@@ -2683,7 +2753,7 @@ describe('POST /api/books/:bookId/generation — language-unset guard (#2515)', 
   });
 });
 
-describe('plan 285/286 — finalize review plumbing', () => {
+describe('plan 285/286 — commit review plumbing', () => {
   afterEach(async () => {
     const fs = await import('node:fs');
     const audioRoot = join(bookDir, 'audio');
@@ -2696,14 +2766,17 @@ describe('plan 285/286 — finalize review plumbing', () => {
       .split('\n')
       .find((l) => l.startsWith('data: ') && l.includes(`"type":"chapter_complete","chapterId":${chapterId},`));
 
-  it('plan 286 — passes review:null to finalize without review', async () => {
-    const fin = await import('../audio/finalize-chapter-write.js');
+  it('plan 286 — passes review:null to the commit without review', async () => {
+    const take = await import('../workspace/chapter-take.js');
     const real = (
-      await vi.importActual<typeof import('../audio/finalize-chapter-write.js')>('../audio/finalize-chapter-write.js')
-    ).finalizeChapterAudioWrite;
-    const spy = vi.mocked(fin.finalizeChapterAudioWrite);
+      await vi.importActual<typeof import('../workspace/chapter-take.js')>('../workspace/chapter-take.js')
+    ).commitTake;
+    const spy = vi.mocked(take.commitTake);
     spy.mockClear();
-    spy.mockImplementationOnce(async (input) => ({ ...(await real(input)), reviewOutcome: 'failed' as const }));
+    spy.mockImplementationOnce(async (...args) => {
+      const result = await real(...args);
+      return result.outcome === 'committed' ? { ...result, reviewOutcome: 'failed' as const } : result;
+    });
 
     const res = await request(app)
       .post(`/api/books/${bookId}/generation`)
@@ -2711,7 +2784,7 @@ describe('plan 285/286 — finalize review plumbing', () => {
     expect(res.status).toBe(200);
 
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy.mock.calls[0][0].review).toBeNull();
+    expect(spy.mock.calls[0][2].review).toBeNull();
     const done = parseTicks(res.text).find((t) => t.type === 'chapter_complete' && t.chapterId === 1);
     expect(done, `expected chapter_complete ch1, got ${res.text}`).toBeTruthy();
     expect(done!.reviewOutcome).toBe('failed');
@@ -2742,13 +2815,13 @@ describe('plan 285/286 — finalize review plumbing', () => {
     }
   });
 
-  it('reviewChapter:true only on the chapter rendered with review — never a replay — and finalize gets the job review', async () => {
+  it('reviewChapter:true only on the chapter rendered with review — never a replay — and the commit gets the job review', async () => {
     const fs = await import('node:fs');
     const audioRoot = join(bookDir, 'audio');
     fs.mkdirSync(audioRoot, { recursive: true });
     fs.writeFileSync(join(audioRoot, '02-chapter-two.mp3'), 'DONE-CH2'); // replayed as done
-    const fin = await import('../audio/finalize-chapter-write.js');
-    const spy = vi.mocked(fin.finalizeChapterAudioWrite);
+    const take = await import('../workspace/chapter-take.js');
+    const spy = vi.mocked(take.commitTake);
     spy.mockClear();
 
     const res = await request(app)
@@ -2762,7 +2835,7 @@ describe('plan 285/286 — finalize review plumbing', () => {
     expect(ch2, `expected replayed chapter_complete ch2, got ${res.text}`).toBeTruthy();
     expect(ch1!.reviewChapter).toBe(true);
     expect(ch2).not.toHaveProperty('reviewChapter');
-    expect(spy.mock.calls[0][0].review).toEqual(REVIEW);
+    expect(spy.mock.calls[0][2].review).toEqual(REVIEW);
   });
 
   it('the chapter_complete line carries no reviewChapter without review', async () => {

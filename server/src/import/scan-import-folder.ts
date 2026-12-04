@@ -13,7 +13,8 @@
                               `title` + `bookId` to match the rewritten
                               dir.
      - 'overwrite'           — write into the existing dir, replacing files
-                              by the same path. Files that exist on disk
+                              by the same path (a chapter take the bundle
+                              carries is replaced whole). Files that exist on disk
                               but not in the bundle are LEFT IN PLACE
                               (e.g. user's listen-progress.json which was
                               intentionally excluded from the bundle). The
@@ -30,17 +31,21 @@
    `<workspace>/.staging/<nonce>/` (outside `books/`, same volume), with no lock
    held. A fresh/`rename` import then takes the path claim only for the
    collision check, the bookId, and ONE directory rename into place — atomic. An
-   'overwrite' takes book-op(existing id) -> the claim, re-checks the target
-   still carries that id (else BundleConflictError), then renames the staged
-   files over the live ones (per-file atomic, not bundle-atomic — a crash after
-   the first rename but before the last leaves a half-imported book; operators
-   recover by deleting the partial target dir and re-importing). A crash leaves
-   an orphan `.staging/<nonce>` which the startup sweep removes after an hour. */
+   'overwrite' takes book-op(existing id), or for a target with no bookId an
+   unaddressed handle (#4320), replays the book's pending take journals, then
+   takes the claim, re-checks the target still carries that id (else
+   BundleConflictError), renames the staged files outside `audio/` over the live
+   ones (per-file atomic, not bundle-atomic — a crash after the first rename but
+   before the last leaves a half-imported book; operators recover by deleting
+   the partial target dir and re-importing), and installs each chapter's take
+   through the take module (`replaceTakesFromBundle`), which replaces that
+   chapter's local live and previous takes whole. A crash leaves an orphan
+   `.staging/<nonce>` which the startup sweep removes after an hour. */
 
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { nanoid } from 'nanoid';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fromBuffer as yauzlFromBuffer, type ZipFile, type Entry } from 'yauzl';
 import {
   STANDALONES_SERIES,
@@ -52,7 +57,24 @@ import {
   stateJsonPath,
 } from '../workspace/paths.js';
 import { reencodeToJpeg } from '../cover/reencode.js';
-import { withStateJsonLock } from '../workspace/file-lock.js';
+import {
+  FS_FAILURE_REQUEST_ERROR,
+  requestFailureMessageFs,
+  withStateJsonLock,
+} from '../workspace/file-lock.js';
+import { canonicalDirKey } from '../workspace/book-dir-key.js';
+import {
+  TAKE_JOURNAL_CONFLICT_ERROR,
+  TakeRepairPendingError,
+  BookTakesError,
+  classifyReplayFailure,
+  listBundleTakes,
+  listTakeJournals,
+  reconcileBook,
+  reconcileSlug,
+  replaceTakesFromBundle,
+  settleCarriedSlug,
+} from '../workspace/chapter-take.js';
 import { mintEditEpoch } from '../workspace/slice-revision.js';
 import { readEditsForHintsCheck } from '../workspace/hints-proof-io.js';
 import { swapLeavesStaleEvidence } from '../workspace/stale-evidence.js';
@@ -61,6 +83,7 @@ import { clearAnalysisCacheWithRetry } from '../store/analysis-cache.js';
 import {
   BOOK_GONE,
   BookBusyError,
+  BookStateUnreadableError,
   bookJobKinds,
   bookIdTakenIn,
   manuscriptIdTakenIn,
@@ -69,7 +92,9 @@ import {
   type TakenIds,
   readBookStateOrThrow,
   withBookOp,
+  withBookOpAtDir,
   withBookPathClaim,
+  type AnyBookHandle,
 } from '../workspace/book-op-lock.js';
 import { assertContained } from '../util/safe-path.js';
 import { makeStagingDir } from '../workspace/portable-staging.js';
@@ -108,6 +133,45 @@ export class InvalidBundleError extends Error {
     super(message);
     this.name = 'InvalidBundleError';
     this.reason = reason;
+  }
+}
+
+/* What a failed pre-claim replay refuses the overwrite with. No message here
+   carries a path; the raw error goes to the log. */
+function replayRefusal(err: unknown): unknown {
+  if (err instanceof BookBusyError || err instanceof BookStateUnreadableError) return err;
+  console.warn('[portable-import] a pending take journal refused the overwrite', err);
+  const failure = classifyReplayFailure(err);
+  if (failure === 'move') return new TakeRepairPendingError({ bookWide: true, cause: err });
+  const message =
+    failure === 'conflict'
+      ? TAKE_JOURNAL_CONFLICT_ERROR
+      : requestFailureMessageFs(err, FS_FAILURE_REQUEST_ERROR);
+  return new BookTakesError(message, err);
+}
+
+/* #4320 (R5-5, R6-7, R8-5) -- finish the target's pending take journals before
+   the overwrite swaps `state.json`, and BEFORE it takes the workspace-wide path
+   claim (a replay can decode and can wait out held files). Chapters the bundle
+   carries are replayed without lazy migration; the others are reconciled whole.
+   A failure refuses the import with nothing swapped.
+   Lock order here: `book-op` → `book` → `state-json`, and `book-op` → `revisions`; never nested. */
+async function replayBeforeOverwrite(
+  handle: AnyBookHandle,
+  carried: ReadonlySet<string>,
+): Promise<void> {
+  try {
+    const listing = await listTakeJournals(handle);
+    await reconcileBook(handle, listing, { touches: 'book-wide' });
+    const local = await readBookStateOrThrow(handle.bookDir);
+    for (const { slug } of local?.chapters ?? []) {
+      if (!carried.has(slug)) await reconcileSlug(handle, slug, { listing });
+    }
+    for (const slug of carried) {
+      if (listing.journals.has(slug)) await settleCarriedSlug(handle, slug);
+    }
+  } catch (err) {
+    throw replayRefusal(err);
   }
 }
 
@@ -345,6 +409,13 @@ export async function importPortableBundle(
       await stageFile(relative(stage, join(audioRoot, relPath)), buf, audioRoot);
     }
 
+    /* #4320 -- the overwrite installs these through the take module, never
+       through its rename loop. Listed now, while the staged tree is whole. */
+    const bundleChapters = Array.isArray(state.chapters) ? state.chapters.filter(Boolean) : [];
+    const bundleTakes = listBundleTakes(audioRoot, bundleChapters);
+    const carriedSlugs = new Set(bundleTakes.map((t) => t.chapter.slug));
+    const stagedAudioPrefix = `${relative(stage, audioRoot)}${sep}`;
+
     /* Re-serialise state.json from the in-memory shape instead of writing
        stateRaw verbatim, so the decided bookId / title actually land on disk. A
        bundle state.json with no `language` lands as an explicit `language: null`
@@ -466,12 +537,14 @@ export async function importPortableBundle(
     /* 'overwrite' into an existing folder, under the claim: re-check the target
        still carries `expectedId` (null = it carried none), else it is a conflict;
        then rename the staged files over the live ones, state.json first, holding
-       state-json(target) as before. Files only on disk are LEFT IN PLACE, except
-       a local manuscript-hints.json the bundle does not carry (dropped as soon
-       as state.json lands). */
+       state-json(target) as before. `audio/` is not in that loop: each chapter
+       take is installed after it, through `handle` (#4320, A14). Files only on
+       disk are LEFT IN PLACE, except a local manuscript-hints.json the bundle
+       does not carry (dropped as soon as state.json lands). */
     const commitOverwrite = (
       targetDir: string,
       expectedId: string | null,
+      handle: AnyBookHandle,
     ): Promise<ImportPortableBundleResult> =>
       withBookPathClaim(async () => {
         /* A read error is the curated refusal, never "carries no id" (review pass 4). */
@@ -518,8 +591,15 @@ export async function importPortableBundle(
         const order = [
           stateRel,
           ...(bundleHasHints ? [hintsRel] : []),
-          ...stagedRel.filter((rel) => rel !== stateRel && rel !== hintsRel),
+          ...stagedRel.filter(
+            (rel) => rel !== stateRel && rel !== hintsRel && !rel.startsWith(stagedAudioPrefix),
+          ),
         ];
+        const takeFiles = bundleTakes.reduce((n, t) => n + t.parts.length, 0);
+        const skipped = stagedRel.length - order.length - takeFiles;
+        if (skipped > 0) {
+          console.warn(`[import] ${skipped} audio entries are not part of a chapter take; not installed`);
+        }
         /* Whether the bundle's state.json (the first rename) landed. */
         let stateLanded = false;
         try {
@@ -534,6 +614,10 @@ export async function importPortableBundle(
               }
             }
           });
+          /* #4320 (A14) -- after the loop, never inside it: the stamp takes
+             `book` -> `state-json`, which is not re-entrant. A failed chapter is
+             parked until the others are in, then thrown. */
+          await replaceTakesFromBundle(handle, bundleTakes);
         } finally {
           /* PR #3714 review pass 5 -- the manuscript on disk was replaced, so a
              warm ManuscriptRecord for the old id or the id now written is stale: drop
@@ -553,7 +637,7 @@ export async function importPortableBundle(
              a failure here cannot skip the record drops. */
           if (editsPredate && stateLanded && manuscriptId) await clearAnalysisCacheWithRetry(manuscriptId);
         }
-        return { bookId, targetPath: targetDir, importedFiles: stagedRel.length };
+        return { bookId, targetPath: targetDir, importedFiles: order.length + takeFiles };
       });
 
     const targetDir = bookDirByDisplay(author, series, baseTitle);
@@ -567,12 +651,35 @@ export async function importPortableBundle(
          is the curated `BookStateUnreadableError`, and nothing is replaced. */
       const existing = await readBookStateOrThrow(targetDir);
       const existingId = existing?.bookId;
-      if (!existingId) return await commitOverwrite(targetDir, null);
-      const overwritten = await withBookOp(existingId, async () => {
-        const kinds = bookJobKinds(existingId);
-        if (kinds.length > 0) throw new BookBusyError(kinds);
-        return commitOverwrite(targetDir, existingId);
-      });
+      if (!existingId) {
+        /* #4320 (R5-7, R6-6) -- no route can reach a book with no id, so there is
+           no book-op to take. The unaddressed handle is minted BEFORE the claim
+           and held until the overwrite returns: the bundle's state.json gives
+           the book an id, and the registered folder refuses take writes to it. */
+        const unaddressed = await withBookOpAtDir(targetDir, async (handle) => {
+          await replayBeforeOverwrite(handle, carriedSlugs);
+          return commitOverwrite(targetDir, null, handle);
+        });
+        if (unaddressed !== BOOK_GONE) return unaddressed;
+        /* Skipped: its state cannot be read (that error is thrown here), or the
+           folder has another unaddressed holder. */
+        await readBookStateOrThrow(targetDir);
+        throw new BookBusyError(['unaddressed-sweep']);
+      }
+      const overwritten = await withBookOp(
+        existingId,
+        async (book) => {
+          const kinds = bookJobKinds(existingId);
+          if (kinds.length > 0) throw new BookBusyError(kinds);
+          /* The takes are written where the handle says: it must be the target. */
+          if (canonicalDirKey(book.bookDir) !== canonicalDirKey(targetDir)) {
+            throw new BundleConflictError(targetDir);
+          }
+          await replayBeforeOverwrite(book, carriedSlugs);
+          return commitOverwrite(targetDir, existingId, book);
+        },
+        { hintDir: targetDir },
+      );
       if (overwritten !== BOOK_GONE) return overwritten;
       /* The book left the library while we queued: import it as a fresh one. */
     }

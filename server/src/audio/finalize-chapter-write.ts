@@ -1,38 +1,35 @@
 /* Shared encode + persist tail for a rendered chapter. Given final PCM +
-   segments, it: EBU-R128-normalises + encodes, evaluates advisory QA, builds
-   the per-character drift snapshots, preserves the prior take as `.previous.*`
-   (the A/B + rollback substrate), atomically writes `<slug>.<ext>` +
-   `<slug>.segments.json`, emits the peaks sibling, and stamps the chapter's
-   duration / model / QA into state.json.
+   segments, `prepareChapterAudio` EBU-R128-normalises + encodes, evaluates
+   advisory QA, builds the per-character drift snapshots and STAGES the new take
+   (`prepareTake`: no lock, nothing live touched). The caller then commits it
+   with `commitTake` inside a book-op span (#4320), which preserves the prior
+   take as the previous one (the A/B + rollback substrate), installs the parts
+   and stamps the chapter's duration / model / QA into state.json.
 
    Authored for the fs-26 splice path so a re-mix/re-record persists byte-
    identically to a full regen (same loudnorm target, same segments-file shape,
-   same `.previous.*` preservation, same state.json fields). srv-29 converged
+   same previous-take preservation, same state.json fields). srv-29 converged
    `routes/generation.ts` onto this same helper (see its call site there) —
    it no longer inlines its own tail. */
 
-import { rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
-  TAKE_STATE_FIELDS,
-  liveAudioPath,
   livePartPath,
-  discardStaleLiveAudio,
-  preserveExistingAsPrevious,
-  type TakeFields,
+  prepareTake,
+  type CommitTakeResult,
+  type ReviewOutcome,
+  type StagedTake,
+  type VerdictPatch,
 } from '../workspace/chapter-take.js';
-import { audioDir, stateJsonPath } from '../workspace/paths.js';
-import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
-import { withStateJsonLock } from '../workspace/file-lock.js';
-import { readStateJsonWithRecovery, writeStateJsonAtomic } from '../workspace/state-migrate.js';
-import { type BookStateJson } from '../workspace/scan.js';
-import { recordPending, dropPendingForChapter, type ChapterRef } from '../workspace/revisions-store.js';
-import { formatDuration } from './format-duration.js';
+import { audioDir } from '../workspace/paths.js';
+import { readJson } from '../workspace/state-io.js';
 import { measureLoudnessFile, type MeasuredLoudness } from './measure-loudness.js';
 import {
   audioExtForFormat,
   encodePcmToAudio,
-  writeChapterLufsFile,
-  writeChapterPeaksFile,
+  type ChapterPeaksFile,
   type EncodePcmAudioFormat,
 } from '../tts/mp3.js';
 import { resolveLoudnormOptions, type LoudnormSidecarJson } from '../tts/loudnorm.js';
@@ -43,19 +40,10 @@ import type { TtsEngine, TtsModelKey } from '../tts/index.js';
 import { buildCharacterSnapshots } from './character-snapshots.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import type { CastIdHistory } from '../store/cast-id-history.js';
-import {
-  engineBreakdownFromSnapshots,
-  effectiveAudioModelKey,
-  type AudioEngineBreakdown,
-} from './engine-breakdown.js';
+import type { AudioEngineBreakdown } from './engine-breakdown.js';
 import type { CharacterSnapshot } from './segments-io.js';
-import {
-  readEmbeddings,
-  writeEmbeddings,
-  type EmbeddingRow,
-  EMBEDDINGS_VERSION,
-} from './render-integrity/embeddings-io.js';
-import { segKey } from './render-integrity/aggregate.js';
+import { type EmbeddingRow, EMBEDDINGS_VERSION } from './render-integrity/embeddings-io.js';
+import { computePeaks } from './compute-peaks.js';
 
 /** Strict on-disk shape of `<slug>.segments.json` (the write view; the loose
     read view lives in segments-io.ts). */
@@ -67,7 +55,7 @@ export interface ChapterSegmentsFile {
   sampleRate: number;
   modelKey: TtsModelKey;
   synthesizedAt: string;
-  /** Take identity (spec §4.1). Nothing writes it yet (Phase 1). */
+  /** Take identity (spec §4.1). `prepareTake` mints it into the staged file. */
   takeId?: string;
   /** #2128 — the `seq` of the `cast-id-history.json` state THIS render
       resolved against. Written ONLY by the full-render path
@@ -89,6 +77,11 @@ export interface ChapterSegmentsFile {
 }
 
 export interface FinalizeChapterAudioInput {
+  /** A partial writer's base-read segments file: snapshots and per-character
+      stamps are carried forward from it. Without it (a full render) they come
+      from the live file, which another take can replace while this one is
+      prepared (#4320). */
+  baseSegments?: ChapterSegmentsFile;
   bookId: string;
   bookDir: string;
   chapter: { id: number; slug: string; title: string };
@@ -166,13 +159,10 @@ export interface FinalizeChapterAudioInput {
       re-embed failed simply has no row here and stays unembedded. Ignored
       when `embeddings` (a full render) is passed. */
   reembeddedRows?: EmbeddingRow[];
-  /** Plan 285 (#3400) — the A/B review intent for this render.
-      `undefined` — leave revisions.json alone (a caller that passes no review).
-      `null` — a plain render: drop the chapter's pending entry (its A side was just overwritten).
-      object — a review render: upsert the chapter's single entry iff
-      preserveExistingAsPrevious actually preserved; otherwise (a first
-      render) drop any entry. Best-effort: never fails the render. */
-  review?: { characterId: string; triggeredBy: string } | null;
+  /** #4320 (OD4) — QA repair's changes to existing verdict rows. Never staged
+      as a file: they travel with the staged take, and the commit applies them to
+      the live rows they name. */
+  verdictPatches?: readonly VerdictPatch[];
 }
 
 export interface FinalizeChapterAudioResult {
@@ -190,48 +180,77 @@ export interface FinalizeChapterAudioResult {
   reviewOutcome?: ReviewOutcome;
 }
 
-/** Plan 286 (OD29) — what finalize did with A/B review state. */
-export type ReviewOutcome = 'recorded' | 'none' | 'failed';
+export type { ReviewOutcome };
 
-export async function finalizeChapterAudioWrite(
-  input: FinalizeChapterAudioInput,
-): Promise<FinalizeChapterAudioResult> {
-  const tmp = { path: null as string | null };
+/** What a committed take reports to its caller (the SSE tick's shape). */
+export function finalizeResultOf(
+  committed: Extract<CommitTakeResult, { outcome: 'committed' }>,
+  audioQa: ChapterQaVerdict,
+): FinalizeChapterAudioResult {
+  const { durationSec, segmentCount, audioModelKey, audioEngines, reviewOutcome } = committed;
+  return {
+    durationSec,
+    audioQa,
+    segmentCount,
+    audioModelKey,
+    audioEngines,
+    ...(reviewOutcome === undefined ? {} : { reviewOutcome }),
+  };
+}
+
+/* plan 274 T1 — one real ebur128 measurement of the encoded bytes, taken from a
+   scratch copy outside the book (the staged audio part holds exactly these
+   bytes). Fails soft: any failure answers null, and QA and the sidecar fall back
+   to loudnorm's self-reports. */
+async function measureEncodedLoudness(
+  audio: Uint8Array,
+  slug: string,
+): Promise<MeasuredLoudness | null> {
+  let scratch: string | null = null;
   try {
-    return await finalizeChapterAudioWriteInner(input, tmp);
-  } catch (err) {
-    /* #4167 — any exit before the audio rename removes the temp file,
-       best-effort; a cleanup failure never masks the original error. */
-    if (tmp.path !== null) {
-      try {
-        await rm(tmp.path, { force: true });
-      } catch (rmErr) {
-        console.warn(`[splice] failed to remove temp audio for ${input.chapter.slug}: ${(rmErr as Error).message}`);
-      }
+    scratch = await mkdtemp(join(tmpdir(), 'castwright-loudness-'));
+    const copy = join(scratch, 'audio.bin');
+    await writeFile(copy, audio);
+    const measured = await measureLoudnessFile(copy);
+    if (!measured) {
+      console.warn(
+        `[splice] ebur128 measurement unavailable for ${slug}; ` +
+          `sidecar keeps loudnorm's self-reported figures`,
+      );
     }
-    throw err;
+    return measured;
+  } catch (err) {
+    console.warn(`[splice] failed to measure loudness for ${slug}: ${(err as Error).message}`);
+    return null;
+  } finally {
+    if (scratch !== null) {
+      await rm(scratch, { recursive: true, force: true }).catch((err: Error) => {
+        console.warn(`[splice] failed to remove the loudness scratch copy for ${slug}: ${err.message}`);
+      });
+    }
   }
 }
 
-async function finalizeChapterAudioWriteInner(
+/** The prepare half: encode, measure, build the take's payloads and stage them
+    (`prepareTake`). No lock is taken and nothing live is touched. On a failure or
+    an abort no staged part is left behind. The caller owns the returned staged
+    set: it commits it, or removes it (`discardStaged`, `releaseStaging`). */
+export async function prepareChapterAudio(
   input: FinalizeChapterAudioInput,
-  tmp: { path: string | null },
-): Promise<FinalizeChapterAudioResult> {
+  signal: AbortSignal,
+): Promise<{ staged: StagedTake; audioQa: ChapterQaVerdict }> {
   const { bookId, bookDir, chapter, pcm, sampleRate, durationSec, segments, cast, defaultEngine, modelKey, audioFormat } =
     input;
 
-  const audioRoot = audioDir(bookDir);
   const audioExt = audioExtForFormat(audioFormat);
-  const audioPath = liveAudioPath(audioRoot, chapter.slug, audioExt);
-  const segPath = livePartPath(audioRoot, chapter.slug, 'segments');
-  const peaksPath = livePartPath(audioRoot, chapter.slug, 'peaks');
-  const lufsPath = livePartPath(audioRoot, chapter.slug, 'lufs');
+  /* Read only: the prior take's snapshots are carried forward from it. */
+  const segPath = livePartPath(audioDir(bookDir), chapter.slug, 'segments');
 
   /* EBU R128 loudness normalisation (plan 71). Default ON; opt out with
      AUDIO_LOUDNORM_ENABLED=false. Two-pass measure-then-apply runs inside
      encodePcmToAudio; the callback just captures loudnorm's self-reported
-     stats. The sidecar itself is written once, below, after the real
-     ebur128 re-measurement (plan 274 T1/T2) — no longer here. */
+     stats. The sidecar payload is built once, below, after the real
+     ebur128 re-measurement (plan 274 T1/T2). */
   const loudnorm = configValue<boolean>('audio.loudnorm.enabled') ? resolveLoudnormOptions() : undefined;
   let loudnormStats: LoudnormSidecarJson | null = null;
   const audioBuffer = await encodePcmToAudio(pcm, sampleRate, {
@@ -247,51 +266,23 @@ async function finalizeChapterAudioWriteInner(
      forward progress before QA/snapshots/write (generation's watchdog bump). */
   if (input.onEncoded) await input.onEncoded();
 
-  const tmpAudio = `${audioPath}.tmp-${process.pid}-${Date.now()}`;
-  tmp.path = tmpAudio;
-  await writeFile(tmpAudio, audioBuffer);
+  /* plan 274 T1 — the single real ebur128 measurement. One result feeds three
+     consumers: the QA verdict below, the `.lufs.json` sidecar, and (T4) the
+     `measurementSource` provenance flag. */
+  const realLoudness = loudnormStats ? await measureEncodedLoudness(audioBuffer, chapter.slug) : null;
 
-  /* plan 274 T1 — hoist the single real ebur128 measurement to immediately
-     after the encoded bytes hit disk (still at the temp path: the later
-     rename is a same-directory move that preserves bytes exactly, so
-     measuring `tmpAudio` and measuring `audioPath` are the same measurement
-     of the same artifact). One result now feeds three consumers — the QA
-     verdict below, the `.lufs.json` sidecar, and (T4) the `measurementSource`
-     provenance flag — instead of the sidecar being written twice (once from
-     loudnorm's self-report, once rewritten post-rename with the real
-     measurement). Fails soft: `realLoudness` stays null on any failure and
-     QA/sidecar fall back to loudnorm's self-reports (ops-36 finding 10; the
-     three-shape fail-soft immediately below). */
-  let realLoudness: MeasuredLoudness | null = null;
-  if (loudnormStats) {
-    try {
-      realLoudness = await measureLoudnessFile(tmpAudio);
-      if (!realLoudness) {
-        console.warn(
-          `[splice] ebur128 measurement unavailable for ${chapter.slug}; ` +
-            `sidecar keeps loudnorm's self-reported figures`,
-        );
-      }
-    } catch (err) {
-      console.warn(
-        `[splice] failed to measure loudness for ${chapter.slug}: ${(err as Error).message}`,
-      );
-    }
-  }
-
-  /* plan 274 T1 — single sidecar write (collapsed from the old two-write
-     pattern: once from loudnorm's self-report during encode, once rewritten
-     post-rename with the real measurement). `i`/`lra`/`tp` are rendered to
-     users by the Listen view's loudness badge, and loudnorm's `output_tp` is
-     the ceiling it was ASKED for, not what the audio reached (ops-36 finding
-     10). Fails soft: on a failed measurement the sidecar keeps loudnorm's
-     self-reported figures rather than breaking the render.
+  /* plan 274 T1 — one sidecar. `i`/`lra`/`tp` are rendered to users by the
+     Listen view's loudness badge, and loudnorm's `output_tp` is the ceiling it
+     was ASKED for, not what the audio reached (ops-36 finding 10). Fails soft: on
+     a failed measurement the sidecar keeps loudnorm's self-reported figures
+     rather than breaking the render.
 
      plan 274 T4 — `measurementSource` records which of those two happened,
      so a reader (and the UI, once T6 lands) can tell a real measurement from
      a fallback rather than trusting every sidecar equally. */
+  let lufs: LoudnormSidecarJson | undefined;
   if (loudnormStats) {
-    const sidecarPayload: LoudnormSidecarJson = realLoudness
+    lufs = realLoudness
       ? {
           ...(loudnormStats as LoudnormSidecarJson),
           i: realLoudness.i,
@@ -300,13 +291,6 @@ async function finalizeChapterAudioWriteInner(
           measurementSource: 'ebur128',
         }
       : { ...(loudnormStats as LoudnormSidecarJson), measurementSource: 'loudnorm' };
-    try {
-      await writeChapterLufsFile(sidecarPayload, lufsPath);
-    } catch (err) {
-      console.warn(
-        `[splice] failed to write loudness sidecar for ${chapter.slug}: ${(err as Error).message}`,
-      );
-    }
   }
 
   /* srv-27 — advisory post-synthesis QA. `loudnormStats` is null when loudnorm
@@ -491,7 +475,9 @@ async function finalizeChapterAudioWriteInner(
     untouchedIndices.length > 0 ||
     voiceNameByChar.size < speakingIds.size ||
     input.resynthesizedIndices !== 'all'; // a partial write keeps each character's prior renderedAt / renderedEngine / renderedModelKey
-  const priorFile = needsPriorFile ? await readJson<ChapterSegmentsFile>(segPath).catch(() => null) : null;
+  const priorFile = needsPriorFile
+    ? (input.baseSegments ?? (await readJson<ChapterSegmentsFile>(segPath).catch(() => null)))
+    : null;
 
   /* #3362 finding 5 — the prior file's `characterSnapshots` keys were
      stamped by whatever render wrote that file, which can predate a
@@ -523,9 +509,8 @@ async function finalizeChapterAudioWriteInner(
      re-record sets it — see `SynthOutput.voiceName`'s doc). Nothing was
      actually re-synthesised with a NEW voice for these characters, so the
      LAST render's own recorded voice is still the truthful answer: carry it
-     forward from the prior segments file, read above BEFORE
-     `preserveExistingAsPrevious` renames it to `.previous.segments.json`
-     below. */
+     forward from the prior segments file, read above while it is still the
+     live one (the commit makes it the previous take's). */
   if (voiceNameByChar.size < speakingIds.size) {
     for (const id of speakingIds) {
       if (voiceNameByChar.has(id)) continue;
@@ -689,15 +674,9 @@ async function finalizeChapterAudioWriteInner(
       : s;
   });
 
-  /* Drift stamp from the ACTUAL render, not the request default (false-drift
-     fix, 2026-06-07). The breakdown counts the speaking characters per engine
-     they rendered in; the stamp collapses to the single engine's canonical key
-     when uniform (so a narrator-on-Qwen chapter regenerated under a Kokoro
-     default stamps Qwen, clearing the false badge), else keeps the request key
-     and lets the breakdown carry the mixed-engine detail. */
-  const audioEngines = engineBreakdownFromSnapshots(characterSnapshots);
-  const effectiveModelKey = effectiveAudioModelKey(audioEngines, modelKey);
-
+  /* The chapter's drift stamp is derived from this file's `characterSnapshots`
+     by the commit (`deriveTakeFields`), from the ACTUAL render rather than the
+     request default (false-drift fix, 2026-06-07). */
   const segmentsFile: ChapterSegmentsFile = {
     bookId,
     chapterId: chapter.id,
@@ -712,204 +691,48 @@ async function finalizeChapterAudioWriteInner(
     qa: audioQa,
   };
 
-  /* #3362 pass-7 🟡2 — the embeddings rewrite runs BEFORE the live audio is
-     moved aside below: a row dropped or replaced ahead of its audio only
-     under-scores, whereas a failure between the move and the audio rename
-     left no `<slug>.<ext>` on disk (an unplayable chapter). */
-  if (input.embeddings) {
-    const embPath = livePartPath(audioRoot, chapter.slug, 'embeddings');
-    await writeEmbeddings(embPath, input.embeddings, EMBEDDINGS_VERSION);
-  } else if (resynthesizedIndexSet.size > 0) {
-    /* #3362 pass-6 fix (🟠G, owner design (i)) — chapter-splice.ts's
-       `rerecord` mode and chapter-qa-repair.ts both give a resynthesized
-       segment fresh audio and (above) a fresh identity stamp, but neither
-       passes fresh `input.embeddings` for a partial re-record — both pass
-       `reembeddedRows` instead (below), the fresh vectors for every
-       re-recorded segment; qa-repair's own ACCEPTED acoustic candidates are
-       also re-added by it AFTER this call returns (chapter-qa-repair.ts's
-       Edit 6b, ~787-808). Left alone, the OLD
-       take's row in `<slug>.embeddings.json` — keyed by (characterId,
-       sentenceIds), the same tuple a segment itself carries — still sits
-       there under audio that no longer exists, and the next scoreBook run
-       joins that stale vector to the segment's NEW stamp (the block above),
-       scoring a take it was never actually measured against. Drop those
-       rows here instead: this write is the one place that knows exactly
-       which segments were re-synthesised.
+  /* The embedding rows this take stages: FRESH ones only.
 
-       The routes pass `reembeddedRows` (the fresh takes' vectors, from the
-       same embed pass a full render uses), which replace the dropped rows
-       below. Only a line whose re-embed FAILED (or was off / under the
-       duration floor / on a non-stochastic engine) stays unembedded — the
-       same "no row for this segment yet" shape aggregate.ts's Phase-1 join
-       already tolerates. Dropping WITHOUT re-embedding is what made a
-       whole-character re-record read as embed-failed (pass-7 🟠H).
+     A full render passes `input.embeddings` (absent with speaker QA off or a
+     failed embed pass); the commit moves the old take's file aside with the rest
+     of that take, so no stale row survives it.
 
-       Skipped when this call DID pass fresh `input.embeddings` (a full
-       render with speaker QA on, which just replaced the whole file above —
-       nothing stale can survive that) and when nothing was resynthesised at
-       all (a pure remix has no stale vector to invalidate).
+     A partial write passes `reembeddedRows`, the fresh vectors for the segments
+     it re-synthesised. The commit carries the untouched segments' rows forward
+     from the live take, drops the re-synthesised segments' old rows (#3362
+     pass-6: a stale vector joined to a new stamp scores a take it was never
+     measured against) and attaches these (pass-7); see
+     `carryForwardEmbeddingRows`. A line whose re-embed failed has no row and
+     stays unembedded. */
+  const freshRows =
+    input.embeddings ??
+    (input.resynthesizedIndices !== 'all' && input.reembeddedRows?.length
+      ? input.reembeddedRows
+      : undefined);
 
-       NOT skipped for a full render that passes no `input.embeddings`
-       (`'all'` with speaker QA off, or a failed embed pass —
-       synthesise-chapter.ts:3303-3319): every row matching the new segments
-       is dropped. That is right — the audio was just re-rendered, so those
-       rows are stale — and leaves the chapter unembedded until a render
-       embeds it. */
-    const embPath = livePartPath(audioRoot, chapter.slug, 'embeddings');
-    const existing = await readEmbeddings(embPath).catch(() => null);
-    if (existing) {
-      const droppedKeys = new Set(
-        [...resynthesizedIndexSet].map((i) => segKey(segments[i].characterId, segments[i].sentenceIds)),
-      );
-      const filteredRows = existing.rows.filter((r) => !droppedKeys.has(segKey(r.characterId, r.sentenceIds)));
-      /* #3362 pass-7 🟠H — put back the fresh rows for the re-recorded takes
-         (keyed by the same tuple the drop used), so the character keeps a
-         centroid. Untouched segments' rows were never dropped above. */
-      /* #3362 pass-9 🟠I — the fresh rows come from the CURRENT analysis cache,
-         so after a cast merge their characterId is the merge target while the
-         segment (and the dropped row) still carry the render-time raw id. Attach
-         each fresh row to the resynthesized segment it replaces by sentenceIds
-         (one sentence per segment, unique in a chapter) and write it under that
-         segment's OWN raw id, so the row key equals the key the drop removed.
-         A row matching no resynthesized segment is ignored; a second row for a
-         segment already filled is ignored too (first wins — no duplicate). */
-      const segBySentenceIds = new Map<string, (typeof segments)[number]>();
-      for (const i of resynthesizedIndexSet) {
-        segBySentenceIds.set(segments[i].sentenceIds.join(','), segments[i]);
-      }
-      const seen = new Set<string>();
-      const freshRows: EmbeddingRow[] = [];
-      for (const r of input.reembeddedRows ?? []) {
-        const k = r.sentenceIds.join(',');
-        const seg = segBySentenceIds.get(k);
-        if (!seg || seen.has(k)) continue;
-        seen.add(k);
-        freshRows.push({ ...r, characterId: seg.characterId });
-      }
-      if (filteredRows.length !== existing.rows.length || freshRows.length > 0) {
-        await writeEmbeddings(embPath, [...filteredRows, ...freshRows], existing.version);
-      }
-    }
-  }
-  /* Rollback preservation: rename the live `<slug>.<ext>` + `.segments.json`
-     to `.previous.*` BEFORE the new render lands. The revision-diff player
-     auditions the preserved pair (A) vs this render (B). */
-  const preserve = await preserveExistingAsPrevious(audioRoot, chapter.slug);
-  await writeJsonAtomic(segPath, segmentsFile);
-  await rename(tmpAudio, audioPath);
-  tmp.path = null;
-  /* Exactly one live file, the new take: an aborted preserve (a stale previous
-     could not be removed) leaves the old live file in place, and after a
-     container switch mp3-first probing would serve it over this render. */
-  await discardStaleLiveAudio(audioRoot, chapter.slug, audioExt);
+  /* Peaks are a visualisation aid: failing to compute them never fails the render. */
+  let peaks: ChapterPeaksFile | undefined;
   try {
-    await writeChapterPeaksFile(pcm, sampleRate, peaksPath);
+    peaks = { peaks: computePeaks(pcm, sampleRate) };
   } catch (err) {
-    console.warn(`[splice] failed to write peaks for ${chapter.slug}: ${(err as Error).message}`);
+    console.warn(`[splice] failed to compute peaks for ${chapter.slug}: ${(err as Error).message}`);
   }
 
-  /* Stamp duration / model / QA into state.json. A read-modify-write keyed by
-     chapter id is NOT enough on its own: two sibling chapters finalizing
-     together both read the same snapshot and the later write dropped the
-     earlier chapter's stamp (#3700), so the whole read-through-write runs under
-     the per-book state.json lock. */
-  const statePath = stateJsonPath(bookDir);
-  const prev = await withStateJsonLock(statePath, async () => {
-    const onDisk = await readStateJsonWithRecovery(statePath);
-    if (onDisk) {
-      /* Stamped over TAKE_STATE_FIELDS (the single list): a member this render
-         does not carry is dropped, so a previous take's `audioTakeId` never
-         survives onto the new one (its segments carry no id until minted). */
-      const stamp: TakeFields = {
-        duration: formatDuration(durationSec),
-        audioModelKey: effectiveModelKey,
-        audioEngines,
-        audioRenderedAt: segmentsFile.synthesizedAt,
-        audioQa,
-      };
-      const takeMembers = Object.fromEntries(TAKE_STATE_FIELDS.map((f) => [f, stamp[f]]));
-      const next: BookStateJson = {
-        ...onDisk,
-        chapters: onDisk.chapters.map((c) =>
-          c.id === chapter.id
-            ? {
-                ...c,
-                ...takeMembers,
-                generationState: undefined,
-                generationError: undefined,
-                generationErrorCode: undefined,
-                generationRemediation: undefined,
-              }
-            : c,
-        ),
-        updatedAt: new Date().toISOString(),
-      };
-      await writeStateJsonAtomic(statePath, { ...next, language: next.language ?? null });
-    }
-    return onDisk;
-  });
+  const staged = await prepareTake(
+    { bookDir },
+    {
+      slug: chapter.slug,
+      ext: audioExt,
+      audio: audioBuffer,
+      segments: segmentsFile,
+      ...(peaks ? { peaks } : {}),
+      ...(lufs ? { lufs } : {}),
+      ...(freshRows ? { embeddings: { version: EMBEDDINGS_VERSION, rows: freshRows } } : {}),
+      ...(input.verdictPatches ? { verdictPatches: input.verdictPatches } : {}),
+      resynthesizedIndices: input.resynthesizedIndices === 'all' ? 'all' : [...resynthesizedIndexSet],
+    },
+    signal,
+  );
 
-  /* Plan 285 — AFTER the last disk write (audio rename, peaks, state.json):
-     a throw earlier in finalize therefore never leaves an entry for a
-     half-written take. */
-  const reviewOutcome = await applyReview(input, preserve.preserved, prev, segmentsFile.synthesizedAt);
-
-  return {
-    durationSec,
-    audioQa,
-    segmentCount: segments.length,
-    audioModelKey: effectiveModelKey,
-    audioEngines,
-    ...(reviewOutcome === undefined ? {} : { reviewOutcome }),
-  };
-}
-
-/** Plan 285 — best-effort with respect to the render that has already
-    landed, and a DELIBERATE swallow of LockAcquisitionTimeoutError
-    (CLAUDE.md's swallow list): an error is logged in full and surfaces
-    ONLY as `'failed'` — no store text (whose lock key embeds the absolute
-    workspace path) may reach an SSE body. Plan 286 (OD29) — three outcomes,
-    so a client can tell a recorded entry from "nothing to review". */
-async function applyReview(
-  input: FinalizeChapterAudioInput,
-  preserved: boolean,
-  prev: BookStateJson | null,
-  renderedAt: string,
-): Promise<ReviewOutcome | undefined> {
-  if (input.review === undefined) return undefined;
-  const { bookDir, chapter } = input;
-  const chapters: ChapterRef[] = prev?.chapters ?? [{ id: chapter.id, slug: chapter.slug }];
-  const stamped = chapters.find((c) => c.id === chapter.id);
-  try {
-    if (input.review !== null && preserved) {
-      await recordPending(bookDir, chapters, {
-        id: `revision:${chapter.id}:${Date.now()}`,
-        chapterId: chapter.id,
-        characterId: input.review.characterId,
-        triggeredBy: input.review.triggeredBy,
-        triggeredAgo: 'just now',
-        oldDuration: prev?.chapters.find((c) => c.id === chapter.id)?.duration ?? '',
-        newDuration: formatDuration(input.durationSec),
-        confidence: 1,
-        playable: true,
-        hasPreviousAudio: true,
-        segments: [],
-        origin: 'server',
-        /* Identity stamps (#3400): a restructure whose best-effort drop failed must not let this
-           entry act on whichever chapter later inherits the id. renderedAt is what state.json's
-           audioRenderedAt carries for this render (stamped just above). */
-        ...(stamped?.uuid ? { chapterUuid: stamped.uuid } : {}),
-        renderedAt,
-      });
-      return 'recorded';
-    }
-    await dropPendingForChapter(bookDir, chapters, chapter.id);
-    return 'none';
-  } catch (err) {
-    console.error(
-      `[finalize] could not record A/B review state for ${chapter.slug}; the new take is live without its review entry`,
-      err,
-    );
-    return 'failed';
-  }
+  return { staged, audioQa };
 }

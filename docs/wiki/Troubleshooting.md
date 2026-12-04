@@ -192,8 +192,9 @@ same, idle card.
 **What to do:** Expected, not a bug. Roughly 1 GB is held by the CUDA
 runtime/context itself and is already excluded from what capacity-aware
 placement treats as free — an idle 8 GB card can show `nvidia-smi` used
-≈114 MB while the driver's own free-memory query reports ≈7068 MB free.
-Placement measures against the latter, so it isn't re-subtracting the
+≈114 MB while the voice engine's own free-memory query (torch's per-process
+reading) reports ≈7068 MB free. Placement measures against the latter, so it
+isn't re-subtracting the
 context a second time; the gap you're seeing is the context, not a leak or a
 double-counted reserve.
 

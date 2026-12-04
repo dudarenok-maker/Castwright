@@ -63,12 +63,12 @@ export function parseEbur128Summary(stderr: string): MeasuredLoudness | null {
   return { i, lra, tp };
 }
 
-/* plan 274 T1 hoisted this call to run BEFORE the atomic rename (and before
-   `preserveExistingAsPrevious`), not after — so, unlike the original
-   post-rename call site this replaced, the render is NOT yet committed to
-   its final name when this spawns. A wedged ffmpeg here therefore delays
-   the render rather than being free: `finalizeChapterAudioWrite` can't
-   proceed to displace the previous take or write `segments.json` until this
+/* plan 274 T1 runs this call BEFORE the take is committed, not after: it
+   measures a scratch copy of the encoded bytes in `os.tmpdir()` (see
+   `measureEncodedLoudness`, `finalize-chapter-write.ts`), while the take is
+   only staged. A wedged ffmpeg here therefore delays the render rather than
+   being free: `prepareChapterAudio` can't stage the take, so `commitTake`
+   can't displace the previous take or install the new one, until this
    settles. 120 s is ~80x headroom over the ~1.5 s/10-min measured cost, so
    it should never trip on a healthy process; it exists purely to bound how
    long a hang can stall a render, not to protect an already-finished file. */

@@ -11,7 +11,7 @@
    module imports so paths.ts picks up WORKSPACE_DIR, supertest against
    the real router. */
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import {
   rmSync,
   mkdirSync,
@@ -2287,6 +2287,208 @@ describe('book-state router — listen-progress slice (plan 47)', () => {
       expect(Date.parse(legacy.body.updatedAt)).toBeGreaterThanOrEqual(before);
     });
   });
+
+  /* #4320 (R4-10, R5-6) — the two listening autosaves retry a PRE-ENTRY book-op
+     timeout up to twice more, and a retried progress write without `listenedAt`
+     is ordered by when the server received it. Only the lock's own timers are
+     faked, so each 10 s acquisition budget is stepped through by hand; `Date`
+     and the file I/O stay real. */
+  describe('autosaves behind a long book-op span (#4320)', () => {
+    const lpFile = () => join(lpBookDir, '.audiobook', 'listen-progress.json');
+    const statsFile = () => join(lpBookDir, '.audiobook', 'listen-stats.json');
+    const readDisk = () => JSON.parse(readFileSync(lpFile(), 'utf8'));
+    const BUDGET_MS = 10_000;
+    const realSetTimeout = globalThis.setTimeout;
+    const pause = (ms: number) => new Promise<void>((r) => realSetTimeout(r, ms));
+    let fileLock: typeof import('../workspace/file-lock.js');
+    let lock: typeof import('../workspace/book-op-lock.js');
+    /* Opened in afterEach, so a failed case never leaves book-op held. */
+    let openGates: Array<() => void> = [];
+
+    beforeAll(async () => {
+      fileLock = await import('../workspace/file-lock.js');
+      lock = await import('../workspace/book-op-lock.js');
+    });
+
+    beforeEach(() => {
+      rmSync(lpFile(), { force: true });
+      rmSync(statsFile(), { force: true });
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    });
+
+    afterEach(() => {
+      for (const open of openGates) open();
+      openGates = [];
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    async function waitForWaiters(n: number): Promise<void> {
+      const key = `book-op:${lpBookId}`;
+      const deadline = Date.now() + 5_000;
+      while (fileLock.__keyWaitersForTest(key) !== n) {
+        if (Date.now() > deadline) {
+          throw new Error(`expected ${n} book-op waiter(s), saw ${fileLock.__keyWaitersForTest(key)}`);
+        }
+        await pause(2);
+      }
+    }
+
+    /** Take book-op (queueing if it is held) until `release()`. */
+    function holdBookOp(): { held: () => boolean; release: () => Promise<void> } {
+      let open!: () => void;
+      const gate = new Promise<void>((r) => {
+        open = r;
+      });
+      openGates.push(open);
+      let held = false;
+      const span = lock.withBookOp(lpBookId, async () => {
+        held = true;
+        await gate;
+      });
+      return {
+        held: () => held,
+        release: async () => {
+          open();
+          await span;
+        },
+      };
+    }
+
+    async function heldSpan(): Promise<ReturnType<typeof holdBookOp>> {
+      const span = holdBookOp();
+      while (!span.held()) await pause(2);
+      return span;
+    }
+
+    /** Send a request now and report whether it has been answered. */
+    function send(req: request.Test) {
+      const state = { answered: false };
+      const response = req.then((res) => {
+        state.answered = true;
+        return res;
+      });
+      return { state, response };
+    }
+
+    const putProgress = (body: object) =>
+      send(request(app).put(`/api/books/${lpBookId}/listen-progress`).send(body));
+    const putStats = () =>
+      send(
+        request(app)
+          .put(`/api/books/${lpBookId}/listen-stats`)
+          .send({ sessionId: 's1', days: [{ date: '2026-08-12', seconds: 60 }] }),
+      );
+
+    const marker = (id: string) => ({
+      id,
+      chapterId: 1,
+      sec: 5,
+      label: id,
+      kind: 'note',
+      createdAt: '2026-05-19T10:00:00.000Z',
+    });
+
+    it('a progress write behind a span longer than one budget retries and lands, stamped at receipt', async () => {
+      const span = await heldSpan();
+      const put = putProgress({ chapterId: 1, currentSec: 42 });
+      await waitForWaiters(1);
+      const receivedBy = Date.now();
+      await pause(25);
+      await vi.advanceTimersByTimeAsync(BUDGET_MS + 1);
+      await waitForWaiters(1);
+      expect(put.state.answered).toBe(false);
+      await span.release();
+      const res = await put.response;
+      expect(res.status).toBe(200);
+      expect(res.body.currentSec).toBe(42);
+      expect(Date.parse(res.body.updatedAt)).toBeLessThanOrEqual(receivedBy);
+      expect(readDisk()).toEqual(res.body);
+    });
+
+    it('a first attempt that waited is stamped at receipt too', async () => {
+      const span = await heldSpan();
+      const put = putProgress({ chapterId: 1, currentSec: 7 });
+      await waitForWaiters(1);
+      const receivedBy = Date.now();
+      await pause(25);
+      await span.release();
+      const res = await put.response;
+      expect(res.status).toBe(200);
+      expect(Date.parse(res.body.updatedAt)).toBeLessThanOrEqual(receivedBy);
+    });
+
+    it('a first attempt without listenedAt still overwrites a record stamped ahead of the server clock', async () => {
+      const ahead = new Date(Date.now() + 4 * 60 * 1000).toISOString();
+      writeFileSync(lpFile(), JSON.stringify({ chapterId: 2, currentSec: 900, updatedAt: ahead }));
+      const res = await putProgress({ chapterId: 1, currentSec: 3 }).response;
+      expect(res.status).toBe(200);
+      expect(res.body.currentSec).toBe(3);
+      expect(readDisk().currentSec).toBe(3);
+    });
+
+    it("an older write's retry lands after a newer one and leaves the newer record, markers included", async () => {
+      const first = await heldSpan();
+      const older = putProgress({ chapterId: 1, currentSec: 10, markers: [marker('older')] });
+      await waitForWaiters(1);
+      await pause(25);
+      await vi.advanceTimersByTimeAsync(BUDGET_MS / 2);
+      const newer = putProgress({ chapterId: 2, currentSec: 20, markers: [marker('newer')] });
+      await waitForWaiters(2);
+      /* Queued behind the newer write: it keeps book-op busy after that write
+         lands, so the older write's retry runs measurably later. */
+      const second = holdBookOp();
+      await waitForWaiters(3);
+      /* The older write's first budget expires; it re-queues at the tail. The
+         newer one still has half of its own. */
+      await vi.advanceTimersByTimeAsync(BUDGET_MS / 2 + 1);
+      await waitForWaiters(3);
+      await first.release();
+      const newerRes = await newer.response;
+      expect(newerRes.body.currentSec).toBe(20);
+      expect(older.state.answered).toBe(false);
+      await pause(25);
+      await second.release();
+      const olderRes = await older.response;
+      expect(olderRes.status).toBe(200);
+      expect(olderRes.body).toEqual(newerRes.body);
+      expect(readDisk()).toEqual(newerRes.body);
+      expect(readDisk().markers).toEqual([marker('newer')]);
+    });
+
+    it.each([
+      ['listen-progress', () => putProgress({ chapterId: 1, currentSec: 1 })],
+      ['listen-stats', putStats],
+    ])('%s answers lock_contention only after its third timeout', async (_name, start) => {
+      await heldSpan();
+      const put = start();
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        await waitForWaiters(1);
+        expect(put.state.answered).toBe(false);
+        await vi.advanceTimersByTimeAsync(BUDGET_MS + 1);
+      }
+      const res = await put.response;
+      expect(res.status).toBe(500);
+      expect(res.body.error).toBe(fileLock.LOCK_CONTENTION_REQUEST_ERROR);
+      expect(existsSync(lpFile())).toBe(false);
+      expect(existsSync(statsFile())).toBe(false);
+    });
+
+    it('a stats write behind a span longer than one budget retries and lands', async () => {
+      const span = await heldSpan();
+      const put = putStats();
+      await waitForWaiters(1);
+      await vi.advanceTimersByTimeAsync(BUDGET_MS + 1);
+      await waitForWaiters(1);
+      expect(put.state.answered).toBe(false);
+      await span.release();
+      const res = await put.response;
+      expect(res.status).toBe(200);
+      expect(existsSync(statsFile())).toBe(true);
+    });
+  });
 });
 
 describe('book-state router — srv-35 stable chapter uuid (plan 190)', () => {
@@ -2926,9 +3128,36 @@ describe('book-state router — analysis completeness fields (plan 287 T6)', () 
       stage1Ready: boolean;
       resumeRequired: boolean;
       unattributedChapterIds: number[];
+      noTextChapterIds: number[];
       failedChapterErrors: Record<string, unknown>;
     };
   }
+
+  it('GET book-state: noTextChapterIds lists a no-text chapter only (#3507)', async () => {
+    const s = JSON.parse(originalState);
+    writeFileSync(
+      statePath(),
+      JSON.stringify({
+        ...s,
+        castConfirmed: true,
+        chapters: [
+          { id: 1, title: 'Chapter 1', slug: 'chapter-one' },
+          { id: 2, title: 'Chapter 2', slug: 'chapter-two' },
+          { id: 3, title: 'Chapter 3', slug: 'chapter-three', excluded: true },
+          { id: 4, title: 'Chapter 4', slug: 'chapter-four' },
+        ],
+      }),
+    );
+    /* 1 has a worded take, 2 has no text, 3 has no text but is excluded, 4 is a
+       `[]` take with a failure record. */
+    const a = await get({
+      stage1,
+      chapters: { 1: take(1), 2: [], 3: [], 4: [] },
+      failedChapterIds: [4],
+      failedChapterErrors: { '4': { code: 'attribution-incomplete', message: 'm', remediation: 'r', phase: 'attribution' } },
+    });
+    expect(a.noTextChapterIds).toEqual([2]);
+  });
 
   it('GET book-state: stage1Ready, resumeRequired, unattributedChapterIds — no stage1', async () => {
     seedState(false);

@@ -70,7 +70,7 @@ vi.mock('../workspace/state-migrate.js', async (orig) => {
 let workspaceRoot: string;
 let bookDir: string;
 let bookId: string;
-let finalizeChapterAudioWrite: typeof import('./finalize-chapter-write.js').finalizeChapterAudioWrite;
+let finalizeChapterAudioWrite: typeof import('../test-utils/finalize-chapter-audio-write.js').finalizeChapterAudioWrite;
 
 function tone(durationSec: number, amp: number): Buffer {
   const n = Math.round(durationSec * SR);
@@ -91,7 +91,7 @@ beforeEach(async () => {
   });
 
   const [{ finalizeChapterAudioWrite: fn }, { makeBookId }] = await Promise.all([
-    import('./finalize-chapter-write.js'),
+    import('../test-utils/finalize-chapter-audio-write.js'),
     import('../workspace/paths.js'),
   ]);
   finalizeChapterAudioWrite = fn;

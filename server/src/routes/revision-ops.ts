@@ -16,9 +16,9 @@ import {
   clearTakeIdMirror,
   findChapterAudio,
   findPreviousAudio,
-  reconcileSlug,
   restorePreviousAudio,
 } from '../workspace/chapter-take.js';
+import { TakeEntryRefusal, reconcileSlugForEntry } from './take-entry-refusal.js';
 import { requestFailureMessage, withKeyLock } from '../workspace/file-lock.js';
 import {
   beginRevisionOp,
@@ -93,9 +93,9 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/accept', async (req: Requ
          code itself is unchanged. The body's state is a fresh lock-free read. */
       const root = audioDir(bookDir);
       /* §6.1 lazy migration, BEFORE the pre-check: a legacy chapter's wrong-named
-         file, missing take id or stale state members are fixed first. An error
-         falls to the catch-all, which answers a fixed text (no fs path). */
-      await reconcileSlug(handle, begin.chapter.slug);
+         file, missing take id or stale state members are fixed first. A failure
+         answers `TakeEntryRefusal`'s fixed text (no fs path). */
+      await reconcileSlugForEntry(handle, begin.chapter.slug);
       if (!findChapterAudio(root, begin.chapter.slug) && findPreviousAudio(root, begin.chapter.slug)) {
         const current = await readRevisions(bookDir, chapters);
         return res.status(409).json({
@@ -121,6 +121,11 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/accept', async (req: Requ
     return outcome;
   } catch (e) {
     console.error('[revision-ops] accept failed', e);
+    if (e instanceof TakeEntryRefusal) {
+      return e.status === 409
+        ? res.status(409).json({ error: 'take_repair_pending', code: 'take_repair_pending', message: e.sentence })
+        : res.status(500).json({ error: e.sentence });
+    }
     /* Plan 285 — the store takes the per-book revisions lock, whose key embeds
        the absolute book path. Same curation as every whole-request site. */
     return res.status(500).json({ error: requestFailureMessage(e, revisionsFailureText(e, 'Failed to accept revision.')) });
@@ -157,9 +162,9 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/reject', async (req: Requ
       /* §6.1 lazy migration BEFORE the restore: fixes a legacy chapter's files
          and mints the previous take its id into `.previous.segments.json`.
          No re-stamp (`restamp: false`): the live take is deleted below and
-         Phase 3 stamps the restored one. An error falls to the catch-all below, which
-         answers a fixed text (never the fs error's own path-bearing message). */
-      await reconcileSlug(handle, begin.chapter.slug, { restamp: false });
+         Phase 3 stamps the restored one. A failure answers `TakeEntryRefusal`'s
+         fixed text (never the fs error's own path-bearing message). */
+      await reconcileSlugForEntry(handle, begin.chapter.slug, { restamp: false });
       let outcome: 'restored' | 'none';
       try {
         outcome = await restorePreviousAudio(root, begin.chapter.slug);
@@ -193,6 +198,11 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/reject', async (req: Requ
     return outcome;
   } catch (e) {
     console.error('[revision-ops] reject failed', e);
+    if (e instanceof TakeEntryRefusal) {
+      return e.status === 409
+        ? res.status(409).json({ error: 'take_repair_pending', code: 'take_repair_pending', message: e.sentence })
+        : res.status(500).json({ error: e.sentence });
+    }
     return res.status(500).json({ error: requestFailureMessage(e, revisionsFailureText(e, 'Failed to reject revision.')) });
   }
 });

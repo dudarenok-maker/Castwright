@@ -190,11 +190,11 @@ export async function postDesignAndCacheAudition(
            withCapacityRetry (`.ok`, `.clone()`, `.status`, `.text()`) or the
            code below uses; the cast keeps that shared helper — which several
            other callers hand a global Response — untouched. */
-        (s) =>
+        (s, capacityHeaders) =>
           undiciFetch(target, {
             method: 'POST',
             signal: s,
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...capacityHeaders },
             body: fetchBody,
             dispatcher: DESIGN_DISPATCHER,
           }) as unknown as Promise<Response>,

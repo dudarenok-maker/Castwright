@@ -93,6 +93,9 @@ export interface RestructureEditsJournal {
   editsSha256: string;
   chapters: Array<{ id: number; uuid: string }>;
   remap: SentenceRemap[];
+  /** Old chapter id -> new chapter id, by uuid (#3507): re-keys a no-text chapter's `[]` cache
+      take on replay. Absent in a journal written before it existed; such a replay carries none. */
+  carryNoText?: Record<number, number>;
   /** #3506 — absent on a journal written before it existed. */
   cacheRemap?: { idMap: Array<[number, number]>; resetNewIds: number[] };
   /** #3506 pass 2 — stamped into the cache with the remap; absent on an older journal. */
@@ -166,6 +169,17 @@ function parseJournal(text: string): RestructureEditsJournal | null {
       typeof (c as { uuid?: unknown }).uuid === 'string',
   );
   if (!chaptersOk || !j.remap.every(isRemapEntry)) return null;
+  if (j.carryNoText !== undefined) {
+    const c = j.carryNoText;
+    if (
+      typeof c !== 'object' ||
+      c === null ||
+      Array.isArray(c) ||
+      !Object.values(c).every((v) => typeof v === 'number')
+    ) {
+      return null;
+    }
+  }
   if (j.cacheRemap !== undefined && !isCacheRemap(j.cacheRemap)) return null;
   if (j.nonce !== undefined && typeof j.nonce !== 'string') return null;
   return raw as RestructureEditsJournal;
@@ -178,6 +192,7 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
 
   return withBookLock(bookId, async () => {
     let landedState: BookStateJson | null = null;
+    let carryNoText: Record<number, number> | undefined;
     let cacheRemap: RestructureEditsJournal['cacheRemap'];
     let nonce: string | undefined;
 
@@ -223,6 +238,7 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
       });
       await clearRestructureEditsJournal(bookDir);
       landedState = state;
+      carryNoText = journal.carryNoText;
       cacheRemap = journal.cacheRemap;
       nonce = journal.nonce;
       return 'replayed';
@@ -239,6 +255,7 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
       };
       await refreshCacheFromEdits(landedState, manuscriptEditsJsonPath(bookDir), {
         mode: 'replace',
+        ...(carryNoText ? { carryNoText } : {}),
         ...(remap ? { remap } : {}),
       }).catch((e) => {
         console.error('[restructure-edits-journal] cache rebuild failed', e);

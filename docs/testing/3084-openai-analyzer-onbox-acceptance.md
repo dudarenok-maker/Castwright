@@ -127,9 +127,8 @@ on it twice (Auto, then the 8192 baseline). Start on a fresh daily quota.
    - whether the chapter completes. At a 64-token cap it may not; that is
      recorded, not judged.
 
-   **If no `bytes=0` line appears at `64`, this row FAILS.** Record the
-   truncation lines that did appear and the SHA. The split recovery is unproven
-   until an empty `MAX_TOKENS` has been reproduced.
+   At reasoning `off` a `bytes=0` truncation is not required (#4851): at `off`
+   Gemma's 64-token truncations have carried answer text.
 5. Clear the override (back to Auto), and set Gemma's reasoning level back to
    the model default.
 
@@ -138,12 +137,12 @@ on it twice (Auto, then the 8192 baseline). Start on a fresh daily quota.
 - Auto completes the chapter with no `analyzer-timeout` and no
   reasoning-overflow failure.
 - Auto uses no more requests than the 8192 run.
-- On `gemma-4-31b-it` with reasoning `off` at `64`,
-  `thoughtPartsBeforeAnswer=0`, at least one `bytes=0` truncation appears,
-  every one is followed by a re-split, and no `analyzer-reasoning-overflow`
-  failure occurs. At Gemma's default (reasoning on), an
-  `analyzer-reasoning-overflow` after a `bytes=0` truncation is the by-design
-  outcome (#4723).
+- On `gemma-4-31b-it` with reasoning `off` at `64`, every `stream-timing` line
+  whose `firstChunkMs` is not `none` shows `thoughtPartsBeforeAnswer=0`, any
+  `bytes=0` truncation that appears is followed by a re-split, and no
+  `analyzer-reasoning-overflow` failure occurs. At Gemma's default (reasoning
+  on), an `analyzer-reasoning-overflow` after a `bytes=0` truncation is the
+  by-design outcome (#4723).
 - A truncation or overflow in the 8192 run is the baseline being recorded, not
   a failure of this row.
 
@@ -164,6 +163,19 @@ Gemma split — Result: FAIL — bytes=0 MAX_TOKENS reproduced twice at 64, but 
 Gemma split (reasoning off) — Result: FAIL — 19,928 chars at 64: both streams that answered showed thoughtPartsBeforeAnswer=1 (empty thought part, bug #4851); no bytes=0 truncation (two truncations, bytes=188 and 187, each followed by a smaller request; section 1/5 logged after the first); no analyzer-reasoning-overflow — NOT PROVEN (no empty truncation occurred; see #4851); chapter not completed (idle stream, then 503). Evidence: onbox-gemini-rerun-results/E111/.
 
 Run by / date / SHA: claude lane (#4729, Gemma split only) / 2026-11-28 / main ddf1b3f0; claude lane (#4730, thinking-model runs) / 2026-11-28 / d1c89dca (main ddf1b3f0 plus docs)
+
+> **2026-11-28 — criterion amended (#4851, owner decision, second round):** an
+> empty `thought: true` part no longer counts as reasoning evidence (fixed on
+> main, PR #4996), and the
+> at-least-one-`bytes=0` requirement is dropped at reasoning `off`: all three
+> 64-token truncations captured at `off` on 2026-11-28 (two in the app, one
+> direct) carried answer text (`onbox-gemini-rerun-results/E111/`). The Gemma
+> `Result:` lines above were judged against the earlier criterion. Nothing was
+> run for this note.
+>
+> **Row verdict: KEEP — still owed:** `thoughtPartsBeforeAnswer=0` at reasoning
+> `off` on a real key with this fix, plus the other items register row E111
+> lists as owed.
 
 ---
 
@@ -310,31 +322,31 @@ Run by / date / SHA:
 
 ## 9. Same-card eviction — register row A116
 
-1. Idle, one served model: Qwen on the endpoint's card → one unload POST logged, Qwen loaded. Result:
+1. Idle, one served model: Qwen on the endpoint's card → one unload POST logged, Qwen loaded. Result: PASS (2026-12-04, single card) — `"swapa" no longer holds ma (HTTP 200)` once, load 200 in 10.0 s, no `loading anyway` line. Evidence: a138-a116-a136-onbox-2026-12-04.md.
 2. Qwen on the other card → no unload POST. Result:
 3. Mid-run, between two chunk calls (log shows a finished chunk, the next not yet sent): Qwen
    load on the endpoint's card → no unload POST; the next chunk call needs no model reload;
    Resume prompts. Timestamps of chunk end / Qwen request / next chunk start: ___ Result:
 4. Two served models (phase 0 and phase 1 on different models of the endpoint), run finished →
    two unload POSTs, both models unloaded. Unload Qwen, load it again without analysing → no
-   unload POST (the models left the served set). Result:
+   unload POST (the models left the served set). Result: PASS (2026-12-04) — two `no longer holds` lines (ma, mb), `/running` empty; the second load: 200 in 9.2 s, no unload POST, no line. Evidence: a138-a116-a136-onbox-2026-12-04.md.
 5. Unload URL without `{model}` → the Settings warning shows; the save succeeds. Result:
-6. Unload URL removed → NoCapacityError text names "Unload URL" and the endpoint. Result:
+6. Unload URL removed → NoCapacityError text names "Unload URL" and the endpoint. Result: PASS WITH A NOTE (2026-12-04) — the load succeeded (200 in 9.3 s) with no unload POST and one `loading anyway, as before` line whose parenthetical names the endpoint and says it has no Unload URL (not a NoCapacityError). Evidence: a138-a116-a136-onbox-2026-12-04.md.
 7. Run starts during a blocking unload POST (time the Qwen load so the next chunk call begins
    while the POST is out): chapter continues, one model reload, admission retries, and exactly
    one "busy; not unloading" line for that admission. Timestamps: ___ Result:
 8. Restart with the endpoint still holding a model, no analysis yet, then load Qwen on its card:
-   no unload POST, and the failure names the endpoint and "since Castwright started". Result:
+   no unload POST, and the failure names the endpoint and "since Castwright started". Result: PASS WITH A NOTE (2026-12-04) — no unload POST; the load succeeded (200 in 12.7 s) with one `loading anyway` line naming the endpoint and saying Castwright has no model on record (none has run since Castwright started); not a failure. Evidence: a138-a116-a136-onbox-2026-12-04.md.
 9. Unload URL points at a server that never answers (or answers past 10 s), two served models:
    load Qwen on its card and let the admission poll several times before giving up. Exactly ONE
    unload POST per model across the whole admission (two), the lever's share of the wait near
    2 × 10 s (Σ served models × 10 s), not `maxAttempts` × 10 s, and the failure says every unload
    request to that endpoint failed. Then render a chapter on that card: number of denied synth
-   ops ___, time lost ___ (each denied synthesize call repays the bound). Result:
+   ops ___, time lost ___ (each denied synthesize call repays the bound). Result: PASS WITH A NOTE (2026-12-04) — one attempt per model (10 s each, phase 20 s), load 200 in 29.5 s, the line says every unload request failed; the render behind it logged one phase and one `loading anyway` line (wall 663.4 s on an overloaded card, no baseline). A cold Coqui load behind it took the older own-short path (47.3 s) and did not exercise this. Evidence: a138-a116-a136-onbox-2026-12-04.md.
 10. Two endpoints on one card, analysis running on B only: Qwen load → A unloaded at once, one
     "busy; not unloading" line for B. B's run ends while the admission polls → B unloaded within
     the same admission; or, if it gave up first, the failure names B as busy for the whole wait.
-    Timestamps of A's POST / B's run end / B's POST: ___ Result:
+    Timestamps of A's POST / B's run end / B's POST: ___ Result: PARTLY RUN (2026-12-04) — A unloaded at once (17:07:03.129), B `busy; not unloading` (17:07:03.130), no further line; B's run ending during the admission was not run. Evidence: a138-a116-a136-onbox-2026-12-04.md.
 
 Run by / date / SHA:
 
