@@ -843,4 +843,25 @@ describe('voice sample / clone failures show the server sentence (#5000)', () =>
     }
   });
 
+  it('design: a 503 `{ error }` body rejects with that sentence, not the JSON', async () => {
+    stubFailure(503, JSON.stringify({ error: SENTENCE }));
+    expect(await messageOf(api.designLibraryVoice({ persona: 'warm' } as never))).toBe(SENTENCE);
+  });
+
+  it('redesign: a 503 `{ error }` body rejects with that sentence, not the JSON', async () => {
+    stubFailure(503, JSON.stringify({ error: SENTENCE }));
+    expect(await messageOf(api.redesignLibraryVoice('lib-1', { persona: 'warm' }))).toBe(SENTENCE);
+  });
+
+  it('redesign: an HTML body rejects with the generic text and status', async () => {
+    stubFailure(502, '<html>bad gateway</html>');
+    expect(await messageOf(api.redesignLibraryVoice('lib-1', { persona: 'warm' }))).toBe(
+      'Voice library redesign failed (502).',
+    );
+  });
+
+  it('engine retry: a 503 `{ error }` body rejects with that sentence, not the JSON', async () => {
+    stubFailure(503, JSON.stringify({ error: SENTENCE }));
+    expect(await messageOf(api.retryCloneEngine('lib-1', 'qwen'))).toBe(SENTENCE);
+  });
 });

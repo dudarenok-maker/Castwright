@@ -10430,9 +10430,7 @@ async function realRetryCloneEngine(
     { method: 'POST' },
   );
   if (!res.ok)
-    throw new Error(
-      `Voice engine retry failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw new Error((await failureSentence(res)) ?? `Voice engine retry failed (${res.status}).`);
   return res.json();
 }
 
@@ -10464,9 +10462,7 @@ async function realDesignLibraryVoice(body: {
     body: JSON.stringify(body),
   });
   if (!res.ok)
-    throw new Error(
-      `Voice library design failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw new Error((await failureSentence(res)) ?? `Voice library design failed (${res.status}).`);
   return res.json();
 }
 
@@ -10480,9 +10476,7 @@ async function realRedesignLibraryVoice(
     body: JSON.stringify(body),
   });
   if (!res.ok)
-    throw new Error(
-      `Voice library redesign failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw new Error((await failureSentence(res)) ?? `Voice library redesign failed (${res.status}).`);
   return res.json();
 }
 
