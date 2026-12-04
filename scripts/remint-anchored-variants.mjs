@@ -44,7 +44,7 @@
  *     resolves ::1 first the request hangs on the IPv6 attempt); override
  *     with SIDECAR_URL or LOCAL_TTS_URL.
  *   - The qwen voices directory defaults to <workspace>/voices/qwen; override with
- *     QWEN_VOICES_DIR. The workspace is BASE / AUDIOBOOK_WORKSPACE set in the shell for THIS
+ *     QWEN_VOICES_DIR. The workspace is WORKSPACE_DIR (then BASE / AUDIOBOOK_WORKSPACE) set in the shell for THIS
  *     run (explicit, a relative one resolves against the cwd), else it resolves like the server:
  *     the folder saved in Settings, then WORKSPACE_DIR in server/.env, then ../castwright-workspace
  *     (scripts/lib/resolve-workspace.mjs).

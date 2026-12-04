@@ -19,8 +19,8 @@
 //
 // One-off scripts (resolveWorkspaceRoot) put an EXPLICIT per-run workspace in
 // front of that (#5159, owner decision 2026-12-04): a `--workspace` flag, or a
-// WORKSPACE_DIR (or the script's own BASE / AUDIOBOOK_WORKSPACE) set in the
-// process environment for this invocation, beats the saved folder. A
+// WORKSPACE_DIR (always; then the script's own extra BASE / AUDIOBOOK_WORKSPACE,
+// after it) set in the process environment for this invocation, beats the saved folder. A
 // WORKSPACE_DIR that only comes from server/.env is not explicit. Explicit
 // values are per-run, so a relative one resolves against the cwd, not server/.
 //
@@ -79,7 +79,7 @@ export function resolveServerWorkspaceRoot({
   env = process.env,
   home = homedir(),
   envFilePath,
-}) {
+} = {}) {
   const merged = overlayDotEnv(env, serverRoot, envFilePath);
   const settingsFile = merged.USER_SETTINGS_FILE?.trim();
   const sharedPath = settingsFile ? resolve(serverRoot, settingsFile) : join(home, '.castwright', 'user-settings.json');
@@ -89,18 +89,21 @@ export function resolveServerWorkspaceRoot({
 }
 
 /* What a one-off script should touch: an explicit per-run workspace, else what
-   the server would resolve. `explicitEnvKeys` are checked in order against the
-   PROCESS env only (never server/.env). */
+   the server would resolve. A process WORKSPACE_DIR is ALWAYS explicit (#5159)
+   and is checked FIRST; `explicitEnvKeys` are a script's EXTRA keys (BASE,
+   AUDIOBOOK_WORKSPACE) and add to it, checked after it in the order given. They
+   can never replace it, so a script cannot silently drop a shell WORKSPACE_DIR.
+   Process env only, never server/.env. */
 export function resolveWorkspaceRoot({
   flag,
-  explicitEnvKeys = ['WORKSPACE_DIR'],
+  explicitEnvKeys = [],
   env = process.env,
   cwd = process.cwd(),
   ...rest
-}) {
+} = {}) {
   const fromFlag = flag?.trim();
   if (fromFlag) return resolve(cwd, fromFlag);
-  for (const key of explicitEnvKeys) {
+  for (const key of ['WORKSPACE_DIR', ...explicitEnvKeys]) {
     const value = env[key]?.trim();
     if (value) return resolve(cwd, value);
   }

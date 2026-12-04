@@ -153,7 +153,10 @@ function Resolve-WorkspaceDir {
     )
     $resolver = Join-Path $PSScriptRoot 'resolve-workspace.mjs'
     $nodeArgs = @($resolver, '--server-root', (Join-Path $RepoRoot 'server'), '--home', $HomeDir)
-    if ($Override) { $nodeArgs += @('--workspace', $Override) }
+    # Windows PowerShell 5.1 quotes an argument with a space and a trailing backslash as
+    # "...\" -- the \" escapes the closing quote. Doubling the trailing backslash survives
+    # the quoting and resolves to the same folder.
+    if ($Override) { $nodeArgs += @('--workspace', ($Override -replace '\\$', '\\')) }
 
     $savedUser = $env:USER_SETTINGS_FILE
     $savedWorkspace = $env:WORKSPACE_DIR

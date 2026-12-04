@@ -29,7 +29,7 @@
  * disk. Pass --apply to write each changed state.json (a .bak is written first).
  *
  * Env:
- *   Workspace (shared rule, scripts/lib/resolve-workspace.mjs): BASE / AUDIOBOOK_WORKSPACE set in the
+ *   Workspace (shared rule, scripts/lib/resolve-workspace.mjs): WORKSPACE_DIR (then BASE / AUDIOBOOK_WORKSPACE) set in the
  *   shell for THIS run is explicit and wins (a relative one resolves against the cwd). Otherwise it
  *   resolves like the server: the folder saved in Settings, then WORKSPACE_DIR in server/.env, then
  *   ../castwright-workspace. A WORKSPACE_DIR that only comes from server/.env is not explicit.

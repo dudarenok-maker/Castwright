@@ -120,6 +120,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 import {
   detectManuscriptLanguage,
@@ -545,9 +546,13 @@ async function manuscriptChaptersFor(bookDir: string, state: BookStateJson): Pro
 export async function main(argv: string[] = process.argv.slice(2), booksRootOverride?: string): Promise<void> {
   const APPLY = argv.includes('--apply');
 
+  // Resolve BEFORE loadServerDotEnv: that seeds process.env from server/.env,
+  // which would make a .env-only WORKSPACE_DIR look like an explicit per-run
+  // one (#5159). A shell WORKSPACE_DIR beats the saved folder, like every
+  // other one-off script.
+  const booksRoot = booksRootOverride ?? join(resolveWorkspaceRoot({ serverRoot: SERVER_ROOT }), 'books');
   loadServerDotEnv();
-  const { BOOKS_ROOT, stateJsonPath } = await import('../server/src/workspace/paths.js');
-  const booksRoot = booksRootOverride ?? BOOKS_ROOT;
+  const { stateJsonPath } = await import('../server/src/workspace/paths.js');
 
   if (!existsSync(booksRoot)) {
     console.error(`No books root at ${booksRoot}. Set WORKSPACE_DIR (server/.env) to your workspace.`);

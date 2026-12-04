@@ -113,7 +113,7 @@
  * least one confirmed `repairs` entry.
  *
  * Env:
- *   Workspace (shared rule, scripts/lib/resolve-workspace.mjs): BASE / WORKSPACE_DIR /
+ *   Workspace (shared rule, scripts/lib/resolve-workspace.mjs): WORKSPACE_DIR / BASE /
  *     AUDIOBOOK_WORKSPACE set in the shell for THIS run is explicit and wins (a relative one
  *     resolves against the cwd). Otherwise it resolves like the server: the folder saved in
  *     Settings, then WORKSPACE_DIR in server/.env, then ../castwright-workspace.
@@ -377,7 +377,7 @@ export function planWorkspaceRepairs(bookInputs, deps = { normaliseForMatch }) {
 // ---------------------------------------------------------------------------
 
 function resolveWorkspaceDir() {
-  return resolveWorkspaceRoot({ explicitEnvKeys: ['BASE', 'WORKSPACE_DIR', 'AUDIOBOOK_WORKSPACE'] });
+  return resolveWorkspaceRoot({ explicitEnvKeys: ['BASE', 'AUDIOBOOK_WORKSPACE'] });
 }
 
 const readJsonSync = (p) => {

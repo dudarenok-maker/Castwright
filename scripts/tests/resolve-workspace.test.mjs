@@ -236,17 +236,34 @@ test('explicit values resolve against the cwd, not server/', () => {
   } finally { f.cleanup(); }
 });
 
-test('explicitEnvKeys lets a script treat BASE / AUDIOBOOK_WORKSPACE as explicit, in the order given', () => {
+test('explicitEnvKeys ADD to WORKSPACE_DIR (checked after it, in the order given); they never replace it', () => {
   const f = fixture();
   try {
     save(f.shared, join(f.root, 'saved'));
-    const keys = ['BASE', 'WORKSPACE_DIR', 'AUDIOBOOK_WORKSPACE'];
+    const keys = ['BASE', 'AUDIOBOOK_WORKSPACE'];
     const env = { BASE: join(f.root, 'base'), WORKSPACE_DIR: join(f.root, 'ws'), AUDIOBOOK_WORKSPACE: join(f.root, 'aw') };
-    assert.equal(explicitIn(f, { env, explicitEnvKeys: keys }), join(f.root, 'base'));
+    assert.equal(explicitIn(f, { env, explicitEnvKeys: keys }), join(f.root, 'ws'));
+    assert.equal(explicitIn(f, { env: { BASE: env.BASE, AUDIOBOOK_WORKSPACE: env.AUDIOBOOK_WORKSPACE }, explicitEnvKeys: keys }), join(f.root, 'base'));
     assert.equal(explicitIn(f, { env: { AUDIOBOOK_WORKSPACE: env.AUDIOBOOK_WORKSPACE }, explicitEnvKeys: keys }), join(f.root, 'aw'));
     // a key the script does not list is not explicit
     assert.equal(explicitIn(f, { env: { BASE: env.BASE } }), join(f.root, 'saved'));
   } finally { f.cleanup(); }
+});
+
+test('a script passing the wrong explicitEnvKeys cannot drop a shell WORKSPACE_DIR', () => {
+  const f = fixture();
+  try {
+    save(f.shared, join(f.root, 'saved'));
+    assert.equal(
+      explicitIn(f, { env: { WORKSPACE_DIR: join(f.root, 'proc') }, explicitEnvKeys: ['AUDIOBOOK_WORKSPACE'] }),
+      join(f.root, 'proc'),
+    );
+  } finally { f.cleanup(); }
+});
+
+test('both resolvers accept no arguments (the .d.mts declares opts optional)', () => {
+  assert.equal(typeof resolveWorkspaceRoot(), 'string');
+  assert.equal(typeof resolveServerWorkspaceRoot(), 'string');
 });
 
 // A hand-rolled copy is how relufs/rexing came to ignore the saved folder, and
@@ -256,7 +273,6 @@ test('explicitEnvKeys lets a script treat BASE / AUDIOBOOK_WORKSPACE as explicit
 const WORKSPACE_MENTION = /WORKSPACE_DIR|AUDIOBOOK_WORKSPACE|castwright-workspace|audiobook-workspace|AudiobookWorkspace|workspaceDirOverride/;
 const NOT_LOCATING_THE_LIBRARY = {
   'repair-qwen-voice-uuid-keys.mjs': 'refuses to run without an explicit path (flag or WORKSPACE_DIR), so it has no default to get wrong',
-  'repair-missing-book-language.mts': 'imports server paths.ts after loadEnvFile, which is the server resolver itself',
   'repair-reanalysis-dropped-chapters.mjs': 'operates on two hard-coded book folders',
   'setup-versioned-install.mjs': 'moves the old workspace folder during an install; does not locate the live library',
   'start-app-prod.mjs': 'launcher: passes the environment to the server, which resolves it',
@@ -289,6 +305,10 @@ test('every discovered workspace-locating script uses the shared resolver and ha
       offenders.push(`${name}: does not import and call the shared resolver`);
     }
     // quote chars are \u escapes: a literal quote class here desyncs the quote tracking in server/src/spawn-windows-hide.test.ts
+    // a raw BASE / AUDIOBOOK_WORKSPACE read in front of the resolver call re-opens the hole explicitEnvKeys closes
+    if (/process\.env\.(?:BASE|AUDIOBOOK_WORKSPACE)\b[^\n]*resolveWorkspaceRoot\(|resolveWorkspaceRoot\([^\n]*process\.env\.(?:BASE|AUDIOBOOK_WORKSPACE)\b/.test(src)) {
+      offenders.push(`${name}: reads BASE / AUDIOBOOK_WORKSPACE itself instead of passing explicitEnvKeys`);
+    }
     if (/([\u0027\u0022\u0060])(?:[^\u0027\u0022\u0060]*[\\/])?(?:audiobook-workspace|AudiobookWorkspace)\1/.test(src)) {
       offenders.push(`${name}: hand-rolled audiobook-workspace / AudiobookWorkspace default`);
     }
