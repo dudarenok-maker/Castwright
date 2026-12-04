@@ -346,31 +346,17 @@ export function holdStepTimers() {
   return step;
 }
 
-// Last COMPLETE heartbeat line of beat.txt ("<t0> <now> <maxGap>\n" per beat).
-// Pure so the empty / torn / garbage cases are pinned deterministically (#3419).
-export function parseLastHeartbeat(text) {
-  const lines = text.split('\n').slice(0, -1);
-  assert.ok(lines.length > 0, 'the hanging fixture never completed a heartbeat line');
-  const [, last, maxGap] = lines[lines.length - 1].split(' ').map(Number);
-  assert.ok(
-    Number.isFinite(last) && Number.isFinite(maxGap),
-    `heartbeat line must hold finite numbers, got: ${JSON.stringify(lines[lines.length - 1])}`,
-  );
-  return { last, maxGap };
-}
-
 // Runs `fn` with every `powershell` spawn answered instantly with a permanent
 // failure (collectProcessSnapshot then returns [] without its retry wait),
 // every other spawnSync passing through. The timeout path runs a synchronous
-// Win32_Process snapshot BEFORE it kills the step (#3695), so the hanging
-// fixture keeps beating through it and the measured span grows by however long
-// that query takes. That is 0.8-3.5s locally but 10s on a loaded GitHub
-// Windows runner (Castwright#3917: throttled 20068ms vs control 10438ms, the
-// same slow-WMI run that also timed out the reaper's C3 collector twice) and
-// it hits one of the two compared runs, not both, so no tolerance can absorb
-// it. The census is not the property under test; stubbing it removes the
-// variable. Restored in `finally`; syncBuiltinESMExports republishes the patch
-// to the named `spawnSync` imports in verify-cache.mjs and reap-stale-batteries.mjs.
+// Win32_Process snapshot BEFORE it kills the step (#3695), and that query takes
+// 0.8-3.5s locally but 10s on a loaded GitHub Windows runner (Castwright#3917,
+// the same slow-WMI run that also timed out the reaper's C3 collector twice).
+// The budget tests read the held budget timer's delay before the census runs,
+// so it cannot skew them; the stub is kept because the census is not the
+// property under test and the run need not wait for it. Restored in
+// `finally`; syncBuiltinESMExports republishes the patch to the named
+// `spawnSync` imports in verify-cache.mjs and reap-stale-batteries.mjs.
 async function withInstantCensus(fn) {
   const real = childProcess.spawnSync;
   childProcess.spawnSync = (cmd, ...rest) =>
@@ -384,17 +370,14 @@ async function withInstantCensus(fn) {
   }
 }
 
-// A throwaway repo whose `test` step hangs and appends a heartbeat every 100 ms.
+// A throwaway repo whose `test` step hangs and appends a heartbeat line every 100 ms.
 function makeBeatingStepFixture() {
   const dir = makeGitFixture();
   writeHangingFixture(dir, 'test'); // vitest-backed name => affectedByContention
   writeFileSync(
     join(dir, 'hang.mjs'),
     "import { appendFileSync } from 'node:fs';\n" +
-      'const t0 = Date.now();\n' +
-      'let prev = t0;\n' +
-      'let maxGap = 0;\n' +
-      "const beat = () => { const n = Date.now(); maxGap = Math.max(maxGap, n - prev); prev = n; appendFileSync('beat.txt', t0 + ' ' + n + ' ' + maxGap + '\\n'); };\n" +
+      "const beat = () => appendFileSync('beat.txt', Date.now() + '\\n');\n" +
       'beat();\n' +
       'setInterval(beat, 100);\n' +
       'setTimeout(() => process.exit(0), 60_000);\n',
