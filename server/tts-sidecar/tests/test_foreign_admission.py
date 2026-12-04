@@ -121,9 +121,11 @@ class Box:
 
 
 def _strip(adm):
-    """An admission with the two #4995 refusal fields removed."""
+    """An admission with the #4995 refusal fields and the #4997 room hint
+    removed (the hint is report-only and deliberately reads `driverFreeMb`)."""
     if "noCapacity" in adm:
-        nc = {k: v for k, v in adm["noCapacity"].items() if k not in ("foreignOnly", "foreignMb")}
+        drop = ("foreignOnly", "foreignMb", "pinBlocked", "roomDeviceKey")
+        nc = {k: v for k, v in adm["noCapacity"].items() if k not in drop}
         return {"noCapacity": nc}
     return adm
 
@@ -191,11 +193,12 @@ def test_own_short_refusal_is_unchanged_and_the_wire_body_says_foreign_only_fals
     box = Box([dev(0, free=3000, driver=1000)])
     adm, _ = box.run()
     assert adm == {"noCapacity": {"neededMb": PEAK, "deviceKey": "cuda:0"}}
-    # ... and the HTTP body (`_no_capacity`) adds foreignOnly:false, foreignMb:0.
+    # ... and the HTTP body (`_no_capacity`) adds the defaulted fields.
     import json
 
     assert json.loads(main._no_capacity(adm).body) == {
         "noCapacity": True, "neededMb": PEAK, "deviceKey": "cuda:0", "foreignOnly": False, "foreignMb": 0,
+        "pinBlocked": False, "roomDeviceKey": None,
     }
     # an opted-in own-short request is NOT an advisory refusal: the ladder ran
     box3 = Box([dev(0, free=3000, driver=1000)])
@@ -318,11 +321,21 @@ def test_pinned_engine_k_is_restricted_to_the_pinned_card():
     devs = [dev(0, free=3000, driver=3000), dev(1, free=7800, driver=500)]
     box = Box(devs)
     adm, _ = box.run(pinned="cuda:0", foreign=REFUSE)
+    # #4997: cuda:1 fits on the per-process figure but its driver figure (500)
+    # says other programs filled it, so it is not offered as "has room".
     assert adm == {"noCapacity": {"neededMb": PEAK, "deviceKey": "cuda:0"}}
     assert box.steps_called == ["cuda:0"]
     # pinned to the outside-filled card: refused, naming it
     adm, _ = Box(devs).run(pinned="cuda:1", foreign=REFUSE)
     assert adm["noCapacity"]["deviceKey"] == "cuda:1" and adm["noCapacity"]["foreignOnly"] is True
+
+
+def test_pinned_engine_room_hint_names_a_card_whose_driver_figure_also_fits():
+    devs = [dev(0, free=3000, driver=3000), dev(1, free=7800, driver=7800)]
+    adm, _ = Box(devs).run(pinned="cuda:0", foreign=REFUSE)
+    assert adm == {
+        "noCapacity": {"neededMb": PEAK, "deviceKey": "cuda:0", "pinBlocked": True, "roomDeviceKey": "cuda:1"}
+    }
 
 
 def test_resident_engine_k_is_restricted_to_its_resident_card():
@@ -496,6 +509,7 @@ def test_no_capacity_helper_defaults_the_new_fields():
 
     assert json.loads(body) == {
         "noCapacity": True, "neededMb": 5, "deviceKey": "cuda:0", "foreignOnly": False, "foreignMb": 0,
+        "pinBlocked": False, "roomDeviceKey": None,
     }
 
 

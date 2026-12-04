@@ -583,7 +583,7 @@ export async function withCapacityRetry(
   /* Last noCapacity body seen, kept so a caller-signal abort that fires
      mid-design-budget (see the catch block below) can still report the real
      deviceKey/neededMb instead of inventing one. */
-  let lastNoCap: { neededMb: number; deviceKey: string } | null = null;
+  let lastNoCap: NoCapacityRefusal | null = null;
 
   /* #4995 — outside-usage state, per call. `foreignOptIn` goes false for the rest of the call once
      the phase gives up on a card (step 4). `reverifyK` is the card whose phase just unloaded something:
@@ -853,10 +853,9 @@ export async function withCapacityRetry(
       if (usingDesignBudget) {
         designAttempt++;
         if (designAttempt >= designMaxAttempts) {
-          throw new NoCapacityError(
+          throw noCapacityError(
             opts.engine as TtsEngine,
-            noCap.neededMb,
-            noCap.deviceKey,
+            noCap,
             await describeBlockers(noCap.deviceKey),
             unloadNotes(noCap.deviceKey),
           );
@@ -882,10 +881,9 @@ export async function withCapacityRetry(
         if (designResident) {
           usingDesignBudget = true;
         } else {
-          throw new NoCapacityError(
+          throw noCapacityError(
             opts.engine as TtsEngine,
-            noCap.neededMb,
-            noCap.deviceKey,
+            noCap,
             opts.describeBlockers
               ? await opts.describeBlockers(noCap.deviceKey)
               : await defaultDescribeBlockers(noCap.deviceKey, fetchHealthOnce, messageCtx),
@@ -923,10 +921,9 @@ export async function withCapacityRetry(
        90s ceiling) gets converted; every other abort falls through to the
        plain `throw err` below. */
     if (usingDesignBudget && opts.signal?.aborted && isHardTimeoutAbort(opts.signal.reason) && lastNoCap) {
-      throw new NoCapacityError(
+      throw noCapacityError(
         opts.engine as TtsEngine,
-        lastNoCap.neededMb,
-        lastNoCap.deviceKey,
+        lastNoCap,
         await describeBlockers(lastNoCap.deviceKey),
         unloadNotes(lastNoCap.deviceKey),
       );
@@ -937,14 +934,39 @@ export async function withCapacityRetry(
   }
 }
 
+interface NoCapacityRefusal {
+  neededMb: number;
+  deviceKey: string;
+  foreignOnly?: true;
+  foreignMb?: number;
+  /* #4997 — the engine's device pin is what blocks: `deviceKey` is the pinned card. */
+  pinBlocked?: true;
+  roomDeviceKey?: string;
+}
+
+/* The give-up error for a refusal. When the pin blocks and another card has room, the
+   message says so, and the generic "attach a second GPU" ending is dropped. */
+function noCapacityError(
+  engine: TtsEngine,
+  refusal: NoCapacityRefusal,
+  blockers: VramBlocker[],
+  notes: string[],
+): NoCapacityError {
+  const { neededMb, deviceKey, pinBlocked, roomDeviceKey } = refusal;
+  if (!pinBlocked) return new NoCapacityError(engine, neededMb, deviceKey, blockers, notes);
+  const pinNote = `This engine is set to use ${deviceKey} only; ${roomDeviceKey ?? 'another card'} has room. Change or clear its device setting to use it.`;
+  return new NoCapacityError(engine, neededMb, deviceKey, blockers, [pinNote, ...notes], {
+    genericAdvice: false,
+    pinBlocked: true,
+  });
+}
+
 /* Parse the sidecar's no-capacity admission-refusal body:
    `{ "noCapacity": true, "neededMb": N, "deviceKey": "cuda:0" }` on a 503.
    Never throws — a non-503 status, an unreadable body, or a body that
    doesn't match this shape all return null so the caller falls back to its
    normal error handling. */
-export async function parseNoCapacity(
-  response: Response,
-): Promise<{ neededMb: number; deviceKey: string; foreignOnly?: true; foreignMb?: number } | null> {
+export async function parseNoCapacity(response: Response): Promise<NoCapacityRefusal | null> {
   if (response.status !== 503) return null;
   const text = await safeReadText(response);
   if (!text) return null;
@@ -954,23 +976,36 @@ export async function parseNoCapacity(
   } catch {
     return null;
   }
-  const body = parsed as { noCapacity?: unknown; neededMb?: unknown; deviceKey?: unknown; foreignOnly?: unknown; foreignMb?: unknown };
+  const body = parsed as {
+    noCapacity?: unknown;
+    neededMb?: unknown;
+    deviceKey?: unknown;
+    foreignOnly?: unknown;
+    foreignMb?: unknown;
+    pinBlocked?: unknown;
+    roomDeviceKey?: unknown;
+  };
   if (
     body?.noCapacity === true &&
     typeof body.neededMb === 'number' &&
     typeof body.deviceKey === 'string'
   ) {
+    const refusal: NoCapacityRefusal = {
+      neededMb: body.neededMb,
+      deviceKey: body.deviceKey,
+      ...(body.pinBlocked === true ? { pinBlocked: true as const } : {}),
+      ...(typeof body.roomDeviceKey === 'string' && body.roomDeviceKey !== '' ? { roomDeviceKey: body.roomDeviceKey } : {}),
+    };
     /* #4995 — the advisory fields exist only on a new sidecar and only when the caller opted in;
        anything else (absent, false, malformed) is an ordinary refusal. */
     if (body.foreignOnly === true) {
       return {
-        neededMb: body.neededMb,
-        deviceKey: body.deviceKey,
+        ...refusal,
         foreignOnly: true,
         ...(typeof body.foreignMb === 'number' && Number.isFinite(body.foreignMb) ? { foreignMb: body.foreignMb } : {}),
       };
     }
-    return { neededMb: body.neededMb, deviceKey: body.deviceKey };
+    return refusal;
   }
   return null;
 }
