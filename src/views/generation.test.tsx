@@ -3740,6 +3740,11 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
     ['main_analysis_running', 'The analysis on this book is still stopping. Try again in a moment.'],
     ['chapters_restructuring', 'The chapters of this book are being changed. Try again in a moment.'],
     ['book_busy', 'This book is busy (rendering audio). Analysis is refused while it is rendering audio, so it was not started. Wait for the render to finish, then try again.'],
+    /* #5145 - the same 409-before-any-job refusals; they were missing from the view's lists, so the
+       clicked row read them as a failed re-analysis (a false gap, struck through, a Retry that repeats it). */
+    ['hints_out_of_sync', "This book's chapter list is out of date with its manuscript. Re-parse it from the book's menu in the Library to fix this."],
+    ['design_in_progress', 'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before re-analysing.'],
+    ['chapter_analysis_mismatch', 'The saved analysis of chapter 2 ("Chapter 2") does not match its text. Re-analyse that chapter from the Generate screen to rebuild it.'],
   ])('a 409 %s on Include rolls the include back and shows the message on the row as a neutral notice; on Re-analyse shows it on the row', async (code, message) => {
     /* The paused main run is still stopping (the server's draining 409): the
        refusal restores the prior snapshot, as subset_in_progress does, rather
@@ -3764,6 +3769,8 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
     expect(setChapterExcludedSpy).toHaveBeenLastCalledWith('b1', 3, true);
     expect(store.getState().analysis.activeStream).toEqual(pausedMain);
+    expect(screen.queryByText(/Re-analysis failed/)).not.toBeInTheDocument();
+    expect(store.getState().chapters.analysisGapById?.[3]).toBeUndefined();
     unmount();
     /* Re-analyse. */
     const store2 = makeIncludeStore();
@@ -4442,6 +4449,43 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
       renderRows(store, [chapter1, chapter2, ch3Excluded]);
       expect(screen.queryByText("Analysis didn't finish for this chapter.")).not.toBeInTheDocument();
       expect(screen.queryByTestId('chapter-row-2-reanalyse')).not.toBeInTheDocument();
+    });
+
+    /* #5145 - a refusal naming a chapter that is not rendered yet: its row has no Re-analyse of its own,
+       so the refusal's sentence becomes that row's analysis-gap note, which offers one. */
+    it('a chapter_analysis_mismatch refusal naming a not-yet-rendered chapter gives that row a gap note with a Re-analyse that sends the subset request for it', async () => {
+      const sentence =
+        'The saved analysis of chapter 2 ("Chapter 2") does not match its text. Re-analyse that chapter from the Generate screen to rebuild it.';
+      const store = makeIncludeStore();
+      runAnalysisForChaptersSpy.mockRejectedValueOnce(
+        Object.assign(new AnalysisError(sentence, 'chapter_analysis_mismatch'), { chapterId: 2 }),
+      );
+      renderRows(store, [chapter1, chapter2, ch3Excluded]);
+      expect(screen.queryByTestId('chapter-row-2-reanalyse')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('chapter-row-1-reanalyse'));
+      fireEvent.click(await screen.findByRole('button', { name: /Re-analyse chapter/i }));
+      // The named row carries the sentence and the control ...
+      const gap = await screen.findByTestId('chapter-row-2-analysis-gap');
+      expect(within(gap).getByText(sentence)).toBeInTheDocument();
+      expect(store.getState().chapters.analysisGapById?.[2]).toEqual({ message: sentence });
+      // ... and the clicked row is not marked as a failed re-analysis.
+      expect(store.getState().chapters.analysisGapById?.[1]).toBeUndefined();
+      expect(screen.queryByText(/Re-analysis failed/)).not.toBeInTheDocument();
+      // Clicking it sends the subset request for the NAMED chapter.
+      runAnalysisForChaptersSpy.mockReturnValue(new Promise(() => {}));
+      fireEvent.click(screen.getByTestId('chapter-row-2-reanalyse'));
+      fireEvent.click(await screen.findByRole('button', { name: /Re-analyse chapter/i }));
+      expect(runAnalysisForChaptersSpy).toHaveBeenLastCalledWith('m1', [2], expect.anything());
+    });
+
+    it('a chapter_analysis_mismatch refusal with no chapterId puts no gap on any row', async () => {
+      const store = makeIncludeStore();
+      runAnalysisForChaptersSpy.mockRejectedValueOnce(new AnalysisError('Mismatch.', 'chapter_analysis_mismatch'));
+      renderRows(store, [chapter1, chapter2, ch3Excluded]);
+      fireEvent.click(screen.getByTestId('chapter-row-1-reanalyse'));
+      fireEvent.click(await screen.findByRole('button', { name: /Re-analyse chapter/i }));
+      expect(await screen.findByText('Mismatch.')).toBeInTheDocument();
+      expect(store.getState().chapters.analysisGapById ?? {}).toEqual({});
     });
 
     it('a Re-analyse result clears the gap; a failure sets it', async () => {

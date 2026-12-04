@@ -275,8 +275,9 @@ describe('#3435 refusal codes map to AnalysisError(message, code)', () => {
     const { api, AnalysisError } = await import('./api');
     const MISMATCH = {
       error:
-        'The saved analysis of chapter 2 ("The Lighthouse") does not match its text. Re-analyse that chapter to rebuild it.',
+        'The saved analysis of chapter 2 ("The Lighthouse") does not match its text. Re-analyse that chapter from the Generate screen to rebuild it.',
       code: 'chapter_analysis_mismatch',
+      chapterId: 2,
     };
     for (const start of [
       () => api.analyseManuscript('mns-1', {}),
@@ -290,7 +291,34 @@ describe('#3435 refusal codes map to AnalysisError(message, code)', () => {
       expect(err).toBeInstanceOf(AnalysisError);
       expect((err as InstanceType<typeof AnalysisError>).code).toBe('chapter_analysis_mismatch');
       expect((err as Error).message).toBe(MISMATCH.error);
+      // The named chapter rides on the error (#5145): the Generate view puts the sentence on its row.
+      expect((err as InstanceType<typeof AnalysisError>).chapterId).toBe(2);
     }
+  });
+
+  /* #5145 - the restructure routes answer the same 409; the error keeps its sentence and carries the chapter. */
+  it('a restructure 409 chapter_analysis_mismatch becomes an AnalysisError carrying chapterId; hints_out_of_sync stays a plain Error', async () => {
+    const { api, AnalysisError } = await import('./api');
+    const jsonResponse = (body: Record<string, unknown>): Response =>
+      ({ ok: false, status: 409, json: () => Promise.resolve(body) }) as unknown as Response;
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ error: 'Mismatch sentence.', code: 'chapter_analysis_mismatch', chapterId: 3 }),
+    );
+    const mismatch = await api.mergeChapters('b1', [1, 2]).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(mismatch).toBeInstanceOf(AnalysisError);
+    expect((mismatch as Error).message).toBe('Mismatch sentence.');
+    expect((mismatch as InstanceType<typeof AnalysisError>).code).toBe('chapter_analysis_mismatch');
+    expect((mismatch as InstanceType<typeof AnalysisError>).chapterId).toBe(3);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'Re-parse it.', code: 'hints_out_of_sync' }));
+    const hints = await api.mergeChapters('b1', [1, 2]).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(hints).not.toBeInstanceOf(AnalysisError);
+    expect((hints as Error).message).toBe('Re-parse it.');
   });
 
   /* #3436 - a start while the book is rendering is a 409 `{ error: <curated sentence>, code:

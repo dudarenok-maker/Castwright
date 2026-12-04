@@ -35,6 +35,7 @@ import {
   applyMerge,
   HintsOutOfSyncError,
   ChapterAnalysisMismatchError,
+  hintsRefusalBody,
   assertHintsPairWithState,
   parseTitlesPairWithState,
   applySplit,
@@ -531,8 +532,7 @@ async function applyRestructureClaimed(
     /* Nothing is written yet: the refusal is the same 409 the transforms' own
        count/id assert answers. */
     if (opKind !== 'exclude' && hintsMispaired) {
-      const e = mispairedError(pairing);
-      return { early: { status: 409, body: { error: e.message, code: e.code } } };
+      return { early: { status: 409, body: hintsRefusalBody(mispairedError(pairing)) } };
     }
     /* #3837 fix round 1 (owner round 9) -- a parse-fallback record whose ids do
        not pair with state's (split drift, a pre-#3703 merge or split). Read before
@@ -583,8 +583,7 @@ async function applyRestructureClaimed(
        the sentence check, or the title rule where the check cannot run. */
     const excludeToggle = opKind === 'exclude' && result.state.chapters.length === oldChapters.length;
     if (opKind === 'exclude' && !excludeToggle && (parseCountIdFails || hintsMispaired)) {
-      const e = mispairedError(pairing);
-      return { early: { status: 409, body: { error: e.message, code: e.code } } };
+      return { early: { status: 409, body: hintsRefusalBody(mispairedError(pairing)) } };
     }
 
     /* #3703 -- persist the restructured bodies so a restart does not rebuild

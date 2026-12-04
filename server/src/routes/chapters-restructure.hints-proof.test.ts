@@ -270,6 +270,7 @@ describe('a same-count reorder with remapped sentences is refused', () => {
     const res = await post(path, body);
     expect(res.status).toBe(409);
     expect(res.body).toEqual({ error: REFUSAL, code: 'hints_out_of_sync' });
+    expect(res.body).not.toHaveProperty('chapterId');
     expect(snapshotDisk()).toEqual(before);
     expect(proof.results.map((r) => r.paired)).toEqual([false]);
   });
@@ -292,7 +293,8 @@ describe('a chapter whose saved sentences are in no chapter is refused with its 
     expect(res.body.code).toBe('chapter_analysis_mismatch');
     expect(res.body.error).toContain('chapter 2 ("The Lighthouse")');
     // The advice is to re-analyse that chapter; Start fresh is named only as the heavier alternative.
-    expect(res.body.error).toContain('Re-analyse that chapter to rebuild it');
+    expect(res.body.error).toContain('Re-analyse that chapter from the Generate screen to rebuild it');
+    expect(res.body.chapterId).toBe(2);
     expect(res.body.error).toContain('Start fresh also rebuilds it');
     expect(res.body.error).not.toMatch(/re-parsing discards/i);
     expect(snapshotDisk()).toEqual(before);

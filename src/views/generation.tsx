@@ -277,6 +277,20 @@ const EMPTY_GAPS: Record<number, { message: string }> = {};
    the field is absent from initial state until hydrate runs (#3722). */
 const EMPTY_INSTRUCT: Record<number, Record<number, string>> = {};
 
+/* 409 refusals answered before any job started: nothing ran, so the clicked row reads the sentence as
+   a neutral notice (`refused`), with no "Re-analysis failed" and no analysis gap. #5145 - the three
+   hints / design refusals joined the list: `chapter_analysis_mismatch` is about ANOTHER chapter
+   (`noteMismatchedChapter`), the other two about the book. */
+const REFUSED_BEFORE_RUN_CODES: ReadonlySet<string> = new Set([
+  'subset_in_progress',
+  'main_analysis_running',
+  'chapters_restructuring',
+  'book_busy',
+  'hints_out_of_sync',
+  'chapter_analysis_mismatch',
+  'design_in_progress',
+]);
+
 /* #3435 — an entry still streaming (not ended in an error or a notice). */
 function isSubsetRunning(entry: SubsetProgress | null | undefined): boolean {
   return !!entry && entry.error == null && entry.notice == null;
@@ -933,12 +947,7 @@ export function GenerationView({
       /* #3435 — `main_analysis_running`: the server refused this include
          because the book's main analysis run is live or still stopping; it
          is handled the same way (restore, message on the row). */
-      const isSubsetInProgress =
-        e instanceof AnalysisError &&
-        (e.code === 'subset_in_progress' ||
-          e.code === 'main_analysis_running' ||
-          e.code === 'chapters_restructuring' ||
-          e.code === 'book_busy');
+      const isSubsetInProgress = e instanceof AnalysisError && REFUSED_BEFORE_RUN_CODES.has(e.code);
       /* #3436 — `book_busy`: the include POST itself was refused (409) because
          an analysis is registered for the book. Nothing was started or flipped,
          so it is handled the same way (restore, refusal message on the row). */
@@ -1007,6 +1016,7 @@ export function GenerationView({
           }
         }
         patchSubset(chapterId, { error: (e as Error).message, refused: true });
+        noteMismatchedChapter(e);
         return;
       }
       /* Drop the snapshot on terminal failure — the server-side job
@@ -1112,6 +1122,18 @@ export function GenerationView({
     const entry = subsetByChapter[chapterId];
     if (entry?.origin === 'include') void handleToggleExcluded(chapterId, false, { allowStage1Shrink: true });
     else void handleReanalyse(chapterId, { allowStage1Shrink: true });
+  }
+
+  /* #5145 - a `chapter_analysis_mismatch` refusal names the chapter whose saved analysis does not match
+     its text. A not-yet-rendered row offers no Re-analyse of its own, but a row with an analysis gap
+     does, so the server's sentence goes on the NAMED row as a gap note (the same slice mechanism as
+     a failed analysis; it is also rebuilt from the server's failure records on the next load).
+     Only an included chapter gets one (an excluded row has no gap note). */
+  function noteMismatchedChapter(e: unknown): void {
+    if (!(e instanceof AnalysisError) || e.code !== 'chapter_analysis_mismatch' || e.chapterId === undefined) return;
+    const named = store.getState().chapters.chapters.find((c) => c.id === e.chapterId);
+    if (!named || named.excluded === true || !isOpenBook()) return;
+    dispatch(chaptersActions.setAnalysisGap({ chapterId: e.chapterId, message: e.message }));
   }
 
   function handleIncludeClick(chapterId: number): void {
@@ -1275,13 +1297,7 @@ export function GenerationView({
       /* #3435 — `main_analysis_running` (the main run is live or finishing)
          never started a job either: same handling. #3436 — so does `book_busy` (the book is
          rendering audio): nothing ran, so no "Re-analysis failed" and no gap on the row. */
-      if (
-        e instanceof AnalysisError &&
-        (e.code === 'subset_in_progress' ||
-          e.code === 'main_analysis_running' ||
-          e.code === 'chapters_restructuring' ||
-          e.code === 'book_busy')
-      ) {
+      if (e instanceof AnalysisError && REFUSED_BEFORE_RUN_CODES.has(e.code)) {
         if (ownsSnapshot()) {
           if (priorSnapshot) {
             dispatch(analysisActions.setActiveStream(priorSnapshot));
@@ -1290,6 +1306,7 @@ export function GenerationView({
           }
         }
         patchSubset(chapterId, { error: e.message, refused: true });
+        noteMismatchedChapter(e);
         return;
       }
       /* Drop the snapshot on terminal failure — the server-side job surfaced

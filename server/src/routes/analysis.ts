@@ -198,7 +198,12 @@ import { BOOK_GONE, BookStateUnreadableError, bookJobKinds, peekBook } from '../
 import { busySentence } from '../workspace/busy-sentence.js';
 import { judgeParsePairing } from '../workspace/hints-mismatch.js';
 import { readEditsForHintsCheck, sentencesOf } from '../workspace/hints-proof-io.js';
-import { assertHintsPairWithState, ChapterAnalysisMismatchError, HintsOutOfSyncError } from '../workspace/restructure.js';
+import {
+  assertHintsPairWithState,
+  ChapterAnalysisMismatchError,
+  HintsOutOfSyncError,
+  hintsRefusalBody as hintsErrorBody,
+} from '../workspace/restructure.js';
 import { runBookJob, type BookJobLease } from '../workspace/book-jobs.js';
 import { markAnalysisBusy, clearAnalysisBusy, isDesignBusy, designBusyKind, isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
 import { scanSeriesCharactersForBookId } from '../workspace/series-cast-scan.js';
@@ -5249,7 +5254,7 @@ type StartHintsVerdict =
         | 'fresh'
         | 'main-rule'
         | 'checked'
-        /* #5145 -- a chapter-subset start that re-analyses every chapter whose saved sentences are in no chapter. */
+        /* #5145 -- a chapter-subset start that re-analyses a chapter whose saved sentences are in no chapter. */
         | 'reanalysing-mismatch';
     }
   | { kind: 'refuse'; why: 'count-id' | 'score' | 'displaced-block' }
@@ -5258,12 +5263,16 @@ type StartHintsVerdict =
 
 /** The 409 body for a refused start: the chapter-mismatch refusal carries its own code and text
     (#5145); every other refusal is today's `hints_out_of_sync`. */
-function hintsRefusalBody(verdict: Extract<StartHintsVerdict, { kind: 'refuse' }>): { error: string; code: string } {
-  const e =
+function hintsRefusalBody(verdict: Extract<StartHintsVerdict, { kind: 'refuse' }>): {
+  error: string;
+  code: string;
+  chapterId?: number;
+} {
+  return hintsErrorBody(
     verdict.why === 'chapter-mismatch'
       ? new ChapterAnalysisMismatchError(verdict.chapterId, verdict.chapterTitle)
-      : new HintsOutOfSyncError();
-  return { error: e.message, code: e.code };
+      : new HintsOutOfSyncError(),
+  );
 }
 
 /** #3829 / #3837 -- a START on a book whose hints came from a fresh parse that does not pair with
@@ -5284,9 +5293,11 @@ function hintsRefusalBody(verdict: Extract<StartHintsVerdict, { kind: 'refuse' }
        re-hydrated -- A1), ids 1..n in order on both sides, readable edits, and no stale-evidence
        marker. Else main's count/id rule stands.
     4. A chapter whose saved sentences are in no chapter (`mismatch`, #5145) is refused, except by a
-       chapter-subset start (`reanalyseChapterIds`) whose request covers EVERY such chapter: that
-       re-analysis replaces those chapters' sentences (owner decision 2026-12-04), and the rest of
-       the book pairs. A request that leaves one out is refused naming the first it leaves out.
+       chapter-subset start (`reanalyseChapterIds`) that includes ANY such chapter: that
+       re-analysis replaces that chapter's sentences (owner decision 2026-12-04), and the rest of
+       the book pairs (`judgeParsePairing` has shown it with all of them left out). Every screen
+       sends one chapter, so requiring all of them looped between two invented chapters. A request
+       that includes none is refused naming the first mismatched chapter.
     One lock-free, write-free span: the book is read through `peekBook`, like the `loadState` read in
     the runners, and an unreadable, foreign or vanished state.json fails open. */
 async function parseHintsStartCheck(
@@ -5349,8 +5360,8 @@ async function parseHintsStartCheck(
   if (verdict.kind === 'paired') return { kind: 'proceed', why: 'checked' };
   console.warn(`[analysis] ${JSON.stringify(manuscriptId)}: parse-fallback hints do not pair with state`, verdict);
   if (verdict.kind === 'mismatch') {
-    const chapterId = verdict.chapterIds.find((id) => !opts.reanalyseChapterIds?.has(id));
-    if (chapterId === undefined) return { kind: 'proceed', why: 'reanalysing-mismatch' };
+    if (verdict.chapterIds.some((id) => opts.reanalyseChapterIds?.has(id))) return { kind: 'proceed', why: 'reanalysing-mismatch' };
+    const chapterId = verdict.chapterIds[0]!;
     const chapterTitle = state.chapters.find((c) => c.id === chapterId)?.title ?? '';
     return { kind: 'refuse', why: 'chapter-mismatch', chapterId, chapterTitle };
   }

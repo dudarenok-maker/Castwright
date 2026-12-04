@@ -146,7 +146,13 @@ async function seedBook(
       ],
       chapters: chapters.map((c, i) => ({ id: i + 1, title: String(c.title) })),
     },
-    chapters: {},
+    /* As after a finished run, the cached takes are the saved sentences (the subset persist stitches
+       every chapter's cached take, so a chapter without one would leave the file). */
+    chapters: withChapterCast
+      ? Object.fromEntries(
+          chapters.map((_, i) => [i + 1, sentences.filter((s) => s.chapterId === i + 1).map((s) => ({ ...s, confidence: 0.9 }))]),
+        )
+      : {},
     ...(withChapterCast
       ? {
           chapterCast: Object.fromEntries(
@@ -446,6 +452,7 @@ describe.each(['main', 'subset'] as const)(
     expect(res.status).toBe(409);
     expect(res.body.code).toBe('hints_out_of_sync');
     expect(res.body.error).toMatch(/Re-parse it from the book's menu/);
+    expect(res.body).not.toHaveProperty('chapterId');
   }, 60_000);
 
   /* #5145 -- chapter 2's saved sentences are in no chapter of the book (own 0, alt 0). */
@@ -477,8 +484,9 @@ describe.each(['main', 'subset'] as const)(
     expect(res.body.code).toBe('chapter_analysis_mismatch');
     expect(res.body.error).toContain('chapter 2 ("Prologue")');
     // The advice is to re-analyse the named chapter; Start fresh is the heavier alternative, not the only fix.
-    expect(res.body.error).toContain('Re-analyse that chapter to rebuild it');
+    expect(res.body.error).toContain('Re-analyse that chapter from the Generate screen to rebuild it');
     expect(res.body.error).toContain('Start fresh also rebuilds it');
+    expect(res.body.chapterId).toBe(2);
     expect(res.body.error).not.toMatch(/Re-parse it/);
     expect(readFileSync(statePath).equals(before)).toBe(true);
   }, 60_000);
@@ -519,20 +527,44 @@ describe.each(['main', 'subset'] as const)(
     }
   }, 60_000);
 
-  it.runIf(kind === 'subset')('two invented chapters: a request covering one is refused naming the other, covering both is accepted', async () => {
-    const { manuscriptId } = await seedInvented(`invented-two-${kind}`, [2, 3]);
+  it.runIf(kind === 'subset')('two invented chapters: a request including either is accepted and each re-analysis repairs only its own chapter', async () => {
+    const { manuscriptId, bookDir } = await seedInvented(`invented-two-${kind}`, [2, 3]);
     const { removeManuscript } = await import('../store/manuscripts.js');
     removeManuscript(manuscriptId);
     const app = await analysisApp();
-    const partial = await start(app, manuscriptId, {}, [2]);
-    expect(partial.status).toBe(409);
-    expect(partial.body.code).toBe('chapter_analysis_mismatch');
-    expect(partial.body.error).toContain('chapter 3 ("Epilogue")');
-    expect(partial.body.error).not.toContain('chapter 2 (');
-    const both = await start(app, manuscriptId, {}, [3, 2]);
-    expect(both.body?.code).not.toBe('chapter_analysis_mismatch');
-    expect(both.status).toBe(200);
-  }, 60_000);
+    const textsOf = (id: number) => editsOf(bookDir).filter((s) => s.chapterId === id).map((s) => s.text);
+    const invented = (n: number) => [`Invented sentence number ${n} the model made up entirely.`];
+    // A request including neither is refused, naming the first mismatched chapter.
+    const none = await start(app, manuscriptId, {}, [1]);
+    expect(none.status).toBe(409);
+    expect(none.body.code).toBe('chapter_analysis_mismatch');
+    expect(none.body.chapterId).toBe(2);
+    expect(none.body.error).toContain('chapter 2 ("Prologue")');
+    // One screen sends one chapter: [2] is accepted although chapter 3 is also invented ...
+    const first = await start(app, manuscriptId, {}, [2]);
+    expect(first.body?.code).not.toBe('chapter_analysis_mismatch');
+    expect(first.status).toBe(200);
+    // ... it replaced chapter 2's sentences and left chapter 3's exactly as they were.
+    expect(textsOf(2)).toEqual([lineFor(2)]);
+    expect(textsOf(3)).toEqual(invented(3));
+    removeManuscript(manuscriptId);
+    // Chapter 3 is still named to a request that includes neither it nor a mismatched chapter.
+    for (const ids of [[2], [1]]) {
+      const left = await start(app, manuscriptId, {}, ids);
+      expect(left.status).toBe(409);
+      expect(left.body.chapterId).toBe(3);
+      expect(left.body.error).toContain('chapter 3 ("Epilogue")');
+    }
+    const second = await start(app, manuscriptId, {}, [3]);
+    expect(second.body?.code).not.toBe('chapter_analysis_mismatch');
+    expect(second.status).toBe(200);
+    expect(textsOf(3)).toEqual([lineFor(3)]);
+    // The book pairs again.
+    removeManuscript(manuscriptId);
+    const paired = await start(app, manuscriptId, {}, [1]);
+    expect(paired.body?.code).not.toBe('chapter_analysis_mismatch');
+    expect(paired.status).toBe(200);
+  }, 120_000);
 
   it.runIf(kind === 'subset')('an invented chapter plus a really shifted one is still hints_out_of_sync when the request covers the invented chapter', async () => {
     const { manuscriptId } = await seedBook(
