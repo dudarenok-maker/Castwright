@@ -87,6 +87,7 @@
 - **Installing Qwen or Whisper from the app now works on installs that were updated in-app.** On those installs the install buttons could not find the voice engine setup and failed, and Castwright could misjudge what was already installed, including the first-time setup checklist wrongly calling a healthy voice engine runtime incomplete. They now look in the right place.
 - **The clone-a-voice step looks like the rest of the app.** Its tabs, fields and buttons are properly styled and easy to tap, and choosing your own voice now asks you to confirm that it is yours and that you consent. My voices now says "Own voice", "Family member" or "Child, as guardian" in plain words. The microphone now switches off if you change tab or close the wizard while recording, and pressing Record again while it is still starting does nothing.
 - **On small phones, the generation queue is in the menu now.** The queue button could slip off the side of the screen while a whole book was generating, so tap Generation queue in the menu to open it.
+- **Books whose dialogue uses a plain hyphen instead of a long dash now get the same check for speakers the analysis missed.** If a converted book opens its spoken lines with a plain hyphen, a character who clearly speaks can still be spotted as missing from the cast; a hyphen inside a word never counts.
 
 # Castwright 1.15.0
 

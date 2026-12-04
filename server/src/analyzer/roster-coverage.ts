@@ -171,6 +171,48 @@ const QUOTE_CHARS = /[\u0022\u201C\u201D]/;
 // QUOTE_CHARS_WIDE (es/ru/fr/de): + \u201E (German low), \u00AB \u00BB (guillemets), \u2014 \u2013 (dashes).
 const QUOTE_CHARS_WIDE = /[\u0022\u201C\u201D\u201E\u00AB\u00BB\u2014\u2013]/;
 
+/* #4982 (owner decision 2026-12-04): Calibre conversions write `- Text` where
+   the source used `— Text`; the only dialogue mark near a speaker tag in such
+   a line was that ASCII hyphen, which QUOTE_CHARS_WIDE does not count, so a
+   single-hit tagged speaker there failed the quote-adjacency gate. A plain
+   hyphen now counts as a quote mark ONLY where it opens a line or paragraph —
+   everything between the previous newline (or start of text) and the hyphen
+   is whitespace. A hyphen inside a word (северо-запад) or mid-sentence stays
+   ignored, and English (QUOTE_CHARS, P-1 byte-identity) is untouched. */
+function hasLineOpeningHyphen(body: string, start: number, end: number): boolean {
+  for (let i = start; i < end && i < body.length; i++) {
+    if (body.charCodeAt(i) !== 0x2d) continue; // ASCII '-'
+    // Line context is read from the WHOLE body, never the proximity window
+    // slice, so the quoteProximityChars clamp cannot fake "start of text"
+    // for a hyphen further into the window than the clamp reaches.
+    let opensLine = true;
+    for (let j = i - 1; j >= 0; j--) {
+      if (body[j] === '\n') break;
+      if (!/\s/.test(body[j])) {
+        opensLine = false;
+        break;
+      }
+    }
+    if (opensLine) return true;
+  }
+  return false;
+}
+
+/** Quote-adjacency shared by both coverage walks: the language's quote glyphs
+    within the ±quoteProximityChars window, plus — for the wide (es/ru/fr/de)
+    set only — a line-opening ASCII hyphen (#4982). English keeps its
+    historical narrow-set behaviour, unchanged. */
+function tagIsQuoteAdjacent(
+  body: string,
+  start: number,
+  end: number,
+  quoteChars: RegExp,
+  hyphenDialogue: boolean,
+): boolean {
+  if (quoteChars.test(body.slice(start, end))) return true;
+  return hyphenDialogue && hasLineOpeningHyphen(body, start, end);
+}
+
 /** A grammar's language sentence-opener stopwords as a Set (es/ru/fr/de). Empty
     for en (no g.stopwords) so the English path stays byte-identical — the loop
     still applies the existing isStopword() de-pluralization predicate first. */
@@ -221,7 +263,13 @@ export function validateRosterCoverage(
       if (roster.has(key)) continue;
       const start = Math.max(0, m.index - t.quoteProximityChars);
       const end = Math.min(body.length, m.index + m[0].length + t.quoteProximityChars);
-      const adjacent = quoteChars.test(body.slice(start, end));
+      const adjacent = tagIsQuoteAdjacent(
+        body,
+        start,
+        end,
+        quoteChars,
+        quoteChars === QUOTE_CHARS_WIDE,
+      );
       const prev = candidates.get(key);
       if (prev) {
         prev.tagCount += 1;
@@ -371,7 +419,13 @@ export function validateAttributionCoverage(
       if (id === 'narrator' || id.startsWith('unknown-')) continue; // buckets never flag
       const start = Math.max(0, m.index - t.quoteProximityChars);
       const end = Math.min(body.length, m.index + m[0].length + t.quoteProximityChars);
-      const adjacent = quoteChars.test(body.slice(start, end));
+      const adjacent = tagIsQuoteAdjacent(
+        body,
+        start,
+        end,
+        quoteChars,
+        quoteChars === QUOTE_CHARS_WIDE,
+      );
       const prev = candidates.get(id);
       if (prev) {
         prev.tagCount += 1;

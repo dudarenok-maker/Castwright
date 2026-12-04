@@ -355,6 +355,34 @@ describe('roster guard — localized detection (es/ru/fr/de) #1051', () => {
     const res = validateRosterCoverage(body, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
     expect(res.missingSpeakers.map((s) => s.name)).toContain('Бруно');
   });
+  it('flags a single-hit Russian speaker in line-opening hyphen dialogue (#4982)', () => {
+    // Calibre-conversion shape: the line-opening `-` is the only dialogue
+    // mark near the tag, so the single-hit adjacency gate needs it to count.
+    const body = 'Мара помолчала весь вечер.\n- Не так уж это и просто, - сказал Бруно.';
+    const res = validateRosterCoverage(body, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
+    expect(res.missingSpeakers.map((s) => s.name)).toContain('Бруно');
+  });
+  it('does NOT count an in-word or mid-sentence hyphen as quote-adjacent (#4982)', () => {
+    // The same single-hit shape, but the only `-` sits inside a word
+    // (северо-запад) or mid-sentence — neither is a dialogue mark, so the
+    // single hit stays suppressed by the quote-adjacency gate.
+    const inWord = 'Бруно сказал, что идти нужно на северо-запад, и путь длинен.';
+    const res1 = validateRosterCoverage(inWord, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
+    expect(res1.missingSpeakers.map((s) => s.name)).not.toContain('Бруно');
+    const midSentence = 'Он помолчал - и Бруно сказал, что всё иначе.';
+    const res2 = validateRosterCoverage(midSentence, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
+    expect(res2.missingSpeakers.map((s) => s.name)).not.toContain('Бруно');
+  });
+  it('«Темный»/«Тёмный» are not stoplisted and stay flaggable as role speakers (#4982)', () => {
+    // Owner decision 2026-12-04: like the safe tier's treatment of «Тёмный
+    // маг» as a faction role (fold-minor-cast.test.ts:985-991), the dark-one
+    // epithet can be a real speaker and must never join RU_STOPWORDS — if it
+    // did, these tags would be suppressed and this test would go red.
+    const body = '— Правило простое, — сказал Тёмный магу. — Запомни его, — сказал Темный.';
+    const res = validateRosterCoverage(body, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
+    expect(res.missingSpeakers.map((s) => s.name)).toContain('Тёмный');
+    expect(res.missingSpeakers.map((s) => s.name)).toContain('Темный');
+  });
 });
 
 describe('validateAttributionCoverage — localized half-state (es/ru) #1051', () => {
