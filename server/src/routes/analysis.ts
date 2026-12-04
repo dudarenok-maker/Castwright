@@ -105,7 +105,7 @@ import {
   type CachePatch,
   type ChapterErrorRecord,
 } from '../store/analysis-cache.js';
-import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
+import { refreshCacheFromSavedEdits } from '../store/analysis-cache-rebuild.js';
 import {
   deleteAnalysisState,
   deleteSubsetAnalysisState,
@@ -9842,15 +9842,13 @@ async function runSubsetAnalyzerJobBody(
        replaced by this run's own takes below. The edits are one file read and the cache op
        takes its own lock, so no book lock is needed (generation calls it the same way). */
     if (cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
-      /* As generation: with no saved sentences the overlay would drop every cached take. */
-      const editsPath = manuscriptEditsJsonPath(loadDir);
-      const saved = await readJson<{ sentences?: unknown[] }>(editsPath).catch(() => null);
-      if (Array.isArray(saved?.sentences) && saved.sentences.length > 0) {
-        await refreshCacheFromEdits(loadState, editsPath, {
-          excludedChapterIds: loadState.chapters.filter((c) => c.excluded).map((c) => c.id),
-        }).catch((e) => console.error('[analysis-subset] refresh cache from edits failed', e));
-        cache.chapters = (await loadAnalysisCache(manuscriptId)).chapters;
-      }
+      const outcome = await refreshCacheFromSavedEdits(loadState, loadDir, {
+        excludedChapterIds: loadState.chapters.filter((c) => c.excluded).map((c) => c.id),
+      }).catch((e) => {
+        console.error('[analysis-subset] refresh cache from edits failed', e);
+        return 'no-edits' as const;
+      });
+      if (outcome === 'rebuilt') cache.chapters = (await loadAnalysisCache(manuscriptId)).chapters;
     }
     const cachedChapters = cache.chapters ?? {};
     /* The subset route serves two flows: (a) un-exclude an
