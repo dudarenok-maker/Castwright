@@ -468,6 +468,11 @@ test('stepTouchedByDiff: a start-app.ps1 / stop-app.ps1 diff matches test:script
   }
 });
 
+test('stepTouchedByDiff: a run-golden-tests.ps1 diff matches test:scripts via extraFiles (Pester pins and runs the runner at runtime, #5007)', () => {
+  const f = 'server/tts-sidecar/run-golden-tests.ps1';
+  assert.equal(stepTouchedByDiff(stepByName['test:scripts'], [f]), true, f);
+});
+
 test('stepTouchedByDiff: a hook-script diff matches test:hooks via extraFiles', () => {
   const diff = ['scripts/validate-commit-msg.mjs'];
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], diff), true);
