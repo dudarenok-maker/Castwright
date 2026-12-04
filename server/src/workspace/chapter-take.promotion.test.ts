@@ -271,9 +271,13 @@ describe('reconcileSlug step 6: R3-5 promotion', () => {
   it('the boot fsck ends an m4a book with the previous take live and stamped, and no journal', async () => {
     const book = seed(previousA());
 
-    await fsck.fsckAllBooks();
+    const result = await fsck.fsckAllBooks();
 
     expectAIsLive(book);
+    /* A boot promotion is reported, so index.ts logs it. */
+    expect(result.recovered).toEqual([
+      { audioRoot: book.audio, slug: SLUG, action: 'promoted-previous-to-live' },
+    ]);
   });
 });
 
@@ -387,7 +391,7 @@ describe("the promotion's dropEntry (R6-8)", () => {
     seedEntry(book);
     failWrite.revisions = true;
 
-    await expect(fsck.fsckAllBooks()).resolves.toEqual({ recovered: [], errors: [] });
+    await expect(fsck.fsckAllBooks()).resolves.toEqual({ recovered: [] });
 
     expect(journalPhases(book)).toEqual(['stamp']);
     expect(revisionsOnDisk(book).ids).toEqual(['r1']);

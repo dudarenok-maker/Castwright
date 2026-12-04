@@ -93,8 +93,7 @@ const SEGMENTS = JSON.stringify({ synthesizedAt: AT, durationSec: 30, modelKey: 
 
 async function run(slugs: string[]): Promise<void> {
   seedState(slugs);
-  const result = await fsck.fsckAllBooks();
-  expect(result.errors).toEqual([]);
+  await fsck.fsckAllBooks();
 }
 
 /** The journalled promotion's whole outcome for one chapter. */
@@ -187,10 +186,8 @@ describe('boot fsck on half-preserved takes', () => {
     expect(journals()).toEqual([]);
   });
 
-  it('returns an empty result on a non-existent audio root (fire-and-forget safe)', async () => {
-    const result = await fsck.fsckOrphanAudio(join(workRoot, 'does-not-exist'));
-    expect(result.recovered).toEqual([]);
-    expect(result.errors).toEqual([]);
+  it('returns an empty result when there is no book on disk (fire-and-forget safe)', async () => {
+    await expect(fsck.fsckAllBooks()).resolves.toEqual({ recovered: [] });
   });
 
   it('handles multiple orphans in a single boot without crosstalk', async () => {

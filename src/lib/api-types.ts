@@ -2011,7 +2011,7 @@ export interface paths {
          *     `reviewOutcome: 'failed'` (its take was preserved but no entry was recorded). Busy check first, then the chapter lookups.
          *     409 `has_revision` when revisions.json holds a pending entry for the
          *     chapter (read lock-free — a guard, not a fence). Never writes
-         *     revisions.json. Serialised per chapter with accept/reject.
+         *     revisions.json. Serialised with accept/reject by the book's operation lock.
          */
         post: operations["restorePreviousUnrecorded"];
         delete?: never;
@@ -2410,10 +2410,12 @@ export interface paths {
         put?: never;
         /**
          * Reject a pending A/B revision — restore the earlier take (plan 285)
-         * @description One request runs the audio step (promote `.previous.*` over the live
-         *     names — today's code) and then records the outcome. The JSON is
-         *     untouched when the request is refused as busy, finds no `.previous`, or
-         *     the audio step throws. Called by the client (plan 286).
+         * @description One request runs the audio step (restore the previous take over the live
+         *     one and stamp state.json from it) and then records `rejected`. A retry
+         *     after a restore that already ran (the previous take is already live)
+         *     records `rejected` with no audio step. The JSON is untouched when the
+         *     request is refused as busy, finds no `.previous`, or the audio step
+         *     throws. Called by the client (plan 286).
          */
         post: operations["rejectRevision"];
         delete?: never;

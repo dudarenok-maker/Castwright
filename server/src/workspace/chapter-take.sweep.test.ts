@@ -599,7 +599,7 @@ describe('the boot fsck', () => {
     await inSpan(book, (h) => take.writeTakeJournal(h, SLUG, journal('installed')));
     faults.stamp = fsError('EBUSY');
 
-    await expect(fsck.fsckAllBooks()).resolves.toMatchObject({ errors: [] });
+    await expect(fsck.fsckAllBooks()).resolves.toMatchObject({ recovered: [] });
 
     expect(has(book, JOURNAL_NAME)).toBe(true);
     expect(has(book, `${SLUG}.mp3.stale`)).toBe(true);

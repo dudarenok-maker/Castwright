@@ -38,10 +38,9 @@ import { BOOKS_ROOT, audioDir, bookDirByDisplay, stateJsonPath } from './paths.j
 import { readStateJsonWithRecovery } from './state-migrate.js';
 
 export interface FsckOrphanAudioResult {
-  /** Per-(audioRoot, slug) entry that the fsck recovered or repaired itself.
-      Always empty since R3-5's promotion moved into `reconcileSlug`. */
+  /** Per-(audioRoot, slug) entry whose previous take the fsck promoted (R3-5, by
+      `reconcileSlug`'s step 6). A failure is logged, never reported here. */
   recovered: Array<{ audioRoot: string; slug: string; action: FsckAction }>;
-  errors: Array<{ audioRoot: string; slug: string; action: FsckAction; message: string }>;
 }
 
 export type FsckAction = 'promoted-previous-to-live';
@@ -53,22 +52,14 @@ async function reconcileForFsck(
   handle: AnyBookHandle,
   slug: string,
   opts: { listing: TakeJournalListing; migrate?: boolean },
-): Promise<void> {
+): ReturnType<typeof reconcileSlug> {
   try {
-    await reconcileSlug(handle, slug, opts);
+    return await reconcileSlug(handle, slug, opts);
   } catch (err) {
     if (!(err instanceof TakeJournalConflictError)) throw err;
     if ((await quarantineConflictingJournals(handle, slug)) === null) throw err;
-    await reconcileForFsck(handle, slug, { ...opts, listing: await listTakeJournals(handle) });
+    return reconcileForFsck(handle, slug, { ...opts, listing: await listTakeJournals(handle) });
   }
-}
-
-/** The per-audio-root step of the fsck. It has nothing left to do: its one
-    rename, the unjournalled promotion of a lone previous take, is now
-    `reconcileSlug`'s step 6, which `fsckAllBooks` runs on every chapter slug.
-    Never throws. */
-export async function fsckOrphanAudio(_audioRoot: string): Promise<FsckOrphanAudioResult> {
-  return { recovered: [], errors: [] };
 }
 
 /** File count and total bytes under `audio/.orphaned/`, recursively, or `null`
@@ -110,9 +101,8 @@ export function orphanedSummary(audioRoot: string): { files: number; bytes: numb
     aggregated report so the caller can log a summary. */
 export async function fsckAllBooks(): Promise<FsckOrphanAudioResult> {
   const recovered: FsckOrphanAudioResult['recovered'] = [];
-  const errors: FsckOrphanAudioResult['errors'] = [];
 
-  if (!existsSync(BOOKS_ROOT)) return { recovered, errors };
+  if (!existsSync(BOOKS_ROOT)) return { recovered };
 
   const safeReaddir = (p: string): string[] => {
     try {
@@ -157,7 +147,10 @@ export async function fsckAllBooks(): Promise<FsckOrphanAudioResult> {
             }
             for (const slug of slugs) {
               try {
-                await reconcileForFsck(handle, slug, { listing });
+                const { promoted } = await reconcileForFsck(handle, slug, { listing });
+                if (promoted) {
+                  recovered.push({ audioRoot: audioDir(handle.bookDir), slug, action: 'promoted-previous-to-live' });
+                }
               } catch (err) {
                 console.warn(`[fsck-orphan-audio] reconcile failed for ${slug}; continuing`, err);
               }
@@ -184,9 +177,6 @@ export async function fsckAllBooks(): Promise<FsckOrphanAudioResult> {
             for (const slug of leftovers) {
               if (!slugs.includes(slug)) await sweepSlug(handle, slug, afterReplay);
             }
-            const result = await fsckOrphanAudio(audioDir(handle.bookDir));
-            recovered.push(...result.recovered);
-            errors.push(...result.errors);
             const orphaned = orphanedSummary(audioDir(handle.bookDir));
             if (orphaned) {
               console.log(
@@ -201,5 +191,5 @@ export async function fsckAllBooks(): Promise<FsckOrphanAudioResult> {
     }
   }
 
-  return { recovered, errors };
+  return { recovered };
 }
