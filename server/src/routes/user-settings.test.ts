@@ -192,6 +192,38 @@ describe('user-settings router', () => {
     expect(res.body).not.toHaveProperty('schemaVersion');
   });
 
+  it('GET reports the address a blank sidecarUrl resolves to (#2639)', async () => {
+    vi.stubEnv('LOCAL_TTS_URL', '');
+    vi.stubEnv('LOCAL_TTS_PORT', '9110');
+
+    const res = await request(app).get('/api/user/settings');
+
+    expect(res.body.sidecarUrl).toBeNull();
+    expect(res.body.resolvedSidecarUrl).toBe('http://127.0.0.1:9110');
+  });
+
+  it('PUT and the next GET report a chosen sidecarUrl as resolvedSidecarUrl (#2639)', async () => {
+    vi.stubEnv('LOCAL_TTS_URL', '');
+    vi.stubEnv('LOCAL_TTS_PORT', '9110');
+
+    const put = await request(app)
+      .put('/api/user/settings')
+      .send({ sidecarUrl: 'http://192.168.1.20:9000' });
+    const get = await request(app).get('/api/user/settings');
+
+    expect(put.body.resolvedSidecarUrl).toBe('http://192.168.1.20:9000');
+    expect(get.body.resolvedSidecarUrl).toBe('http://192.168.1.20:9000');
+  });
+
+  it('resolvedSidecarUrl drops the stored trailing slash of the factory address (#2639)', async () => {
+    vi.stubEnv('LOCAL_TTS_URL', '');
+    vi.stubEnv('LOCAL_TTS_PORT', '9110');
+
+    const res = await request(app).put('/api/user/settings').send({ sidecarUrl: 'http://localhost:9000' });
+
+    expect(res.body.resolvedSidecarUrl).toBe('http://localhost:9000');
+  });
+
   it('PUT drops secret-shaped fields — the API key never reaches disk', async () => {
     const res = await request(app).put('/api/user/settings').send({
       displayName: 'Phisher',
