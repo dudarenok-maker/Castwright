@@ -106,6 +106,10 @@ export interface VramBlockerHealth {
       wait (for Coqui and Kokoro, see `blockedOpIsRender` for the refused op
       being the repair's own synth). Only read alongside `generationActive`. */
   repairOnly?: boolean;
+  /** #5162 — how many splices/QA repairs are registered. The Kokoro Stop
+      exception below needs exactly 1 (the refused one itself); absent or more
+      keeps the wait wording. */
+  repairCount?: number;
   /** #4066 — the blocked op is that render's own synth call, so the render is
       the one asking for capacity and is never named as what holds the Qwen
       model. Kokoro still gets the wait remedy during a render, except when
@@ -156,9 +160,11 @@ export function describeVramBlockers(health: VramBlockerHealth): VramBlocker[] {
          the same "never advise a destructive action" rule as Coqui above.
          Exception (#5162): a splice/QA repair's own refused synth, with nothing
          else known in flight, must not be told to wait for itself (see the
-         header for the chapter-gap residue). */
+         header for the chapter-gap residue). Only when it is the ONLY repair
+         registered: a second one (another chapter or book) may be using this
+         Kokoro, so Stop would kill its line — keep the wait. */
       remedy:
-        health.generationActive && !(health.repairOnly && health.blockedOpIsRender)
+        health.generationActive && !(health.repairOnly && health.repairCount === 1 && health.blockedOpIsRender)
           ? inUseWait
           : health.kokoroPreload
             ? 'Turn off "Preload Kokoro at startup" in settings.'

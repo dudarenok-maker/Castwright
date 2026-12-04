@@ -152,7 +152,14 @@ describe('describeVramBlockers', () => {
   });
 
   it('#5162: a splice/QA repair whose own synth is refused names Kokoro and its remedy, not a wait for itself', () => {
-    const own = { kokoroLoaded: true, kokoroDevice: 'cuda', generationActive: true, repairOnly: true, blockedOpIsRender: true };
+    const own = {
+      kokoroLoaded: true,
+      kokoroDevice: 'cuda',
+      generationActive: true,
+      repairOnly: true,
+      repairCount: 1,
+      blockedOpIsRender: true,
+    };
     for (const kokoroPreload of [false, undefined]) {
       const out = describeVramBlockers({ ...own, kokoroPreload });
       expect(out).toHaveLength(1);
@@ -164,6 +171,16 @@ describe('describeVramBlockers', () => {
       'Turn off "Preload Kokoro at startup" in settings.',
     );
     expect(describeVramBlockers({ ...own, kokoroDevice: 'cpu' })).toEqual([]);
+  });
+
+  it('#5162: with a second repair also in flight, the refused repair is told to wait, never to Stop Kokoro', () => {
+    const own = { kokoroLoaded: true, kokoroDevice: 'cuda', generationActive: true, repairOnly: true, blockedOpIsRender: true };
+    for (const repairCount of [2, undefined]) {
+      const out = describeVramBlockers({ ...own, repairCount });
+      expect(out).toHaveLength(1);
+      expect(out[0].remedy).toMatch(/repair is in progress.*wait for it to finish/);
+      expect(out[0].remedy).not.toContain('Stop Kokoro');
+    }
   });
 
   it('#5000: lists Coqui first, then Kokoro, when both are resident', () => {

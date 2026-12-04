@@ -1404,6 +1404,7 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     engine?: string;
     isRenderSynth?: boolean;
     repairOnly?: boolean;
+    repairCount?: number;
   }): Promise<string> {
     setProbeSidecarHealthProvider(async () => opts.health);
     const err = await withCapacityRetry(async () => noCapacityResponse(6_144, 'cuda:0'), {
@@ -1416,7 +1417,7 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
       isKokoroPreloadOn: () => opts.kokoroPreload,
       isGenerationKnownActive: () => opts.generationActive,
       ...(opts.isRenderSynth ? { isRenderSynth: true } : {}),
-      ...(opts.repairOnly ? { isRepairOnlyKnownActive: () => true } : {}),
+      ...(opts.repairOnly ? { isRepairOnlyKnownActive: () => true, inFlightRepairCount: () => opts.repairCount ?? 1 } : {}),
       pollMs: 0,
       maxAttempts: 2,
     }).catch((e: unknown) => e);
@@ -1503,6 +1504,19 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     });
     expect(msg).toMatch(/Kokoro is loaded — Press "Stop Kokoro"/);
     expect(msg).not.toContain('repair is in progress');
+  });
+
+  it('#5162: with two repairs registered, the refused repair is told to wait, not to Stop the Kokoro the other uses', async () => {
+    const msg = await giveUpMessage({
+      health: { kokoroLoaded: true, devices: { kokoro: 'cuda' } },
+      kokoroPreload: false,
+      generationActive: true,
+      isRenderSynth: true,
+      repairOnly: true,
+      repairCount: 2,
+    });
+    expect(msg).toContain('A chapter repair is in progress');
+    expect(msg).not.toContain('Stop Kokoro');
   });
 
   it('keeps the Preload Kokoro remedy when the setting really is on', async () => {
