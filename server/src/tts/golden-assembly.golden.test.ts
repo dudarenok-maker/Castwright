@@ -258,7 +258,7 @@ async function runPipeline(target: number): Promise<Artifacts> {
   process.env.AUDIO_LOUDNORM_TARGET = String(target);
   try {
     const [{ finalizeChapterAudioWrite }, { makeBookId }] = await Promise.all([
-      import('../audio/finalize-chapter-write.js'),
+      import('../test-utils/finalize-chapter-audio-write.js'),
       import('../workspace/paths.js'),
     ]);
     const bookId = makeBookId(AUTHOR, SERIES, TITLE);

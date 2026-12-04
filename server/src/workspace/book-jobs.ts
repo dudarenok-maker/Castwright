@@ -26,7 +26,7 @@ import {
   BOOK_GONE,
   __addBookJobToken,
   bookJobKinds,
-  withBookOp,
+  withBookOpRetry,
   type BookJobKind,
 } from './book-op-lock.js';
 import type { BookStateJson } from './scan.js';
@@ -45,6 +45,7 @@ export interface BookJobLease {
  *
  *  1. Under `withBookOp`, adds a unique token for `(bookId, kind)` (for `analysis`,
  *     once a pending restructure journal is consumed; a failure to consume rejects).
+ *     A pre-entry acquisition timeout is retried (`withBookOpRetry`, #4320 R4-10).
  *  2. Releases book-op.
  *  3. Invokes `fn(lease)` inside an `async` wrapper whose `finally` releases the
  *     token -- so a SYNCHRONOUS throw or an early return is still released.
@@ -52,8 +53,9 @@ export interface BookJobLease {
  *     `fn`'s promise settles and the token has been released.
  *
  *  A gone book resolves to `BOOK_GONE` (fn never called, nothing registered). A
- *  timed-out registration rethrows the curated contention error. `done` already
- *  has a no-op catch attached, so an un-awaited rejection is not "unhandled".
+ *  registration that times out three times rethrows the curated contention error.
+ *  `done` already has a no-op catch attached, so an un-awaited rejection is not
+ *  "unhandled".
  *
  *  `refuseIfLive` (#3436): when a job of that kind is already registered for the book, nothing
  *  is registered, `fn` never runs, and the result is `{ busy }` carrying the kinds then
@@ -66,7 +68,7 @@ export async function runBookJob<T, R extends BookJobKind | undefined = undefine
   opts: { hintDir?: string; timeoutMs?: number; refuseIfLive?: R } = {},
 ): Promise<typeof BOOK_GONE | { done: Promise<T> } | (R extends BookJobKind ? { busy: BookJobKind[] } : never)> {
   const { refuseIfLive, ...lockOpts } = opts;
-  const registered = await withBookOp(
+  const registered = await withBookOpRetry(
     bookId,
     async (book) => {
       const live = bookJobKinds(bookId);

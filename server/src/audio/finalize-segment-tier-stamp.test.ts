@@ -1,12 +1,12 @@
 /* #4225 — each segments-file entry records the model key its own audio was rendered under. A write
    stamps only the segments it re-synthesised; every other segment keeps its stamp (or its absence)
-   verbatim. Driven through the real finalizeChapterAudioWrite. */
+   verbatim. Driven through the real prepare and commit (test-utils/finalize-chapter-audio-write). */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { finalizeChapterAudioWrite } from './finalize-chapter-write.js';
+import { finalizeChapterAudioWrite } from '../test-utils/finalize-chapter-audio-write.js';
 import { castJsonPath, makeBookId } from '../workspace/paths.js';
 import type { TtsModelKey } from '../tts/index.js';
 import type { ChapterSegment } from '../tts/synthesise-chapter.js';

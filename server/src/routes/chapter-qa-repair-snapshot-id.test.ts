@@ -106,52 +106,6 @@ vi.mock('../store/analysis-cache-rebuild.js', () => ({
   refreshCacheFromEdits: vi.fn(async () => 'rebuilt'),
 }));
 
-vi.mock('../audio/finalize-chapter-write.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../audio/finalize-chapter-write.js')>();
-  return {
-    ...real,
-    finalizeChapterAudioWrite: vi.fn(async () => ({
-      durationSec: 2.0,
-      segmentCount: 2,
-      audioPath: '/fake/path.mp3',
-    })),
-  };
-});
-
-vi.mock('../audio/splice-chapter.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../audio/splice-chapter.js')>();
-  return {
-    ...real,
-    spliceChapterSegments: vi.fn(() => ({
-      pcm: tone(2.0, 12000),
-      sampleRate: SR,
-      durationSec: 2.0,
-      segments: [],
-    })),
-  };
-});
-
-vi.mock('../audio/build-synth-replacement.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../audio/build-synth-replacement.js')>();
-  return {
-    ...real,
-    buildSynthReplacements: vi.fn(async (opts: {
-      segments: unknown[];
-      targetIndices: number[];
-      chapterSampleRate: number;
-      synth: (seg: unknown) => Promise<{ pcm: Buffer; sampleRate: number }>;
-    }) => {
-      const results = [];
-      for (const idx of opts.targetIndices) {
-        const seg = opts.segments[idx];
-        const result = await opts.synth(seg);
-        results.push({ segmentIndex: idx, ...result });
-      }
-      return results;
-    }),
-  };
-});
-
 // embedSegment — cosine controlled per-test via `embedCosine`. [1,0,...] gives
 // cosine 1.0 against the fixture centroid ([1,0,...]); [0,1,...] gives 0.0.
 let embedCosine: 'high' | 'low' = 'low';

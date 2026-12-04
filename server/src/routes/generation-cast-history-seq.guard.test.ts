@@ -5,7 +5,7 @@
    Every other untested scenario in this branch degrades TOWARD 'unknown' on
    a regression, which lists — noisy but safe. This one does not: `seq`
    climbs monotonically, so a re-read (`castHistorySeq: (await
-   loadCastIdHistory(bookDir)).seq ?? 0` at the `finalizeChapterAudioWrite`
+   loadCastIdHistory(bookDir)).seq ?? 0` at the `prepareChapterAudio`
    call, instead of reading the `castIdHistory` const loaded once at the top
    of the handler) would read as MORE current, not less. If a retirement
    lands mid-render, the re-read stamps the render at the retirement's OWN
@@ -153,10 +153,10 @@ describe('guard 6 — the full-render castHistorySeq stamp reads the loaded hist
   });
 
   it('stamps castHistorySeq from the castIdHistory binding, not a fresh read', () => {
-    const args = callArgsText(renderBody, 'finalizeChapterAudioWrite');
-    expect(args, 'finalizeChapterAudioWrite call not found in the render body').not.toBeNull();
+    const args = callArgsText(renderBody, 'prepareChapterAudio');
+    expect(args, 'prepareChapterAudio call not found in the render body').not.toBeNull();
     const value = propertyValueText(args!, 'castHistorySeq');
-    expect(value, 'castHistorySeq property not found on the finalizeChapterAudioWrite call').not.toBeNull();
+    expect(value, 'castHistorySeq property not found on the prepareChapterAudio call').not.toBeNull();
     expect(value!.startsWith('castIdHistory')).toBe(true);
     expect(value).not.toMatch(/loadCastIdHistory/);
   });
@@ -169,7 +169,7 @@ describe('guard 6 — the full-render castHistorySeq stamp reads the loaded hist
     const violating = `
       generationRouter.post('/:bookId/generation', async (req, res) => {
         const castIdHistory = await loadCastIdHistory(bookDir);
-        const { audioQa } = await finalizeChapterAudioWrite({
+        const { audioQa } = await prepareChapterAudio({
           bookId,
           castHistorySeq: (await loadCastIdHistory(bookDir)).seq ?? 0,
         });
@@ -181,7 +181,7 @@ describe('guard 6 — the full-render castHistorySeq stamp reads the loaded hist
     expect(body.match(/loadCastIdHistory\(/g)?.length ?? 0).not.toBe(1);
 
     // Axis 2: the stamped expression no longer starts with the bare binding.
-    const args = callArgsText(body, 'finalizeChapterAudioWrite')!;
+    const args = callArgsText(body, 'prepareChapterAudio')!;
     const value = propertyValueText(args, 'castHistorySeq')!;
     expect(value.startsWith('castIdHistory')).toBe(false);
   });
@@ -190,7 +190,7 @@ describe('guard 6 — the full-render castHistorySeq stamp reads the loaded hist
     const clean = `
       generationRouter.post('/:bookId/generation', async (req, res) => {
         const castIdHistory = await loadCastIdHistory(bookDir);
-        const { audioQa } = await finalizeChapterAudioWrite({
+        const { audioQa } = await prepareChapterAudio({
           bookId,
           castHistorySeq: castIdHistory.seq ?? 0,
         });
@@ -198,7 +198,7 @@ describe('guard 6 — the full-render castHistorySeq stamp reads the loaded hist
     `;
     const body = blankOutOpaque(extractRouteHandlerBody(clean, ROUTE));
     expect(body.match(/loadCastIdHistory\(/g)?.length ?? 0).toBe(1);
-    const args = callArgsText(body, 'finalizeChapterAudioWrite')!;
+    const args = callArgsText(body, 'prepareChapterAudio')!;
     const value = propertyValueText(args, 'castHistorySeq')!;
     expect(value.startsWith('castIdHistory')).toBe(true);
   });
@@ -209,7 +209,7 @@ describe('guard 6 — the full-render castHistorySeq stamp reads the loaded hist
         // const x = await loadCastIdHistory(bookDir);
         const castIdHistory = await loadCastIdHistory(bookDir);
         const s = "loadCastIdHistory(bookDir)";
-        const { audioQa } = await finalizeChapterAudioWrite({
+        const { audioQa } = await prepareChapterAudio({
           castHistorySeq: castIdHistory.seq ?? 0,
         });
       });
@@ -240,36 +240,36 @@ describe('guard 7 — the full-render resynthesizedIndices stamp is the literal 
     // usual, but the final value is read back from the un-blanked raw text
     // at the same offsets, via `callArgsText`/`propertyValueText`'s optional
     // raw-source parameter (see their doc comments).
-    const args = callArgsText(renderBody, 'finalizeChapterAudioWrite');
-    const rawArgs = callArgsText(renderBody, 'finalizeChapterAudioWrite', renderBodyRaw);
-    expect(args, 'finalizeChapterAudioWrite call not found in the render body').not.toBeNull();
+    const args = callArgsText(renderBody, 'prepareChapterAudio');
+    const rawArgs = callArgsText(renderBody, 'prepareChapterAudio', renderBodyRaw);
+    expect(args, 'prepareChapterAudio call not found in the render body').not.toBeNull();
     const value = propertyValueText(args!, 'resynthesizedIndices', rawArgs!);
-    expect(value, 'resynthesizedIndices property not found on the finalizeChapterAudioWrite call').not.toBeNull();
+    expect(value, 'resynthesizedIndices property not found on the prepareChapterAudio call').not.toBeNull();
     expect(value).toBe("'all'");
   });
 
   it('actually detects a dropped/mangled resynthesizedIndices property', () => {
     const violating = `
       generationRouter.post('/:bookId/generation', async (req, res) => {
-        const { audioQa } = await finalizeChapterAudioWrite({
+        const { audioQa } = await prepareChapterAudio({
           bookId,
         });
       });
     `;
     const body = blankOutOpaque(extractRouteHandlerBody(violating, ROUTE));
-    const args = callArgsText(body, 'finalizeChapterAudioWrite');
+    const args = callArgsText(body, 'prepareChapterAudio');
     const value = propertyValueText(args!, 'resynthesizedIndices');
     expect(value).toBeNull();
 
     const mangled = `
       generationRouter.post('/:bookId/generation', async (req, res) => {
-        const { audioQa } = await finalizeChapterAudioWrite({
+        const { audioQa } = await prepareChapterAudio({
           resynthesizedIndices: targetIndices,
         });
       });
     `;
     const mangledBody = blankOutOpaque(extractRouteHandlerBody(mangled, ROUTE));
-    const mangledArgs = callArgsText(mangledBody, 'finalizeChapterAudioWrite');
+    const mangledArgs = callArgsText(mangledBody, 'prepareChapterAudio');
     const mangledValue = propertyValueText(mangledArgs!, 'resynthesizedIndices');
     expect(mangledValue).not.toBe("'all'");
   });

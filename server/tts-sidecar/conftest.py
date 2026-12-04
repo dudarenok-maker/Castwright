@@ -39,6 +39,15 @@ os.environ.setdefault("COQUI_DEGEN_GUARD", "0")
 # and test_capacity_admission_default_on delenv's to assert the production default.
 os.environ.setdefault("SEG_CAPACITY_ADMISSION", "0")
 
+# The driver-wide free-VRAM reading in `probe_capacity` (main.py
+# `_DriverMemReader`, #4995) loads the real NVML on a GPU box and would make
+# every capacity-dependent test's `driverFreeMb` depend on whatever else is holding
+# that card. Default it OFF suite-wide; test_driver_mem.py opts back in with a
+# FAKE NVML through the `_load_pynvml` seam.
+# Hard-assigned (not setdefault): an exported `=1` in a developer shell must not
+# let the unpatched suite reach real NVML.
+os.environ["SIDECAR_CAPACITY_DRIVER_FREE"] = "0"
+
 
 def _qwen_weights_present() -> bool:
     """True only when the real qwen-tts + Qwen3-TTS weights are importable/loadable.

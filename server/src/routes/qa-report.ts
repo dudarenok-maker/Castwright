@@ -57,7 +57,7 @@ qaReportRouter.get('/:bookId/qa-report', async (req: Request, res: Response) => 
    (server restart mid-run) on a book with no more chapters left to render,
    so nothing would otherwise re-trigger it. Fire-and-forget through the
    SAME triggerScoring/scoringInFlight single-flight path the chapter-finalize
-   flow uses — a click while a run is already active safely no-ops there. */
+   flow uses — a click while a run is already active is queued there (#4320). */
 qaReportRouter.post('/:bookId/resume-scoring', async (req: Request, res: Response) => {
   try {
     const { bookId } = req.params;
@@ -91,6 +91,7 @@ qaReportRouter.post('/:bookId/resume-scoring', async (req: Request, res: Respons
     }
     const registered = await runBookJob(bookId, 'scoring', async (lease) => {
       await triggerScoring({
+        source: 'resume',
         bookId,
         bookDir: lease.bookDir,
         chapters: lease.state.chapters,

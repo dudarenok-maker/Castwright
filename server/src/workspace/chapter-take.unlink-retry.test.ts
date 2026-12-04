@@ -1,22 +1,22 @@
-/* #4319 review pass 3 — `unlinkWithRetry` and its two callers (`preserveExistingAsPrevious`'s
-   stale-previous removal, `discardStaleLiveAudio`'s stale-live removal). `unlink` is mocked
-   so a failure can be scripted: a transient one that clears on retry, a permanent one, and
-   ENOENT (the goal state of an unlink, so it counts as success at once). Each test names
-   the mutation that turns it red. */
+/* #4319 review pass 3 — `unlinkWithRetry`, reached through its live caller
+   `unlinkTakeJournal`. `unlink` is mocked so a failure can be scripted: a
+   transient one that clears on retry, a permanent one, and ENOENT (the goal
+   state of an unlink, so it counts as success at once). Each test names the
+   mutation that turns it red. */
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
-import { mkdtempSync, writeFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const plan = { failTimes: 0, always: false, code: 'EBUSY', calls: 0 };
+const plan = { failTimes: 0, always: false, code: 'EBUSY', calls: 0, armed: false };
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...real,
     unlink: vi.fn(async (...args: Parameters<typeof real.unlink>) => {
-      plan.calls += 1;
-      if (plan.always || plan.failTimes > 0) {
+      if (plan.armed) plan.calls += 1;
+      if (plan.armed && (plan.always || plan.failTimes > 0)) {
         plan.failTimes -= 1;
         throw Object.assign(new Error(`${plan.code}: injected unlink failure`), { code: plan.code });
       }
@@ -25,15 +25,17 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
 });
 
-const SLUG = 'ch-01';
 let workspaceRoot: string;
-let audioRoot: string;
+let bookDir: string;
+let journal: string;
 let take: typeof import('./chapter-take.js');
+let lock: typeof import('./book-op-lock.js');
 
 beforeAll(async () => {
   workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-unlink-retry-'));
   process.env.WORKSPACE_DIR = workspaceRoot;
   take = await import('./chapter-take.js');
+  lock = await import('./book-op-lock.js');
 });
 
 beforeEach(() => {
@@ -41,7 +43,10 @@ beforeEach(() => {
   plan.always = false;
   plan.code = 'EBUSY';
   plan.calls = 0;
-  audioRoot = mkdtempSync(join(workspaceRoot, 'audio-'));
+  plan.armed = false;
+  bookDir = mkdtempSync(join(workspaceRoot, 'book-'));
+  journal = join(bookDir, 'ch-01.take-journal.json');
+  writeFileSync(journal, 'x');
 });
 
 afterEach(() => {
@@ -53,84 +58,45 @@ afterAll(() => {
   delete process.env.WORKSPACE_DIR;
 });
 
-const touch = (name: string) => writeFileSync(join(audioRoot, name), 'x');
-const files = () => readdirSync(audioRoot).sort();
+/* A book folder with no `bookId` runs `fn` on a held unaddressed handle, which is
+   all `unlinkTakeJournal` asks of its caller. The mock counts from here on. */
+async function unlinkJournal(): Promise<void> {
+  const out = await lock.withBookOpAtDir(bookDir, (handle) => {
+    plan.armed = true;
+    return take.unlinkTakeJournal(handle, journal);
+  });
+  plan.armed = false;
+  if (out === lock.BOOK_GONE) throw new Error('book gone');
+}
 
-describe('unlinkWithRetry at the preserve site (stale previous of another extension)', () => {
-  it('a transient failure that clears on retry still removes the stale previous and preserves (M3: bare unlink at the preserve site turns this red)', async () => {
-    touch(`${SLUG}.m4a`);
-    touch(`${SLUG}.previous.mp3`);
+describe('unlinkWithRetry (reached through unlinkTakeJournal)', () => {
+  it('a transient failure that clears on retry still removes the file (M3: a bare unlink turns this red)', async () => {
     plan.failTimes = 1;
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
-    const r = await take.preserveExistingAsPrevious(audioRoot, SLUG);
+    await unlinkJournal();
 
-    expect(r.preserved).toBe(true);
     expect(plan.calls).toBe(2);
-    expect(files()).toEqual([`${SLUG}.previous.m4a`]);
-    expect(warn).not.toHaveBeenCalled();
+    expect(existsSync(journal)).toBe(false);
   });
 
-  it('ENOENT is the goal state: the stale previous that vanished counts as removed at once, with no retry wait (unlinkWithRetry retrying ENOENT turns this red)', async () => {
-    touch(`${SLUG}.m4a`);
-    touch(`${SLUG}.previous.mp3`);
+  it('ENOENT is the goal state: a file that vanished counts as removed at once, with no retry wait (unlinkWithRetry retrying ENOENT turns this red)', async () => {
     plan.always = true;
     plan.code = 'ENOENT';
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const t0 = Date.now();
 
-    const r = await take.preserveExistingAsPrevious(audioRoot, SLUG);
+    await unlinkJournal();
 
     expect(plan.calls).toBe(1);
     expect(Date.now() - t0).toBeLessThan(500);
-    expect(r.preserved).toBe(true);
-    expect(warn).not.toHaveBeenCalled();
-  });
-});
-
-describe('unlinkWithRetry at the discard site (stale live audio after a format switch)', () => {
-  it('a transient failure that clears on retry removes the stale live file outright, no .stale left (M5: bare unlink at the discard site turns this red)', async () => {
-    touch(`${SLUG}.mp3`);
-    touch(`${SLUG}.m4a`);
-    plan.failTimes = 1;
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-
-    await take.discardStaleLiveAudio(audioRoot, SLUG, 'm4a');
-
-    expect(plan.calls).toBe(2);
-    expect(files()).toEqual([`${SLUG}.m4a`]);
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  it('ENOENT counts as removed at once: no retry, no warning, no .stale (unlinkWithRetry retrying ENOENT turns this red)', async () => {
-    touch(`${SLUG}.mp3`);
-    touch(`${SLUG}.m4a`);
+  it('a non-retryable code throws at once, with no retry (unlinkWithRetry retrying every code turns this red)', async () => {
     plan.always = true;
-    plan.code = 'ENOENT';
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const t0 = Date.now();
+    plan.code = 'EISDIR';
 
-    await take.discardStaleLiveAudio(audioRoot, SLUG, 'm4a');
+    await expect(unlinkJournal()).rejects.toThrow(/EISDIR/);
 
     expect(plan.calls).toBe(1);
-    expect(Date.now() - t0).toBeLessThan(500);
-    expect(warn).not.toHaveBeenCalled();
-    expect(files().some((f) => f.endsWith('.stale'))).toBe(false);
-  });
-
-  it('a permanent failure demotes the stale file to <name>.stale, which no live probe reads (M4: the .stale fallback deleted turns this red)', async () => {
-    touch(`${SLUG}.mp3`);
-    touch(`${SLUG}.m4a`);
-    plan.always = true;
-    plan.code = 'EISDIR'; // not retryable: the fallback runs at once
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-
-    await take.discardStaleLiveAudio(audioRoot, SLUG, 'm4a');
-
-    expect(existsSync(join(audioRoot, `${SLUG}.mp3.stale`))).toBe(true);
-    expect(existsSync(join(audioRoot, `${SLUG}.mp3`))).toBe(false);
-    expect(take.liveAudioFiles(audioRoot, SLUG).map((f) => f.ext)).toEqual(['m4a']);
-    expect(take.findChapterAudio(audioRoot, SLUG)?.ext).toBe('m4a');
-    expect(warn).toHaveBeenCalled();
+    expect(existsSync(journal)).toBe(true);
   });
 });

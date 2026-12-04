@@ -463,6 +463,16 @@ describe('buildSidecarEnv passes the server pid and start time (#4054)', () => {
     expect(env.SIDECAR_PARENT_START_MS).toBe(String(Math.round(performance.timeOrigin)));
   });
 
+  it('passes the env-only SIDECAR_CAPACITY_DRIVER_FREE kill switch through (no registry entry, #4995)', () => {
+    process.env.SIDECAR_CAPACITY_DRIVER_FREE = '0';
+    try {
+      const env = buildSidecarEnv({ modelKey: 'qwen3-tts-0.6b', repoRoot: process.cwd() });
+      expect(env.SIDECAR_CAPACITY_DRIVER_FREE).toBe('0');
+    } finally {
+      delete process.env.SIDECAR_CAPACITY_DRIVER_FREE;
+    }
+  });
+
   it('overrides stale inherited values (a server spawned by a parent that had them)', () => {
     process.env.SIDECAR_PARENT_PID = '1';
     process.env.SIDECAR_PARENT_START_MS = '5';

@@ -1223,11 +1223,15 @@ export const KNOBS: ConfigKnob[] = [
     env: 'ANALYZER_EXPECTED_DEVICE',
     group: 'analyzer-models',
     label: 'Expected analyzer GPU',
-    help: 'Informational only — this app cannot pin an external Ollama daemon\'s '
-        + 'device (see docs/local-llm.md "Pinning the analyzer to 100% GPU"). '
-        + 'Declare the GPU index you\'ve pinned Ollama to via the OS-level steps '
-        + '(e.g. "0"), and a detected split that contradicts this is called out '
-        + 'explicitly in the Advanced Configuration warning below.',
+    help: 'Declare the GPU index you\'ve pinned Ollama to via the OS-level steps '
+        + '(e.g. "0"; the nvidia-smi index, which Castwright assumes matches the voice engine\'s CUDA index). '
+        + 'This app cannot pin an external Ollama daemon\'s device (see docs/local-llm.md '
+        + '"Pinning the analyzer to 100% GPU"), so the value is a declaration. It is used for two things: a '
+        + 'detected split that contradicts it is called out in the Advanced Configuration warning below, '
+        + 'and on a box with more than one CUDA card it tells Castwright which card the analyzer lives on, '
+        + 'so it may unload the idle Ollama model to make room for a voice model on THAT card when '
+        + 'something outside Castwright is filling it. Left blank on a multi-GPU box, Ollama is not '
+        + 'unloaded for that purpose.',
     type: 'string',
     pattern: /^\d*$/,
     default: '', // no coded default — empty string means "no declared expectation"
