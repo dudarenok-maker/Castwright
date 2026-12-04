@@ -376,6 +376,14 @@ describe('tailwind-classes guard: fixture self-tests', () => {
     expect(undefinedIn(fixture)).toEqual(['hover <- fixture.tsx:1']);
   });
 
+  it('collects class literals that are && / || / ?? operands (only comparison operands are skipped)', () => {
+    const fixture =
+      "function Demo(a, b, c) { return <div className={(a && 'p-2') + (b || 'mt-1') + (c ?? 'gap-1')} />; }";
+    expect(scanFixture(fixture).map((use) => use.token)).toEqual(['p-2', 'mt-1', 'gap-1']);
+    const undefinedOperand = "function Demo(a) { return <div className={a && 'text-inc'} />; }";
+    expect(undefinedIn(undefinedOperand)).toEqual(['text-inc <- fixture.tsx:1']);
+  });
+
   it('drops the fragment glued to a ${} hole but keeps the separated token', () => {
     const fragmentFixture =
       'function Demo(color) { return <div className={`bg-${color} text-ink`} />; }';
