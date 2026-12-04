@@ -228,6 +228,14 @@ describe('VoiceLibraryCard', () => {
     );
   });
 
+  it('shows the sentence a failed preview rejects with (#5000)', async () => {
+    const sentence = 'Not enough GPU memory for qwen (3072MB) — free VRAM or attach a second GPU.';
+    sampleLibraryVoice.mockRejectedValue(new Error(sentence));
+    renderCard(makeEntry());
+    fireEvent.click(screen.getByTestId('voice-library-play-lib-1'));
+    expect(await screen.findByText(`⚠ ${sentence}`)).toBeInTheDocument();
+  });
+
   /* Finding 4 (#1842 review) — the default-session test above leaves
      ttsModelKey at DEFAULT_TTS_MODEL ('kokoro-v1'), for which
      modelKeyForEngineChoice('qwen', …) floors to 'qwen3-tts-0.6b' —

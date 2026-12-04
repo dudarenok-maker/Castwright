@@ -10585,6 +10585,22 @@ async function realUnassignLibraryVoice(
   return res.json();
 }
 
+/* #5000 — the sentence a failed response carries, for showing on its own: the
+   JSON body's `message` (cast-view routes) or `error` (voice-library routes), or
+   a short plain-text body. Empty bodies, markup, long dumps and JSON without
+   either field yield undefined, so the caller shows its generic text. */
+async function failureSentence(res: Response): Promise<string | undefined> {
+  const text = (await res.text().catch(() => '')).trim();
+  try {
+    const body = JSON.parse(text) as { message?: unknown; error?: unknown } | null;
+    return [body?.message, body?.error].find(
+      (v): v is string => typeof v === 'string' && v.length > 0,
+    );
+  } catch {
+    return text && text.length <= 200 && !/^[<{[]/.test(text) ? text : undefined;
+  }
+}
+
 async function realSampleLibraryVoice(
   voiceUuid: string,
   opts?: { modelKey?: TtsModelKey },
@@ -10595,18 +10611,14 @@ async function realSampleLibraryVoice(
     body: JSON.stringify({ modelKey: opts?.modelKey }),
   });
   if (!res.ok)
-    throw new Error(
-      `Voice library sample failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw new Error((await failureSentence(res)) ?? `Voice library sample failed (${res.status}).`);
   return res.json();
 }
 
 async function realCloneVoiceSample(form: FormData): Promise<CloneSampleCandidate> {
   const res = await fetch('/api/voice-library/clone-sample', { method: 'POST', body: form });
   if (!res.ok)
-    throw new Error(
-      `Clone sample failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw new Error((await failureSentence(res)) ?? `Clone sample failed (${res.status}).`);
   return res.json();
 }
 
@@ -10617,7 +10629,7 @@ async function realCloneVoice(body: CloneVoiceBody): Promise<VoiceLibraryEntry> 
     body: JSON.stringify(body),
   });
   if (!res.ok)
-    throw new Error(`Voice clone failed (${res.status}): ${(await res.text()) || res.statusText}`);
+    throw new Error((await failureSentence(res)) ?? `Voice clone failed (${res.status}).`);
   return res.json();
 }
 
