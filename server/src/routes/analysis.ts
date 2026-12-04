@@ -5534,6 +5534,7 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
   } catch (e) {
     /* #5202 — headers are already flushed and the keep-alive is running, so a throw here would
        end the stream with no error frame. Same coded event as the checks below. */
+    console.error('[analysis] preflight read failed', e);
     send(analyzerSelectionErrorEvent(e));
     clearInterval(keepAlive);
     return res.end();
@@ -9411,6 +9412,7 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
   } catch (e) {
     /* #5202 — headers are already flushed and the keep-alive is running, so a throw here would
        end the stream with no error frame. Same coded event as the checks below. */
+    console.error('[analysis-subset] preflight read failed', e);
     send(analyzerSelectionErrorEvent(e));
     clearInterval(keepAlive);
     return res.end();

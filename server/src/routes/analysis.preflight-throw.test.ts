@@ -62,9 +62,9 @@ function parseSse(body: string): Array<Record<string, unknown>> {
 
 describe('analysis POSTs — a preflightTargets throw after the headers are flushed (#5202)', () => {
   it.each([
-    { route: 'analysis', body: {} },
-    { route: 'analysis/chapters', body: { chapterIds: [1] } },
-  ])('POST /:id/$route sends a coded error frame, clears the keep-alive and registers no job', async ({ route, body }) => {
+    { route: 'analysis', body: {}, tag: '[analysis]' },
+    { route: 'analysis/chapters', body: { chapterIds: [1] }, tag: '[analysis-subset]' },
+  ])('POST /:id/$route sends a coded error frame, clears the keep-alive, logs the throw and registers no job', async ({ route, body, tag }) => {
     seedManuscript();
     _setUserSettingsCacheForTest({ analyzerEndpoints: [] });
     preflightThrow.on = true;
@@ -75,6 +75,7 @@ describe('analysis POSTs — a preflightTargets throw after the headers are flus
       return handle;
     }) as typeof setInterval);
     const clearSpy = vi.spyOn(globalThis, 'clearInterval');
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const res = await request(makeApp())
       .post(`/api/manuscripts/${MANUSCRIPT_ID}/${route}`)
@@ -87,5 +88,7 @@ describe('analysis POSTs — a preflightTargets throw after the headers are flus
     expect(keepAliveHandles).toHaveLength(1);
     expect(clearSpy).toHaveBeenCalledWith(keepAliveHandles[0]);
     expect(snapshotInFlightAnalysis(MANUSCRIPT_ID)).toBeNull();
+    /* Express's default handler no longer sees the throw, so the catch is the only server-side trace. */
+    expect(errorSpy).toHaveBeenCalledWith(`${tag} preflight read failed`, expect.objectContaining({ message: 'boom from preflightTargets' }));
   });
 });
