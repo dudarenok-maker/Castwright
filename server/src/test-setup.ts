@@ -12,6 +12,7 @@ import { vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { KNOBS } from './config/registry.js';
 
 process.env.USER_SETTINGS_FILE ??= join(
   mkdtempSync(join(tmpdir(), 'audiobook-settings-')),
@@ -28,6 +29,19 @@ process.env.USER_SETTINGS_FILE ??= join(
    A suite that wants LAN mode sets its own value. */
 process.env.LAN_HTTPS = '0';
 process.env.LAN_AUTH_TOKEN = '';
+
+/* #5178 — drop the segment-QA / ASR / speaker-check knobs inherited from the host. A dev box's shell or
+   server/.env carries SEG_ASR_ENABLED=1, SEG_SPK_ENABLED=1, SEG_ASR_MAX_WER, ASR_MODEL …, and every server
+   test file inherits them through process.env: the QA-repair, generation and resolver suites then call a
+   live sidecar (or fail on a changed default), while CI (no such values) stays green. DELETED, never
+   pinned to '0' — an env value locks the knob over a saved override (config/resolver.ts), and tests that
+   set a saved override need it unset. The names come from the registry so a new SEG_/ASR_/SPK_ knob is
+   covered without editing this list. (A file that imports the app re-reads a CWD .env through
+   load-env.ts, which re-populates a deleted name — a known limit; the process env is the leak path
+   that reaches every file.) A suite that wants a value sets its own. */
+for (const knob of KNOBS) {
+  if (knob.env && /^(SEG|ASR|SPK)_/.test(knob.env)) delete process.env[knob.env];
+}
 
 /* #4995 — the Qwen render pre-flight asks the live sidecar (GET /health, then a check-only probe)
    from inside the render seam of routes/generation.ts. Every route test that renders with Qwen would
