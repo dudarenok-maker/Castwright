@@ -799,18 +799,22 @@ describe('chapter-audio router', () => {
         expect(res.body.error).toBe('chapter_busy');
         vi.doUnmock('./generation.js'); vi.resetModules();
       });
-      it('a lock timeout answers the curated contention body (no key or path) and is logged', async () => {
+      it('a book-op lock timeout answers the curated contention body (no key or path) and is logged', async () => {
         resetAudio(); writeMp3(); writePreviousMp3();
         const { withKeyLock, LockAcquisitionTimeoutError, LOCK_CONTENTION_REQUEST_ERROR } = await import('../workspace/file-lock.js');
-        vi.mocked(withKeyLock).mockRejectedValueOnce(new LockAcquisitionTimeoutError('revision-op:C:/SECRET-WORKSPACE/book:1', 10_000));
+        vi.mocked(withKeyLock).mockClear();
+        vi.mocked(withKeyLock).mockRejectedValueOnce(new LockAcquisitionTimeoutError('book-op:C:/SECRET-WORKSPACE/book', 10_000));
         const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
         try {
           const res = await request(app).post(RU());
+          expect(vi.mocked(withKeyLock).mock.calls[0][0]).toBe(`book-op:${bookId}`);
+          expect(existsSync(join(audioRoot, `${SLUG}.previous.mp3`))).toBe(true);
           expect(res.status).toBe(500);
           expect(res.body).toEqual({ error: 'lock_contention', message: LOCK_CONTENTION_REQUEST_ERROR });
           expect(res.text).not.toContain('SECRET-WORKSPACE');
           expect(errSpy).toHaveBeenCalled();
-        } finally { errSpy.mockRestore(); }
+        } finally { errSpy.mockRestore(); warnSpy.mockRestore(); }
       });
       it('an unreadable revisions.json answers a fixed 500 without the path, and the raw error is logged', async () => {
         resetAudio(); writeMp3(); writePreviousMp3();

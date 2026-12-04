@@ -594,9 +594,8 @@ function parkUnlink(match: (p: string) => boolean) {
 }
 /* Resolves once a SECOND op has called withKeyLock for a `book-op:` key —
    i.e. it has queued behind the parked first one (withKeyLock registers its
-   place synchronously on call). Since #3711 the whole op holds the book's
-   book-op lock, so a second op on the same book queues THERE (before reaching
-   the per-chapter key). Deterministic: no sleep. */
+   place synchronously on call). The whole op holds the book's book-op lock, so
+   a second op on the same book queues THERE. Deterministic: no sleep. */
 async function secondOpQueued() {
   const { withKeyLock } = await import('../workspace/file-lock.js');
   await vi.waitFor(() => {
@@ -671,16 +670,63 @@ describe('accept / reject on one chapter are serialised (#3400)', () => {
     expect(disk().timeline['1']).toMatchObject([{ id: 'r1', eventKind: 'rejected' }]);
   });
 
-  it.each(['accept', 'reject'] as const)('%s: an entry recorded between the lock-free pre-read and begin re-runs the op under the chapter key', async (op) => {
+  it.each([
+    ['reject', 'accept'],
+    ['accept', 'reject'],
+  ] as const)('%s then %s: the second op does not start until the first has left its audio step', async (firstOp, secondOp) => {
     writeFileSync(live(), 'LIVE');
     writeFileSync(prev(), 'PREV');
-    seed([]); // the pre-read finds no pending entry …
+    seed([entry(1, 'r1')]);
     const store = await import('../workspace/revisions-store.js');
-    const { withKeyLock } = await import('../workspace/file-lock.js');
+    const fileLock = await import('../workspace/file-lock.js');
     const real = await vi.importActual<typeof import('../workspace/revisions-store.js')>(
       '../workspace/revisions-store.js',
     );
-    /* … but one lands before the unkeyed begin runs. */
+    const events: string[] = [];
+    vi.mocked(store.beginRevisionOp).mockImplementation(async (dir, chapters, op, id) => {
+      events.push(`${op} entered`);
+      return real.beginRevisionOp(dir, chapters, op, id);
+    });
+    const gate = parkUnlink(
+      firstOp === 'reject' ? isLiveDiscard : (p) => /01-one\.discard-[a-z2-7]{16}\.prev\.mp3$/.test(p),
+    );
+    const run = (op: 'accept' | 'reject') => (op === 'accept' ? accept('r1') : reject('r1')).then((r) => r);
+    try {
+      const first = run(firstOp);
+      /* Fail with the answer, not a test timeout, if the op never gets there. */
+      await Promise.race([
+        gate.hit,
+        first.then((r) => {
+          throw new Error(`${firstOp} answered ${r.status} without reaching its audio step`);
+        }),
+      ]);
+      const second = run(secondOp);
+      try {
+        /* Either the second op is queued behind the first one's book-op, or it
+           got in beside it — which the order below then shows. */
+        await vi.waitFor(() =>
+          expect(fileLock.__keyWaitersForTest(`book-op:${bookId}`) >= 1 || events.length >= 2).toBe(true),
+        );
+        events.push(`${firstOp} released`);
+      } finally {
+        gate.release();
+      }
+      await Promise.all([first, second]);
+      expect(events).toEqual([`${firstOp} entered`, `${firstOp} released`, `${secondOp} entered`]);
+    } finally {
+      vi.mocked(store.beginRevisionOp).mockImplementation(real.beginRevisionOp);
+    }
+  });
+
+  it.each(['accept', 'reject'] as const)('%s: the entry is read once, inside the book-op span, so one recorded just before that read is acted on', async (op) => {
+    writeFileSync(live(), 'LIVE');
+    writeFileSync(prev(), 'PREV');
+    seed([]);
+    const store = await import('../workspace/revisions-store.js');
+    const real = await vi.importActual<typeof import('../workspace/revisions-store.js')>(
+      '../workspace/revisions-store.js',
+    );
+    vi.mocked(store.beginRevisionOp).mockClear();
     vi.mocked(store.beginRevisionOp).mockImplementationOnce(async (dir, chapters, op, id) => {
       await real.recordPending(dir, chapters, entry(1, 'r1') as Parameters<typeof real.recordPending>[2]);
       return real.beginRevisionOp(dir, chapters, op, id);
@@ -688,8 +734,7 @@ describe('accept / reject on one chapter are serialised (#3400)', () => {
     const res = await (op === 'accept' ? accept('r1') : reject('r1'));
     expect(res.status).toBe(200);
     expect(res.body.timeline['1']).toMatchObject([{ id: 'r1', eventKind: op === 'accept' ? 'accepted' : 'rejected' }]);
-    const keys = vi.mocked(withKeyLock).mock.calls.map(([k]) => String(k));
-    expect(keys.filter((k) => k.startsWith('revision-op:') && k.endsWith(':1'))).toHaveLength(1);
+    expect(store.beginRevisionOp).toHaveBeenCalledTimes(1);
   });
 
   it('ops on DIFFERENT chapters of one book now serialise on book-op (#3711) and both land', async () => {
@@ -712,23 +757,27 @@ describe('accept / reject on one chapter are serialised (#3400)', () => {
     expect((await parked).status).toBe(200);
   });
 
-  it('a lock timeout on the per-chapter key answers the curated 500 — no key or path in the body', async () => {
+  it.each(['accept', 'reject'] as const)('%s: a book-op lock timeout answers the curated 500 — no key or path in the body', async (op) => {
     const { LockAcquisitionTimeoutError, LOCK_CONTENTION_REQUEST_ERROR } = await import('../workspace/file-lock.js');
     const { withKeyLock } = await import('../workspace/file-lock.js');
     vi.mocked(withKeyLock).mockClear();
-    /* The first call is the route's book-op (let it through); the second is the
-       per-chapter key, which times out. */
-    const real = await vi.importActual<typeof import('../workspace/file-lock.js')>('../workspace/file-lock.js');
-    vi.mocked(withKeyLock).mockImplementationOnce(real.withKeyLock);
     vi.mocked(withKeyLock).mockRejectedValueOnce(
-      new LockAcquisitionTimeoutError('revision-op:C:/SECRET-WORKSPACE/book:1', 10_000),
+      new LockAcquisitionTimeoutError('book-op:C:/SECRET-WORKSPACE/book', 10_000),
     );
     seed([entry(1, 'r1')]);
-    const res = await accept('r1');
-    expect(vi.mocked(withKeyLock).mock.calls[1][0]).toMatch(/^revision-op:.*:1$/);
-    expect(res.status).toBe(500);
-    expect(res.body).toEqual({ error: LOCK_CONTENTION_REQUEST_ERROR });
-    expect(res.text).not.toContain('SECRET-WORKSPACE');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await (op === 'accept' ? accept('r1') : reject('r1'));
+      expect(vi.mocked(withKeyLock).mock.calls[0][0]).toBe(`book-op:${bookId}`);
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({ error: LOCK_CONTENTION_REQUEST_ERROR });
+      expect(res.text).not.toContain('SECRET-WORKSPACE');
+      expect(disk().rev).toBe(3);
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+    }
   });
 });
 

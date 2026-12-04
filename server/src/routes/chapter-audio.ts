@@ -51,8 +51,8 @@ import {
 } from '../workspace/chapter-take.js';
 import { isGenerationActive } from './generation.js';
 import { TakeEntryRefusal, reconcileSlugForEntry } from './take-entry-refusal.js';
-import { withKeyLock, isLockAcquisitionTimeout, LOCK_CONTENTION_REQUEST_ERROR } from '../workspace/file-lock.js';
-import { revisionOpLockKey, hasPendingForChapter } from '../workspace/revisions-store.js';
+import { isLockAcquisitionTimeout, LOCK_CONTENTION_REQUEST_ERROR } from '../workspace/file-lock.js';
+import { hasPendingForChapter } from '../workspace/revisions-store.js';
 import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
 
 /** Disk shape mirror of `ChapterPeaksFile` in `server/src/tts/mp3.ts`.
@@ -419,7 +419,7 @@ chapterAudioRouter.post(
    restore route's order: busy 409 first, then the chapter parse and lookups.
    Refuses with has_revision when a pending entry exists for the chapter (that
    one must go through the recorded reject). Never writes revisions.json.
-   Takes the per-chapter revision-op key: it runs restoreTake, so it
+   Holds book-op across the check and the restore: it runs restoreTake, so it
    shares accept/reject's race (PR #3504 review pass 1). */
 chapterAudioRouter.post(
   '/:bookId/chapters/:chapterId/audio/previous/restore-unrecorded',
@@ -429,9 +429,9 @@ chapterAudioRouter.post(
     }
     const chapterId = Number.parseInt(req.params.chapterId, 10);
     if (!Number.isInteger(chapterId)) return res.status(404).json({ error: 'not_found', message: 'Chapter audio not found.' });
-    /* #3711 — book-op outermost (book-op -> revision-op): the pending check and
-       the audio step run in the folder resolved under the lock, even with a
-       rename queued behind. */
+    /* #3711 — lock order: book-op -> revisions. The pending check and the audio
+       step run in the folder resolved under the lock, even with a rename queued
+       behind. */
     let outcome: 'restored' | 'none' | 'not-found' | 'has-revision' | 'revisions-unreadable';
     try {
       const done = await withBookOp(req.params.bookId, async (located) => {
@@ -445,12 +445,10 @@ chapterAudioRouter.post(
           console.error('[chapter-audio] restore-unrecorded: revisions.json unreadable', e);
           return 'revisions-unreadable' as const;
         }
-        return withKeyLock(revisionOpLockKey(located.bookDir, chapter.id), async () => {
-          /* §6.1 lazy migration before the restore; a failure answers
-             `TakeEntryRefusal`'s fixed text, never its own message. */
-          await reconcileSlugForEntry(located, chapter.slug, { restamp: false });
-          return restoreTake(located, chapter.slug, { promotion: false });
-        });
+        /* §6.1 lazy migration before the restore; a failure answers
+           `TakeEntryRefusal`'s fixed text, never its own message. */
+        await reconcileSlugForEntry(located, chapter.slug, { restamp: false });
+        return restoreTake(located, chapter.slug, { promotion: false });
       });
       outcome = done === BOOK_GONE ? 'not-found' : done;
     } catch (e) {

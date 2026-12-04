@@ -16,14 +16,11 @@ import {
   FS_FAILURE_REQUEST_ERROR,
   requestFailureMessage,
   requestFailureMessageFs,
-  withKeyLock,
 } from '../workspace/file-lock.js';
 import {
   beginRevisionOp,
   dismissDriftId,
   parseSelection,
-  readRevisions,
-  revisionOpLockKey,
   revisionsFailureText,
   toRevisionsState,
   type ChapterRef,
@@ -35,48 +32,22 @@ export const revisionOpsRouter = Router();
 const NOT_FOUND_MESSAGE = 'This take was replaced by a newer render or is no longer pending.';
 const GONE_MESSAGE = 'This take was resolved or replaced while the operation ran.';
 
-/* Per-chapter serialisation of accept/reject across their steps (#3400, review
-   pass 1). The audio step runs OUTSIDE the revisions lock, so without this an
-   accept can act while a reject is mid-restore and discard the .previous the
-   reject is about to rename — both takes gone. Lock order: `revision-op` ->
-   `revisions` (every revisions-store write here takes its leaf lock inside this
-   one); never the other way round.
-
-   The chapter is only known from the entry, so it is resolved with a lock-free
-   read first. No pending entry => begin answers already-done/not-found and does
-   no audio, so it runs unlocked; if an entry appears in between (begin answers
-   `proceed` while unlocked) the flow re-runs under the chapter's key. */
-type RetryUnder = { retryUnder: number };
-async function serialisedPerChapter(
-  bookDir: string,
-  chapters: readonly ChapterRef[],
-  revisionId: string,
-  flow: (held: boolean) => Promise<Response | RetryUnder>,
-): Promise<Response> {
-  const lockedRun = (chapterId: number) =>
-    withKeyLock(revisionOpLockKey(bookDir, chapterId), () => flow(true) as Promise<Response>);
-  const pre = (await readRevisions(bookDir, chapters)).pending.find((p) => p.id === revisionId);
-  if (pre) return lockedRun(pre.chapterId);
-  const out = await flow(false);
-  return 'retryUnder' in out ? lockedRun(out.retryUnder) : out;
-}
-
 revisionOpsRouter.post('/:bookId/revisions/:revisionId/accept', async (req: Request, res: Response) => {
   const { bookId, revisionId } = req.params;
   try {
     const parsed = parseSelection((req.body ?? {}).selection);
     if (!parsed.ok) return res.status(400).json({ error: 'invalid_selection', message: parsed.message });
-    /* #3711 — book-op outermost (order: book-op -> revision-op -> revisions), held
-       across both steps so a folder rename queued behind this accept lands
-       after the audio step and the revisions.json commit. */
-    const outcome = await withBookOp(bookId, (handle) => {
-    const { bookDir, state } = handle;
-    const chapters: ChapterRef[] = state.chapters;
+    /* #3711 — lock order: book-op -> revisions. book-op is held across both
+       steps. It serialises accept and reject over their whole audio step, which
+       runs OUTSIDE the revisions lock (so an accept cannot discard the previous
+       take a reject is about to rename), and a folder rename queued behind this
+       accept lands after the audio step and the revisions.json commit. */
+    const outcome = await withBookOp(bookId, async (handle) => {
+      const { bookDir, state } = handle;
+      const chapters: ChapterRef[] = state.chapters;
 
-    return serialisedPerChapter(bookDir, chapters, revisionId, async (held) => {
       /* Step 1 — under the lock. */
       const begin = await beginRevisionOp(bookDir, chapters, 'accept', revisionId);
-      if (begin.kind === 'proceed' && !held) return { retryUnder: begin.chapter.id };
       if (begin.kind === 'already-done') return res.json(toRevisionsState(bookId, begin.file));
       if (begin.kind === 'not-found') {
         return res
@@ -107,7 +78,6 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/accept', async (req: Requ
       }
       return res.json(toRevisionsState(bookId, result.file));
     });
-    });
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'book_not_found', message: 'Book not found.' });
     return outcome;
   } catch (e) {
@@ -127,13 +97,11 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/reject', async (req: Requ
   const { bookId, revisionId } = req.params;
   try {
     /* #3711 — book-op outermost; see accept above. */
-    const outcome = await withBookOp(bookId, (handle) => {
-    const { bookDir, state } = handle;
-    const chapters: ChapterRef[] = state.chapters;
+    const outcome = await withBookOp(bookId, async (handle) => {
+      const { bookDir, state } = handle;
+      const chapters: ChapterRef[] = state.chapters;
 
-    return serialisedPerChapter(bookDir, chapters, revisionId, async (held) => {
       const begin = await beginRevisionOp(bookDir, chapters, 'reject', revisionId);
-      if (begin.kind === 'proceed' && !held) return { retryUnder: begin.chapter.id };
       if (begin.kind === 'already-done') return res.json(toRevisionsState(bookId, begin.file));
       if (begin.kind === 'not-found') {
         return res
@@ -180,7 +148,6 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/reject', async (req: Requ
           .json({ error: 'revision_gone', message: GONE_MESSAGE, state: toRevisionsState(bookId, result.file) });
       }
       return res.json(toRevisionsState(bookId, result.file));
-    });
     });
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'book_not_found', message: 'Book not found.' });
     return outcome;
