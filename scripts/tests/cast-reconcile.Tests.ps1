@@ -159,3 +159,200 @@ Describe 'Invoke-CastReconciliation' {
         }
     }
 }
+
+# Resolve-WorkspaceDir delegates to scripts/lib/resolve-workspace.mjs (#2347, #5159):
+# an explicit -Override or shell WORKSPACE_DIR > the saved folder (USER_SETTINGS_FILE,
+# which server\.env may set, else ~/.castwright/user-settings.json, else the legacy
+# server\user-settings.json) > WORKSPACE_DIR in server\.env > castwright-workspace.
+Describe 'Resolve-WorkspaceDir' {
+    BeforeEach {
+        $script:root = Join-Path ([System.IO.Path]::GetTempPath()) "castws-$([Guid]::NewGuid())"
+        $script:repo = Join-Path $script:root 'repo'
+        $script:userHome = Join-Path $script:root 'home'
+        $script:saved = Join-Path $script:root 'saved-lib'
+        $script:fromEnv = Join-Path $script:root 'env-lib'
+        foreach ($d in @('repo\server', 'repo\castwright-workspace', 'home\.castwright', 'saved-lib', 'env-lib', 'legacy-lib')) {
+            New-Item -ItemType Directory -Path (Join-Path $script:root $d) -Force | Out-Null
+        }
+        $script:sharedFile = Join-Path $script:userHome '.castwright\user-settings.json'
+        $script:legacyFile = Join-Path $script:repo 'server\user-settings.json'
+    }
+    AfterEach {
+        if (Test-Path $script:root) { Remove-Item $script:root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    function script:Set-Settings($path, $dir) {
+        (@{ workspaceDirOverride = $dir } | ConvertTo-Json) | Set-Content -Path $path -Encoding UTF8
+    }
+    function script:Resolve-Under($extra = @{}) {
+        $resolveArgs = @{ UserSettingsFile = ''; EnvWorkspaceDir = '' }
+        foreach ($k in $extra.Keys) { $resolveArgs[$k] = $extra[$k] }
+        Resolve-WorkspaceDir -RepoRoot $script:repo -HomeDir $script:userHome @resolveArgs
+    }
+
+    It 'prefers the shared ~/.castwright override over WORKSPACE_DIR' {
+        Set-Settings $script:sharedFile $script:saved
+        "WORKSPACE_DIR=$($script:fromEnv)" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under | Should -Be (Resolve-Path $script:saved).Path
+    }
+
+    It 'honours a USER_SETTINGS_FILE override instead of the shared file' {
+        $custom = Join-Path $script:root 'custom-settings.json'
+        Set-Settings $custom $script:saved
+        Set-Settings $script:sharedFile $script:fromEnv
+        Resolve-Under @{ UserSettingsFile = $custom } | Should -Be (Resolve-Path $script:saved).Path
+    }
+
+    It 'prefers the shared file over the legacy file when both hold an override (migration leaves the legacy file in place)' {
+        Set-Settings $script:sharedFile $script:saved
+        Set-Settings $script:legacyFile (Join-Path $script:root 'legacy-lib')
+        Resolve-Under | Should -Be (Resolve-Path $script:saved).Path
+    }
+
+    It 'lets a process WORKSPACE_DIR beat server\.env, as a shell export beats loadEnvFile' {
+        "WORKSPACE_DIR=$($script:saved)" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under @{ EnvWorkspaceDir = $script:fromEnv } | Should -Be (Resolve-Path $script:fromEnv).Path
+    }
+
+    It 'lets a shell WORKSPACE_DIR beat the saved folder: it is an explicit per-run choice (#5159)' {
+        Set-Settings $script:sharedFile $script:saved
+        Resolve-Under @{ EnvWorkspaceDir = $script:fromEnv } | Should -Be (Resolve-Path $script:fromEnv).Path
+    }
+
+    It 'does not treat a WORKSPACE_DIR that only comes from server\.env as explicit: the saved folder wins' {
+        Set-Settings $script:sharedFile $script:saved
+        "WORKSPACE_DIR=$($script:fromEnv)" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under | Should -Be (Resolve-Path $script:saved).Path
+    }
+
+    It 'honours USER_SETTINGS_FILE set in server\.env (the per-worktree isolation the boot warning advises)' {
+        $isolated = Join-Path $script:root 'isolated.json'
+        Set-Settings $isolated $script:saved
+        Set-Settings $script:sharedFile $script:fromEnv
+        "USER_SETTINGS_FILE=$isolated" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under | Should -Be (Resolve-Path $script:saved).Path
+    }
+
+    It 'treats a whitespace-only shell WORKSPACE_DIR as unset yet blocking server\.env, as the server does' {
+        "WORKSPACE_DIR=$($script:fromEnv)" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under @{ EnvWorkspaceDir = '   ' } | Should -Be (Resolve-Path (Join-Path $script:repo 'castwright-workspace')).Path
+    }
+
+    It 'reads a quoted server\.env value with an inline comment the way Node does' {
+        $spaced = Join-Path $script:root 'env lib spaced'
+        New-Item -ItemType Directory -Path $spaced -Force | Out-Null
+        "WORKSPACE_DIR=`"$spaced`" # a note" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under | Should -Be (Resolve-Path $spaced).Path
+    }
+
+    It 'falls back to the legacy server\user-settings.json when the shared file has no override' {
+        Set-Settings $script:legacyFile (Join-Path $script:root 'legacy-lib')
+        Resolve-Under | Should -Be (Resolve-Path (Join-Path $script:root 'legacy-lib')).Path
+    }
+
+    It 'ignores the legacy file when USER_SETTINGS_FILE is set' {
+        $custom = Join-Path $script:root 'custom-settings.json'
+        '{}' | Set-Content $custom
+        Set-Settings $script:legacyFile (Join-Path $script:root 'legacy-lib')
+        "WORKSPACE_DIR=$($script:fromEnv)" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under @{ UserSettingsFile = $custom } | Should -Be (Resolve-Path $script:fromEnv).Path
+    }
+
+    It 'uses WORKSPACE_DIR from server\.env when nothing is saved' {
+        "WORKSPACE_DIR=$($script:fromEnv)" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under | Should -Be (Resolve-Path $script:fromEnv).Path
+    }
+
+    It 'defaults to castwright-workspace, not audiobook-workspace' {
+        Resolve-Under | Should -Be (Resolve-Path (Join-Path $script:repo 'castwright-workspace')).Path
+    }
+
+    It 'lets an explicit -Override beat everything' {
+        Set-Settings $script:sharedFile $script:saved
+        Resolve-Under @{ Override = $script:fromEnv } | Should -Be (Resolve-Path $script:fromEnv).Path
+    }
+}
+
+# Windows PowerShell 5.1 -- the engine `npm run reconcile-cast` runs -- decodes a
+# BOM-less file as ANSI unless told otherwise, and Node writes user-settings.json
+# and reads server\.env as BOM-less UTF-8. pwsh 7 (CI, and what test:scripts
+# prefers) defaults to UTF-8, so only the static pin below can go red there; the
+# behavioural case needs powershell.exe and so runs on a Windows box only.
+Describe 'UTF-8 reads for non-ASCII workspace paths' {
+    BeforeAll {
+        $script:libDir = Join-Path $PSScriptRoot '..\lib'
+        $script:scriptsDir = Join-Path $PSScriptRoot '..'
+        # Built from code points so this file stays ASCII (ps-ascii-scan).
+        $script:folderName = 'Audio' + [char]0x0410 + 'u' + [char]0x00FC
+    }
+
+    It 'passes -Encoding UTF8 to every Get-Content in the reconcile module and script' {
+        foreach ($f in @('lib\cast-reconcile.psm1', 'reconcile-broken-cast.ps1')) {
+            $lines = Get-Content (Join-Path $script:scriptsDir $f) | Where-Object { $_ -match '^\s*[^#\s].*\bGet-Content\b' }
+            $lines | Should -Not -BeNullOrEmpty
+            foreach ($line in $lines) { $line | Should -Match '-Encoding\s+UTF8' }
+        }
+    }
+
+    It 'resolves a BOM-less UTF-8 saved folder with non-ASCII characters under Windows PowerShell 5.1' -Skip:(-not (Get-Command powershell.exe -ErrorAction SilentlyContinue)) {
+        $root = Join-Path ([System.IO.Path]::GetTempPath()) "castws-utf8-$([Guid]::NewGuid())"
+        try {
+            $target = Join-Path $root $script:folderName
+            New-Item -ItemType Directory -Path (Join-Path $root 'repo\server') -Force | Out-Null
+            New-Item -ItemType Directory -Path $target -Force | Out-Null
+            $settings = Join-Path $root 'settings.json'
+            $json = (@{ workspaceDirOverride = $target } | ConvertTo-Json)
+            [System.IO.File]::WriteAllText($settings, $json, (New-Object System.Text.UTF8Encoding($false)))
+            $out = Join-Path $root 'out.txt'
+            $child = Join-Path $root 'child.ps1'
+            @'
+param($Module, $Repo, $Settings, $Out)
+Import-Module $Module -Force
+# SetConsoleOutputCP changes the console this child shares with its Pester parent, so
+# put back the code page found on entry whatever happens.
+$orig = [Console]::OutputEncoding
+try {
+    # A normal console is not code page 65001; force the OEM one so the module's own
+    # OutputEncoding line is what makes this pass, and record what it leaves behind.
+    [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(437)
+    $r = Resolve-WorkspaceDir -RepoRoot $Repo -UserSettingsFile $Settings -HomeDir $Repo
+    [System.IO.File]::WriteAllText($Out, $r, (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllText($Out + '.cp', [string][Console]::OutputEncoding.CodePage)
+} finally {
+    [Console]::OutputEncoding = $orig
+}
+'@ | Set-Content -Path $child -Encoding ASCII
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $child (Join-Path $script:libDir 'cast-reconcile.psm1') (Join-Path $root 'repo') $settings $out
+            $got = [System.IO.File]::ReadAllText($out, [System.Text.Encoding]::UTF8)
+            $got | Should -Be (Resolve-Path -LiteralPath $target).Path
+            [System.IO.File]::ReadAllText($out + '.cp') | Should -Be '437'
+        } finally {
+            Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # Windows PowerShell 5.1 hands a native command's argument with a space to
+    # CommandLineToArgvW quoting, where a trailing backslash escapes the closing quote.
+    It 'accepts a -Override with a space and <n> trailing backslash(es) under Windows PowerShell 5.1' -ForEach @(@{ n = 1 }, @{ n = 2 }, @{ n = 3 }) -Skip:(-not (Get-Command powershell.exe -ErrorAction SilentlyContinue)) {
+        $root = Join-Path ([System.IO.Path]::GetTempPath()) "castws-bs-$([Guid]::NewGuid())"
+        try {
+            $target = Join-Path $root 'my lib'
+            New-Item -ItemType Directory -Path (Join-Path $root 'repo\server') -Force | Out-Null
+            New-Item -ItemType Directory -Path $target -Force | Out-Null
+            $overrideFile = Join-Path $root 'override.txt'
+            [System.IO.File]::WriteAllText($overrideFile, ($target + ('\' * $n)), (New-Object System.Text.UTF8Encoding($false)))
+            $out = Join-Path $root 'out.txt'
+            $child = Join-Path $root 'child.ps1'
+            @'
+param($Module, $Repo, $OverrideFile, $Out)
+Import-Module $Module -Force
+$o = [System.IO.File]::ReadAllText($OverrideFile)
+$r = Resolve-WorkspaceDir -RepoRoot $Repo -Override $o -HomeDir $Repo
+[System.IO.File]::WriteAllText($Out, $r, (New-Object System.Text.UTF8Encoding($false)))
+'@ | Set-Content -Path $child -Encoding ASCII
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $child (Join-Path $script:libDir 'cast-reconcile.psm1') (Join-Path $root 'repo') $overrideFile $out
+            [System.IO.File]::ReadAllText($out, [System.Text.Encoding]::UTF8) | Should -Be (Resolve-Path -LiteralPath $target).Path
+        } finally {
+            Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}

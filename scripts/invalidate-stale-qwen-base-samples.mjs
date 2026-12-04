@@ -26,7 +26,12 @@
  * Usage:
  *   node scripts/invalidate-stale-qwen-base-samples.mjs            # dry-run
  *   node scripts/invalidate-stale-qwen-base-samples.mjs --apply    # delete
- *   node scripts/invalidate-stale-qwen-base-samples.mjs --workspace=C:\AudiobookWorkspace
+ *   node scripts/invalidate-stale-qwen-base-samples.mjs --workspace=D:\books-lib
+ *
+ * Workspace (shared rule, scripts/lib/resolve-workspace.mjs): --workspace, or WORKSPACE_DIR set in the
+ * shell for THIS run, is explicit and wins (a relative one resolves against the cwd). Otherwise it
+ * resolves like the server: the folder saved in Settings, then WORKSPACE_DIR in server/.env, then
+ * ../castwright-workspace.
  *
  * Back up server/audio/voices/ before --apply. Stopping the server is not
  * required (samples re-render on demand), but the in-memory "Sampled" flag is
@@ -37,6 +42,7 @@ import { existsSync } from 'node:fs';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 const APPLY = process.argv.includes('--apply');
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -89,8 +95,7 @@ export function selectStaleBaseSampleFiles({ rows, fileNames, modelKeys = QWEN_S
 
 function resolveWorkspace() {
   const flag = process.argv.find((a) => a.startsWith('--workspace='));
-  if (flag) return flag.slice('--workspace='.length);
-  return process.env.WORKSPACE_DIR ?? 'C:\\AudiobookWorkspace';
+  return resolveWorkspaceRoot({ flag: flag?.slice('--workspace='.length) });
 }
 
 /* Mirror server voiceSampleAudioDir(): env override, else server/audio/voices. */

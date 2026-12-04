@@ -120,6 +120,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 import {
   detectManuscriptLanguage,
@@ -538,6 +539,20 @@ async function manuscriptChaptersFor(bookDir: string, state: BookStateJson): Pro
   }
 }
 
+/** Resolve the books root, THEN seed process.env from server/.env. The order is
+ *  load-bearing: loadServerDotEnv writes a .env-only WORKSPACE_DIR into
+ *  process.env, which the resolver would then read as an explicit per-run one
+ *  (#5159). A shell WORKSPACE_DIR beats the saved folder, like every other
+ *  one-off script. The inputs are injectable so a test can pin that order. */
+export function resolveBooksRootThenLoadEnv(
+  opts: { env?: NodeJS.ProcessEnv; home?: string; serverRoot?: string; loadDotEnv?: () => void } = {},
+): string {
+  const { env = process.env, home, serverRoot = SERVER_ROOT, loadDotEnv = loadServerDotEnv } = opts;
+  const booksRoot = join(resolveWorkspaceRoot({ env, home, serverRoot }), 'books');
+  loadDotEnv();
+  return booksRoot;
+}
+
 /**
  * @param argv                — process.argv slice (flags only; pass [] for defaults)
  * @param booksRootOverride   — override the resolved BOOKS_ROOT (used in tests)
@@ -545,9 +560,8 @@ async function manuscriptChaptersFor(bookDir: string, state: BookStateJson): Pro
 export async function main(argv: string[] = process.argv.slice(2), booksRootOverride?: string): Promise<void> {
   const APPLY = argv.includes('--apply');
 
-  loadServerDotEnv();
-  const { BOOKS_ROOT, stateJsonPath } = await import('../server/src/workspace/paths.js');
-  const booksRoot = booksRootOverride ?? BOOKS_ROOT;
+  const booksRoot = booksRootOverride ?? resolveBooksRootThenLoadEnv();
+  const { stateJsonPath } = await import('../server/src/workspace/paths.js');
 
   if (!existsSync(booksRoot)) {
     console.error(`No books root at ${booksRoot}. Set WORKSPACE_DIR (server/.env) to your workspace.`);
