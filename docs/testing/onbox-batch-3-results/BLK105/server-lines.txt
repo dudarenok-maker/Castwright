@@ -1,0 +1,16 @@
+# trimmed lines from this run's server stdout/stderr and the sidecar log (LAN URL and voice-catalog lines omitted)
+2026-11-29 14:38:03.753 [server] listening on http://localhost:8210
+2026-11-29 14:38:03.754 [server] workspace root: C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace
+2026-11-29 14:38:03.958 [sidecar] spawned pid=7460 (PRELOAD_COQUI=0, PRELOAD_QWEN=0, PRELOAD_KOKORO=sidecar-default, modelKey=qwen3-tts-0.6b)
+2026-11-29 14:40:05.165 [tts:catalog-audit] Could not reach http://127.0.0.1:9130/speakers within 120s — skipping audit. Start the sidecar and run `curl http://127.0.0.1:9130/api/sidecar/catalog-audit` (or restart the server) to retry.
+count of 'listening on' lines in server stdout over the whole run: 1
+2026-11-29 14:38:17.187 [sidecar] parent watch armed: server pid=54636 (start_ms=1795923401159, grace 15s)
+INFO:     Waiting for application startup.
+2026-11-29 14:38:24.668 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-11-29 14:38:56.685 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cuda', 'qwen': 'cuda'} (state=ready).
+2026-11-29 14:42:34.656 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-11-29 14:42:34.656 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-11-29 14:42:34.656 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-11-29 14:42:34.656 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9130 (Press CTRL+C to quit)

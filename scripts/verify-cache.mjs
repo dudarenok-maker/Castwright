@@ -133,6 +133,9 @@ export const STEPS = [
            on exactly the diff that introduced it). .js/.ts currently match
            no file under scripts/, so this costs nothing today. */
         'scripts/**/*.{mjs,cjs,js,mts,cts,ts}',
+        /* Root *.config.{ts,mts}: clear-stale-vite-lock.test.mjs (#5004)
+           discovers and reads every one at RUNTIME (see extraFiles). */
+        '*.config.{ts,mts}',
         /* **\/*.{ps1,psm1} is an input because scripts/tests/ps-ascii-scan.test.mjs
            enumerates EVERY tracked PowerShell file with `git ls-files` and
            readFileSync's each at RUNTIME — no module-graph edge, and the set
@@ -411,6 +414,10 @@ export const STEPS = [
         // config-only diff (e.g. reintroducing process.cwd()) printed
         // test:hooks [cached] and skipped its CI leg. Same #1847 trap.
         'playwright.config.ts',
+        // clear-stale-vite-lock.test.mjs (#5004) reads EVERY root
+        // *.config.{ts,mts} webServer.command at RUNTIME (the marketing
+        // config's clear prefix, a new config's vite launch) — same trap, so
+        // it is a root glob rather than a literal.
       ],
       includeLockfiles: ['root'],
     },
@@ -670,7 +677,20 @@ export const STEPS = [
       // without it here, an edit to the launcher itself (e.g. the pwsh/
       // powershell fallback logic) prints test:scripts [cached] and the
       // Pester battery never re-verifies the very script that runs it.
-      extraFiles: ['scripts/tests/run.ps1', 'scripts/run-powershell.mjs'],
+      // start-app.ps1 / stop-app.ps1 (PR #5004 review): Pester tests read both
+      // at RUNTIME as source pins (log-utils.Tests.ps1, sidecar-sweep-port
+      // .Tests.ps1) with no module-graph edge, so a diff touching only one
+      // of them printed test:scripts [cached] / skipped it on CI.
+      // run-golden-tests.ps1 (#5007 review): golden-bless-pytest-args.Tests.ps1
+      // reads it at RUNTIME as a source pin and run-golden-tests.Tests.ps1 runs
+      // it; same no-module-graph-edge shape as the two entries above.
+      extraFiles: [
+        'scripts/tests/run.ps1',
+        'scripts/run-powershell.mjs',
+        'scripts/start-app.ps1',
+        'scripts/stop-app.ps1',
+        'server/tts-sidecar/run-golden-tests.ps1',
+      ],
       includeLockfiles: ['root'],
     },
     toolFingerprint: pesterFingerprint,
@@ -719,6 +739,8 @@ export const STEPS = [
       extraFiles: [
         'playwright.config.ts',
         'scripts/lib/playwright-port.mjs',
+        'scripts/clear-stale-vite-lock.mjs',
+        'scripts/lib/is-main-module.mjs',
         'vite.config.ts',
         '.env.e2e',
         'index.html',
@@ -739,6 +761,8 @@ export const STEPS = [
       extraFiles: [
         'playwright.config.ts',
         'scripts/lib/playwright-port.mjs',
+        'scripts/clear-stale-vite-lock.mjs',
+        'scripts/lib/is-main-module.mjs',
         'vite.config.ts',
         '.env.e2e',
         'index.html',
@@ -757,6 +781,8 @@ export const STEPS = [
         'server/tsconfig.json',
         'index.html',
         'scripts/sync-docs-to-public.mjs',
+        'scripts/clear-stale-vite-lock.mjs',
+        'scripts/lib/is-main-module.mjs',
         'server/package.json',
       ],
       includeLockfiles: ['root', 'server'],
@@ -1677,8 +1703,8 @@ function killStepChildTree(child, { windows = process.platform === 'win32', tree
 // seconds; the wedged worst case is minutes, not the grace arithmetic alone.
 // That pre-kill delay is accepted deliberately (#3952, owner decision
 // 2026-10-31): it only hits a step that has already timed out, and a shorter or
-// post-kill snapshot would weaken this re-sweep. The span-measuring budget
-// tests stub it (withInstantCensus, #3917); the real-process timeout tests run
+// post-kill snapshot would weaken this re-sweep. The budget tests stub it
+// (withInstantCensus, #3917) for speed; the real-process timeout tests run
 // it under KILL_PATH_BOUND_MS, and C3 times the query itself.
 export const TIMEOUT_RESWEEP_GRACE_MS = 2000;
 export const TIMEOUT_RESWEEP_MAX = 3;

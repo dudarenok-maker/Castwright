@@ -1,0 +1,18 @@
+2026-12-04 11:31:55.487 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-04 11:33:39.008 [sidecar] Loading Whisper ASR model=large-v3 device=cuda:0 compute=int8_float16 revision=(unpinned) ...
+2026-12-04 11:34:54.194 [sidecar] Whisper ASR loaded (model=large-v3 device=cuda:0).
+2026-12-04 11:36:42.405 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-04 11:44:10.860 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-04 11:44:55.345 [sidecar] Loading Whisper ASR model=large-v3 device=cuda:0 compute=int8_float16 revision=(unpinned) ...
+2026-12-04 11:45:06.927 [sidecar] Whisper ASR loaded (model=large-v3 device=cuda:0).
+2026-12-04 11:45:40.199 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-04 11:46:22.514 [sidecar] Loading Whisper ASR model=large-v3 device=cuda:0 compute=int8_float16 revision=(unpinned) ...
+2026-12-04 11:46:33.623 [sidecar] Whisper ASR loaded (model=large-v3 device=cuda:0).
+2026-12-04 11:47:21.709 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-04 11:48:29.772 [sidecar] Loading Whisper ASR model=large-v3 device=cuda:0 compute=int8_float16 revision=(unpinned) ...
+2026-12-04 11:48:41.608 [sidecar] Whisper ASR loaded (model=large-v3 device=cuda:0).
+2026-12-04 11:49:19.562 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-04 11:51:09.156 [sidecar] qwen voice design: voice=a110-4941-pressure lang=English load_ms=20824 design_fwd_ms=23381 distil_ms=386 audition_ms=25912 total_ms=70519
+--- tts.log (access line of the refused request, with the line before it)
+INFO:     127.0.0.1:53617 - "GET /capacity HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53618 - "POST /transcribe HTTP/1.1" 503 Service Unavailable

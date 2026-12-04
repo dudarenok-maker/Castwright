@@ -200,7 +200,7 @@ import { checkParseHintsPairing } from '../workspace/hints-proof.js';
 import { readEditsForHintsCheck, sentencesOf } from '../workspace/hints-proof-io.js';
 import { assertHintsPairWithState, HintsOutOfSyncError } from '../workspace/restructure.js';
 import { runBookJob, type BookJobLease } from '../workspace/book-jobs.js';
-import { markAnalysisBusy, clearAnalysisBusy, isDesignBusy, isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
+import { markAnalysisBusy, clearAnalysisBusy, isDesignBusy, designBusyKind, isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
 import { scanSeriesCharactersForBookId } from '../workspace/series-cast-scan.js';
 import { dedupSeriesPrior } from '../workspace/series-prior-dedup.js';
 import {
@@ -5302,6 +5302,13 @@ async function parseHintsStartCheck(
   return { kind: 'refuse', why: result.reason === 'displaced-block' ? 'displaced-block' : 'score' };
 }
 
+/* #5001 -- the `design_in_progress` 409 sentence, shared by both analysis start routes. */
+function designInProgressSentence(bookDir: string): string {
+  return designBusyKind(bookDir) === 'single'
+    ? 'A single voice design is in progress for this book. Wait for it to finish before re-analysing.'
+    : 'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before re-analysing.';
+}
+
 analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
   const manuscriptId = req.params.id;
   /* D2 (#3169) — `requestedModel` / `requestedFresh` used to be parsed much
@@ -5384,6 +5391,12 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
         console.log(`[analysis] refused book_busy (render) manuscript=${JSON.stringify(manuscriptId)}`);
         return res.status(409).json({ error: busySentence(busy, 'analyse'), code: 'book_busy' });
       }
+      /* #5001 -- a "Design full cast" run is writing per-character voices to this book's
+         cast.json, and re-analysis rewrites the whole cast: a START is refused while it is live. */
+      if (rec?.bookDir && isDesignBusy(rec.bookDir)) {
+        console.log(`[analysis] refused design_in_progress manuscript=${JSON.stringify(manuscriptId)}`);
+        return res.status(409).json({ error: designInProgressSentence(rec.bookDir), code: 'design_in_progress' });
+      }
     }
   }
 
@@ -5434,22 +5447,6 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
       kind: 'error',
       code: 'unknown_manuscript',
       message: `No manuscript found for id "${manuscriptId}". Upload a manuscript or open a workspace book to start analysis.`,
-    });
-    clearInterval(keepAlive);
-    return res.end();
-  }
-
-  /* Mutual exclusion: a "Design full cast" run is writing per-character voices
-     to this book's cast.json. Re-analysis rewrites the whole cast and would
-     race those writes, so refuse to start while a design job is live. (No live
-     analysis can exist to subscribe to here — the design guard blocks starts —
-     so blocking unconditionally is safe.) */
-  if (record.bookDir && isDesignBusy(record.bookDir)) {
-    send({
-      kind: 'error',
-      code: 'design_in_progress',
-      message:
-        'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before re-analysing.',
     });
     clearInterval(keepAlive);
     return res.end();
@@ -5526,11 +5523,22 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
      Ollama targets (bounded 2 s, fail-open). #3192 removed this POST's settings read; the checks
      need the saved endpoints and keys, and the read warms the cache resolveKnob reads for a
      saved phase-model override. */
-  const userSettings = await readUserSettings();
   const requestedPhaseModels = { phase0: requestedPhase0Model, phase1: requestedPhase1Model };
-  const preflightDigests = await resolvePreflightDigests(
-    preflightTargets(['phase0', 'phase1'], requestedModel, userSettings, requestedPhaseModels),
-  );
+  let userSettings: Awaited<ReturnType<typeof readUserSettings>>;
+  let preflightDigests: Awaited<ReturnType<typeof resolvePreflightDigests>>;
+  try {
+    userSettings = await readUserSettings();
+    preflightDigests = await resolvePreflightDigests(
+      preflightTargets(['phase0', 'phase1'], requestedModel, userSettings, requestedPhaseModels),
+    );
+  } catch (e) {
+    /* #5202 — headers are already flushed and the keep-alive is running, so a throw here would
+       end the stream with no error frame. Same coded event as the checks below. */
+    console.error('[analysis] preflight read failed', e);
+    send(analyzerSelectionErrorEvent(e));
+    clearInterval(keepAlive);
+    return res.end();
+  }
   /* #3711 — the run is a registered `analysis` job: a folder move/delete is refused (409
      book_busy) from registration until the job's tracked units have drained; it holds no
      book-op. The registration `await` sits AFTER the awaits above and BEFORE the
@@ -9198,6 +9206,12 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
         console.log(`[analysis-subset] refused book_busy (render) manuscript=${JSON.stringify(manuscriptId)}`);
         return res.status(409).json({ error: busySentence(busy, 'analyse'), code: 'book_busy' });
       }
+      /* #5001 -- a "Design full cast" run is writing per-character voices to this book's
+         cast.json, and re-analysis rewrites the whole cast: a START is refused while it is live. */
+      if (rec?.bookDir && isDesignBusy(rec.bookDir)) {
+        console.log(`[analysis-subset] refused design_in_progress manuscript=${JSON.stringify(manuscriptId)}`);
+        return res.status(409).json({ error: designInProgressSentence(rec.bookDir), code: 'design_in_progress' });
+      }
     }
   }
 
@@ -9233,18 +9247,6 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
       kind: 'error',
       code: 'unknown_manuscript',
       message: `No manuscript found for id "${manuscriptId}".`,
-    });
-    clearInterval(keepAlive);
-    return res.end();
-  }
-
-  /* Mutual exclusion with a live "Design full cast" run (see the parent route). */
-  if (record.bookDir && isDesignBusy(record.bookDir)) {
-    send({
-      kind: 'error',
-      code: 'design_in_progress',
-      message:
-        'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before re-analysing.',
     });
     clearInterval(keepAlive);
     return res.end();
@@ -9400,10 +9402,21 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
   /* 2. #3084 N7 + A3 — new subset job only: saved settings (#3192 removed this POST's read; the
      checks need the saved endpoints and keys) and the installed digests of the Ollama targets
      (bounded 2 s, fail-open). */
-  const userSettings = await readUserSettings();
-  const preflightDigests = await resolvePreflightDigests(
-    preflightTargets(['phase0', 'phase1'], requestedModel, userSettings, requestedPhaseModels),
-  );
+  let userSettings: Awaited<ReturnType<typeof readUserSettings>>;
+  let preflightDigests: Awaited<ReturnType<typeof resolvePreflightDigests>>;
+  try {
+    userSettings = await readUserSettings();
+    preflightDigests = await resolvePreflightDigests(
+      preflightTargets(['phase0', 'phase1'], requestedModel, userSettings, requestedPhaseModels),
+    );
+  } catch (e) {
+    /* #5202 — headers are already flushed and the keep-alive is running, so a throw here would
+       end the stream with no error frame. Same coded event as the checks below. */
+    console.error('[analysis-subset] preflight read failed', e);
+    send(analyzerSelectionErrorEvent(e));
+    clearInterval(keepAlive);
+    return res.end();
+  }
   /* #3711 — same as the main POST: a registered `analysis` job whose registration
      `await` sits after the awaits above and before the synchronous re-check window in
      `startSubset`; the lease is released when the (sequential) subset run ends. */

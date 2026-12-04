@@ -1,7 +1,7 @@
 # On-box sitting pack — Qwen VoiceDesign, bulk cast design & audition (A4, A6, A7, A11, A20)
 
 > **Sitting pack** for wave 2 of `#2435`, step 3 of the `#2453` chain. Covers
-> register rows **A4, A6, A7, A11, A20** — the rows a human has to
+> register rows **A4, A6 (discharged 2026-12-04 (#4926), removed from the register), A7, A11, A20** — the rows a human has to
 > **listen to**: Qwen VoiceDesign persona/A/B audition, bulk cast design, the
 > emotion-chip manuscript preview, cross-engine audition fidelity, and the
 > golden-audio bless guards. (Two rows this sitting pack originally covered —
@@ -85,10 +85,12 @@ one point this sitting swaps into Kokoro/Coqui/tier variations, and the
 golden-audio bless row (A20) — which needs Kokoro alone on a **quiet** card —
 runs last, after everything else is evicted.
 
-### A6 + A7 · Bulk voice-design recycle resilience (plan 200) + Design full cast (plan 195) — steps 1–3
+### A6 (discharged 2026-12-04 (#4926), removed from the register) + A7 · Bulk voice-design recycle resilience (plan 200) + Design full cast (plan 195) — steps 1–3
 
-> **Criteria source:** [`onbox-acceptance-register.md`](onbox-acceptance-register.md)
-> A6 `:719-730`, A7 `:732-741`; ship notes in
+> **Criteria source:** row A7 (the `### A7 ·` heading) in
+> [`onbox-acceptance-register.md`](onbox-acceptance-register.md#group-a--the-gpu-box);
+> A6 is no longer in the register (discharged in #4926, removed by `f440fdc5`);
+> ship notes in
 > `docs/features/200-bulk-design-recycle-resilience.md` and
 > `docs/features/195-design-full-cast.md`.
 > Re-resolved 2026-08-20: `gh issue view 690` → closed 2026-06-09T21:29:55Z,
@@ -110,7 +112,7 @@ runs last, after everything else is evicted.
    restarting or silently dying). Let it run to completion and observe the
    terminal summary reads "Designed N · M failed · K skipped" with counts
    that add up to the cast size, and every row flips to "Designed."
-   - Result:
+   - Result: 2026-11-29: terminal summary PASS (`Designed 12.`; a control run read `Designed 1 · 1 failed · 1 skipped`) and rows flipped PASS. Navigation and reload-resume were not re-run. Evidence: onbox-batch-3-results/A7/.
 2. **(A7.2) Series propagation, 2nd-tab serialization, VRAM headroom,
    re-analysis guard.** Confirm the same designed persona/voice propagates
    to the **sibling book** in the series (no independent re-design there).
@@ -123,7 +125,7 @@ runs last, after everything else is evicted.
    interrupts the run. Then attempt a re-analysis of the same book mid- or
    post-design and confirm it is refused with **409**, not silently
    clobbering the just-designed voices.
-   - Result:
+   - Result: 2026-11-29: series propagation PASS; the second-tab design did not run alongside the bulk job and ended in a visible error after about 373 s (it did not queue and run); VRAM headroom PASS; re-analysis FAIL, 200 not 409 (#5001), the designed voices survived. Evidence: onbox-batch-3-results/A7/.
 3. **(A6) Forced `/recycle` mid-bulk-design.** With the sidecar started via
    `start-prod.bat` (Preconditions), start another "Design full cast" run
    (or continue one in flight) and force a sidecar `/recycle` partway
@@ -239,8 +241,9 @@ runs last, after everything else is evicted.
 
 ### A4 · Audition engine + tier fidelity (#1849) — steps 11–14
 
-> **Criteria source:** [`onbox-acceptance-register.md`](onbox-acceptance-register.md)
-> `:690-703`. Re-resolved 2026-08-20: `gh pr view 1849` →
+> **Criteria source:** row A4 (the `### A4 ·` heading) in
+> [`onbox-acceptance-register.md`](onbox-acceptance-register.md#group-a--the-gpu-box).
+> Re-resolved 2026-08-20: `gh pr view 1849` →
 > `{"mergedAt":"2026-07-26T21:39:59Z","state":"MERGED","title":"fix(frontend,server):
 > audition in the character's engine at the book's tier"}` — matches. No run
 > sheet or issue references an on-box listening pass since. All four checks
@@ -275,8 +278,8 @@ runs last, after everything else is evicted.
 
 ### A20 · Golden-audio bless guards + `_make_kokoro` against a real engine (PR #2032) — steps 15–18
 
-> **Criteria source:** [`onbox-acceptance-register.md`](onbox-acceptance-register.md)
-> `:1412-1518` (full procedure already spelled out there — cited, not
+> **Criteria source:** row A20 (the `### A20 ·` heading) in [`onbox-acceptance-register.md`](onbox-acceptance-register.md#group-a--the-gpu-box)
+> (full procedure already spelled out there — cited, not
 > restated in full, except where a step needs the exact command). Re-resolved
 > 2026-08-20: `gh pr view 2032` →
 > `{"mergedAt":"2026-07-31T23:19:54Z","state":"MERGED"}`; `gh issue view
@@ -292,6 +295,19 @@ runs last, after everything else is evicted.
 > Coqui, and any resident analyzer; confirm `nvidia-smi` ≈ idle. A20 does not
 > need CUDA (`ASR_DEVICE=cpu`/CPU Kokoro also exercises it) but does need the
 > card **uncontended** for a stable, reproducible measurement.
+
+> **#5007 note (instruct `rtf_max` refusal).** The in-process Whisper check
+> slowed the instruct passage; PR #5155 runs the instruct golden in its own
+> pytest process to fix that, unmeasured on-box. Isolated rtf was 0.613 and
+> 0.666 (instruct golden alone, 2 runs, `onbox-batch-3-results/A20/throughput-suite.txt`
+> alone-1 and alone-2, in #5007's 2026-12-04 diagnosis) against the 0.6667 point
+> where `rtf_max` leaves the 1.0 floor, so a run at 0.67 or above still refuses.
+> The full-suite runs with Whisper read 0.778 and 0.826 (`throughput-suite.txt`
+> full-1 and full-2), and the unflagged bless that failed read 0.800 to 0.833
+> (derived from `rtf_max` 1.25, `bless-console.txt` there). In step 15
+> record the instruct `rtf` and whether the bless completes. A refusal on
+> `tolerances.rtf_max` means the split did not fix it: record the rtf, reopen
+> or file a follow-up, and do not discharge the row.
 
 15. **(A20.1) Clean bless run, byte-identical + noise-echo.** Run
     `npm run test:golden-audio -- --bless --sidecar-only` on the now-quiet

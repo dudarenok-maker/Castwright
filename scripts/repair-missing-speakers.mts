@@ -46,11 +46,12 @@
 
    Env:
      BASE           server base URL (default http://localhost:8080)
-     WORKSPACE_DIR  workspace root containing books/ (default ../audiobook-workspace, then $WORKSPACE_DIR) */
+     WORKSPACE_DIR  workspace root containing books/ (WORKSPACE_DIR set in the shell for THIS run wins (a relative value resolves against the cwd); otherwise the folder saved in Settings, then WORKSPACE_DIR in server/.env (relative to server/), then ../castwright-workspace -- the server's own order) */
 
 import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 import { parseEpub } from '../server/src/parsers/epub.js';
 import { extractorVersionOf } from '../server/src/parsers/version.js';
 import {
@@ -60,7 +61,7 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
-const WORKSPACE_DIR = resolve(process.env.WORKSPACE_DIR || join(repoRoot, '..', 'audiobook-workspace'));
+const WORKSPACE_DIR = resolveWorkspaceRoot({ serverRoot: join(repoRoot, 'server') });
 const BASE = (process.env.BASE || 'http://localhost:8080').replace(/\/$/, '');
 
 const argv = process.argv.slice(2);

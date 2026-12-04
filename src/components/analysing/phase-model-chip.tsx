@@ -24,8 +24,9 @@ interface PhaseModelChipProps {
       Absent pre-stream (no SSE events yet) → existing Redux fallback applies. */
   serverModel?: string;
   /** #3141 step 5 — the manuscript this run belongs to, used to read this
-      phase's per-run pick (if any) from PhaseModelSwap. Absent outside the
-      analysing view (e.g. sticky bar with no live manuscript). */
+      phase's per-run pick (if any) from PhaseModelSwap. Both call sites (the
+      phase card and the sticky bar) sit inside the analysing view and pass it;
+      null/undefined → no pick is read. */
   manuscriptId?: string | null;
 }
 

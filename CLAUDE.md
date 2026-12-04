@@ -356,7 +356,8 @@ Design rationale:
   `transcript` at tolerance 0. Real Qwen carries a duration-only golden
   baseline (#1994) — each fixture line's length vs `qwen-duration-baseline.json`
   within tolerance, no Whisper check. Triple-gated (venv / pytest / Kokoro OR
-  Qwen OR Coqui weights), SKIP+exit-0 when absent. Partials:
+  Qwen OR Coqui weights), SKIP+exit-0 when absent. Suite A runs as two pytest
+  processes, the instruct golden alone in the second (#5007). Partials:
   `npm run test:golden-audio:assembly` (Node-side audio changes, runs
   anywhere) and `npm run test:golden-audio:sidecar` (engine changes, box with
   weights). Flags via the full runner: `--assembly-only`, `--sidecar-only`,
@@ -1315,7 +1316,9 @@ invalid commit messages sail through, pre-push verify never fires. In that case:
    three — in `.env.local`; separately, set `PORT` **and `LOCAL_TTS_PORT`** in
    `server/.env`. Point `WORKSPACE_DIR` at a directory this worktree
    alone owns (e.g. `../castwright-workspace-<slug>`, relative to `server/`)
-   so two servers never share one `cast.json`/`state.json`. Do not copy the
+   so two servers never share one `cast.json`/`state.json` (this holds only while no
+   folder is saved in Settings: that `workspaceDirOverride` outranks `WORKSPACE_DIR`,
+   and the server warns at boot when it does). Do not copy the
    primary checkout's `server/.env` wholesale — that would leak secrets like
    `GEMINI_API_KEY` into the worktree (#2345); `.env.local` carries no
    secrets, so writing it from scratch is fine.

@@ -50,6 +50,12 @@ export const characterSchema = z
           .object({
             bookId: z.string().min(1),
             characterId: z.string().min(1),
+            /* #4988 — server-owned. 'inherited': the analysis plan overlay copied
+               the entry onto a re-minted row. 'user': the not-linked-to route
+               wrote it. Absent: a legacy entry or another writer's, treated as
+               user-made. Optional + additive so older cast.json files keep
+               validating. */
+            origin: z.enum(['inherited', 'user']).optional(),
           })
           .strict(),
       )
@@ -147,16 +153,37 @@ export const sentenceSchema = z
     sceneBreakBefore: z.boolean().optional(),
     /* #1984 D18 — the characterId this sentence carried before a
        post-stage-2 step DEMOTED it (never written by the model). Written by
-       every known demotion site: reconcileSentenceCharacterIds,
+       these demotion sites: reconcileSentenceCharacterIds,
        applyNarratorDefault, the dialogue-structure engine's correction pass
-       (cross-examine.ts), and stripThirdPartyFrontMatter. Cleared by steps
+       (cross-examine.ts), stripThirdPartyFrontMatter, and
+       rerouteDeletedTargets (the plan persist's reroute of a deleted
+       target's lines to narrator). Cleared by steps
        that re-assign rather than demote (escalation, tagged-line
-       recovery). NOT written by the id-remap/merge paths —
-       dedupAndPrepare, foldMinorCast, remapCjkHonorificIds,
-       the plan overlay (applyMatchPlan), performCastMerge — which also overwrite
-       characterId (to another character's id, not narrator); whether a
-       re-assignment should also carry a prior is an open design question,
-       #2331. Additive. */
+       recovery). The field is scoped to demotions to narrator (decided
+       2026-12-04, #2331). The steps that re-assign a sentence to another
+       character's id - dedupAndPrepare's merge rewrites, foldMinorCast,
+       remapCjkHonorificIds,
+       the plan overlay's id re-assignments (applyMatchPlan), performCastMerge
+       (a merge whose target is the narrator moves lines to narrator) -
+       do not write it, by that decision (the same persist's deleted-target
+       reroute does, as a demotion to narrator), for the same reason
+       escalation and tagged-line recovery
+       clear it: a re-assignment is not a demotion. So on a narrator sentence
+       its presence means "this sentence was demoted to narrator", and it never
+       records that one of those steps renamed an id. They do not clear it
+       either: a value the sentence already carried stays on the rewritten
+       sentence (e.g. one the correction pass recorded), so on a character
+       sentence it can name an id that was since merged away or renamed. Two
+       qualifications: the
+       dialogue-structure correction pass records every id it overwrites, so a
+       sentence it moved to a character carries the field too; and absence is
+       not proof that the model assigned narrator, because dedupAndPrepare's
+       bare-first-person-pronoun fallback (dedupeRosterByName) and a
+       performCastMerge into the narrator move lines to narrator without
+       writing the field, and keep any value the sentence already carried
+       (e.g. one the correction pass recorded), so a narrator sentence can
+       carry a value that does not mark a demotion.
+       Additive. */
     priorCharacterId: z.string().optional(),
   })
   .strict();
@@ -260,11 +287,17 @@ export const requiredToneSchema = z
     characterSchema, gender + tone optional so old cast.json files load). */
 export const analyzerCharacterSchema = characterSchema
   /* #3992 — `declinedVoiceFrom` is server-owned (the decline route is its only
-     writer); the analyzer is never asked for it, so it stays out of the grammar. */
+     writer); the analyzer is never asked for it, so it stays out of the grammar.
+     #4988 — same for a notLinkedTo entry's `origin`: only server code (the plan
+     overlay and the not-linked-to route) writes it, so the grammar's entry shape
+     omits it. */
   .omit({ declinedVoiceFrom: true, declinedVoiceUuids: true })
   .extend({
     tone: requiredToneSchema,
     gender: z.enum(['male', 'female', 'neutral']),
+    notLinkedTo: z
+      .array(z.object({ bookId: z.string().min(1), characterId: z.string().min(1) }).strict())
+      .optional(),
   });
 
 /** Grammar variant of stage1ChapterSchema — embeds analyzerCharacterSchema

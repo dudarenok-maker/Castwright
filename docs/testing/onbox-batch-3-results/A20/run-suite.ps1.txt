@@ -1,0 +1,23 @@
+$S = $env:OE_RUN_SCRATCH
+$log = "$S\suite.log"
+Remove-Item Env:GOLDEN_REBLESS_CONTENT, Env:GOLDEN_REBLESS_THRESHOLDS, Env:GOLDEN_REBLESS_MEASUREMENTS, Env:GOLDEN_BLESS, Env:GOLDEN_ASR -ErrorAction SilentlyContinue
+$env:PYTHONPATH = $S
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:PYTHONUNBUFFERED = '1'
+$env:PYTEST_ADDOPTS = '-s -p a20plugin'
+Set-Location 'C:\Claude\Projects\wt-onbox-batch-3'
+$smi = Start-Process nvidia-smi -ArgumentList '--query-gpu=timestamp,pstate,utilization.gpu,memory.used,clocks.sm,clocks.mem,power.draw,temperature.gpu,clocks_event_reasons.active','--format=csv','-l','2' -RedirectStandardOutput "$S\suite.smi.csv" -WindowStyle Hidden -PassThru
+"SMIPID=$($smi.Id)" | Out-File $log -Encoding utf8
+function Invoke-Variant($tag, $kexpr, $asr) {
+  if ($asr -eq '0') { $env:GOLDEN_ASR = '0' } else { Remove-Item Env:GOLDEN_ASR -ErrorAction SilentlyContinue }
+  "=== $tag start $(Get-Date -Format HH:mm:ss) k='$kexpr' GOLDEN_ASR=$env:GOLDEN_ASR" | Out-File $log -Append -Encoding utf8
+  cmd /c "node scripts/run-powershell.mjs server/tts-sidecar/run-golden-tests.ps1 -k `"$kexpr`" 2>&1" | Out-File $log -Append -Encoding utf8
+  "=== $tag exit $LASTEXITCODE" | Out-File $log -Append -Encoding utf8
+}
+Invoke-Variant 'full-1' 'not qwen_duration' ''
+Invoke-Variant 'alone-1' 'live_instruct_golden' ''
+Invoke-Variant 'full-noasr' 'not qwen_duration' '0'
+Invoke-Variant 'full-2' 'not qwen_duration' ''
+Invoke-Variant 'alone-2' 'live_instruct_golden' ''
+Stop-Process -Id $smi.Id -Force
+"EXIT=0" | Out-File $log -Append -Encoding utf8

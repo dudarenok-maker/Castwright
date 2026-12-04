@@ -1,0 +1,73 @@
+== start-prod launcher output ==
+
+Castwright v1.15.0 — Any book, performed by a full cast.
+[BUILD] 388db2f0 (chore/ops-onbox-batch-3) — built 29/11/2026, 6:15:50 pm
+
+[START] server pid=53584 -> logs/server.log (NODE_ENV=production)
+[OK] server on :8210
+[READY] http://localhost:8210/  (stop with "npm run stop:prod")
+
+== logs/server.log (this run) ==
+2026-11-29 18:18:27.900 [server] listening on http://localhost:8210
+2026-11-29 18:18:27.900 [server] workspace root: C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace
+2026-11-29 18:18:27.968 [sidecar] spawned pid=47476 (PRELOAD_COQUI=0, PRELOAD_QWEN=sidecar-default, PRELOAD_KOKORO=sidecar-default, modelKey=qwen3-tts-1.7b)
+2026-11-29 18:24:39.798 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=coalfall-dragon voiceId=qwen-staging-LUlz4SWlbSRLg7CuLiAyU → cached char-castwright__coalfall-saga__the-coalfall-commission__coalfall-dragon-qwen3-tts-1.7b-6u60xm.mp3
+2026-11-29 18:26:43.020 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=master-oduvan voiceId=qwen-staging-qBWkhWhaYkmnZzpqqaIZf → cached char-castwright__coalfall-saga__the-coalfall-commission__master-oduvan-qwen3-tts-1.7b-u8mx1z.mp3 (52
+2026-11-29 18:27:38.939 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=wren voiceId=qwen-staging-rWLXYo8MAxjrX8C10hXjK → cached char-castwright__coalfall-saga__the-coalfall-commission__wren-qwen3-tts-1.7b-txbgce.mp3 (103680 bytes @ 24000
+2026-11-29 18:28:47.952 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=sela voiceId=qwen-staging-ffYHqT1JmeZvdaFft2WkP → cached char-castwright__coalfall-saga__the-coalfall-commission__sela-qwen3-tts-1.7b-iu1jky.mp3 (153600 bytes @ 24000
+2026-11-29 18:30:30.688 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=tam-hollis voiceId=qwen-staging-QwdgNaFjrW2sAWvhPvPjV → cached tam-hollis-qwen3-tts-1.7b-isw6du.mp3 (395520 bytes @ 24000Hz)
+2026-11-29 18:34:05.138 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=ivo voiceId=qwen-staging-jmJoemKPtpN7aJ13Ohn5c → cached char-castwright__coalfall-saga__the-coalfall-commission__ivo-qwen3-tts-1.7b-n09eo7.mp3 (514560 bytes @ 24000Hz
+2026-11-29 18:35:33.996 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=widow-casper voiceId=qwen-staging-zyu1d0Xn_eLu5uiKqExJ0 → cached char-castwright__coalfall-saga__the-coalfall-commission__widow-casper-qwen3-tts-1.7b-cdeawp.mp3 (2956
+2026-11-29 18:37:01.099 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=maerin voiceId=qwen-staging-W5FgY3ThWGkslDzP7Wf7i → cached char-castwright__coalfall-saga__the-coalfall-commission__maerin-qwen3-tts-1.7b-9bp99t.mp3 (380160 bytes @ 2
+2026-11-29 18:38:02.791 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=brann-weir voiceId=qwen-staging-3kfNUyvbCHNsb5bfY8WID → cached char-castwright__coalfall-saga__the-coalfall-commission__brann-weir-qwen3-tts-1.7b-oviyan.mp3 (176640 b
+2026-11-29 18:39:11.200 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=father-lessom voiceId=qwen-staging-gBEeJK9-nIlhsc86MqFZL → cached char-castwright__coalfall-saga__the-coalfall-commission__father-lessom-qwen3-tts-1.7b-b1k5e9.mp3 (16
+2026-11-29 18:40:21.292 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=hart voiceId=qwen-staging-yN0LygWryCPeJ6oV49u8Z → cached char-castwright__coalfall-saga__the-coalfall-commission__hart-qwen3-tts-1.7b-tei2wi.mp3 (215040 bytes @ 24000
+2026-11-29 18:41:18.896 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=berrin-weir voiceId=qwen-staging-JKmyJVVtt-z5TzaK4b8AG → cached char-castwright__coalfall-saga__the-coalfall-commission__berrin-weir-qwen3-tts-1.7b-iw0neb.mp3 (149760
+2026-11-29 18:43:58.610 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission II character=oren-ferrier voiceId=qwen-staging-i9Fo_zcbOnyX-YCfcghM1 → cached char-castwright__coalfall-saga__the-coalfall-commission-ii__oren-ferrier-qwen3-tts-1.7b-ahqrwm.mp3
+== logs/tts.err.log (this run) ==
+2026-11-29 18:18:40.317 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+2026-11-29 18:19:40.679 [sidecar] sidecar memory: rss=1390MB committed=3088MB (peak 3088MB) vram_reserved=0/8585MB (peak 0MB)
+2026-11-29 18:20:41.408 [sidecar] sidecar memory: rss=1391MB committed=3089MB (peak 3089MB) vram_reserved=0/8585MB (peak 0MB)
+2026-11-29 18:21:41.462 [sidecar] sidecar memory: rss=1238MB committed=3089MB (peak 3089MB) vram_reserved=0/8585MB (peak 0MB)
+2026-11-29 18:22:03.515 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign attn_implementation=sdpa device=cuda:0
+2026-11-29 18:22:17.543 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-11-29 18:22:41.835 [sidecar] sidecar memory: rss=4288MB committed=12300MB (peak 12300MB) vram_reserved=5732/8585MB (peak 5732MB)
+2026-11-29 18:23:41.887 [sidecar] sidecar memory: rss=4344MB committed=13409MB (peak 13409MB) vram_reserved=5763/8585MB (peak 5763MB)
+2026-11-29 18:24:39.028 [sidecar] qwen voice design: voice=qwen-staging-LUlz4SWlbSRLg7CuLiAyU lang=English load_ms=34486 design_fwd_ms=56958 distil_ms=1584 audition_ms=82906 total_ms=175964
+2026-11-29 18:24:41.932 [sidecar] sidecar memory: rss=4298MB committed=14889MB (peak 14889MB) vram_reserved=5723/8585MB (peak 5773MB)
+2026-11-29 18:25:41.944 [sidecar] sidecar memory: rss=3189MB committed=14918MB (peak 14918MB) vram_reserved=5771/8585MB (peak 5771MB)
+2026-11-29 18:26:41.943 [sidecar] sidecar memory: rss=3114MB committed=14935MB (peak 14935MB) vram_reserved=5771/8585MB (peak 5771MB)
+2026-11-29 18:26:42.533 [sidecar] qwen voice design: voice=qwen-staging-qBWkhWhaYkmnZzpqqaIZf lang=English load_ms=0 design_fwd_ms=45863 distil_ms=484 audition_ms=75605 total_ms=121963
+2026-11-29 18:27:38.612 [sidecar] qwen voice design: voice=qwen-staging-rWLXYo8MAxjrX8C10hXjK lang=English load_ms=0 design_fwd_ms=38291 distil_ms=464 audition_ms=16249 total_ms=55014
+2026-11-29 18:27:41.969 [sidecar] sidecar memory: rss=2940MB committed=14989MB (peak 14989MB) vram_reserved=5755/8585MB (peak 5771MB)
+2026-11-29 18:28:41.983 [sidecar] sidecar memory: rss=2432MB committed=14998MB (peak 14998MB) vram_reserved=5780/8585MB (peak 5780MB)
+2026-11-29 18:28:47.656 [sidecar] qwen voice design: voice=qwen-staging-ffYHqT1JmeZvdaFft2WkP lang=English load_ms=0 design_fwd_ms=40605 distil_ms=800 audition_ms=27108 total_ms=68524
+2026-11-29 18:29:42.030 [sidecar] sidecar memory: rss=2275MB committed=15043MB (peak 15056MB) vram_reserved=5780/8585MB (peak 5780MB)
+2026-11-29 18:30:30.353 [sidecar] qwen voice design: voice=qwen-staging-QwdgNaFjrW2sAWvhPvPjV lang=English load_ms=0 design_fwd_ms=39874 distil_ms=549 audition_ms=61682 total_ms=102116
+2026-11-29 18:30:42.064 [sidecar] sidecar memory: rss=2264MB committed=15085MB (peak 15085MB) vram_reserved=5780/8585MB (peak 5780MB)
+2026-11-29 18:31:53.367 [sidecar] sidecar memory: rss=1898MB committed=15056MB (peak 15086MB) vram_reserved=5780/8585MB (peak 5780MB)
+2026-11-29 18:32:56.463 [sidecar] sidecar memory: rss=1788MB committed=15070MB (peak 15070MB) vram_reserved=5780/8585MB (peak 5780MB)
+2026-11-29 18:33:56.548 [sidecar] sidecar memory: rss=1657MB committed=15079MB (peak 15079MB) vram_reserved=5788/8585MB (peak 5788MB)
+2026-11-29 18:34:04.484 [sidecar] qwen voice design: voice=qwen-staging-jmJoemKPtpN7aJ13Ohn5c lang=English load_ms=0 design_fwd_ms=133330 distil_ms=1464 audition_ms=78710 total_ms=213524
+2026-11-29 18:34:56.580 [sidecar] sidecar memory: rss=1781MB committed=15118MB (peak 15119MB) vram_reserved=5809/8585MB (peak 5809MB)
+2026-11-29 18:35:33.659 [sidecar] qwen voice design: voice=qwen-staging-zyu1d0Xn_eLu5uiKqExJ0 lang=English load_ms=0 design_fwd_ms=45743 distil_ms=460 audition_ms=42105 total_ms=88324
+2026-11-29 18:35:56.623 [sidecar] sidecar memory: rss=1774MB committed=15191MB (peak 15191MB) vram_reserved=5809/8585MB (peak 5809MB)
+2026-11-29 18:36:56.641 [sidecar] sidecar memory: rss=1775MB committed=15195MB (peak 15197MB) vram_reserved=5809/8585MB (peak 5809MB)
+2026-11-29 18:37:00.808 [sidecar] qwen voice design: voice=qwen-staging-W5FgY3ThWGkslDzP7Wf7i lang=English load_ms=0 design_fwd_ms=34674 distil_ms=664 audition_ms=51269 total_ms=86635
+2026-11-29 18:37:56.655 [sidecar] sidecar memory: rss=1453MB committed=15222MB (peak 15222MB) vram_reserved=5809/8585MB (peak 5809MB)
+2026-11-29 18:38:02.408 [sidecar] qwen voice design: voice=qwen-staging-3kfNUyvbCHNsb5bfY8WID lang=English load_ms=0 design_fwd_ms=35627 distil_ms=438 audition_ms=25053 total_ms=61130
+2026-11-29 18:38:56.709 [sidecar] sidecar memory: rss=1378MB committed=15206MB (peak 15228MB) vram_reserved=5809/8585MB (peak 5809MB)
+2026-11-29 18:39:11.002 [sidecar] qwen voice design: voice=qwen-staging-gBEeJK9-nIlhsc86MqFZL lang=English load_ms=0 design_fwd_ms=38084 distil_ms=1005 audition_ms=28874 total_ms=67986
+2026-11-29 18:39:56.727 [sidecar] sidecar memory: rss=1355MB committed=15239MB (peak 15239MB) vram_reserved=5830/8585MB (peak 5830MB)
+2026-11-29 18:40:21.046 [sidecar] qwen voice design: voice=qwen-staging-yN0LygWryCPeJ6oV49u8Z lang=English load_ms=0 design_fwd_ms=38403 distil_ms=503 audition_ms=30762 total_ms=69679
+2026-11-29 18:40:56.787 [sidecar] sidecar memory: rss=1310MB committed=15285MB (peak 15285MB) vram_reserved=5830/8585MB (peak 5830MB)
+2026-11-29 18:41:18.559 [sidecar] qwen voice design: voice=qwen-staging-JKmyJVVtt-z5TzaK4b8AG lang=English load_ms=0 design_fwd_ms=33411 distil_ms=313 audition_ms=23357 total_ms=57092
+2026-11-29 18:41:56.827 [sidecar] sidecar memory: rss=1308MB committed=15298MB (peak 15299MB) vram_reserved=5830/8585MB (peak 5830MB)
+2026-11-29 18:42:56.865 [sidecar] sidecar memory: rss=1261MB committed=15307MB (peak 15307MB) vram_reserved=5830/8585MB (peak 5830MB)
+2026-11-29 18:43:56.913 [sidecar] sidecar memory: rss=1175MB committed=15332MB (peak 15332MB) vram_reserved=5830/8585MB (peak 5830MB)
+2026-11-29 18:43:58.356 [sidecar] qwen voice design: voice=qwen-staging-i9Fo_zcbOnyX-YCfcghM1 lang=English load_ms=0 design_fwd_ms=37931 distil_ms=609 audition_ms=32572 total_ms=71130
+2026-11-29 18:44:56.956 [sidecar] sidecar memory: rss=3926MB committed=15377MB (peak 15377MB) vram_reserved=5830/8585MB (peak 5830MB)
+2026-11-29 18:45:57.000 [sidecar] sidecar memory: rss=3926MB committed=15377MB (peak 15377MB) vram_reserved=5830/8585MB (peak 5830MB)
+2026-11-29 18:46:56.993 [sidecar] sidecar memory: rss=1306MB committed=10811MB (peak 15377MB) vram_reserved=1982/8585MB (peak 5830MB)
+2026-11-29 18:47:57.045 [sidecar] sidecar memory: rss=916MB committed=10811MB (peak 10811MB) vram_reserved=1982/8585MB (peak 1982MB)
+2026-11-29 18:48:57.101 [sidecar] sidecar memory: rss=741MB committed=10811MB (peak 10811MB) vram_reserved=1982/8585MB (peak 1982MB)

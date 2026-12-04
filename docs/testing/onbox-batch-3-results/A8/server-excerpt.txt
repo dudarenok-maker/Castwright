@@ -1,0 +1,5 @@
+2026-12-04 08:24:04.969 [server] listening on http://localhost:8210
+2026-12-04 08:24:04.970 [server] workspace root: C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace
+2026-12-04 08:24:05.031 [sidecar] spawned pid=25244 (PRELOAD_COQUI=0, PRELOAD_QWEN=sidecar-default, PRELOAD_KOKORO=sidecar-default, modelKey=qwen3-tts-1.7b)
+2026-12-04 08:32:41.323 [generation] chapter 3 "Chapter One — The Knock" rendered: lines=47 groups=48 audio=193.1s synth=337.6s rtf=1.75 (0.57x realtime); run: 1 ch, rtf=1.75, 10.7 ch/hr
+2026-12-04 08:46:51.736 [generation] chapter 4 "Chapter Two — The Pour" rendered: lines=174 groups=175 audio=786.0s synth=799.3s rtf=1.02 (0.98x realtime); run: 1 ch, rtf=1.02, 4.5 ch/hr

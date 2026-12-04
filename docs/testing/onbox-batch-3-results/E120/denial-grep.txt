@@ -1,0 +1,5 @@
+grep -c '\[lan-auth\] scope-denied' per server log of this run:
+server-1-current-fresh-pair.txt: 1
+   2026-12-04 16:08:35.948 [lan-auth] scope-denied companion device "E120 grep control" (d7aa1e78cfaa34b4): GET /api/library
+server-3-current-upgraded.txt: 0
+server-4-current-repair-and-browser.txt: 0

@@ -1401,10 +1401,14 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     health: Record<string, unknown>;
     kokoroPreload: boolean;
     generationActive: boolean;
+    engine?: string;
+    isRenderSynth?: boolean;
+    repairOnly?: boolean;
+    repairCount?: number;
   }): Promise<string> {
     setProbeSidecarHealthProvider(async () => opts.health);
     const err = await withCapacityRetry(async () => noCapacityResponse(6_144, 'cuda:0'), {
-      engine: 'qwen',
+      engine: opts.engine ?? 'qwen',
       capacityProbe: { read: async () => fakeDevices('cuda:0', 100) },
       analyzerEvictWouldHelp: async () => false,
       evictEndpoints: async () => ({ attempted: 0, unloaded: 0 }),
@@ -1412,6 +1416,8 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
       evictIdleTts: async () => false,
       isKokoroPreloadOn: () => opts.kokoroPreload,
       isGenerationKnownActive: () => opts.generationActive,
+      ...(opts.isRenderSynth ? { isRenderSynth: true } : {}),
+      ...(opts.repairOnly ? { isRepairOnlyKnownActive: () => true, inFlightRepairCount: () => opts.repairCount ?? 1 } : {}),
       pollMs: 0,
       maxAttempts: 2,
     }).catch((e: unknown) => e);
@@ -1427,6 +1433,90 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     });
     expect(msg).not.toMatch(/Preload Kokoro/);
     expect(msg).toMatch(/Kokoro is loaded — Press "Stop Kokoro"/);
+  });
+
+  it('#5000: names a loaded Coqui XTTS in the give-up message', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true },
+      kokoroPreload: false,
+      generationActive: false,
+    });
+    expect(msg).toContain('Coqui XTTS is loaded');
+  });
+
+  it('#5000: a Coqui on the CPU holds no VRAM — not named, the generic free-VRAM line stays', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true, devices: { coqui: 'cpu' } },
+      kokoroPreload: false,
+      generationActive: false,
+    });
+    expect(msg).not.toContain('Coqui');
+    expect(msg).toContain('free VRAM or attach a second GPU');
+  });
+
+  it('#5000: a refused Coqui op is never told to stop Coqui and is told to wait if it is busy', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true, devices: { coqui: 'cuda' } },
+      kokoroPreload: false,
+      generationActive: false,
+      engine: 'coqui',
+    });
+    expect(msg).toContain('Coqui XTTS is loaded');
+    expect(msg).not.toContain('Stop Coqui XTTS');
+    expect(msg).toContain('wait for it to finish');
+  });
+
+  it('#5000: a refused Coqui op with Coqui idle still says to free memory used by other programs or attach a second GPU', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true, devices: { coqui: 'cuda' } },
+      kokoroPreload: false,
+      generationActive: false,
+      engine: 'coqui',
+    });
+    expect(msg).toContain('Coqui XTTS is loaded');
+    expect(msg).not.toContain('Stop Coqui XTTS');
+    expect(msg).toContain('free graphics memory used by other programs');
+    expect(msg).toContain('attach a second GPU');
+  });
+
+  it('#5000: a Coqui splice/QA repair refused for memory is not told to wait for itself', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true, devices: { coqui: 'cuda' } },
+      kokoroPreload: false,
+      generationActive: true,
+      engine: 'coqui',
+      isRenderSynth: true,
+      repairOnly: true,
+    });
+    expect(msg).toContain('Coqui XTTS is loaded');
+    expect(msg).not.toContain('repair is in progress');
+    expect(msg).not.toContain('Stop Coqui XTTS');
+    expect(msg).toContain('free graphics memory used by other programs');
+  });
+
+  it('#5162: a splice/QA repair refused for memory with Kokoro on the GPU names Stop Kokoro, not a wait for itself', async () => {
+    const msg = await giveUpMessage({
+      health: { kokoroLoaded: true, devices: { kokoro: 'cuda' } },
+      kokoroPreload: false,
+      generationActive: true,
+      isRenderSynth: true,
+      repairOnly: true,
+    });
+    expect(msg).toMatch(/Kokoro is loaded — Press "Stop Kokoro"/);
+    expect(msg).not.toContain('repair is in progress');
+  });
+
+  it('#5162: with two repairs registered, the refused repair is told to wait, not to Stop the Kokoro the other uses', async () => {
+    const msg = await giveUpMessage({
+      health: { kokoroLoaded: true, devices: { kokoro: 'cuda' } },
+      kokoroPreload: false,
+      generationActive: true,
+      isRenderSynth: true,
+      repairOnly: true,
+      repairCount: 2,
+    });
+    expect(msg).toContain('A chapter repair is in progress');
+    expect(msg).not.toContain('Stop Kokoro');
   });
 
   it('keeps the Preload Kokoro remedy when the setting really is on', async () => {
@@ -1508,6 +1598,70 @@ describe('parseNoCapacity', () => {
   it('returns null for a 503 that is not a noCapacity shape', async () => {
     const r = new Response(JSON.stringify({ detail: 'nope' }), { status: 503 });
     expect(await parseNoCapacity(r)).toBeNull();
+  });
+});
+
+describe('pinned engine refused while another card has room (#4997)', () => {
+  const refusal = (extra: Record<string, unknown>) =>
+    new Response(JSON.stringify({ noCapacity: true, neededMb: 6_000, deviceKey: 'cuda:0', ...extra }), {
+      status: 503,
+      headers: { 'content-type': 'application/json' },
+    });
+  const giveUp = (extra: Record<string, unknown>) =>
+    withCapacityRetry(vi.fn(async () => refusal(extra)), {
+      engine: 'qwen',
+      capacityProbe: { read: async () => fakeDevices('cuda:0', 100) },
+      analyzerEvictWouldHelp: async () => false,
+      evictIdleTts: async () => false,
+      evictEndpoints: async () => ({ attempted: 0, unloaded: 0 }),
+      describeBlockers: async () => [],
+      endpointUnloadNotes: () => [],
+      pollMs: 0,
+      maxAttempts: 2,
+    }).then(
+      () => null,
+      (e: Error) => e,
+    );
+
+  it('parseNoCapacity keeps pinBlocked and roomDeviceKey, on both return shapes', async () => {
+    const fields = { pinBlocked: true, roomDeviceKey: 'cuda:1' };
+    expect(await parseNoCapacity(refusal(fields))).toEqual({ neededMb: 6_000, deviceKey: 'cuda:0', ...fields });
+    expect(await parseNoCapacity(refusal({ ...fields, foreignOnly: true }))).toEqual({
+      neededMb: 6_000,
+      deviceKey: 'cuda:0',
+      foreignOnly: true,
+      ...fields,
+    });
+  });
+
+  it.each([
+    {},
+    { pinBlocked: false, roomDeviceKey: null },
+    { pinBlocked: 'yes', roomDeviceKey: '' },
+    { pinBlocked: 1, roomDeviceKey: 2 },
+  ])('parseNoCapacity omits absent or malformed pin fields: %j', async (extra) => {
+    expect(await parseNoCapacity(refusal(extra))).toStrictEqual({ neededMb: 6_000, deviceKey: 'cuda:0' });
+  });
+
+  it('names both cards and the device setting, and does not advise attaching a second GPU', async () => {
+    const err = await giveUp({ pinBlocked: true, roomDeviceKey: 'cuda:1' });
+    expect(err).toBeInstanceOf(NoCapacityError);
+    expect(err?.message).toBe(
+      'Not enough GPU memory for qwen (6000MB). This engine is set to use cuda:0 only; cuda:1 has room. Change or clear its device setting to use it.',
+    );
+    expect(err?.message).not.toContain('attach a second GPU');
+  });
+
+  it('marks the thrown error as pin-blocked, and only that one', async () => {
+    const pinned = await giveUp({ pinBlocked: true, roomDeviceKey: 'cuda:1' });
+    expect((pinned as NoCapacityError).pinBlocked).toBe(true);
+    const unpinned = await giveUp({ pinBlocked: false, roomDeviceKey: null });
+    expect((unpinned as NoCapacityError).pinBlocked).toBe(false);
+  });
+
+  it('without pinBlocked the message is unchanged', async () => {
+    const err = await giveUp({ pinBlocked: false, roomDeviceKey: null });
+    expect(err?.message).toBe('Not enough GPU memory for qwen (6000MB) — free VRAM or attach a second GPU.');
   });
 });
 

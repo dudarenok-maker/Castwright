@@ -1,0 +1,13 @@
+param([string]$Name)
+# Keeps Coqui in use (like a sibling Coqui render) so the sidecar's 30 s idle eviction never fires.
+. "$PSScriptRoot\a4-lib.ps1"
+$end = (Get-Date).AddMinutes(8)
+$n = 0
+while (-not (Test-Path "$S\$Name.stop") -and (Get-Date) -lt $end) {
+    $n++
+    $body = New-CoquiBody "Keep alive line number $n, spoken at $(Get-Date -Format 'HH mm ss fff')."
+    try { (Invoke-Audition "$Name #$n" "/api/voices/raw-coqui-keepalive/sample" $body | Where-Object { $_ -notmatch '^request body' }) | Add-Content "$S\$Name.log" }
+    catch { "$(Get-Date -Format 'HH:mm:ss.fff') [$Name #$n] error: $($_.Exception.Message)" | Add-Content "$S\$Name.log" }
+    Start-Sleep 3
+}
+

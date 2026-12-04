@@ -1,0 +1,4 @@
+pid=54836 ppid=44004 node.exe "C:\Program Files\nodejs\node.exe" C:\Claude\Projects\wt-onbox-batch-3\scripts\dev-server.mjs
+pid=48072 ppid=54836 conhost.exe \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=45244 ppid=54836 node.exe "C:\Program Files\nodejs\node.exe" C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\tsx\dist\cli.mjs watch --include=.env --report-exclude-env --report-exclude-network src/index.ts
+pid=41260 ppid=45244 node.exe "C:\Program Files\nodejs\node.exe" --require C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\tsx\dist\preflight.cjs --import file:///C:/Claude/Projects/wt-onbox-batch-3/server/node_modules/tsx

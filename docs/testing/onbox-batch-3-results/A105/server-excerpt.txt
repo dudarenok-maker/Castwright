@@ -1,0 +1,15 @@
+--- server-console.log
+2026-12-04 11:01:43.411 [server] listening on http://localhost:8210
+2026-12-04 11:01:43.411 [server] workspace root: C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace
+2026-12-04 11:01:43.476 [sidecar] spawned pid=34444 (PRELOAD_COQUI=0, PRELOAD_QWEN=sidecar-default, PRELOAD_KOKORO=1, modelKey=qwen3-tts-1.7b)
+2026-12-04 11:04:09.437 [generation] VRAM reconcile: evicting unused Qwen tier(s) [Kokoro]
+2026-12-04 11:05:31.479 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=wren voiceId=qwen-staging-YFRZzywVVbvutXUXtzrRo ΓåÆ cached a105-4940-A-single-qwen3-tts-0.6b-5yoiz3.mp3 (238080 bytes @ 24000Hz)
+2026-12-04 11:06:28.241 [generation] VRAM reconcile: evicting unused Qwen tier(s) [Kokoro]
+2026-12-04 11:07:39.729 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=wren voiceId=qwen-staging-AMBlwGU5LKRplf4OY4G5C ΓåÆ cached a105-4940-A-double-qwen3-tts-0.6b-imkclh.mp3 (218880 bytes @ 24000Hz)
+2026-12-04 11:09:52.273 [generation] VRAM reconcile: evicting unused Qwen tier(s) [0.6B Kokoro]
+2026-12-04 11:10:39.790 [qwen-voice] design slow (180s) ΓÇö sidecar /health reachable, extending (ceiling 600s).
+2026-12-04 11:10:56.862 [qwen-voice] book=C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\books\Castwright\Coalfall Saga\The Coalfall Commission character=master-oduvan voiceId=qwen-staging-qL_btx8lH0L6NmPyfi4ix ΓåÆ cached a105-4940-B-double-qwen3-tts-0.6b-e5kgte.mp3 (99840 bytes @ 24000Hz)
+--- server-console-admoff.log
+2026-12-04 11:20:44.345 [server] listening on http://localhost:8210
+2026-12-04 11:20:44.345 [server] workspace root: C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace
+2026-12-04 11:20:44.413 [sidecar] spawned pid=16880 (PRELOAD_COQUI=0, PRELOAD_QWEN=sidecar-default, PRELOAD_KOKORO=1, modelKey=qwen3-tts-1.7b)

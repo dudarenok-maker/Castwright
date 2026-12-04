@@ -1,4 +1,4 @@
-import importlib, os, sys, types
+import contextlib, importlib, os, sys, types
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 main = importlib.import_module("main")
 
@@ -534,6 +534,98 @@ def test_synthesize_flag_on_fits_proceeds(monkeypatch, synth_client):
     r = synth_client.post("/synthesize", json=_synth_body())
     assert r.status_code == 200
     assert r.content == b"\x00\x00"
+
+
+# --- /synthesize honours the engine's env device pin (#4997) ---
+
+
+def _two_cards(free0, free1):
+    return [
+        {"kind": "cuda", "index": 0, "label": "laptop", "totalMb": 8192, "freeMb": free0},
+        {"kind": "cuda", "index": 1, "label": "egpu", "totalMb": 12288, "freeMb": free1},
+    ]
+
+
+def _arm_two_cards(monkeypatch, free0, free1, resident=None):
+    monkeypatch.setenv("SEG_CAPACITY_ADMISSION", "1")
+    monkeypatch.setattr(main._placement, "probe", lambda: _two_cards(free0, free1))
+    monkeypatch.setattr(main._placement, "is_resident", lambda engine: resident)
+    monkeypatch.setattr(main._placement, "any_model_resident", lambda engine: resident is not None)
+
+
+def test_synthesize_cold_pinned_refusal_names_the_pinned_card(monkeypatch, synth_client):
+    """cuda:0 cannot fit coqui, cuda:1 can; a cold engine pinned to cuda:0 is
+    refused naming cuda:0, as the /load branches do."""
+    monkeypatch.setenv("COQUI_DEVICE", "cuda:0")
+    _arm_two_cards(monkeypatch, 900, 9000)
+    admissions = []
+    real = main._placement.reservation
+
+    @contextlib.asynccontextmanager
+    async def spy(*args, **kwargs):
+        async with real(*args, **kwargs) as adm:
+            admissions.append(adm)
+            yield adm
+
+    monkeypatch.setattr(main._placement, "reservation", spy)
+    r = synth_client.post("/synthesize", json=_synth_body())
+    assert r.status_code == 503, f"{r.status_code}, admission={admissions}"
+    assert r.json()["noCapacity"] is True
+    assert r.json()["deviceKey"] == "cuda:0"
+    assert r.json()["pinBlocked"] is True
+    assert r.json()["roomDeviceKey"] == "cuda:1"
+
+
+def test_synthesize_pinned_refusal_does_not_name_the_roomiest_card(monkeypatch, synth_client):
+    """Neither card fits and cuda:1 has the most headroom: the refusal still
+    names the pinned cuda:0, so the server frees memory on the right card."""
+    monkeypatch.setenv("COQUI_DEVICE", "cuda:0")
+    _arm_two_cards(monkeypatch, 50, 900)
+    r = synth_client.post("/synthesize", json=_synth_body())
+    assert r.status_code == 503, r.text
+    assert r.json()["deviceKey"] == "cuda:0"
+
+
+def test_synthesize_cold_unpinned_is_admitted_on_the_roomy_card(monkeypatch, synth_client):
+    """Same two cards, no pin: the request is admitted on the card with room."""
+    monkeypatch.delenv("COQUI_DEVICE", raising=False)
+    _arm_two_cards(monkeypatch, 900, 9000)
+    r = synth_client.post("/synthesize", json=_synth_body())
+    assert r.status_code == 200, r.text
+    assert r.content == b"\x00\x00"
+
+
+@pytest.mark.parametrize("free1,status", [(9000, 200), (50, 503)])
+def test_synthesize_resident_engine_ignores_the_pin(monkeypatch, synth_client, free1, status):
+    """An engine already on cuda:1 outranks a cuda:0 pin: the answer, admitted
+    or refused, is the same with and without the pin."""
+    outcomes = []
+    for pin in (None, "cuda:0"):
+        if pin is None:
+            monkeypatch.delenv("COQUI_DEVICE", raising=False)
+        else:
+            monkeypatch.setenv("COQUI_DEVICE", pin)
+        _arm_two_cards(monkeypatch, 9000 if status == 503 else 900, free1, resident="cuda:1")
+        r = synth_client.post("/synthesize", json=_synth_body())
+        outcomes.append((r.status_code, r.content))
+        if status == 503:
+            assert r.json()["deviceKey"] == "cuda:1"
+    assert outcomes[0][0] == status, outcomes
+    assert outcomes[0] == outcomes[1]
+
+
+def test_synthesize_unresolvable_uuid_pin_warns_once_not_per_call(monkeypatch, synth_client, caplog):
+    """#4997 review: /synthesize reads the engine's device pin on every request,
+    so a removed card's 'cuda-uuid:' pin must log its uuid_unresolved warning
+    once, not once per sentence. (Unique uuid: the dedupe is process-wide.)"""
+    monkeypatch.setenv("COQUI_DEVICE", "cuda-uuid:GPU-gone-4997")
+    monkeypatch.setattr(main, "_enumerate_cuda_devices", lambda tm=None: [])
+    _arm_two_cards(monkeypatch, 9000, 9000)
+    with caplog.at_level("WARNING"):
+        for _ in range(5):
+            assert synth_client.post("/synthesize", json=_synth_body()).status_code == 200
+    warns = [r for r in caplog.records if "GPU-gone-4997" in r.getMessage() and "uuid_unresolved" in r.getMessage()]
+    assert len(warns) == 1, [r.getMessage() for r in warns]
 
 
 # --- device-targeted idle_evict (#1721) ---

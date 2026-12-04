@@ -1,0 +1,6 @@
+== positive control for the denial grep (host, LAN IP, a companion token minted via /api/pair/redeem), run AFTER the session count
+GET /api/library/sync-manifest (allowed) -> 200
+GET /api/library (not on the allowlist) -> {"error":"scope-denied","scope":"companion"} [HTTP 403]
+no token -> 401
+log lines matching [lan-auth] scope-denied now:
+2026-12-04 16:08:35.948 [lan-auth] scope-denied companion device "E120 grep control" (d7aa1e78cfaa34b4): GET /api/library

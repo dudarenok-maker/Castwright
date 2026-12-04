@@ -1,0 +1,42 @@
+2026-11-29T05:00:50.964Z PAGEERROR Failed to fetch dynamically imported module: http://127.0.0.1:5303/src/views/upload.tsx
+2026-11-29T05:01:54.998Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"state","patch":{"prosodyAnnotated":false}}
+2026-11-29T05:01:55.041Z REQ POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion {}
+2026-11-29T05:02:02.760Z FAILED POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion net::ERR_ABORTED
+2026-11-29T05:03:54.564Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"state","patch":{"prosodyAnnotated":false}}
+2026-11-29T05:03:54.566Z REQ POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion {}
+2026-11-29T05:04:06.896Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"manuscript","patch":{"sentences":[{"id":1,"chapterId":3,"characterId":"narrator","text":"Th
+2026-11-29T05:04:07.955Z FAILED POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion net::ERR_ABORTED
+2026-11-29T05:04:11.097Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"state","patch":{"prosodyAnnotated":false}}
+2026-11-29T05:04:11.102Z REQ POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion {}
+2026-11-29T05:04:13.296Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"manuscript","patch":{"sentences":[{"id":1,"chapterId":3,"characterId":"narrator","text":"Th
+2026-11-29T05:04:38.358Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"state","patch":{"prosodyAnnotated":false}}
+2026-11-29T05:04:38.399Z REQ POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion {}
+2026-11-29T05:04:39.446Z FAILED POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion net::ERR_ABORTED
+2026-11-29T05:04:50.157Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"state","patch":{"prosodyAnnotated":false}}
+2026-11-29T05:04:50.212Z REQ POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion {}
+2026-11-29T05:04:52.227Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"manuscript","patch":{"sentences":[{"id":1,"chapterId":3,"characterId":"narrator","text":"Th
+2026-11-29T05:05:34.086Z FINISHED POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion 
+2026-11-29T05:05:34.087Z REQ POST /api/books/castwright__standalones__the-coalfall-commission/instruct-annotation {}
+2026-11-29T05:05:34.423Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"manuscript","patch":{"sentences":[{"id":1,"chapterId":3,"characterId":"narrator","text":"Th
+2026-11-29T05:05:50.451Z FINISHED POST /api/books/castwright__standalones__the-coalfall-commission/instruct-annotation 
+2026-11-29T05:05:50.452Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"state","patch":{"prosodyAnnotated":true}}
+2026-11-29T05:07:05.920Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"state","patch":{"prosodyAnnotated":false}}
+2026-11-29T05:07:05.924Z REQ POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion {}
+2026-11-29T05:07:18.095Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"manuscript","patch":{"sentences":[{"id":1,"chapterId":3,"characterId":"narrator","text":"Th
+2026-11-29T05:07:23.187Z REQ POST /api/queue/enqueue {"entries":[{"id":"generate-row-castwright__standalones__the-coalfall-commission-3-y14n00","bookId":"castwright__standalones__the-coalfall-commissi
+2026-11-29T05:07:23.307Z REQ POST /api/queue/generate-row-castwright__standalones__the-coalfall-commission-3-y14n00/start 
+2026-11-29T05:07:23.309Z REQ POST /api/books/castwright__standalones__the-coalfall-commission/generation {"modelKey":"kokoro-v1","chapterIds":[3],"force":true,"queueEntryId":"generate-row-castwright__
+2026-11-29T05:07:23.311Z FAILED POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion net::ERR_ABORTED
+2026-11-29T05:07:24.391Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"changeLog","patch":{"events":[{"id":1795928843858,"at":"2026-11-29T05:07:23.858Z","ts":"Jus
+2026-11-29T05:08:23.893Z REQ POST /api/queue/generate-row-castwright__standalones__the-coalfall-commission-3-y14n00/complete {"outcome":"done"}
+2026-11-29T05:08:24.368Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"changeLog","patch":{"events":[{"id":1795928903861,"at":"2026-11-29T05:08:23.861Z","ts":"Jus
+2026-11-29T05:09:29.614Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"state","patch":{"prosodyAnnotated":false}}
+2026-11-29T05:09:29.640Z REQ POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion {}
+2026-11-29T05:09:53.209Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"manuscript","patch":{"sentences":[{"id":1,"chapterId":3,"characterId":"narrator","text":"Th
+2026-11-29T05:09:58.107Z REQ POST /api/manuscripts/mns_-8zHQk0f3q/analysis/chapters {"chapterIds":[3],"origin":"reanalyse"}
+2026-11-29T05:09:58.108Z FAILED POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion net::ERR_ABORTED
+2026-11-29T05:09:58.490Z REQ POST /api/manuscripts/mns_-8zHQk0f3q/analysis/chapters {"chapterIds":[3]}
+2026-11-29T05:11:37.326Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"state","patch":{"prosodyAnnotated":false}}
+2026-11-29T05:11:37.422Z REQ POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion {}
+2026-11-29T05:11:49.484Z REQ PUT /api/books/castwright__standalones__the-coalfall-commission/state {"slice":"manuscript","patch":{"sentences":[{"id":1,"chapterId":3,"characterId":"narrator","text":"Th
+2026-11-29T05:11:58.975Z FAILED POST /api/books/castwright__standalones__the-coalfall-commission/annotate-emotion net::ERR_ABORTED

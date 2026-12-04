@@ -1,0 +1,11 @@
+state: bookId=derek-landy__skulduggery-pleasant__playing-with-fire manuscriptId=mns_WC6OVeTw10 chapters=51
+manuscript-edits.json sentences=6609
+cast.json rows matching /torment/i: [{"id":"the_torment","name":"Torment","storedLines":0}]
+cast-id-history.supersededBy: {"lightning-dave":"lightning_dave","the-torment":"the_torment"}
+raw attribution id "the-torment": total=67 perChapter={"17":17,"19":37,"20":4,"38":8,"40":1}
+naive exact-match count for cast id "the_torment": 0
+chapter 17 slug=17-chapter-thirteen-roarhaven excluded=false audioModelKey=qwen3-tts-1.7b files=["17-chapter-thirteen-roarhaven.mp3","17-chapter-thirteen-roarhaven.segments.json"]
+chapter 19 slug=19-chapter-fifteen-point-blank excluded=false audioModelKey=qwen3-tts-1.7b files=["19-chapter-fifteen-point-blank.mp3","19-chapter-fifteen-point-blank.segments.json"]
+chapter 20 slug=20-chapter-sixteen-the-switch excluded=false audioModelKey=qwen3-tts-1.7b files=["20-chapter-sixteen-the-switch.mp3","20-chapter-sixteen-the-switch.segments.json"]
+chapter 38 slug=38-chapter-thirty-four-unfinished-business excluded=false audioModelKey=qwen3-tts-1.7b files=["38-chapter-thirty-four-unfinished-business.mp3","38-chapter-thirty-four-unfinished-business.segments.json"]
+chapter 40 slug=40-chapter-thirty-six-giant-spider-madness excluded=false audioModelKey=qwen3-tts-1.7b files=["40-chapter-thirty-six-giant-spider-madness.mp3","40-chapter-thirty-six-giant-spider-madness.segments.json"]

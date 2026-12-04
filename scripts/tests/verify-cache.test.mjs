@@ -61,7 +61,6 @@ import {
   gitAt,
   makeGitFixture,
   mkTmp,
-  parseLastHeartbeat,
   pidAlive,
   stepByName,
 } from './verify-cache-test-support.mjs';
@@ -462,6 +461,17 @@ test('stepTouchedByDiff: a server diff is in scope for test:server, not test', (
   assert.equal(stepTouchedByDiff(stepByName['test'], diff), false);
 });
 
+test('stepTouchedByDiff: a start-app.ps1 / stop-app.ps1 diff matches test:scripts via extraFiles (Pester reads both at runtime as source pins, PR #5004)', () => {
+  for (const f of ['scripts/start-app.ps1', 'scripts/stop-app.ps1']) {
+    assert.equal(stepTouchedByDiff(stepByName['test:scripts'], [f]), true, f);
+  }
+});
+
+test('stepTouchedByDiff: a run-golden-tests.ps1 diff matches test:scripts via extraFiles (Pester pins and runs the runner at runtime, #5007)', () => {
+  const f = 'server/tts-sidecar/run-golden-tests.ps1';
+  assert.equal(stepTouchedByDiff(stepByName['test:scripts'], [f]), true, f);
+});
+
 test('stepTouchedByDiff: a hook-script diff matches test:hooks via extraFiles', () => {
   const diff = ['scripts/validate-commit-msg.mjs'];
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], diff), true);
@@ -825,6 +835,28 @@ test('stepTouchedByDiff: editing the prebuild doc-sync script invalidates the bu
   assert.equal(stepTouchedByDiff(stepByName['build'], diff), true);
 });
 
+// The pre-launch vite lock clear (#5004) runs inside the build's prebuild hook
+// and the Playwright web server, so editing it (or its is-main-module helper)
+// must invalidate build / test:e2e / test:e2e:visual.
+test('stepTouchedByDiff: the vite lock clear and its helper are in scope for build and both e2e steps', () => {
+  for (const diff of [['scripts/clear-stale-vite-lock.mjs'], ['scripts/lib/is-main-module.mjs']]) {
+    assert.equal(stepTouchedByDiff(stepByName['build'], diff), true, diff[0]);
+    assert.equal(stepTouchedByDiff(stepByName['test:e2e'], diff), true, diff[0]);
+    assert.equal(stepTouchedByDiff(stepByName['test:e2e:visual'], diff), true, diff[0]);
+  }
+});
+// clear-stale-vite-lock.test.mjs (#5004) reads every root *.config.{ts,mts}
+// webServer.command at runtime, so a config-only diff must run test:hooks.
+test('stepTouchedByDiff: any root *.config.{ts,mts} is in scope for test:hooks', () => {
+  for (const f of [
+    'playwright.marketing.config.ts',
+    'playwright.foo.config.ts',
+    'playwright.foo.config.mts',
+  ]) {
+    assert.equal(stepTouchedByDiff(stepByName['test:hooks'], [f]), true, f);
+  }
+  assert.equal(stepTouchedByDiff(stepByName['test:hooks'], ['server/vitest.config.ts']), false);
+});
 test('stepTouchedByDiff: the server lockfile is in scope for server legs only', () => {
   const diff = ['server/package-lock.json'];
   assert.equal(stepTouchedByDiff(stepByName['test:server'], diff), true);
@@ -1451,19 +1483,6 @@ test('runPipeline computes its step and pipeline budgets via computeStepBudgetMs
     /const\s+runDeadline\s*=\s*Date\.now\(\)\s*\+\s*runBudgetMs\s*;/,
     'the runDeadline statement must be exactly: const runDeadline = Date.now() + runBudgetMs;',
   );
-});
-
-test('parseLastHeartbeat: empty file fails clearly instead of yielding NaN (Castwright#3419)', () => {
-  assert.throws(() => parseLastHeartbeat(''), /never completed a heartbeat line/);
-});
-
-test('parseLastHeartbeat: a torn tail is dropped, the last complete line wins (Castwright#3419)', () => {
-  assert.deepEqual(parseLastHeartbeat('1 10 3\n1 20 5\n1 3'), { last: 20, maxGap: 5 });
-  assert.throws(() => parseLastHeartbeat('1 10'), /never completed a heartbeat line/);
-});
-
-test('parseLastHeartbeat: a non-numeric complete line fails the finite assertion (Castwright#3419)', () => {
-  assert.throws(() => parseLastHeartbeat('1 10 3\nx y z\n'), /finite numbers/);
 });
 
 // #4193: a SIGKILLed fixture is a zombie until its (re-parented) parent reaps

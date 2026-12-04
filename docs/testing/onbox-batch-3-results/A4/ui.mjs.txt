@@ -1,0 +1,48 @@
+// A4 UI probe: open the Voices page headlessly, optionally press Play on the designed
+// library voice, and screenshot what the user is shown.
+// usage: node ui.mjs <dry|play> <voiceUuid> <outDir>
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+
+const require = createRequire('C:/Claude/Projects/wt-onbox-batch-3/package.json');
+const { chromium } = require('playwright');
+const [mode, uuid, outDir] = process.argv.slice(2);
+const say = (m) => console.log(`${new Date().toTimeString().slice(0, 8)} ${m}`);
+
+const browser = await chromium.launch({ headless: true });
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+  page.on('response', async (r) => {
+    if (r.url().includes('/sample') && r.request().method() === 'POST') {
+      say(`network: POST ${new URL(r.url()).pathname} -> ${r.status()} ${(await r.text().catch(() => '')).slice(0, 400)}`);
+    }
+  });
+  await page.goto('http://127.0.0.1:5303/#/voices', { waitUntil: 'domcontentloaded', timeout: 90000 });
+  const play = page.getByTestId(`voice-library-play-${uuid}`);
+  try {
+    await page.getByRole('button', { name: 'My voices', exact: true }).click({ timeout: 90000 });
+    await play.waitFor({ state: 'visible', timeout: 60000 });
+  } catch (e) {
+    await page.screenshot({ path: join(outDir, `ui-${mode}-no-card.png`), fullPage: true });
+    say(`card not visible; url=${page.url()} body=${(await page.locator('body').innerText()).slice(0, 800)}`);
+    throw e;
+  }
+  const row = page.getByText('Voice engines loaded:').locator('xpath=..');
+  await row.waitFor({ state: 'visible', timeout: 30000 }).catch(() => say('no "Voice engines loaded" row visible'));
+  if (await row.isVisible()) say(`engines row text: ${JSON.stringify(await row.innerText())}`);
+  if (mode === 'play') {
+    say('clicking Play preview on the library voice card');
+    await play.click();
+    const err = page.getByTestId(`voice-library-play-error-${uuid}`);
+    await err.waitFor({ state: 'visible', timeout: 150000 });
+    say(`card error text: ${JSON.stringify(await err.innerText())}`);
+    if (await row.isVisible()) say(`engines row text at error time: ${JSON.stringify(await row.innerText())}`);
+    await err.scrollIntoViewIfNeeded();
+  }
+  const alerts = await page.locator('[role="alert"], [role="status"]').allInnerTexts();
+  say(`alert/status regions: ${JSON.stringify(alerts.filter((t) => t.trim()))}`);
+  await page.screenshot({ path: join(outDir, `ui-${mode}.png`), fullPage: false });
+  say(`screenshot ui-${mode}.png`);
+} finally {
+  await browser.close();
+}

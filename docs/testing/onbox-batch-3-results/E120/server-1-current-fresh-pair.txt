@@ -1,0 +1,22 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+[server] serving frontend bundle from C:\Claude\Projects\wt-onbox-batch-3\dist (dist/index.html present on disk)
+2026-12-04 15:44:00.739 [server] diagnostic reports on a fatal error are OFF: node was not started with --report-exclude-env --report-exclude-network, so a report could carry the environment and the network interfaces
+2026-12-04 15:44:00.772 [voice-library] skipping unparseable manifest in "_candidates": Error: ENOENT: no such file or directory, open 'C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace\voice-library\_candidates\voice.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async listEntries (file:///C:/Claude/Projects/wt-onbox-batch-3/server/dist/workspace/voice-library.js:222:25)
+    at async autolinkCloneCopies (file:///C:/Claude/Projects/wt-onbox-batch-3/server/dist/workspace/clone-copy-autolink.js:114:21) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\wt-onbox-batch-3\\castwright-workspace\\voice-library\\_candidates\\voice.json'
+}
+2026-12-04 15:44:00.865 [upgrade] first boot at v1.15.0 ΓÇö recorded, nothing to migrate.
+2026-12-04 15:44:00.890 [server] listening on https://localhost:8443
+2026-12-04 15:44:00.891 [server] workspace root: C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace
+2026-12-04 15:44:00.898 [server] LAN URL: https://192.168.86.55:8443
+2026-12-04 15:44:00.898 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-04 15:44:00.898 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-04 15:44:00.926 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)
+2026-12-04 15:45:56.526 [tts:catalog-audit] Could not reach http://127.0.0.1:9130/speakers within 120s ΓÇö skipping audit. Start the sidecar and run `curl http://127.0.0.1:9130/api/sidecar/catalog-audit` (or restart the server) to retry.
+2026-12-04 16:08:35.948 [lan-auth] scope-denied companion device "E120 grep control" (d7aa1e78cfaa34b4): GET /api/library

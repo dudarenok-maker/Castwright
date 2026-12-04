@@ -9,6 +9,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { describeSynthesisError, newCascadeState, recordNonFatal } from './generation-error.js';
+import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
+import { NoCapacityError } from '../tts/tts-errors.js';
 
 describe('describeSynthesisError', () => {
   it('flags sidecar-down (ECONNREFUSED) as fatal', () => {
@@ -192,5 +194,36 @@ describe('cascade detector — recordNonFatal', () => {
     recordNonFatal(state, 'same');
     expect(recordNonFatal(state, 'same').fatal).toBe(true);
     expect(recordNonFatal(state, 'same').fatal).toBe(true);
+  });
+});
+
+describe('describeSynthesisError for a capacity refusal (#4997)', () => {
+  it('a pin-blocked refusal keeps its own message, which names both cards', () => {
+    const err = new NoCapacityError(
+      'coqui',
+      6_000,
+      'cuda:0',
+      [],
+      ['This engine is set to use cuda:0 only; cuda:1 has room. Change or clear its device setting to use it.'],
+      { genericAdvice: false, pinBlocked: true },
+    );
+    const out = describeSynthesisError(err, 'coqui');
+    expect(out.errorReason).toBe(err.message);
+    expect(out.errorReason).toContain('cuda:0');
+    expect(out.errorReason).toContain('cuda:1');
+    expect(out.errorReason).not.toContain('too many models');
+    expect(out.remediation).toBe(
+      "Change or clear the engine's device setting, or free memory on that card, then retry.",
+    );
+    expect(out.code).toBe('vram-spill');
+    expect(out.fatal).toBe(true);
+  });
+
+  it('a refusal without the pin keeps the vram-spill copy', () => {
+    const out = describeSynthesisError(new NoCapacityError('coqui', 6_000, 'cuda:0'), 'coqui');
+    expect(out.errorReason).toBe(FAILURE_REMEDIATIONS['vram-spill'].userMessage);
+    expect(out.remediation).toBe(FAILURE_REMEDIATIONS['vram-spill'].remediation);
+    expect(out.code).toBe('vram-spill');
+    expect(out.fatal).toBe(true);
   });
 });

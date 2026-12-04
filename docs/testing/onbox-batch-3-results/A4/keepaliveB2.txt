@@ -1,0 +1,15 @@
+17:54:33.062 [keepaliveB2 #1] POST /api/voices/raw-coqui-keepalive/sample
+17:54:46.645 [keepaliveB2 #1] status=200 secs=13.6
+response body: {"url":"/audio/voices/raw-coqui-okhby9-coqui-xtts-v2-4891bx.mp3","durationSec":7.094,"cached":false,"modelKey":"coqui-xtts-v2"}
+17:54:49.691 [keepaliveB2 #2] POST /api/voices/raw-coqui-keepalive/sample
+17:55:04.423 [keepaliveB2 #2] status=200 secs=14.7
+response body: {"url":"/audio/voices/raw-coqui-okhby9-coqui-xtts-v2-4sz4je.mp3","durationSec":6.358,"cached":false,"modelKey":"coqui-xtts-v2"}
+17:55:07.444 [keepaliveB2 #3] POST /api/voices/raw-coqui-keepalive/sample
+17:55:18.038 [keepaliveB2 #3] status=200 secs=10.6
+response body: {"url":"/audio/voices/raw-coqui-okhby9-coqui-xtts-v2-i3mlu2.mp3","durationSec":5.43,"cached":false,"modelKey":"coqui-xtts-v2"}
+17:55:21.074 [keepaliveB2 #4] POST /api/voices/raw-coqui-keepalive/sample
+17:55:35.376 [keepaliveB2 #4] status=200 secs=14.3
+response body: {"url":"/audio/voices/raw-coqui-okhby9-coqui-xtts-v2-ywog12.mp3","durationSec":7.094,"cached":false,"modelKey":"coqui-xtts-v2"}
+17:55:38.402 [keepaliveB2 #5] POST /api/voices/raw-coqui-keepalive/sample
+17:55:48.599 [keepaliveB2 #5] status=200 secs=10.2
+response body: {"url":"/audio/voices/raw-coqui-okhby9-coqui-xtts-v2-w09lft.mp3","durationSec":5.238,"cached":false,"modelKey":"coqui-xtts-v2"}

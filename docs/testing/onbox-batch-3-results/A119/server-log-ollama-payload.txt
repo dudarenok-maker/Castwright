@@ -1,0 +1,34 @@
+2026-12-04 14:54:49.634 [analysis] request received manuscript="mns_KWDTRtlqmV" model="qwen3.5:4b" fresh=true
+2026-12-04 14:54:49.720 [analysis] start manuscript="mns_KWDTRtlqmV" engine=local model="qwen3.5:4b"
+2026-12-04 14:54:49.753 [analysis] mns=mns_KWDTRtlqmV phase=0 Discarded cached progress — starting from scratch.
+2026-12-04 14:54:49.758 [analysis] mns=mns_KWDTRtlqmV phase=0 Manuscript: 657 words, 3,485 characters, 2 chapters
+2026-12-04 14:54:49.758 [analysis] mns=mns_KWDTRtlqmV phase=0 Estimated total time: ~21s (refined after stage 1)
+2026-12-04 14:54:49.758 [analysis] mns=mns_KWDTRtlqmV phase=0 Detecting cast chapter-by-chapter across 2 chapters via Ollama (qwen3.5:4b)…
+2026-12-04 14:54:49.758 [analysis] mns=mns_KWDTRtlqmV phase=0 Running 2 chapter cast-detections with up to 2 in parallel.
+2026-12-04 14:54:49.758 [analysis] mns=mns_KWDTRtlqmV phase=0 Chapter 1/2 cast — Chapter 1 (38 chars) via Ollama (qwen3.5:4b)…
+2026-12-04 14:54:49.759 [analysis] mns=mns_KWDTRtlqmV phase=0 Chapter 2/2 cast — Chapter One — The Knock (3,445 chars) via Ollama (qwen3.5:4b)…
+2026-12-04 14:54:49.759 [analysis] mns=mns_KWDTRtlqmV phase=1 Attributing 2 chapters with Ollama (qwen3.5:4b)…
+2026-12-04 14:54:49.759 [analysis] mns=mns_KWDTRtlqmV phase=1 Estimated stage time: ~17s (pre-flight estimate, refined after stage 1)
+2026-12-04 14:54:49.759 [analysis] mns=mns_KWDTRtlqmV phase=1 Running 2 chapters with up to 2 in parallel.
+2026-12-04 14:55:00.384 [analysis] mns=mns_KWDTRtlqmV phase=0 Chapter 1/2 cast done — 1 character in 11s
+2026-12-04 14:55:22.080 [analysis] mns=mns_KWDTRtlqmV phase=0 Chapter 2/2 cast done — 5 characters in 32s
+2026-12-04 14:55:22.081 [analysis] mns=mns_KWDTRtlqmV phase=0 Cast detection: peaked at 2 concurrent analyzer calls (K=2). — app dispatched K=2-wide; if wall-clock didn't improve, Ollama is serving <K slots (raise OLLAMA_NUM_PARALLEL and/or lower num_ctx so K slots fit VRAM).
+2026-12-04 14:55:22.083 [analysis] mns=mns_KWDTRtlqmV phase=0 Dropped 1 fabricated quote on the-dragon (e.g. ""I want a bell. Small enough to hang from a claw. I am the l…").
+2026-12-04 14:55:22.103 [analysis] mns=mns_KWDTRtlqmV phase=0 Detected 5 characters: Narrator, Master Oduvan, Maerin, Wren, The Dragon
+2026-12-04 14:55:22.103 [analysis] mns=mns_KWDTRtlqmV phase=0 2 chapters identified in 32s
+2026-12-04 14:55:22.103 [analysis] mns=mns_KWDTRtlqmV phase=1 Chapter 1/2 — held back 32s to preserve 10-chapter roster lag.
+2026-12-04 14:55:22.103 [analysis] mns=mns_KWDTRtlqmV phase=1 Chapter 2/2 — held back 32s to preserve 10-chapter roster lag.
+2026-12-04 14:55:22.104 [analysis] mns=mns_KWDTRtlqmV phase=1 Chapter 1/2 — Chapter 1 (38 chars, ~2s) via Ollama (qwen3.5:4b)…
+2026-12-04 14:55:22.104 [analysis] mns=mns_KWDTRtlqmV phase=1 Chapter 2/2 — Chapter One — The Knock (3,445 chars, ~2m 40s) via Ollama (qwen3.5:4b)…
+2026-12-04 14:55:24.303 [analysis] mns=mns_KWDTRtlqmV phase=1 Chapter 1/2 done — 1 sentences in 2s
+2026-12-04 14:55:24.303 [analysis] mns=mns_KWDTRtlqmV phase=1 Refined pace — 57.9s per 1,000 chars · ~3m 19s remaining over 1 chapter.
+2026-12-04 14:56:13.777 [analysis] mns=mns_KWDTRtlqmV phase=1 Chapter 2/2 done — 41 sentences in 52s
+2026-12-04 14:56:13.777 [analysis] mns=mns_KWDTRtlqmV phase=1 Attribution: peaked at 2 concurrent analyzer calls (K=2). — app dispatched K=2-wide; if wall-clock didn't improve, Ollama is serving <K slots (raise OLLAMA_NUM_PARALLEL and/or lower num_ctx so K slots fit VRAM).
+2026-12-04 14:56:13.777 [analysis] mns=mns_KWDTRtlqmV phase=1 Attributed 42 sentences across 2 chapters
+2026-12-04 14:56:13.777 [analysis] mns=mns_KWDTRtlqmV phase=1 Narrator: 15 lines
+2026-12-04 14:56:13.777 [analysis] mns=mns_KWDTRtlqmV phase=1 Master Oduvan: 12 lines
+2026-12-04 14:56:13.777 [analysis] mns=mns_KWDTRtlqmV phase=1 The Dragon: 8 lines
+2026-12-04 14:56:13.777 [analysis] mns=mns_KWDTRtlqmV phase=1 Maerin: 5 lines
+2026-12-04 14:56:13.777 [analysis] mns=mns_KWDTRtlqmV phase=2 No library matches yet (voice library matching is not wired up for this slice).
+2026-12-04 14:56:14.629 [analysis] mns=mns_KWDTRtlqmV phase=1 Folded 2 background characters (1 → Unknown male, 1 → Unknown female) — names rolled into aliases.
+2026-12-04 14:56:14.630 [analysis] main run drained manuscript=mns_KWDTRtlqmV
