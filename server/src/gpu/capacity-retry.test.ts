@@ -1429,6 +1429,15 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     expect(msg).toMatch(/Kokoro is loaded — Press "Stop Kokoro"/);
   });
 
+  it('#5000: names a loaded Coqui XTTS in the give-up message', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true },
+      kokoroPreload: false,
+      generationActive: false,
+    });
+    expect(msg).toContain('Coqui XTTS is loaded');
+  });
+
   it('keeps the Preload Kokoro remedy when the setting really is on', async () => {
     const msg = await giveUpMessage({
       health: { kokoroLoaded: true, devices: { kokoro: 'cuda' } },

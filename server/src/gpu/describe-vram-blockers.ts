@@ -7,15 +7,14 @@
    action already taken — and (since finding 5) that holds regardless of
    whether the blocked op is itself Qwen or a non-Qwen engine (Coqui/Kokoro):
    evictIdleQwenBase now reclaims BOTH idle Qwen tiers for a non-Qwen op, not
-   just the one tier a Qwen op's own elevate-only rule would free. Coqui is
-   excluded for the same reason since #1894 — the sidecar's admission path
-   reclaims an idle XTTS before it ever reports noCapacity.
+   just the one tier a Qwen op's own elevate-only rule would free.
 
-   Coqui's exclusion is a deliberate trade, not a clean win: when the evict
-   DECLINES (Coqui mid-forward for a sibling chapter) the user loses the one
-   actionable line this list would have given them. Accepted because pressing
-   Stop at that moment would kill a live render — the honest remedy there is
-   "wait", and an entry advising a destructive action is worse than no entry.
+   Coqui XTTS is named whenever it is resident (#5000, owner decision). #1894
+   left it out because the sidecar's admission path reclaims an idle XTTS, but
+   a refusal is still reachable while Coqui is in use or was used in the last
+   30 seconds, and the user then got no actionable line. While a render or
+   repair is in flight the remedy is to wait, so nobody is told to stop a live
+   render.
 
    Kokoro stays listed (but see the render-in-flight rule below). It has a Stop pill reachable wherever it's resident
    (the top bar / global TTS notice banner —
@@ -46,13 +45,10 @@ export interface VramBlocker {
 }
 
 export interface VramBlockerHealth {
-  // Deliberately unread by `describeVramBlockers` below, since #1894: the
-  // sidecar still reports Coqui residency here, but admission now auto-
-  // evicts an idle XTTS itself, so naming it as a user-actionable blocker
-  // would advise pressing a button the server already pressed. Kept on the
-  // type (rather than dropped) so the "does not list Coqui" test in the
-  // sibling .test.ts can pin that this is a deliberate omission, not an
-  // oversight.
+  /** #5000 — Coqui XTTS residency. Named again by owner decision: the refusal
+      is reachable while Coqui is in use or was used in the last 30 seconds.
+      During a render or repair (`generationActive`) the remedy is to wait, so
+      nobody is told to stop a live render. */
   coquiLoaded?: boolean;
   kokoroLoaded?: boolean;
   qwenLoaded?: boolean;
@@ -86,7 +82,7 @@ export interface VramBlockerHealth {
   repairOnly?: boolean;
   /** #4066 — the blocked op is that render's own synth call, so the render is
       the one asking for capacity and is never named as what holds the Qwen
-      model. Kokoro still gets the wait remedy during a render. */
+      model. Kokoro and Coqui still get the wait remedy during a render. */
   blockedOpIsRender?: boolean;
   /** #4533 — a voice design is in flight, so the lever held the standard Qwen
       base back for it. */
@@ -97,18 +93,27 @@ export interface VramBlockerHealth {
 }
 
 const REPAIR_WAIT = 'A chapter repair is in progress and may be using it — wait for it to finish, then try again.';
+const RENDER_WAIT =
+  'A chapter render is in progress and may be using it — wait for the render to finish, or pause it, then try again.';
 
 export function describeVramBlockers(health: VramBlockerHealth): VramBlocker[] {
   const out: VramBlocker[] = [];
+  const inUseWait = health.repairOnly ? REPAIR_WAIT : RENDER_WAIT;
+  if (health.coquiLoaded) {
+    out.push({
+      model: 'Coqui XTTS',
+      remedy: health.generationActive
+        ? inUseWait
+        : 'If it is busy, wait for it to finish; otherwise press "Stop Coqui XTTS" in the "Voice engines loaded" row under the top bar.',
+    });
+  }
   if (health.kokoroLoaded && health.kokoroDevice !== 'cpu') {
     out.push({
       model: 'Kokoro',
       /* During a render, Stop would kill a Kokoro fallback line in flight —
          the same "never advise a destructive action" rule as Coqui above. */
       remedy: health.generationActive
-        ? health.repairOnly
-          ? REPAIR_WAIT
-          : 'A chapter render is in progress and may be using it — wait for the render to finish, or pause it, then try again.'
+        ? inUseWait
         : health.kokoroPreload
           ? 'Turn off "Preload Kokoro at startup" in settings.'
           : 'Press "Stop Kokoro" in the "Voice engines loaded" row under the top bar.',
