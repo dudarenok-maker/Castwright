@@ -723,6 +723,35 @@ describe('commit step 0 - supersedes restore and promotion journals (E12)', () =
   });
 });
 
+/* ---- the only copy (owner decision 2026-12-05, PR #5220) -------------------- */
+
+describe('commit step 4 - never discards the only remaining copy of a chapter audio', () => {
+  it('keeps the previous take when a superseded journal stopped the promotion and the live audio is gone', async () => {
+    const book = seedBook();
+    /* A commit stuck at `installed`: N1 live, B previous. Then N1 vanishes outside the app. */
+    await stuckAtInstalled(book);
+    for (const part of ['mp3', 'segments.json', 'peaks.json']) rmSync(join(book.audio, `${SLUG}.${part}`));
+    expect(names(book, `${SLUG}.previous.`).length).toBeGreaterThan(0);
+    const second = await stage(book);
+    /* The leftover journal's replay fails on its stamp once: it is superseded, so no promotion runs. */
+    let stamps = 0;
+    faults.rename = (_from, to) => (isStateJson(to) && stamps++ === 0 ? fsError('EACCES') : undefined);
+
+    expect(await commit(book, second)).toMatchObject({ outcome: 'committed', newTakeId: second.takeId });
+
+    expect(liveId(book)).toBe(second.takeId);
+    /* B survives as the previous take, whole, and the entry pairs it with the new take. */
+    expect(readFileSync(join(book.audio, `${SLUG}.previous.mp3`), 'utf8')).toBe(`ID3${B}`);
+    expect(
+      JSON.parse(readFileSync(join(book.audio, `${SLUG}.previous.segments.json`), 'utf8')) as { takeId: string },
+    ).toMatchObject({ takeId: B });
+    expect(names(book, '.take-journal.')).toEqual([]);
+    const pending = (JSON.parse(readFileSync(revisionsPath(book), 'utf8')) as { pending: Array<Record<string, unknown>> })
+      .pending;
+    expect(pending).toMatchObject([{ takeId: second.takeId, previousTakeId: B }]);
+  });
+});
+
 /* ---- classes by protocol step ---------------------------------------------- */
 
 describe('commit step 0 - failure classes by step (R7-4, R8-2)', () => {

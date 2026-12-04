@@ -1805,12 +1805,18 @@ async function openCommit(
   const prevTakeId = hasPrevious ? takeIdOf(previousSegments) : null;
   /* R3-1, a full render only: another render committed meanwhile, and the
      previous take is the user's pre-render audio. */
+  /* The only copy (owner decision 2026-12-05, PR #5220): with no live audio, a
+     previous take is the chapter's only audio and is never discarded. Step 0's
+     promotion normally moves it live first; it does not while a superseded
+     journal still names the slug. The new take then lands beside it. */
+  const onlyCopy = !hasLive && hasPrevious;
   const keepPrevious =
-    !partial &&
-    hasPrevious &&
-    isTakeId(opts.startTakeId) &&
-    liveTakeId !== opts.startTakeId &&
-    prevTakeId === opts.startTakeId;
+    onlyCopy ||
+    (!partial &&
+      hasPrevious &&
+      isTakeId(opts.startTakeId) &&
+      liveTakeId !== opts.startTakeId &&
+      prevTakeId === opts.startTakeId);
   const preserved = hasLive && !keepPrevious;
   /* E6: the entry's stamps describe whichever take ends up previous. */
   const becomesPrevious = preserved

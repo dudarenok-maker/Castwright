@@ -1196,7 +1196,10 @@ The module exports one predicate. Every entry point, the fsck, `completedSlugs` 
     `live_audio_missing` pre-check is removed.
   - Commit step 4 never meets "no live take, previous present". The only no-live-take shape left at
     step 4 is a first render, with no previous take, which has nothing to keep. Step 4's
-    no-live-take branch is removed.
+    no-live-take branch is removed. **Owner decision 2026-12-05 (PR #5220):** one shape still
+    reaches it: a superseded journal stops step 0's promotion and the live audio was removed
+    outside the app. The previous take is then the only copy, and step 4 keeps it
+    (`keepPrevious`) instead of discarding it; the new take lands beside it.
 
 | Shape on disk | Live take? | What the module does |
 |---|---|---|

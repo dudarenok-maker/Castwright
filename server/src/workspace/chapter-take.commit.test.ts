@@ -551,8 +551,9 @@ describe('commitTake - what becomes previous', () => {
 
   /* The one way left to reach step 4 with no live audio beside a previous take:
      a superseded journal stops step 0's promotion, and the live audio was removed
-     from outside. Step 4 has no branch for it any more. */
-  it('interim only-copy rule removed: step 4 itself no longer keeps the previous take when there is no live audio', async () => {
+     from outside. The previous take is then the only copy and step 4 keeps it
+     (owner decision 2026-12-05, PR #5220). */
+  it('step 4 keeps the previous take, the only copy, when a superseded journal stopped the promotion and there is no live audio', async () => {
     const book = await seedBook();
     const first = await stage(book);
     faults.stamp = Object.assign(new Error('injected EACCES'), { code: 'EACCES' });
@@ -575,11 +576,13 @@ describe('commitTake - what becomes previous', () => {
     expect(journal).toMatchObject({
       liveTakeId: null,
       prevTakeId: B,
-      keepPrevious: false,
+      keepPrevious: true,
       preserved: false,
-      entry: null,
+      entry: { takeId: staged.takeId, previousTakeId: B },
     });
-    expect(names(book.audio, '.previous.')).toEqual([]);
+    expect(json(book, `${SLUG}.previous.segments.json`).takeId).toBe(B);
+    expect(names(book.audio, '.previous.').length).toBeGreaterThan(0);
+    expect(names(book.audio, '.discard-')).toEqual([]);
     expect(json(book, `${SLUG}.segments.json`).takeId).toBe(staged.takeId);
   });
 
