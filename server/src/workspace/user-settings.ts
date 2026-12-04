@@ -230,6 +230,57 @@ function migrateLegacyAnalyzerModelFields(raw: unknown): unknown {
   return next;
 }
 
+/** The factory sidecar address. Two jobs:
+    - as LOCAL_TTS_URL (its default in server/.env) it is indistinguishable from
+      unset, so port derivation wins (#2632 N1);
+    - as a stored `sidecarUrl` in a file stamped 2 or higher, this exact string
+      is reserved for "an older build filled this in" (#2639): it is never stored
+      by this build and is deleted on read. A deliberate choice of the address is
+      stored with a trailing slash. */
+const DEFAULT_LOCAL_TTS_URL = 'http://localhost:9000';
+
+/** Normalises a sidecar URL for factory-address comparisons only (#2632 N21,
+    extended by #2887/#2888 for the 127.0.0.1 spelling): strips trailing
+    slash(es), lowercases, and folds the `127.0.0.1` host spelling to
+    `localhost`, so "http://localhost:9000/", "http://LOCALHOST:9000" and
+    "http://127.0.0.1:9000" all compare equal to the factory address. Used only
+    by the unstamped-file rule of migrateSidecarUrlChoice and by the
+    LOCAL_TTS_URL step of getResolvedSidecarUrl; a stored choice is never
+    compared with the factory address when it is resolved. */
+function normalizeSidecarUrlForCompare(raw: string): string {
+  return raw
+    .replace(/\/+$/, '')
+    .toLowerCase()
+    .replace(/^(https?:\/\/)127\.0\.0\.1(:|\/|$)/, '$1localhost$2');
+}
+
+/** The stamp every settings writer puts on the file. Version 2 means: a stored
+    `sidecarUrl` is a choice, "not chosen" is an absent key, and the exact
+    factory string is something an older build put back (#2639). */
+export const USER_SETTINGS_SCHEMA_VERSION = 2;
+
+/* #2639 — turns a factory-filled `sidecarUrl` back into "not chosen" (the key
+   absent). A non-string value is always dropped. In an unstamped file every
+   spelling of the factory address was written by a default, not by a choice; in
+   a stamped file only the exact factory string was. Raw-in/raw-out like its
+   siblings above: never throws, returns `raw` itself when there is nothing to
+   do, and stamps an unstamped file only when it changes it. */
+function migrateSidecarUrlChoice(raw: unknown): unknown {
+  if (!isPlainObject(raw) || !Object.hasOwn(raw, 'sidecarUrl')) return raw;
+  const url = raw.sidecarUrl;
+  const stamped = typeof raw.schemaVersion === 'number' && raw.schemaVersion >= USER_SETTINGS_SCHEMA_VERSION;
+  if (typeof url === 'string') {
+    const factoryFilled = stamped
+      ? url === DEFAULT_LOCAL_TTS_URL
+      : normalizeSidecarUrlForCompare(url) === normalizeSidecarUrlForCompare(DEFAULT_LOCAL_TTS_URL);
+    if (!factoryFilled) return raw;
+  }
+  const next: Record<string, unknown> = { ...raw };
+  delete next.sidecarUrl;
+  if (!stamped) next.schemaVersion = USER_SETTINGS_SCHEMA_VERSION;
+  return next;
+}
+
 export const TTS_ENGINE_VALUES = ['local', 'gemini'] as const;
 export const ANALYSIS_ENGINE_VALUES = ['local', 'gemini', 'openai'] as const;
 export const TTS_MODEL_KEY_VALUES = [
@@ -300,7 +351,10 @@ export const userSettingsSchema = z.object({
      present defaults to bespoke voices — WITHOUT overriding anyone who
      explicitly picked an engine. Optional so legacy files load unchanged. */
   defaultTtsModelKeyExplicit: z.boolean().optional(),
-  sidecarUrl: z.string().min(1).max(2000),
+  /* The voice engine URL the user chose; null means nobody chose one and
+     getResolvedSidecarUrl() derives it (#2639). On disk "not chosen" is the key
+     being absent, never null (toDiskShape). */
+  sidecarUrl: z.string().min(1).max(2000).nullable(),
   /* Analyzer dispatch. `local` routes through OllamaAnalyzer (falling back,
      one hop, to analyzer.fallback.target when the daemon is unreachable —
      see selectAnalyzer). `gemini` always goes direct. Defaults local (defence-in-depth atop the always-
@@ -383,7 +437,9 @@ export const userSettingsSchema = z.object({
      and the /api/info dismiss endpoint (writeUpgradeMeta). All optional/absent
      on a fresh file. `lastSeenAppVersion` gates the once-per-upgrade migration;
      `showWhatsNew` drives the post-upgrade banner until the user dismisses it;
-     `schemaVersion` is this file's own stamp (v1 today). */
+     `schemaVersion` is this file's own stamp: every writer sets it to
+     USER_SETTINGS_SCHEMA_VERSION (2) through toDiskShape, and only
+     migrateSidecarUrlChoice reads it. */
   schemaVersion: z.number().int().optional(),
   lastSeenAppVersion: z.string().max(40).optional(),
   showWhatsNew: z.boolean().optional(),
@@ -487,7 +543,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
      free to prefer Qwen when it's installed. Becomes true the moment a PUT
      changes the model. */
   defaultTtsModelKeyExplicit: false,
-  sidecarUrl: 'http://localhost:9000',
+  sidecarUrl: null,
   /* Local-first: analysis runs on-device through the Ollama daemon by
      default (matches defaultAnalysisModel above). Picking 'gemini' in the
      Defaults step routes to the free Gemini API instead. Flip in lockstep
@@ -1034,7 +1090,10 @@ function retryUnarchivedDrops(): Promise<void> {
   return archiveRetry;
 }
 
-/** #3084 P25 — what every settings writer puts on disk. A write never refuses because an
+/** What every settings writer puts on disk, always as a new object: the merged settings
+    stamped `schemaVersion: 2`, with a `null` `sidecarUrl` left out (#2639: builds with a
+    non-nullable schema share the file and would fail to parse a null).
+    #3084 P25 — a write never refuses because an
     append failed: the merged settings are written with each still-unarchived dropped
     entry put back raw and unchanged, so the entry stays in the file until its append
     lands. The cache keeps `merged`, so the entry stays dropped from the loaded settings.
@@ -1044,7 +1103,9 @@ function retryUnarchivedDrops(): Promise<void> {
     - A whole field that was not a list or map goes back only while the merged field is
       still empty. */
 function toDiskShape(merged: UserSettings): Record<string, unknown> {
-  if (unarchivedDrops.length === 0) return merged;
+  const disk: Record<string, unknown> = { ...merged, schemaVersion: USER_SETTINGS_SCHEMA_VERSION };
+  if (disk.sidecarUrl === null) delete disk.sidecarUrl;
+  if (unarchivedDrops.length === 0) return disk;
   const endpoints: unknown[] = [...merged.analyzerEndpoints];
   const keys: Record<string, unknown> = { ...merged.analyzerEndpointKeys };
   let endpointsField: unknown = endpoints;
@@ -1059,7 +1120,7 @@ function toDiskShape(merged: UserSettings): Record<string, unknown> {
       keys[String(d.position)] = d.raw;
     }
   }
-  return { ...merged, analyzerEndpoints: endpointsField, analyzerEndpointKeys: keysField };
+  return { ...disk, analyzerEndpoints: endpointsField, analyzerEndpointKeys: keysField };
 }
 
 /* Names the entry's position and id, never its values (a key entry holds a key). */
@@ -1201,7 +1262,7 @@ function anyBackupExists(): boolean {
 }
 
 /** The pure half of a settings read, shared by performUserSettingsRead and primeUserSettingsCacheReadOnly so
-    the two cannot drift: which keys the file set explicitly, the three legacy migrations, the invalid-endpoint
+    the two cannot drift: which keys the file set explicitly, the four read-time migrations, the invalid-endpoint
     drop and the schema parse (a parse failure is the defaults). `migrated` is the migrated file content, `raw`
     itself when nothing migrated; `dropped` are the endpoint entries the drop removed. It writes nothing. */
 function deriveSettingsFromRaw(
@@ -1209,7 +1270,9 @@ function deriveSettingsFromRaw(
   now: Date,
 ): { settings: UserSettings; explicitKeys: Set<string>; migrated: unknown; dropped: DroppedEndpointEntry[] } {
   const explicitKeys = new Set(Object.keys(raw as Record<string, unknown>));
-  const migrated = migrateLegacyRateLimitOverrides(migrateLegacyAnalyzerModelFields(migrateLegacyEagerLoadFields(raw)));
+  const migrated = migrateSidecarUrlChoice(
+    migrateLegacyRateLimitOverrides(migrateLegacyAnalyzerModelFields(migrateLegacyEagerLoadFields(raw))),
+  );
   const { value: loaded, dropped } = dropInvalidEndpointEntries(migrated, now);
   const parsed = userSettingsSchema.safeParse({ ...DEFAULT_USER_SETTINGS, ...(loaded as object) });
   return { settings: parsed.success ? parsed.data : { ...DEFAULT_USER_SETTINGS }, explicitKeys, migrated, dropped };
@@ -1556,6 +1619,11 @@ export async function writeUserSettings(patch: unknown): Promise<UserSettings> {
     ) {
       merged.defaultTtsModelKeyExplicit = true;
     }
+    /* #2639 — a deliberate choice of the factory address must not be stored as
+       the exact string an older build fills in, or the next read deletes it. */
+    if (sentKeys.includes('sidecarUrl') && merged.sidecarUrl === DEFAULT_LOCAL_TTS_URL) {
+      merged.sidecarUrl = `${DEFAULT_LOCAL_TTS_URL}/`;
+    }
     const written = toDiskShape(merged);
     await snapshotCorruptBytesBeforeWrite();
     await writeJsonAtomic(USER_SETTINGS_PATH, written, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
@@ -1643,64 +1711,22 @@ export function endpointModelIdRefusals(patch: unknown): Array<{ path: string[];
   return out;
 }
 
-/** Synchronous resolver: returns sidecarUrl with per-worktree port support (#2632).
-    Precedence (per openapi.yaml:4539 — sidecarUrl "Overrides the LOCAL_TTS_URL env
-    var ONLY when explicitly set by the user to a value other than the factory
-    default"; #2632 N23 — a factory-default value is no choice at all, whether
-    typed by the user or written incidentally by an unrelated settings write):
-    1. Cached sidecarUrl if user explicitly set it (not the factory default) — highest priority
-    2. LOCAL_TTS_URL env var, itself only if non-default (dynamic override, #2632 N1)
+/** Synchronous resolver: returns the effective sidecar URL, with per-worktree
+    port support (#2632). Precedence:
+    1. Cached sidecarUrl whenever it is a string, i.e. somebody chose it,
+       the factory address included (#2639)
+    2. LOCAL_TTS_URL env var, only if non-default (dynamic override, #2632 N1)
     3. Derived from LOCAL_TTS_PORT env var (per-worktree isolation)
     4. Derived from default 9000 fallback
 
     Strips trailing slashes for consistency with prior call-site behaviour. */
-/** Default value for LOCAL_TTS_URL in server/.env — indistinguishable from unset.
-    If LOCAL_TTS_URL equals this, treat it as a non-choice and let port derivation win (#2632 N1). */
-const DEFAULT_LOCAL_TTS_URL = 'http://localhost:9000';
-
-/** Normalises a sidecar URL for default-vs-explicit-choice comparisons only
-    (#2632 N21, extended by #2887/#2888 for the 127.0.0.1 spelling) — strips
-    the same trailing slash(es) the function's own return path already strips
-    (`raw.replace(/\/+$/, '')` below), lowercases, and folds the `127.0.0.1`
-    host spelling to `localhost`, so "http://localhost:9000/",
-    "http://LOCALHOST:9000", and "http://127.0.0.1:9000" (the literal string
-    getResolvedSidecarUrl() itself now returns and reports back to the user,
-    e.g. via SidecarHealthResult.url) all still compare equal to the canonical
-    default. Without this, a spelling that is the factory default in every
-    sense but one — including one the app's own UI hands back to the user to
-    paste into Settings — beats port derivation and reinstates the
-    spawn-here / talk-there split #2632/N1 exists to prevent. Comparison-only:
-    the returned URL itself keeps its original host/casing, only the trailing
-    slash is stripped. */
-function normalizeSidecarUrlForCompare(raw: string): string {
-  return raw
-    .replace(/\/+$/, '')
-    .toLowerCase()
-    .replace(/^(https?:\/\/)127\.0\.0\.1(:|\/|$)/, '$1localhost$2');
-}
-
 export function getResolvedSidecarUrl(): string {
   const c = cached;
 
-  // 1. Check cached sidecarUrl — if user explicitly set it, use it (highest priority).
-  //    Requires BOTH: (1) key is present on disk (wasKeyExplicitlySet), AND (2) value differs
-  //    from factory default. Key-presence alone is unreliable: all settings writers persist the
-  //    complete merged object, so unrelated writes (e.g., writeSetupCompletedAt) write sidecarUrl
-  //    at the default, making presence a false signal of user choice (#2632 N2 / B3).
-  //    Value-difference alone was the old sentinel that failed when user explicitly picked :9000,
-  //    and still does: that case (a user who deliberately picks the default-spelled URL — either
-  //    http://localhost:9000 or, since #2887/#2888's 127.0.0.1 fold above, http://127.0.0.1:9000
-  //    too) remains mis-served on this head, tracked at #2639. In every production state checked
-  //    so far,
-  //    value-difference already implies key-presence (readUserSettings derives both from the same
-  //    file, writeUserSettings sets sentKeys alongside the value), so today the key check is
-  //    belt-and-braces rather than load-bearing — kept as defence-in-depth in case a future writer
-  //    sets the value without the key, and cheap to keep either way.
-  if (
-    c?.sidecarUrl &&
-    wasKeyExplicitlySet('sidecarUrl') &&
-    normalizeSidecarUrlForCompare(c.sidecarUrl) !== normalizeSidecarUrlForCompare(DEFAULT_USER_SETTINGS.sidecarUrl)
-  ) {
+  // 1. A chosen sidecarUrl wins. null means "not chosen"; the read-time
+  //    migration and the reserved spelling keep factory-filled values out of the
+  //    cache, so there is no comparison with the factory address here (#2639).
+  if (typeof c?.sidecarUrl === 'string') {
     const raw = c.sidecarUrl;
     if (isPrivateHostUrl(raw)) {
       return raw.replace(/\/+$/, '');
@@ -2068,7 +2094,6 @@ registerAnalyzerEndpointsProvider({ list: () => getCachedUserSettings().analyzer
 export async function writeUpgradeMeta(patch: {
   lastSeenAppVersion?: string;
   showWhatsNew?: boolean;
-  schemaVersion?: number;
 }): Promise<UserSettings> {
   const next = writeChain.then(async () => {
     const current = await readUserSettings();

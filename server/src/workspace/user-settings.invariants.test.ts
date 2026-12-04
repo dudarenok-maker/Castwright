@@ -68,7 +68,13 @@ import { setMissingWaitMsForTests } from './state-io.js';
 
 const P = mod.USER_SETTINGS_PATH;
 const bak = (n: number) => `${P}.bak.${n}`;
-const settings = (over: Record<string, unknown>) => JSON.stringify({ ...mod.DEFAULT_USER_SETTINGS, ...over });
+/* A fixture file in the shape production writes (#2639): stamped, and with no
+   `sidecarUrl` key. A `null` or unstamped factory URL would be healed by the
+   read, which is a write these tests do not mean to provoke. */
+const settings = (over: Record<string, unknown>) => {
+  const { sidecarUrl: _notChosen, ...defaults } = mod.DEFAULT_USER_SETTINGS;
+  return JSON.stringify({ ...defaults, schemaVersion: 2, ...over });
+};
 const onDisk = () => JSON.parse(readFileSync(P, 'utf8')) as Record<string, unknown>;
 const markers = () => readdirSync(dirname(P)).filter((n) => n.startsWith(`${basename(P)}.writing-`));
 

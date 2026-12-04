@@ -96,6 +96,7 @@ export function envDerived(settings: UserSettings, req: Request): UserSettingsRe
   const rest = { ...settings } as Partial<UserSettings>;
   delete rest.geminiApiKey;
   delete rest.analyzerEndpointKeys; // #3084 — the keys are never returned, only their status
+  delete rest.schemaVersion; // #2639 — the file's own bookkeeping, not part of the API
   const phase0Model = configValue<string>('analyzer.phase0.model');
   const phase1Model = configValue<string>('analyzer.phase1.model');
   return {

@@ -93,7 +93,7 @@ describe('user-settings router', () => {
     expect(res.body.analysisEngine).toBe('local');
     expect(res.body.defaultTtsEngine).toBe('local');
     expect(res.body.defaultTtsModelKey).toBe('kokoro-v1');
-    expect(res.body.sidecarUrl).toBe('http://localhost:9000');
+    expect(res.body.sidecarUrl).toBeNull();
     expect(res.body.workspaceDirOverride).toBeNull();
     /* Minor-cast fold default — see server/src/analyzer/fold-minor-cast.ts. */
     expect(res.body.minorCastMinLines).toBe(3);
@@ -145,13 +145,51 @@ describe('user-settings router', () => {
     expect(res.body.displayName).toBe('Test User');
     expect(res.body.defaultAnalysisModel).toBe('gemini-2.5-flash');
     // Untouched defaults survive the merge.
-    expect(res.body.sidecarUrl).toBe('http://localhost:9000');
+    expect(res.body.sidecarUrl).toBeNull();
 
     // On disk
     expect(existsSync(userSettingsPath)).toBe(true);
     const onDisk = JSON.parse(readFileSync(userSettingsPath, 'utf8'));
     expect(onDisk.displayName).toBe('Test User');
     expect(onDisk.defaultAnalysisModel).toBe('gemini-2.5-flash');
+  });
+
+  it('PUT { sidecarUrl: null } clears the choice (#2639)', async () => {
+    await request(app).put('/api/user/settings').send({ sidecarUrl: 'http://192.168.1.20:9000' });
+
+    const res = await request(app).put('/api/user/settings').send({ sidecarUrl: null });
+
+    expect(res.status).toBe(200);
+    expect(res.body.sidecarUrl).toBeNull();
+    expect(JSON.parse(readFileSync(userSettingsPath, 'utf8'))).not.toHaveProperty('sidecarUrl');
+  });
+
+  it('PUT with an empty sidecarUrl answers 400 and leaves the file unchanged (#2639)', async () => {
+    await request(app).put('/api/user/settings').send({ sidecarUrl: 'http://192.168.1.20:9000' });
+    const before = readFileSync(userSettingsPath, 'utf8');
+
+    const res = await request(app).put('/api/user/settings').send({ sidecarUrl: '' });
+
+    expect(res.status).toBe(400);
+    expect(readFileSync(userSettingsPath, 'utf8')).toBe(before);
+  });
+
+  it('PUT of the factory address answers with its stored spelling (#2639)', async () => {
+    const res = await request(app).put('/api/user/settings').send({ sidecarUrl: 'http://localhost:9000' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.sidecarUrl).toBe('http://localhost:9000/');
+  });
+
+  it("does not return the file's schemaVersion stamp (#2639)", async () => {
+    const put = await request(app).put('/api/user/settings').send({ displayName: 'Stamped' });
+    expect(JSON.parse(readFileSync(userSettingsPath, 'utf8')).schemaVersion).toBe(2);
+    expect(put.body).not.toHaveProperty('schemaVersion');
+
+    /* The stamp reaches the in-memory settings only through a read of the file. */
+    resetCache();
+    const res = await request(app).get('/api/user/settings');
+    expect(res.body).not.toHaveProperty('schemaVersion');
   });
 
   it('PUT drops secret-shaped fields — the API key never reaches disk', async () => {
