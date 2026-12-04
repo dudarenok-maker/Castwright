@@ -26,7 +26,7 @@ export default defineConfig({
     { name: 'tablet', use: { ...devices['iPad Pro 11'], browserName: 'chromium' } },
   ],
   webServer: {
-    command: `npx vite --mode marketing --port ${port} --strictPort`,
+    command: `node scripts/clear-stale-vite-lock.mjs && npx vite --mode marketing --port ${port} --strictPort`,
     url: baseURL,
     reuseExistingServer: true,
     timeout: 120_000,
