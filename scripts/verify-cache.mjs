@@ -670,7 +670,16 @@ export const STEPS = [
       // without it here, an edit to the launcher itself (e.g. the pwsh/
       // powershell fallback logic) prints test:scripts [cached] and the
       // Pester battery never re-verifies the very script that runs it.
-      extraFiles: ['scripts/tests/run.ps1', 'scripts/run-powershell.mjs'],
+      // start-app.ps1 / stop-app.ps1 (PR #5004 review): Pester tests read both
+      // at RUNTIME as source pins (log-utils.Tests.ps1, sidecar-sweep-port
+      // .Tests.ps1) with no module-graph edge, so a diff touching only one
+      // of them printed test:scripts [cached] / skipped it on CI.
+      extraFiles: [
+        'scripts/tests/run.ps1',
+        'scripts/run-powershell.mjs',
+        'scripts/start-app.ps1',
+        'scripts/stop-app.ps1',
+      ],
       includeLockfiles: ['root'],
     },
     toolFingerprint: pesterFingerprint,

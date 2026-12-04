@@ -462,6 +462,12 @@ test('stepTouchedByDiff: a server diff is in scope for test:server, not test', (
   assert.equal(stepTouchedByDiff(stepByName['test'], diff), false);
 });
 
+test('stepTouchedByDiff: a start-app.ps1 / stop-app.ps1 diff matches test:scripts via extraFiles (Pester reads both at runtime as source pins, PR #5004)', () => {
+  for (const f of ['scripts/start-app.ps1', 'scripts/stop-app.ps1']) {
+    assert.equal(stepTouchedByDiff(stepByName['test:scripts'], [f]), true, f);
+  }
+});
+
 test('stepTouchedByDiff: a hook-script diff matches test:hooks via extraFiles', () => {
   const diff = ['scripts/validate-commit-msg.mjs'];
   assert.equal(stepTouchedByDiff(stepByName['test:hooks'], diff), true);
