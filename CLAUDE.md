@@ -782,7 +782,7 @@ Design rationale:
   and its per-item failure reason, plus the persona fallback's per-item reason and the
   shared-GPU pre-pass's per-item reason, #4236; its sidecar-down terminal message is
   curated too, and the sidecar-down scan reads that curated text, so neither an fs error nor a lock timeout can be taken for a sidecar restart),
-  `voices` ×4, `library` ×4, `revisionOpsRouter` ×5 (its three whole-request
+  `voices` ×4, `library` ×4, `revision-ops` ×5 (its three whole-request
   catches, plus Accept's and Reject's failed record step, #4321), `export` ×5 (the start / cancel
   handlers, plus the job's failure reason and its backstop, #4236), `qwen-voice` ×6,
   `voice-style` ×4 (its per-item reason, #4236), `single-design` ×3, `cast-series-patch` ×2,
