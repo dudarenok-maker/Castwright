@@ -11,13 +11,15 @@ import express, { type Express } from 'express';
 import request from 'supertest';
 import { spawnSync } from 'node:child_process';
 
-const { busy, failRestore, failMigrate, failStateWrite, unlinkGate } = vi.hoisted(() => ({
+const { busy, failRestore, failMigrate, failStateWrite, failRevisionsWrite, unlinkGate } = vi.hoisted(() => ({
   busy: { value: false },
   failRestore: { value: false },
   /* #4339 I6: fail the migration's wrong-extension rename with a path-bearing fs error. */
   failMigrate: { value: false },
   /* #4319 pass 2: fail every state.json read-modify-write (a state-json lock timeout). */
   failStateWrite: { value: false, calls: 0 },
+  /* #4321 R6-8: fail the rename that lands a revisions.json write, with a path-bearing fs error. */
+  failRevisionsWrite: { value: false },
   /* One-shot gate: the first unlink whose path matches parks until released. */
   unlinkGate: {
     match: null as null | ((p: string) => boolean),
@@ -65,6 +67,13 @@ vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
     ...real,
     renameWithRetry: async (src: string, dest: string) => {
       if (failRestore.value && src.endsWith('.previous.mp3')) throw new Error('EBUSY: simulated restore failure');
+      if (failRevisionsWrite.value && dest.endsWith('revisions.json')) {
+        throw Object.assign(new Error("EPERM: operation not permitted, rename 'C:/SECRET-WORKSPACE/revisions.json'"), {
+          code: 'EPERM',
+          syscall: 'rename',
+          path: 'C:/SECRET-WORKSPACE/revisions.json',
+        });
+      }
       if (failMigrate.value && src.endsWith('01-one.mp3')) {
         throw Object.assign(new Error("EPERM: operation not permitted, rename 'C:/SECRET-WORKSPACE/01-one.mp3'"), {
           code: 'EPERM',
@@ -155,6 +164,7 @@ beforeEach(async () => {
   failRestore.value = false;
   failMigrate.value = false;
   failStateWrite.value = false;
+  failRevisionsWrite.value = false;
   rmSync(audioRoot, { recursive: true, force: true });
   mkdirSync(audioRoot, { recursive: true });
   rmSync(revisionsPath, { force: true });
@@ -256,16 +266,43 @@ describe('POST …/revisions/:revisionId/accept', () => {
     expect(res.body.error).toBe('book_not_found');
   });
 
-  /* R3-5 (#4321): the entry's migration promotes the lone previous take first.
-     Interim until `acceptTake` (#5100) answers 409 revision_gone here. */
+  /* R3-5 + R6-8 (#4321): the entry's migration promotes the lone previous take
+     and drops the entry, so the accept finds it gone and records nothing. */
   it('live gone but .previous exists: the previous take is promoted before the accept, never discarded', async () => {
     writeFileSync(prev(), 'PREV');
     seed([entry(1, 'r1')]);
     const res = await accept('r1');
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('revision_gone');
     expect(readFileSync(live(), 'utf8')).toBe('PREV');
     expect(existsSync(prev())).toBe(false);
-    expect(res.body.pending).toEqual([]);
+    expect(res.body.state.pending).toEqual([]);
+    expect(disk().timeline).toEqual({});
+  });
+
+  /* R6-8 (#4321): a promotion that still owes its entry drop is replayed first,
+     so the accept never acts on the stale entry. */
+  it('a promotion whose entry drop keeps failing answers the curated 500 and records nothing', async () => {
+    writeFileSync(prev(), 'PREV');
+    seed([entry(1, 'r1')]);
+    const before = readFileSync(revisionsPath, 'utf8');
+    failRevisionsWrite.value = true;
+    const { FS_FAILURE_REQUEST_ERROR } = await import('../workspace/file-lock.js');
+
+    /* The first accept runs the promotion; the second replays its journal. */
+    for (const res of [await accept('r1'), await accept('r1')]) {
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({ error: FS_FAILURE_REQUEST_ERROR });
+      expect(res.text).not.toContain('SECRET-WORKSPACE');
+    }
+    expect(readFileSync(live(), 'utf8')).toBe('PREV');
+    expect(readFileSync(revisionsPath, 'utf8')).toBe(before);
+
+    failRevisionsWrite.value = false;
+    const res = await accept('r1');
+    expect(res.status).toBe(409);
+    expect(disk().pending).toEqual([]);
+    expect(disk().timeline).toEqual({});
   });
 
   it('proceeds and clears the entry when NEITHER live nor .previous exists', async () => {
@@ -746,7 +783,7 @@ describe('lazy migration at Accept / Reject (#4339)', () => {
     expect(chapterNow()).toMatchObject({ audioRenderedAt: 'T-A', duration: '00:12' });
   });
 
-  /* R3-5 (#4321). Interim until `acceptTake` (#5100). */
+  /* R3-5 + R6-8 (#4321): the promotion drops the entry, so the accept finds it gone. */
   it('Accept in the orphan-segments shape (no live audio): state.json is stamped from the promoted take, not the orphan segments', async () => {
     patchChapter({ audioRenderedAt: 'T-A', duration: '0:12', audioQa: { score: 0.9 } });
     writeFileSync(seg(), JSON.stringify({ durationSec: 20, synthesizedAt: 'T-B' }));
@@ -756,7 +793,8 @@ describe('lazy migration at Accept / Reject (#4339)', () => {
 
     const res = await accept('r1');
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('revision_gone');
     expect(JSON.parse(readFileSync(seg(), 'utf8')).synthesizedAt).toBe('T-A');
     expect(chapterNow()).toMatchObject({ audioRenderedAt: 'T-A', duration: '00:12' });
   });

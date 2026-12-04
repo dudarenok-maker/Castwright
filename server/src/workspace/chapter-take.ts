@@ -2165,8 +2165,9 @@ async function pathsStartingWith(root: string, prefix: string): Promise<string[]
 }
 
 /* Step 8, and the `cleanup` phase of a restore or accept replay. The journal goes
-   LAST: only after the record step (step 7; a restore's stamp) succeeded, with its
-   own discards and every superseded journal gone. `true` when it is gone. */
+   LAST: only after the record step (step 7; a restore's stamp, and a promotion's
+   entry drop) succeeded, with its own discards and every superseded journal gone.
+   `true` when it is gone. */
 async function cleanUpJournal(
   handle: AnyBookHandle,
   journal: AnyTakeJournal,
@@ -2439,14 +2440,15 @@ async function rollBackRestore(
     full-decoded first, under no `book` lock.
 
     `promotion: true` (R3-5): the chapter has no live audio, so there is no
-    `discard-live` phase and no live part is moved; live audio is refused.
+    `discard-live` phase and no live part is moved; live audio is refused. After
+    the stamp the chapter's pending A/B entry is dropped (`dropEntry`, R6-8).
 
     'none' when there is no previous take. A failure before `promote` has
     finished rolls back and throws; a rollback that cannot finish leaves the
     journal for the next `reconcileSlug` and throws the original error. From
-    then on the take is restored: a failed stamp or unlink is parked, the
-    remaining steps run, and the first parked error is thrown. A failed stamp
-    keeps the journal at `stamp`. */
+    then on the take is restored: a failed stamp, drop or unlink is parked, the
+    remaining steps run, and the first parked error is thrown. A failed stamp or
+    drop keeps the journal at `stamp`. */
 export async function restoreTake(
   handle: AnyBookHandle,
   slug: string,
@@ -3108,8 +3110,9 @@ const parker = (slug: string, parked: unknown[]) => (err: unknown): void => {
 
 /* A restore or promotion journal (§5.A "Reject"). Back at `discard-live`; from
    `promote` on, forward: finish the promote renames (audio first; a part at both
-   slug names by E15), stamp the restored take, then clean up. A failed stamp is
-   parked: the discard set still goes, and the journal stays at `stamp`. */
+   slug names by E15), stamp the restored take, drop a promotion's pending entry,
+   then clean up. A failed stamp or drop is parked: the discard set still goes,
+   and the journal stays at `stamp`. */
 async function replayRestore(
   handle: AnyBookHandle,
   journal: RestoreTakeJournal,
@@ -3139,9 +3142,10 @@ async function replayRestore(
   return forwardOutcome(gone, parked);
 }
 
-/* The `stamp` and `cleanup` of a restore whose previous take is live, for
-   `restoreTake` and for its replay: every step runs, and what failed is
-   returned, first first, for the caller to raise last. */
+/* The `stamp` (for a promotion, with its `dropEntry`) and `cleanup` of a
+   restore whose previous take is live, for `restoreTake` and for its replay:
+   every step runs, and what failed is returned, first first, for the caller to
+   raise last. */
 async function finishRestoredTake(
   handle: AnyBookHandle,
   journal: RestoreTakeJournal,
@@ -3153,7 +3157,7 @@ async function finishRestoredTake(
     console.warn(`[take] ${slug}: the previous take is restored; a later step failed:`, err);
     parked.push(err);
   };
-  let stamped = true;
+  let recorded = true;
   if (journal.phase === 'stamp') {
     /* Never a new decode (R7-7). A previous take with no segments takes the
        journalled length, and a failed decode clears `duration`; one whose
@@ -3169,12 +3173,24 @@ async function finishRestoredTake(
       await stampStateFromLiveTake(handle, slug, { takeChanged: true, unindexedDuration });
     } catch (err) {
       park(err);
-      stamped = false;
+      recorded = false;
+    }
+    /* `dropEntry` (R6-8): a promotion changed which take is live, so the pending
+       entry no longer pairs the live and previous takes. It is dropped even when
+       the stamp failed. A failed drop keeps the journal at `stamp`, so the next
+       replay drops it. Reject's own restore keeps the entry: its `rejected`
+       record removes it. */
+    if (journal.promotion) {
+      try {
+        const chapters = await chapterRefs(handle.bookDir, journal.chapter);
+        await dropPendingForChapter(handle.bookDir, chapters, journal.chapter.id);
+      } catch (err) {
+        park(err);
+        recorded = false;
+      }
     }
   }
-  /* TODO(#5097): a promotion journal's owed `dropEntry` lands here, after the
-     stamp and before the cleanup. */
-  const gone = await cleanUpJournal(handle, journal, journalPath, stamped, park);
+  const gone = await cleanUpJournal(handle, journal, journalPath, recorded, park);
   return { gone, parked };
 }
 

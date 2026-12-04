@@ -2,7 +2,8 @@
    (spec 2026-11-13-chapter-take-lifecycle-design.md §4.2, §6.1). A chapter with
    no live audio and a previous take gets that take promoted by a journalled
    `restoreTake(.., { promotion: true })`, after its orphan live parts are
-   quarantined. WORKSPACE_DIR is pointed at a tempdir BEFORE the modules load
+   quarantined. Step 5 (#5097) adds the promotion's `dropEntry` (R6-8): the
+   chapter's pending A/B entry goes after the stamp. WORKSPACE_DIR is pointed at a tempdir BEFORE the modules load
    (paths.ts caches it at import). Real files, real handles. */
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,6 +11,24 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+/* Fail the rename that lands a `revisions.json` or a `state.json` write. */
+const failWrite = vi.hoisted(() => ({ revisions: false, state: false }));
+vi.mock('./atomic-rename.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./atomic-rename.js')>();
+  return {
+    ...real,
+    renameWithRetry: async (from: string, to: string) => {
+      if (
+        (failWrite.revisions && to.endsWith('revisions.json')) ||
+        (failWrite.state && to.endsWith('state.json'))
+      ) {
+        throw Object.assign(new Error('EPERM: simulated write failure'), { code: 'EPERM', syscall: 'rename' });
+      }
+      return real.renameWithRetry(from, to);
+    },
+  };
+});
 
 let workspaceRoot: string;
 let take: typeof import('./chapter-take.js');
@@ -44,6 +63,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  failWrite.revisions = false;
+  failWrite.state = false;
   vi.restoreAllMocks();
 });
 
@@ -211,5 +232,118 @@ describe('reconcileSlug step 6: R3-5 promotion', () => {
     await fsck.fsckAllBooks();
 
     expectAIsLive(book);
+  });
+});
+
+/* A server entry with no render stamps: it stays visible whichever take
+   `state.json` describes, so only a drop removes it. */
+const ENTRY = {
+  id: 'r1',
+  chapterId: 3,
+  characterId: 'narrator',
+  playable: true,
+  hasPreviousAudio: true,
+  segments: [],
+  origin: 'server',
+};
+
+const revisionsPath = (book: Seeded): string => join(book.bookDir, '.audiobook', 'revisions.json');
+
+function seedEntry(book: Seeded): void {
+  writeFileSync(
+    revisionsPath(book),
+    JSON.stringify({
+      schema: 1,
+      fileId: '000000000000001-aaaaaaaa',
+      rev: 3,
+      pending: [ENTRY],
+      dismissed: [],
+      acceptedSelections: {},
+      timeline: {},
+    }),
+  );
+}
+
+function revisionsOnDisk(book: Seeded): { ids: string[]; timeline: unknown } {
+  const file = JSON.parse(readFileSync(revisionsPath(book), 'utf8')) as {
+    pending: { id: string }[];
+    timeline: unknown;
+  };
+  return { ids: file.pending.map((p) => p.id), timeline: file.timeline };
+}
+
+/** The phase of every take journal in `audio/`. */
+const journalPhases = (book: Seeded): string[] =>
+  Object.entries(audioFiles(book))
+    .filter(([name]) => name.includes('.take-journal.'))
+    .map(([, body]) => (JSON.parse(body) as { phase: string }).phase);
+
+describe("the promotion's dropEntry (R6-8)", () => {
+  it('leaves no pending entry after A is promoted over a lost B, and records no outcome', async () => {
+    const book = seed({ ...orphanLiveB(), ...previousA() });
+    seedEntry(book);
+
+    await reconcile(book);
+
+    expectAIsLive(book);
+    expect(revisionsOnDisk(book)).toEqual({ ids: [], timeline: {} });
+  });
+
+  it('keeps the journal past the stamp when the drop fails, and the next replay drops the entry', async () => {
+    const book = seed(previousA());
+    seedEntry(book);
+    failWrite.revisions = true;
+
+    await expect(reconcile(book)).rejects.toThrow('simulated write failure');
+
+    expect(journalPhases(book)).toEqual(['stamp']);
+    expect(chapterState(book)).toMatchObject({ audioTakeId: A, audioRenderedAt: A_AT });
+    expect(revisionsOnDisk(book).ids).toEqual(['r1']);
+
+    failWrite.revisions = false;
+    await reconcile(book);
+
+    expectAIsLive(book);
+    expect(revisionsOnDisk(book)).toEqual({ ids: [], timeline: {} });
+  });
+
+  it('drops the entry even when the stamp fails, and keeps the journal', async () => {
+    const book = seed(previousA());
+    seedEntry(book);
+    failWrite.state = true;
+
+    await expect(reconcile(book)).rejects.toThrow('simulated write failure');
+
+    expect(journalPhases(book)).toEqual(['stamp']);
+    expect(revisionsOnDisk(book).ids).toEqual([]);
+  });
+
+  it('is logged and swallowed by the boot fsck, which keeps the journal', async () => {
+    const book = seed(previousA());
+    seedEntry(book);
+    failWrite.revisions = true;
+
+    await expect(fsck.fsckAllBooks()).resolves.toEqual({ recovered: [], errors: [] });
+
+    expect(journalPhases(book)).toEqual(['stamp']);
+    expect(revisionsOnDisk(book).ids).toEqual(['r1']);
+    expect(vi.mocked(console.warn).mock.calls.map((c) => String(c[0]))).toContain(
+      `[fsck-orphan-audio] reconcile failed for ${SLUG}; continuing`,
+    );
+  });
+
+  it("leaves the entry alone on a Reject's own restore (promotion: false)", async () => {
+    const book = seed({
+      [`${SLUG}.m4a`]: '\0\0\0\u0018ftyptake-B',
+      [`${SLUG}.segments.json`]: segments(B),
+      ...previousA(),
+    });
+    seedEntry(book);
+
+    const out = await lock.withBookOp(book.bookId, (h) => take.restoreTake(h, SLUG, { promotion: false }));
+
+    expect(out).toBe('restored');
+    expect(audioFiles(book)[`${SLUG}.m4a`]).toBe(M4A_A);
+    expect(revisionsOnDisk(book)).toEqual({ ids: ['r1'], timeline: {} });
   });
 });
