@@ -5,9 +5,12 @@
    vars is required: paths.js resolves everything at module-eval time. */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
 
 describe('workspace folder precedence (#2347)', () => {
   let dir: string;
@@ -37,7 +40,7 @@ describe('workspace folder precedence (#2347)', () => {
     restore('WORKSPACE_DIR', originalWorkspaceDir);
   });
 
-  it('lets the saved folder outrank WORKSPACE_DIR and reports the collision', async () => {
+  it('lets the saved folder outrank WORKSPACE_DIR', async () => {
     const saved = join(dir, 'saved-a');
     const fromEnv = join(dir, 'env-b');
     writeSettings({ workspaceDirOverride: saved });
@@ -47,9 +50,11 @@ describe('workspace folder precedence (#2347)', () => {
 
     expect(mod.WORKSPACE_ROOT).toBe(resolve(saved));
     expect(mod.WORKSPACE_SOURCE).toBe('override');
-    expect(mod.WORKSPACE_OVERRIDE_COLLISION).not.toBeNull();
-    expect(mod.WORKSPACE_OVERRIDE_COLLISION).toContain(resolve(saved));
-    expect(mod.WORKSPACE_OVERRIDE_COLLISION).toContain(resolve(fromEnv));
+    /* The warning is worktree-only (#2347): this suite runs in a linked
+       worktree locally and a plain clone on CI, so assert the gate rather
+       than a fixed answer. */
+    const inWorktree = mod.isLinkedWorktree(resolve(__dirname, '..', '..', '..'));
+    expect(mod.WORKSPACE_OVERRIDE_COLLISION === null).toBe(!inWorktree);
   });
 
   it('uses WORKSPACE_DIR without a warning when no folder is saved', async () => {
@@ -82,6 +87,7 @@ describe('workspace folder precedence (#2347)', () => {
         resolve(serverRoot, '../library'),
         '../library',
         serverRoot,
+        true,
       ),
     ).toBeNull();
   });
@@ -93,7 +99,7 @@ describe('workspace folder precedence (#2347)', () => {
       const folder = join(dir, 'Library');
 
       expect(
-        describeWorkspaceOverrideCollision(folder.toUpperCase(), folder.toLowerCase(), dir),
+        describeWorkspaceOverrideCollision(folder.toUpperCase(), folder.toLowerCase(), dir, true),
       ).toBeNull();
     },
   );
@@ -101,12 +107,46 @@ describe('workspace folder precedence (#2347)', () => {
   it.each([undefined, '', '   '])('does not warn when the env value is %j', async (envDir) => {
     const { describeWorkspaceOverrideCollision } = await import('./paths.js');
 
-    expect(describeWorkspaceOverrideCollision(join(dir, 'saved'), envDir, dir)).toBeNull();
+    expect(describeWorkspaceOverrideCollision(join(dir, 'saved'), envDir, dir, true)).toBeNull();
   });
 
   it('does not warn when there is no saved folder', async () => {
     const { describeWorkspaceOverrideCollision } = await import('./paths.js');
 
-    expect(describeWorkspaceOverrideCollision(null, join(dir, 'env'), dir)).toBeNull();
+    expect(describeWorkspaceOverrideCollision(null, join(dir, 'env'), dir, true)).toBeNull();
+  });
+
+  it('warns, naming the folder in use and the displaced one, in a linked worktree', async () => {
+    const { describeWorkspaceOverrideCollision } = await import('./paths.js');
+    const saved = join(dir, 'saved-a');
+    const fromEnv = join(dir, 'env-b');
+
+    const message = describeWorkspaceOverrideCollision(saved, fromEnv, dir, true);
+
+    expect(message).toContain(`(${resolve(saved)}) is in use`);
+    expect(message).toContain(`overrides WORKSPACE_DIR (${resolve(fromEnv)})`);
+  });
+
+  it('does not warn outside a worktree: a launcher or Pinokio install sets WORKSPACE_DIR and the saved folder is meant to win', async () => {
+    const { describeWorkspaceOverrideCollision } = await import('./paths.js');
+
+    expect(
+      describeWorkspaceOverrideCollision(join(dir, 'saved-a'), join(dir, 'env-b'), dir, false),
+    ).toBeNull();
+  });
+
+  it('isLinkedWorktree is true when <repo>/.git is a file and false when it is a directory or absent', async () => {
+    const { isLinkedWorktree } = await import('./paths.js');
+    const linked = join(dir, 'linked');
+    const plain = join(dir, 'plain');
+    const bare = join(dir, 'bare');
+    mkdirSync(linked);
+    mkdirSync(join(plain, '.git'), { recursive: true });
+    mkdirSync(bare);
+    writeFileSync(join(linked, '.git'), 'gitdir: /somewhere/.git/worktrees/x');
+
+    expect(isLinkedWorktree(linked)).toBe(true);
+    expect(isLinkedWorktree(plain)).toBe(false);
+    expect(isLinkedWorktree(bare)).toBe(false);
   });
 });

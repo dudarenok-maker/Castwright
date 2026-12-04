@@ -5,7 +5,7 @@
    always three levels deep: <Author>/<Series>/<Book>. Standalone titles use
    a synthetic series named 'Standalones'. */
 
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { unicodeKebab } from '../util/safe-id.js';
@@ -34,7 +34,7 @@ const SERVER_ROOT = resolve(__dirname, '..', '..');
    would corrupt path resolution. The UI flags edits as "restart required".
 
    A saved override that displaces a different WORKSPACE_DIR is warned about
-   at boot (#2347). */
+   at boot, in a git worktree only (#2347). */
 const ENV_DIR = process.env.WORKSPACE_DIR?.trim();
 const OVERRIDE_DIR = readBootOverride();
 const RESOLVED_DIR =
@@ -47,26 +47,41 @@ export const WORKSPACE_SOURCE: 'env' | 'default' | 'override' = OVERRIDE_DIR
     ? 'env'
     : 'default';
 
+/** True when `repoRoot` is a git linked worktree: there `.git` is a FILE
+    pointing at the main repo, where a plain clone has a directory. */
+export function isLinkedWorktree(repoRoot: string): boolean {
+  try {
+    return statSync(join(repoRoot, '.git')).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** The warning to log when the saved folder displaces a different
-    WORKSPACE_DIR, or null when there is nothing to warn about. */
+    WORKSPACE_DIR in a git worktree (where `wt-new` sets a worktree-local
+    one), or null when there is nothing to warn about. Outside a worktree the
+    saved folder is meant to win over the value a launcher or the Pinokio
+    installer sets, so it stays silent. */
 export function describeWorkspaceOverrideCollision(
   overrideDir: string | null,
   envDir: string | undefined,
   serverRoot: string,
+  isWorktree: boolean,
 ): string | null {
   const env = envDir?.trim();
-  if (!overrideDir || !env) return null;
+  if (!isWorktree || !overrideDir || !env) return null;
   const saved = resolve(serverRoot, overrideDir);
   const fromEnv = resolve(serverRoot, env);
   const fold = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
   if (fold(saved) === fold(fromEnv)) return null;
-  return `the workspace folder saved in Settings (${saved}) is in use; it overrides WORKSPACE_DIR (${fromEnv}) set for this checkout. Clear the saved folder in Settings to use WORKSPACE_DIR.`;
+  return `the workspace folder saved in Settings (${saved}) is in use; it overrides WORKSPACE_DIR (${fromEnv}) set for this worktree. Clear the saved folder in Settings to use WORKSPACE_DIR.`;
 }
 
 export const WORKSPACE_OVERRIDE_COLLISION = describeWorkspaceOverrideCollision(
   OVERRIDE_DIR,
   ENV_DIR,
   SERVER_ROOT,
+  isLinkedWorktree(resolve(SERVER_ROOT, '..')),
 );
 
 function readWorkspaceOverrideFrom(path: string): string | null {
