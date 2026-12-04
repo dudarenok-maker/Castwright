@@ -66,7 +66,7 @@ export interface RebuildCacheOptions {
       its `[]` take under its new id (#3507); the edits never carry one. */
   carryNoText?: Record<number, number>;
   /** Replace only (#3506): the restructure's old → new chapter ids, and the new
-      ids to reset. Applied to the prior chapter-keyed records. `nonce` is the
+      ids to reset (less a merge survivor whose members are all no-text, #3507). Applied to the prior chapter-keyed records. `nonce` is the
       restructure's edits-journal nonce: the rebuild stamps it into the cache in
       the same op, and a cache that already carries it is not rebuilt again,
       neither its takes nor its records (a journal the route failed to delete

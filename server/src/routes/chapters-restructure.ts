@@ -776,7 +776,8 @@ async function applyRestructureClaimed(
   // journal when it registers, before its first cache write (book-jobs.ts).
   // A merged chapter and both halves of a split are reset instead and marked
   // pending, so analysis re-attributes them; their take stays stitched until
-  // then (`restructureResetChapterIds`).
+  // then (`restructureResetChapterIds`). Except a merge survivor whose members
+  // are all no-text (#3507): it has nothing to attribute, so it is not reset.
   // Plan 290 — called with the result state, which carries the stale-evidence
   // marker forward: while it is set the cache is cleared instead of rebuilt.
   // #3507 — `carryNoText` (computed with the journal) keeps a no-text chapter's `[]` take under its new id.
