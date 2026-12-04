@@ -6,13 +6,13 @@ owner: null
 
 # Surfacing a Whisper model that cannot load (`qa.asr.model`)
 
-> Status: active (surfacing design settled by the owner on 2026-12-04; one decision owed on the render fix; no code yet)
+> Status: active (design settled by the owner on 2026-12-04; no code yet)
 > Key files: `server/tts-sidecar/main.py`, `server/src/tts/transcribe-client.ts`, `server/src/routes/sidecar-health.ts`, `server/src/routes/diagnostics.ts`, `src/lib/api.ts`, `src/lib/use-tts-lifecycle.ts`, `src/components/AsrStatusBadge.tsx`, `src/components/tts-notice-banner.tsx`, `src/components/layout.tsx`, `src/components/settings/override-row.tsx`, `src/views/advanced.tsx`
 > URL surface: none new (a notice row under the top bar on every stage, and a warning line on one row of `#/advanced`)
 > OpenAPI ops: none. `GET /api/sidecar/health` is not an `openapi.yaml` path (it is only named in four descriptions, `openapi.yaml:4374`, `:4437`, `:6547`, `:9962`); its type is hand-written at `src/lib/api.ts:7329`.
 > Issue: [#2131](https://github.com/dudarenok-maker/Castwright/issues/2131). Refs #2011, #2008.
 
-This is the design pass the issue's second comment asks for. The issue's first comment (2026-08-06) decided **what**: keep #2011's non-fatal skip, show one operator-visible error per model name, no startup probe. This plan decides **where** it surfaces and gives the task breakdown. The owner's four choices on the draft (issue comment "Owner choices on the draft plan (2026-12-04)") are applied as settled. The adversarial review of this plan (2026-12-04, 15 findings) is folded in; its first finding changes the plan's scope and leaves one decision with the owner.
+This is the design pass the issue's second comment asks for. The issue's first comment (2026-08-06) decided **what**: keep #2011's non-fatal skip, show one operator-visible error per model name, no startup probe. This plan decides **where** it surfaces and gives the task breakdown. The owner's four choices on the draft (issue comment "Owner choices on the draft plan (2026-12-04)") are applied as settled. The adversarial review of this plan (2026-12-04, 15 findings) is folded in; its first finding changed the plan's scope, and the owner settled the resulting choice the same day (decision 5).
 
 ## Benefit / Rationale
 
@@ -46,14 +46,9 @@ Points 5 and 6 fix where the state must be recorded and classified: **in the sid
 3. **Settings row: yes.** The "Content-QA (Whisper) model" row in Advanced Configuration also shows a small inline warning when its effective value is the name that failed.
 4. **When ASR QA is off: always shown.** The banner row and the settings-row warning show whenever the sidecar reports the failure, whatever `qa.asr.enabled` is. Caption export and clone ingest also call `/transcribe` (`server/src/export/caption-cues.ts:166`, `server/src/tts/clone-ingest.ts:62`).
 
-## Owner decision owed
+5. **Chapter-failure fix: the sidecar marks a load failure and the server treats it as permanent.** The issue's decision says "the chapter render still completes" and treats that as already true. It is not (problem point 6), so the plan makes it true before it surfaces anything. `/transcribe` answers `{"detail": "Internal error.", "asrLoadFailed": true}` (still 500, still no exception text) when the failure came from the model construction. `transcribe-client.ts` marks that one body `transient: false`. `withRecycleRecovery` then re-throws at once (`synthesise-chapter.ts:2271`), #2011's catch returns `null`, and F3's guard skips the check after three failures in a row (`synthesise-chapter.ts:3249`); the chapter completes. Every other 500, including one from a sidecar that is really mid-restart, is still retried. This is Task 1. It replaces two lines of the first draft: "no file on the render path is edited" and "the `/transcribe` 500 body is unchanged". The alternative, taking the ASR verify call out of recycle recovery for every 5xx answer, was rejected because a real mid-restart 500 would then be skipped instead of retried.
 
-**How to stop a Whisper load failure failing the chapter (problem point 6).** The issue's decision says "the chapter render still completes" and treats that as already true. It is not, so this plan has to make it true before it can surface anything honestly. Doing so reverses two lines of the draft the owner saw: "no file on the render path is edited" and "the `/transcribe` 500 body is unchanged".
-
-- **(a) Recommended: the sidecar says "load failure" in a fixed body, and Node treats that as non-transient.** `/transcribe` answers `{"detail": "Internal error.", "asrLoadFailed": true}` (still 500, still no exception text) when the failure came from the model construction. `transcribe-client.ts` marks that one body `transient: false`. `withRecycleRecovery` then re-throws at once (`synthesise-chapter.ts:2271`), #2011's catch returns `null`, and F3's guard gives up after three in a row (`synthesise-chapter.ts:3249`). Every other 500 keeps today's behaviour. Written up as Task 1.
-- **(b) Alternative: take the ASR verify call out of recycle recovery for a 5xx answer.** Node-only: `verify` would recover only on a timeout or a connection failure. No sidecar body change. Cost: a `/transcribe` 500 caused by a real mid-recycle sidecar would also be skipped instead of retried, so a genuine recycle during the ASR pass would leave up to three segments unverified and could abandon the pass for the chapter.
-
-Task 1 is written for (a). If the owner picks (b), Task 1 becomes a change to `synthesise-chapter.ts:3186-3201` with the same regression test, and Task 2 keeps the plain re-raise.
+Nothing is left open with the owner.
 
 ## Channels considered
 
@@ -96,7 +91,7 @@ An unloadable `qa.asr.model` is **engine state**, not an event. It is recorded w
 - `server/src/tts/transcribe-client.ts:131-137`: when the answer is a 500 whose JSON body has `asrLoadFailed === true`, the thrown error carries `transient: false` and `code: 'asr-model-load-failed'`. Any other non-OK answer is unchanged. The two other callers (`server/src/export/caption-cues.ts:166`, `server/src/tts/clone-ingest.ts:62`) receive the same error with the new flag; the task checks neither retries on `transient`.
 - `server/src/routes/sidecar-health.ts`: `SidecarHealthBody` gains `asr_load_failed_model?: string | null` beside `asr_device` (`:160`); `SidecarHealthResult` gains `asrLoadFailedModel?: string | null` beside `asrDevice` (`:423`); `probeSidecarHealth` forwards it beside `asrDevice` (`:538`): a non-empty string passes through, anything else becomes `null`.
 - `server/src/routes/diagnostics.ts:224-254`: when the sidecar is reachable and `asrLoadFailedModel` is set, the ASR row is `status: 'warn'` with a detail naming the model, whether or not ASR QA is enabled (decision 4). The row's comment "never a `fail` row" stays true.
-- `synthesise-chapter.ts` and `segment-asr-qa.ts` are not edited under option (a).
+- `synthesise-chapter.ts` and `segment-asr-qa.ts` are not edited.
 
 ### Frontend: health type, hook, dismissal, status pill
 
@@ -184,7 +179,7 @@ Eight tasks, in this order. Each task is one commit: one change, its tests, and 
 
 **Sidecar fixture notes (Tasks 1 and 2).** `asr_client` builds its `WhisperEngine` when the fixture runs (`server/tts-sidecar/tests/test_transcribe.py:579-585`), so setting `ASR_MODEL` in the test body is too late: set `engine._model_name = "basee"` directly, or add a fixture that sets the env var first. `fake_whisper_module`'s model never raises from its constructor (`test_transcribe.py:76-110`): a failing load needs `sys.modules["faster_whisper"].WhisperModel` replaced (via `monkeypatch.setattr`) with a class whose `__init__` raises, or raises on the first call only.
 
-### Task 1. A Whisper load failure no longer fails the chapter (option a; owner decision owed)
+### Task 1. A Whisper load failure no longer fails the chapter (decision 5)
 
 - **Touches `server/tts-sidecar/**`:** yes.
 - **What:** `AsrModelLoadError`, the wrap around the model construction that raises it, the distinct `/transcribe` body, and the client marking that body non-transient. No `/health` change and no recorded name yet.
