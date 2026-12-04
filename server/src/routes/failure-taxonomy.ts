@@ -481,7 +481,7 @@ export function isFsPathError(err: unknown): boolean {
     a generic remediation, `fatal: false` (an fs-shaped error with no `path` skips
     the pre-check and, if unmapped, gets the curated fs sentence from the fallback). */
 export function classifyFailure(err: unknown, engine?: string): ClassifiedFailure {
-  /* #3625 — finalizeChapterAudioWrite takes the per-book state-json lock
+  /* #3625 — `commitTake`'s state.json stamp takes the per-book state-json lock
      (#3700), so a chapter failure can be a lock timeout. `withStateJsonLock`
      already curates the message but keeps the timeout `code`; map it to
      `lock-contention` here before the signature scan (mirrors the analysis
@@ -1120,7 +1120,7 @@ export function classifyAnalysisFailure(
      Scoped to the ANALYSIS classifier, not added to `FAILURE_SIGNATURES` as a
      `source: 'both'` row: the constant cannot live in the signature table's
      copy map (above), so a table row would be an untested claim of coverage.
-     (Generation reaches the same class: finalizeChapterAudioWrite takes the
+     (Generation reaches the same class: `commitTake`'s state.json stamp takes the
      per-book state-json lock (#3700), so `classifyFailure` has its own branch
      above the signature scan, #3625.) */
   if (isLockAcquisitionTimeout(err)) {

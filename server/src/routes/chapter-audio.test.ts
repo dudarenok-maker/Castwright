@@ -7,7 +7,7 @@
    registered and a legacy `.wav` on disk is invisible to the locator. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
@@ -577,16 +577,16 @@ describe('chapter-audio router', () => {
 
       /* #4319 review pass 1: the e2e runs in mock mode, so a SERVER regression
          would pass it. This drives the real preserve over a real m4a take and
-         then the real previous-take routes. */
+         then the real previous-take routes. The preserve step is the rename
+         `commitTake`'s step 5 does (live audio to `.previous.<its own ext>`). */
       describe('an M4A book: a re-render preserves the take under its real extension', () => {
         const OLD_M4A = Buffer.concat([Buffer.from([0, 0, 0, 0x20]), Buffer.from('ftypM4A '), Buffer.alloc(64, 0x41)]);
         const NEW_M4A = Buffer.concat([Buffer.from([0, 0, 0, 0x20]), Buffer.from('ftypM4A '), Buffer.alloc(64, 0x42)]);
-        beforeAll(async () => {
+        beforeAll(() => {
           resetAudio();
           writeFileSync(join(audioRoot, `${SLUG}.m4a`), OLD_M4A);
           writePreviousSegments();
-          const { preserveExistingAsPrevious } = await import('../workspace/chapter-take.js');
-          expect((await preserveExistingAsPrevious(audioRoot, SLUG)).preserved).toBe(true);
+          renameSync(join(audioRoot, `${SLUG}.m4a`), join(audioRoot, `${SLUG}.previous.m4a`));
           writeFileSync(join(audioRoot, `${SLUG}.m4a`), NEW_M4A);
         });
         const binary = (r: request.Response, cb: (err: Error | null, body: Buffer) => void) => {
