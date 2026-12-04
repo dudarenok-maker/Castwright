@@ -293,6 +293,14 @@ runs last, after everything else is evicted.
 > need CUDA (`ASR_DEVICE=cpu`/CPU Kokoro also exercises it) but does need the
 > card **uncontended** for a stable, reproducible measurement.
 
+> **#5007 note (instruct `rtf_max` refusal).** The in-process Whisper check
+> slowed the instruct passage; PR #5155 runs the instruct golden in its own
+> pytest process to fix that, unmeasured on-box. Isolated rtf was 0.613 to
+> 0.666 against the 0.6667 refusal point, so the margin is narrow. In step 15
+> record the instruct `rtf` and whether the bless completes. A refusal on
+> `tolerances.rtf_max` means the split did not fix it: record the rtf, reopen
+> or file a follow-up, and do not discharge the row.
+
 15. **(A20.1) Clean bless run, byte-identical + noise-echo.** Run
     `npm run test:golden-audio -- --bless --sidecar-only` on the now-quiet
     box (confirm `nvidia-smi` first — the `--bless` contention warning
