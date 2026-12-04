@@ -38,8 +38,9 @@ discuss a change before sending a PR.
 - **A lightweight CLA** — so the maintainer retains the right to relicense (the
   FSL future-grant and any relicensing depend on owning the copyright). The full
   text is [`docs/legal/CLA.md`](docs/legal/CLA.md); the `CLA Assistant` GitHub
-  Action records your one-time signature when you comment
-  `I have read the CLA Document and I hereby sign the CLA` on your pull request. See
+  Action records your one-time signature. Comment `recheck` on your pull request,
+  then reply to the bot with
+  `I have read the CLA Document and I hereby sign the CLA`. See
   [`docs/legal/licensing.md`](docs/legal/licensing.md).
 
 ## Branching model
