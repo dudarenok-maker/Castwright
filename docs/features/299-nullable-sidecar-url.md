@@ -122,13 +122,13 @@ Why: the settings file is shared with servers running older code (sibling worktr
 
 **The three writes that do not go through a writer.** Rules 1-3 are about writer writes. These copy file content instead:
 
-- the stranded-backup write-back (`:1275`) writes recovered backup bytes unchanged;
+- the stranded-backup write-back (`:1275`) writes the migrated content of the recovered backup (the output of the read-time migrations, not the raw bytes);
 - the legacy-location copy (`migrateLegacyUserSettings`, `copyFile` at `:57`) copies an old file to the shared location unchanged;
 - the migration write-back (`:1389-1395`) writes `migrated`, the output of the read-time migrations.
 
 The first two can put an unstamped file, a factory string or a hand-edited `null` on disk. That is safe: the next read runs the migration. For the third, `migrateSidecarUrlChoice` (below) guarantees its own output never holds a non-string `sidecarUrl` or, in a stamped file, the factory string. Its output is unstamped only when the file was unstamped and this migration had nothing to change (another legacy migration fired alone); "Why an unstamped file with nothing to remove is not stamped" explains why that is safe.
 
-**Does the migration write-back need a guard?** It runs outside `writeChain` and has no generation check (`:1389-1395`), and with this change it fires once for almost every existing install. No new guard:
+**Does the migration write-back need a guard?** It runs outside `writeChain` and has no generation check (`:1389-1395`), and with this change it fires once for almost every existing install. One guard exists: the write-back is skipped for a stranded read (`migrated !== raw && !stranded`, `user-settings.ts:~1447`). Under a live sibling write marker the read stamps `STAMP_FORCE_REREAD`, so a later read migrates once the sibling is done and main is never written under a live marker; under a dead marker the strand write-back has already written `migrated`, so the file is written exactly once. Otherwise no new guard:
 
 - In one process a writer cannot interleave with it. Reads are single-flight (`:1141`, `:1154-1155`) and every writer reads inside `writeChain` before it writes (`:1543`), so a writer either joins the read that is doing the write-back or runs after it. `commitRead` already keeps a write's cache over a stale read (`:1184-1187`).
 - Across processes (two servers sharing the file) every settings write is already last-writer-wins on an atomic rename. The write-back adds one more such write per install; a write it overtakes is kept in the `.bak.N` rotation.
@@ -518,4 +518,4 @@ For the main thread to file. Labels: `bug`. Not part of #2639.
 
 Not shipped yet; the shipped date and merge SHA are filled in when status flips to `stable`.
 
-Commits on `fix/server-2639-nullable-sidecar-url`: Task 1 `4c7ca89f`, Task 2 `c544732e`, Task 3 `e3a57934`, Task 4 `abda1ec4`, Task 5 `8d1b1f43`, Task 6 `e27968b1`, Task 7 the docs commit that follows them.
+Commits on `fix/server-2639-nullable-sidecar-url`: Task 1 `4c7ca89f`, Task 2 `c544732e`, Task 3 `e3a57934`, Task 4 `abda1ec4`, Task 5 `8d1b1f43`, Task 6 `e27968b1`, Task 7 the docs commit that follows them. Pass-1 review fixes: `5247eaa3` (strand and migration write-backs, invariants cases, disk-shape guard) and `c4c83541` (plan 299, `INDEX.md`, `openapi.yaml`, `api-types.ts`, `account-defaults.ts`).
