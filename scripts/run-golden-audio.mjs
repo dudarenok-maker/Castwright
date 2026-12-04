@@ -7,6 +7,10 @@
 //   Suite B (assembly, GPU-free, Node):  npm --prefix server run test:golden
 //   Suite A (model, GPU, Python):        server/tts-sidecar/run-golden-tests.ps1
 //                                        (SKIP+exit0 without venv/weights)
+//                                        That script runs Suite A as two pytest
+//                                        processes, the instruct golden alone in
+//                                        the second (#5007), and hands back one
+//                                        merged exit code.
 //
 // Flags (after `--` when run via npm):
 //   --assembly-only        run only Suite B
@@ -55,6 +59,7 @@
 //                          this runner, so it can never bless — use the full
 //                          `npm run test:golden-audio -- --assembly-only --bless`.
 //   --engine=<kokoro|coqui|qwen>   narrow Suite A via pytest `-k <engine>`
+//                          (applied to both of Suite A's pytest processes)
 //                          (e.g. `--engine=kokoro --bless` blesses only
 //                          kokoro-baseline.json, leaving instruct-baseline.json
 //                          untouched — the #1995 coupling workaround).

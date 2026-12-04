@@ -23,7 +23,7 @@ A genuine from-scratch `bootstrap-venv.mjs` run against a **throwaway venv**
 
 ```
 $ SIDECAR_VENV_DIR=...\open-engine-scratch\claude-2621-...\a36-venv ACCELERATOR=nvidia \
-  node scripts\bootstrap-venv.mjs "C:\Users\dudar\AppData\Local\Programs\Python\Python312\python.exe"
+  node scripts\bootstrap-venv.mjs "C:\Users\you\AppData\Local\Programs\Python\Python312\python.exe"
 [bootstrap-venv] creating venv at ...\a36-venv
 [bootstrap-venv] pre-installing torch from the nvidia index (https://download.pytorch.org/whl/cu128)
 ... (torch 2.11.0+cu128, torchaudio 2.11.0+cu128 installed)

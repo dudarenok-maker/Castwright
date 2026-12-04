@@ -797,10 +797,14 @@ async function resolveOrphanedId(
 
 /* Append the (bookId, orphanedId) entry to `character.notLinkedTo` in place.
    Returns true when the write changed the array, false when the entry was
-   already present — mirrors `cast-not-linked-to.ts`'s helper of the same
-   shape, kept as its own small copy here (rather than imported) because that
-   module's version is private and this route's semantics differ slightly
-   (one-sided, no symmetric other-book write). */
+   already present — shaped like `cast-not-linked-to.ts`'s helper, kept as its
+   own small copy here (rather than imported) because that module's version is
+   private and this route's semantics differ: one-sided (no symmetric
+   other-book write), and it never upgrades a present entry. The other helper
+   rewrites a present non-`user` entry to `origin: 'user'` and returns true
+   (#4988); this one returns false for any present entry and needs no upgrade,
+   because a reject-orphan edge is a same-book edge that the decline-origin
+   dismissal never touches. */
 function appendNotLinked(character: PersistedCharacter, bookId: string, orphanedId: string): boolean {
   const existing = character.notLinkedTo ?? [];
   if (existing.some((p) => p.bookId === bookId && p.characterId === orphanedId)) {

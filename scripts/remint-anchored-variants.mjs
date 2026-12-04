@@ -43,8 +43,11 @@
  *     the sidecar binds 127.0.0.1 by default, and on a box where "localhost"
  *     resolves ::1 first the request hangs on the IPv6 attempt); override
  *     with SIDECAR_URL or LOCAL_TTS_URL.
- *   - The qwen voices directory defaults to <AudiobookWorkspace>/voices/qwen;
- *     override with QWEN_VOICES_DIR.
+ *   - The qwen voices directory defaults to <workspace>/voices/qwen; override with
+ *     QWEN_VOICES_DIR. The workspace is WORKSPACE_DIR (then BASE / AUDIOBOOK_WORKSPACE) set in the shell for THIS
+ *     run (explicit, a relative one resolves against the cwd), else it resolves like the server:
+ *     the folder saved in Settings, then WORKSPACE_DIR in server/.env, then ../castwright-workspace
+ *     (scripts/lib/resolve-workspace.mjs).
  *
  * Usage:
  *   node scripts/remint-anchored-variants.mjs             # dry run
@@ -54,7 +57,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
 
 // ---------------------------------------------------------------------------
@@ -165,6 +168,16 @@ function emotionSuffix(variantId) {
 // ---------------------------------------------------------------------------
 
 /**
+ * The qwen voices dir: a test override, else a set-and-non-blank QWEN_VOICES_DIR
+ * (resolved), else <BASE>/voices/qwen.
+ */
+export function resolveQwenDir(override, envValue, base) {
+  if (override) return override;
+  if (envValue && envValue.trim()) return path.resolve(envValue);
+  return path.join(base, 'voices', 'qwen');
+}
+
+/**
  * @param {string[]} argv               — flags (pass [] for dry-run defaults)
  * @param {string}   [qwenVoicesDirOverride] — override the qwen voices dir (tests)
  * @param {string}   [sidecarUrlOverride]    — override the sidecar base URL (tests)
@@ -172,16 +185,9 @@ function emotionSuffix(variantId) {
 export async function main(argv = process.argv.slice(2), qwenVoicesDirOverride, sidecarUrlOverride) {
   const APPLY = argv.includes('--apply');
 
-  const DEFAULT_WORKSPACE = path.join(os.homedir(), 'AudiobookWorkspace');
-  const BASE =
-    (process.env.BASE && path.resolve(process.env.BASE)) ||
-    (process.env.AUDIOBOOK_WORKSPACE && path.resolve(process.env.AUDIOBOOK_WORKSPACE)) ||
-    DEFAULT_WORKSPACE;
+  const BASE = resolveWorkspaceRoot({ explicitEnvKeys: ['BASE', 'AUDIOBOOK_WORKSPACE'] });
 
-  const QWEN_DIR =
-    qwenVoicesDirOverride ??
-    (process.env.QWEN_VOICES_DIR && path.resolve(process.env.QWEN_VOICES_DIR)) ??
-    path.join(BASE, 'voices', 'qwen');
+  const QWEN_DIR = resolveQwenDir(qwenVoicesDirOverride, process.env.QWEN_VOICES_DIR, BASE);
 
   const SIDECAR_URL = (
     sidecarUrlOverride ??

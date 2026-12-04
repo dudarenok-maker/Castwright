@@ -1,0 +1,19 @@
+=== Run B2: Qwen audition refused for capacity while Coqui is resident and in use ===
+footprints: {"coqui":{"seed_mb":3584,"learned_mb":1901,"sample_count":5},"qwen":{"seed_mb":3072,"learned_mb":0,"sample_count":1}}
+17:53:52.606 [B2 baseline, no ballast] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=5176 torch_reserved_mb=2118 | nvidia-smi used,free=2245 MiB, 5704 MiB | pytest_procs=0
+ballast launcher pid=61364 :: 17:54:26 allocated pid=33780 held_MiB=4900 own_view_free_MiB=158 total_MiB=8187
+17:54:30.621 [B2 ballast held] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=3090 torch_reserved_mb=2118 | nvidia-smi used,free=7279 MiB, 670 MiB | pytest_procs=0
+first keep-alive finished ok=True
+17:54:47.767 [B2 before Qwen audition] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=3048 torch_reserved_mb=2139 | nvidia-smi used,free=7311 MiB, 638 MiB | pytest_procs=0
+17:54:47.779 [B2 pressure] POST /api/voices/a4-audition/sample
+request body: {"voice":{"voiceUuid":"xcDKrT1O1GYHG9W7Ixo0Z","id":"a4-audition","overrideTtsVoices":{"qwen":{"name":"qwen-xcDKrT1O1GYHG9W7Ixo0Z"}}},"text":"A four pressure line, run B2, Qwen audition while Coqui is resident.","modelKey":"qwen3-tts-0.6b"}
+17:55:45.979 [B2 pressure] status=503 secs=58.2
+response body: {"code":"no_capacity","message":"Not enough GPU memory for qwen (3072MB) — free VRAM or attach a second GPU.","blockers":[]}
+17:55:47.445 [B2 right after pressure request] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=1 sidecar_free_mb=2989 torch_reserved_mb=2147 | nvidia-smi used,free=7327 MiB, 622 MiB | pytest_procs=0
+ballast 'ballastB2' processes remaining=0
+17:55:56.249 [B2 ballast released] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=5125 torch_reserved_mb=2147 | nvidia-smi used,free=2293 MiB, 5656 MiB | pytest_procs=0
+17:55:56.250 [B2 control (ballast released, Coqui still resident)] POST /api/voices/a4-audition/sample
+request body: {"voice":{"voiceUuid":"xcDKrT1O1GYHG9W7Ixo0Z","id":"a4-audition","overrideTtsVoices":{"qwen":{"name":"qwen-xcDKrT1O1GYHG9W7Ixo0Z"}}},"text":"A four pressure line, run B2, Qwen audition while Coqui is resident.","modelKey":"qwen3-tts-0.6b"}
+17:56:49.938 [B2 control (ballast released, Coqui still resident)] status=200 secs=53.7
+response body: {"url":"/audio/voices/a4-audition-qwen3-tts-0.6b-mrjsqb.mp3","durationSec":5.92,"cached":false,"modelKey":"qwen3-tts-0.6b"}
+17:56:50.588 [B2 after control] coqui_loaded=True qwen_loaded=True kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=3364 torch_reserved_mb=3909 | nvidia-smi used,free=3973 MiB, 3976 MiB | pytest_procs=0

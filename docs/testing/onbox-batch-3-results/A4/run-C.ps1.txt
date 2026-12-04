@@ -1,0 +1,38 @@
+param([int]$BallastMiB = 4900, [string]$Tag = 'C')
+. "$PSScriptRoot\a4-lib.ps1"
+"=== Run ${Tag}: the same refusal through the app's own Play button (headless Chromium) ==="
+"footprints: $((Invoke-RestMethod "$Side/debug/memory" -TimeoutSec 5).footprints | Select-Object coqui,qwen | ConvertTo-Json -Compress)"
+Get-State "$Tag baseline, no ballast"
+Start-Ballast $BallastMiB "ballast$Tag"
+$st = Get-State "$Tag ballast held"
+$st
+$freeMiB = [int](($st -replace '.*nvidia-smi used,free=\d+ MiB, (\d+) MiB.*', '$1'))
+if ($freeMiB -lt 600) {
+    "ABORT: nvidia-smi free $freeMiB MiB is under the floor"
+    Stop-Ballast "ballast$Tag"
+    return
+}
+Remove-Item "$S\keepalive$Tag.log" -ErrorAction SilentlyContinue
+Remove-Item "$S\sampler$Tag.log" -ErrorAction SilentlyContinue
+$sampler = Start-Sampler "sampler$Tag"
+$keep = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList '-NoProfile', '-File', "$S\keepalive.ps1", '-Name', "keepalive$Tag" -WindowStyle Hidden -PassThru
+try {
+    $ok = $false
+    for ($i = 0; $i -lt 100; $i++) {
+        Start-Sleep 1
+        if ((Test-Path "$S\keepalive$Tag.log") -and (Select-String -Path "$S\keepalive$Tag.log" -Pattern 'status=' -Quiet)) { $ok = [bool](Select-String -Path "$S\keepalive$Tag.log" -Pattern 'status=200' -Quiet); break }
+    }
+    "first keep-alive finished ok=$ok"
+    if ($ok) {
+        Get-State "$Tag before UI Play"
+        node "$S\ui.mjs" play $VoiceUuid $S
+        "ui probe exit=$LASTEXITCODE"
+        Get-State "$Tag right after UI Play"
+    }
+}
+finally {
+    Stop-Worker "keepalive$Tag" $keep
+    Stop-Worker "sampler$Tag" $sampler
+    Stop-Ballast "ballast$Tag"
+}
+Get-State "$Tag ballast released"

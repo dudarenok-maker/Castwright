@@ -106,7 +106,7 @@ Navigated to `http://127.0.0.1:5253/#/models`, expanded the Qwen3-TTS Base
 **Finding:** Qwen3-TTS was already fully installed on this box — package
 importable (installed fresh into this worktree's venv by the bootstrap
 overlay above) and weights already present under the box's shared Hugging
-Face cache (`C:\Users\dudar\.cache\huggingface\hub\models--Qwen--...`, not
+Face cache (`C:\Users\you\.cache\huggingface\hub\models--Qwen--...`, not
 per-worktree). The UI rendered the green **"Qwen3-TTS is installed"** card
 with **zero** error state and **zero** browser console errors — no
 `WinError 5`, no import failure, nothing. Clicked **Re-check** to force a

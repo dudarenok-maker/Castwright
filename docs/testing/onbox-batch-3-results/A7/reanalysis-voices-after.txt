@@ -1,0 +1,16 @@
+2026-11-29T07:51:47.246Z before 13 characters; after 16 ; cast.json mtime 2026-11-29T07:51:33.942Z
+ narrator         qwen-8434989a52184d08be265 | same id after: yes, same voice | voice now on: narrator | .pt on disk: true
+ master-oduvan    qwen-CfWa7-c06HSoRm3XnKPDL | same id after: yes, same voice | voice now on: master-oduvan | .pt on disk: true
+ wren             qwen-Yf9Az93C-7piDUkZByxMa | same id after: yes, same voice | voice now on: wren | .pt on disk: true
+ maerin           qwen-zXbGwORb9VAQ5trm0dApc | same id after: yes, same voice | voice now on: maerin | .pt on disk: true
+ coalfall-dragon  qwen-0LXNt8udcbNpuxArEx0sk | same id after: yes, same voice | voice now on: coalfall-dragon | .pt on disk: true
+ tam-hollis       qwen-33CakP6PYpO7Fx1onLocy | same id after: yes, same voice | voice now on: tam-hollis | .pt on disk: true
+ widow-casper     qwen-BuMkMAZFUMmdQEJ6Y5mb3 | same id after: yes, same voice | voice now on: widow-casper | .pt on disk: true
+ brann-weir       qwen-Xh_KH1a_L0c6FA5-jOEir | same id after: yes, same voice | voice now on: brann-weir | .pt on disk: true
+ berrin-weir      qwen-dAUan2oO7VSuE3BEXIfuP | same id after: yes, same voice | voice now on: berrin-weir | .pt on disk: true
+ father-lessom    qwen-yv6AXFtr9M20xypceLfMU | same id after: yes, same voice | voice now on: father-lessom | .pt on disk: true
+ ivo              qwen-YIgNcZR8eM36psI9RTxq1 | same id after: yes, same voice | voice now on: ivo | .pt on disk: true
+ sela             qwen-lTt50HWk5aBulSD-cdyK7 | same id after: yes, same voice | voice now on: sela | .pt on disk: true
+ hart             qwen-INvmcHPuey_0N8b_4QEKc | same id after: yes, same voice | voice now on: hart | .pt on disk: true
+voices still referenced by a cast row: 13 of 13
+rows after: narrator=voiced, master-oduvan=voiced, wren=voiced, maerin=voiced, coalfall-dragon=voiced, tam-hollis=voiced, widow-casper=voiced, brann-weir=voiced, berrin-weir=voiced, father-lessom=voiced, ivo=voiced, sela=voiced, hart=voiced, maerin-the-reeve=NONE, duvan=NONE, unknown-male=NONE

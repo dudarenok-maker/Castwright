@@ -1,0 +1,62 @@
+$S = 'C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4934-20261129-062200'
+$Py = 'C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\.venv\Scripts\python.exe'
+$Api = 'http://127.0.0.1:8210'
+$Side = 'http://127.0.0.1:9130'
+$VoiceUuid = (Get-Content "$S\design-response.json" -Raw | ConvertFrom-Json).entry.voiceUuid
+
+function Get-State([string]$tag) {
+    $h = Invoke-RestMethod "$Side/health" -TimeoutSec 5
+    $smi = nvidia-smi --query-gpu=memory.used,memory.free --format=csv,noheader
+    $others = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object CommandLine -match 'pytest').Count
+    "$(Get-Date -Format 'HH:mm:ss.fff') [$tag] coqui_loaded=$($h.model_loaded) qwen_loaded=$($h.qwen_loaded) kokoro_loaded=$($h.kokoro_loaded) design_resident=$($h.qwen_design_resident) inflight_synth=$($h.inflight_synth) sidecar_free_mb=$($h.gpus[0].free_mb) torch_reserved_mb=$($h.gpus[0].torch_reserved_mb) | nvidia-smi used,free=$smi | pytest_procs=$others"
+}
+
+function Start-Ballast([int]$MiB, [string]$name) {
+    Remove-Item "$S\$name.stop" -ErrorAction SilentlyContinue
+    Remove-Item "$S\$name.out.log" -ErrorAction SilentlyContinue
+    $p = Start-Process -FilePath $Py -ArgumentList '-I', "$S\ballast.py", "$MiB", "$S\$name.stop", '600' -RedirectStandardOutput "$S\$name.out.log" -RedirectStandardError "$S\$name.err.log" -WindowStyle Hidden -PassThru
+    for ($i = 0; $i -lt 90; $i++) {
+        Start-Sleep 1
+        if ((Test-Path "$S\$name.out.log") -and (Select-String -Path "$S\$name.out.log" -Pattern ' allocated ' -Quiet)) { break }
+    }
+    Start-Sleep 2
+    "ballast launcher pid=$($p.Id) :: $((Get-Content "$S\$name.out.log" -TotalCount 1))"
+}
+
+function Stop-Ballast([string]$name) {
+    New-Item -ItemType File "$S\$name.stop" -ErrorAction SilentlyContinue | Out-Null
+    for ($i = 0; $i -lt 30; $i++) {
+        Start-Sleep 1
+        if (-not (Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object CommandLine -match ([regex]::Escape("$name.stop")))) { break }
+    }
+    $left = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object CommandLine -match ([regex]::Escape("$name.stop"))).Count
+    "ballast '$name' processes remaining=$left"
+}
+
+function Invoke-Audition([string]$label, [string]$path, [hashtable]$body) {
+    $json = $body | ConvertTo-Json -Depth 8 -Compress
+    "$(Get-Date -Format 'HH:mm:ss.fff') [$label] POST $path"
+    "request body: $json"
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $r = Invoke-WebRequest -Method Post "$Api$path" -ContentType 'application/json' -Body $json -TimeoutSec 240 -SkipHttpErrorCheck
+    "$(Get-Date -Format 'HH:mm:ss.fff') [$label] status=$($r.StatusCode) secs=$([math]::Round($sw.Elapsed.TotalSeconds,1))"
+    "response body: $($r.Content)"
+}
+
+function New-QwenBody([string]$text) {
+    @{ modelKey = 'qwen3-tts-0.6b'; text = $text; voice = @{ id = 'a4-audition'; voiceUuid = $VoiceUuid; overrideTtsVoices = @{ qwen = @{ name = "qwen-$VoiceUuid" } } } }
+}
+
+function New-CoquiBody([string]$text) {
+    @{ modelKey = 'coqui-xtts-v2'; rawEngine = 'coqui'; rawSpeaker = 'Claribel Dervla'; text = $text }
+}
+
+function Start-Sampler([string]$name) {
+    Remove-Item "$S\$name.stop" -ErrorAction SilentlyContinue
+    Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList '-NoProfile', '-File', "$S\sampler.ps1", '-Name', $name -WindowStyle Hidden -PassThru
+}
+
+function Stop-Worker([string]$name, $proc) {
+    New-Item -ItemType File "$S\$name.stop" -ErrorAction SilentlyContinue | Out-Null
+    if ($proc) { $null = $proc.WaitForExit(200000) }
+}

@@ -1,0 +1,10 @@
+# Test run 1 (13:08:53 local), real server
+http=502 t=1120.974665
+{"error":"The schema check for openai:probe-llamaswap::qwen36-35b-a3b-q2 was inconclusive (finish=length). Nothing was recorded; any earlier test result is kept. Run the test again.","outcome":"inconclusive"}
+
+# Test control: response_format stripped by the proxy (13:44:55 local)
+{"serverUrl":"http://127.0.0.1:18292/v1","testedAt":"2026-12-04T02:44:55.105Z","control":{"ok":true},"structuredOutput":{"schema":{"on":"ignored"}},"reasoning":{"on":"accepted"},"verdictTestedAt":{"reasoning":{"on":"2026-12-04T02:44:55.105Z"},"structuredOutput":{"schema":{"on":"2026-12-04T02:44:55.105Z"}}}}
+
+# Test run 2 (13:45:40 local), real server
+http=502 t=1823.661017
+{"error":"The schema check for openai:probe-llamaswap::qwen36-35b-a3b-q2 was inconclusive (openai qwen36-35b-a3b-q2 request exceeded its time ceiling after 1800006 ms.). Nothing was recorded; any earlier test result is kept. Run the test again.","outcome":"inconclusive"}

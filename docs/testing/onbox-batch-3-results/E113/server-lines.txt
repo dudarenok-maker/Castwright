@@ -1,0 +1,6 @@
+2026-11-29 14:12:23.698 [upgrade] first boot at v1.15.0 — recorded, nothing to migrate.
+2026-11-29 14:12:23.747 [server] listening on http://localhost:8210
+2026-11-29 14:12:23.748 [server] workspace root: C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace
+2026-11-29 14:12:23.801 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)
+2026-11-29 14:12:53.830 [backup] snapshotted 1 book(s).
+2026-11-29 14:14:19.584 [tts:catalog-audit] Could not reach http://127.0.0.1:9130/speakers within 120s — skipping audit. Start the sidecar and run `curl http://127.0.0.1:9130/api/sidecar/catalog-audit` (or restart the server) to retry.

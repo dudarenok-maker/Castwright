@@ -1,0 +1,49 @@
+"""VRAM ballast: hold a fixed amount of CUDA memory until the stop file appears.
+
+usage: python -I ballast.py <MiB> <stop-file> [max-seconds]
+"""
+
+import os
+import sys
+import time
+
+import torch
+
+target_mib = int(sys.argv[1])
+stop_file = sys.argv[2]
+max_s = int(sys.argv[3]) if len(sys.argv) > 3 else 900
+
+
+def report(tag: str) -> None:
+    free, total = torch.cuda.mem_get_info(0)
+    print(
+        f"{time.strftime('%H:%M:%S')} {tag} pid={os.getpid()} "
+        f"held_MiB={torch.cuda.memory_allocated(0) // 1048576} "
+        f"own_view_free_MiB={free // 1048576} total_MiB={total // 1048576}",
+        flush=True,
+    )
+
+
+blocks = []
+left = target_mib
+while left > 0:
+    step = min(left, 256)
+    t = torch.empty(step * 1048576, dtype=torch.uint8, device="cuda:0")
+    t.fill_(1)
+    blocks.append(t)
+    left -= step
+torch.cuda.synchronize()
+report("allocated")
+
+start = time.time()
+last = start
+while not os.path.exists(stop_file) and time.time() - start < max_s:
+    # touch every block so the allocation stays in use
+    for b in blocks:
+        b[:4096].add_(1)
+    torch.cuda.synchronize()
+    if time.time() - last >= 20:
+        report("holding")
+        last = time.time()
+    time.sleep(1)
+report("releasing")

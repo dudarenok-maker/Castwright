@@ -79,7 +79,7 @@ Xet Storage is enabled for this repo, but the 'hf_xet' package is not installed.
 ```
 $ curl http://localhost:8200/api/models/inventory
 "id":"whisper", "present":true, "sizeBytes":486212412,
-"diskPath":"C:\\Users\\dudar\\.cache\\huggingface\\hub\\models--Systran--faster-whisper-small",
+"diskPath":"C:\\Users\\you\\.cache\\huggingface\\hub\\models--Systran--faster-whisper-small",
 "loaded":true, "installState":"loaded"
 ```
 
@@ -87,7 +87,7 @@ Reports `small`'s real on-disk size and path, `loaded:true` — not `base`. **DI
 
 ## Step 4 — Remove deletes `small`, leaves `base` untouched
 
-`base` was already present in the shared Hugging Face cache (`C:\Users\dudar\.cache\huggingface\hub\models--Systran--faster-whisper-base`) alongside the newly-fetched `small`. Whisper had to be unloaded first (sidecar restart — the model-loaded guard returned 409 `model-loaded` on the first attempt, exactly as `evaluateRemoval` documents):
+`base` was already present in the shared Hugging Face cache (`C:\Users\you\.cache\huggingface\hub\models--Systran--faster-whisper-base`) alongside the newly-fetched `small`. Whisper had to be unloaded first (sidecar restart — the model-loaded guard returned 409 `model-loaded` on the first attempt, exactly as `evaluateRemoval` documents):
 
 ```
 $ curl -X POST http://localhost:8200/api/models/whisper/remove   (while loaded)

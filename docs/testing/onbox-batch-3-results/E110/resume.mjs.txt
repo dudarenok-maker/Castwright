@@ -1,0 +1,50 @@
+// E110 driver: import a one-chapter book, select one Gemini model for both phases
+// (saved setting), run a fresh analysis through the real route and record the SSE stream.
+// usage: node drive.mjs <model> <chapter.md> <outDir>
+import { readFileSync, writeFileSync, appendFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+// resume variant: node resume.mjs <model> <manuscriptId> <outDir> <label>  (non-fresh POST, cached stage 1 kept)
+const [model, manuscriptId, outDir, label] = process.argv.slice(2);
+const API = 'http://127.0.0.1:8210/api';
+const LOG = 'C:/Claude/Projects/wt-onbox-batch-3/logs/server.log';
+const driverLog = join(outDir, `${label}-driver.log`);
+const events = join(outDir, `${label}-events.jsonl`);
+writeFileSync(driverLog, '');
+writeFileSync(events, '');
+const say = (m) => { const l = `${new Date().toISOString()} ${m}`; console.log(l); appendFileSync(driverLog, l + '\n'); };
+const call = async (method, path, body) => {
+  const r = await fetch(API + path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const text = await r.text();
+  if (!r.ok) throw new Error(`${method} ${path} -> ${r.status} ${text.slice(0, 600)}`);
+  return JSON.parse(text);
+};
+
+const logStart = statSync(LOG).size;
+say(`server.log offset at start: ${logStart}`);
+say(`POST /manuscripts/${manuscriptId}/analysis {"model":"${model}"}`);
+const res = await fetch(`${API}/manuscripts/${manuscriptId}/analysis`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
+say(`response ${res.status} ${res.headers.get('content-type')}`);
+if (!res.ok) { say(await res.text()); process.exit(1); }
+
+const dec = new TextDecoder();
+let buf = '';
+let terminal = null;
+const seenPhase = new Set();
+for await (const chunk of res.body) {
+  buf += dec.decode(chunk, { stream: true });
+  let i;
+  while ((i = buf.indexOf('\n\n')) >= 0) {
+    const frame = buf.slice(0, i); buf = buf.slice(i + 2);
+    if (!frame.startsWith('data: ')) continue;
+    const ev = JSON.parse(frame.slice(6));
+    const slim = ev.kind === 'cast-update' ? { kind: ev.kind, count: ev.characters.length }
+      : ev.kind === 'result' ? { kind: ev.kind, keys: Object.keys(ev), sentences: ev.sentences?.length, characters: ev.characters?.length } : ev;
+    appendFileSync(events, JSON.stringify({ at: new Date().toISOString(), ...slim }) + '\n');
+    if (ev.kind === 'phase' && !seenPhase.has(ev.phaseId)) { seenPhase.add(ev.phaseId); say(`first phase frame for phaseId ${ev.phaseId} (progress ${ev.progress}) logSize=${statSync(LOG).size}`); }
+    if (ev.kind === 'log') say(`sse log p${ev.phaseId}: ${ev.message}`);
+    if (['result', 'error', 'chapter-failed', 'rejoin-miss', 'throttle'].includes(ev.kind)) say(`sse ${ev.kind}: ${JSON.stringify(slim).slice(0, 900)}`);
+    if (ev.kind === 'result' || ev.kind === 'error') terminal = ev.kind;
+  }
+}
+say(`stream closed; terminal=${terminal}; server.log offset at end: ${statSync(LOG).size}`);

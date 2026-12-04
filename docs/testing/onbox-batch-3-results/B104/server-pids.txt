@@ -1,0 +1,4 @@
+54040 ppid=51188 node.exe "C:\Program Files\nodejs\node.exe" ..\scripts\dev-server.mjs
+50552 ppid=54040 conhost.exe \??\C:\WINDOWS\system32\conhost.exe 0x4
+41752 ppid=54040 node.exe "C:\Program Files\nodejs\node.exe" C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\tsx\dist\cli.mjs watch --include=.env --report-exclude-env --report-exclude-network src/index.ts
+65544 ppid=41752 node.exe "C:\Program Files\nodejs\node.exe" --require C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\tsx\dist\preflight.cjs --import file:///C:/Claude/Projects/wt-onbox-batch-3/server/node_modules/tsx/dist/loader.mjs --report-exclude-env --report-exclude-network src/index.ts

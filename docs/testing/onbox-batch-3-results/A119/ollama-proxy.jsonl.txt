@@ -1,0 +1,18 @@
+{"kind":"request","id":1,"at":"2026-12-04T03:54:49.776Z","path":"/api/chat","model":"qwen3.5:4b","options":{"temperature":0.2,"num_ctx":32768,"num_gpu":999,"num_predict":-1,"min_p":0.05},"think":false,"keep_alive":30}
+{"kind":"request","id":2,"at":"2026-12-04T03:54:49.779Z","path":"/api/chat","model":"qwen3.5:4b","options":{"temperature":0.2,"num_ctx":32768,"num_gpu":999,"num_predict":-1,"min_p":0.05},"think":false,"keep_alive":30}
+{"kind":"response","id":1,"status":200,"error":null}
+{"kind":"response","id":2,"status":200,"error":null}
+{"kind":"request","id":3,"at":"2026-12-04T03:55:22.114Z","path":"/api/chat","model":"qwen3.5:4b","options":{"temperature":0.2,"num_ctx":32768,"num_gpu":999,"num_predict":-1,"min_p":0.05},"think":false,"keep_alive":30}
+{"kind":"request","id":4,"at":"2026-12-04T03:55:22.116Z","path":"/api/chat","model":"qwen3.5:4b","options":{"temperature":0.2,"num_ctx":32768,"num_gpu":999,"num_predict":-1,"min_p":0.05},"think":false,"keep_alive":30}
+{"kind":"response","id":4,"status":200,"error":null}
+{"kind":"response","id":3,"status":200,"error":null}
+{"kind":"request","id":5,"at":"2026-12-04T03:56:09.877Z","path":"/api/chat","model":"qwen3.5:4b","options":{"temperature":0.2,"num_ctx":32768,"num_gpu":999,"num_predict":-1,"min_p":0.05},"think":false,"keep_alive":30}
+{"kind":"response","id":5,"status":200,"error":null}
+{"kind":"request","id":6,"at":"2026-12-04T03:56:14.065Z","path":"/api/chat","model":"qwen3.5:4b","options":{"temperature":0.2,"num_ctx":32768,"num_gpu":999,"num_predict":-1,"min_p":0.05},"think":false,"keep_alive":30}
+{"kind":"response","id":6,"status":200,"error":null}
+{"kind":"request","id":7,"at":"2026-12-04T03:56:14.704Z","path":"/api/generate","model":"qwen3.5:4b","keep_alive":0}
+{"kind":"response","id":7,"status":200,"error":null}
+{"kind":"request","id":8,"at":"2026-12-04T03:56:27.691Z","path":"/api/chat","model":"qwen3.5:4b","options":{"temperature":0.2,"num_ctx":32768,"num_gpu":999,"num_predict":-1,"num_keep":"castwright-onbox-probe-value"},"think":false,"keep_alive":30}
+{"kind":"request","id":9,"at":"2026-12-04T03:56:27.694Z","path":"/api/chat","model":"qwen3.5:4b","options":{"temperature":0.2,"num_ctx":32768,"num_gpu":999,"num_predict":-1,"num_keep":"castwright-onbox-probe-value"},"think":false,"keep_alive":30}
+{"kind":"response","id":8,"status":500,"error":"{\"error\":\"option \\\"num_keep\\\" must be of type integer\"}"}
+{"kind":"response","id":9,"status":500,"error":"{\"error\":\"option \\\"num_keep\\\" must be of type integer\"}"}
