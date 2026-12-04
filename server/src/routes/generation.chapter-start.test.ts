@@ -43,6 +43,8 @@ const faults = vi.hoisted(() => ({
 let commitCalls: Array<Parameters<CommitTake>> = [];
 /* What the next `backfill: false` span answers in place of running. */
 let nextSpan: null | 'timeout' | 'book-gone' = null;
+/* How many `backfill: false` spans a 'timeout' answer covers (each acquisition). */
+let timeoutsLeft = 1;
 /* The chapter ids synthesis was asked for, in order. */
 let synthCalls: number[] = [];
 let synthImpl: (chapterId: number) => Promise<unknown>;
@@ -116,7 +118,7 @@ vi.mock('../workspace/book-op-lock.js', async (importOriginal) => {
     withBookOp: (...args: Parameters<typeof actual.withBookOp>) => {
       if (nextSpan && args[2]?.backfill === false) {
         const answer = nextSpan;
-        nextSpan = null;
+        if (answer !== 'timeout' || --timeoutsLeft <= 0) nextSpan = null;
         if (answer === 'book-gone') return Promise.resolve(actual.BOOK_GONE);
         return Promise.reject(
           Object.assign(new Error('This book is busy with another change. Try again.'), {
@@ -125,6 +127,24 @@ vi.mock('../workspace/book-op-lock.js', async (importOriginal) => {
         );
       }
       return actual.withBookOp(...args);
+    },
+    /* `withBookOpRetry` calls the real `withBookOp` inside the module, so it
+       needs its own door. An armed answer is a PRE-ENTRY one: `fn` never runs,
+       and a timeout is retried up to the real attempt count (3), as the real
+       one does (its loop is pinned in book-op-retry.test.ts). */
+    withBookOpRetry: async (...args: Parameters<typeof actual.withBookOpRetry>) => {
+      if (args[2]?.backfill !== false) return actual.withBookOpRetry(...args);
+      for (let attempt = 1; nextSpan; attempt++) {
+        const answer = nextSpan;
+        if (answer !== 'timeout' || --timeoutsLeft <= 0) nextSpan = null;
+        if (answer === 'book-gone') return actual.BOOK_GONE;
+        if (attempt >= 3) {
+          throw Object.assign(new Error('This book is busy with another change. Try again.'), {
+            code: 'ELOCKACQUIRETIMEOUT',
+          });
+        }
+      }
+      return actual.withBookOpRetry(...args);
     },
   };
 });
@@ -255,6 +275,7 @@ beforeEach(() => {
   clearFaults();
   commitCalls = [];
   nextSpan = null;
+  timeoutsLeft = 1;
   synthCalls = [];
   synthImpl = async () => okResult();
   vi.restoreAllMocks();
@@ -551,20 +572,38 @@ describe("a render's chapter-start span checks the chapter's journals (#4320, R5
     expect(asked).toEqual([]);
   }, 60_000);
 
-  it.each([
-    ['timeout', 'This book is busy'],
-    ['book-gone', 'Book not found.'],
-  ] as const)('fails the chapter before synthesis when the span answers %s', async (answer, sentence) => {
-    const { LOCK_CONTENTION_REQUEST_ERROR } = await import('../workspace/file-lock.js');
-    nextSpan = answer;
+  it('fails the chapter before synthesis when the span answers book-gone', async () => {
+    nextSpan = 'book-gone';
 
     const body = await render(1);
 
     expect(nextSpan).toBeNull();
     expect(synthCalls).toEqual([]);
-    expect(failedTick(body)).toMatchObject({
-      errorReason: answer === 'timeout' ? LOCK_CONTENTION_REQUEST_ERROR : sentence,
-    });
+    expect(failedTick(body)).toMatchObject({ errorReason: 'Book not found.' });
+  }, 30_000);
+
+  it('retries a pre-entry acquisition timeout of the span and renders the chapter', async () => {
+    nextSpan = 'timeout';
+    timeoutsLeft = 1;
+
+    const body = await render(1);
+
+    expect(nextSpan).toBeNull();
+    expect(synthCalls).toEqual([1]);
+    expect(body).not.toContain('"type":"chapter_failed"');
+    expect(body).toContain('"type":"chapter_complete"');
+  }, 30_000);
+
+  it('fails the chapter before synthesis when every acquisition of the span times out', async () => {
+    const { LOCK_CONTENTION_REQUEST_ERROR } = await import('../workspace/file-lock.js');
+    nextSpan = 'timeout';
+    timeoutsLeft = 3;
+
+    const body = await render(1);
+
+    expect(nextSpan).toBeNull();
+    expect(synthCalls).toEqual([]);
+    expect(failedTick(body)).toMatchObject({ errorReason: LOCK_CONTENTION_REQUEST_ERROR });
   }, 30_000);
 
   it('fails nothing when a pause lands during a wait between attempts', async () => {

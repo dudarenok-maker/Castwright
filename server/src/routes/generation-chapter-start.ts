@@ -7,7 +7,7 @@
    which keeps the take it names as the previous one when another render of the
    chapter committed meanwhile. */
 
-import { BOOK_GONE, withBookOp, type BookHandle } from '../workspace/book-op-lock.js';
+import { BOOK_GONE, withBookOpRetry, type BookHandle } from '../workspace/book-op-lock.js';
 import {
   TAKE_JOURNAL_CONFLICT_ERROR,
   TAKE_REPAIR_PENDING_ERROR,
@@ -99,7 +99,9 @@ export async function openChapterStartSpan(input: {
   try {
     const result = await runWithRecordStepBudget(
       (run: (book: BookHandle) => Promise<void>) =>
-        withBookOp(bookId, run, { backfill: false, hintDir: bookDir }),
+        /* A pre-entry acquisition timeout is retried, as the registration's is
+           (`runBookJob`): `openSpan` throws it past the record-step budget. */
+        withBookOpRetry(bookId, run, { backfill: false, hintDir: bookDir }),
       async (book) => {
         await replayChapterJournals(book, slug);
         return { startTakeId: await readStartTakeId(book, slug) };
