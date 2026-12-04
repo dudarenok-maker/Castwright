@@ -31,7 +31,7 @@ import { livePartPath } from '../../workspace/take-fields.js';
 import { readJson } from '../../workspace/state-io.js';
 import { bookStateLanguage } from '../../workspace/scan.js';
 import { readStateJsonWithRecovery } from '../../workspace/state-migrate.js';
-import { loadSegmentsFiles } from '../segments-io.js';
+import { isAdmittedSegmentsFile, listSegmentsFileNames } from '../segments-io.js';
 import { readEmbeddings, type EmbeddingRow } from './embeddings-io.js';
 import { writeAttempted, attemptedPath, mergeVerdictRows, type VerdictRow } from './verdicts-io.js';
 import {
@@ -154,9 +154,10 @@ export interface EngineClassificationSource {
  * first-ever rendered chapter is missing its embeddings sibling would then
  * be classified from a DIFFERENT "first" chapter by the two call sites. A
  * character's configured engine is a rendering-configuration fact, not an
- * embeddings-availability fact, so `scoreBook` now also calls
- * `loadSegmentsFiles` for this classification step specifically, and applies
- * its own embeddings-sibling skip separately/downstream, as a per-chapter
+ * embeddings-availability fact, so `scoreBook` feeds this classifier every
+ * chapter whose segments file passes `loadSegmentsFiles`' own admission rule
+ * (`isAdmittedSegmentsFile`, over the one segments read per chapter), and
+ * applies its embeddings-sibling skip separately, as a per-chapter
  * scoring-eligibility check — never conflating the two.
  *
  * @param orderedSources Segments-file-like views, in the SAME chapter order
@@ -479,13 +480,18 @@ async function resolveCharacterReference(
 
 // ── Per-chapter segment lookup ─────────────────────────────────────────────
 
-/** Read a single segments file; returns null on missing/parse error. */
-async function readSegmentsFile(path: string): Promise<SegmentsFileView | null> {
+/** The scoring pass's one read of a segments file; null on missing/parse error.
+ *  A leading BOM is stripped for the engine classifier (as `loadSegmentsFiles`'
+ *  `readJson` does), but such a file is not `joinable`: the per-chapter join has
+ *  never parsed one. */
+async function readSegmentsFile(
+  path: string,
+): Promise<{ file: SegmentsFileView | null; joinable: boolean } | null> {
   try {
     const raw = await readFile(path, 'utf8');
-    return JSON.parse(raw) as SegmentsFileView;
-  } catch (e) {
-    if (e && (e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    const hasBom = raw.startsWith('\ufeff');
+    return { file: JSON.parse(hasBom ? raw.slice(1) : raw) as SegmentsFileView | null, joinable: !hasBom };
+  } catch {
     return null;
   }
 }
@@ -743,6 +749,9 @@ export async function scoreBook(
         scoring (no run): the engine then comes from the character's most recently
         rendered lines. */
     runModelKey?: TtsModelKey;
+    /** Test-only — replaces the one listing of `audio/` the engine classifier admits
+        file names against, so a case-only mismatch needs no case-insensitive disk. */
+    __testListSegmentsNames?: (audioRoot: string) => ReadonlySet<string>;
   },
 ): Promise<{ usedQwenTiers: { keep06: boolean; keep17: boolean }; mismatchCount: number }> {
   const NO_TIERS = { usedQwenTiers: { keep06: false, keep17: false }, mismatchCount: 0 };
@@ -765,6 +774,9 @@ export async function scoreBook(
   };
 
   const chapterData: ChapterData[] = [];
+  /* #4321 B7 — every chapter's segments, read ONCE and filtered twice: the
+     per-chapter join below, and the engine classifier in Phase 2. */
+  const segmentsReads: { segPath: string; file: SegmentsFileView | null }[] = [];
 
   for (const ch of chapters) {
     const embPath = livePartPath(root, ch.slug, 'embeddings');
@@ -809,9 +821,12 @@ export async function scoreBook(
       await writeAttempted(attemptedPath(root, ch.slug));
     }
 
+    const segRead = await readSegmentsFile(segPath);
+    if (segRead) segmentsReads.push({ segPath, file: segRead.file });
+
     if (!embResult) continue; // no embeddings sibling → skip this chapter
 
-    const segFile = await readSegmentsFile(segPath);
+    const segFile = segRead?.joinable ? segRead.file : null;
     if (!segFile) continue;
 
     // Build a lookup: segKey(characterId, sentenceIds) → SegmentsEntry
@@ -840,9 +855,10 @@ export async function scoreBook(
   // Collect all character IDs and their configured engines (from characterSnapshots),
   // book-wide, first-chapter-wins — via the single shared implementation also used
   // by qa-report.ts (resolveConfiguredEngineByChar). Crucially, this is fed the
-  // SAME unfiltered chapter population qa-report.ts uses (every chapter with a
-  // segments.json, via the shared loadSegmentsFiles, regardless of embeddings
-  // availability) — NOT this function's own `chapterData` (which Phase 1 already
+  // SAME chapter population qa-report.ts uses (every chapter loadSegmentsFiles
+  // admits, regardless of embeddings availability; here the shared
+  // isAdmittedSegmentsFile over Phase 1's own reads, so both filters see the
+  // same bytes) — NOT this function's own `chapterData` (which Phase 1 already
   // filtered down to chapters with a READABLE embeddings sibling). A character's
   // configured engine is a rendering-configuration fact (what characterSnapshots
   // says), not an embeddings-availability fact; feeding the classifier a
@@ -850,7 +866,10 @@ export async function scoreBook(
   // disagree between the two call sites whenever a character's first-ever
   // rendered chapter is missing its embeddings sibling (fs-51 PR #1433 round-2
   // review finding — see resolveConfiguredEngineByChar's own doc comment).
-  const classificationSources = await loadSegmentsFiles(bookDir, chapters);
+  const segmentsNames = (opts?.__testListSegmentsNames ?? listSegmentsFileNames)(root);
+  const classificationSources = segmentsReads.flatMap(({ segPath, file }) =>
+    file && isAdmittedSegmentsFile(segPath, segmentsNames, file) ? [file] : [],
+  );
   const configuredEngineByChar = resolveConfiguredEngineByChar(classificationSources);
   // srv-36 audition-centroid redesign: cast.json is the only place evidence
   // quotes live, so it's read once here (best-effort — see readCastJson) and

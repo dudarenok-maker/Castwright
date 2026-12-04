@@ -15,7 +15,7 @@
    fields. Presence of the segments file is itself the "rendered" signal —
    an unrendered chapter has no file, so callers never see it. */
 
-import { existsSync, readdirSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { basename } from 'node:path';
 import { audioDir } from '../workspace/paths.js';
 import { livePartPath, TAKE_SIDECAR_SUFFIXES } from '../workspace/take-fields.js';
@@ -203,6 +203,28 @@ export function textHashForStale(s: string): string {
   return Math.abs(h).toString(36);
 }
 
+/** The exact file names of the segments sidecars in one `readdir` of `root` (a
+    book's `audio/` dir). Empty when the dir is missing or unreadable. */
+export function listSegmentsFileNames(root: string): Set<string> {
+  try {
+    return new Set(readdirSync(root).filter((f) => f.endsWith(`.${TAKE_SIDECAR_SUFFIXES.segments}`)));
+  } catch {
+    return new Set();
+  }
+}
+
+/** `loadSegmentsFiles`' admission rule (#4321 B7, R6-12), shared with the scoring
+    pass's engine classifier so both see one population: the file's EXACT name is
+    in the listing (a case-insensitive filesystem would also read a differently
+    cased one) and what it parsed to carries a numeric `chapterId`. */
+export function isAdmittedSegmentsFile(
+  segPath: string,
+  namesOnDisk: ReadonlySet<string>,
+  seg: { chapterId?: unknown } | null,
+): boolean {
+  return namesOnDisk.has(basename(segPath)) && typeof seg?.chapterId === 'number';
+}
+
 /* Load every rendered chapter's segments file for a book, in chapter order.
    Skips chapters with no file on disk (i.e. never rendered) and any file
    that fails to parse or lacks a numeric chapterId. */
@@ -211,22 +233,14 @@ export async function loadSegmentsFiles(
   chapters: Array<{ id: number; slug: string }>,
 ): Promise<SegmentsFile[]> {
   const root = audioDir(bookDir);
-  if (!existsSync(root)) return [];
-  const filesOnDisk = new Set<string>();
-  try {
-    for (const f of readdirSync(root)) {
-      if (f.endsWith(`.${TAKE_SIDECAR_SUFFIXES.segments}`)) filesOnDisk.add(f);
-    }
-  } catch {
-    return [];
-  }
+  const filesOnDisk = listSegmentsFileNames(root);
 
   const out: SegmentsFile[] = [];
   for (const ch of chapters) {
-    const fileName = basename(livePartPath(root, ch.slug, 'segments'));
-    if (!filesOnDisk.has(fileName)) continue;
-    const seg = await readJson<SegmentsFile>(`${root}/${fileName}`).catch(() => null);
-    if (seg && typeof seg.chapterId === 'number') out.push(seg);
+    const segPath = livePartPath(root, ch.slug, 'segments');
+    if (!filesOnDisk.has(basename(segPath))) continue; // never rendered: nothing to read
+    const seg = await readJson<SegmentsFile>(segPath).catch(() => null);
+    if (seg && isAdmittedSegmentsFile(segPath, filesOnDisk, seg)) out.push(seg);
   }
   return out;
 }

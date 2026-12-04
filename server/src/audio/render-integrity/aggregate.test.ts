@@ -1,15 +1,45 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
-import { scoreBook } from './aggregate.js';
+import { scoreBook, resolveConfiguredEngineByChar } from './aggregate.js';
+import { loadSegmentsFiles } from '../segments-io.js';
 import { readVerdicts, readAttempted, attemptedPath } from './verdicts-io.js';
 import { readCentroids } from './centroids-io.js';
 import { readPendingAttempts } from './pending-attempts-io.js';
 import { writeEmbeddings, EMBEDDINGS_VERSION } from './embeddings-io.js';
 import { dotAudiobook, castJsonPath } from '../../workspace/paths.js';
 import { castIdHistoryPath } from '../../store/cast-id-history.js';
+
+// Pass-through spies: every file read and directory listing, so a test can count them.
+const fsCalls = vi.hoisted(() => ({ reads: [] as string[], lists: [] as string[] }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const spied = {
+    ...actual,
+    readFile: (...args: Parameters<typeof actual.readFile>) => {
+      fsCalls.reads.push(String(args[0]));
+      return actual.readFile(...args);
+    },
+    readdir: (...args: unknown[]) => {
+      fsCalls.lists.push(String(args[0]));
+      return (actual.readdir as (...a: unknown[]) => unknown)(...args);
+    },
+  };
+  return { ...spied, default: spied };
+});
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const spied = {
+    ...actual,
+    readdirSync: (...args: unknown[]) => {
+      fsCalls.lists.push(String(args[0]));
+      return (actual.readdirSync as (...a: unknown[]) => unknown)(...args);
+    },
+  };
+  return { ...spied, default: spied };
+});
 
 // helper: a 2-d unit vector at angle θ, padded to length 8 (test vectors are small)
 const vec = (θ: number) => Float32Array.from([Math.cos(θ), Math.sin(θ), 0, 0, 0, 0, 0, 0]);
@@ -1315,5 +1345,105 @@ describe('centroids-io round-trip', () => {
     const { readCentroids: rc } = await import('./centroids-io.js');
     const dir = mkdtempSync(join(tmpdir(), 'spk-miss-'));
     expect(await rc(dir)).toBeNull();
+  });
+});
+
+describe('scoreBook reads each segments file once, with two filters (#4321 B7, R6-12)', () => {
+  /** A one-line qwen/kokoro chapter. `chapterId: undefined` leaves the key out. */
+  const segmentsJson = (chapterId: unknown, charId: string, voiceEngine: string, sentence: number) =>
+    JSON.stringify({
+      chapterId,
+      segments: [{ characterId: charId, sentenceIds: [sentence], renderedFallbackEngine: null }],
+      characterSnapshots: { [charId]: { voiceEngine } },
+    });
+
+  const newBook = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spk-oneread-'));
+    mkdirSync(join(dir, 'audio'), { recursive: true });
+    return dir;
+  };
+
+  const writeChapter = async (dir: string, slug: string, segments: string, charId?: string, sentence = 1) => {
+    writeFileSync(join(dir, 'audio', `${slug}.segments.json`), segments);
+    if (charId) {
+      await writeEmbeddings(
+        join(dir, 'audio', `${slug}.embeddings.json`),
+        [{ characterId: charId, sentenceIds: [sentence], vec: vec(0) }],
+        EMBEDDINGS_VERSION,
+      );
+    }
+  };
+
+  const verdictsOf = (dir: string, slug: string) =>
+    readVerdicts(join(dir, 'audio', `${slug}.render-integrity.json`));
+
+  const chapters = (...slugs: string[]) => slugs.map((slug, i) => ({ id: i + 1, slug }));
+
+  it('reads every chapter segments.json exactly once and lists audio/ once', async () => {
+    const dir = newBook();
+    await writeChapter(dir, 'ch1', segmentsJson(1, 'hero', 'qwen', 1), 'hero', 1);
+    await writeChapter(dir, 'ch2', segmentsJson(2, 'hero', 'qwen', 2), 'hero', 2);
+    await writeChapter(dir, 'ch3', segmentsJson(3, 'hero', 'qwen', 3)); // no embeddings sibling
+
+    fsCalls.reads.length = 0;
+    fsCalls.lists.length = 0;
+    await scoreBook(dir, chapters('ch1', 'ch2', 'ch3'));
+
+    const audio = resolve(dir, 'audio');
+    for (const slug of ['ch1', 'ch2', 'ch3']) {
+      const path = resolve(audio, `${slug}.segments.json`);
+      expect(fsCalls.reads.filter((p) => resolve(p) === path), slug).toHaveLength(1);
+    }
+    expect(fsCalls.lists.filter((p) => resolve(p) === audio)).toHaveLength(1);
+    expect(await verdictsOf(dir, 'ch1')).not.toBeNull();
+  });
+
+  it('scores a chapter whose segments lack a numeric chapterId, but keeps it out of the classifier', async () => {
+    const dir = newBook();
+    // ch1 would win "first chapter" as kokoro (and drop hero from scoring) if the classifier took it.
+    await writeChapter(dir, 'ch1', segmentsJson(undefined, 'hero', 'kokoro', 1), 'hero', 1);
+    await writeChapter(dir, 'ch2', segmentsJson(2, 'hero', 'qwen', 2), 'hero', 2);
+
+    await scoreBook(dir, chapters('ch1', 'ch2'));
+
+    expect((await verdictsOf(dir, 'ch1'))?.map((v) => v.characterId)).toEqual(['hero']);
+    expect((await verdictsOf(dir, 'ch1'))?.[0].expectedEngine).toBe('qwen');
+  });
+
+  it('scores a chapter whose file name differs only in case, but keeps it out of the classifier', async () => {
+    const dir = newBook();
+    await writeChapter(dir, 'ch1', segmentsJson(1, 'hero', 'kokoro', 1), 'hero', 1);
+    await writeChapter(dir, 'ch2', segmentsJson(2, 'hero', 'qwen', 2), 'hero', 2);
+
+    // Simulated through the seam (not the filesystem's case sensitivity): the
+    // read of `ch1.segments.json` succeeds, but the listing spells it differently.
+    await scoreBook(dir, chapters('ch1', 'ch2'), undefined, {
+      __testListSegmentsNames: () => new Set(['Ch1.segments.json', 'ch2.segments.json']),
+    });
+
+    expect((await verdictsOf(dir, 'ch1'))?.map((v) => v.characterId)).toEqual(['hero']);
+    expect((await verdictsOf(dir, 'ch1'))?.[0].expectedEngine).toBe('qwen');
+  });
+
+  it('classifies from the same population as loadSegmentsFiles, in the same book', async () => {
+    const dir = newBook();
+    // One distinct qwen character per chapter, so the roster names the admitted chapters.
+    await writeChapter(dir, 'plain', segmentsJson(1, 'a', 'qwen', 1), 'a', 1);
+    await writeChapter(dir, 'no-id', segmentsJson(undefined, 'b', 'qwen', 1), 'b', 1);
+    await writeChapter(dir, 'text-id', segmentsJson('3', 'c', 'qwen', 1), 'c', 1);
+    await writeChapter(dir, 'no-embeddings', segmentsJson(4, 'd', 'qwen', 1));
+    await writeChapter(dir, 'bom', '\ufeff' + segmentsJson(5, 'e', 'qwen', 1), 'e', 1);
+    await writeChapter(dir, 'broken', '{ not json', 'f', 1);
+    const book = chapters('plain', 'no-id', 'text-id', 'no-embeddings', 'bom', 'broken', 'unrendered');
+    const expected = resolveConfiguredEngineByChar(await loadSegmentsFiles(dir, book));
+    let rosterSize: number | undefined;
+
+    await scoreBook(dir, book, undefined, { onRosterKnown: (n) => (rosterSize = n) });
+
+    expect([...expected.keys()]).toEqual(['a', 'd', 'e']);
+    expect(rosterSize).toBe(expected.size);
+    expect(Object.keys((await readCentroids(dir))!).sort()).toEqual(['a', 'd', 'e']);
+    // The join keeps today's behaviour for a BOM file: it does not parse there.
+    expect(await verdictsOf(dir, 'bom')).toBeNull();
   });
 });
