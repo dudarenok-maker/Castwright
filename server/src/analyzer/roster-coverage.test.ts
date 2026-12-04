@@ -415,6 +415,23 @@ describe('validateAttributionCoverage — localized half-state (es/ru) #1051', (
     const res = validateAttributionCoverage(body, roster, chapterSentences, DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'es');
     expect(res.halfStateSpeakers.map((s) => s.id)).not.toContain('berrin');
   });
+  it('flags a rostered Russian speaker whose line opens with a hyphen, short or long speech (#4982)', () => {
+    // Same decision (b) as validateRosterCoverage, through the attribution walk:
+    // a tag whose own line opens with `-` is quote-adjacent at any distance.
+    const roster = [{ id: 'bruno', name: 'Бруно' }];
+    const stranded = [{ characterId: 'narrator' }];
+    const short = 'Мара помолчала весь вечер.\n- Не так уж это и просто, - сказал Бруно.';
+    const long = 'Мара помолчала весь вечер.\n- Не так уж это и просто, как тебе кажется, и ты сам это прекрасно знаешь, - сказал Бруно.';
+    for (const body of [short, long]) {
+      const res = validateAttributionCoverage(body, roster, stranded, DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
+      expect(res.halfStateSpeakers.map((s) => s.id)).toContain('bruno');
+    }
+  });
+  it('does not flag a rostered Russian speaker whose only hyphen is mid-sentence (#4982)', () => {
+    const body = 'Мара помолчала весь вечер.\nМара вздохнула и отвернулась к окну надолго. - Нет, - сказал Бруно.';
+    const res = validateAttributionCoverage(body, [{ id: 'bruno', name: 'Бруно' }], [{ characterId: 'narrator' }], DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
+    expect(res.halfStateSpeakers.map((s) => s.id)).not.toContain('bruno');
+  });
   it('still gates an unmapped language (pt → no-op)', () => {
     const res = validateAttributionCoverage('qualquer', [{ id: 'x', name: 'X' }], [], DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'pt');
     expect(res.ok).toBe(true);
