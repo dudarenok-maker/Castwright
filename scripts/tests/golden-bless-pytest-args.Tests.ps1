@@ -97,3 +97,77 @@ Describe 'Get-GoldenBlessPytestArgs' {
         ($result -join '|') | Should -Be ((@('tests\golden', '-m', 'golden', '--tb=short', '-q', '-rs', '-k', 'qwen')) -join '|')
     }
 }
+
+# Get-GoldenSplitPytestArgs -- #5007 step 1 of 2 (task #5038). The instruct
+# golden must run in its own pytest process: in today's single process the
+# Whisper content check and the Kokoro goldens load first and slow the
+# instruct golden's measured throughput by 20 to 30%, enough to refuse a
+# routine --bless on tolerances.rtf_max (#5007 measurements table). These
+# cases pin the split EXACTLY, the same full-argv way as above: the split
+# is by TEST PATH ONLY -- Rest is the normal argv plus
+# `--ignore=<TestsDir>\test_instruct_golden.py` at the end, Instruct is
+# the normal argv with element 0 (the tests dir) replaced by the instruct
+# golden's file -- and any caller -k, separate `-k EXPR` or attached
+# `-kEXPR`, is carried into BOTH halves exactly once, never rewritten or
+# combined, because both halves are built by Get-GoldenBlessPytestArgs
+# itself.
+
+Describe 'Get-GoldenSplitPytestArgs' {
+    BeforeAll {
+        # Join-Path, not a literal: CI also runs this file under pwsh on Linux,
+        # where the separator differs. On Windows it is the backslash form.
+        $instructFile = Join-Path 'tests\golden' 'test_instruct_golden.py'
+    }
+
+    It 'splits a plain (non-bless, no caller args) run by path only, base argv intact' {
+        $result = Get-GoldenSplitPytestArgs -TestsDir 'tests\golden' -CallerArgs @() -GoldenBlessEnvValue $null
+        ($result.Rest -join '|') | Should -Be ((@('tests\golden', '-m', 'golden', '--tb=short', '-q', '-rs', "--ignore=$instructFile")) -join '|')
+        ($result.Instruct -join '|') | Should -Be ((@($instructFile, '-m', 'golden', '--tb=short', '-q', '-rs')) -join '|')
+    }
+
+    It 'keeps the bare-bless qwen_duration guard in BOTH halves, --ignore appended after it' {
+        $result = Get-GoldenSplitPytestArgs -TestsDir 'tests\golden' -CallerArgs @() -GoldenBlessEnvValue '1'
+        ($result.Rest -join '|') | Should -Be ((@('tests\golden', '-m', 'golden', '--tb=short', '-q', '-rs', '-k', 'not qwen_duration', "--ignore=$instructFile")) -join '|')
+        ($result.Instruct -join '|') | Should -Be ((@($instructFile, '-m', 'golden', '--tb=short', '-q', '-rs', '-k', 'not qwen_duration')) -join '|')
+    }
+
+    It 'carries a separate -k EXPR into BOTH halves once, untouched and uncombined' {
+        $result = Get-GoldenSplitPytestArgs -TestsDir 'tests\golden' -CallerArgs @('-k', 'kokoro') -GoldenBlessEnvValue '1'
+        ($result.Rest -join '|') | Should -Be ((@('tests\golden', '-m', 'golden', '--tb=short', '-q', '-rs', '-k', 'kokoro', "--ignore=$instructFile")) -join '|')
+        ($result.Instruct -join '|') | Should -Be ((@($instructFile, '-m', 'golden', '--tb=short', '-q', '-rs', '-k', 'kokoro')) -join '|')
+    }
+
+    It 'carries pytest''s attached -kkokoro short-option form into BOTH halves once' {
+        $result = Get-GoldenSplitPytestArgs -TestsDir 'tests\golden' -CallerArgs @('-kkokoro') -GoldenBlessEnvValue '1'
+        ($result.Rest -join '|') | Should -Be ((@('tests\golden', '-m', 'golden', '--tb=short', '-q', '-rs', '-kkokoro', "--ignore=$instructFile")) -join '|')
+        ($result.Instruct -join '|') | Should -Be ((@($instructFile, '-m', 'golden', '--tb=short', '-q', '-rs', '-kkokoro')) -join '|')
+    }
+}
+
+# Merge-GoldenPytestExitCodes -- #5007 step 1 of 2 (#5038). pytest exits 5
+# when it collects no tests; with the instruct golden split off, a caller
+# -k that matches only one side makes a 5 the EXPECTED outcome for the
+# unmatched half, so a single 5 must not fail the run. The nine accepted
+# (RestCode, InstructCode) -> result pairs from the task:
+#   (0,0)->0  (1,0)->1  (0,1)->1  (2,1)->2
+#   (5,0)->0  (0,5)->0  (5,1)->1  (1,5)->1  (5,5)->5
+
+Describe 'Merge-GoldenPytestExitCodes' {
+    It 'keeps a 5 from BOTH halves as today''s nothing-matched-anywhere signal' {
+        Merge-GoldenPytestExitCodes -RestCode 5 -InstructCode 5 | Should -Be 5
+    }
+
+    It 'treats a single half''s no-collection 5 as benign and returns the other half''s code' {
+        Merge-GoldenPytestExitCodes -RestCode 5 -InstructCode 0 | Should -Be 0 -Because 'RestCode=5 InstructCode=0 -> the instruct half (0) speaks for the run'
+        Merge-GoldenPytestExitCodes -RestCode 0 -InstructCode 5 | Should -Be 0 -Because 'RestCode=0 InstructCode=5 -> the rest half (0) speaks for the run'
+        Merge-GoldenPytestExitCodes -RestCode 5 -InstructCode 1 | Should -Be 1 -Because 'RestCode=5 InstructCode=1 -> the instruct half fails the run'
+        Merge-GoldenPytestExitCodes -RestCode 1 -InstructCode 5 | Should -Be 1 -Because 'RestCode=1 InstructCode=5 -> the rest half fails the run'
+    }
+
+    It 'otherwise returns the first nonzero of Rest, then Instruct, else 0' {
+        Merge-GoldenPytestExitCodes -RestCode 0 -InstructCode 0 | Should -Be 0
+        Merge-GoldenPytestExitCodes -RestCode 1 -InstructCode 0 | Should -Be 1
+        Merge-GoldenPytestExitCodes -RestCode 0 -InstructCode 1 | Should -Be 1
+        Merge-GoldenPytestExitCodes -RestCode 2 -InstructCode 1 | Should -Be 2
+    }
+}

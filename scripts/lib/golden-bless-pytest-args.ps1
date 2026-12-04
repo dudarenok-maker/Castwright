@@ -50,3 +50,91 @@ function Get-GoldenBlessPytestArgs {
     }
     return $pytestArgs
 }
+
+# Get-GoldenSplitPytestArgs -- #5007 step 1 of 2 (task #5038). The golden
+# Suite A runner drives ONE pytest process for every golden test today
+# (server\tts-sidecar\run-golden-tests.ps1 invokes pytest once with the argv
+# Get-GoldenBlessPytestArgs builds). In that one process the Whisper content
+# check and the Kokoro goldens load before the instruct golden runs, and
+# that slows the instruct golden's measured throughput by 20 to 30% --
+# enough to make a routine --bless refuse on tolerances.rtf_max (see
+# #5007's measurements table). The fix is to run the instruct golden in
+# its own pytest process (step 2 wires the runner); this helper builds the
+# two processes' argv, so no argv-building logic is duplicated there, and
+# it is unit-testable here the same way Get-GoldenBlessPytestArgs is.
+#
+# Shapes this must get right:
+#   1. Both halves are built BY Get-GoldenBlessPytestArgs itself, so every
+#      base token, the bare-bless guard and any caller filter reach each
+#      half exactly as they reach today's single process. The split is
+#      done by TEST PATH ONLY, never by rewriting a -k: Rest is the normal
+#      argv plus `--ignore=<instruct file>` (pytest skips collecting that
+#      file), Instruct is the normal argv with its FIRST element (the
+#      tests dir) replaced by the instruct file, so that process collects
+#      only it. A caller's -k -- separate token or attached -kEXPR --
+#      therefore arrives in BOTH halves exactly once and untouched (the
+#      LAST -k still wins inside each process, as today).
+#   2. pytest exits 5 when it collects NO tests, so a caller -k that
+#      matches only one side makes a 5 an expected outcome for the other
+#      half; that is Merge-GoldenPytestExitCodes' concern, not this
+#      function's -- the split never special-cases it.
+
+function Get-GoldenSplitPytestArgs {
+    param(
+        [Parameter(Mandatory)][string]$TestsDir,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$CallerArgs,
+        [AllowNull()][string]$GoldenBlessEnvValue
+    )
+
+    $baseArgs = @(Get-GoldenBlessPytestArgs -TestsDir $TestsDir -CallerArgs $CallerArgs -GoldenBlessEnvValue $GoldenBlessEnvValue)
+
+    $instructFile = Join-Path $TestsDir 'test_instruct_golden.py'
+
+    $restArgs = @($baseArgs) + @("--ignore=$instructFile")
+
+    $instructArgs = @($instructFile) + @($baseArgs | Select-Object -Skip 1)
+
+    return [pscustomobject]@{
+        Rest     = $restArgs
+        Instruct = $instructArgs
+    }
+}
+
+# Merge-GoldenPytestExitCodes -- #5007 step 1 of 2 (task #5038). Once the
+# instruct golden runs in its own pytest process, the runner holds TWO
+# exit codes instead of one and needs one code for the run. pytest exits
+# 5 when it collects no tests, so a caller -k that matches only one side
+# (`-k kokoro` selects nothing in the instruct-only process, `-k
+# instruct` selects nothing in the rest process) makes a 5 a benign,
+# expected outcome for the unmatched half. Merge policy:
+#   - 5 from BOTH halves -> 5 -- that is today's "nothing matched
+#     anywhere" signal and it must survive the split;
+#   - 5 from exactly one half -> the OTHER half's code (the 5 selected
+#     nothing, so the other half speaks for the run);
+#   - otherwise the first nonzero of Rest, then Instruct; else 0 -- the
+#     ordinary merge: successes stay 0, a real failure reports whichever
+#     half failed, and a double failure prefers the rest process's code.
+
+function Merge-GoldenPytestExitCodes {
+    param(
+        [Parameter(Mandatory)][int]$RestCode,
+        [Parameter(Mandatory)][int]$InstructCode
+    )
+
+    if ($RestCode -eq 5 -and $InstructCode -eq 5) {
+        return 5
+    }
+    if ($RestCode -eq 5) {
+        return $InstructCode
+    }
+    if ($InstructCode -eq 5) {
+        return $RestCode
+    }
+    if ($RestCode -ne 0) {
+        return $RestCode
+    }
+    if ($InstructCode -ne 0) {
+        return $InstructCode
+    }
+    return 0
+}
