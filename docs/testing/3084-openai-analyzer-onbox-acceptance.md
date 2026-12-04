@@ -360,7 +360,7 @@ Run by / date / SHA:
     150 s (at least about 130 s), ... and never under the pause of 30 s, 60 s, 120 s, ... up to 10 minutes; a request goes
     out only in a phase after its pause ends, so a gap can run longer), against about 12 per model
     at roughly 50 s spacing on `main` (#5026), while the Ollama eviction keeps happening about once
-    per 30 s. A render with fewer than 3 failed requests per model is too short to tell this build from `main` (which fails at about 10 s, 63 s, 116 s, 169 s, 222 s and 275 s): run it again for longer. A `loading anyway, as before` line from a phase that skipped both models (for example one
+    per 30 s. A render that ran under about 280 s of wall time with fewer than 3 failed requests per model is too short to tell this build from `main` (which fails at about 10 s, 63 s, 116 s, 169 s, 222 s and 275 s): run it again for longer. At 280 s or more, fewer than 3 failed requests per model means the requests are not being sent (for example the endpoint was skipped: check its GPU binding and settings) or the build is wrong. That is a setup problem or a failure, not a reason to run longer; record it. A `loading anyway, as before` line from a phase that skipped both models (for example one
     whose re-check after the Ollama eviction was refused) names the endpoint with "its unload
     requests failed recently, so Castwright did not send them again this time"; if the render prints
     no such line, record that. Failed lines per model: ___ Gaps: ___ Wall time: ___ Total phase time: ___
