@@ -137,14 +137,15 @@ function Invoke-CastReconciliation {
 # Workspace resolution -- mirrors server/src/workspace/paths.ts precedence
 # (#2347): the saved `workspaceDirOverride` (USER_SETTINGS_FILE, else the shared
 # ~/.castwright/user-settings.json, else -- only with no USER_SETTINGS_FILE --
-# the pre-plan-122 server\user-settings.json) > server\.env WORKSPACE_DIR >
+# the pre-plan-122 server\user-settings.json) > process WORKSPACE_DIR > server\.env WORKSPACE_DIR >
 # <repo>\castwright-workspace. Relative paths resolve against server\.
 function Resolve-WorkspaceDir {
     param(
         [string] $Override,
         [Parameter(Mandatory)] [string] $RepoRoot,
         [string] $UserSettingsFile = $env:USER_SETTINGS_FILE,
-        [string] $HomeDir = $HOME
+        [string] $HomeDir = $HOME,
+        [string] $EnvWorkspaceDir = $env:WORKSPACE_DIR
     )
     $serverDir = Join-Path $RepoRoot 'server'
     $resolveAgainstServer = {
@@ -170,6 +171,10 @@ function Resolve-WorkspaceDir {
     $saved = & $readOverride $sharedFile
     if (-not $saved -and -not $explicit) { $saved = & $readOverride (Join-Path $serverDir 'user-settings.json') }
     if ($saved) { return (& $resolveAgainstServer $saved) }
+
+    # A shell-exported WORKSPACE_DIR beats server\.env: the server's loadEnvFile
+    # never overwrites a variable that is already set.
+    if ($EnvWorkspaceDir -and $EnvWorkspaceDir.Trim()) { return (& $resolveAgainstServer $EnvWorkspaceDir.Trim()) }
 
     $envFile = Join-Path $serverDir '.env'
     if (Test-Path $envFile) {

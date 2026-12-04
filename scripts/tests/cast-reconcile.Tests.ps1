@@ -183,7 +183,7 @@ Describe 'Resolve-WorkspaceDir' {
         (@{ workspaceDirOverride = $dir } | ConvertTo-Json) | Set-Content -Path $path -Encoding UTF8
     }
     function script:Resolve-Under($extra = @{}) {
-        $resolveArgs = @{ UserSettingsFile = '' }
+        $resolveArgs = @{ UserSettingsFile = ''; EnvWorkspaceDir = '' }
         foreach ($k in $extra.Keys) { $resolveArgs[$k] = $extra[$k] }
         Resolve-WorkspaceDir -RepoRoot $script:repo -HomeDir $script:userHome @resolveArgs
     }
@@ -205,6 +205,16 @@ Describe 'Resolve-WorkspaceDir' {
         Set-Settings $script:sharedFile $script:saved
         Set-Settings $script:legacyFile (Join-Path $script:root 'legacy-lib')
         Resolve-Under | Should -Be (Resolve-Path $script:saved).Path
+    }
+
+    It 'lets a process WORKSPACE_DIR beat server\.env, as a shell export beats loadEnvFile' {
+        "WORKSPACE_DIR=$($script:saved)" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under @{ EnvWorkspaceDir = $script:fromEnv } | Should -Be (Resolve-Path $script:fromEnv).Path
+    }
+
+    It 'still lets the saved folder beat a process WORKSPACE_DIR' {
+        Set-Settings $script:sharedFile $script:saved
+        Resolve-Under @{ EnvWorkspaceDir = $script:fromEnv } | Should -Be (Resolve-Path $script:saved).Path
     }
 
     It 'falls back to the legacy server\user-settings.json when the shared file has no override' {
