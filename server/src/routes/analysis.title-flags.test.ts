@@ -442,7 +442,19 @@ describe.each(['main', 'subset'] as const)(
     removeManuscript(manuscriptId);
     const statePath = join(bookDir, '.audiobook', 'state.json');
     const before = readFileSync(statePath);
-    const res = await start(await analysisApp(), manuscriptId);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    let res: Awaited<ReturnType<typeof start>>;
+    let refused: string[];
+    try {
+      res = await start(await analysisApp(), manuscriptId);
+      refused = log.mock.calls.map((c) => String(c[0])).filter((l) => /\] refused /.test(l));
+    } finally {
+      log.mockRestore();
+    }
+    // The refusal log names the code that was answered, not `hints_out_of_sync`.
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toContain('refused chapter_analysis_mismatch');
+    expect(refused[0]).not.toContain('hints_out_of_sync');
     expect(res.status).toBe(409);
     expect(res.body.code).toBe('chapter_analysis_mismatch');
     expect(res.body.error).toContain('chapter 2 ("Prologue")');

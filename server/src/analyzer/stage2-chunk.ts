@@ -308,9 +308,10 @@ export interface Stage2ChunkRunOptions {
       unchanged. */
   dialogueOpen?: RegExp;
   /** #5145 — the chapter's title; its presence turns on the grounding check
-      (take text must be the chapter's own) for the whole-chapter verdict: the
-      single-call guard and the stitched chapter validation, never a section's
-      guard, since a section's sentences may carry the preceding context. */
+      (take text must be the chapter's own) at every level: the single-call
+      guard, each section's guard and the stitched chapter validation. A section
+      is judged against the WHOLE chapter's title + body (`body`), not its own
+      span, since its sentences may carry the preceding context. */
   groundingTitle?: string;
   onRetry?: (attempt: number, verdict: Stage2CoverageVerdict) => void;
   /** Fired when a chunk's coverage retry stopped early because the failure
@@ -429,6 +430,8 @@ export async function runStage2ChapterChunked(
         call: () => callSectioned(span, preceding, lastSpeakerId),
         thresholds: opts.coverageThresholds,
         dialogueOpen: opts.dialogueOpen,
+        groundingTitle: opts.groundingTitle,
+        groundingBody: opts.body,
         onRetry: opts.onRetry,
         onExhausted: opts.onExhausted,
       });

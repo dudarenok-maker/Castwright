@@ -338,11 +338,15 @@ export function validateStage2Coverage(
      inert and this function byte-identical to before. */
   dialogueOpen?: RegExp,
   /* #5145 — enables the grounding check, and is the chapter's title, which the
-     check counts as the chapter's own text (as the pairing check does). Passed
-     only where `bodyText` is the WHOLE chapter: a section of a chunked chapter
-     legitimately carries sentences of the preceding context, which are the
-     chapter's own text but not that section's. Omitted: the check is off. */
+     check counts as the chapter's own text (as the pairing check does). Omitted:
+     the check is off. */
   groundingTitle?: string,
+  /* #5145 — the text the take is judged against, when `bodyText` is only a
+     SECTION of the chapter: a section legitimately carries sentences of the
+     preceding context, which are the chapter's own text but not that section's,
+     so the chunk runner passes the whole chapter's body here. Defaults to
+     `bodyText` (the whole chapter), which is every other caller. */
+  groundingBody?: string,
 ): Stage2CoverageVerdict {
   const t = resolveThresholds(thresholds);
   const issues: string[] = [];
@@ -478,9 +482,12 @@ export function validateStage2Coverage(
   /* #5145 — a take whose text is not the chapter's own. Runs at every source
      size: the ratio gates above are suppressed below STAGE2_MIN_EVALUABLE_WORDS,
      which is exactly where an invented take of a tiny chapter slipped through. */
-  const grounding = measureTakeGrounding(groundingTitle ?? '', bodyText, sentences);
-  const ungrounded = groundingTitle !== undefined && grounding.ungrounded;
-  if (ungrounded) {
+  const grounding =
+    groundingTitle !== undefined
+      ? measureTakeGrounding(groundingTitle, groundingBody ?? bodyText, sentences)
+      : null;
+  const ungrounded = !!grounding?.ungrounded;
+  if (grounding && ungrounded) {
     issues.push(
       `Ungrounded take — only ${grounding.grounded} of ${grounding.evidence} longer sentences appear in the chapter's own text; the model returned text that is not the chapter's.`,
     );
@@ -503,7 +510,8 @@ export function validateStage2Coverage(
 
 /** Severity tier for `isBetterCoverage`, below. Lower is better.
 
-      2 — nothing attributed at all (`noSentences`) — nothing to compare;
+      2 — nothing attributed at all (`noSentences`), or a take that is not the
+          chapter's own text (`ungrounded`, #5145) — nothing usable to compare;
       1 — "prose damaged": a duplicated block, or truncated/excess coverage
           (repeat-loop and/or missing/looped prose — the same span can be
           both at once, the ch18 loop-and-truncate shape);
@@ -742,8 +750,11 @@ export async function runStage2WithCoverageGuard<
       check. Omitted leaves the guard's behaviour unchanged. */
   dialogueOpen?: RegExp;
   /** #5145 — the chapter's title; its presence enables the grounding check (see
-      `validateStage2Coverage`). Set only when `body` is the whole chapter. */
+      `validateStage2Coverage`). */
   groundingTitle?: string;
+  /** #5145 — the whole chapter's body, when `body` is only a section of it (see
+      `validateStage2Coverage`'s `groundingBody`). Defaults to `body`. */
+  groundingBody?: string;
   onRetry?: (attempt: number, verdict: Stage2CoverageVerdict) => void;
   /** Fired instead of a further retry when an attempt reproduced the previous
       one's failure signature exactly — i.e. the defect is deterministic here
@@ -759,7 +770,14 @@ export async function runStage2WithCoverageGuard<
   deterministicFailure: boolean;
 }> {
   let result = await opts.call();
-  let coverage = validateStage2Coverage(opts.body, result.sentences, opts.thresholds, opts.dialogueOpen, opts.groundingTitle);
+  let coverage = validateStage2Coverage(
+    opts.body,
+    result.sentences,
+    opts.thresholds,
+    opts.dialogueOpen,
+    opts.groundingTitle,
+    opts.groundingBody,
+  );
   let attempts = 1;
   let deterministicFailure = false;
   /* The signature of the attempt JUST MADE — tracked separately from `coverage`,
@@ -785,6 +803,7 @@ export async function runStage2WithCoverageGuard<
       opts.thresholds,
       opts.dialogueOpen,
       opts.groundingTitle,
+      opts.groundingBody,
     );
     attempts += 1;
     if (isBetterCoverage(retryCoverage, coverage)) {

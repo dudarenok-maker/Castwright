@@ -1315,6 +1315,14 @@ describe('take grounding (#5145)', () => {
     expect(v.ok).toBe(true);
   });
 
+  it('judges a section against the separately supplied whole-chapter body', () => {
+    const section = [LONG_A, LONG_B].join(' ');
+    const take = [LONG_C, LONG_D, LONG_E].map(sent); // the chapter's own text, but not this section's
+    const wholeBody = [section, LONG_C, LONG_D, LONG_E].join(' ');
+    expect(validateStage2Coverage(section, take, undefined, undefined, 'Ch').ungrounded).toBe(true);
+    expect(validateStage2Coverage(section, take, undefined, undefined, 'Ch', wholeBody).ungrounded).toBe(false);
+  });
+
   it('the retry scorer prefers a grounded failing take to an ungrounded one, and retries past the ungrounded one', async () => {
     const body = bodyOf(12).body;
     const grounded = bodyOf(12).sentences.slice(0, 5); // truncated, but its text is the chapter's own

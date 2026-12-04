@@ -5098,6 +5098,14 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
     };
     (globalThis as Record<string, unknown>).__analyzer_device_test_phase1_selection = selection;
     const job = makeJob(manuscriptId, bookDir, kind);
+    const events: Array<{ kind: string; code?: string; message?: string; remediation?: string }> = [];
+    job.subscribers.add({
+      send: (payload: unknown) => {
+        events.push(payload as (typeof events)[number]);
+      },
+      res: { end: () => {} } as unknown as import('express').Response,
+      keepAlive: setTimeout(() => {}, 0),
+    });
     try {
       const recordRef = getManuscript(manuscriptId);
       if (!recordRef) throw new Error('stub manuscript not found');
@@ -5117,6 +5125,7 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
       const editsPath = manuscriptEditsJsonPath(bookDir);
       return {
         job,
+        events,
         cacheChapter1: cache.chapters?.[1]?.map((s) => s.text),
         edits: existsSync(editsPath) ? readFileSync(editsPath, 'utf8') : null,
         priorEdits,
@@ -5141,6 +5150,18 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
         expect(failed?.phase).toBe('attribution');
         expect(r.cacheChapter1).toEqual(kind === 'subset' ? [PRIOR_TEXT] : undefined);
         expect(r.edits).toBe(r.priorEdits);
+      },
+      60_000,
+    );
+
+    it(
+      `${kind} job: the terminal error names the chapter instead of "not in a chapter"`,
+      async () => {
+        const r = await run(kind, INVENTED_TAKE);
+        const terminal = r.events.find((e) => e.kind === 'error');
+        expect(terminal?.code).toBe('attribution-ungrounded');
+        expect(terminal?.message).toContain('chapter "Chapter One"');
+        expect(terminal?.message).not.toMatch(/not in a chapter/i);
       },
       60_000,
     );

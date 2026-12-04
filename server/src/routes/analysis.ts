@@ -3805,7 +3805,7 @@ export async function attributeChapterStage2(opts: {
     console.warn(
       `[analysis] chapter ${opts.chapter.id} stage2 take is ungrounded after retries: ${result.coverage.issues.join(' ')}`,
     );
-    throw new UngroundedAttributionError();
+    throw new UngroundedAttributionError({ id: opts.chapter.id, title: opts.chapter.title });
   }
   const rawSnapshot = opts.onStages ? structuredClone(result.sentences) : null;
   let detSnapshot: SentenceOutput[] | null = null;
@@ -3951,6 +3951,12 @@ export function noteReasoningOverflow(
   job.reasoningOverflowPhase ??= phase;
   structureBudget.remainingWindows = 0;
   return true;
+}
+
+/** The chapter the terminal failure names: the reasoning overflow's (kept on the job) or,
+    for an ungrounded take (#5145), the one the error carries. */
+function terminalFailureChapter(job: AnalysisJob, err: unknown): { id: number; title?: string } | undefined {
+  return job.reasoningOverflowChapter ?? (err instanceof UngroundedAttributionError ? err.chapter : undefined);
 }
 
 /** #3084 P20 — the chapter pools' dispatch check. A job marked by a reasoning
@@ -5403,8 +5409,9 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
       const rec = await getOrHydrateManuscript(manuscriptId);
       const verdict = rec ? await parseHintsStartCheck(manuscriptId, rec, { fresh: requestedFresh }) : null;
       if (verdict?.kind === 'refuse') {
-        console.log(`[analysis] refused hints_out_of_sync manuscript=${JSON.stringify(manuscriptId)} why=${verdict.why}`);
-        return res.status(409).json(hintsRefusalBody(verdict));
+        const refusal = hintsRefusalBody(verdict);
+        console.log(`[analysis] refused ${refusal.code} manuscript=${JSON.stringify(manuscriptId)} why=${verdict.why}`);
+        return res.status(409).json(refusal);
       }
       /* #3436 -- render and analysis on one book are mutually exclusive: a START is refused while
          the book has a live render job. The late check (runBookJob's `refuseIfLive`, below) closes
@@ -9092,7 +9099,7 @@ async function runMainAnalyzerJobBody(
       detail,
       fixes,
     } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
-      chapter: job.reasoningOverflowChapter,
+      chapter: terminalFailureChapter(job, e),
     });
     /* #3084 F7 — `fixes` travels on the SSE `error` event ONLY. `endJob`'s
        #3004 last-outcome record deliberately stays code+message (nothing on the
@@ -9216,8 +9223,9 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
       const rec = await getOrHydrateManuscript(manuscriptId);
       const verdict = rec ? await parseHintsStartCheck(manuscriptId, rec, { fresh: false }) : null;
       if (verdict?.kind === 'refuse') {
-        console.log(`[analysis-subset] refused hints_out_of_sync manuscript=${JSON.stringify(manuscriptId)} why=${verdict.why}`);
-        return res.status(409).json(hintsRefusalBody(verdict));
+        const refusal = hintsRefusalBody(verdict);
+        console.log(`[analysis-subset] refused ${refusal.code} manuscript=${JSON.stringify(manuscriptId)} why=${verdict.why}`);
+        return res.status(409).json(refusal);
       }
       /* #3436 -- render and analysis on one book are mutually exclusive: a START is refused while
          the book has a live render job. The late check (runBookJob's `refuseIfLive`, below) closes
@@ -11232,7 +11240,7 @@ async function runSubsetAnalyzerJobBody(
       detail,
       fixes,
     } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
-      chapter: job.reasoningOverflowChapter,
+      chapter: terminalFailureChapter(job, e),
     });
     console.error('[analysis-subset] failed', {
       manuscriptId,

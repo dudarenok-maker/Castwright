@@ -101,11 +101,15 @@ export class AnalysisPersistError extends Error {
    `attributeChapterStage2` BEFORE anything of the take is written, so both
    analysis jobs reach it through their existing chapter-failure catch and the
    chapter keeps whatever it had saved. The message is fixed and carries no
-   model text. */
+   model text. `chapter` is the chapter it was thrown for: the jobs' terminal
+   classification has no other way to name it (the reasoning-overflow precedent
+   keeps its chapter on the job; this error carries its own). */
 export class UngroundedAttributionError extends Error {
-  constructor() {
+  readonly chapter: { id: number; title?: string };
+  constructor(chapter: { id: number; title?: string }) {
     super("The analysis returned text that is not in this chapter, so it was not saved.");
     this.name = 'UngroundedAttributionError';
+    this.chapter = chapter;
   }
 }
 
