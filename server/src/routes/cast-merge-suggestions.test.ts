@@ -408,7 +408,7 @@ describe('POST merge-suggestions/dismiss — durable (#4031)', () => {
         },
       ],
     });
-    // the user made this "not the same person" mark themselves: no origin
+    // an origin-less entry (legacy, or another writer's), treated as user-made
     const userEdge = { bookId: 'other-book', characterId: 'wren' };
     writeFileSync(
       join(bookDir, '.audiobook', 'cast.json'),

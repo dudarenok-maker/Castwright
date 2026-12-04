@@ -10,10 +10,11 @@
    neither side standalone. Cross-series rejection is intentional — a
    global "ignore this pair forever" list is out of scope.
 
-   Idempotent: if the pair is already present on either side, that side
-   is a no-op; the other side still gets the write so both ends settle
-   into agreement on retry. Self-pair (same book + same character id)
-   is rejected with 400. */
+   Idempotent: a pair already present on a side with `origin: 'user'` is a
+   no-op on that side; an inherited or origin-less entry for the pair is
+   rewritten to `'user'` (#4988). The other side still gets the write so
+   both ends settle into agreement on retry. Self-pair (same book + same
+   character id) is rejected with 400. */
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';

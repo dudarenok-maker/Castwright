@@ -179,7 +179,8 @@ function isSharedCrossBookDecline(
          pair also drop from `newRow` the inherited cross-book declines
          `candidate` holds (#4101: the new row inherited them as that candidate's
          namesake; #4988: only `origin: 'inherited'` entries are dropped - an
-         entry without an origin is the user's own mark, or predates the field);
+         `origin: 'user'` entry and an origin-less entry (legacy, or another
+         writer's, treated as user-made) are both kept);
       4. remove the pair. */
 export async function dismissSuggestionDurably(
   bookDir: string,

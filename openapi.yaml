@@ -4938,8 +4938,9 @@ paths:
         Wren vs adult Wren)." Writes a symmetric `notLinkedTo` pair to BOTH
         books' cast.json so the duplicate-candidate predicate stops surfacing
         the pair on either side. Cross-book only (same author + series, neither
-        standalone); self-pair and same-book pairs are rejected. Idempotent — an
-        already-present pair is a no-op on that side.
+        standalone); self-pair and same-book pairs are rejected. Idempotent — a
+        pair already present on that side with `origin: 'user'` is a no-op; an
+        inherited or origin-less entry for the pair is rewritten to `'user'`.
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: characterId, required: true, schema: { type: string } }

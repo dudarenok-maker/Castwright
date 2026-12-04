@@ -143,8 +143,9 @@ describe('cast-merge-suggestions store', () => {
 
   /* #4101 — a plan-origin dismissal takes back the declines the new row inherited
      from the candidate the user has just called a different person; #4988 narrows
-     that to entries recorded as `origin: 'inherited'` — a user-made mark (no
-     origin), or a legacy entry predating the field, is kept. */
+     that to entries recorded as `origin: 'inherited'` — an `origin: 'user'`
+     entry, or an origin-less entry (legacy, or another writer's — treated as
+     user-made), is kept. */
   describe('dismissSuggestionDurably drops inherited cross-book declines', () => {
     const BOOK = 'this-book';
     const x = { bookId: 'other-book-1', characterId: 'wren', origin: 'inherited' as const };
