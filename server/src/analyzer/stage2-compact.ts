@@ -27,7 +27,17 @@ export type CompactRejectReason =
 
 export type CompactRehydrateResult =
   | { ok: true; sentences: SentenceOutput[] }
-  | { ok: false; reason: CompactRejectReason; detail: string };
+  /* `at` is the raw body offset where the rule failed. */
+  | { ok: false; reason: CompactRejectReason; detail: string; at: number };
+
+/** Switches for the offline replay's comparison tallies. Both default on, and
+    nothing that serves an analysis turns one off. */
+export interface CompactRehydrateOptions {
+  /** Cut parser tags out of the body before anchors are matched against it. */
+  skipTags?: boolean;
+  /** Move each segment's start left over tags and opening marks. */
+  boundaryRule?: boolean;
+}
 
 /* The model writes `confidence` only below the UI's low-confidence line. */
 const DEFAULT_CONFIDENCE = 0.9;
@@ -47,7 +57,7 @@ const cutTags = (text: string) => text.replace(TAG_RUN_RE, '');
 
 /** The body as anchors are matched against it: tag runs cut out, then the
     aligner's normaliser, with both offset maps composed back to raw offsets. */
-function buildHaystack(body: string) {
+function buildHaystack(body: string, skipTags: boolean) {
   const kept: number[] = [];
   let stripped = '';
   let from = 0;
@@ -55,7 +65,7 @@ function buildHaystack(body: string) {
     for (let i = from; i < to; i++) kept.push(i);
     stripped += body.slice(from, to);
   };
-  for (const tag of body.matchAll(TAG_RUN_RE)) {
+  for (const tag of skipTags ? body.matchAll(TAG_RUN_RE) : []) {
     keep(tag.index);
     from = tag.index + tag[0].length;
   }
@@ -109,11 +119,11 @@ function boundaryFor(body: string, matchStart: number, floor: number): number {
   return WORD_CHAR.test(body.slice(lineStart, at)) ? at : Math.max(lineStart, floor);
 }
 
-const reject = (reason: CompactRejectReason, detail: string): CompactRehydrateResult => ({
-  ok: false,
-  reason,
-  detail,
-});
+const reject = (
+  reason: CompactRejectReason,
+  detail: string,
+  at: number,
+): CompactRehydrateResult => ({ ok: false, reason, detail, at });
 
 /** Rebuild full sentences from a compact reply and the body the model was given.
     Segments tile the body, so every word of it lands in exactly one sentence. */
@@ -121,20 +131,25 @@ export function rehydrateCompactStage2(
   body: string,
   chapterId: number,
   compact: Stage2CompactOutput,
+  { skipTags = true, boundaryRule = true }: CompactRehydrateOptions = {},
 ): CompactRehydrateResult {
   const { segments } = compact;
-  if (segments.length === 0) return reject('too-few-segments', 'the reply holds no segment');
+  if (segments.length === 0) return reject('too-few-segments', 'the reply holds no segment', 0);
 
-  const haystack = buildHaystack(body);
+  const haystack = buildHaystack(body, skipTags);
   const matches: Array<{ anchor: string; at: number }> = [];
   let cursor = 0;
   for (const [i, segment] of segments.entries()) {
     const label = `segment ${i + 1} ${JSON.stringify(segment.start)}`;
     const anchor = buildNormalizedMap(segment.start).text;
-    if (!anchor || !segment.who.trim()) return reject('empty-anchor', label);
+    /* Where the search for this anchor starts, as a raw body offset. */
+    const searchedFrom = () => (cursor === 0 ? 0 : haystack.rawEnd(cursor));
+    if (!anchor || !segment.who.trim()) return reject('empty-anchor', label, searchedFrom());
     const at = haystack.text.indexOf(anchor, cursor);
-    if (at === -1) return reject('anchor-not-found', label);
-    if (isMidWord(haystack.text, at)) return reject('anchor-mid-word', label);
+    if (at === -1) return reject('anchor-not-found', label, searchedFrom());
+    if (isMidWord(haystack.text, at)) {
+      return reject('anchor-mid-word', label, haystack.rawStart(at));
+    }
     matches.push({ anchor, at });
     cursor = at + anchor.length;
   }
@@ -147,7 +162,11 @@ export function rehydrateCompactStage2(
       again = haystack.text.indexOf(anchor, again + 1)
     ) {
       if (!isMidWord(haystack.text, again)) {
-        return reject('anchor-ambiguous', `segment ${i + 1} ${JSON.stringify(segments[i].start)}`);
+        return reject(
+          'anchor-ambiguous',
+          `segment ${i + 1} ${JSON.stringify(segments[i].start)}`,
+          haystack.rawStart(at),
+        );
       }
     }
   }
@@ -155,10 +174,11 @@ export function rehydrateCompactStage2(
   const boundaries = matches.map((match, i) => {
     const previous = matches[i - 1];
     const floor = previous ? haystack.rawEnd(previous.at + previous.anchor.length) : 0;
-    return boundaryFor(body, haystack.rawStart(match.at), floor);
+    const matchStart = haystack.rawStart(match.at);
+    return boundaryRule ? boundaryFor(body, matchStart, floor) : matchStart;
   });
   if (words(body.slice(0, boundaries[0])).length > 0) {
-    return reject('leading-gap', body.slice(0, boundaries[0]));
+    return reject('leading-gap', body.slice(0, boundaries[0]), 0);
   }
 
   const slices = boundaries.map((boundary, i) =>
@@ -166,7 +186,11 @@ export function rehydrateCompactStage2(
   );
   for (const [i, slice] of slices.entries()) {
     if (slice.split('\n').filter((line) => words(line).length > 0).length > 1) {
-      return reject('segment-spans-lines', `segment ${i + 1} ${JSON.stringify(slice)}`);
+      return reject(
+        'segment-spans-lines',
+        `segment ${i + 1} ${JSON.stringify(slice)}`,
+        boundaries[i],
+      );
     }
   }
 
@@ -174,7 +198,7 @@ export function rehydrateCompactStage2(
   const tail = (text: string) => words(text).slice(-endWords.length).join(' ');
   const wanted = endWords.join(' ');
   if (!wanted || tail(body) !== wanted || tail(slices[slices.length - 1]) !== wanted) {
-    return reject('end-missing', JSON.stringify(compact.end ?? null));
+    return reject('end-missing', JSON.stringify(compact.end ?? null), body.length);
   }
 
   const expected = countSentencesHeuristic(body);
@@ -182,6 +206,7 @@ export function rehydrateCompactStage2(
     return reject(
       'too-few-segments',
       `${segments.length} segments for about ${expected} sentences`,
+      0,
     );
   }
 
