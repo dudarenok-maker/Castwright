@@ -139,11 +139,16 @@ vi.mock('../tts/model-keys.js', async (importOriginal) => {
    spies above) so a test can assert what THIS ROUTE actually threads through
    as `resynthesizedIndices`, instead of only inferring it from finalize's
    own downstream behaviour. Every prior test in this file calls the real
-   finalizeChapterAudioWrite through this spy unchanged — it wraps, it
-   doesn't replace. */
+   prepareChapterAudio through this spy unchanged — it wraps, it doesn't
+   replace. The commit is spied on the same way (the review it is asked to
+   record). */
 vi.mock('../audio/finalize-chapter-write.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../audio/finalize-chapter-write.js')>();
-  return { ...real, finalizeChapterAudioWrite: vi.fn(real.finalizeChapterAudioWrite) };
+  return { ...real, prepareChapterAudio: vi.fn(real.prepareChapterAudio) };
+});
+vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../workspace/chapter-take.js')>();
+  return { ...real, commitTake: vi.fn(real.commitTake) };
 });
 
 beforeAll(async () => {
@@ -266,15 +271,15 @@ describe('POST /:bookId/chapters/:chapterId/splice (remix)', () => {
 
   /* #3362 pass-6 (🟡1) — a remix never calls synthesiseChapter (it's a gain
      change, not a re-synthesis), so it must thread an EMPTY
-     resynthesizedIndices to finalizeChapterAudioWrite, freezing identity for
+     resynthesizedIndices to prepareChapterAudio, freezing identity for
      every segment in the chapter. Nothing in this file previously asserted
      what the route actually passes — mutation M2 (dropping the wiring
      entirely: tsc now rejects the omission, but at runtime an absent field
      reads as "nothing re-synthesised", the opposite of 'all') stayed green. */
-  it('threads an EMPTY resynthesizedIndices to finalize — nothing was actually re-synthesised (🟡1)', async () => {
+  it('threads an EMPTY resynthesizedIndices to prepare — nothing was actually re-synthesised (🟡1)', async () => {
     const finalizeMod = await import('../audio/finalize-chapter-write.js');
-    const finalizeSpy = vi.mocked(finalizeMod.finalizeChapterAudioWrite);
-    finalizeSpy.mockClear();
+    const prepareSpy = vi.mocked(finalizeMod.prepareChapterAudio);
+    prepareSpy.mockClear();
 
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(bookId)}/chapters/1/splice`)
@@ -282,26 +287,29 @@ describe('POST /:bookId/chapters/:chapterId/splice (remix)', () => {
     const events = parseSse(res.text);
     expect(events.some((e) => e.type === 'splice_complete'), `expected splice_complete, got ${res.text}`).toBe(true);
 
-    expect(finalizeSpy).toHaveBeenCalledTimes(1);
-    const call = finalizeSpy.mock.calls[0][0];
+    expect(prepareSpy).toHaveBeenCalledTimes(1);
+    const call = prepareSpy.mock.calls[0][0];
     expect(Array.from(call.resynthesizedIndices as Iterable<number>)).toEqual([]);
   });
 
-  it('plan 286 — passes the splice review to finalize and threads reviewOutcome onto splice_complete', async () => {
-    const fin = await import('../audio/finalize-chapter-write.js');
+  it('plan 286 — passes the splice review to the commit and threads reviewOutcome onto splice_complete', async () => {
+    const takeMod = await import('../workspace/chapter-take.js');
     const real = (
-      await vi.importActual<typeof import('../audio/finalize-chapter-write.js')>('../audio/finalize-chapter-write.js')
-    ).finalizeChapterAudioWrite;
-    const spy = vi.mocked(fin.finalizeChapterAudioWrite);
+      await vi.importActual<typeof import('../workspace/chapter-take.js')>('../workspace/chapter-take.js')
+    ).commitTake;
+    const spy = vi.mocked(takeMod.commitTake);
     spy.mockClear();
-    spy.mockImplementationOnce(async (input) => ({ ...(await real(input)), reviewOutcome: 'failed' as const }));
+    spy.mockImplementationOnce(async (...args) => {
+      const result = await real(...args);
+      return result.outcome === 'committed' ? { ...result, reviewOutcome: 'failed' as const } : result;
+    });
 
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(bookId)}/chapters/1/splice`)
       .send({ mode: 'remix', characterId: 'castor', gainDb: 3 });
 
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy.mock.calls[0][0].review).toEqual({ characterId: 'castor', triggeredBy: 'Loudness fix (Castor)' });
+    expect(spy.mock.calls[0][2].review).toEqual({ characterId: 'castor', triggeredBy: 'Loudness fix (Castor)' });
     expect(parseSse(res.text).find((e) => e.type === 'splice_complete')!.reviewOutcome).toBe('failed');
   });
 
@@ -579,10 +587,10 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
      (dropping the wiring) is a compile error now, and at runtime an absent
      field reads as "nothing re-synthesised"; it stayed green before this
      test existed. */
-  it('threads EXACTLY the resynthesized index (index 1, the mapped body line) to finalize (🟡1)', async () => {
+  it('threads EXACTLY the resynthesized index (index 1, the mapped body line) to prepare (🟡1)', async () => {
     const finalizeMod = await import('../audio/finalize-chapter-write.js');
-    const finalizeSpy = vi.mocked(finalizeMod.finalizeChapterAudioWrite);
-    finalizeSpy.mockClear();
+    const prepareSpy = vi.mocked(finalizeMod.prepareChapterAudio);
+    prepareSpy.mockClear();
 
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(titleLedBookId)}/chapters/1/splice`)
@@ -590,8 +598,8 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
     const events = parseSse(res.text);
     expect(events.some((e) => e.type === 'splice_complete'), `expected splice_complete, got ${res.text}`).toBe(true);
 
-    expect(finalizeSpy).toHaveBeenCalledTimes(1);
-    const call = finalizeSpy.mock.calls[0][0];
+    expect(prepareSpy).toHaveBeenCalledTimes(1);
+    const call = prepareSpy.mock.calls[0][0];
     expect(Array.from(call.resynthesizedIndices as Iterable<number>)).toEqual([1]);
   });
 
@@ -600,14 +608,14 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
      `reembeddedRows`, or the stale-row drop leaves the re-recorded character
      with no centroid. A take with no embedding (gate off / embed failed) just
      contributes nothing — the splice still completes. */
-  it('threads the re-recorded take\'s embedding rows to finalize as reembeddedRows (🟠H); none when the embed pass produced none', async () => {
+  it('threads the re-recorded take\'s embedding rows to prepare as reembeddedRows (🟠H); none when the embed pass produced none', async () => {
     const finalizeMod = await import('../audio/finalize-chapter-write.js');
-    const finalizeSpy = vi.mocked(finalizeMod.finalizeChapterAudioWrite);
+    const prepareSpy = vi.mocked(finalizeMod.prepareChapterAudio);
     const synthMod = await import('../tts/synthesise-chapter.js');
     const synthMock = vi.mocked(synthMod.synthesiseChapter);
     const row = { characterId: 'amy', sentenceIds: [1], vec: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]) };
 
-    finalizeSpy.mockClear();
+    prepareSpy.mockClear();
     synthMock.mockImplementationOnce(async () => ({
       pcm: tone(0.3, 9000),
       sampleRate: SR,
@@ -622,14 +630,14 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — fs-10 title-le
       .post(`/api/books/${encodeURIComponent(titleLedBookId)}/chapters/1/splice`)
       .send({ mode: 'rerecord', characterId: 'amy', modelKey: 'kokoro-v1', segmentIndices: [1] });
     expect(parseSse(res.text).some((e) => e.type === 'splice_complete'), `got ${res.text}`).toBe(true);
-    expect(finalizeSpy.mock.calls[0][0].reembeddedRows).toEqual([row]);
+    expect(prepareSpy.mock.calls[0][0].reembeddedRows).toEqual([row]);
 
-    finalizeSpy.mockClear();
+    prepareSpy.mockClear();
     const res2 = await request(app)
       .post(`/api/books/${encodeURIComponent(titleLedBookId)}/chapters/1/splice`)
       .send({ mode: 'rerecord', characterId: 'amy', modelKey: 'kokoro-v1', segmentIndices: [1] });
     expect(parseSse(res2.text).some((e) => e.type === 'splice_complete'), `got ${res2.text}`).toBe(true);
-    expect(finalizeSpy.mock.calls[0][0].reembeddedRows).toEqual([]);
+    expect(prepareSpy.mock.calls[0][0].reembeddedRows).toEqual([]);
   });
 
   /* #3362 pass-9 🟠I — every fixture above gives the segment the SAME id the
@@ -1136,14 +1144,14 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — #3362 🟠B ta
 
   async function rerecord(body: Record<string, unknown>): Promise<number[] | null> {
     const finalizeMod = await import('../audio/finalize-chapter-write.js');
-    const finalizeSpy = vi.mocked(finalizeMod.finalizeChapterAudioWrite);
-    finalizeSpy.mockClear();
+    const prepareSpy = vi.mocked(finalizeMod.prepareChapterAudio);
+    prepareSpy.mockClear();
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(mixedBookId)}/chapters/1/splice`)
       .send({ mode: 'rerecord', modelKey: 'kokoro-v1', ...body });
     const events = parseSse(res.text);
     if (!events.some((e) => e.type === 'splice_complete')) return null;
-    return Array.from(finalizeSpy.mock.calls[0][0].resynthesizedIndices as Iterable<number>);
+    return Array.from(prepareSpy.mock.calls[0][0].resynthesizedIndices as Iterable<number>);
   }
 
   it('a cast-id request selects every line stamped to that cast character, whatever its raw spelling; never another character or an unstamped legacy spelling', async () => {
@@ -1668,9 +1676,9 @@ describe('POST /:bookId/chapters/:chapterId/splice — per-segment rendered mode
 describe('POST /:bookId/chapters/:chapterId/splice — curated failure frame (#4233)', () => {
   const ABS = 'C:/Users/secret/books/x/chapter-one.mp3';
 
-  async function failFinalizeWith(err: unknown): Promise<string> {
+  async function failPrepareWith(err: unknown): Promise<string> {
     const finalizeMod = await import('../audio/finalize-chapter-write.js');
-    vi.mocked(finalizeMod.finalizeChapterAudioWrite).mockRejectedValueOnce(err);
+    vi.mocked(finalizeMod.prepareChapterAudio).mockRejectedValueOnce(err);
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(bookId)}/chapters/1/splice`)
       .send({ mode: 'remix', characterId: 'castor', gainDb: 3 });
@@ -1681,7 +1689,7 @@ describe('POST /:bookId/chapters/:chapterId/splice — curated failure frame (#4
 
   it.each(['EBUSY', 'ENOSPC'])('an fs %s error carrying an absolute path answers a path-free sentence', async (code) => {
     const err = Object.assign(new Error(`${code}: operation failed, open '${ABS}'`), { code, syscall: 'open', path: ABS });
-    const reason = await failFinalizeWith(err);
+    const reason = await failPrepareWith(err);
     expect(reason).not.toContain(ABS);
     expect(reason).not.toMatch(/secret|[A-Za-z]:/);
     expect(reason).not.toContain(code);
@@ -1689,12 +1697,12 @@ describe('POST /:bookId/chapters/:chapterId/splice — curated failure frame (#4
 
   it('a lock acquisition timeout answers the curated contention sentence', async () => {
     const { LockAcquisitionTimeoutError, LOCK_CONTENTION_REQUEST_ERROR } = await import('../workspace/file-lock.js');
-    const reason = await failFinalizeWith(new LockAcquisitionTimeoutError(`state-json:${ABS}`, 10_000));
+    const reason = await failPrepareWith(new LockAcquisitionTimeoutError(`state-json:${ABS}`, 10_000));
     expect(reason).toBe(LOCK_CONTENTION_REQUEST_ERROR);
     expect(reason).not.toContain(ABS);
   });
 
   it('a plain error keeps its own message behind the Splice failed prefix', async () => {
-    expect(await failFinalizeWith(new Error('encoder exploded'))).toBe('Splice failed: encoder exploded');
+    expect(await failPrepareWith(new Error('encoder exploded'))).toBe('Splice failed: encoder exploded');
   });
 });

@@ -153,6 +153,17 @@ describe('runVoiceDesign', () => {
     expect(existsSync(join(audioDir, live.previewUrl!.split('/').pop() as string))).toBe(true);
   });
 
+  it('#4995: forwards the capacity headers withCapacityRetry hands it onto the design request', async () => {
+    mockWithCapacityRetry.mockImplementation((doPost, opts) =>
+      doPost(opts.signal, { 'X-Capacity-Foreign': 'refuse', 'X-Capacity-Foreign-Allow': 'cuda:0' }),
+    );
+    await runVoiceDesign({ storageKey: 'qwen-hdr', displayName: 'Nova', persona: 'a calm voice' });
+    const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>;
+    expect(headers['X-Capacity-Foreign']).toBe('refuse');
+    expect(headers['X-Capacity-Foreign-Allow']).toBe('cuda:0');
+    expect(headers['Content-Type']).toBe('application/json');
+  });
+
   it('rejects with a SidecarDesignError when the sidecar returns a non-OK status', async () => {
     fetchMock.mockResolvedValue({
       ok: false,

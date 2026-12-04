@@ -17,7 +17,8 @@
    it; an unstamped or non-eligible-stamped entry is unknown and ORs the full-cast keep in, with
    or without cached sentences. A non-eligible-stamped one also ORs in the full cast as its own POST
    forces it, at the stamp's Qwen key; an unstamped one has no engine to force at, so it keeps only
-   the full-cast keep.
+   the full-cast keep. That is intentional per #4989 (owner decision 2026-12-04): an engine or tier
+   switch at dispatch may cost one model reload, accepted in exchange for the smaller VRAM footprint.
 
    PURE: the caller reads the queue file and the analysis cache. Reused by the
    same-book job union (#4557) and the post-score path (#4560). */
@@ -61,7 +62,10 @@ export interface RunQwenNeedsInput {
     eligibleEngines: readonly TtsEngine[];
     /** The cast BEFORE the engine forcing: each character's original `ttsEngine`. */
     unforcedCast: CastCharacter[];
-    /** The full cast's tiers at the request's engine and Qwen key; every unknown pending entry keeps it. */
+    /**
+     * The full cast's tiers at the request's engine and Qwen key; every unknown pending entry keeps it.
+     * An unstamped entry keeping only this is intentional per #4989 (owner decision 2026-12-04).
+     */
     fullCastKeep: { keep06: boolean; keep17: boolean };
   };
 }

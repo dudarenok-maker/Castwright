@@ -386,7 +386,7 @@ export class SidecarTtsProvider implements TtsProvider {
   /* Shared POST: fetch + the network-error annotation both routes need.
      AbortError propagates unchanged (caller-driven stop); a connection failure
      becomes a transient "sidecar not reachable" the retry wrapper can absorb. */
-  private async post(path: string, body: string, signal?: AbortSignal): Promise<Response> {
+  private async post(path: string, body: string, signal?: AbortSignal, extraHeaders?: Record<string, string>): Promise<Response> {
     try {
       /* Cast to the global `Response` type: at runtime Node's global fetch IS
          undici, so `globalThis.Response` and undici's exported `Response` are
@@ -394,7 +394,7 @@ export class SidecarTtsProvider implements TtsProvider {
          undici-types) differ, on `formData()` which we never call. */
       return (await undiciFetch(`${this.url}${path}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...extraHeaders },
         body,
         signal,
         dispatcher: SIDECAR_DISPATCHER,
@@ -433,7 +433,7 @@ export class SidecarTtsProvider implements TtsProvider {
     renderSynth: boolean | undefined,
     signal?: AbortSignal,
   ): Promise<Response> {
-    const response = await withCapacityRetry((s) => this.post(path, body, s), {
+    const response = await withCapacityRetry((s, headers) => this.post(path, body, s, headers), {
       engine: this.engine,
       signal,
       capacityProbe: this.capacityProbe,
