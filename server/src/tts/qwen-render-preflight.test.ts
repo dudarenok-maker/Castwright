@@ -325,6 +325,105 @@ describe('preflightQwenLoad (check-only)', () => {
     });
   });
 
+  describe('the flight is stopped when its LAST waiter has aborted (#4995 review M3)', () => {
+    const gated = () => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      return { gate, release };
+    };
+
+    it('every waiter aborted -> the flight is aborted: nothing more is sent after the health read, and it logs nothing', async () => {
+      const { gate, release } = gated();
+      const f = fakeFetch({
+        health: async () => {
+          await gate;
+          return unloaded();
+        },
+      });
+      const a = new AbortController();
+      const b = new AbortController();
+      const first = run('1.7b', f, {}, a.signal);
+      const second = run('1.7b', f, {}, b.signal);
+      const rejects = Promise.all([
+        expect(first.p).rejects.toMatchObject({ name: 'AbortError' }),
+        expect(second.p).rejects.toMatchObject({ name: 'AbortError' }),
+      ]);
+      a.abort();
+      b.abort();
+      await rejects;
+      release();
+      await new Promise((r) => setTimeout(r, 5));
+      expect(paths(f)).toEqual(['/health']); // no /load, no lever POST after the pause
+      expect(first.warn).not.toHaveBeenCalled();
+    });
+
+    it("the flight's signal reaches withCapacityRetry and is aborted only when the LAST waiter leaves", async () => {
+      const f = fakeFetch({ health: async () => unloaded() });
+      let flightSignal: AbortSignal | undefined;
+      let finish!: () => void;
+      const withCapacity = vi.fn(async (_doPost: unknown, o: { signal?: AbortSignal }) => {
+        flightSignal = o.signal;
+        await new Promise<void>((r) => (finish = r));
+        return null;
+      });
+      const a = new AbortController();
+      const b = new AbortController();
+      const first = run('1.7b', f, { withCapacity }, a.signal);
+      const second = run('1.7b', f, { withCapacity }, b.signal);
+      await new Promise((r) => setTimeout(r, 5));
+      const firstRejects = expect(first.p).rejects.toMatchObject({ name: 'AbortError' });
+      a.abort();
+      await firstRejects;
+      expect(flightSignal?.aborted).toBe(false); // one waiter left, the other still wants it
+      const secondRejects = expect(second.p).rejects.toMatchObject({ name: 'AbortError' });
+      b.abort();
+      await secondRejects;
+      expect(flightSignal?.aborted).toBe(true);
+      finish();
+      expect(withCapacity).toHaveBeenCalledTimes(1);
+    });
+
+    it('one of two waiters aborts -> the flight completes for the other (one probe, no warn)', async () => {
+      const { gate, release } = gated();
+      const f = fakeFetch({
+        health: async () => {
+          await gate;
+          return unloaded();
+        },
+      });
+      const a = new AbortController();
+      const first = run('1.7b', f, {}, a.signal);
+      const second = run('1.7b', f);
+      const rejects = expect(first.p).rejects.toMatchObject({ name: 'AbortError' });
+      a.abort();
+      await rejects;
+      release();
+      await expect(second.p).resolves.toBeUndefined();
+      expect(paths(f)).toEqual(['/health', '/load']);
+      expect(second.warn).not.toHaveBeenCalled();
+    });
+
+    it('a chapter that starts after the flight was stopped gets a fresh flight', async () => {
+      const { gate, release } = gated();
+      const f = fakeFetch({
+        health: async () => {
+          await gate;
+          return unloaded();
+        },
+      });
+      const a = new AbortController();
+      const first = run('1.7b', f, {}, a.signal);
+      const rejects = expect(first.p).rejects.toMatchObject({ name: 'AbortError' });
+      a.abort();
+      await rejects;
+      const later = run('1.7b', f);
+      release();
+      await expect(later.p).resolves.toBeUndefined();
+      expect(f.calls.filter((c) => c.path === '/health')).toHaveLength(2);
+      expect(f.calls.filter((c) => c.path === '/load')).toHaveLength(1);
+    });
+  });
+
   it('N concurrent chapter starts -> one health read and one probe', async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));

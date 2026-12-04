@@ -21,9 +21,13 @@
 
    Single-flight per (engine, model): `GEN_WORKERS` chapters starting together share one health
    read + one probe. The shared flight is bounded by its OWN ceiling (a literal `Promise.race`)
-   and is tied to no chapter's signal: each caller races the flight against ITS OWN signal, so
-   one chapter's abort (e.g. its stall watchdog) rejects only that chapter. Cost when the tier
-   is already loaded: one `GET /health` per chapter start (shared by concurrent starters). */
+   and is tied to no single chapter's signal: each caller races the flight against ITS OWN
+   signal, so one chapter's abort (e.g. its stall watchdog) rejects only that chapter. The one
+   exception is the LAST waiter: when every chapter waiting on the flight has aborted (the user
+   paused), nobody wants its answer, so the flight is aborted too — its signal reaches
+   `withCapacityRetry` and the levers, and no further sidecar or lever request starts (one
+   already in flight finishes). Cost when the tier is already loaded: one `GET /health` per
+   chapter start (shared by concurrent starters). */
 
 import {
   withCapacityRetry,
@@ -56,7 +60,15 @@ export interface QwenPreflightDeps {
   warn?: (msg: string) => void;
 }
 
-const inflight = new Map<string, Promise<void>>();
+interface Flight {
+  done: Promise<void>;
+  /** Callers currently waiting on `done` who have not aborted. */
+  waiters: number;
+  /** Abort the flight itself: its last waiter has left. */
+  stop: () => void;
+}
+
+const inflight = new Map<string, Flight>();
 
 function abortError(): DOMException {
   return new DOMException('qwen preflight aborted', 'AbortError');
@@ -73,20 +85,41 @@ export async function preflightQwenLoad(
   const key = `qwen:${model}`;
   let flight = inflight.get(key);
   if (!flight) {
-    flight = runPreflight(model, deps).finally(() => inflight.delete(key));
-    inflight.set(key, flight);
+    const stopped = new AbortController();
+    const created: Flight = {
+      done: undefined as unknown as Promise<void>,
+      waiters: 0,
+      stop: () => {
+        if (inflight.get(key) === created) inflight.delete(key); // the next chapter starts a fresh flight
+        stopped.abort(abortError());
+      },
+    };
+    created.done = runPreflight(model, deps, stopped.signal).finally(() => {
+      if (inflight.get(key) === created) inflight.delete(key);
+    });
+    inflight.set(key, created);
+    flight = created;
   }
+  const f = flight;
+  f.waiters++;
   /* Each caller honours its OWN signal while waiting on the shared flight. */
   await new Promise<void>((resolve, reject) => {
-    const onAbort = () => reject(abortError());
+    const onAbort = () => {
+      if (--f.waiters === 0) f.stop();
+      reject(abortError());
+    };
     signal?.addEventListener('abort', onAbort, { once: true });
-    flight!.then(resolve, reject).finally(() => signal?.removeEventListener('abort', onAbort));
+    f.done.then(resolve, reject).finally(() => signal?.removeEventListener('abort', onAbort));
   });
   if (signal?.aborted) throw abortError();
 }
 
 /* Never rejects. Everything that can throw is inside the try. */
-async function runPreflight(model: QwenPreflightModel, deps: QwenPreflightDeps): Promise<void> {
+async function runPreflight(
+  model: QwenPreflightModel,
+  deps: QwenPreflightDeps,
+  stopped: AbortSignal,
+): Promise<void> {
   const warn = deps.warn ?? ((m: string) => console.warn(m));
   const ceiling = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -100,10 +133,11 @@ async function runPreflight(model: QwenPreflightModel, deps: QwenPreflightDeps):
     const ceilingHit = new Promise<never>((_resolve, reject) => {
       ceiling.signal.addEventListener('abort', () => reject(ceiling.signal.reason), { once: true });
     });
-    const work = check(model, base, doFetch, ceiling.signal, deps, warn);
+    const work = check(model, base, doFetch, AbortSignal.any([ceiling.signal, stopped]), deps, warn);
     work.catch(() => {}); // if the ceiling wins the race, a late failure of the work is not unhandled
     await Promise.race([work, ceilingHit]);
   } catch (e) {
+    if (stopped.aborted) return; // every waiter paused: nobody wants a verdict, so there is nothing to log
     const why = ceiling.signal.aborted
       ? 'timed out'
       : ((e as { name?: string } | null)?.name ?? 'Error');
@@ -131,6 +165,7 @@ async function check(
     return;
   }
   const h = (await health.json()) as Record<string, unknown> | null;
+  if (signal.aborted) return; // stopped while the body was read
   if (!h || typeof h !== 'object') {
     warn(`[generation] Qwen ${model} pre-flight skipped: /health body was not an object.`);
     return;
