@@ -1,8 +1,7 @@
 /* Plan 285 (#3400) — server-owned revisions operations (spec §2). One route per
-   operation. Accept is `acceptTake` (workspace/chapter-take.ts), which owns its
-   audio step and its JSON write. Reject runs the audio step there and then the
-   JSON write, in that order; the JSON is written only if the audio step
-   succeeded.
+   operation. Accept is `acceptTake` and Reject is `rejectTake`
+   (workspace/chapter-take.ts), which own their audio step and their JSON write,
+   in that order; the JSON is written only if the audio step succeeded.
 
    Since plan 286 (PR 2) the client calls these and writes no revisions of its
    own: the server records pending entries itself (finalize) and refuses client
@@ -10,13 +9,8 @@
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
-import { audioDir } from '../workspace/paths.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
-import {
-  acceptTake,
-  clearTakeIdMirror,
-  restorePreviousAudio,
-} from '../workspace/chapter-take.js';
+import { acceptTake, rejectTake } from '../workspace/chapter-take.js';
 import { TakeEntryRefusal, reconcileSlugForEntry } from './take-entry-refusal.js';
 import {
   FS_FAILURE_REQUEST_ERROR,
@@ -26,7 +20,6 @@ import {
 } from '../workspace/file-lock.js';
 import {
   beginRevisionOp,
-  commitRevisionOp,
   dismissDriftId,
   parseSelection,
   readRevisions,
@@ -156,40 +149,37 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/reject', async (req: Requ
           state: toRevisionsState(bookId, begin.file),
         });
       }
-      const root = audioDir(bookDir);
       /* §6.1 lazy migration BEFORE the restore: fixes a legacy chapter's files
          and mints the previous take its id into `.previous.segments.json`.
-         No re-stamp (`restamp: false`): the live take is deleted below and
-         Phase 3 stamps the restored one. A failure answers `TakeEntryRefusal`'s
-         fixed text (never the fs error's own path-bearing message). */
+         No re-stamp (`restamp: false`): the restore stamps the take it brings
+         back. A failure answers `TakeEntryRefusal`'s fixed text (never the fs
+         error's own path-bearing message). */
       await reconcileSlugForEntry(handle, begin.chapter.slug, { restamp: false });
-      let outcome: 'restored' | 'none';
+      let result: Awaited<ReturnType<typeof rejectTake>>;
       try {
-        outcome = await restorePreviousAudio(root, begin.chapter.slug);
+        result = await rejectTake(handle, begin.chapter.slug, begin.entry);
       } catch (err) {
-        console.error('[revision-ops] reject: restore threw; revisions.json untouched', err);
+        console.warn(`[revision-ops] reject ${revisionId}: the take could not be rejected:`, err);
+        /* A quick op's failed record step: a parked stamp or the JSON write. */
+        throw new TakeEntryRefusal(500, requestFailureMessageFs(err, FS_FAILURE_REQUEST_ERROR), err);
+      }
+      if (result.kind === 'restore-failed') {
+        console.error('[revision-ops] reject: restore threw; revisions.json untouched', result.error);
         return res.status(500).json({ error: 'restore_failed', message: "Couldn't restore the original — try Reject again." });
       }
-      if (outcome === 'none') {
+      if (result.kind === 'none') {
         return res.status(409).json({
           error: 'no_previous_audio',
           message: 'Original audio not preserved.',
-          state: toRevisionsState(bookId, begin.file),
+          state: toRevisionsState(bookId, result.file),
         });
       }
-
-      await clearTakeIdMirror(handle, begin.chapter.slug);
-
-      const commit = await commitRevisionOp(bookDir, chapters, 'reject', revisionId);
-      if (commit.kind === 'gone') {
-        console.warn(
-          `[revision-ops] reject ${revisionId}: the restored take stands with no timeline record (entry gone before step 3; #3456)`,
-        );
+      if (result.kind === 'gone') {
         return res
           .status(409)
-          .json({ error: 'revision_gone', message: GONE_MESSAGE, state: toRevisionsState(bookId, commit.file) });
+          .json({ error: 'revision_gone', message: GONE_MESSAGE, state: toRevisionsState(bookId, result.file) });
       }
-      return res.json(toRevisionsState(bookId, commit.file));
+      return res.json(toRevisionsState(bookId, result.file));
     });
     });
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'book_not_found', message: 'Book not found.' });

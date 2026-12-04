@@ -43,8 +43,7 @@ import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import {
   findChapterAudio,
   findPreviousAudio,
-  clearTakeIdMirror,
-  restorePreviousAudio,
+  restoreTake,
   livePartPath,
   previousPartPath,
   type ChapterAudioFile,
@@ -420,7 +419,7 @@ chapterAudioRouter.post(
    restore route's order: busy 409 first, then the chapter parse and lookups.
    Refuses with has_revision when a pending entry exists for the chapter (that
    one must go through the recorded reject). Never writes revisions.json.
-   Takes the per-chapter revision-op key: it runs restorePreviousAudio, so it
+   Takes the per-chapter revision-op key: it runs restoreTake, so it
    shares accept/reject's race (PR #3504 review pass 1). */
 chapterAudioRouter.post(
   '/:bookId/chapters/:chapterId/audio/previous/restore-unrecorded',
@@ -446,14 +445,11 @@ chapterAudioRouter.post(
           console.error('[chapter-audio] restore-unrecorded: revisions.json unreadable', e);
           return 'revisions-unreadable' as const;
         }
-        const root = audioDir(located.bookDir);
         return withKeyLock(revisionOpLockKey(located.bookDir, chapter.id), async () => {
           /* §6.1 lazy migration before the restore; a failure answers
              `TakeEntryRefusal`'s fixed text, never its own message. */
           await reconcileSlugForEntry(located, chapter.slug, { restamp: false });
-          const restored = await restorePreviousAudio(root, chapter.slug);
-          if (restored === 'restored') await clearTakeIdMirror(located, chapter.slug);
-          return restored;
+          return restoreTake(located, chapter.slug, { promotion: false });
         });
       });
       outcome = done === BOOK_GONE ? 'not-found' : done;

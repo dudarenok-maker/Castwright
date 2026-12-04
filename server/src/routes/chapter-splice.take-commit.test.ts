@@ -385,7 +385,7 @@ const accept = () =>
       { revisionId: 'r-accept', selection: {} },
     ),
   );
-const reject = () => inSpan(() => take.restorePreviousAudio(audioRoot, SLUG));
+const reject = () => inSpan((book) => take.restoreTake(book, SLUG, { promotion: false }));
 
 /* Take A is live with an id, as after any earlier module entry point. */
 async function seedTakeA(): Promise<string> {

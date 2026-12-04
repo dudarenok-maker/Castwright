@@ -296,30 +296,6 @@ async function mirrorTakeIdIntoState(
   });
 }
 
-/** Remove `audioTakeId` from the chapter's `state.json` entry, so state never
-    names a take that no longer exists. For a caller that has just replaced the
-    live take without stamping the new one (Reject, restore-unrecorded): the
-    restored take's id reaches `state.json` through the mirror's repair on the
-    next reconcile. Writes nothing when the member is already absent. A write
-    failure is logged and swallowed (spec State-write table): the restore has
-    landed, and the next reconcile's mirror repair overwrites a disagreeing id. */
-export async function clearTakeIdMirror(handle: AnyBookHandle, slug: string): Promise<void> {
-  assertHeld(handle, 'clearTakeIdMirror');
-  try {
-    await updateHandleState(handle, (state) => {
-      const idx = state.chapters.findIndex((c) => c.slug === slug);
-      if (idx < 0) return null;
-      if (!('audioTakeId' in (state.chapters[idx] as Record<string, unknown>))) return null;
-      const chapters = state.chapters.slice();
-      const { audioTakeId: _gone, ...rest } = chapters[idx] as Record<string, unknown>;
-      chapters[idx] = rest as unknown as (typeof chapters)[number];
-      return { ...state, chapters };
-    });
-  } catch (err) {
-    console.warn(`[take] state.json audioTakeId clear failed for ${slug}:`, err);
-  }
-}
-
 /** Lazily mint a take id for a take that lacks one. Idempotent: a take whose
     segments already carry a valid `takeId` is not rewritten.
 
@@ -382,14 +358,12 @@ export async function ensureTakeIdentity(
 }
 
 /* ------------------------------------------------------------------ *
- * The A/B take functions (Phase 1 forms)
+ * The A/B take functions
  *
- * Moved here from the old A/B audio steps (file deleted). A previous take keeps
- * its REAL extension (`.previous.m4a`, `.previous.ogg`), where it used to be
- * forced to `.mp3` (H12, H13). `restorePreviousAudio` is the Phase 1 form that
- * `restoreTake` (below) replaces; Accept is `acceptTake` (below). The preserve
- * half of the A/B pair is `commitTake`, which moves every live part aside to
- * `.previous.*`.
+ * A previous take keeps its REAL extension (`.previous.m4a`, `.previous.ogg`),
+ * where it used to be forced to `.mp3` (H12, H13). Reject and Accept are
+ * `rejectTake` and `acceptTake` (below). The preserve half of the A/B pair is
+ * `commitTake`, which moves every live part aside to `.previous.*`.
  * ------------------------------------------------------------------ */
 
 /** `unlink` on the `renameWithRetry` backoff: the same transient Windows /
@@ -414,38 +388,6 @@ async function unlinkWithRetry(path: string): Promise<void> {
     Phase 1 form. The revisions detector sets `hasPreviousAudio` from it. */
 export function hasPreviousAudio(audioRoot: string, slug: string): boolean {
   return findPreviousAudio(audioRoot, slug) !== null;
-}
-
-/** REJECT — the prior render wins. Phase 1 form (`restoreTake`, Phase 3,
-    replaces it). Promotes the previous take over the live names, with the
-    previous take's real extension. 'none' when nothing was preserved; throws
-    when the audio rename fails (callers answer today's fixed 500).
-
-    Residuals kept exactly as today (Phase 3's `restoreTake` fixes them, H1 and
-    H2): the live take is deleted BEFORE the rename, and a failed segments
-    rename is swallowed. */
-export async function restorePreviousAudio(audioRoot: string, slug: string): Promise<'restored' | 'none'> {
-  const previous = findPreviousAudio(audioRoot, slug);
-  if (!previous) return 'none';
-
-  /* Delete the live render first so the previous → live rename doesn't race a
-     still-present current file. */
-  const currentLive = findChapterAudio(audioRoot, slug);
-  if (currentLive) await unlink(currentLive.path).catch(() => {});
-  const liveSegments = livePartPath(audioRoot, slug, 'segments');
-  if (existsSync(liveSegments)) await unlink(liveSegments).catch(() => {});
-
-  try {
-    await renameWithRetry(previous.path, liveAudioPath(audioRoot, slug, previous.ext));
-  } catch (err) {
-    console.error(`[take] failed to restore previous audio for ${slug}: ${(err as Error).message}`);
-    throw err;
-  }
-  const previousSegments = previousPartPath(audioRoot, slug, 'segments');
-  if (existsSync(previousSegments)) {
-    await renameWithRetry(previousSegments, liveSegments).catch(() => {});
-  }
-  return 'restored';
 }
 
 /* ------------------------------------------------------------------ *
@@ -1376,9 +1318,8 @@ async function segmentsDescribeLiveAudio(
     re-stamp is skipped, so `state.json` keeps describing the take that is on
     disk (finalize can die between writing its segments and its audio rename).
     A caller about to REPLACE the live take (Reject, restore-unrecorded) passes
-    `restamp: false`: Phase 1 restores without stamping (Phase 3's
-    `restoreTake` stamps the restored take), and a stamp from the take that
-    request deletes would describe a take that is no longer there. Step 6 is
+    `restamp: false`: `restoreTake` stamps the restored take, and a stamp from
+    the take that request discards is wasted work. Step 6 is
     not a re-stamp: its promotion stamps the take it restores either way.
 
     A failed step-5 `state.json` write is logged and swallowed (spec State-write
@@ -2446,13 +2387,13 @@ async function rollBackRestore(
     'none' when there is no previous take. A failure before `promote` has
     finished rolls back and throws; a rollback that cannot finish leaves the
     journal for the next `reconcileSlug` and throws the original error. From
-    then on the take is restored: a failed stamp, drop or unlink is parked, the
-    remaining steps run, and the first parked error is thrown. A failed stamp or
-    drop keeps the journal at `stamp`. */
+    then on the take is restored (`onRestored` is called): a failed stamp, drop
+    or unlink is parked, the remaining steps run, and the first parked error is
+    thrown. A failed stamp or drop keeps the journal at `stamp`. */
 export async function restoreTake(
   handle: AnyBookHandle,
   slug: string,
-  { promotion }: { promotion: boolean },
+  { promotion, onRestored }: { promotion: boolean; onRestored?: () => void },
 ): Promise<'restored' | 'none'> {
   assertHeld(handle, 'restoreTake');
   const root = audioDir(handle.bookDir);
@@ -2517,13 +2458,14 @@ export async function restoreTake(
     throw err;
   }
 
+  onRestored?.();
   const { parked } = await finishRestoredTake(handle, journal, journalPath);
   if (parked.length > 0) throw parked[0];
   return 'restored';
 }
 
 /* ------------------------------------------------------------------ *
- * Accept (§5.A "Accept"): the live-token table and the accept journal
+ * Accept and Reject (§5.A): the live-token tables and the accept journal
  * ------------------------------------------------------------------ */
 
 /* Which of the entry's two takes is live, by the LIVE SEGMENTS, never by
@@ -2544,6 +2486,72 @@ function liveRowOf(entry: StoredRevision, live: TakeSegmentsView | null): 'B' | 
       ? liveTakeId === entry.previousTakeId
       : isLiveTime(entry.previousRenderedAt);
   return isA ? 'A' : 'other';
+}
+
+/* The chapter `slug` names, and which of the entry's takes it has live. */
+async function liveTakeOfEntry(handle: AnyBookHandle, slug: string, entry: StoredRevision) {
+  const { bookDir } = handle;
+  const root = audioDir(bookDir);
+  const state = await readBookStateOrThrow(bookDir);
+  const found = state?.chapters.find((c) => c.slug === slug) as { id: number; uuid?: string } | undefined;
+  if (!found) throw new Error(`[take] state.json names no chapter for ${slug}`);
+  const chapter = { id: found.id, slug, ...(found.uuid ? { uuid: found.uuid } : {}) };
+  /* Segments do not make a take live (§4.2). */
+  const liveSegments = chapterAudioExists(root, slug)
+    ? await readJsonTolerant<TakeSegmentsView>(livePartPath(root, slug, 'segments'))
+    : null;
+  return {
+    chapter,
+    chapters: () => chapterRefs(bookDir, chapter),
+    liveSegments,
+    row: liveRowOf(entry, liveSegments),
+  };
+}
+
+/** `rejected`: recorded. `none`: there is no previous take to restore.
+    `gone`: the entry names neither the live take nor anything still pending.
+    `restore-failed`: the audio step threw before the previous take was live.
+    `file` is `revisions.json` after. */
+export type RejectTakeResult =
+  | { kind: 'rejected' | 'none' | 'gone'; file: RevisionsFile }
+  | { kind: 'restore-failed'; error: unknown };
+
+/** REJECT — the previous take wins (§5.A "Reject", "Retry recognition"), inside
+    the caller's `withBookOp` span, over a slug the caller has settled
+    (`reconcileSlug`). `entry` is the pending entry as read BEFORE that. The B
+    row runs `restoreTake` and then records `rejected`; the A row only records,
+    its audio step having run already (H17); any other live take moves and
+    records nothing. A restore that failed after the previous take became live
+    (a parked stamp error) and a failed record both throw with nothing recorded:
+    the retry takes the A row. */
+export async function rejectTake(
+  handle: AnyBookHandle,
+  slug: string,
+  entry: StoredRevision,
+): Promise<RejectTakeResult> {
+  assertHeld(handle, 'rejectTake');
+  const { bookDir } = handle;
+  const { chapters, row } = await liveTakeOfEntry(handle, slug, entry);
+  const unrecorded = async (kind: 'none' | 'gone'): Promise<RejectTakeResult> => ({
+    kind,
+    file: await readRevisions(bookDir, await chapters()),
+  });
+  if (row === 'other') return unrecorded('gone');
+  if (row === 'B') {
+    let restored = false;
+    try {
+      const outcome = await restoreTake(handle, slug, { promotion: false, onRestored: () => (restored = true) });
+      if (outcome === 'none') return unrecorded('none');
+    } catch (error) {
+      if (restored) throw error;
+      return { kind: 'restore-failed', error };
+    }
+  }
+  const commit = await commitRevisionOp(bookDir, await chapters(), 'reject', entry.id);
+  if (commit.kind === 'gone') {
+    console.warn(`[take] ${slug}: reject ${entry.id} was not recorded; the entry is gone`);
+  }
+  return { kind: commit.kind === 'gone' ? 'gone' : 'rejected', file: commit.file };
 }
 
 /** `accepted`: recorded. `converged`: a reject's audio step had already run, so
@@ -2572,17 +2580,7 @@ export async function acceptTake(
   assertHeld(handle, 'acceptTake');
   const { bookDir } = handle;
   const root = audioDir(bookDir);
-  const state = await readBookStateOrThrow(bookDir);
-  const found = state?.chapters.find((c) => c.slug === slug) as { id: number; uuid?: string } | undefined;
-  if (!found) throw new Error(`[take] state.json names no chapter for ${slug}`);
-  const chapter = { id: found.id, slug, ...(found.uuid ? { uuid: found.uuid } : {}) };
-  const chapters = () => chapterRefs(bookDir, chapter);
-  /* Segments do not make a take live (§4.2). */
-  const liveSegments = chapterAudioExists(root, slug)
-    ? await readJsonTolerant<TakeSegmentsView>(livePartPath(root, slug, 'segments'))
-    : null;
-
-  const row = liveRowOf(entry, liveSegments);
+  const { chapter, chapters, liveSegments, row } = await liveTakeOfEntry(handle, slug, entry);
   if (row === 'other') return { kind: 'gone', file: await readRevisions(bookDir, await chapters()) };
   if (row === 'A') {
     const commit = await commitRevisionOp(bookDir, await chapters(), 'reject', revisionId);

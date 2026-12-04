@@ -636,8 +636,8 @@ describe('chapter-audio router', () => {
          logged" it.each, "409s when a generation is in flight for the book",
          and "409s (not 404) for an INVALID chapter id while a generation is
          in flight — the busy check runs first". The shared audio functions
-         (acceptPreviousAudio / restorePreviousAudio) keep equivalent coverage
-         through restore-unrecorded, below. */
+         behaviours keep equivalent coverage through restore-unrecorded, below,
+         and the take module's own tests. */
       it.each([
         ['delete', '/audio/previous'],
         ['post', '/audio/previous/restore'],
@@ -676,7 +676,34 @@ describe('chapter-audio router', () => {
         const restored = JSON.parse(readFileSync(join(audioRoot, `${SLUG}.segments.json`), 'utf8'));
         expect(restored.takeId).toMatch(/^[a-z2-7]{16}$/);
       });
-      describe('#4319 state.json stays at the take that is live (no re-stamp from a take this request deletes)', () => {
+      it('#4321: restores an m4a take under its own extension and stamps state.json from it', async () => {
+        const statePath = join(bookDir, '.audiobook', 'state.json');
+        const original = readFileSync(statePath, 'utf8');
+        resetAudio();
+        const m4a = (fill: number) => Buffer.concat([Buffer.from([0, 0, 0, 0x20]), Buffer.from('ftypM4A '), Buffer.alloc(64, fill)]);
+        writeFileSync(join(audioRoot, `${SLUG}.m4a`), m4a(0x41));
+        writeFileSync(join(audioRoot, `${SLUG}.previous.m4a`), m4a(0x42));
+        writePreviousSegments();
+        try {
+          const res = await request(app).post(RU());
+          expect(res.status).toBe(204);
+          expect(readFileSync(join(audioRoot, `${SLUG}.m4a`)).equals(m4a(0x42))).toBe(true);
+          expect(existsSync(join(audioRoot, `${SLUG}.mp3`))).toBe(false);
+          expect(existsSync(join(audioRoot, `${SLUG}.previous.m4a`))).toBe(false);
+          const restored = JSON.parse(readFileSync(join(audioRoot, `${SLUG}.segments.json`), 'utf8'));
+          expect(JSON.parse(readFileSync(statePath, 'utf8')).chapters[0]).toMatchObject({
+            audioRenderedAt: restored.synthesizedAt,
+            audioTakeId: restored.takeId,
+            audioModelKey: 'xtts_v2',
+            duration: '00:11',
+          });
+        } finally {
+          writeFileSync(statePath, original);
+          resetAudio();
+          writeChapterSegments(DEFAULT_SEGMENTS);
+        }
+      });
+      describe('#4319 / #4321 state.json describes the take that is live', () => {
         const statePath = () => join(bookDir, '.audiobook', 'state.json');
         const chapterNow = () => JSON.parse(readFileSync(statePath(), 'utf8')).chapters[0] as Record<string, unknown>;
         const liveSegs = () => join(audioRoot, `${SLUG}.segments.json`);
@@ -693,7 +720,7 @@ describe('chapter-audio router', () => {
         });
 
         /* R3-5 (#4321): the migration promotes and stamps the previous take, so
-           the route's own restore finds none. Interim until #5101. */
+           the route's own restore finds none. */
         it('orphan-segments shape (no live audio): the migration restores the previous take and stamps it', async () => {
           resetAudio(); writePreviousMp3(); writePreviousSegments();
           writeFileSync(liveSegs(), JSON.stringify({ durationSec: 20, synthesizedAt: 'T-B', modelKey: 'm-b' }));
@@ -704,7 +731,7 @@ describe('chapter-audio router', () => {
           expect(chapterNow().audioRenderedAt).toBe(JSON.parse(readFileSync(liveSegs(), 'utf8')).synthesizedAt);
         });
 
-        it('deletes audioTakeId from state.json: state never names the take it just deleted', async () => {
+        it('stamps audioTakeId from the restored take: state never names the take it just deleted', async () => {
           const st = JSON.parse(readFileSync(statePath(), 'utf8'));
           st.chapters[0] = { ...st.chapters[0], audioTakeId: 'bbbbbbbbbbbbbbbb' };
           writeFileSync(statePath(), JSON.stringify(st));
@@ -712,7 +739,9 @@ describe('chapter-audio router', () => {
           writeFileSync(liveSegs(), JSON.stringify({ durationSec: 20, synthesizedAt: 'T-B', modelKey: 'm-b', takeId: 'bbbbbbbbbbbbbbbb' }));
           const res = await request(app).post(RU());
           expect(res.status).toBe(204);
-          expect('audioTakeId' in chapterNow()).toBe(false);
+          const restored = JSON.parse(readFileSync(liveSegs(), 'utf8'));
+          expect(restored.takeId).not.toBe('bbbbbbbbbbbbbbbb');
+          expect(chapterNow().audioTakeId).toBe(restored.takeId);
         });
 
         it('404 with no previous take keeps the live take id in state.json: nothing was replaced, so nothing is cleared', async () => {
@@ -726,13 +755,14 @@ describe('chapter-audio router', () => {
           expect(chapterNow().audioTakeId).toBe('bbbbbbbbbbbbbbbb');
         });
 
-        it('a live take about to be replaced is not stamped into state.json first', async () => {
+        it('state.json ends describing the restored take, not the one this request replaced', async () => {
           resetAudio(); writeMp3(); writePreviousMp3(); writePreviousSegments();
           writeFileSync(liveSegs(), JSON.stringify({ durationSec: 20, synthesizedAt: 'T-B', modelKey: 'm-b' }));
-          const before = chapterNow();
           const res = await request(app).post(RU());
           expect(res.status).toBe(204);
-          expect(chapterNow()).toEqual(before);
+          const restored = JSON.parse(readFileSync(liveSegs(), 'utf8'));
+          expect(chapterNow()).toMatchObject({ audioRenderedAt: restored.synthesizedAt, audioModelKey: 'xtts_v2', duration: '00:11' });
+          expect(chapterNow()).not.toHaveProperty('audioQa');
         });
       });
       it('a corrupt live segments.json does not block restore-unrecorded', async () => {

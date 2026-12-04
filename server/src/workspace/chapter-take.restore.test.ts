@@ -1,4 +1,5 @@
-/* #4321 step 3 (#5095) - `restoreTake`, the journalled Reject audio step (spec
+/* #4321 step 3 (#5095) - `restoreTake`, the journalled Reject audio step, and
+   step 9 (#5101) - `rejectTake`, Reject's retry table (spec
    2026-11-13-chapter-take-lifecycle-design.md §5.A "Reject", §4.4; R6-8, R7-7,
    R8-3). WORKSPACE_DIR is pointed at a tempdir BEFORE the modules load
    (paths.ts caches it at import). Real files, real handles, real ffmpeg. */
@@ -9,6 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { RestoreTakeJournal } from './chapter-take.js';
+import type { StoredRevision } from './revisions-store.js';
 
 /* Fault injection, pass-through unless a test arms it.
    - `rename`: a returned error is thrown in the rename's place.
@@ -437,5 +439,163 @@ describe('restoreTake failing before promote has finished', () => {
     await reconcile(book);
     expect(audioFiles(book)).toEqual(before);
     expect(chapterState(book).audioTakeId).toBe(B);
+  });
+});
+
+/* ---- #4321 step 9 (#5101): the equivalents of the Phase 1 restore cases ----- */
+
+describe('restoreTake across a format switch, and over an id-less take', () => {
+  it('a live .m4a is discarded and a .previous.mp3 comes back as .mp3', async () => {
+    const book = seed({ ...takeOf(B, 'live', 'm4a'), ...takeOf(A, 'previous', 'mp3') });
+    await expect(restore(book)).resolves.toBe('restored');
+    expect(audioFiles(book)).toEqual(asLiveA('mp3'));
+  });
+
+  it('never leaves state naming the discarded take: an id-less restored take removes audioTakeId', async () => {
+    const idless = { ...segments(A), takeId: undefined };
+    const book = seed({
+      ...takeOf(B, 'live', 'mp3'),
+      ...takeOf(A, 'previous', 'mp3'),
+      [`${SLUG}.previous.segments.json`]: JSON.stringify(idless),
+    });
+    await restore(book);
+    const state = chapterState(book);
+    expect(state).not.toHaveProperty('audioTakeId');
+    expect(state).toMatchObject({ id: CHAPTER_ID, title: 'One', slug: SLUG, uuid: 'uuid-3', audioRenderedAt: A_AT });
+  });
+});
+
+/* ---- #4321 step 9 (#5101): `rejectTake`, Reject's retry-recognition table --- */
+
+const REVISION_ID = `revision:${CHAPTER_ID}:${B}`;
+
+/** An entry as a Phase 3 commit records it: B live, A previous. */
+const pendingEntry = (over: Partial<StoredRevision> = {}): StoredRevision => ({
+  id: REVISION_ID,
+  chapterId: CHAPTER_ID,
+  characterId: 'narrator',
+  playable: true,
+  hasPreviousAudio: true,
+  segments: [],
+  origin: 'server',
+  chapterUuid: 'uuid-3',
+  renderedAt: B_AT,
+  takeId: B,
+  previousTakeId: A,
+  previousRenderedAt: A_AT,
+  ...over,
+});
+
+const revisionsPath = (book: Seeded): string => join(book.bookDir, '.audiobook', 'revisions.json');
+
+function pend(book: Seeded, entry: StoredRevision): void {
+  writeFileSync(
+    revisionsPath(book),
+    JSON.stringify({
+      schema: 1,
+      fileId: '000000000000001-aaaaaaaa',
+      rev: 1,
+      pending: [entry],
+      dismissed: [],
+      acceptedSelections: {},
+      timeline: {},
+    }),
+  );
+}
+
+const revisions = (book: Seeded) =>
+  JSON.parse(read(revisionsPath(book))) as {
+    pending: Array<{ id: string }>;
+    timeline: Record<string, Array<{ id: string; eventKind: string }>>;
+  };
+
+const rejectWith = (book: Seeded, entry: StoredRevision) => inSpan(book, (h) => take.rejectTake(h, SLUG, entry));
+
+function expectRejected(book: Seeded): void {
+  const file = revisions(book);
+  expect(file.pending).toEqual([]);
+  expect(file.timeline[String(CHAPTER_ID)]).toMatchObject([{ id: REVISION_ID, eventKind: 'rejected' }]);
+}
+
+function expectNothingRecorded(book: Seeded): void {
+  const file = revisions(book);
+  expect(file.pending.map((p) => p.id)).toEqual([REVISION_ID]);
+  expect(file.timeline).toEqual({});
+}
+
+/** The live take with some segments members replaced, `undefined` removing one. */
+const liveWith = (over: Record<string, unknown>): Record<string, string> => ({
+  ...takeOf(A, 'live', 'mp3'),
+  [`${SLUG}.segments.json`]: JSON.stringify({ ...segments(A), ...over }),
+});
+
+describe('rejectTake: the B row', () => {
+  it('restores A, stamps it and records `rejected`', async () => {
+    const book = rejectable();
+    pend(book, pendingEntry());
+    await expect(rejectWith(book, pendingEntry())).resolves.toMatchObject({ kind: 'rejected', file: { pending: [] } });
+    expect(audioFiles(book)).toEqual(asLiveA('mp3'));
+    expectStampedA(book);
+    expectRejected(book);
+  });
+
+  it("answers 'none' and records nothing when there is no previous take", async () => {
+    const book = seed(takeOf(B, 'live', 'mp3'));
+    pend(book, pendingEntry());
+    await expect(rejectWith(book, pendingEntry())).resolves.toMatchObject({ kind: 'none' });
+    expect(audioFiles(book)).toEqual(takeOf(B, 'live', 'mp3'));
+    expectNothingRecorded(book);
+  });
+
+  it("answers 'restore-failed' for a restore that rolled back, recording nothing", async () => {
+    const book = rejectable();
+    pend(book, pendingEntry());
+    faults.rename = refused((from) => from === `${SLUG}.previous.peaks.json`);
+    await expect(rejectWith(book, pendingEntry())).resolves.toMatchObject({ kind: 'restore-failed' });
+    expect(audioFiles(book)).toMatchObject({ ...takeOf(B, 'live', 'mp3'), ...takeOf(A, 'previous', 'mp3') });
+    expectNothingRecorded(book);
+  });
+
+  it('throws a parked stamp error and records nothing; the retry replays and records `rejected`', async () => {
+    const book = rejectable();
+    pend(book, pendingEntry());
+    const error = Object.assign(new Error('injected EACCES'), { code: 'EACCES' });
+    faults.stamp = error;
+    await expect(rejectWith(book, pendingEntry())).rejects.toBe(error);
+    expectNothingRecorded(book);
+    faults.stamp = null;
+    await reconcile(book);
+    await expect(rejectWith(book, pendingEntry())).resolves.toMatchObject({ kind: 'rejected' });
+    expectRejected(book);
+  });
+});
+
+describe('rejectTake: the A row records `rejected` with the audio step already done', () => {
+  it.each([
+    ['the live take id is previousTakeId', {}, {}],
+    ['previousTakeId is null and the live synthesizedAt is previousRenderedAt (R9-4)', { takeId: 'cccccccccccccccc' }, { previousTakeId: null }],
+    ['an entry with no takeId matches previousRenderedAt', {}, { takeId: undefined, previousTakeId: undefined }],
+  ])('when %s', async (_name, live, over) => {
+    const onDisk = liveWith(live);
+    const book = seed(onDisk);
+    pend(book, pendingEntry(over));
+    await expect(rejectWith(book, pendingEntry(over))).resolves.toMatchObject({ kind: 'rejected' });
+    expect(audioFiles(book)).toEqual(onDisk);
+    expectRejected(book);
+  });
+});
+
+describe('rejectTake: any other live take', () => {
+  it.each([
+    ['previousRenderedAt is absent (R10-4)', { synthesizedAt: undefined }, { previousTakeId: null, previousRenderedAt: undefined }],
+    ['previousRenderedAt is null (R10-4)', { synthesizedAt: undefined }, { previousTakeId: null, previousRenderedAt: null }],
+    ['the entry names a previousTakeId, whatever the time', {}, {}],
+  ])('answers gone, moving and recording nothing, when %s', async (_name, live, over) => {
+    const onDisk = { ...liveWith({ takeId: 'cccccccccccccccc', ...live }), ...takeOf(A, 'previous', 'mp3') };
+    const book = seed(onDisk);
+    pend(book, pendingEntry(over));
+    await expect(rejectWith(book, pendingEntry(over))).resolves.toMatchObject({ kind: 'gone' });
+    expect(audioFiles(book)).toEqual(onDisk);
+    expectNothingRecorded(book);
   });
 });

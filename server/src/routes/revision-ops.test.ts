@@ -3,7 +3,7 @@
    isGenerationActive is needed); atomic-rename.js is wrapped so a test can fail
    the .previous → live rename; the store's two lock-taking entry points are
    wrapped so a test can inject a lock timeout. */
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,8 +11,10 @@ import express, { type Express } from 'express';
 import request from 'supertest';
 import { spawnSync } from 'node:child_process';
 
-const { busy, failRestore, failMigrate, failStateWrite, failRevisionsWrite, unlinkGate } = vi.hoisted(() => ({
+const { busy, failRestore, failMigrate, failStateWrite, failRevisionsWrite, unlinkGate, decodes } = vi.hoisted(() => ({
   busy: { value: false },
+  /* Every ffmpeg full decode spawned, by its input path. */
+  decodes: [] as string[],
   failRestore: { value: false },
   /* #4339 I6: fail the migration's wrong-extension rename with a path-bearing fs error. */
   failMigrate: { value: false },
@@ -29,6 +31,16 @@ const { busy, failRestore, failMigrate, failStateWrite, failRevisionsWrite, unli
 }));
 
 vi.mock('./generation.js', () => ({ isGenerationActive: () => busy.value }));
+/* `decodeDurationSec` is called from inside its own module, so the decoder seam
+   is the ffmpeg process it spawns. */
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  const spawn = ((command: string, args: readonly string[], options: object) => {
+    if (command === 'ffmpeg' && args.includes('null')) decodes.push(String(args[args.indexOf('-i') + 1]));
+    return actual.spawn(command, args, options);
+  }) as typeof actual.spawn;
+  return { ...actual, spawn, default: { ...actual, spawn } };
+});
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs/promises')>();
   return {
@@ -524,9 +536,8 @@ describe('POST …/revisions/:revisionId/reject', () => {
     expect(disk().rev).toBe(3);
   });
 
-  /* R3-5 (#4321): after a failed reject the next entry's migration promotes the
-     previous take. Interim until Reject goes through `restoreTake` (#5101). */
-  it('restore throws → 500 restore_failed; accept fails while the take cannot move; a retry promotes it', async () => {
+  /* H1 (#4321): a restore that cannot finish rolls back, so both takes stand. */
+  it('restore throws → 500 restore_failed with both takes where they were; the retry restores', async () => {
     writeFileSync(live(), 'LIVE');
     writeFileSync(prev(), 'PREV');
     seed([entry(1, 'r1')]);
@@ -535,17 +546,12 @@ describe('POST …/revisions/:revisionId/reject', () => {
     expect(failed.status).toBe(500);
     expect(failed.body.error).toBe('restore_failed');
     expect(disk().rev).toBe(3);
-    expect(existsSync(live())).toBe(false);
+    expect(readFileSync(live(), 'utf8')).toBe('LIVE');
     expect(readFileSync(prev(), 'utf8')).toBe('PREV');
-
-    const refused = await accept('r1');
-    expect(refused.status).toBe(500);
-    expect(readFileSync(prev(), 'utf8')).toBe('PREV');
-    expect(disk().pending).toHaveLength(1);
 
     failRestore.value = false;
     const retried = await reject('r1');
-    expect(retried.status).toBe(409);
+    expect(retried.status).toBe(200);
     expect(readFileSync(live(), 'utf8')).toBe('PREV');
     expect(existsSync(prev())).toBe(false);
   });
@@ -599,12 +605,15 @@ async function secondOpQueued() {
   });
 }
 
+/* A reject's unlink of the live take it discarded, after its renames and stamp. */
+const isLiveDiscard = (p: string) => /01-one\.discard-[a-z2-7]{16}\.live\.mp3$/.test(p);
+
 describe('accept / reject on one chapter are serialised (#3400)', () => {
   it('reject mid-restore, then accept: accept answers 404 after the reject lands; the restored take survives; one timeline entry', async () => {
     writeFileSync(live(), 'LIVE');
     writeFileSync(prev(), 'PREV');
     seed([entry(1, 'r1')]);
-    const gate = parkUnlink((p) => p.endsWith('01-one.mp3'));
+    const gate = parkUnlink(isLiveDiscard);
     const rejecting = reject('r1').then((r) => r);
     await gate.hit;
     const accepting = accept('r1').then((r) => r);
@@ -647,7 +656,7 @@ describe('accept / reject on one chapter are serialised (#3400)', () => {
     writeFileSync(live(), 'LIVE');
     writeFileSync(prev(), 'PREV');
     seed([entry(1, 'r1')]);
-    const gate = parkUnlink((p) => p.endsWith('01-one.mp3'));
+    const gate = parkUnlink(isLiveDiscard);
     const first = reject('r1').then((r) => r);
     await gate.hit;
     const second = reject('r1').then((r) => r);
@@ -689,7 +698,7 @@ describe('accept / reject on one chapter are serialised (#3400)', () => {
     writeFileSync(live('02-two'), 'LIVE2');
     writeFileSync(prev('02-two'), 'PREV2');
     seed([entry(1, 'r1'), entry(2, 'r2')]);
-    const gate = parkUnlink((p) => p.endsWith('01-one.mp3'));
+    const gate = parkUnlink(isLiveDiscard);
     const parked = reject('r1').then((r) => r);
     await gate.hit;
     const other = reject('r2').then((r) => r);
@@ -800,7 +809,7 @@ const seg = (slug = '01-one') => join(audioRoot, `${slug}.segments.json`);
 const prevSeg = (slug = '01-one') => join(audioRoot, `${slug}.previous.segments.json`);
 
 describe('lazy migration at Accept / Reject (#4339)', () => {
-  it('I4: Reject on a legacy chapter mints an id into .previous.segments.json and does not re-stamp state.json from the take it deletes', async () => {
+  it('I4: Reject on a legacy chapter mints an id into .previous.segments.json and stamps state.json from the restored take, never the one it deletes', async () => {
     patchChapter({ audioRenderedAt: 'T-A', duration: '00:10', audioQa: { score: 0.9 } });
     writeFileSync(live(), MP3_BYTES);
     writeFileSync(seg(), JSON.stringify({ durationSec: 20, synthesizedAt: 'T-B' }));
@@ -816,16 +825,14 @@ describe('lazy migration at Accept / Reject (#4339)', () => {
     expect(restored.synthesizedAt).toBe('T-A');
     expect(restored.takeId).toMatch(/^[a-z2-7]{16}$/);
     expect(existsSync(prevSeg())).toBe(false);
-    /* Phase 1 restores without stamping (that is Phase 3): state.json is exactly
-       what main leaves, never a take (B) that this very request deletes. */
     const ch = chapterNow();
     expect(ch.audioRenderedAt).toBe('T-A');
-    expect(ch.audioQa).toEqual({ score: 0.9 });
-    expect(ch.duration).toBe('00:10');
-    expect('audioTakeId' in ch).toBe(false);
+    expect(ch).not.toHaveProperty('audioQa');
+    expect(ch.duration).toBe('00:09');
+    expect(ch.audioTakeId).toBe(restored.takeId);
   });
 
-  it('Reject deletes audioTakeId from state.json: state never names the take it just deleted', async () => {
+  it('Reject stamps audioTakeId from the restored take: state never names the take it just deleted', async () => {
     patchChapter({ audioRenderedAt: 'T-B', duration: '00:20', audioTakeId: 'bbbbbbbbbbbbbbbb' });
     writeFileSync(live(), MP3_BYTES);
     writeFileSync(seg(), JSON.stringify({ durationSec: 20, synthesizedAt: 'T-B', takeId: 'bbbbbbbbbbbbbbbb' }));
@@ -837,11 +844,11 @@ describe('lazy migration at Accept / Reject (#4339)', () => {
 
     expect(res.status).toBe(200);
     expect(JSON.parse(readFileSync(seg(), 'utf8')).takeId).toBe('aaaaaaaaaaaaaaaa');
-    expect('audioTakeId' in chapterNow()).toBe(false);
+    expect(chapterNow().audioTakeId).toBe('aaaaaaaaaaaaaaaa');
   });
 
-  /* R3-5 (#4321): the migration promotes and stamps; the Phase 1 reject then
-     finds no previous take. Interim until #5101 moves Reject to `restoreTake`. */
+  /* R3-5 (#4321): the migration promotes and stamps, so the reject's own restore
+     finds no previous take. */
   it('Reject in the orphan-segments shape (no live audio): the migration restores the previous take and stamps it', async () => {
     patchChapter({ audioRenderedAt: 'T-A', duration: '0:12', audioQa: { score: 0.9 } });
     writeFileSync(seg(), JSON.stringify({ durationSec: 20, synthesizedAt: 'T-B' }));
@@ -962,5 +969,166 @@ describe('lazy migration at Accept / Reject (#4339)', () => {
     const res = await accept('r1');
     expect(res.status).toBe(500);
     expect(JSON.stringify(res.body)).not.toContain('SECRET-WORKSPACE');
+  });
+});
+
+/* #4321 step 9 (#5101) — Reject chooses its row from the live segments
+   (`rejectTake`) and restores through `restoreTake`. */
+describe('POST …/revisions/:revisionId/reject: the retry table (#4321)', () => {
+  const B = 'bbbbbbbbbbbbbbbb';
+  const A = 'aaaaaaaaaaaaaaaa';
+  const B_AT = '2026-02-02T00:00:00.000Z';
+  const A_AT = '2026-01-01T00:00:00.000Z';
+  let originalState = '';
+  beforeEach(() => {
+    originalState = readFileSync(statePath(), 'utf8');
+    patchChapter({ audioRenderedAt: B_AT, duration: '00:20', audioTakeId: B });
+    decodes.length = 0;
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    writeFileSync(statePath(), originalState);
+    vi.restoreAllMocks();
+  });
+
+  const takeEntry = (over: Record<string, unknown> = {}) => ({
+    ...entry(1, 'r1'),
+    renderedAt: B_AT,
+    takeId: B,
+    previousTakeId: A,
+    previousRenderedAt: A_AT,
+    ...over,
+  });
+  const segmentsJson = (durationSec: number, synthesizedAt?: string, takeId?: string) =>
+    JSON.stringify({ durationSec, synthesizedAt, takeId });
+  /** B live over A previous, as real audio of 2 s and 1 s. */
+  function twoTakes(
+    b: { at?: string; id?: string } = { at: B_AT, id: B },
+    a: { at?: string; id?: string } = { at: A_AT, id: A },
+  ): void {
+    writeRealMp3(live(), 2);
+    writeFileSync(seg(), segmentsJson(2, b.at, b.id));
+    writeRealMp3(prev(), 1);
+    writeFileSync(prevSeg(), segmentsJson(1, a.at, a.id));
+  }
+  const liveSegmentsNow = () => JSON.parse(readFileSync(seg(), 'utf8'));
+
+  function expectRejected(res: { status: number; body: { pending: unknown[] } }): void {
+    expect(res.status).toBe(200);
+    expect(res.body.pending).toEqual([]);
+    expect(disk().timeline['1']).toMatchObject([{ id: 'r1', eventKind: 'rejected' }]);
+  }
+  function expectGone(res: { status: number; body: { error?: string } }): void {
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('revision_gone');
+    expect(disk().pending).toHaveLength(1);
+    expect(disk().timeline).toEqual({});
+  }
+
+  /** A reject whose audio step and stamp land and whose record fails. */
+  async function rejectWithFailedRecord(): Promise<void> {
+    failRevisionsWrite.value = true;
+    const { FS_FAILURE_REQUEST_ERROR } = await import('../workspace/file-lock.js');
+    const failed = await reject('r1');
+    failRevisionsWrite.value = false;
+    expect(failed.status).toBe(500);
+    expect(failed.body).toEqual({ error: FS_FAILURE_REQUEST_ERROR });
+    expect(failed.text).not.toContain('SECRET-WORKSPACE');
+    expect(disk().pending).toHaveLength(1);
+    expect(disk().timeline).toEqual({});
+    expect(existsSync(prev())).toBe(false);
+  }
+
+  it('H17: a failed record is retried and commits `rejected`; a stale audioTakeId changes neither pick', async () => {
+    twoTakes();
+    patchChapter({ audioTakeId: A }); // stale before the first reject: B is live
+    seed([takeEntry()]);
+
+    await rejectWithFailedRecord();
+    expect(liveSegmentsNow().takeId).toBe(A);
+    expect(chapterNow().audioRenderedAt).toBe(A_AT);
+
+    patchChapter({ audioTakeId: B }); // stale before the retry: A is live
+    expectRejected(await reject('r1'));
+    expect(liveSegmentsNow().takeId).toBe(A);
+  });
+
+  it('R9-4: previousTakeId null, the restored take minted a fresh id: the retry commits `rejected` by time', async () => {
+    twoTakes({ at: B_AT, id: B }, { at: A_AT });
+    seed([takeEntry({ previousTakeId: null })]);
+
+    await rejectWithFailedRecord();
+    expect(liveSegmentsNow().takeId).toMatch(/^[a-z2-7]{16}$/);
+
+    expectRejected(await reject('r1'));
+  });
+
+  /* The entry carries no `renderedAt`: one that did would stop matching a take
+     with no time, and the retry would not find it at all. */
+  it('R10-4: no synthesizedAt and no previousRenderedAt: the retry answers revision_gone and records nothing', async () => {
+    twoTakes({ at: B_AT, id: B }, {});
+    seed([takeEntry({ renderedAt: undefined, previousTakeId: null, previousRenderedAt: undefined })]);
+
+    await rejectWithFailedRecord();
+
+    expectGone(await reject('r1'));
+  });
+
+  it('any other live take answers revision_gone, moving and recording nothing', async () => {
+    twoTakes({ at: B_AT, id: 'cccccccccccccccc' });
+    seed([takeEntry()]);
+
+    expectGone(await reject('r1'));
+    expect(liveSegmentsNow().takeId).toBe('cccccccccccccccc');
+    expect(existsSync(prev())).toBe(true);
+  });
+
+  it('a parked stamp error answers the curated 500 and records nothing; the retry commits `rejected`', async () => {
+    twoTakes();
+    seed([takeEntry()]);
+    failStateWrite.value = true;
+    const { FS_FAILURE_REQUEST_ERROR } = await import('../workspace/file-lock.js');
+    const failed = await reject('r1');
+    failStateWrite.value = false;
+    expect(failed.status).toBe(500);
+    expect(failed.body).toEqual({ error: FS_FAILURE_REQUEST_ERROR });
+    expect(disk().pending).toHaveLength(1);
+    expect(disk().timeline).toEqual({});
+
+    expectRejected(await reject('r1'));
+    expect(chapterNow().audioRenderedAt).toBe(A_AT);
+  });
+
+  it('(i) an entry with no takeId whose renderedAt is the live synthesizedAt: restores A and records `rejected`', async () => {
+    twoTakes({ at: B_AT, id: 'cccccccccccccccc' });
+    seed([{ ...entry(1, 'r1'), renderedAt: B_AT }]);
+
+    expectRejected(await reject('r1'));
+    expect(liveSegmentsNow().takeId).toBe(A);
+  });
+
+  it('(ii) an entry with no stamps at all: restores', async () => {
+    twoTakes({ at: B_AT, id: 'cccccccccccccccc' });
+    seed([legacyEntry(1)]);
+
+    const res = await reject('revision:1:narrator');
+
+    expect(res.status).toBe(200);
+    expect(res.body.timeline['1']).toMatchObject([{ id: 'revision:1:narrator', eventKind: 'rejected' }]);
+    expect(liveSegmentsNow().takeId).toBe(A);
+  });
+
+  it('leaves nothing for the next boot to decode (PR #4390)', async () => {
+    twoTakes();
+    seed([takeEntry()]);
+    expectRejected(await reject('r1'));
+    const { fsckAllBooks } = await import('../workspace/fsck-orphan-audio.js');
+    decodes.length = 0;
+
+    await fsckAllBooks();
+
+    expect(decodes.filter((p) => p.includes('01-one'))).toEqual([]);
+    expect(chapterNow().audioRenderedAt).toBe(liveSegmentsNow().synthesizedAt);
   });
 });
