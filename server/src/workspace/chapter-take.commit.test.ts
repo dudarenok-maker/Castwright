@@ -400,6 +400,9 @@ describe('commitTake - the committed take', () => {
           newDuration: '01:05',
           chapterUuid: 'uuid-3',
           renderedAt: NEW_AT,
+          takeId: staged.takeId,
+          previousTakeId: B,
+          previousRenderedAt: LIVE_AT,
           origin: 'server',
         }),
       ]);
@@ -494,7 +497,15 @@ describe('commitTake - what becomes previous', () => {
     expect(Object.values(after)).not.toContain(before[`${SLUG}.mp3`]);
     expect(json(book, `${SLUG}.segments.json`).takeId).toBe(staged.takeId);
     expect(names(book.audio, '.discard-')).toEqual([]);
-    expect(pending(book)).toEqual([expect.objectContaining({ id: `revision:${CHAPTER_ID}:${staged.takeId}` })]);
+    expect(pending(book)).toEqual([
+      expect.objectContaining({
+        id: `revision:${CHAPTER_ID}:${staged.takeId}`,
+        takeId: staged.takeId,
+        /* The take that stayed previous, not the discarded live one. */
+        previousTakeId: A,
+        previousRenderedAt: PREV_AT,
+      }),
+    ]);
   });
 
   it.each([

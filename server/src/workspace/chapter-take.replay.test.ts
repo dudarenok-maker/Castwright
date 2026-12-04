@@ -958,7 +958,8 @@ describe('replay of a chain (R9-3, E10)', () => {
 
     expect(names(book.audio, '.take-journal.')).toEqual([]);
     expect(existsSync(join(book.audio, oneName))).toBe(false);
-    expect(faults.revisions.filter((v) => v.includes(first.takeId))).toEqual([]);
+    /* J1's own entry is never written; J2's entry names J1's take as its previous one. */
+    expect(faults.revisions.filter((v) => v.includes(entryId(first.takeId)))).toEqual([]);
     expect(pending(book).map((p) => p.id)).toEqual([entryId(next.takeId)]);
     expect(chapterState(book).audioTakeId).toBe(next.takeId);
     expect(orphaned(book)).toEqual({});

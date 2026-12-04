@@ -53,6 +53,10 @@ export interface StoredRevision {
   /** Identity of the chapter this entry was recorded for (chapter `uuid`, which survives renumbering) and of the render it pairs with (`audioRenderedAt`). Stamped by finalize; absent on legacy entries. Checked by entryMatchesChapter. */
   chapterUuid?: string;
   renderedAt?: string;
+  /** E6 — the take this entry's render committed (B), the take that became previous (A) and A's `synthesizedAt`, from the commit journal's `entry`. Absent on older entries (never backfilled); the `previous*` pair is null when A had no id or no time. */
+  takeId?: string;
+  previousTakeId?: string | null;
+  previousRenderedAt?: string | null;
   /** Plan 286 OD20 — a legacy entry the old client never flipped (stuck "Rendering…"), surfaced because the previous take (.previous.<ext>) exists. Its A side is the take kept before the chapter's last render, which may not be the take this entry was recorded against. */
   recovered?: true;
 }
@@ -118,6 +122,16 @@ function isObj(v: unknown): v is Record<string, unknown> {
 
 const EVENT_KINDS = new Set(['accepted', 'rejected', 'rolled-back']);
 
+/** A copy of a stored entry without any take field of the wrong type. */
+function withValidTakeFields(e: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...e };
+  if (typeof out.takeId !== 'string') delete out.takeId;
+  for (const key of ['previousTakeId', 'previousRenderedAt'] as const) {
+    if (typeof out[key] !== 'string' && out[key] !== null) delete out[key];
+  }
+  return out;
+}
+
 /** Pure. Never writes. `previousExists(chapterId)` answers whether
     the previous take (`.previous.<ext>`) exists for that chapter. Rules (spec §1):
     drop the legacy `drift` copy; default missing fields; keep a legacy
@@ -151,7 +165,7 @@ export function normaliseRevisions(
     if (recovered && held && !held.recovered) continue;
     byChapter.delete(e.chapterId);
     byChapter.set(e.chapterId, {
-      ...(e as unknown as StoredRevision),
+      ...(withValidTakeFields(e) as unknown as StoredRevision),
       segments: Array.isArray(e.segments) ? e.segments : [],
       playable: true,
       hasPreviousAudio: typeof e.hasPreviousAudio === 'boolean' ? e.hasPreviousAudio : true,
@@ -194,12 +208,15 @@ export function normaliseRevisions(
     whose drop failed (best-effort) the id can name a DIFFERENT chapter, or the same chapter re-rendered
     (a merge survivor), whose `.previous.*` is not the A side this entry was recorded against. An entry
     that carries identity stamps is therefore honoured only while the chapter at its id still has the
-    same uuid AND render stamp. A legacy / client-written entry carries neither stamp and is kept
+    same uuid AND a render stamp of one of the entry's two takes: `renderedAt`, or `previousRenderedAt`
+    when present (E6: a Reject that restored the previous take but failed its own write must still
+    find the entry on retry). A legacy / client-written entry carries neither stamp and is kept
     (nothing to compare against; its behaviour is unchanged). */
 export function entryMatchesChapter(entry: StoredRevision, chapter: ChapterRef): boolean {
   if (entry.chapterUuid !== undefined && chapter.uuid !== entry.chapterUuid) return false;
-  if (entry.renderedAt !== undefined && chapter.audioRenderedAt !== entry.renderedAt) return false;
-  return true;
+  if (entry.renderedAt === undefined || chapter.audioRenderedAt === entry.renderedAt) return true;
+  /* Only a present time can match: both sides absent is not the previous take. */
+  return typeof entry.previousRenderedAt === 'string' && chapter.audioRenderedAt === entry.previousRenderedAt;
 }
 
 export function toRevisionsState(bookId: string, file: RevisionsFile): RevisionsState {

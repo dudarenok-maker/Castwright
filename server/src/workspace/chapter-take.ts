@@ -1526,8 +1526,17 @@ export async function applyReview(input: {
   review: TakeReviewRequest;
   /** `null`: nothing became previous, so there is nothing to review.
       `renderedAt` is what state.json's `audioRenderedAt` carries for the new
-      take. */
-  entry: { id: string; oldDuration: string; newDuration: string; renderedAt: string } | null;
+      take; the take ids and the previous take's time are the commit journal's
+      (E6). */
+  entry: {
+    id: string;
+    oldDuration: string;
+    newDuration: string;
+    renderedAt: string;
+    takeId?: string;
+    previousTakeId?: string | null;
+    previousRenderedAt?: string | null;
+  } | null;
   /** The store's chapter list, read inside the swallow. */
   chapters: () => readonly ChapterRef[] | Promise<readonly ChapterRef[]>;
 }): Promise<ReviewOutcome | undefined> {
@@ -1553,6 +1562,9 @@ export async function applyReview(input: {
            entry act on whichever chapter later inherits the id. */
         ...(chapter.uuid ? { chapterUuid: chapter.uuid } : {}),
         renderedAt: entry.renderedAt,
+        takeId: entry.takeId,
+        previousTakeId: entry.previousTakeId,
+        previousRenderedAt: entry.previousRenderedAt,
       });
       return 'recorded';
     }
@@ -2147,7 +2159,7 @@ async function recordInstalledTake(
           id: `revision:${chapter.id}:${journal.newTakeId}`,
           oldDuration: journal.oldDuration,
           newDuration: journal.newDuration,
-          renderedAt: entry.renderedAt,
+          ...entry,
         }
       : null,
     chapters,
