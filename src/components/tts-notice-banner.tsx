@@ -42,6 +42,12 @@ export function asrLoadFailureText(model: string): string {
   return `The Whisper model "${model}" could not be loaded, so nothing can be transcribed with it. The name may be wrong, the model may not be downloaded yet, or the network may be down. Check "Content-QA (Whisper) model" (qa.asr.model) in Advanced Configuration; if you change it, restart the voice engine. Chapters still render, without the transcript check.`;
 }
 
+/* #2131 — the same failure, worded for the line under the model setting itself.
+   Same limits on what it may claim as the banner copy above. */
+export function asrLoadFailureRowText(model: string): string {
+  return `The voice engine could not load "${model}", set in "Content-QA (Whisper) model" (qa.asr.model). The name may be wrong, the model may not be downloaded yet, or the network may be down. Nothing can be transcribed with it until it loads; if you change it, restart the voice engine. Chapters still render, without the transcript check.`;
+}
+
 interface TtsNoticeBannerProps {
   /** "Analyzer unloaded to free VRAM for TTS." — emerald info line. */
   evictionNotice: string | null;

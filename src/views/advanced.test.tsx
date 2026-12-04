@@ -10,7 +10,8 @@ import { configSlice, fetchConfig } from '../store/config-slice';
 import { uiSlice } from '../store/ui-slice';
 import { notificationsSlice } from '../store/notifications-slice';
 import { accountSlice, fetchAccountSettings, fetchAnalyzerCatalog } from '../store/account-slice';
-import { AdvancedView } from './advanced';
+import { AdvancedView, asrModelLoadFailed } from './advanced';
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router';
 import { api } from '../lib/api';
 import type { AnalyzerCatalog, ConfigResponse, GpuDevicesResponse, UserSettings } from '../lib/types';
 import { allKnobDescriptors } from '../../server/src/config/descriptors';
@@ -1264,5 +1265,115 @@ describe('AdvancedView — persona engine row (analyzer-engine picker)', () => {
     await waitFor(() =>
       expect([...select.options].map((o) => o.value)).toEqual(['local', 'gemini', 'openai:lab::qwen3-30b']),
     );
+  });
+});
+
+/* ── #2131 — Whisper model load failure on the qa.asr.model row ───────────── */
+
+describe('asrModelLoadFailed (#2131)', () => {
+  it.each<[string, string | null, boolean]>([
+    ['basee', 'basee', true],
+    [' basee ', 'basee', true],
+    ['', 'base', true],
+    ['base', 'basee', false],
+    ['Basee', 'basee', false],
+    ['basee', null, false],
+  ])('effective %j against failed %j is %s', (effective, failed, expected) => {
+    expect(asrModelLoadFailed(effective, failed)).toBe(expected);
+  });
+});
+
+describe('AdvancedView — Whisper model load warning (#2131)', () => {
+  const WARNING_ID = 'knob-warning-qa.asr.model';
+
+  /* Two real registry rows holding the same value, so "only the model row" is
+     a claim about the key and not about which value matched. */
+  function asrConfig(model: string): ConfigResponse {
+    const keys = ['qa.asr.model', 'qa.asr.computeType'];
+    return {
+      ...FIXTURE_CONFIG,
+      groups: [{ id: 'qa', label: 'QA gates', help: 'QA.', risk: 'low', collapsedByDefault: false }],
+      descriptors: keys.map((key) => ({
+        ...allKnobDescriptors().find((d) => d.key === key)!,
+        group: 'qa',
+      })),
+      values: Object.fromEntries(
+        keys.map((key) => [
+          key,
+          { key, effective: model, source: 'override' as const, locked: false, overridden: true },
+        ]),
+      ),
+    };
+  }
+
+  function renderInRouter(context: unknown) {
+    return render(
+      <Provider store={makeStore()}>
+        <MemoryRouter>
+          <Routes>
+            <Route element={<Outlet context={context} />}>
+              <Route path="/" element={<AdvancedView />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+  }
+
+  const asrContext = (asr: Record<string, unknown>) => ({ ttsLifecycle: { asr } });
+
+  /* The warning is decided in the same render that puts the row on screen. */
+  const findRowLabel = () => screen.findByText('Content-QA (Whisper) model');
+
+  it('shows the warning on the qa.asr.model row and on no other row', async () => {
+    mockGetConfig.mockResolvedValue(asrConfig('basee'));
+    renderInRouter(asrContext({ loadFailedModel: 'basee' }));
+    await findRowLabel();
+    const line = screen.getByTestId(WARNING_ID);
+    expect(screen.getAllByTestId(/^knob-warning-/)).toEqual([line]);
+  });
+
+  it('words the warning to the copy contract', async () => {
+    mockGetConfig.mockResolvedValue(asrConfig('basee'));
+    renderInRouter(asrContext({ loadFailedModel: 'basee' }));
+    await findRowLabel();
+    const line = screen.getByTestId(WARNING_ID);
+    expect(line).toHaveTextContent('"basee"');
+    expect(line).toHaveTextContent('"Content-QA (Whisper) model" (qa.asr.model)');
+    expect(line).toHaveTextContent('may not be downloaded yet');
+    expect(line).toHaveTextContent('network may be down');
+    expect(line).toHaveTextContent('Chapters still render, without the transcript check.');
+    expect(line.textContent).not.toMatch(/misspel|typo|speech checks are off/i);
+  });
+
+  it('keeps the warning when the banner row was dismissed', async () => {
+    mockGetConfig.mockResolvedValue(asrConfig('basee'));
+    renderInRouter(asrContext({ loadFailedModel: 'basee', loadFailureToShow: null }));
+    await findRowLabel();
+    expect(screen.getByTestId(WARNING_ID)).toBeInTheDocument();
+  });
+
+  it('shows no warning when the field no longer holds the failed name', async () => {
+    mockGetConfig.mockResolvedValue(asrConfig('base'));
+    renderInRouter(asrContext({ loadFailedModel: 'basee' }));
+    await findRowLabel();
+    expect(screen.queryByTestId(WARNING_ID)).not.toBeInTheDocument();
+  });
+
+  it('renders without a warning when mounted bare, outside a router', async () => {
+    mockGetConfig.mockResolvedValue(asrConfig('basee'));
+    renderView();
+    expect(await findRowLabel()).toBeInTheDocument();
+    expect(screen.queryByTestId(WARNING_ID)).not.toBeInTheDocument();
+  });
+
+  it.each<[string, unknown]>([
+    ['an empty context', {}],
+    ['a lifecycle without asr', { ttsLifecycle: {} }],
+  ])('renders without a warning inside a router with %s', async (_name, context) => {
+    mockGetConfig.mockResolvedValue(asrConfig('basee'));
+    renderInRouter(context);
+    expect(await findRowLabel()).toBeInTheDocument();
+    expect(screen.queryByTestId(WARNING_ID)).not.toBeInTheDocument();
   });
 });
