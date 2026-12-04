@@ -814,7 +814,7 @@ describe('voice-override-linked racing a "Not the same character" (#4109 pass 5)
     const marked = await markApart(alias.id);
     expect(marked.status, JSON.stringify(marked.body)).toBe(200);
     const aliasBefore = readRow(alias.title);
-    expect(aliasBefore.notLinkedTo).toEqual([{ bookId: bookOneId, characterId: 'wren' }]);
+    expect(aliasBefore.notLinkedTo).toEqual([{ bookId: bookOneId, characterId: 'wren', origin: 'user' }]);
     release();
     await holder;
     const res = await pending;

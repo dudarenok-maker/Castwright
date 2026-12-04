@@ -1,0 +1,28 @@
+# PATH-scoped run: %USERPROFILE%\AppData\Local\Temp\ffmpeg44-4930-20261129-032713\ffmpeg-4.4.1-essentials_build\bin first on PATH (this process only)
+> where.exe ffmpeg
+%USERPROFILE%\AppData\Local\Temp\ffmpeg44-4930-20261129-032713\ffmpeg-4.4.1-essentials_build\bin\ffmpeg.exe
+%USERPROFILE%\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.1.1-full_build\bin\ffmpeg.exe
+> ffmpeg -version (first line)
+ffmpeg version 4.4.1-essentials_build-www.gyan.dev Copyright (c) 2000-2021 the FFmpeg developers
+> npm --prefix C:\Claude\Projects\wt-onbox-batch-3 run test:server
+
+> castwright@1.15.0 test:server
+> npm --prefix server run test
+
+
+> castwright-server@1.15.0 pretest
+> node ../scripts/preflight-ffmpeg.cjs
+
+
+[preflight] ffmpeg 4.4 is older than Castwright supports.
+
+Castwright is tested against ffmpeg 6.0 and newer. The audio
+pipeline parses ffmpeg's loudnorm JSON output, which is a version-sensitive
+contract — older builds are not verified and may mis-normalise chapter audio.
+
+Upgrade:
+  winget upgrade Gyan.FFmpeg
+
+(Or set SKIP_FFMPEG_PREFLIGHT=1 for a single run.)
+
+EXIT=1 elapsed=15.7s

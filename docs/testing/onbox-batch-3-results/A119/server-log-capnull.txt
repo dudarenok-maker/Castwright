@@ -1,0 +1,13 @@
+2026-12-04 14:58:54.936 [analysis] request received manuscript="mns_n-tyoygR8c" model="openai:probe-llamaswap::qwen35-4b-ncap" fresh=true
+2026-12-04 14:58:54.952 [analysis] start manuscript="mns_n-tyoygR8c" engine=openai model="openai:probe-llamaswap::qwen35-4b-ncap"
+2026-12-04 14:58:54.985 [analysis] mns=mns_n-tyoygR8c phase=0 Discarded cached progress — starting from scratch.
+2026-12-04 14:58:54.990 [analysis] mns=mns_n-tyoygR8c phase=0 Manuscript: 657 words, 3,485 characters, 2 chapters
+2026-12-04 14:58:54.990 [analysis] mns=mns_n-tyoygR8c phase=0 Estimated total time: ~21s (refined after stage 1)
+2026-12-04 14:58:54.990 [analysis] mns=mns_n-tyoygR8c phase=0 Detecting cast chapter-by-chapter across 2 chapters via Probe llama-swap (qwen35-4b-ncap)…
+2026-12-04 14:58:54.990 [analysis] mns=mns_n-tyoygR8c phase=0 Running 2 chapter cast-detections with up to 2 in parallel.
+2026-12-04 14:58:54.990 [analysis] mns=mns_n-tyoygR8c phase=0 Chapter 1/2 cast — Chapter 1 (38 chars) via Probe llama-swap (qwen35-4b-ncap)…
+2026-12-04 14:58:54.991 [analysis] mns=mns_n-tyoygR8c phase=0 Chapter 2/2 cast — Chapter One — The Knock (3,445 chars) via Probe llama-swap (qwen35-4b-ncap)…
+2026-12-04 14:58:54.991 [analysis] mns=mns_n-tyoygR8c phase=1 Attributing 2 chapters with Probe llama-swap (qwen35-4b-ncap)…
+2026-12-04 14:58:54.991 [analysis] mns=mns_n-tyoygR8c phase=1 Estimated stage time: ~17s (pre-flight estimate, refined after stage 1)
+2026-12-04 14:58:54.991 [analysis] mns=mns_n-tyoygR8c phase=1 Running 2 chapters with up to 2 in parallel.
+2026-12-04 14:59:02.712 [analysis] main run drained manuscript=mns_n-tyoygR8c

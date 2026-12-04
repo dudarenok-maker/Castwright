@@ -2005,7 +2005,7 @@ it('ollama-install: shows a Recheck prompt (not endless polling) when the job ne
       return Promise.resolve(jsonResponse({ id: '5', status: 'installed', step: null, error: null }));
     }
     if (url.includes('/api/ollama/install/5')) {
-      return Promise.resolve(jsonResponse({ id: '5', status: 'installing', step: null, error: null, manualInstallerPath: 'C:\\Users\\x\\Downloads\\OllamaSetup.exe' }));
+      return Promise.resolve(jsonResponse({ id: '5', status: 'installing', step: null, error: null, manualInstallerPath: 'C:\\Users\\you\\Downloads\\OllamaSetup.exe' }));
     }
     return Promise.resolve(jsonResponse({}));
   });

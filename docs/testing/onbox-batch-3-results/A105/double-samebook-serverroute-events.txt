@@ -1,0 +1,13 @@
+2026-12-04 11:06:24.816 prep: /unload qwen -> 200
+2026-12-04 11:06:24.819 prep: /load kokoro -> 200 b'{"status":"ready"}'
+2026-12-04 11:06:24.834 prep state: {'kokoro_loaded': True, 'qwen_design_resident': False, 'qwen_loaded': False, 'qwen_base17_loaded': False, 'inflight_synth': 0}
+2026-12-04 11:06:27.835 A design POST /api/books/castwright__coalfall-saga__the-coalfall-commission/cast/wren/design-voice send (preview:true)
+2026-12-04 11:06:48.857 design A models loaded: {'kokoro_loaded': False, 'qwen_design_resident': True, 'qwen_loaded': True, 'qwen_base17_loaded': False, 'inflight_synth': 1}
+2026-12-04 11:06:48.858 B design POST /api/books/castwright__coalfall-saga__the-coalfall-commission/cast/master-oduvan/design-voice send (preview:true)
+2026-12-04 11:06:50.370 state at kokoro send: {'kokoro_loaded': False, 'qwen_design_resident': True, 'qwen_loaded': True, 'qwen_base17_loaded': False, 'inflight_synth': 1}
+2026-12-04 11:06:50.370 K kokoro POST /synthesize send
+2026-12-04 11:07:17.191 K kokoro POST /synthesize -> HTTP 200, 249856 bytes, latency 26.82s
+2026-12-04 11:07:39.770 A design -> HTTP 200 after 71.93s body={"voiceId":"qwen-Yf9Az93C-7piDUkZByxMa-preview-2c1a131a9c","url":"/audio/voices/a105-4940-A-double-qwen3-tts-0.6b-todfts.mp3","voiceUuid":"Yf9Az93C-7piDUkZByxMa"}
+2026-12-04 11:10:56.906 B design -> HTTP 200 after 248.05s body={"voiceId":"qwen-CfWa7-c06HSoRm3XnKPDL-preview-847fd7d9d8","url":"/audio/voices/a105-4940-B-double-qwen3-tts-0.6b-qq3jsk.mp3","voiceUuid":"CfWa7-c06HSoRm3XnKPDL"}
+2026-12-04 11:11:02.919 state after all: {'kokoro_loaded': False, 'qwen_design_resident': True, 'qwen_loaded': True, 'qwen_base17_loaded': False, 'inflight_synth': 0}
+2026-12-04 11:11:03.194 probe done

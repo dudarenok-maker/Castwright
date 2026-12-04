@@ -1,0 +1,47 @@
+"""A27 sampler: sidecar /health + nvidia-smi once a second. Stops when STOP file appears."""
+import json, os, subprocess, sys, time, urllib.request
+
+out = sys.argv[1]
+base = "http://127.0.0.1:9130"
+prev_state = None
+n = 0
+smi = ""
+
+
+def sidecar_pid():
+    r = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True).stdout
+    for line in r.splitlines():
+        p = line.split()
+        if len(p) >= 5 and p[1].endswith(":9130") and p[3] == "LISTENING":
+            return int(p[4])
+    return None
+
+
+with open(os.path.join(out, "samples.csv"), "a", encoding="utf-8") as csv, \
+     open(os.path.join(out, "health-transitions.jsonl"), "a", encoding="utf-8") as tr:
+    if csv.tell() == 0:
+        csv.write("local_time,listen_pid,recycle_pending,vram_reserved_mb,committed_mb,inflight,qwen,qwen17,coqui,smi_used_mib\n")
+    while not os.path.exists(os.path.join(out, "STOP")):
+        t = time.strftime("%H:%M:%S")
+        pid = sidecar_pid()
+        try:
+            h = json.load(urllib.request.urlopen(base + "/health", timeout=2))
+        except Exception as e:
+            h = None
+        if n % 2 == 0:
+            smi = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                                 capture_output=True, text=True).stdout.strip()
+        n += 1
+        if h is None:
+            csv.write(f"{t},{pid},unreachable,,,,,,,{smi}\n")
+            state = ("down", pid)
+        else:
+            csv.write(f"{t},{pid},{h['recycle_pending']},{h['vram_reserved_mb']},{h['committed_mb']},{h['inflight_synth']},"
+                      f"{h['qwen_loaded']},{h['qwen_base17_loaded']},{h['model_loaded']},{smi}\n")
+            state = ("up", pid, h["recycle_pending"], h["qwen_loaded"], h["qwen_base17_loaded"], h["model_loaded"])
+        if state != prev_state:
+            tr.write(json.dumps({"t": t, "pid": pid, "smi_used_mib": smi, "health": h}) + "\n")
+            tr.flush()
+            prev_state = state
+        csv.flush()
+        time.sleep(1)

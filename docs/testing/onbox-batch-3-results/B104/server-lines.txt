@@ -1,0 +1,58 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+2026-11-29 15:29:46.699 [server] diagnostic report on a fatal error -> C:\Claude\Projects\wt-onbox-batch-3\logs\node-reports
+2026-11-29 15:29:47.091 [server] listening on http://localhost:8210
+2026-11-29 15:29:47.096 [server] workspace root: C:\Claude\Projects\wt-onbox-batch-3\castwright-workspace
+2026-11-29 15:29:47.173 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)
+2026-11-29 15:30:31.596 [analysis] request received manuscript="mns_-8zHQk0f3q" model="(saved/default)" fresh=false
+2026-11-29 15:30:31.769 [analysis] start manuscript="mns_-8zHQk0f3q" engine=local model="qwen3.5:4b"
+2026-11-29 15:30:31.845 [analysis] mns=mns_-8zHQk0f3q phase=0 Manuscript: 2,897 words, 15,565 characters, 4 chapters
+2026-11-29 15:30:31.846 [analysis] mns=mns_-8zHQk0f3q phase=0 Estimated total time: ~1m 33s (refined after stage 1)
+2026-11-29 15:30:31.860 [analysis] mns=mns_-8zHQk0f3q phase=0 Detecting cast chapter-by-chapter across 4 chapters via Ollama (qwen3.5:4b)…
+2026-11-29 15:30:31.860 [analysis] mns=mns_-8zHQk0f3q phase=0 Skipping 2 excluded chapters (front/back-matter you opted out of narrating).
+2026-11-29 15:30:31.862 [analysis] mns=mns_-8zHQk0f3q phase=0 Running 2 chapter cast-detections with up to 2 in parallel.
+2026-11-29 15:30:31.864 [analysis] mns=mns_-8zHQk0f3q phase=0 Chapter 3/4 cast — Chapter One — The Knock (3,447 chars) via Ollama (qwen3.5:4b)…
+2026-11-29 15:30:31.866 [analysis] mns=mns_-8zHQk0f3q phase=0 Chapter 4/4 cast — Chapter Two — The Pour (12,062 chars) via Ollama (qwen3.5:4b)…
+2026-11-29 15:30:31.867 [analysis] mns=mns_-8zHQk0f3q phase=1 Attributing 4 chapters with Ollama (qwen3.5:4b)…
+2026-11-29 15:30:31.868 [analysis] mns=mns_-8zHQk0f3q phase=1 Estimated stage time: ~1m 18s (pre-flight estimate, refined after stage 1)
+2026-11-29 15:30:31.869 [analysis] mns=mns_-8zHQk0f3q phase=1 Skipping 2 excluded chapters (no audio will be generated).
+2026-11-29 15:30:31.869 [analysis] mns=mns_-8zHQk0f3q phase=1 Running 2 chapters with up to 2 in parallel.
+2026-11-29 15:30:58.438 [analysis] mns=mns_-8zHQk0f3q phase=0 Chapter 3/4 cast done — 5 characters in 27s
+2026-11-29 15:31:58.353 [analysis] mns=mns_-8zHQk0f3q phase=0 Chapter 4/4 cast done — 14 characters in 1m 26s
+2026-11-29 15:31:58.359 [analysis] mns=mns_-8zHQk0f3q phase=0 Cast detection: peaked at 2 concurrent analyzer calls (K=2). — app dispatched K=2-wide; if wall-clock didn't improve, Ollama is serving <K slots (raise OLLAMA_NUM_PARALLEL and/or lower num_ctx so K slots fit VRAM).
+2026-11-29 15:31:58.436 [analysis] mns=mns_-8zHQk0f3q phase=0 Detected 17 characters: Narrator, Master Oduvan, Maerin the reeve, Wren — Sparrow only to him, The dragon, Oduvan, Tam Hollis, Maerin, Widow Casper, Brann Weir, Berrin Weir, Coalfall, Father Lessom, Ivo, Sela, Hart, Dragon
+2026-11-29 15:31:58.436 [analysis] mns=mns_-8zHQk0f3q phase=0 4 chapters identified in 1m 27s
+2026-11-29 15:31:58.437 [analysis] mns=mns_-8zHQk0f3q phase=1 Chapter 3/4 — held back 1m 27s to preserve 10-chapter roster lag.
+2026-11-29 15:31:58.437 [analysis] mns=mns_-8zHQk0f3q phase=1 Chapter 4/4 — held back 1m 27s to preserve 10-chapter roster lag.
+2026-11-29 15:31:58.438 [analysis] mns=mns_-8zHQk0f3q phase=1 Chapter 3/4 — Chapter One — The Knock (3,447 chars, ~1m 36s) via Ollama (qwen3.5:4b)…
+2026-11-29 15:31:58.457 [analysis] mns=mns_-8zHQk0f3q phase=1 Chapter 4/4 — Chapter Two — The Pour (12,062 chars, ~5m 36s) via Ollama (qwen3.5:4b)…
+2026-11-29 15:35:21.822 [analysis:structure] ch=3 aligned=93% confirmed=18 corrected=9 flagged=0 unresolved=28 escalated=1 escalationAccepted=1
+2026-11-29 15:35:21.893 [analysis] mns=mns_-8zHQk0f3q phase=1 Chapter 3/4 done — 56 sentences in 3m 23s
+2026-11-29 15:35:21.894 [analysis] mns=mns_-8zHQk0f3q phase=1 Refined pace — 59.0s per 1,000 chars · ~11m 54s remaining over 3 chapters.
+2026-11-29 15:35:26.956 [analysis] aborted mns_-8zHQk0f3q (paused or displaced)
+2026-11-29 15:35:26.958 [analysis] main run drained manuscript=mns_-8zHQk0f3q
+2026-11-29 15:35:38.745 [analysis] request received manuscript="mns_-8zHQk0f3q" model="(saved/default)" fresh=false
+2026-11-29 15:35:38.923 [analysis] start manuscript="mns_-8zHQk0f3q" engine=local model="qwen3.5:4b"
+2026-11-29 15:35:38.970 [analysis] mns=mns_-8zHQk0f3q phase=0 Manuscript: 2,897 words, 15,565 characters, 4 chapters
+2026-11-29 15:35:38.971 [analysis] mns=mns_-8zHQk0f3q phase=0 Estimated total time: ~1m 33s (refined after stage 1)
+2026-11-29 15:35:38.982 [analysis] mns=mns_-8zHQk0f3q phase=0 Resuming — Phase 0 already complete (17 characters cached).
+2026-11-29 15:35:39.081 [analysis] mns=mns_-8zHQk0f3q phase=1 Attributing 4 chapters with Ollama (qwen3.5:4b)…
+2026-11-29 15:35:39.082 [analysis] mns=mns_-8zHQk0f3q phase=1 Estimated stage time: ~1m 18s (pre-flight estimate, refined after stage 1)
+2026-11-29 15:35:39.082 [analysis] mns=mns_-8zHQk0f3q phase=1 Resuming — 1 of 2 chapters already cached.
+2026-11-29 15:35:39.082 [analysis] mns=mns_-8zHQk0f3q phase=1 Chapter 3/4 — Chapter One — The Knock: cached (56 sentences), skipping.
+2026-11-29 15:35:39.083 [analysis] mns=mns_-8zHQk0f3q phase=1 Skipping 2 excluded chapters (no audio will be generated).
+2026-11-29 15:35:39.083 [analysis] mns=mns_-8zHQk0f3q phase=1 Running 1 chapter with up to 2 in parallel.
+2026-11-29 15:35:39.084 [analysis] mns=mns_-8zHQk0f3q phase=1 Chapter 4/4 — Chapter Two — The Pour (12,062 chars, ~11m 52s) via Ollama (qwen3.5:4b)…
+2026-11-29 15:39:37.551 [analysis:structure] ch=4 aligned=96% confirmed=76 corrected=39 flagged=1 unresolved=61 escalated=11 escalationAccepted=9
+2026-11-29 15:39:37.565 [analysis] mns=mns_-8zHQk0f3q phase=1 Chapter 4/4 — attributed in 2 sections.
+2026-11-29 15:39:37.600 [analysis] mns=mns_-8zHQk0f3q phase=1 Chapter 4/4 done — 187 sentences in 3m 59s
+2026-11-29 15:39:37.601 [analysis] mns=mns_-8zHQk0f3q phase=1 Refined pace — 28.5s per 1,000 chars · ~1s remaining over 2 chapters.
+2026-11-29 15:39:37.604 [analysis] mns=mns_-8zHQk0f3q phase=1 Attribution: peaked at 1 concurrent analyzer call (K=2).
+2026-11-29 15:39:37.606 [analysis] mns=mns_-8zHQk0f3q phase=1 Attributed 243 sentences across 4 chapters
+2026-11-29 15:39:37.607 [analysis] mns=mns_-8zHQk0f3q phase=1 Narrator: 128 lines
+2026-11-29 15:39:37.608 [analysis] mns=mns_-8zHQk0f3q phase=1 The dragon: 20 lines
+2026-11-29 15:39:37.609 [analysis] mns=mns_-8zHQk0f3q phase=1 Master Oduvan: 19 lines
+2026-11-29 15:39:37.609 [analysis] mns=mns_-8zHQk0f3q phase=1 Wren — Sparrow only to him: 13 lines
+2026-11-29 15:39:37.610 [analysis] mns=mns_-8zHQk0f3q phase=2 No library matches yet (voice library matching is not wired up for this slice).
+2026-11-29 15:39:37.899 [analysis] mns=mns_-8zHQk0f3q phase=1 Folded 1 background character (1 → Unknown male) — names rolled into aliases.
+2026-11-29 15:39:37.900 [analysis] mns=mns_-8zHQk0f3q phase=1 Dropped 2 non-speaking characters from the cast (Oduvan, Dragon) — no attributed dialogue, narrator covers them.
+2026-11-29 15:39:38.089 [analysis] main run drained manuscript=mns_-8zHQk0f3q

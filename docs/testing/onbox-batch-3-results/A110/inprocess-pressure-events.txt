@@ -1,0 +1,10 @@
+2026/12/04 11:49:57.929 design POST /qwen/design-voice voiceId=a110-4941-pressure send
+2026/12/04 11:50:18.408 design in flight, before: nvidia-smi used,free = 5231 MiB, 2718 MiB | /capacity cuda:0 freeMb=1950 totalMb=8187 | /health asr_loaded=False asr_device=cuda free_mb=2045 kokoro_loaded=False qwen_loaded=False inflight_synth=1
+2026/12/04 11:50:18.408 design still in flight: True
+2026/12/04 11:50:18.484 request during design: before, nvidia-smi used,free = 5231 MiB, 2718 MiB
+2026/12/04 11:50:18.484 request during design: POST /transcribe X-Sample-Rate=16000 X-Language=en body=195840 bytes (6.12 s int16 mono)
+2026/12/04 11:50:18.512 request during design: HTTP 503 in 0.02 s body={"noCapacity":true,"neededMb":2560,"deviceKey":"cuda:0"}
+2026/12/04 11:50:18.513 design still in flight after response: True
+2026/12/04 11:50:18.625 design in flight, after: nvidia-smi used,free = 5231 MiB, 2718 MiB | /capacity cuda:0 freeMb=1950 totalMb=8187 | /health asr_loaded=False asr_device=cuda free_mb=2045 kokoro_loaded=False qwen_loaded=False inflight_synth=1
+2026/12/04 11:51:09.159 design HTTP 200
+2026/12/04 11:51:09.245 design finished: nvidia-smi used,free = 5633 MiB, 2316 MiB | /capacity cuda:0 freeMb=1548 totalMb=8187 | /health asr_loaded=False asr_device=cuda free_mb=1623 kokoro_loaded=False qwen_loaded=True inflight_synth=0

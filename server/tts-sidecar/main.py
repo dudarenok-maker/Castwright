@@ -4041,8 +4041,13 @@ def _parse_device(value: Optional[str]) -> tuple[str, Optional[int]]:
 
 
 def _sample_card(idx: int, torch_module: Any) -> dict:
-    """One card's discovery row (driver truth via mem_get_info — sees ALL
-    allocators). The reusable primitive Wave 2's ledger wraps per-sample."""
+    """One card's discovery row via `mem_get_info`. On the display-attached
+    Windows card it was measured on, another program's allocations did not
+    show in it (#4995; not measured as a rule for every card).
+    Deliberate here — the hard-recycle free-floor guard this feeds must not
+    recycle a sidecar that holds nothing just because another program filled
+    the card, so do not swap in NVML's driver-wide figure. The reusable
+    primitive Wave 2's ledger wraps per-sample."""
     props = torch_module.cuda.get_device_properties(idx)
     free, total = torch_module.cuda.mem_get_info(idx)
     return {
@@ -4238,8 +4243,10 @@ def _cuda_device_count() -> int:
 
 
 def _cuda_mem_get_info(index: int) -> tuple[int, int]:
-    """(free_bytes, total_bytes) for one CUDA-API device index — driver truth,
-    same primitive `_sample_card` uses. Deliberately allowed to raise (a
+    """(free_bytes, total_bytes) for one CUDA-API device index — torch's
+    reading (blind to other processes on the Windows card #4995 measured),
+    same primitive
+    `_sample_card` uses. Deliberately allowed to raise (a
     poisoned context, a vanished card): probe_capacity's per-device
     try/except is what turns that into "omit this device", not this
     function itself."""
@@ -4257,6 +4264,18 @@ def _cuda_label(index: int) -> str:
         return torch.cuda.get_device_properties(index).name
     except Exception:
         return f"cuda:{index}"
+
+
+def _cuda_uuid(index: int) -> Optional[str]:
+    """torch's UUID for a CUDA-API device index (no `GPU-` prefix) — the key
+    `_DriverMemReader` matches NVML's cards on. None on any failure or when
+    torch exposes none; never raises."""
+    try:
+        import torch  # type: ignore
+
+        return str(torch.cuda.get_device_properties(index).uuid) or None
+    except Exception:
+        return None
 
 
 def _cuda_is_rocm() -> bool:
@@ -4329,6 +4348,12 @@ def probe_capacity() -> list[dict]:
     freeMb}]. `kind` is 'cuda'/'rocm'/'mps'/'cpu'; always ends with a `cpu`
     row so a placement decision always has somewhere to fall back to.
 
+    #4995 — a `cuda` row also carries `driverFreeMb` (NVML's driver-wide free
+    reading in MiB, matched by UUID; null when unavailable or switched off).
+    `freeMb` is NOT affected: it stays torch's per-process figure, so placement
+    and eviction behave exactly as before. `rocm` / `mps` / `cpu` rows are
+    unchanged and never touch NVML.
+
     NEVER raises. Each CUDA/ROCm device is probed independently — a single
     poisoned context or vanished card (the 'GPU is lost' failure mode) is
     caught and that device is simply omitted, not fatal to the whole probe."""
@@ -4337,15 +4362,21 @@ def probe_capacity() -> list[dict]:
     for i in range(_cuda_device_count()):
         try:
             free_b, total_b = _cuda_mem_get_info(i)
-            devices.append(
-                {
-                    "kind": kind,
-                    "index": i,
-                    "label": _cuda_label(i),
-                    "totalMb": total_b // 1_048_576,
-                    "freeMb": free_b // 1_048_576,
-                }
-            )
+            row = {
+                "kind": kind,
+                "index": i,
+                "label": _cuda_label(i),
+                "totalMb": total_b // 1_048_576,
+                "freeMb": free_b // 1_048_576,
+            }
+            if kind == "cuda":
+                # #4995 — `freeMb` stays torch's per-process figure (placement,
+                # the eviction ladder and noCapacity all read it); the driver's
+                # reading rides alongside and is never substituted.
+                row["driverFreeMb"] = (
+                    _DRIVER_MEM.free_mib(_cuda_uuid(i)) if _capacity_driver_free_enabled() else None
+                )
+            devices.append(row)
         except Exception:
             continue
     if _mps_available():
@@ -4840,6 +4871,13 @@ def _reclaim_device_cache(device_key: str) -> bool:
 # `PlacementController._reclaim_stranded_cache` for why it exists.
 _RECLAIM_COOLDOWN_SECONDS = 30.0
 
+# #4995 — an outside-usage refusal needs the card's outside share to clear this
+# floor (MiB): the per-process and driver readings are taken at different
+# instants while our own ops allocate, so a smaller gap is noise, not a signal.
+_FOREIGN_NOISE_FLOOR_MB = 256
+# Rate-limit window for the "admitted despite the driver figure" log (per card).
+_FOREIGN_LOG_WINDOW_S = 60.0
+
 
 def _load_pynvml():
     """#2094 — lazy, guarded import of the optional `pynvml` (package name
@@ -4855,6 +4893,183 @@ def _load_pynvml():
         return pynvml
     except Exception:
         return None
+
+
+def _capacity_driver_free_enabled() -> bool:
+    """#4995 — kill switch for the driver-wide free-VRAM reading in
+    `probe_capacity`. Default ON; `SIDECAR_CAPACITY_DRIVER_FREE=0` turns the
+    reading off (CUDA rows still carry `driverFreeMb: null`, so the row shape
+    never depends on the switch).
+    Parsed with `_parse_bool`: `0`/`false`/`no`/`off` all disable it (a sidecar
+    started outside the server gets the raw string)."""
+    return _parse_bool(os.environ.get("SIDECAR_CAPACITY_DRIVER_FREE"), True)
+
+
+class _DriverMemReader:
+    """#4995 — the driver-wide (NVML) free VRAM per CUDA card.
+
+    On the display-attached Windows card this was measured on, a card another
+    program had filled still read as nearly empty in `torch.cuda.mem_get_info`
+    (an earlier eGPU run saw other processes there). NVML is the driver-wide one.
+    Cards are matched to torch's by UUID (`GPU-` prefix dropped, lowercased) —
+    never by index, which NVML and torch order differently.
+
+    NVML is initialised ONCE per process and never shut down: the C library
+    reference-counts nvmlInit/nvmlShutdown, so the init/shutdown pair
+    `PlacementController._foreign_pid_holds_device` brackets each call in only
+    moves the count between our 1 and 2 and cannot invalidate our handles.
+    Only HANDLES are kept — a free-memory figure is read fresh on every call (a
+    cached one is stale right after an unload, which is when Node retries).
+
+    `free_mib` NEVER raises. pynvml missing latches "unavailable" for good (one
+    log line); a failed nvmlInit answers None (one log line) and is retried
+    after `_REBUILD_INTERVAL_S`, so the probe behaves exactly as it did before
+    until NVML comes up. A handle that errors (GPU lost)
+    answers None for that card and marks the map stale; a stale map is rebuilt
+    at most once per `_REBUILD_INTERVAL_S`. One lock guards all state: it is
+    warmed on a worker thread and read from the event loop."""
+
+    _REBUILD_INTERVAL_S = 30.0
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._nvml: Any = None
+        self._unavailable = False
+        # A FAILED nvmlInit is retried after the rebuild throttle (a sidecar that
+        # boots before the driver / an eGPU is ready must heal, as the per-call
+        # init in `_foreign_pid_holds_device` always did); only a missing
+        # pynvml import is permanent. `_init_failed_at` is the clock reading of
+        # the last failed attempt; `_init_failure_logged` keeps the log to once.
+        self._init_failed_at: Optional[float] = None
+        self._init_failure_logged = False
+        self._handles: dict[str, Any] = {}
+        self._built = False
+        self._stale = False
+        self._last_build = 0.0
+
+    @staticmethod
+    def _normalise(uuid: Any) -> str:
+        s = str(uuid).strip().lower()
+        return s[4:] if s.startswith("gpu-") else s
+
+    def _latch_unavailable(self, reason: str) -> None:
+        self._unavailable = True
+        log.warning(
+            "driver-wide free VRAM unavailable (%s) — capacity uses torch's per-process figure",
+            reason,
+        )
+
+    def _ensure_ready_locked(self) -> bool:
+        """Init NVML (once) and build the handle map (once, then only when
+        stale and past the throttle). True when NVML is usable."""
+        if self._unavailable:
+            return False
+        if self._nvml is None:
+            now = self._clock()
+            if self._init_failed_at is not None and now - self._init_failed_at < self._REBUILD_INTERVAL_S:
+                return False
+            nvml = _load_pynvml()
+            if nvml is None:
+                self._latch_unavailable("pynvml not installed")
+                return False
+            try:
+                nvml.nvmlInit()
+            except Exception as exc:
+                self._init_failed_at = now
+                if not self._init_failure_logged:
+                    self._init_failure_logged = True
+                    log.warning(
+                        "driver-wide free VRAM unavailable (nvmlInit failed: %s) — capacity uses "
+                        "torch's per-process figure; will retry on the next capacity read, at most every %.0f s",
+                        exc, self._REBUILD_INTERVAL_S,
+                    )
+                return False
+            self._nvml = nvml
+            if self._init_failed_at is not None:
+                self._init_failed_at = None
+                log.info("driver-wide free VRAM available again (nvmlInit succeeded)")
+        now = self._clock()
+        if not self._built or (self._stale and now - self._last_build >= self._REBUILD_INTERVAL_S):
+            self._rebuild_locked(now)
+        return True
+
+    def _rebuild_locked(self, now: float) -> None:
+        """Re-read NVML's card list. The map is marked stale again when the
+        build was empty or incomplete (a count error, a card whose handle or
+        UUID failed), so the next call past the throttle retries it instead of
+        trusting a short map forever."""
+        handles: dict[str, Any] = {}
+        incomplete = False
+        try:
+            count = int(self._nvml.nvmlDeviceGetCount())
+            for i in range(count):
+                try:
+                    h = self._nvml.nvmlDeviceGetHandleByIndex(i)
+                    handles[self._normalise(self._nvml.nvmlDeviceGetUUID(h))] = h
+                except Exception:
+                    incomplete = True  # one unreadable card must not hide the others
+            incomplete = incomplete or not handles
+        except Exception:
+            incomplete = True
+        self._handles = handles
+        self._built = True
+        self._stale = incomplete
+        self._last_build = now
+
+    def _handle_locked(self, uuid: Any) -> Any:
+        """The NVML handle for a torch UUID, or None. An unknown UUID marks the
+        map stale (a card added since the build) — still one rebuild per
+        throttle window. Caller holds the lock."""
+        if not uuid or str(uuid).startswith("idx-"):
+            return None
+        if not self._ensure_ready_locked():
+            return None
+        handle = self._handles.get(self._normalise(uuid))
+        if handle is None:
+            self._stale = True
+        return handle
+
+    def handle_for(self, uuid: Optional[str]) -> Any:
+        """The NVML device handle for a torch UUID (the same match
+        `free_mib` uses), or None when unknown / NVML unavailable. Never
+        raises."""
+        try:
+            with self._lock:
+                return self._handle_locked(uuid)
+        except Exception:
+            return None
+
+    def warm(self) -> None:
+        """Load the NVML DLL and build the map off the event loop (called via
+        `asyncio.to_thread` at startup). No-op with the kill switch off or no
+        NVIDIA card; never raises."""
+        try:
+            if not _capacity_driver_free_enabled() or _cuda_is_rocm() or _cuda_device_count() == 0:
+                return
+            with self._lock:
+                self._ensure_ready_locked()
+        except Exception:
+            pass
+
+    def free_mib(self, uuid: Optional[str]) -> Optional[int]:
+        """The card's driver-wide free VRAM in MiB, or None when unknown. Never
+        raises."""
+        try:
+            with self._lock:
+                handle = self._handle_locked(uuid)
+                if handle is None:
+                    return None
+                try:
+                    return int(self._nvml.nvmlDeviceGetMemoryInfo(handle).free) // 1_048_576
+                except Exception:
+                    self._stale = True
+                    return None
+        except Exception:
+            return None
+
+
+_DRIVER_MEM = _DriverMemReader()
 
 
 class PlacementController:
@@ -4911,6 +5126,10 @@ class PlacementController:
         # per device_key. Read/written only by `_reclaim_stranded_cache`'s
         # cooldown guard; see there for why.
         self._last_reclaim: dict[str, float] = {}
+        # #4995 — rate limit for the "admitted despite the driver figure" log;
+        # the clock is injectable for tests.
+        self._foreign_log_last: dict[str, float] = {}
+        self._foreign_log_clock: Callable[[], float] = time.monotonic
         # Serialises the admission-RESOLUTION phase only (probe -> try_hold ->
         # evict -> resolve) across concurrent `reservation()` calls (plan 273,
         # T4) — NOT the `yield`/`finally` (that would serialise every op
@@ -5334,7 +5553,18 @@ class PlacementController:
             index = int(device_key.split(":", 1)[1])
             pynvml.nvmlInit()
             try:
-                handle = pynvml.nvmlDeviceGetHandleByIndex(index)
+                # #4995 — torch's index and NVML's enumeration order differ
+                # (and CUDA_VISIBLE_DEVICES remaps), so resolve the card by
+                # UUID. A UUID NVML does not list is unknown (None), never a
+                # guess at another card; only a torch with no UUID at all
+                # falls back to the index.
+                uuid = _cuda_uuid(index)
+                if uuid is not None:
+                    handle = _DRIVER_MEM.handle_for(uuid)
+                    if handle is None:
+                        return None
+                else:
+                    handle = pynvml.nvmlDeviceGetHandleByIndex(index)
                 procs = pynvml.nvmlDeviceGetComputeRunningProcesses(handle)
             finally:
                 pynvml.nvmlShutdown()
@@ -5342,6 +5572,140 @@ class PlacementController:
             return any(getattr(p, "pid", None) != own_pid for p in procs)
         except Exception:
             return None
+
+    def _foreign_shortfall(
+        self,
+        devices: list[dict],
+        candidates: list[tuple[str, int, int]],
+        preferred: Optional[str],
+        constraint: Optional[str],
+        credit_card: Optional[str],
+        credit_mb: int,
+        peak: int,
+        reserve_cap: int,
+    ) -> Optional[dict]:
+        """#4995 — would this op be admitted today on a card whose DRIVER-wide
+        free memory says it does not fit, because other processes hold the
+        difference? Holds nothing and evicts nothing.
+
+        The card K is the one `try_hold` would pick without running the
+        ladder: the same preferred-first-then-all `best_fit` over the same
+        credited per-process candidates. `None` (caller falls through to the
+        unchanged path) unless K exists, its row has a driver figure, the op
+        does NOT fit on that figure under the same credit / reservation /
+        reserve rules, and the outside share (`freeMb - driverFreeMb`) is at
+        least `_FOREIGN_NOISE_FLOOR_MB` — the two readings are taken at
+        different instants while our own ops allocate."""
+        k: Optional[str] = None
+        if preferred is not None and constraint is None:
+            k = self.ledger.best_fit([c for c in candidates if c[0] == preferred], peak, reserve_cap)
+        if k is None:
+            k = self.ledger.best_fit(candidates, peak, reserve_cap)
+        if k is None:
+            return None
+        row = next(
+            (d for d in devices if d["kind"] != "cpu" and self._device_key(d) == k), None
+        )
+        if row is None:
+            return None
+        drv = row.get("driverFreeMb")
+        if drv is None:
+            return None
+        driver_view = self._credit_candidates([(k, drv, row["totalMb"])], credit_card, credit_mb)
+        headroom = self.ledger.get_headroom(k, driver_view[0][1], row["totalMb"], reserve_cap)
+        if headroom >= peak:
+            return None
+        # The bare noise floor is the whole test: K fitting on the per-process
+        # figure already implies `freeMb - driverFreeMb >= peak - headroom`
+        # (min(free, x) - min(drv, x) <= free - drv, and any credit is added to
+        # both views), so a "shortfall on the driver figure" clause could never
+        # bind. Do not add one.
+        foreign_mb = row["freeMb"] - drv
+        if foreign_mb < _FOREIGN_NOISE_FLOOR_MB:
+            return None
+        return {"deviceKey": k, "foreignMb": foreign_mb}
+
+    def _log_foreign_admit(self, engine: str, device_key: str, foreign_mb: int, probe: bool = False) -> None:
+        """#4995 — an op the driver figure says does not fit, admitted anyway on
+        the per-process figure because the caller allow-listed the card. Once
+        per card per `_FOREIGN_LOG_WINDOW_S`, so a per-sentence synth does not
+        log on every call."""
+        now = self._foreign_log_clock()
+        last = self._foreign_log_last.get(device_key)
+        if last is not None and (now - last) < _FOREIGN_LOG_WINDOW_S:
+            return
+        self._foreign_log_last[device_key] = now
+        if probe:
+            # A probe loads nothing: say what will happen, not that it is admitting.
+            log.info(
+                "admission (%s): %s is short by the driver's figure only; ~%d MB is held by other "
+                "processes — Castwright is in a back-off for this card, so the model will load on the "
+                "per-process figure as before (may spill into shared memory and run slowly)",
+                engine, device_key, foreign_mb,
+            )
+            return
+        log.info(
+            "admission (%s): %s is short by the driver's figure only; ~%d MB is held by other "
+            "processes — admitting on the per-process figure as before (may spill into shared "
+            "memory and run slowly)",
+            engine, device_key, foreign_mb,
+        )
+
+    def _admission_view(
+        self, engine: str, model: Optional[str], cfg: Optional[dict], pinned: Optional[str]
+    ) -> tuple:
+        """The read-only front of `_resolve_admission` — residency, the op's
+        peak, the own-tier credit, the placement constraint and the credited
+        per-process candidates. Holds and evicts nothing; shared with
+        `foreign_probe` so the dry run classifies on exactly the same inputs a
+        real admission would."""
+        resident = self.is_resident(engine)
+        # #2094 — consult residency BEFORE booking: an already-resident engine
+        # (currently only distinguished for "asr", see `FootprintTable._key`)
+        # needs an incremental forward-only reservation, not the cold-load peak
+        # unconditionally booked before this.
+        peak = self.footprints.peak_mb(engine, model, cfg, resident is not None)
+        protect, credit_mb, credit_card = self.own_resident_tier(engine, model, cfg)
+        constraint = credit_card if credit_card is not None else (resident if resident is not None else pinned)
+        reserve_cap = self.reserve_mb()
+        devices = self.probe()
+        candidates = self._credit_candidates(self._gpu_candidates(devices, constraint), credit_card, credit_mb)
+        return resident, peak, protect, credit_mb, credit_card, constraint, reserve_cap, devices, candidates
+
+    async def foreign_probe(
+        self,
+        engine: str,
+        model: Optional[str],
+        cfg: Optional[dict],
+        pinned: Optional[str],
+        foreign: dict,
+    ) -> Optional[dict]:
+        """#4995 — CHECK-ONLY twin of the outside-usage refusal. Answers the
+        advisory `noCapacity` body a real `reservation()` with this `foreign`
+        policy would answer, or `None` when it would not refuse advisorily.
+        Takes no reservation, runs no ladder / reclaim / CPU fallback and
+        changes no engine state; it only waits for `_admit_lock`, so it never
+        classifies in the middle of another admission's eviction ladder."""
+        async with self._admit_lock:
+            (
+                _resident, peak, _protect, credit_mb, credit_card, constraint, reserve_cap, devices, candidates,
+            ) = self._admission_view(engine, model, cfg, pinned)
+            outside = self._foreign_shortfall(
+                devices, candidates, None, constraint, credit_card, credit_mb, peak, reserve_cap
+            )
+        if outside is None:
+            return None
+        if outside["deviceKey"] in (foreign.get("allow") or ()):
+            # Same rate-limited line a real admission writes for an allow-listed card, so a back-off leaves a trace
+            # for a Qwen render too (a probe has no load to carry it).
+            self._log_foreign_admit(engine, outside["deviceKey"], outside["foreignMb"], probe=True)
+            return None
+        return {
+            "neededMb": max(peak - credit_mb, 0),
+            "deviceKey": outside["deviceKey"],
+            "foreignOnly": True,
+            "foreignMb": outside["foreignMb"],
+        }
 
     async def _resolve_admission(
         self,
@@ -5352,6 +5716,7 @@ class PlacementController:
         heavy: bool,
         pinned: Optional[str],
         preferred: Optional[str] = None,
+        foreign: Optional[dict] = None,
     ) -> tuple[dict, Optional[tuple], bool, Optional[int], bool, Optional[int], Optional[str], Optional[int]]:
         """The probe -> try_hold -> evict -> resolve body of `reservation()`
         (plan 273, T4) — extracted so `reservation()` can run it under
@@ -5393,17 +5758,9 @@ class PlacementController:
         `foreign_before` from `_foreign_pid_holds_device` at this same point.
         `reservation()` pairs it with an after-reading into the `asr.warm`
         delta."""
-        resident = self.is_resident(engine)
-        # #2094 — consult residency BEFORE booking: an already-resident engine
-        # (currently only distinguished for "asr", see `FootprintTable._key`)
-        # needs an incremental forward-only reservation, not the cold-load peak
-        # unconditionally booked before this.
-        peak = self.footprints.peak_mb(engine, model, cfg, resident is not None)
-        protect, credit_mb, credit_card = self.own_resident_tier(engine, model, cfg)
-        constraint = credit_card if credit_card is not None else (resident if resident is not None else pinned)
-        reserve_cap = self.reserve_mb()
-        devices = self.probe()
-        candidates = self._credit_candidates(self._gpu_candidates(devices, constraint), credit_card, credit_mb)
+        (
+            resident, peak, protect, credit_mb, credit_card, constraint, reserve_cap, devices, candidates,
+        ) = self._admission_view(engine, model, cfg, pinned)
 
         # #3061 review C3 — `preferred` is an ADVISORY placement preference
         # (today: the X-Device-Hint header on /xtts/clone-voice). One extra
@@ -5442,6 +5799,30 @@ class PlacementController:
                     # If preferred is not competitive, drop it
                     if preferred_headroom < 0.75 * winner_headroom:
                         preferred = None
+
+        # #4995 — outside-usage classification for a caller that opted in. It
+        # runs BEFORE anything is held or evicted and only ever answers an
+        # advisory refusal; every other outcome falls straight through to the
+        # unchanged path below (`foreign` None = today's behaviour exactly).
+        if foreign is not None and (foreign.get("refuse") or foreign.get("allow")):
+            outside = self._foreign_shortfall(
+                devices, candidates, preferred, constraint, credit_card, credit_mb, peak, reserve_cap
+            )
+            if outside is not None:
+                if foreign.get("refuse") and outside["deviceKey"] not in (foreign.get("allow") or ()):
+                    return (
+                        {
+                            "noCapacity": {
+                                "neededMb": max(peak - credit_mb, 0),
+                                "deviceKey": outside["deviceKey"],
+                                "foreignOnly": True,
+                                "foreignMb": outside["foreignMb"],
+                            }
+                        },
+                        None, resident is not None, None, False, None, None, None,
+                    )
+                if outside["deviceKey"] in (foreign.get("allow") or ()):
+                    self._log_foreign_admit(engine, outside["deviceKey"], outside["foreignMb"])
 
         held: Optional[tuple] = None
         if preferred is not None and constraint is None:
@@ -5578,6 +5959,7 @@ class PlacementController:
         heavy: bool = False,
         pinned: Optional[str] = None,
         preferred: Optional[str] = None,
+        foreign: Optional[dict] = None,
     ):
         """Atomically admits AND holds the peak reservation for the op, yields
         the Admission, and on exit (success OR exception) releases the hold and
@@ -5613,7 +5995,7 @@ class PlacementController:
             (
                 admission, held, resident, mem_before_mb, foreign_before, warm_before_mb, protected_step,
                 peak_baseline_mb,
-            ) = await self._resolve_admission(engine, model, cfg, cpu_capable, heavy, pinned, preferred)
+            ) = await self._resolve_admission(engine, model, cfg, cpu_capable, heavy, pinned, preferred, foreign)
         try:
             yield admission
         finally:
@@ -5781,14 +6163,67 @@ def _capacity_admission_enabled() -> bool:
 
 
 def _no_capacity(adm: dict) -> JSONResponse:
+    nc = adm["noCapacity"]
     return JSONResponse(
         {
             "noCapacity": True,
-            "neededMb": adm["noCapacity"]["neededMb"],
-            "deviceKey": adm["noCapacity"]["deviceKey"],
+            "neededMb": nc["neededMb"],
+            "deviceKey": nc["deviceKey"],
+            "foreignOnly": nc.get("foreignOnly", False),
+            "foreignMb": nc.get("foreignMb", 0),
         },
         status_code=503,
     )
+
+
+# #4995 — request opt-in for the outside-usage (advisory) refusal. Headers are
+# bounded like `_DEVICE_HINT_MAX_LEN`; anything absent, malformed or oversized
+# is ignored, so a request that does not opt in is admitted exactly as before.
+_FOREIGN_HDR_MAX_LEN = 16
+_FOREIGN_ALLOW_MAX_LEN = 128
+_FOREIGN_ALLOW_MAX_ENTRIES = 8
+_FOREIGN_ALLOW_RE = re.compile(r"(cuda|rocm):[0-9]{1,2}")
+
+
+def _foreign_policy(req: Request) -> dict:
+    """`{refuse: bool, allow: frozenset[str]}` from `X-Capacity-Foreign: refuse`
+    and `X-Capacity-Foreign-Allow: cuda:0[,cuda:1]`. NEVER RAISES.
+
+    `X-Capacity-Foreign: probe` is `refuse` plus a `probe: True` key (present
+    only then). ONLY the two Qwen `/load` branches read `probe` — as a
+    check-only dry run that loads nothing. Every other site reads the policy
+    through `refuse` alone, so an unexpected sender of `probe` gets exactly the
+    `refuse` behaviour there and can never turn a real op into a no-op."""
+    refuse = False
+    probe = False
+    allow: frozenset[str] = frozenset()
+    try:
+        raw = (req.headers.get("X-Capacity-Foreign") or "").strip()
+        value = raw.lower() if len(raw) <= _FOREIGN_HDR_MAX_LEN else ""
+        refuse = value in ("refuse", "probe")
+        probe = value == "probe"
+        raw_allow = req.headers.get("X-Capacity-Foreign-Allow") or ""
+        if len(raw_allow) <= _FOREIGN_ALLOW_MAX_LEN:
+            parts = [p.strip() for p in raw_allow.split(",")][:_FOREIGN_ALLOW_MAX_ENTRIES]
+            allow = frozenset(p for p in parts if _FOREIGN_ALLOW_RE.fullmatch(p))
+    except Exception:
+        return {"refuse": False, "allow": frozenset()}
+    if probe:
+        return {"refuse": True, "probe": True, "allow": allow}
+    return {"refuse": refuse, "allow": allow}
+
+
+async def _qwen_load_probe(model: Optional[str], policy: dict) -> JSONResponse:
+    """#4995 — the `X-Capacity-Foreign: probe` answer for the two Qwen `/load`
+    branches: runs ONLY the outside-usage classification for the op a real
+    `/load` of this tier would request (same engine / tier / pin arguments as
+    that branch's `reservation()`), loads nothing and holds nothing. Advisory
+    503 when the card is full of outside usage, else 200 `probe`."""
+    if _capacity_admission_enabled():
+        nc = await _placement.foreign_probe("qwen", model, {}, _engine_env_pin("qwen"), policy)
+        if nc is not None:
+            return _no_capacity({"noCapacity": nc})
+    return JSONResponse({"status": "probe", "wouldRefuse": False})
 
 
 # Per-engine admission profile for the three /synthesize engines: qwen/coqui
@@ -9998,6 +10433,10 @@ async def _start_device_probe() -> None:
     thread (torch import takes seconds); /health reports devices_state='pending'
     until it lands. Fire-and-forget: a probe failure degrades to 'error'."""
     asyncio.create_task(asyncio.to_thread(_run_device_probe))
+    # #4995 — load NVML's DLL + build the card map off the event loop so the
+    # first /capacity read never pays for it. Same worker-thread shape; kept in
+    # this step so the pinned lifespan sequence is unchanged.
+    asyncio.create_task(asyncio.to_thread(_DRIVER_MEM.warm))
 
 
 # --- Host-memory watchdog: soft reclaim + hard process-recycle ---
@@ -11683,6 +12122,10 @@ def health() -> dict[str, Any]:
         "kokoro_loading": kokoro_loading,
         "qwen_loaded": qwen_loaded,
         "qwen_base17_loaded": qwen_base17_loaded,
+        # #4995 — this sidecar understands `X-Capacity-Foreign: probe` on the Qwen `/load`
+        # branches (a check-only dry run). An older sidecar would do a REAL load on it, so the
+        # Node render pre-flight only runs when this key is true.
+        "capacity_foreign_probe": True,
         "qwen_design_ever_loaded": _QWEN_DESIGN_EVER_LOADED,
         # LIVE counterpart to the latch above -- true only while a VoiceDesign is
         # actually resident or mid-load/mid-design right now.
@@ -12020,6 +12463,7 @@ async def load_model(req: Request) -> JSONResponse:
                         "kokoro", None, {},
                         cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                         pinned=_engine_env_pin("kokoro"),
+                        foreign=_foreign_policy(req),
                     ) as adm:
                         if "noCapacity" in adm:
                             return _no_capacity(adm)
@@ -12041,11 +12485,14 @@ async def load_model(req: Request) -> JSONResponse:
                 {"status": "error", "error": "qwen engine missing"}, status_code=500
             )
         qwen_model_sel = body.get("model")
+        qwen_policy = _foreign_policy(req)  # `probe` is honoured on these two branches only
         if qwen_model_sel == "1.7b":
             # 1.7B-Base variant (fs-55 anchored emotion workflow). Same
             # single-flight pattern as the 0.6B branch; uses _base17 sentinel.
             if qwen._base17 is not None:
                 return JSONResponse({"status": "ready"})
+            if qwen_policy.get("probe"):
+                return await _qwen_load_probe("1.7b", qwen_policy)
             async with qwen._load_lock:
                 if qwen._base17 is not None:
                     return JSONResponse({"status": "ready"})
@@ -12057,6 +12504,7 @@ async def load_model(req: Request) -> JSONResponse:
                             "qwen", "1.7b", {},
                             cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                             pinned=_engine_env_pin("qwen"),
+                            foreign=_foreign_policy(req),
                         ) as adm:
                             if "noCapacity" in adm:
                                 return _no_capacity(adm)
@@ -12071,6 +12519,8 @@ async def load_model(req: Request) -> JSONResponse:
         # Default (no model or model != "1.7b"): warm the resident 0.6B-Base.
         if qwen._base is not None:
             return JSONResponse({"status": "ready"})
+        if qwen_policy.get("probe"):
+            return await _qwen_load_probe(None, qwen_policy)
         async with qwen._load_lock:
             if qwen._base is not None:
                 return JSONResponse({"status": "ready"})
@@ -12082,6 +12532,7 @@ async def load_model(req: Request) -> JSONResponse:
                         "qwen", None, {},
                         cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                         pinned=_engine_env_pin("qwen"),
+                        foreign=_foreign_policy(req),
                     ) as adm:
                         if "noCapacity" in adm:
                             return _no_capacity(adm)
@@ -12123,6 +12574,7 @@ async def load_model(req: Request) -> JSONResponse:
                     "coqui", None, {},
                     cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                     pinned=_engine_env_pin("coqui"),
+                    foreign=_foreign_policy(req),
                 ) as adm:
                     if "noCapacity" in adm:
                         return _no_capacity(adm)
@@ -12358,6 +12810,7 @@ async def qwen_design_voice(req: Request) -> Response:
                 "qwen", "1.7b", {"op": "design"},
                 cpu_capable=False, heavy=True,
                 pinned=_engine_env_pin("qwen"),
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
@@ -12491,6 +12944,7 @@ async def qwen_clone_voice(req: Request) -> Response:
                 "qwen", "0.6b", {"op": "clone"},
                 cpu_capable=False, heavy=True,
                 pinned=_engine_env_pin("qwen"),
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
@@ -12587,6 +13041,7 @@ async def qwen_mint_variant(req: Request) -> Response:
                 "qwen", "1.7b", {"op": "mint"},
                 cpu_capable=False, heavy=True,
                 pinned=_engine_env_pin("qwen"),
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
@@ -12826,6 +13281,7 @@ async def xtts_clone_voice(req: Request) -> Response:
                 cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
                 pinned=_engine_env_pin("coqui"),
                 preferred=device_hint,
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
@@ -13047,17 +13503,11 @@ async def synthesize(req: Request) -> Response:
         if _capacity_admission_enabled():
             cap = _ENGINE_CAPACITY_PROFILE.get(engine_id, {"cpu_capable": False, "heavy": True})
             async with _placement.reservation(
-                engine_id, model, {}, cpu_capable=cap["cpu_capable"], heavy=cap["heavy"]
+                engine_id, model, {}, cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
-                    return JSONResponse(
-                        {
-                            "noCapacity": True,
-                            "neededMb": adm["noCapacity"]["neededMb"],
-                            "deviceKey": adm["noCapacity"]["deviceKey"],
-                        },
-                        status_code=503,
-                    )
+                    return _no_capacity(adm)
                 result = await asyncio.to_thread(engine.synthesize, model, voice, text, language)
         else:
             result = await asyncio.to_thread(engine.synthesize, model, voice, text, language)
@@ -13217,6 +13667,7 @@ async def transcribe(req: Request) -> Response:
                 "asr", ASR._model_name, {},
                 cpu_capable=False, heavy=False,
                 pinned=_engine_env_pin("asr"),
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)
@@ -13296,6 +13747,7 @@ async def embed(req: Request) -> Response:
                 "spk", None, {},
                 cpu_capable=False, heavy=False,
                 pinned=_engine_env_pin("spk"),
+                foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
                     return _no_capacity(adm)

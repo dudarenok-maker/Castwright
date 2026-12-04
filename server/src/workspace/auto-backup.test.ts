@@ -144,6 +144,14 @@ describe('runBackupSweep', () => {
   });
 });
 
+/* `restoreBackup` takes the handle its caller's `withBookOp` resolved, as the
+   restore route passes it. A book that cannot be resolved never reaches it. */
+async function restore(bookId: string, file: string): Promise<void> {
+  const { withBookOp, BOOK_GONE } = await import('./book-op-lock.js');
+  const outcome = await withBookOp(bookId, (book) => mod.restoreBackup(book, file));
+  if (outcome === BOOK_GONE) throw new mod.BackupRestoreError('book not found');
+}
+
 describe('restoreBackup', () => {
   it('reverts state.json to a chosen snapshot', async () => {
     const { bookId, bookDir } = bookDirFor('restore');
@@ -158,22 +166,30 @@ describe('restoreBackup', () => {
       JSON.stringify(makeState(bookId, { v: 'edited' })),
       'utf8',
     );
-    await mod.restoreBackup(bookId, file!);
+    await restore(bookId, file!);
     const after = JSON.parse(await readFile(paths.stateJsonPath(bookDir), 'utf8'));
     expect(after.v).toBe('original');
     expect(after.bookId).toBe(bookId);
   });
 
   it('rejects an invalid backup filename before touching disk', async () => {
-    await expect(mod.restoreBackup('tester__myseries__x', 'not-a-stamp')).rejects.toThrow(
-      /invalid backup filename/,
-    );
+    const { bookId, bookDir } = bookDirFor('bad-name');
+    await seedBook(bookId, bookDir, { v: 1 });
+    await expect(restore(bookId, 'not-a-stamp')).rejects.toThrow(/invalid backup filename/);
   });
 
-  it('reports book not found for an unknown id', async () => {
-    await expect(mod.restoreBackup('no__such__book', '20260101-000000.json')).rejects.toThrow(
-      /book not found/,
-    );
+  it('reports book not found when state.json is gone by the time it writes', async () => {
+    const { bookId, bookDir } = bookDirFor('gone');
+    await seedBook(bookId, bookDir, { v: 1 });
+    const file = await mod.backupBook({ bookId, bookDir }, { keep: 5, now: new Date(2026, 0, 1, 9, 0, 0) });
+    const { withBookOp } = await import('./book-op-lock.js');
+    await expect(
+      withBookOp(bookId, async (book) => {
+        await rm(paths.stateJsonPath(bookDir));
+        await mod.restoreBackup(book, file!);
+      }),
+    ).rejects.toThrow(/book not found/);
+    await expect(readFile(paths.stateJsonPath(bookDir), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('rejects a corrupt snapshot', async () => {
@@ -182,7 +198,7 @@ describe('restoreBackup', () => {
     const bdir = paths.bookBackupsDir(bookId);
     await mkdir(bdir, { recursive: true });
     await writeFile(join(bdir, '20260101-000000.json'), '{ not valid json', 'utf8');
-    await expect(mod.restoreBackup(bookId, '20260101-000000.json')).rejects.toThrow(/corrupt/);
+    await expect(restore(bookId, '20260101-000000.json')).rejects.toThrow(/corrupt/);
   });
 
   it('restores a no-language snapshot as language:null with a schema stamp', async () => {
@@ -198,7 +214,7 @@ describe('restoreBackup', () => {
       JSON.stringify(makeState(bookId, { v: 'edited' })),
       'utf8',
     );
-    await mod.restoreBackup(bookId, file!);
+    await restore(bookId, file!);
     const after = JSON.parse(await readFile(paths.stateJsonPath(bookDir), 'utf8'));
     expect('language' in after).toBe(true);
     expect(after.language).toBeNull();
@@ -212,7 +228,7 @@ describe('restoreBackup', () => {
       { bookId, bookDir },
       { keep: 5, now: new Date(2026, 0, 2, 9, 0, 0) },
     );
-    await mod.restoreBackup(bookId, file!);
+    await restore(bookId, file!);
     const after = JSON.parse(await readFile(paths.stateJsonPath(bookDir), 'utf8'));
     expect(after.language).toBe('fr');
     expect(after.schema).toBe(1);
@@ -242,13 +258,13 @@ describe('restoreBackup', () => {
       await new Promise<void>((r) => (release = r));
     });
     await holderIn;
-    const restore = mod.restoreBackup(bookId, file!);
+    const pending = restore(bookId, file!);
     await new Promise((r) => setTimeout(r, 150));
     const during = JSON.parse(await readFile(paths.stateJsonPath(bookDir), 'utf8'));
     expect(during.v).toBe('edited');
     release();
     await holder;
-    await restore;
+    await pending;
     const after = JSON.parse(await readFile(paths.stateJsonPath(bookDir), 'utf8'));
     expect(after.v).toBe('original');
   });

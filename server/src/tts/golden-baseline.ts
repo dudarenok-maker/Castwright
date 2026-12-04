@@ -18,7 +18,7 @@ export interface AssemblyBaseline {
   /** Parsed MAJOR.MINOR, for the failure message only. */
   ffmpegVersion: string | null;
   /** Encode parameters the baseline was taken under. PROVENANCE ONLY — no
-   *  layer asserts it, because `finalizeChapterAudioWrite` hardcodes `-q:a`
+   *  layer asserts it, because `encodePcmToAudio` (`prepareChapterAudio`'s encode) hardcodes `-q:a`
    *  internally and the test cannot observe it. What actually guards a changed
    *  encode parameter is L4-tight's md5, which a `-q:a` change moves. This
    *  block exists so a human reading a failure knows what the baseline was

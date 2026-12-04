@@ -1,0 +1,59 @@
+/* usage: node wizard.cjs ingest|save <tag>
+   One browser per phase pair: ingest + consent, wait for a go-file, then Save. */
+const { createRequire } = require('node:module');
+const fs = require('node:fs');
+const req = createRequire('C:/Claude/Projects/wt-onbox-batch-3/package.json');
+const { chromium } = req('playwright');
+
+const S = '~/AppData/Local/Temp/open-engine-scratch/claude-4944-20261204-040247';
+const EV = S + '/ev';
+const FE = 'http://127.0.0.1:5303';
+const tag = process.argv[2];
+const fixture = process.argv[3] || 'C:/fixtures/fs38/F9-speaker2-20s.wav';
+const goFile = `${S}/${tag}.go`;
+const out = `${EV}/${tag}-wizard-output.txt`;
+const log = (...a) => { const l = `${new Date().toTimeString().slice(0, 8)} ${a.join(' ')}`; fs.appendFileSync(out, l + '\n'); };
+
+(async () => {
+  fs.writeFileSync(out, '');
+  const browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+  try {
+    page.on('response', async (r) => {
+      if (/\/api\/voice-library\/clone/.test(r.url())) {
+        const body = await r.text().catch(() => '?');
+        log('RESPONSE', r.request().method(), r.url().replace(FE, ''), String(r.status()), body.slice(0, 500));
+      }
+    });
+    await page.goto(`${FE}/#/voices`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('tab', { name: 'My voices' }).or(page.getByRole('button', { name: 'My voices', exact: true })).first().click({ timeout: 30000 });
+    await page.getByRole('button', { name: /Clone a voice/ }).first().click({ timeout: 20000 });
+    const wiz = page.getByTestId('clone-voice-wizard');
+    await wiz.getByLabel('Upload audio').setInputFiles(fixture);
+    await wiz.getByRole('button', { name: 'Continue' }).waitFor();
+    await page.waitForResponse((r) => r.url().includes('/api/voice-library/clone-sample'), { timeout: 90000 });
+    await wiz.getByLabel('person name').fill('LibriVox fixture speaker');
+    await wiz.getByLabel('relationship').selectOption('family-with-permission');
+    await wiz.getByLabel('attester name').fill('OE acceptance run');
+    await wiz.getByLabel('I attest').check();
+    await wiz.getByRole('button', { name: 'Continue' }).click();
+    await wiz.getByTestId('clone-voice-wizard-name').fill(`OE A1 ${tag}`);
+    log('READY (candidate ingested, waiting for go)');
+    for (let i = 0; i < 600 && !fs.existsSync(goFile); i++) await page.waitForTimeout(1000);
+    const resp = page.waitForResponse((r) => /\/api\/voice-library\/clone$/.test(r.url()), { timeout: 400000 });
+    log('SAVE clicked');
+    await wiz.getByTestId('clone-voice-wizard-save').click();
+    const r = await resp;
+    await page.waitForTimeout(2500);
+    log('clone status', String(r.status()));
+    log('wizard text:', JSON.stringify(await wiz.innerText()));
+    log('Save button enabled:', String(await wiz.getByTestId('clone-voice-wizard-save').isEnabled().catch(() => 'absent')));
+    log('Done button present:', String(await wiz.getByTestId('clone-voice-wizard-done').count()));
+    await page.screenshot({ path: `${EV}/${tag}-wizard-after-save.png` });
+  } catch (e) {
+    log('ERROR', e.message.split('\n')[0]);
+    await page.screenshot({ path: `${EV}/${tag}-wizard-error.png` });
+  }
+  log('END');
+  await browser.close();
+})();

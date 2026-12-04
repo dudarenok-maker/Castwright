@@ -240,7 +240,7 @@ describe('#3711 task 6 -- two-book routes: a rename of the OTHER book queued beh
     expect(r.renameRes.status).toBe(200);
     expect(existsSync(other.bookDir)).toBe(false);
     expect(castOf(r.newDir).find((c) => c.id === 'bob')?.notLinkedTo).toEqual([
-      { bookId: source.bookId, characterId: 'alice' },
+      { bookId: source.bookId, characterId: 'alice', origin: 'user' },
     ]);
   });
 

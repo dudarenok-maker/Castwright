@@ -1,0 +1,9 @@
+15:28:02 RESPONSE POST /api/voice-library/clone-sample 202 {"candidateId":"c0b8f6a3-a5ba-4058-bc15-d0ed4e53fc7c","transcript":"The other publisher he ever met with before, for he never grumbles at any alterations writers choose to make. At least he never says anything, although it costs a great deal to shift the types again after they are once set up. The other part of my excuse for attempting to write","durationSeconds":20,"sampleRate":24000,"qualityWarnings":[],"detectedLanguage":"en"}
+15:28:02 READY (candidate ingested, waiting for go)
+15:28:52 SAVE clicked
+15:28:52 RESPONSE POST /api/voice-library/clone 502 {"error":"TTS sidecar (http://127.0.0.1:9130) is unreachable — fetch failed."}
+15:28:54 clone status 502
+15:28:54 wizard text: "MY VOICES\n\nClone a voice\nNAME\n\n⚠ Voice clone failed (502): {\"error\":\"TTS sidecar (http://127.0.0.1:9130) is unreachable — fetch failed.\"}\n\nCancel\nSave"
+15:28:54 Save button enabled: true
+15:28:54 Done button present: 0
+15:28:54 END

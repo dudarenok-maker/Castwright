@@ -1,0 +1,23 @@
+diff --git a/server/tts-sidecar/tests/golden/kokoro-baseline.json b/server/tts-sidecar/tests/golden/kokoro-baseline.json
+index 6026bd5a..f8b558af 100644
+--- a/server/tts-sidecar/tests/golden/kokoro-baseline.json
++++ b/server/tts-sidecar/tests/golden/kokoro-baseline.json
+@@ -3,6 +3,9 @@
+   "metadata": {
+     "kokoro_onnx_version": "0.5.0",
+     "model_sha256": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
++    "faster_whisper_version": "1.2.1",
++    "ctranslate2_version": "4.8.0",
++    "whisper_model_revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+     "blessed_at": "2026-06-05"
+   },
+   "tolerance": 0.05,
+@@ -12,7 +15,7 @@
+       "sample_rate": 24000,
+       "sample_count": 63488,
+       "duration_sec": 2.6453,
+-      "transcript": "The lighthouse keeper watch the grey sea roll in.",
++      "transcript": "The lighthouse keeper, watch the grey sea roll in.",
+       "text_edits": 1
+     },
+     "numbers-and-year": {

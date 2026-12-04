@@ -1,0 +1,29 @@
+2026-11-29T04:35:38.652Z cache before POST: {"version":2,"stage1":true,"chapterCast":["3","4"],"chapters":{"3":56},"pending":[],"takesPersisted":false}
+2026-11-29T04:35:38.657Z POST http://127.0.0.1:8210/api/manuscripts/mns_-8zHQk0f3q/analysis body={}
+2026-11-29T04:35:38.800Z response 200 text/event-stream
+2026-11-29T04:35:38.928Z sse rejoin-miss: {"kind":"rejoin-miss","reason":"previous job ended with error (aborted)","priorOutcome":{"kind":"error","code":"aborted","message":"Analysis aborted (paused or displaced by a new run).","endedAt":1795926926965}}
+2026-11-29T04:35:38.974Z sse log p0: Manuscript: 2,897 words, 15,565 characters, 4 chapters
+2026-11-29T04:35:38.985Z sse log p0: Estimated total time: ~1m 33s (refined after stage 1)
+2026-11-29T04:35:39.018Z sse log p0: Resuming — Phase 0 already complete (17 characters cached).
+2026-11-29T04:35:39.091Z sse log p1: Attributing 4 chapters with Ollama (qwen3.5:4b)…
+2026-11-29T04:35:39.093Z sse log p1: Estimated stage time: ~1m 18s (pre-flight estimate, refined after stage 1)
+2026-11-29T04:35:39.095Z sse log p1: Resuming — 1 of 2 chapters already cached.
+2026-11-29T04:35:39.096Z sse log p1: Chapter 3/4 — Chapter One — The Knock: cached (56 sentences), skipping.
+2026-11-29T04:35:39.098Z sse log p1: Skipping 2 excluded chapters (no audio will be generated).
+2026-11-29T04:35:39.100Z sse log p1: Running 1 chapter with up to 2 in parallel.
+2026-11-29T04:35:39.101Z sse log p1: Chapter 4/4 — Chapter Two — The Pour (12,062 chars, ~11m 52s) via Ollama (qwen3.5:4b)…
+2026-11-29T04:39:37.566Z sse log p1: Chapter 4/4 — attributed in 2 sections.
+2026-11-29T04:39:37.611Z sse log p1: Chapter 4/4 done — 187 sentences in 3m 59s
+2026-11-29T04:39:37.633Z sse log p1: Refined pace — 28.5s per 1,000 chars · ~1s remaining over 2 chapters.
+2026-11-29T04:39:37.635Z sse log p1: Attribution: peaked at 1 concurrent analyzer call (K=2).
+2026-11-29T04:39:37.637Z sse log p1: Attributed 243 sentences across 4 chapters
+2026-11-29T04:39:37.638Z sse log p1: Narrator: 128 lines
+2026-11-29T04:39:37.640Z sse log p1: The dragon: 20 lines
+2026-11-29T04:39:37.641Z sse log p1: Master Oduvan: 19 lines
+2026-11-29T04:39:37.642Z sse log p1: Wren — Sparrow only to him: 13 lines
+2026-11-29T04:39:37.644Z sse log p2: No library matches yet (voice library matching is not wired up for this slice).
+2026-11-29T04:39:37.901Z sse log p1: Folded 1 background character (1 → Unknown male) — names rolled into aliases.
+2026-11-29T04:39:37.902Z sse log p1: Dropped 2 non-speaking characters from the cast (Oduvan, Dragon) — no attributed dialogue, narrator covers them.
+2026-11-29T04:39:38.091Z sse result: {"kind":"result","keys":["kind","response"]}
+2026-11-29T04:39:41.146Z stream closed; terminal frame seen=true; pauseSent=false
+2026-11-29T04:39:41.152Z cache at stream end: {"version":2,"stage1":true,"chapterCast":["3","4"],"chapters":{"3":56,"4":187},"pending":[],"takesPersisted":true,"confirmReached":true}

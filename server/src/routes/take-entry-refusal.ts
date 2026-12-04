@@ -1,0 +1,45 @@
+/* #4320 (spec 1503-1526) -- what a quick op answers when settling a chapter's
+   take journals fails. Accept, Reject and restore-unrecorded replay them through
+   `reconcileSlug`. Every sentence here is fixed or fs-curated and path-free; the
+   raw error goes to the log. */
+
+import {
+  TAKE_JOURNAL_CONFLICT_ERROR,
+  TAKE_REPAIR_PENDING_ERROR,
+  classifyReplayFailure,
+  reconcileSlug,
+} from '../workspace/chapter-take.js';
+import { FS_FAILURE_REQUEST_ERROR, requestFailureMessageFs } from '../workspace/file-lock.js';
+
+export class TakeEntryRefusal extends Error {
+  constructor(
+    readonly status: 409 | 500,
+    /** The response sentence. */
+    readonly sentence: string,
+    cause: unknown,
+  ) {
+    super(sentence, { cause });
+    this.name = 'TakeEntryRefusal';
+  }
+}
+
+function refusalOf(err: unknown): TakeEntryRefusal {
+  switch (classifyReplayFailure(err)) {
+    case 'move':
+      return new TakeEntryRefusal(409, TAKE_REPAIR_PENDING_ERROR, err);
+    case 'conflict':
+      return new TakeEntryRefusal(500, TAKE_JOURNAL_CONFLICT_ERROR, err);
+    default:
+      return new TakeEntryRefusal(500, requestFailureMessageFs(err, FS_FAILURE_REQUEST_ERROR), err);
+  }
+}
+
+/** `reconcileSlug` for a route: a failure is thrown as a `TakeEntryRefusal`. */
+export async function reconcileSlugForEntry(...args: Parameters<typeof reconcileSlug>): Promise<void> {
+  try {
+    await reconcileSlug(...args);
+  } catch (err) {
+    console.warn(`[take] ${args[1]}: the chapter's take could not be settled:`, err);
+    throw refusalOf(err);
+  }
+}

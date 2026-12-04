@@ -1,0 +1,26 @@
+launcher pid 41608
+port 9130 pid 43016
+port 8210 pid 43988
+0 MiB, 7948 MiB
+--- no ballast
+separate process torch.cuda.mem_get_info: free_MiB=7068 total_MiB=8187
+separate process NVML: free_MiB=7834 used_MiB=353
+nvidia-smi used,free: 114 MiB, 7835 MiB
+{"devices":[{"kind":"cuda","index":0,"label":"NVIDIA GeForce RTX 4070 Laptop GPU","totalMb":8187,"freeMb":7068},{"kind":"cpu","index":0,"label":"cpu","totalMb":64826,"freeMb":36528}]}
+--- ballast
+ballast pid=14628 held_mib=6922 smi_free_mib=887
+separate process torch.cuda.mem_get_info: free_MiB=7068 total_MiB=8187
+separate process NVML: free_MiB=773 used_MiB=7414
+nvidia-smi used,free: 7175 MiB, 774 MiB
+{"devices":[{"kind":"cuda","index":0,"label":"NVIDIA GeForce RTX 4070 Laptop GPU","totalMb":8187,"freeMb":7068},{"kind":"cpu","index":0,"label":"cpu","totalMb":64826,"freeMb":36018}]}
+2026/12/04 11:48:29.405 squeezed, before: nvidia-smi used,free = 7062 MiB, 887 MiB | /capacity cuda:0 freeMb=7068 totalMb=8187 | /health asr_loaded=False asr_device=cuda free_mb=7411 kokoro_loaded=False qwen_loaded=False inflight_synth=0
+2026/12/04 11:48:29.483 squeezed request 1: before, nvidia-smi used,free = 7062 MiB, 887 MiB
+2026/12/04 11:48:29.483 squeezed request 1: POST /transcribe X-Sample-Rate=16000 X-Language=en body=195840 bytes (6.12 s int16 mono)
+2026/12/04 11:48:43.261 squeezed request 1: HTTP 200 in 13.78 s body={"text":"The commission arrived at Coalfall on a grey morning, sealed in wax the colour of old embers.","language":"en","avg_logprob":-0.18598787784576415,"no_speech_prob":0.00098419189453125,"compression_ratio":1.0813953488372092,"words":null}
+2026/12/04 11:48:43.269 503 count = 0 of 1
+2026/12/04 11:48:43.406 squeezed, after: nvidia-smi used,free = 7685 MiB, 264 MiB | /capacity cuda:0 freeMb=5098 totalMb=8187 | /health asr_loaded=True asr_device=cuda:0 free_mb=5346 kokoro_loaded=False qwen_loaded=False inflight_synth=0
+ballast exited=True
+stack pids: 41608,26292,1060,43988,43956,42304,43016
+alive: 
+listeners: 
+0 MiB, 7948 MiB

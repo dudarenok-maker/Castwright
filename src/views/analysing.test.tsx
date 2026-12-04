@@ -3529,7 +3529,7 @@ describe('AnalysingView — failed-chapter retry', () => {
       });
       await waitFor(() => expect(capturedOpts).toBeDefined());
       await act(async () => {
-        capturedOpts!.onPhase!({ phaseId: 0, progress: 0.6, model: 'qwen3.5:4b' });
+        capturedOpts!.onPhase!({ phaseId: 0, progress: 0.6, model: 'gemini-3.1-flash-lite' });
       });
       await screen.findByRole('button', { name: /retry chapter/i });
       await act(async () => {
@@ -3550,7 +3550,7 @@ describe('AnalysingView — failed-chapter retry', () => {
         resolveSubset!({ characters: [], phases: [] } as never);
       });
       await screen.findByRole('button', { name: /resume analysis|start analysis/i });
-      expect(cardChipText(0)).toContain('Qwen3.5 4B');
+      expect(cardChipText(0)).toContain('Gemini 3.1 Flash Lite');
       expect(cardChipText(0)).not.toContain('Gemma');
     });
 
