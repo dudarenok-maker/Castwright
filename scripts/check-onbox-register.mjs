@@ -462,7 +462,7 @@ const MARKDOWN_LINK = /\[((?:[^[\]]|\[[^[\]]*\])*)\]\((?:[^()\s]|\([^()\s]*\))*\
 // A page `<code>` element (group 1) or a markdown backtick span (group 3),
 // whichever starts first. A backtick span does not cross a blank line.
 const CODE_SPAN =
-  /<code(?=[\s>])[^<>]*>([\s\S]*?)<\/code\s*>|(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n)[\s\S])*?)(?<!`)\2(?!`)/gi;
+  /<code(?=[\s>])[^<>]*>([\s\S]*?)<\/code\s*>|(?<!\u0060)(\u0060+)(?!\u0060)((?:(?!\n[ \t]*\n)[\s\S])*?)(?<!\u0060)\2(?!\u0060)/gi;
 
 const stripMirrorTags = (text) => text.replace(MIRROR_BLOCK_TAGS, ' ').replace(MIRROR_INLINE_TAGS, '');
 
@@ -500,7 +500,18 @@ const MD_OWED_LABEL = /^\*\*Owed\s*(?:\([^*]*\))?\s*:?\*\*/;
 const MD_LIST_ITEM = /^(?:[-*+]|\d+[.)])\s+(.*)$/;
 // A block that starts at column 0 ends the list item above it, blank line or
 // not: block quote, heading, fence, HTML comment, thematic break.
-const MD_ENDS_ITEM = /^(?:>|#{1,6}(?:\s|$)|```|~~~|<!--|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
+const MD_ENDS_ITEM = /^(?:>|#{1,6}(?:\s|$)|\u0060{3}|~~~|<!--|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
+
+// An Owed section: `items` is the list as this side reads it (trailing
+// paragraphs only when a bold label follows them), `trimmed` the same list
+// without any trailing paragraph. The comparison uses `items` only when both
+// sides are labelled, so a correct mirror cannot be refused because the page
+// lays the row out differently.
+function owedSection(lead, items, paragraphs, labelled) {
+  const trimmed = [...items];
+  while (paragraphs.has(trimmed.length - 1)) trimmed.pop();
+  return { lead, items: labelled ? items : trimmed, trimmed, labelled };
+}
 
 // The Owed section between the `**Owed…**` label and the next bold label, or
 // null when the row has no label: { lead, items }, where lead is the label
@@ -548,8 +559,7 @@ function markdownOwedItems(lines) {
     }
     afterBlank = false;
   }
-  while (!labelled && paragraphs.has(items.length - 1)) items.pop();
-  return { lead: lines[label], items };
+  return owedSection(lines[label], items, paragraphs, labelled);
 }
 
 // Row ID -> { text, owed } for every register row: a `### <ID>` section, or an
@@ -628,8 +638,7 @@ function liveViewOwedItems(block) {
       depth += closing ? -1 : 1;
     }
   }
-  while (!labelled && paragraphs.has(items.length - 1)) items.pop();
-  return { lead, items };
+  return owedSection(lead, items, paragraphs, labelled);
 }
 
 // The live-view counterpart of `parseRegisterRowBodies`: row ID -> { text,
@@ -665,13 +674,18 @@ function compareOwed(id, registerOwed, pageOwed) {
     const count = (registerOwed ?? pageOwed).items.length;
     return [{ id, kind: 'owed-count', detail: `Owed label only in the ${side} (${count} item(s))` }];
   }
-  if (registerOwed.items.length !== pageOwed.items.length) {
-    const detail = `register has ${registerOwed.items.length} Owed item(s), live view has ${pageOwed.items.length}`;
+  // Paragraphs after the list count only when a bold label follows them on
+  // BOTH sides; otherwise each side's trailing paragraphs are dropped.
+  const both = registerOwed.labelled && pageOwed.labelled;
+  const registerItems = both ? registerOwed.items : registerOwed.trimmed;
+  const pageItems = both ? pageOwed.items : pageOwed.trimmed;
+  if (registerItems.length !== pageItems.length) {
+    const detail = `register has ${registerItems.length} Owed item(s), live view has ${pageItems.length}`;
     return [{ id, kind: 'owed-count', detail }];
   }
   const pairs = [
     ['label line', registerOwed.lead, pageOwed.lead],
-    ...registerOwed.items.map((item, i) => [`item ${i + 1}`, item, pageOwed.items[i]]),
+    ...registerItems.map((item, i) => [`item ${i + 1}`, item, pageItems[i]]),
   ];
   return pairs.flatMap(([what, registerText, pageText]) => {
     const left = normaliseMirrorText(registerText).replace(OWED_LABEL_COLON, '$1');
@@ -724,6 +738,7 @@ function formatMirrorReport(registerText, liveViewHtml) {
     .join(', ');
   return [
     ...[...byRow].flatMap(([id, lines]) => [id, ...lines]),
+    `rows with no Owed label (only dates and numbers compared): ${[...registerRows].filter(([, row]) => row.owed === null).map(([id]) => id).join(' ') || 'none'}`,
     `mirror report: ${findings.length} findings in ${byRow.size} of ${compared} rows compared (${kinds}).`,
   ].join('\n');
 }

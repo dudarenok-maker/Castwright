@@ -96,13 +96,16 @@ Know its edges, because three of them are wide:
   `check:onbox-register` compares each row with its live-view row. The whole
   Owed section must match: the label line (including any text after the label
   on the same line), every list item one by one, and every non-list paragraph
-  that a bold label (Proven so far, Setup, Criteria) follows. Every date and
+  that a bold label (Proven so far, Setup, Criteria) follows on BOTH sides:
+  where the live-view row has no bold label after its list, no trailing
+  paragraph is compared on either side. Every date and
   every issue/PR number in the register row must also appear in the live-view
   row. Rewording anything else (the opening prose, Proven so far, Setup,
   Criteria text, a title) changes nothing that comparison reads. So does
   prose that follows the Owed list with no bold label after it (the older rows
-  run their Proven or Setup text on that way). Eight rows have no Owed label
-  at all (A115, A117, A118, A137, B102, B108, BLK101, BLK103), so for them the
+  run their Proven or Setup text on that way). Some rows have no Owed label
+  at all (`npm run check:onbox-register -- --mirror-report` lists them on its
+  second-last line), so for them the
   comparison reads only the dates and issue/PR numbers, not their owed
   bullets. The live view mirrors that prose in its own row
   bodies and will silently fall behind (the generator does not rewrite a

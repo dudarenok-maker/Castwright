@@ -49,7 +49,7 @@ const compare = (md, html, id = 'A101') =>
   compareRegisterToLiveView(mdRow(id, md), htmlRow(id, html));
 const owedMd = (...items) => `**Owed:**\n\n${items.map((i) => `- ${i}`).join('\n')}`;
 const owedHtml = (...items) =>
-  `<p><strong>Owed:</strong></p><ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>`;
+  '<p><strong>Owed:</strong></p><ul>' + items.map((i) => '<li>' + i + '</li>').join('') + '</ul>';
 
 test('mirror: identical rows give no findings across entities and list styles', () => {
   assert.deepEqual(compare(MD_BODY, HTML_BODY), []);
@@ -151,7 +151,7 @@ test('mirror: a row on one side only is left to the presence check', () => {
 });
 
 test('mirror: --mirror-report exits 0 and ends with a count line', () => {
-  const run = spawnSync(process.execPath, [CLI_PATH, '--mirror-report'], { encoding: 'utf8' });
+  const run = spawnSync(process.execPath, [CLI_PATH, '--mirror-report'], { encoding: 'utf8', windowsHide: true });
   assert.equal(run.status, 0, run.stderr);
   assert.match(
     run.stdout.trim().split('\n').at(-1),
@@ -162,6 +162,7 @@ test('mirror: --mirror-report exits 0 and ends with a count line', () => {
 test('mirror: --mirror-report refuses to be combined with another flag', () => {
   const run = spawnSync(process.execPath, [CLI_PATH, '--mirror-report', '--stamped-since', 'HEAD'], {
     encoding: 'utf8',
+    windowsHide: true,
   });
   assert.equal(run.status, 1);
   assert.match(run.stderr, /--mirror-report takes no other arguments/);
@@ -307,7 +308,9 @@ test('mirror: comparison ignores case only', () => {
   assert.deepEqual(compare(owedMd('Run The CLI'), owedHtml('run the cli')), []);
 });
 
-// The real files, with the drifts the pass-1 review applied by hand.
+// The real files for the whole-file test; a snapshot of three rows (taken from
+// them at #3398) for the hand-applied drifts, so discharging or rewording a
+// real row cannot break this suite.
 const REAL_REGISTER = readFileSync(
   fileURLToPath(new URL('../../docs/testing/onbox-acceptance-register.md', import.meta.url)),
   'utf8',
@@ -316,9 +319,21 @@ const REAL_PAGE = readFileSync(
   fileURLToPath(new URL('../../docs/testing/onbox-acceptance-register-live-view.html', import.meta.url)),
   'utf8',
 );
+const SNAP_REGISTER = readFileSync(
+  fileURLToPath(new URL('./fixtures/onbox-mirror-register.md', import.meta.url)),
+  'utf8',
+);
+const SNAP_PAGE = readFileSync(
+  fileURLToPath(new URL('./fixtures/onbox-mirror-page.html', import.meta.url)),
+  'utf8',
+);
 
 test('mirror: the real register and live view mirror each other', () => {
   assert.deepEqual(compareRegisterToLiveView(REAL_REGISTER, REAL_PAGE), []);
+});
+
+test('mirror: the snapshot rows mirror each other', () => {
+  assert.deepEqual(compareRegisterToLiveView(SNAP_REGISTER, SNAP_PAGE), []);
 });
 
 for (const [name, id, from, to] of [
@@ -327,20 +342,74 @@ for (const [name, id, from, to] of [
   ['A106 criteria 2 to 5 -> 2 to 4', 'A106', 'run sheet criteria 2 to 5', 'run sheet criteria 2 to 4'],
 ]) {
   test(`mirror: a real-page edit is caught (${name})`, () => {
-    assert.ok(REAL_PAGE.includes(from), from);
-    const found = compareRegisterToLiveView(REAL_REGISTER, REAL_PAGE.replace(from, to));
+    assert.ok(SNAP_PAGE.includes(from), from);
+    const found = compareRegisterToLiveView(SNAP_REGISTER, SNAP_PAGE.replace(from, to));
     assert.deepEqual(found.map((f) => [f.id, f.kind]), [[id, 'owed-item']]);
   });
 }
 
 test('mirror: an edit to the register alone is caught (A105)', () => {
-  const found = compareRegisterToLiveView(REAL_REGISTER.replace('never co-reside', 'always co-reside'), REAL_PAGE);
+  const found = compareRegisterToLiveView(SNAP_REGISTER.replace('never co-reside', 'always co-reside'), SNAP_PAGE);
   assert.deepEqual(found.map((f) => [f.id, f.kind]), [['A105', 'owed-item']]);
 });
 
 test('mirror: the trailing E107 paragraph inverted is caught', () => {
   const from = 'is not a regression, because the guard fails open';
-  assert.ok(REAL_PAGE.includes(from) && REAL_REGISTER.includes(from));
-  const found = compareRegisterToLiveView(REAL_REGISTER, REAL_PAGE.replace(from, 'is a regression, because the guard fails open'));
+  assert.ok(SNAP_PAGE.includes(from) && SNAP_REGISTER.includes(from));
+  const found = compareRegisterToLiveView(SNAP_REGISTER, SNAP_PAGE.replace(from, 'is a regression, because the guard fails open'));
   assert.deepEqual(found.map((f) => [f.id, f.kind]), [['E107', 'owed-item']]);
+});
+
+// A106's page has no bold label after its Owed list, so a paragraph added to
+// both sides is read the same way on both and is not a count mismatch.
+test('mirror: an Owed paragraph added to both sides of a row with no page label passes (A106)', () => {
+  const para = "Record each criterion's result on #3058.";
+  const marker = '**Proven so far:**';
+  const at = SNAP_REGISTER.indexOf(marker, SNAP_REGISTER.indexOf('### A106'));
+  assert.ok(at > 0);
+  const register = SNAP_REGISTER.slice(0, at) + para + '\n\n' + SNAP_REGISTER.slice(at);
+  const a106 = SNAP_PAGE.indexOf('A106');
+  const close = SNAP_PAGE.indexOf('</ul>', a106) + '</ul>'.length;
+  const page = SNAP_PAGE.slice(0, close) + '<p>Record each criterion&#39;s result on #3058.</p>' + SNAP_PAGE.slice(close);
+  assert.deepEqual(compareRegisterToLiveView(register, page), []);
+});
+
+test('mirror: a paragraph on one side only, page without a bold label, is not a count mismatch', () => {
+  const md = '**Owed:**\n\n- one\n\nNeeds a box.\n\n**Setup:** a box.';
+  const html = '<p><strong>Owed:</strong></p><ul><li>one</li></ul><p>Extra.</p><p class="src">src</p>';
+  assert.deepEqual(compare(md, html), []);
+});
+
+test('mirror: a wrapped Owed paragraph is one item', () => {
+  const md = '**Owed:**\n\n- one\n\nA paragraph\nwrapped over lines.\n\n**Setup:** x.';
+  const html =
+    '<p><strong>Owed:</strong></p><ul><li>one</li></ul><p>A paragraph wrapped over lines.</p><p><strong>Setup:</strong> x.</p>';
+  assert.deepEqual(compare(md, html), []);
+});
+
+test('mirror: a blank line separates two Owed paragraphs', () => {
+  const md = '**Owed:**\n\n- one\n\nFirst.\n\nSecond.\n\n**Setup:** x.';
+  const html =
+    '<p><strong>Owed:</strong></p><ul><li>one</li></ul><p>First.</p><p>Second.</p><p><strong>Setup:</strong> x.</p>';
+  assert.deepEqual(compare(md, html), []);
+  assert.deepEqual(parseRegisterRowBodies(mdRow('A101', md)).get('A101').owed.items, ['one', 'First.', 'Second.']);
+});
+
+test('mirror: a parenthetical label compares equal with or without the page colon', () => {
+  assert.deepEqual(
+    compare('**Owed (2 of 3):**\n\n- one', '<p><strong>Owed (2 of 3)</strong></p><ul><li>one</li></ul>'),
+    [],
+  );
+});
+
+test('mirror: --mirror-report names the rows without an Owed label', () => {
+  const run = spawnSync(process.execPath, [CLI_PATH, '--mirror-report'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(run.status, 0, run.stderr);
+  const expected = [...parseRegisterRowBodies(REAL_REGISTER)]
+    .filter(([, row]) => row.owed === null)
+    .map(([id]) => id)
+    .join(' ');
+  const line = run.stdout.split('\n').find((l) => l.startsWith('rows with no Owed label'));
+  assert.ok(line, run.stdout);
+  assert.ok(line.endsWith(`: ${expected}`), line);
 });

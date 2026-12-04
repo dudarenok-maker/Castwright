@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="194" data-publish-id="e1b8bfe13cac"></div>
+  <div hidden data-published-as="195" data-publish-id="12e4a85a3a76"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -582,14 +582,14 @@
       <summary><span class="num">A112</span><span class="iname">The qa-repair repair pass stops judging a new take against a reassigned character's stale audition centroid</span><span class="risk">a real sidecar with a real speaker-embedding (ECAPA) model, a Qwen or Coqui character (scoreBook skips Kokoro), Render-integrity QA (voice match) and Auto-fix voice mismatches both switched on, a book with at least two already-rendered chapters</span><span class="chev">›</span></summary>
       <div class="body">
         <p><code>chapter-qa-repair.ts</code> now derives the comparison voice from the cast&#39;s live voice instead of the last render snapshot, so a reassigned character&#39;s old audition centroid is dropped. The regression tests (#3449 stale-drop, #3460 kept-and-gates) use a mocked embedder. Only a real sidecar and a real ECAPA model show that the real <code>pickVoiceForEngine</code> output equals the real stamped <code>auditionVoice.voiceName</code>.</p>
-        <p><strong>Owed</strong> (read every observation from the repair stream&#39;s <code>data:</code> frames; preconditions and the trigger are under Setup):</p>
+        <p><strong>Owed</strong> (read every observation from the repair stream&#39;s <code>data:</code> frames; the preconditions are under Setup and the trigger under How to trigger):</p>
         <ul>
           <li>Pick the line: in the <code>qa_scan</code> frame its entry in <code>flagged</code> must show <code>acousticOnly: true</code>. A line also flagged by signal QA or ASR (a union candidate, <code>acoustic: true</code> without <code>acousticOnly</code>) is re-rendered and can be accepted on signal QA alone, so it proves nothing about the centroid filter in either step (X or Y).</li>
           <li>Control, chapter X, voice unchanged: pass is at least one <code>progress</code> frame with that line&#39;s <code>segmentIndex</code> (re-rendered and voice-checked), whether <code>qa_repair_complete</code> lists it in <code>repaired</code> or <code>stillSuspect</code>. Fail is no <code>progress</code> frame and the line in <code>stillSuspect</code>.</li>
           <li>Reassign, chapter Y: change the character&#39;s voice (same engine and tier), do not re-render anything, then run the repair on Y, not X (an accepted take on X rewrites its row to <code>voice-match</code> / <code>fixable: false</code>). Pass is that line (<code>acousticOnly: true</code> in <code>qa_scan</code>) gets no <code>progress</code> frame and appears in <code>stillSuspect</code>: the stale audition centroid was dropped. An inconclusive verdict is the designed outcome. Do not run Resume scoring or render between the reassign and this repair, or Y&#39;s line stops being <code>fixable</code>.</li>
           <li>Marker row: only after the repair, run <strong>Resume scoring</strong> from the QA card (no re-render). Pass is <code>noCurrentVoiceReference: true</code> on the character&#39;s row in <code>render-integrity.centroids.json</code>, every one of its lines <code>inconclusive</code> in the <code>&lt;slug&gt;.render-integrity.json</code> files, and no Resume scoring button left for it on the QA card.</li>
         </ul>
-        <p><strong>Preconditions, all required:</strong></p>
+        <p><strong>Setup (preconditions, all required):</strong></p>
         <ul>
           <li>A Qwen or Coqui character (Kokoro characters produce no verdict) whose row in <code>&lt;bookDir&gt;/audio/render-integrity.centroids.json</code> has <code>referenceKind: "audition"</code>.</li>
           <li>Two already-rendered chapters, X and Y, each with a line of that character carrying a <code>voice-mismatch</code> / <code>fixable: true</code> row in its <code>&lt;slug&gt;.render-integrity.json</code>.</li>
