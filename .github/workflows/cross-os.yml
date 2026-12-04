@@ -44,7 +44,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # 45 (was 30, and 20 before that): the matrix runs the full verify:quick
     # (test:all) + audit + build. #3696 raised 20 -> 30 after run 38498989695
-    # was cancelled at 20m07s. Recent Windows legs took 23.5-29.5 min (runs
+    # was cancelled at 20m07s. Recent Windows legs took 20.2-29.5 min (runs
     # 45251407737 at 29.5, 45363565984 at 29.0), within 30 s of the 30 cap, and
     # they run more than verify.yml's windows-tests, so #5227 raised this to 45
     # alongside it. The 10-07 macOS cancel was a stall, not a slow run: no cap
