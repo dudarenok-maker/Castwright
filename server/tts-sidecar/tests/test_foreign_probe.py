@@ -222,7 +222,10 @@ def test_probe_on_an_allow_listed_full_card_logs_the_admission_line_once_and_sti
         now[0] += 61
         load_client_qwen.post("/load", json=QWEN_BODIES[site], headers=allow)
         assert len(_short_lines(caplog)) == 2
-    assert _short_lines(caplog)[0].startswith("admission (qwen): cuda:0 is short by the driver's figure only")
+    line = _short_lines(caplog)[0]
+    assert line.startswith("admission (qwen): cuda:0 is short by the driver's figure only; ~6800 MB")
+    assert "Castwright is in a back-off for this card, so the model will load on the per-process figure as before" in line
+    assert "admitting on the per-process figure" not in line  # a probe admits nothing
     trip.assert_nothing_happened()
 
 

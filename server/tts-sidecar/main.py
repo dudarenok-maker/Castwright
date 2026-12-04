@@ -5625,7 +5625,7 @@ class PlacementController:
             return None
         return {"deviceKey": k, "foreignMb": foreign_mb}
 
-    def _log_foreign_admit(self, engine: str, device_key: str, foreign_mb: int) -> None:
+    def _log_foreign_admit(self, engine: str, device_key: str, foreign_mb: int, probe: bool = False) -> None:
         """#4995 — an op the driver figure says does not fit, admitted anyway on
         the per-process figure because the caller allow-listed the card. Once
         per card per `_FOREIGN_LOG_WINDOW_S`, so a per-sentence synth does not
@@ -5635,6 +5635,15 @@ class PlacementController:
         if last is not None and (now - last) < _FOREIGN_LOG_WINDOW_S:
             return
         self._foreign_log_last[device_key] = now
+        if probe:
+            # A probe loads nothing: say what will happen, not that it is admitting.
+            log.info(
+                "admission (%s): %s is short by the driver's figure only; ~%d MB is held by other "
+                "processes — Castwright is in a back-off for this card, so the model will load on the "
+                "per-process figure as before (may spill into shared memory and run slowly)",
+                engine, device_key, foreign_mb,
+            )
+            return
         log.info(
             "admission (%s): %s is short by the driver's figure only; ~%d MB is held by other "
             "processes — admitting on the per-process figure as before (may spill into shared "
@@ -5689,7 +5698,7 @@ class PlacementController:
         if outside["deviceKey"] in (foreign.get("allow") or ()):
             # Same rate-limited line a real admission writes for an allow-listed card, so a back-off leaves a trace
             # for a Qwen render too (a probe has no load to carry it).
-            self._log_foreign_admit(engine, outside["deviceKey"], outside["foreignMb"])
+            self._log_foreign_admit(engine, outside["deviceKey"], outside["foreignMb"], probe=True)
             return None
         return {
             "neededMb": max(peak - credit_mb, 0),
