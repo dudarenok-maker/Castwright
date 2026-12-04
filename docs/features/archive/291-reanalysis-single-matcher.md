@@ -1959,6 +1959,15 @@ this archive commit); the PR link is the durable pointer to the merge.
 - Docs chores done in Task 29: plan 278 invariant 9, `archive/281` backing line, `CLAUDE.md`
   recounts, reviewer-brief entry 89, release notes.
 - PR #4023 (`fix/server-3954-keep-prior-id-on-name-join`) was already closed, unmerged.
+- **Post-ship note (#5214, owner decision 2026-12-05): the subset job copies the saved edits into the cache first.**
+  The subset persist writes every chapter's cached take to `manuscript-edits.json`, and a manuscript PUT never
+  updates the cache, so re-analysing one chapter reverted the user's edits to every other chapter back to the
+  cached text. Flow (a) (stage1 present) now calls `refreshCacheFromEdits` (the overlay a render, a splice, a QA
+  repair and a restructure use) once at run start, after the cache and state are read and before the chapter takes
+  are read, only when the saved edits carry sentences. The re-analysed chapters are replaced by the run's own takes;
+  a chapter with a `chapter_analysis_mismatch` that is not in the request keeps exactly its saved sentences. A main
+  run resumed non-fresh over a cache with current takes has the same revert; that is not fixed here (it needs its own
+  gate on a fresh start, and a state read the main job does not make).
 
 ---
 

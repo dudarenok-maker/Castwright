@@ -4494,6 +4494,22 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
       expect(runAnalysisForChaptersSpy).toHaveBeenLastCalledWith('m1', [2], expect.anything());
     });
 
+    it('a successful Re-analyse of the named chapter clears the mismatch note on its row', async () => {
+      const store = makeIncludeStore();
+      runAnalysisForChaptersSpy.mockRejectedValueOnce(
+        Object.assign(new AnalysisError('Mismatch sentence.', 'chapter_analysis_mismatch'), { chapterId: 2 }),
+      );
+      renderRows(store, [chapter1, chapter2, ch3Excluded]);
+      fireEvent.click(screen.getByTestId('chapter-row-1-reanalyse'));
+      fireEvent.click(await screen.findByRole('button', { name: /Re-analyse chapter/i }));
+      await screen.findByTestId('chapter-row-2-analysis-gap');
+      runAnalysisForChaptersSpy.mockResolvedValueOnce(subsetResponse);
+      fireEvent.click(screen.getByTestId('chapter-row-2-reanalyse'));
+      fireEvent.click(await screen.findByRole('button', { name: /Re-analyse chapter/i }));
+      await waitFor(() => expect(store.getState().chapters.analysisGapById?.[2]).toBeUndefined());
+      expect(runAnalysisForChaptersSpy).toHaveBeenLastCalledWith('m1', [2], expect.anything());
+    });
+
     it('a chapter_analysis_mismatch refusal with no chapterId puts no gap on any row', async () => {
       const store = makeIncludeStore();
       runAnalysisForChaptersSpy.mockRejectedValueOnce(new AnalysisError('Mismatch.', 'chapter_analysis_mismatch'));

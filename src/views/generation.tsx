@@ -1128,7 +1128,7 @@ export function GenerationView({
   /* #5145 - a `chapter_analysis_mismatch` refusal names the chapter whose saved analysis does not match
      its text. A not-yet-rendered row offers no Re-analyse of its own, but a row with an analysis gap
      does, so the server's sentence goes on the NAMED row as a gap note (the same slice mechanism as
-     a failed analysis; it is also rebuilt from the server's failure records on the next load).
+     a failed analysis; the next full book-state read replaces it, as no server record carries a mismatch).
      Only an included chapter gets one (an excluded row has no gap note). */
   function noteMismatchedChapter(e: unknown): void {
     const gap = mismatchedChapterGap(e, store.getState().chapters.chapters);
