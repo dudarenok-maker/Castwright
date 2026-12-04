@@ -54,6 +54,7 @@ it never gates a merge.
 | `analysis.single-matcher`: `R53 / M-a` | `server/src/routes/analysis.single-matcher.test.ts` | intermittent under local box load | Passed only on retry (vitest `retry:1`) in local runs under box load; passes with `--retry=0` when run alone. Load-sensitive. | #4983 | Not quarantined — still gates |
 | `analysis.single-matcher`: `A1: #3954 single-candidate T3 join` | `server/src/routes/analysis.single-matcher.test.ts` | intermittent under local box load | Passed only on retry (vitest `retry:1`) in local runs under box load; passes with `--retry=0` when run alone. Load-sensitive. | #4983 | Not quarantined — still gates |
 | `analysis.single-matcher`: `P2-1` | `server/src/routes/analysis.single-matcher.test.ts` | intermittent under local box load | Passed only on retry (vitest `retry:1`) in local runs under box load; passes with `--retry=0` when run alone. Load-sensitive. | #4983 | Not quarantined — still gates |
+| `analysing-multi-model`: the "section M/N" sub-bar test | `e2e/analysing-multi-model.spec.ts` | intermittent under local box load | Fails 3/3 at `--repeat-each=3` (chromium, `--retries=0 --workers=3`) on `main` (`d9f51f06`) and on PR #5112's head, always at the 8 s wait for the `section 2/5` text; passes at `--repeat-each=1` and on CI. | #5165 | Not quarantined — still gates |
 
 _Otherwise empty — no other tests are currently quarantined or tracked here._
 
