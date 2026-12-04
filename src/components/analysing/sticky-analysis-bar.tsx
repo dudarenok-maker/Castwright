@@ -23,9 +23,10 @@ interface StickyAnalysisBarProps {
       bar reads what the server actually ran on, exactly like the phase
       cards; while undefined the chip reads "Starting…" (#5156). */
   serverModel?: string;
-  /** #4916 — The manuscript this run belongs to, so the chip can read
-      this phase's per-run pick (if any). Mirrors the prop the phase
-      cards pass their chips. */
+  /** #4916 — The manuscript this run belongs to. Forwarded to the chip
+      for parity with the phase cards; the bar always passes
+      `unreportedModel="starting"` (#5156), so a per-run pick never reaches
+      its label. */
   manuscriptId?: string;
 }
 
