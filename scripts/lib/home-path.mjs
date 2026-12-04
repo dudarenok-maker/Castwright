@@ -83,7 +83,8 @@ export function realHomeNameLengths(text) {
  * never skipped for carrying a NUL: UTF-16 text (a Windows PowerShell 5.1 `>`
  * capture) is full of them, and one stray NUL must not exempt a whole doc. A
  * UTF-16 BOM selects the decoder; anything else is scanned as UTF-8 with the
- * NULs left in, so a binary file is read as noise rather than trusted as clean.
+ * NULs left in, and, when it has NULs, also as BOM-less UTF-16 in both byte
+ * orders, so a binary file is read as noise rather than trusted as clean.
  * @param {Buffer} bytes
  * @returns {number[]}
  */
@@ -94,7 +95,16 @@ export function realHomeNameLengthsInBytes(bytes) {
     // Node has no utf16be decoder: swap16 needs an even length, so drop a trailing odd byte.
     const body = bytes.subarray(2, 2 + ((bytes.length - 2) & ~1));
     text = Buffer.from(body).swap16().toString('utf16le');
-  } else text = bytes.toString('utf8');
+  } else {
+    text = bytes.toString('utf8');
+    // No BOM but NULs: could be UTF-16 written without one (Node 'utf16le', cmd /U).
+    // Read it both ways round (offset 0 = LE, offset 1 = BE) and keep every hit.
+    if (bytes.includes(0)) {
+      return [text, bytes.toString('utf16le'), bytes.subarray(1).toString('utf16le')].flatMap(
+        realHomeNameLengths,
+      );
+    }
+  }
   return realHomeNameLengths(text);
 }
 

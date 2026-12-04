@@ -92,6 +92,9 @@ describe('home-path scan of raw file bytes', () => {
       'non-ASCII name in UTF-16LE',
       Buffer.concat([bom(0xff, 0xfe), Buffer.from('C:\\Users\\Ünal\\x', 'utf16le')]),
     ],
+    ['UTF-16LE without a BOM', Buffer.from(win, 'utf16le')],
+    ['UTF-16BE without a BOM', utf16be(win)],
+    ['UTF-16LE without a BOM, one leading byte', Buffer.concat([bom(0x0a), Buffer.from(win, 'utf16le')])],
   ])('flags %s', (_label, bytes) => {
     expect(realHomeNameLengthsInBytes(bytes).length).toBeGreaterThan(0);
   });
@@ -102,6 +105,7 @@ describe('home-path scan of raw file bytes', () => {
       Buffer.concat([bom(0xff, 0xfe), Buffer.from(String.raw`C:\Users\you\x`, 'utf16le')]),
     ],
     ['UTF-16BE placeholder', Buffer.concat([bom(0xfe, 0xff), utf16be(String.raw`C:\Users\you\x`)])],
+    ['UTF-16LE without a BOM, placeholder', Buffer.from(String.raw`C:\Users\you\x`, 'utf16le')],
     [
       'NUL-carrying binary with no path',
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0x0d, 0xff, 0xfe, 0]),
