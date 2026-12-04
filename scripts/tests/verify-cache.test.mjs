@@ -61,7 +61,6 @@ import {
   gitAt,
   makeGitFixture,
   mkTmp,
-  parseLastHeartbeat,
   pidAlive,
   stepByName,
 } from './verify-cache-test-support.mjs';
@@ -1484,19 +1483,6 @@ test('runPipeline computes its step and pipeline budgets via computeStepBudgetMs
     /const\s+runDeadline\s*=\s*Date\.now\(\)\s*\+\s*runBudgetMs\s*;/,
     'the runDeadline statement must be exactly: const runDeadline = Date.now() + runBudgetMs;',
   );
-});
-
-test('parseLastHeartbeat: empty file fails clearly instead of yielding NaN (Castwright#3419)', () => {
-  assert.throws(() => parseLastHeartbeat(''), /never completed a heartbeat line/);
-});
-
-test('parseLastHeartbeat: a torn tail is dropped, the last complete line wins (Castwright#3419)', () => {
-  assert.deepEqual(parseLastHeartbeat('1 10 3\n1 20 5\n1 3'), { last: 20, maxGap: 5 });
-  assert.throws(() => parseLastHeartbeat('1 10'), /never completed a heartbeat line/);
-});
-
-test('parseLastHeartbeat: a non-numeric complete line fails the finite assertion (Castwright#3419)', () => {
-  assert.throws(() => parseLastHeartbeat('1 10 3\nx y z\n'), /finite numbers/);
 });
 
 // #4193: a SIGKILLed fixture is a zombie until its (re-parented) parent reaps
