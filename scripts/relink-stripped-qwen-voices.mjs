@@ -26,14 +26,15 @@
      node scripts/relink-stripped-qwen-voices.mjs --book The Drowning Bell
      node scripts/relink-stripped-qwen-voices.mjs --apply --book The Drowning Bell
 
-   Env: WORKSPACE_DIR (default ../audiobook-workspace, then $WORKSPACE_DIR). */
+   Workspace: the folder saved in Settings, then WORKSPACE_DIR, then ../castwright-workspace (the server's own order). */
 
 import { readFileSync, writeFileSync, existsSync, readdirSync, copyFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const WORKSPACE_DIR = resolve(process.env.WORKSPACE_DIR || join(repoRoot, '..', 'audiobook-workspace'));
+const WORKSPACE_DIR = resolveWorkspaceRoot({ serverRoot: join(repoRoot, 'server') });
 const APPLY = process.argv.includes('--apply');
 const bookFilterIdx = process.argv.indexOf('--book');
 const bookFilter = bookFilterIdx >= 0 ? process.argv[bookFilterIdx + 1] : null;

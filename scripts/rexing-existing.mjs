@@ -20,8 +20,8 @@
    Usage:
      node scripts/rexing-existing.mjs                # repair every chapter under the configured workspace
      node scripts/rexing-existing.mjs --dry-run      # print planned repairs without touching disk
-     node scripts/rexing-existing.mjs --workspace X  # override workspace root (otherwise reads WORKSPACE_DIR
-                                                     # from server/.env, or the ../audiobook-workspace default)
+     node scripts/rexing-existing.mjs --workspace X  # override workspace root (otherwise the folder saved in
+                                                     # Settings, WORKSPACE_DIR, or the ../castwright-workspace default)
      node scripts/rexing-existing.mjs --filter SUB   # only chapters whose relative path contains SUB */
 
 import { spawn } from 'node:child_process';
@@ -29,6 +29,7 @@ import { existsSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
+import { resolveWorkspaceRoot as resolveSharedWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
@@ -79,41 +80,20 @@ already-tagged files are skipped, so it is safe to re-run.
 
 Options:
   --dry-run         print planned repairs without modifying any file
-  --workspace <p>   override workspace root (defaults to server/.env WORKSPACE_DIR
-                    or ../audiobook-workspace relative to the repo root)
+  --workspace <p>   override workspace root (defaults to the folder saved in Settings,
+                    then WORKSPACE_DIR, then ../castwright-workspace)
   --filter <sub>    only chapters whose relative path contains <sub>
   --help, -h        print this help and exit`);
   throw new CliError('help', code);
 }
 
-/* Resolve the workspace root the same way server/src/workspace/paths.ts does
-   at boot — env precedence, then default. Honours the override the server
-   would honour, so this script and a running server agree on the layout. */
+/* Resolve the workspace root the way server/src/workspace/paths.ts does at
+   boot — the folder saved in Settings, then WORKSPACE_DIR (shell, then
+   server/.env), then the ../castwright-workspace default — so this script and
+   a running server agree on the layout (shared: lib/resolve-workspace.mjs). */
 function resolveWorkspaceRoot(explicit) {
   if (explicit) return resolve(process.cwd(), explicit);
-  loadServerDotEnv();
-  const envDir = process.env.WORKSPACE_DIR?.trim();
-  const dir = envDir && envDir.length > 0 ? envDir : '../audiobook-workspace';
-  return resolve(SERVER_ROOT, dir);
-}
-
-function loadServerDotEnv() {
-  /* Node 20.6+ ships native `process.loadEnvFile`. We use it the same way
-     the server does (see `server/src/load-env.ts`). Silent no-op if the
-     file doesn't exist — common on fresh clones. */
-  const envPath = join(SERVER_ROOT, '.env');
-  if (!existsSync(envPath)) return;
-  try {
-    process.loadEnvFile(envPath);
-  } catch {
-    /* Older Node? Fall back to a minimal parser for KEY=VALUE lines so the
-       script doesn't hard-require 20.6+. */
-    const lines = readFileSync(envPath, 'utf8').split(/\r?\n/);
-    for (const line of lines) {
-      const m = line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
-      if (m && !(m[1] in process.env)) process.env[m[1]] = m[2];
-    }
-  }
+  return resolveSharedWorkspaceRoot({ serverRoot: SERVER_ROOT });
 }
 
 /* Walk every `audio/` directory under `<workspace>/books/` and yield every
