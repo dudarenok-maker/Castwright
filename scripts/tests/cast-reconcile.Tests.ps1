@@ -159,3 +159,72 @@ Describe 'Invoke-CastReconciliation' {
         }
     }
 }
+
+# Mirrors server/src/workspace/paths.ts precedence (#2347): the saved folder
+# (USER_SETTINGS_FILE, else ~/.castwright/user-settings.json, else the legacy
+# server\user-settings.json) > WORKSPACE_DIR in server\.env > castwright-workspace.
+Describe 'Resolve-WorkspaceDir' {
+    BeforeEach {
+        $script:root = Join-Path ([System.IO.Path]::GetTempPath()) "castws-$([Guid]::NewGuid())"
+        $script:repo = Join-Path $script:root 'repo'
+        $script:userHome = Join-Path $script:root 'home'
+        $script:saved = Join-Path $script:root 'saved-lib'
+        $script:fromEnv = Join-Path $script:root 'env-lib'
+        foreach ($d in @('repo\server', 'repo\castwright-workspace', 'home\.castwright', 'saved-lib', 'env-lib', 'legacy-lib')) {
+            New-Item -ItemType Directory -Path (Join-Path $script:root $d) -Force | Out-Null
+        }
+        $script:sharedFile = Join-Path $script:userHome '.castwright\user-settings.json'
+        $script:legacyFile = Join-Path $script:repo 'server\user-settings.json'
+    }
+    AfterEach {
+        if (Test-Path $script:root) { Remove-Item $script:root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    function script:Set-Settings($path, $dir) {
+        (@{ workspaceDirOverride = $dir } | ConvertTo-Json) | Set-Content -Path $path -Encoding UTF8
+    }
+    function script:Resolve-Under($extra = @{}) {
+        $resolveArgs = @{ UserSettingsFile = '' }
+        foreach ($k in $extra.Keys) { $resolveArgs[$k] = $extra[$k] }
+        Resolve-WorkspaceDir -RepoRoot $script:repo -HomeDir $script:userHome @resolveArgs
+    }
+
+    It 'prefers the shared ~/.castwright override over WORKSPACE_DIR' {
+        Set-Settings $script:sharedFile $script:saved
+        "WORKSPACE_DIR=$($script:fromEnv)" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under | Should -Be (Resolve-Path $script:saved).Path
+    }
+
+    It 'honours a USER_SETTINGS_FILE override instead of the shared file' {
+        $custom = Join-Path $script:root 'custom-settings.json'
+        Set-Settings $custom $script:saved
+        Set-Settings $script:sharedFile $script:fromEnv
+        Resolve-Under @{ UserSettingsFile = $custom } | Should -Be (Resolve-Path $script:saved).Path
+    }
+
+    It 'falls back to the legacy server\user-settings.json when the shared file has no override' {
+        Set-Settings $script:legacyFile (Join-Path $script:root 'legacy-lib')
+        Resolve-Under | Should -Be (Resolve-Path (Join-Path $script:root 'legacy-lib')).Path
+    }
+
+    It 'ignores the legacy file when USER_SETTINGS_FILE is set' {
+        $custom = Join-Path $script:root 'custom-settings.json'
+        '{}' | Set-Content $custom
+        Set-Settings $script:legacyFile (Join-Path $script:root 'legacy-lib')
+        "WORKSPACE_DIR=$($script:fromEnv)" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under @{ UserSettingsFile = $custom } | Should -Be (Resolve-Path $script:fromEnv).Path
+    }
+
+    It 'uses WORKSPACE_DIR from server\.env when nothing is saved' {
+        "WORKSPACE_DIR=$($script:fromEnv)" | Set-Content (Join-Path $script:repo 'server\.env')
+        Resolve-Under | Should -Be (Resolve-Path $script:fromEnv).Path
+    }
+
+    It 'defaults to castwright-workspace, not audiobook-workspace' {
+        Resolve-Under | Should -Be (Resolve-Path (Join-Path $script:repo 'castwright-workspace')).Path
+    }
+
+    It 'lets an explicit -Override beat everything' {
+        Set-Settings $script:sharedFile $script:saved
+        Resolve-Under @{ Override = $script:fromEnv } | Should -Be (Resolve-Path $script:fromEnv).Path
+    }
+}

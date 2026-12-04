@@ -134,4 +134,53 @@ function Invoke-CastReconciliation {
     }
 }
 
-Export-ModuleMember -Function Get-CastReconciliationSummary, Invoke-CastReconciliation
+# Workspace resolution -- mirrors server/src/workspace/paths.ts precedence
+# (#2347): the saved `workspaceDirOverride` (USER_SETTINGS_FILE, else the shared
+# ~/.castwright/user-settings.json, else -- only with no USER_SETTINGS_FILE --
+# the pre-plan-122 server\user-settings.json) > server\.env WORKSPACE_DIR >
+# <repo>\castwright-workspace. Relative paths resolve against server\.
+function Resolve-WorkspaceDir {
+    param(
+        [string] $Override,
+        [Parameter(Mandatory)] [string] $RepoRoot,
+        [string] $UserSettingsFile = $env:USER_SETTINGS_FILE,
+        [string] $HomeDir = $HOME
+    )
+    $serverDir = Join-Path $RepoRoot 'server'
+    $resolveAgainstServer = {
+        param([string] $Path)
+        if (-not (Split-Path $Path -IsAbsolute)) { $Path = Join-Path $serverDir $Path }
+        (Resolve-Path $Path).Path
+    }
+    $readOverride = {
+        param([string] $File)
+        if (-not (Test-Path $File)) { return $null }
+        try {
+            $parsed = Get-Content $File -Raw | ConvertFrom-Json
+            $value = "$($parsed.workspaceDirOverride)".Trim()
+            if ($value) { return $value }
+        } catch { }
+        return $null
+    }
+
+    if ($Override) { return (Resolve-Path $Override).Path }
+
+    $explicit = $UserSettingsFile -and $UserSettingsFile.Trim()
+    $sharedFile = if ($explicit) { $UserSettingsFile.Trim() } else { Join-Path $HomeDir '.castwright\user-settings.json' }
+    $saved = & $readOverride $sharedFile
+    if (-not $saved -and -not $explicit) { $saved = & $readOverride (Join-Path $serverDir 'user-settings.json') }
+    if ($saved) { return (& $resolveAgainstServer $saved) }
+
+    $envFile = Join-Path $serverDir '.env'
+    if (Test-Path $envFile) {
+        $envVal = Get-Content $envFile | Where-Object { $_ -match '^\s*WORKSPACE_DIR\s*=' }
+        if ($envVal) {
+            $val = ($envVal -replace '^\s*WORKSPACE_DIR\s*=\s*', '').Trim()
+            if ($val) { return (& $resolveAgainstServer $val) }
+        }
+    }
+
+    return (Resolve-Path (Join-Path $RepoRoot 'castwright-workspace')).Path
+}
+
+Export-ModuleMember -Function Get-CastReconciliationSummary, Invoke-CastReconciliation, Resolve-WorkspaceDir

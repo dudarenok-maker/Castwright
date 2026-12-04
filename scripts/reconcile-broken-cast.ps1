@@ -13,9 +13,11 @@
 #   -BookId         Required. The fully-slugged bookId, e.g.
 #                   shannon-messenger__the-hollow-tide__unlocked
 #   -WorkspaceDir   Optional override. Defaults to:
-#                     1. server/user-settings.json `workspaceDirOverride`
+#                     1. `workspaceDirOverride` from $env:USER_SETTINGS_FILE, else
+#                        ~/.castwright/user-settings.json (else, with no
+#                        USER_SETTINGS_FILE, the legacy server/user-settings.json)
 #                     2. server/.env  WORKSPACE_DIR
-#                     3. <repo>/audiobook-workspace
+#                     3. <repo>/castwright-workspace
 #   -SkipConfirm    Bypass the y/N prompt. Used by Pester tests; do not
 #                   pass in production unless you really mean it.
 
@@ -32,40 +34,6 @@ $here       = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot   = Split-Path -Parent $here
 $modulePath = Join-Path $here 'lib\cast-reconcile.psm1'
 Import-Module $modulePath -Force
-
-# Workspace resolution -- mirrors server/src/workspace/paths.ts precedence:
-#   user-settings.json override > WORKSPACE_DIR env > built-in default.
-function Resolve-WorkspaceDir {
-    param([string] $Override)
-    if ($Override) { return (Resolve-Path $Override).Path }
-
-    $userSettings = Join-Path $repoRoot 'server\user-settings.json'
-    if (Test-Path $userSettings) {
-        try {
-            $parsed = Get-Content $userSettings -Raw | ConvertFrom-Json
-            if ($parsed.workspaceDirOverride) {
-                return (Resolve-Path $parsed.workspaceDirOverride).Path
-            }
-        } catch { }
-    }
-
-    $envFile = Join-Path $repoRoot 'server\.env'
-    if (Test-Path $envFile) {
-        $envVal = Get-Content $envFile | Where-Object { $_ -match '^\s*WORKSPACE_DIR\s*=' }
-        if ($envVal) {
-            $val = ($envVal -replace '^\s*WORKSPACE_DIR\s*=\s*', '').Trim()
-            if ($val) {
-                # Resolve relative paths against server/ to match the server's own logic.
-                if (-not (Split-Path $val -IsAbsolute)) {
-                    $val = Join-Path (Join-Path $repoRoot 'server') $val
-                }
-                return (Resolve-Path $val).Path
-            }
-        }
-    }
-
-    return (Resolve-Path (Join-Path $repoRoot 'audiobook-workspace')).Path
-}
 
 function Find-BookDir {
     param(
@@ -93,7 +61,7 @@ function Find-BookDir {
     return $null
 }
 
-$workspaceRoot = Resolve-WorkspaceDir -Override $WorkspaceDir
+$workspaceRoot = Resolve-WorkspaceDir -Override $WorkspaceDir -RepoRoot $repoRoot
 Write-Host "Workspace: $workspaceRoot"
 
 $bookDir = Find-BookDir -WorkspaceRoot $workspaceRoot -TargetBookId $BookId
