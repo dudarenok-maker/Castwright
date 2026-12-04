@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="192" data-publish-id="7552e2cca484"></div>
+  <div hidden data-published-as="193" data-publish-id="0014cf22d21a"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -966,7 +966,7 @@
           <li>Set it back to <code>basee</code> and render a second chapter: still one line, not one per sentence. Dismiss it: it does not come back during that chapter, including after stopping and starting the sidecar&#39;s health (pause the sidecar for one poll if practical). Reload the page: it is back.</li>
           <li>Turn "ASR QA enabled" off without restarting the sidecar: the line and the row warning still show.</li>
           <li>Set the model to <code>base</code>, restart the sidecar: the line and the warning are gone, and the next rendered chapter has ASR verdicts in its segments.</li>
-          <li>Repeat the first step with a repo-style name that does not exist (<code>nobody/not-a-real-whisper-model</code>), once with the network up and once with it down. Record how long each failing <code>/transcribe</code> takes and the chapter&#39;s total added time (three failures before the pass gives up).</li>
+          <li>Repeat the first step with a repo-style name that does not exist (<code>nobody/not-a-real-whisper-model</code>) with the network up. Record how long each failing <code>/transcribe</code> takes and the chapter&#39;s total added time (three failures before the pass gives up). Then repeat it with the network down (an unreachable <code>HF_ENDPOINT</code> and an empty <code>HF_HOME</code>): that is a transient failure, not a bad name, so expect NO amber line, NO row warning and no failed name on <code>/health</code>; the load is retried through the recycle budget, which two recoveries can exhaust, so by reading <code>withRecycleRecovery</code> (<code>synthesise-chapter.ts</code>) expect <code>RECYCLE STORM</code> lines, a failed chapter and a paused queue; that is the code&#39;s reading, not yet observed. Record what happens and how long it takes; do not record it as a failure of this row.</li>
         </ul>
         <p><strong>Proven so far:</strong> nothing on real hardware. By automated test with a faked Whisper library: the sidecar&#39;s record-and-report rules, the server&#39;s non-transient reading of the load-failure body, the chapter completing with a recycle handler present, the banner, the dismissal and the settings-row warning. By reading <code>faster-whisper</code> 1.2.1: a bare unknown name raises at once inside the constructor.</p>
         <p class="src">the GPU box (or any box with the sidecar venv bootstrapped). No GPU use. Low effort, about 30 minutes. &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/2131">#2131</a> &#183; criteria in this row, plan <code>docs/features/300-asr-model-error-surfacing.md</code></p>

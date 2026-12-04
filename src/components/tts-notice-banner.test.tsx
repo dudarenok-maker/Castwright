@@ -315,7 +315,10 @@ describe('TtsNoticeBanner', () => {
       expect(text).not.toMatch(/misspel/i);
       expect(text).not.toMatch(/typo/i);
       expect(text).not.toContain('Speech checks are off');
-      expect(text).toMatch(/network/i);
+      expect(text).toContain("The name may be wrong, or the model's files may be damaged or unsupported.");
+      /* The surface fires only for a bad name or bad weights; a download or network
+         failure is retried and never reaches it, so the copy must not name them. */
+      expect(text).not.toMatch(/network|download/i);
     });
 
     it('renders nothing when the prop is null and nothing else is set', () => {

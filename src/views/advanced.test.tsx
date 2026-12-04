@@ -1340,8 +1340,8 @@ describe('AdvancedView — Whisper model load warning (#2131)', () => {
     const line = screen.getByTestId(WARNING_ID);
     expect(line).toHaveTextContent('"basee"');
     expect(line).toHaveTextContent('"Content-QA (Whisper) model" (qa.asr.model)');
-    expect(line).toHaveTextContent('may not be downloaded yet');
-    expect(line).toHaveTextContent('network may be down');
+    expect(line).toHaveTextContent("The name may be wrong, or the model's files may be damaged or unsupported.");
+    expect(line.textContent).not.toMatch(/network|download/i);
     expect(line).toHaveTextContent('Chapters still render, without the transcript check.');
     expect(line.textContent).not.toMatch(/misspel|typo|speech checks are off/i);
   });
