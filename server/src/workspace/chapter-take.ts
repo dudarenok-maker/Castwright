@@ -35,7 +35,13 @@ import {
 } from '../audio/engine-breakdown.js';
 import { formatDuration } from '../audio/format-duration.js';
 import { readEmbeddings, type EmbeddingRow } from '../audio/render-integrity/embeddings-io.js';
-import { readVerdicts, type VerdictRow } from '../audio/render-integrity/verdicts-io.js';
+import {
+  attemptedPath,
+  mergeVerdictRows,
+  readVerdicts,
+  writeAttempted,
+  type VerdictRow,
+} from '../audio/render-integrity/verdicts-io.js';
 import type { TtsModelKey } from '../tts/model-keys.js';
 import { RENAME_RETRY_DELAYS_MS, jitteredDelayMs, renameWithRetry, RETRYABLE_CODES } from './atomic-rename.js';
 import { canonicalDirKey } from './book-dir-key.js';
@@ -2333,6 +2339,113 @@ export async function takeCommitted(
     if (read.journal.newTakeId === newTakeId && isCommittedPhase(read.journal.phase)) return true;
   }
   return false;
+}
+
+/* ------------------------------------------------------------------ *
+ * Scoring (§5.A "Scoring"; F23, R3-3, R4-6, R5-3): the score pass's reads of a
+ * take's identity and its writes. A scoring job holds no book-op; its caller
+ * opens one short span per call here.
+ * ------------------------------------------------------------------ */
+
+/** A chapter's live embeddings with the take id stored beside them, from ONE read:
+    a second read for the id could come from another take. Null when absent. */
+export async function readScoringEmbeddings(
+  path: string,
+): Promise<{ takeId: string | null; rows: EmbeddingRow[] } | null> {
+  let raw: string;
+  try {
+    raw = await readFile(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+    throw err;
+  }
+  const stored = JSON.parse(raw) as {
+    takeId?: unknown;
+    rows: Array<Omit<EmbeddingRow, 'vec'> & { vec: string }>;
+  };
+  return {
+    takeId: takeIdOf(stored),
+    rows: stored.rows.map((r) => {
+      const buf = Buffer.from(r.vec, 'base64');
+      return {
+        characterId: r.characterId,
+        sentenceIds: r.sentenceIds,
+        vec: new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4),
+      };
+    }),
+  };
+}
+
+/* The slugs a journal names in this span's listing (R5-3): scoring leaves them
+   alone, and logs each once per span. */
+async function journalledSlugs(handle: AnyBookHandle, slugs: readonly string[]): Promise<Set<string>> {
+  const { journals } = await listTakeJournals(handle);
+  const named = new Set(slugs.filter((slug) => journals.has(slug)));
+  for (const slug of named) console.warn(`[take] ${slug}: a take journal names it; scoring skips it`);
+  return named;
+}
+
+/** The score pass's pre-read step: mint the identity of every chapter's takes, so the
+    pass reads embeddings and segments that already carry ids. A slug a journal
+    names is skipped. */
+export async function ensureScoringIdentity(
+  handle: AnyBookHandle,
+  slugs: readonly string[],
+): Promise<void> {
+  assertHeld(handle, 'ensureScoringIdentity');
+  const named = await journalledSlugs(handle, slugs);
+  for (const slug of slugs) {
+    if (!named.has(slug)) await ensureTakeIdentity(handle, slug);
+  }
+}
+
+export interface ScoringWrite {
+  slug: string;
+  /** The id of the take the write describes; null for segments that carried none. */
+  scoredTakeId: string | null;
+  /** One character's rows for the chapter, replacing that character's earlier ones. */
+  verdicts?: { characterId: string; rows: VerdictRow[] };
+  /** Stamp the chapter's "attempted" marker (#1436). */
+  attempted?: true;
+}
+
+export interface ScoringCommitResult {
+  written: string[];
+  /** The live take is no longer the scored one; nothing was written. */
+  mismatched: string[];
+  /** A journal names the slug; nothing was written, and no re-run is asked for. */
+  skippedJournal: string[];
+}
+
+/** The one writer of scoring's verdict rows and attempted markers. A chapter is
+    written only while its live segments still carry `scoredTakeId`. The verdict
+    file stays a bare array (R4-6). */
+export async function commitScoring(
+  handle: AnyBookHandle,
+  writes: readonly ScoringWrite[],
+): Promise<ScoringCommitResult> {
+  assertHeld(handle, 'commitScoring');
+  const named = await journalledSlugs(handle, writes.map((w) => w.slug));
+  const root = audioDir(handle.bookDir);
+  const result: ScoringCommitResult = { written: [], mismatched: [], skippedJournal: [] };
+  for (const { slug, scoredTakeId, verdicts, attempted } of writes) {
+    if (named.has(slug)) {
+      result.skippedJournal.push(slug);
+      continue;
+    }
+    const live = await readJsonTolerant<{ takeId?: unknown }>(livePartPath(root, slug, 'segments'));
+    if (takeIdOf(live) !== scoredTakeId) {
+      console.warn(`[take] ${slug}: the take changed while it was being scored; nothing written`);
+      result.mismatched.push(slug);
+      continue;
+    }
+    if (attempted) await writeAttempted(attemptedPath(root, slug));
+    if (verdicts) {
+      await mergeVerdictRows(livePartPath(root, slug, 'verdicts'), verdicts.characterId, verdicts.rows);
+    }
+    result.written.push(slug);
+  }
+  return result;
 }
 
 /* ------------------------------------------------------------------ *

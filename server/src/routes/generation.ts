@@ -45,7 +45,7 @@ import {
   isLockAcquisitionTimeout,
   withStateJsonLock,
 } from '../workspace/file-lock.js';
-import { BOOK_GONE } from '../workspace/book-op-lock.js';
+import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import { busySentence } from './book-state.js';
 import { runBookJob } from '../workspace/book-jobs.js';
 import { readStateJsonWithRecovery, writeStateJsonAtomic } from '../workspace/state-migrate.js';
@@ -56,7 +56,7 @@ import {
 } from '../workspace/scan.js';
 import { isNonEnglish, sidecarLanguageName, resolveEligibleEngines } from '../tts/language.js';
 import { ALL_TTS_ENGINES } from '../tts/model-keys.js';
-import { chapterAudioExists } from '../workspace/chapter-take.js';
+import { chapterAudioExists, commitScoring } from '../workspace/chapter-take.js';
 import {
   COMMIT_STALL_ERROR,
   TakeNotCommittedError,
@@ -135,7 +135,6 @@ import {
   readSpliceEpoch,
 } from '../gpu/active-generation-gate.js';
 import { keepForRunStart } from '../gpu/evict-idle-tts.js';
-import { writeAttempted, attemptedPath } from '../audio/render-integrity/verdicts-io.js';
 import { parseReviewRequest, INVALID_REVIEW, type ReviewRequest } from './review-request.js';
 
 export const generationRouter = Router();
@@ -569,6 +568,8 @@ function startScoringPass(bookId: string, pass: ScoringPass): Promise<unknown> {
     const { chapters, justFinalizedSlugs } = pass.select(lease.state.chapters);
     const result = await scoreBook(lease.bookDir, chapters, justFinalizedSlugs, {
       runModelKey: pass.runModelKey,
+      /* #4321 — the job holds no book-op; the pass writes in short spans (R7-8). */
+      commit: (fn) => withBookOp(bookId, fn, { backfill: false, hintDir: lease.bookDir }),
       onRosterKnown: (total) => {
         finalCharactersOnRoster = total;
         broadcastToBook(bookId, { type: 'scoring_started', charactersOnRoster: total });
@@ -676,6 +677,8 @@ export async function afterChapterFinalized(ctx: {
       `scoringInFlight`). See the write below and `scoreBook` in
       aggregate.ts for the full rationale. */
   justFinalized: { id: number; slug: string };
+  /** The id of the take that commit made live: the attempted marker's compare-and-swap id. */
+  newTakeId: string;
   /** The Qwen base tier(s) this book's unfinished chapters use at this run's start (K(book):
       elevate-only like routeFor, narrowed to the chapters still to render, #1393) — computed once
       and threaded here so the post-audition reconcile evicts only tiers NO chapter of this book
@@ -697,7 +700,7 @@ export async function afterChapterFinalized(ctx: {
   if (!configValue('qa.speaker.enabled')) return;
 
   /* GH #1436 fix — stamp THIS chapter's own "attempted" sentinel here,
-     unconditionally and BEFORE `triggerScoring`'s single-flight gate.
+     whatever its embed step did, and BEFORE `triggerScoring`'s single-flight gate.
      Previously `scoreBook` stamped the sentinel for EVERY chapter in the
      full book list on EVERY call — including concurrently-rendering sibling
      chapters that had only reached `finalize-chapter-write.ts`'s
@@ -710,7 +713,18 @@ export async function afterChapterFinalized(ctx: {
      this time (it may be queued behind another), closes both
      the premature-stamp race AND the narrower risk of this chapter going
      without its own attempted stamp until a queued pass runs. */
-  await writeAttempted(attemptedPath(audioDir(ctx.bookDir), ctx.justFinalized.slug));
+  /* #4321 — through `commitScoring`: a later commit that already replaced the take
+     leaves the marker unwritten. A span that fails costs the marker, not the pass. */
+  try {
+    await withBookOp(
+      ctx.bookId,
+      (book) =>
+        commitScoring(book, [{ slug: ctx.justFinalized.slug, scoredTakeId: ctx.newTakeId, attempted: true }]),
+      { backfill: false, hintDir: ctx.bookDir },
+    );
+  } catch (err) {
+    console.warn(`[generation] ${ctx.justFinalized.slug}: the attempted marker was not written:`, err);
+  }
 
   await triggerScoring({
     source: 'render',
@@ -2555,6 +2569,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
             bookDir,
             chapters: state.chapters.map((c) => ({ id: c.id, slug: c.slug, uuid: c.uuid })),
             justFinalized: { id: chapter.id, slug: chapter.slug },
+            newTakeId: staged.takeId,
             keep: usedQwenTiers,
             ...(qwenInUse
               ? {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
@@ -10,16 +10,23 @@ import { readCentroids } from './centroids-io.js';
 import { readPendingAttempts } from './pending-attempts-io.js';
 import { writeEmbeddings, EMBEDDINGS_VERSION } from './embeddings-io.js';
 import { dotAudiobook, castJsonPath } from '../../workspace/paths.js';
+import { BOOK_GONE, withBookOpAtDir } from '../../workspace/book-op-lock.js';
 import { castIdHistoryPath } from '../../store/cast-id-history.js';
 
 // Pass-through spies: every file read and directory listing, so a test can count them.
-const fsCalls = vi.hoisted(() => ({ reads: [] as string[], lists: [] as string[] }));
+const fsCalls = vi.hoisted(() => ({
+  reads: [] as string[],
+  lists: [] as string[],
+  /* Runs before a read is made, so a test can land a write between two reads. */
+  onRead: null as ((path: string) => void) | null,
+}));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const spied = {
     ...actual,
     readFile: (...args: Parameters<typeof actual.readFile>) => {
       fsCalls.reads.push(String(args[0]));
+      fsCalls.onRead?.(String(args[0]));
       return actual.readFile(...args);
     },
     readdir: (...args: unknown[]) => {
@@ -1387,7 +1394,20 @@ describe('scoreBook reads each segments file once, with two filters (#4321 B7, R
 
     fsCalls.reads.length = 0;
     fsCalls.lists.length = 0;
-    await scoreBook(dir, chapters('ch1', 'ch2', 'ch3'));
+    /* The commit spans' own compare-and-swap reads and journal listings are not the pass's
+       reads (#4321 step 12): what a span reads is dropped from the count. */
+    await scoreBook(dir, chapters('ch1', 'ch2', 'ch3'), undefined, {
+      commit: async (fn) => {
+        const reads = fsCalls.reads.length;
+        const lists = fsCalls.lists.length;
+        try {
+          return await withBookOpAtDir(dir, fn);
+        } finally {
+          fsCalls.reads.length = reads;
+          fsCalls.lists.length = lists;
+        }
+      },
+    });
 
     const audio = resolve(dir, 'audio');
     for (const slug of ['ch1', 'ch2', 'ch3']) {
@@ -1445,5 +1465,134 @@ describe('scoreBook reads each segments file once, with two filters (#4321 B7, R
     expect(Object.keys((await readCentroids(dir))!).sort()).toEqual(['a', 'd', 'e']);
     // The join keeps today's behaviour for a BOM file: it does not parse there.
     expect(await verdictsOf(dir, 'bom')).toBeNull();
+  });
+});
+
+describe('scoreBook commits its writes against the live take id (#4321 step 12)', () => {
+  const TAKE_A = 'aaaaaaaaaaaaaaaa';
+  const TAKE_C = 'cccccccccccccccc';
+  const BOOK = [
+    { id: 1, slug: 'ch1' },
+    { id: 2, slug: 'ch2' },
+  ];
+
+  const part = (dir: string, name: string) => join(dir, 'audio', name);
+  const readIdOf = (path: string) => (JSON.parse(readFileSync(path, 'utf8')) as { takeId?: string }).takeId;
+  const setTakeId = (path: string, takeId: string) =>
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), takeId }));
+
+  /* Two chapters of one qwen character, 12 clustered lines each: an in-book centroid, so no
+     sidecar call. `takeId: null` leaves both files of a chapter id-less (a legacy take). */
+  async function newBook(takeId: string | null = TAKE_A): Promise<string> {
+    const dir = mkdtempSync(join(tmpdir(), 'spk-cas-'));
+    mkdirSync(join(dir, 'audio'), { recursive: true });
+    for (const { id, slug } of BOOK) {
+      const rows = Array.from({ length: 12 }, (_, i) => ({ characterId: 'hero', sentenceIds: [i], vec: vec(0.02 * i) }));
+      await writeEmbeddings(part(dir, `${slug}.embeddings.json`), rows, EMBEDDINGS_VERSION);
+      writeFileSync(
+        part(dir, `${slug}.segments.json`),
+        JSON.stringify({
+          chapterId: id,
+          segments: rows.map((r) => ({ characterId: 'hero', sentenceIds: r.sentenceIds, renderedFallbackEngine: null })),
+          characterSnapshots: { hero: { voiceEngine: 'qwen' } },
+        }),
+      );
+      if (takeId) {
+        setTakeId(part(dir, `${slug}.embeddings.json`), takeId);
+        setTakeId(part(dir, `${slug}.segments.json`), takeId);
+      }
+    }
+    return dir;
+  }
+
+  const verdictsOf = (dir: string, slug: string) => readVerdicts(part(dir, `${slug}.render-integrity.json`));
+
+  it("does not write a chapter a splice replaced mid-pass, writes the others and reports it", async () => {
+    const dir = await newBook();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    /* The roster is known after every read and before the first verdict span. */
+    const result = await scoreBook(dir, BOOK, undefined, {
+      onRosterKnown: () => setTakeId(part(dir, 'ch1.segments.json'), TAKE_C),
+    });
+
+    expect(await verdictsOf(dir, 'ch1')).toBeNull();
+    expect(await verdictsOf(dir, 'ch2')).toHaveLength(12);
+    expect(result.casMismatchedSlugs).toEqual(['ch1']);
+    vi.restoreAllMocks();
+  });
+
+  it('skips a chapter whose take changed between its embeddings and segments reads (ABA)', async () => {
+    const dir = await newBook();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const segments = part(dir, 'ch1.segments.json');
+    const original = readFileSync(segments, 'utf8');
+    /* The splice's commit C lands after the embeddings (take A) were read and before the
+       pass reads the segments. */
+    let landed = false;
+    fsCalls.onRead = (path) => {
+      if (landed || resolve(path) !== resolve(segments)) return;
+      landed = true;
+      setTakeId(segments, TAKE_C);
+    };
+    let result: Awaited<ReturnType<typeof scoreBook>>;
+    try {
+      result = await scoreBook(dir, BOOK);
+    } finally {
+      fsCalls.onRead = null;
+    }
+    writeFileSync(segments, original); // the Reject restores A
+
+    expect(landed).toBe(true);
+    expect(await verdictsOf(dir, 'ch1')).toBeNull();
+    expect(await verdictsOf(dir, 'ch2')).toHaveLength(12);
+    /* A persistent mismatch must not ask for another pass. */
+    expect(result.casMismatchedSlugs).toBeUndefined();
+    vi.restoreAllMocks();
+  });
+
+  it("scores a legacy book on its first pass: the ids are minted before the read", async () => {
+    const dir = await newBook(null);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const { slug } of BOOK) writeFileSync(part(dir, `${slug}.mp3`), 'audio');
+
+    const result = await scoreBook(dir, BOOK);
+
+    for (const { slug } of BOOK) {
+      expect(readIdOf(part(dir, `${slug}.segments.json`)), slug).toEqual(expect.any(String));
+      expect(readIdOf(part(dir, `${slug}.embeddings.json`)), slug).toBe(readIdOf(part(dir, `${slug}.segments.json`)));
+      expect(await verdictsOf(dir, slug), slug).toHaveLength(12);
+    }
+    expect(result.casMismatchedSlugs).toBeUndefined();
+    vi.restoreAllMocks();
+  });
+
+  it('leaves a slug a stuck journal names unwritten, and does not ask for another pass', async () => {
+    const dir = await newBook();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    writeFileSync(part(dir, 'ch1.take-journal.cccccccccccccccc.json'), '{}');
+
+    const result = await scoreBook(dir, BOOK);
+
+    expect(await verdictsOf(dir, 'ch1')).toBeNull();
+    expect(await readAttempted(attemptedPath(join(dir, 'audio'), 'ch1'))).toBe(false);
+    expect(await verdictsOf(dir, 'ch2')).toHaveLength(12);
+    expect(result.casMismatchedSlugs).toBeUndefined();
+    vi.restoreAllMocks();
+  });
+
+  it('writes nothing outside its commit spans', async () => {
+    const dir = await newBook();
+    const opened = vi.fn();
+    const commit = async (): Promise<typeof BOOK_GONE> => {
+      opened();
+      return BOOK_GONE;
+    };
+
+    await scoreBook(dir, BOOK, undefined, { commit });
+
+    expect(opened).toHaveBeenCalledTimes(1); // the pre-read span: a gone book ends the pass
+    expect(await verdictsOf(dir, 'ch1')).toBeNull();
+    expect(await readAttempted(attemptedPath(join(dir, 'audio'), 'ch1'))).toBe(false);
   });
 });

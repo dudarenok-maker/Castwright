@@ -263,12 +263,11 @@ interface AllowEntry {
 
 const ALLOWLIST: Record<string, AllowEntry> = {
   // Builder-rooted writers (#4319 review 2): respelled through the module's path builders in phase 1, still writing from outside it. Each leaves with the later phase that moves its writer in.
-  'audio/render-integrity/aggregate.ts': { count: 2, removedBy: 4321, reason: "scoring writes verdicts per character through livePartPath, and the attempted marker through attemptedPath (:667); #4321's commitScoring owns both writes." },
   'audio/rewrite-chapter-slugs.ts': { count: 9, removedBy: 4324, reason: "restructure's rename/split/merge slug rewrite moves take files by builder paths; #4324's relabelTakes replaces it." },
   'export/build-m4b.ts': { count: 1, permanentCount: 1, removedBy: 'permanent', reason: "permanent: liveAudioPath used only to NAME an export snapshot in the m4b staging dir (hard link / copy of a chapter mp3, #4223); not a chapter take, nothing to migrate." },
   'import/scan-import-folder.ts': { count: 1, permanentCount: 1, removedBy: 'permanent', reason: "mkdir of audioDir(stage): the audio/ directory itself, not a take part." },
   'routes/book-state.ts': { count: 1, permanentCount: 1, removedBy: 'permanent', reason: "permanent: §5.A Ownership: the reparse wipe stays allowlisted (wipeAudioKeepingOrphaned: rm(join(ad, entry), { recursive: true, force: true }) over every audio/ entry except .orphaned/, not a take part)." },
-  'routes/generation.ts': { count: 2, permanentCount: 1, removedBy: 4321, reason: "mkdir of audioDir(bookDir) is permanent (the audio/ directory itself, not a take part); the attempted-marker write through attemptedPath (:295) moves into commitScoring in #4321 (spec §7 Phase 3 step 3)." },
+  'routes/generation.ts': { count: 1, permanentCount: 1, removedBy: 'permanent', reason: "permanent: mkdir of audioDir(bookDir): the audio/ directory itself, not a take part." },
 };
 
 /* ---------------------------------------------------------------------------

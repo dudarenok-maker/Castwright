@@ -438,6 +438,12 @@ describe('finalizeChapterAudioWrite re-finalize freezes untouched-segment identi
       [...priorEmbeddings.rows, { characterId: 'mairin', sentenceIds: [0], vec: vec(0) }],
       EMBEDDINGS_VERSION,
     );
+    /* `writeEmbeddings` writes no take id; the real writers stage one, and scoring
+       skips embeddings that are not of the segments' take (#4321). */
+    writeFileSync(
+      embPath,
+      JSON.stringify({ ...JSON.parse(readFileSync(embPath, 'utf8')), takeId: readSegFile().takeId }),
+    );
 
     await scoreBook(bookDir, [{ id: 1, slug: SLUG }], undefined, makeAuditionStub());
     const secondPass = await readVerdicts(join(audioRoot, `${SLUG}.render-integrity.json`));
