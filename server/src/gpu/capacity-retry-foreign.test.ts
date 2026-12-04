@@ -186,9 +186,8 @@ describe("ordinary refusal is today's path (differential)", () => {
 });
 
 describe('outside-usage phase', () => {
-  it('endpoint unload -> waits (<=3 s) for driverFreeMb to rise -> re-posts opted in -> admitted, no cool-down', async () => {
+  it('endpoint unload -> waits (<=3 s) for driverFreeMb to rise -> re-posts opted in (K not allowed) -> admitted, then K backs off', async () => {
     vi.useFakeTimers();
-    const unloadedAt = Date.now();
     let unloaded = false;
     let readsSinceUnload = 0;
     const evictEndpointsForeign = vi.fn(async () => {
@@ -204,11 +203,10 @@ describe('outside-usage phase', () => {
     expect(posts).toHaveLength(2);
     expect(posts[1].headers).toEqual({ [REFUSE]: 'refuse' });
     expect(readsSinceUnload).toBe(3); // polled until the rise, then stopped
-    expect(Date.now() - unloadedAt).toBeLessThanOrEqual(1_500);
-    // K is not cooling down: the next call carries no Allow
+    // Every phase that ran for K starts its back-off, a successful one included: the next call sends Allow
     const next = scripted([ok]);
     await withCapacityRetry(next.doPost, opts());
-    expect(next.posts[0].headers).toEqual({ [REFUSE]: 'refuse' });
+    expect(next.posts[0].headers).toEqual({ [REFUSE]: 'refuse', [ALLOW]: K });
   });
 
   it('the wait for the card is bounded at 3 s when driverFreeMb never rises', async () => {
@@ -242,7 +240,7 @@ describe('outside-usage phase', () => {
       .map((c) => String(c[0]))
       .filter((l) => l.includes('held outside Castwright'));
     expect(lines).toEqual([
-      '[gpu] qwen on cuda:0: about 3000 MB of this card is held outside Castwright and nothing more could be unloaded (Analyzer endpoint "X" shares this card.); loading anyway, as before — it may run slowly.',
+      '[gpu] qwen on cuda:0: about 3000 MB of this card is held outside Castwright and nothing more could be unloaded (Analyzer endpoint "X" shares this card.); loading anyway, as before — it may run slowly; not trying again on this card for 30 s.',
     ]);
 
     // The NEXT call sends Allow: K and runs no levers.
@@ -287,27 +285,22 @@ describe('outside-usage phase', () => {
     const { doPost } = scripted([() => foreign(K, 1_234.6), ok]);
     await withCapacityRetry(doPost, opts());
     expect(warn.mock.calls.map((c) => String(c[0]))).toContain(
-      '[gpu] qwen on cuda:0: about 1235 MB of this card is held outside Castwright and nothing more could be unloaded; loading anyway, as before — it may run slowly.',
+      '[gpu] qwen on cuda:0: about 1235 MB of this card is held outside Castwright and nothing more could be unloaded; loading anyway, as before — it may run slowly; not trying again on this card for 30 s.',
     );
   });
 
-  it('a lever that reports success followed by another foreignOnly refusal does NOT clear the cool-down and ends in step 4', async () => {
+  it('a lever that reports success starts the back-off; a refusal of the re-post in the same call runs no second phase and ends in step 4', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    let n = 0;
-    const evictEndpointsForeign = vi.fn(async () =>
-      n++ === 0 ? { attempted: 1, unloaded: 1 } : { attempted: 0, unloaded: 0 },
-    );
+    const evictEndpointsForeign = vi.fn(async () => ({ attempted: 1, unloaded: 1 }));
     const { doPost, posts } = scripted([() => foreign(), () => foreign(), ok]);
-    // K is already cooling down from an earlier call, so a premature clear would be visible.
-    const seed = scripted([() => foreign(), ok]);
-    await withCapacityRetry(seed.doPost, opts());
     const p = withCapacityRetry(doPost, opts({ evictEndpointsForeign }));
     await vi.advanceTimersByTimeAsync(4_000);
     await p;
     expect(posts).toHaveLength(3); // refused, refused again after the unload, then headerless
-    expect(posts[1].headers).toEqual({ [REFUSE]: 'refuse', [ALLOW]: K });
+    expect(posts[1].headers).toEqual({ [REFUSE]: 'refuse' }); // the re-post verifies the card: K not allowed
     expect(posts[2].headers).toBeUndefined();
+    expect(evictEndpointsForeign).toHaveBeenCalledTimes(1); // the second refusal found K backing off
     const next = scripted([ok]);
     await withCapacityRetry(next.doPost, opts());
     expect(next.posts[0].headers).toEqual({ [REFUSE]: 'refuse', [ALLOW]: K });
@@ -363,6 +356,7 @@ describe('outside-usage phase', () => {
 
 describe('Ollama lever', () => {
   async function run(over: Partial<CapacityRetryOpts>) {
+    __resetForeignCooldownForTest(); // one phase per card per back-off: each call here is its own scenario
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.useFakeTimers();
     const evictOllama = vi.fn(async () => {});
@@ -435,6 +429,7 @@ describe('Ollama lever', () => {
 
 describe('endpoint lever scope', () => {
   async function allowAnyFor(devices: ComputeDevice[]) {
+    __resetForeignCooldownForTest();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.useFakeTimers();
     const evictEndpointsForeign = vi.fn(async (_k: string, _allowAny: boolean) => ({
@@ -675,29 +670,20 @@ describe('a lever failure that is not an abort falls through to step 4', () => {
   });
 });
 
-describe('cool-down clearing is per card', () => {
-  it('an admitted opted-in post clears only the card it was last refused for', async () => {
+describe('back-off is per card', () => {
+  it('a phase for one card does not back off another, and an admitted post clears nothing', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const both = { read: async () => [dev(0, 500), dev(1, 500)] };
-    for (const k of ['cuda:0', 'cuda:1']) {
-      const seed = scripted([() => foreign(k), ok]);
-      await withCapacityRetry(seed.doPost, opts({ capacityProbe: both }));
-    }
-    const s = scripted([() => foreign('cuda:0'), () => foreign('cuda:1'), ok]);
-    const p = withCapacityRetry(
-      s.doPost,
-      opts({
-        capacityProbe: both,
-        evictEndpointsForeign: async () => ({ attempted: 1, unloaded: 1 }),
-      }),
-    );
-    await vi.advanceTimersByTimeAsync(10_000);
-    await p;
-    expect(s.posts).toHaveLength(3);
+    const seed = scripted([() => foreign('cuda:0'), ok]);
+    await withCapacityRetry(seed.doPost, opts({ capacityProbe: both }));
     const next = scripted([ok]);
     await withCapacityRetry(next.doPost, opts({ capacityProbe: both }));
     expect(next.posts[0].headers).toEqual({ [REFUSE]: 'refuse', [ALLOW]: 'cuda:0' });
+    // an opted-in post admitted for cuda:1 (no phase there) leaves cuda:0's back-off alone
+    const again = scripted([ok]);
+    await withCapacityRetry(again.doPost, opts({ capacityProbe: both }));
+    expect(again.posts[0].headers).toEqual({ [REFUSE]: 'refuse', [ALLOW]: 'cuda:0' });
   });
 });
 
@@ -910,7 +896,7 @@ describe('probeOnly — the check-only form of the outside-usage phase (#4995)',
 });
 
 describe('single-flight: a leader aborted mid-phase does not decide for its followers (B1, #4995)', () => {
-  it('the follower runs the levers itself, re-posts opted in, and starts no cool-down or "nothing more" log', async () => {
+  it('the follower runs the levers itself, re-posts opted in, and logs no "nothing more" line (its own phase then starts the back-off)', async () => {
     vi.useFakeTimers();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const leaderCtrl = new AbortController();
@@ -940,7 +926,7 @@ describe('single-flight: a leader aborted mid-phase does not decide for its foll
     ).toHaveLength(0);
     const next = scripted([ok]);
     await withCapacityRetry(next.doPost, opts());
-    expect(next.posts[0].headers).toEqual({ [REFUSE]: 'refuse' }); // no cool-down
+    expect(next.posts[0].headers).toEqual({ [REFUSE]: 'refuse', [ALLOW]: K }); // the follower's phase ran: back-off
   });
 
   it('a follower that aborts while the leader continues: only the follower rejects', async () => {
@@ -969,5 +955,151 @@ describe('single-flight: a leader aborted mid-phase does not decide for its foll
     expect(leaderLever).toHaveBeenCalledTimes(1);
     expect(l.posts).toHaveLength(2);
     expect(f.posts).toHaveLength(1);
+  });
+});
+
+describe('escalating per-card back-off (#4995 review S1)', () => {
+  /** A sidecar that refuses advisorily unless the card is in the Allow list; a headerless post is the step-4 "load anyway". */
+  function allowAware(card = K) {
+    const posts: Post[] = [];
+    const doPost = vi.fn(async (_s?: AbortSignal, headers?: Record<string, string>) => {
+      posts.push({ headers });
+      if (!headers) return ok();
+      return (headers[ALLOW] ?? '').split(',').includes(card) ? ok() : foreign(card);
+    });
+    return { doPost, posts };
+  }
+
+  /** Drives a fake-timer call to completion in 250 ms steps (a counter, not a deadline). */
+  async function drive<T>(p: Promise<T>): Promise<T> {
+    let done = false;
+    const watched = p.then(
+      (v) => {
+        done = true;
+        return v;
+      },
+      (e) => {
+        done = true;
+        throw e;
+      },
+    );
+    for (let i = 0; i < 2_000 && !done; i++) await vi.advanceTimersByTimeAsync(250);
+    return watched;
+  }
+
+  /** A render of one-second sentences for `totalMs`, each its own withCapacityRetry call. Returns when each lever run began and ended. */
+  async function renderWith(
+    lever: () => Promise<{ attempted: number; unloaded: number }>,
+    totalMs: number,
+  ) {
+    const t0 = Date.now();
+    const starts: number[] = [];
+    const ends: number[] = [];
+    let allowedCalls = 0;
+    const evictEndpointsForeign = vi.fn(async () => {
+      starts.push(Date.now() - t0);
+      const r = await lever();
+      ends.push(Date.now() - t0);
+      return r;
+    });
+    while (Date.now() - t0 < totalMs) {
+      const s = allowAware();
+      await drive(withCapacityRetry(s.doPost, opts({ evictEndpointsForeign })));
+      if (s.posts[0].headers?.[ALLOW]) allowedCalls++;
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    return { starts, ends, evictEndpointsForeign, allowedCalls };
+  }
+
+  const LENGTHS = [30_000, 60_000, 120_000, 240_000, 480_000, 600_000];
+
+  it('a hanging lever on a per-sentence render: phases at 0, then only after 30 s, 60 s, 120 s, ... (capped at 10 min)', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const hang = () => new Promise<{ attempted: number; unloaded: number }>((r) => setTimeout(() => r({ attempted: 2, unloaded: 0 }), 20_000));
+    const { starts, ends, evictEndpointsForeign, allowedCalls } = await renderWith(hang, 1_300_000);
+    expect(evictEndpointsForeign).toHaveBeenCalledTimes(6);
+    expect(starts[0]).toBe(0);
+    for (let i = 0; i < 5; i++) {
+      const gap = starts[i + 1] - ends[i];
+      expect(gap).toBeGreaterThanOrEqual(LENGTHS[i]);
+      expect(gap).toBeLessThan(LENGTHS[i] + 3_000);
+    }
+    expect(allowedCalls).toBeGreaterThan(100); // everything between the phases rode the Allow list
+  });
+
+  it('a lever that SUCCEEDS every time (another client reloads the model) follows the same schedule, not one eviction per call', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const reload = async () => ({ attempted: 1, unloaded: 1 });
+    const { starts, ends, evictEndpointsForeign } = await renderWith(reload, 1_300_000);
+    expect(evictEndpointsForeign).toHaveBeenCalledTimes(6);
+    for (let i = 0; i < 5; i++) {
+      // the phase's wait for the card (up to 3 s) sits between the lever's end and the back-off's start
+      const gap = starts[i + 1] - ends[i];
+      expect(gap).toBeGreaterThanOrEqual(LENGTHS[i]);
+      expect(gap).toBeLessThan(LENGTHS[i] + 6_000);
+    }
+  });
+
+  describe('with an injected clock', () => {
+    function harness() {
+      let clock = 1_000_000;
+      const evictEndpointsForeign = vi.fn(async () => ({ attempted: 1, unloaded: 0 }));
+      const call = async (card = K) => {
+        const s = allowAware(card);
+        await withCapacityRetry(s.doPost, opts({ now: () => clock, evictEndpointsForeign, capacityProbe: { read: async () => [dev(0, 500), dev(1, 500)] } }));
+        return s.posts[0].headers;
+      };
+      return { call, evictEndpointsForeign, at: (ms: number) => (clock = 1_000_000 + ms), advance: (ms: number) => (clock += ms), now: () => clock };
+    }
+
+    it('10 quiet minutes after a back-off ended, the next phase is back to 30 s', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const h = harness();
+      await h.call(); // phase 1: 30 s
+      h.advance(31_000);
+      await h.call(); // phase 2: 60 s
+      h.advance(31_000);
+      await h.call(); // still backing off
+      expect(h.evictEndpointsForeign).toHaveBeenCalledTimes(2);
+      h.advance(30_000 + 10 * 60_000 + 1_000); // past the end of the 60 s back-off by more than 10 minutes
+      await h.call(); // phase 3: quiet long enough -> 30 s again
+      expect(h.evictEndpointsForeign).toHaveBeenCalledTimes(3);
+      h.advance(31_000);
+      await h.call();
+      expect(h.evictEndpointsForeign).toHaveBeenCalledTimes(4); // had it been 120 s, this would still be skipped
+    });
+
+    it('the back-off caps at 10 minutes', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const h = harness();
+      for (let i = 0; i < 9; i++) {
+        await h.call();
+        h.advance(LENGTHS[Math.min(i, 5)] + 1_000);
+      }
+      await h.call(); // the 10th phase, its length capped
+      expect(h.evictEndpointsForeign).toHaveBeenCalledTimes(10);
+      h.advance(599_000);
+      expect((await h.call())?.[ALLOW]).toBe(K); // still inside 10 min
+      h.advance(2_000);
+      expect((await h.call())?.[ALLOW]).toBeUndefined(); // 10 min and a second later it is over
+    });
+
+    it('a different card has its own schedule', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const h = harness();
+      for (let i = 0; i < 3; i++) {
+        await h.call('cuda:0');
+        h.advance(LENGTHS[i] + 1_000);
+      }
+      await h.call('cuda:0'); // cuda:0 is now on its fourth phase (240 s)
+      h.advance(31_000);
+      const first = await h.call('cuda:1'); // cuda:1's first phase: 30 s
+      expect(first?.[ALLOW]).toBe('cuda:0'); // cuda:0 is still backing off, cuda:1 is not yet
+      h.advance(31_000);
+      expect((await h.call('cuda:1'))?.[ALLOW]).toBe('cuda:0'); // cuda:1's 30 s is over; cuda:0's 240 s is not
+      expect(h.evictEndpointsForeign).toHaveBeenCalledTimes(6); // 4 phases for cuda:0, 2 for cuda:1 (30 s, then its own 60 s)
+    });
   });
 });

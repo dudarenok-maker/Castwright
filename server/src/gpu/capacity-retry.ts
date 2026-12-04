@@ -129,9 +129,14 @@ export function isHardTimeoutAbort(reason: unknown): boolean {
    handed. */
 const FOREIGN_REFUSE_HEADER = 'X-Capacity-Foreign';
 const FOREIGN_ALLOW_HEADER = 'X-Capacity-Foreign-Allow';
-/** After the outside-usage phase gave up on a card, later calls tell the sidecar not to refuse
-    advisorily for it for this long. */
-export const FOREIGN_COOLDOWN_MS = 30_000;
+/** Every outside-usage phase that runs for a card starts a back-off for it: later calls send the card in
+    `X-Capacity-Foreign-Allow` and run no levers for it. The first lasts this long ... */
+export const FOREIGN_BACKOFF_BASE_MS = 30_000;
+/** ... it doubles each time a phase runs for the card within `FOREIGN_BACKOFF_RESET_MS` of the END of its previous
+    back-off, up to this cap ... */
+export const FOREIGN_BACKOFF_MAX_MS = 600_000;
+/** ... and starts over at the base after this long without a phase for the card. */
+export const FOREIGN_BACKOFF_RESET_MS = 600_000;
 /** The whole outside-usage phase (levers + waiting) spends at most this per call. */
 export const OUTSIDE_PHASE_BUDGET_MS = 25_000;
 /** How long to wait for the card to show an unload before re-posting. */
@@ -146,35 +151,52 @@ const OUTSIDE_RESERVE_MARGIN_MB = 512;
 const FOREIGN_COOLDOWN_MAX = 8;
 const DEVICE_KEY_RE = /^(cuda|rocm):\d{1,2}$/;
 
-/* Module-level, per device key: key -> expiry (ms since epoch). Insertion-ordered and capped, so
-   the oldest entry makes room. An entry is cleared ONLY when an opted-in post is admitted — a
-   lever reporting success never clears it. */
-const foreignCooldown = new Map<string, number>();
+/* Module-level, per device key. Insertion-ordered and capped, so the oldest entry makes room. `until` is when
+   the back-off ends; the entry outlives it by FOREIGN_BACKOFF_RESET_MS so the next phase knows to double.
+   `logged`: the step-4 "nothing more could be unloaded" line was printed for this back-off. */
+interface ForeignBackoff {
+  until: number;
+  length: number;
+  logged: boolean;
+}
+const foreignBackoff = new Map<string, ForeignBackoff>();
 
-function activeCooldownKeys(nowMs: number): string[] {
-  for (const [key, expiry] of foreignCooldown) if (expiry <= nowMs) foreignCooldown.delete(key);
-  return [...foreignCooldown.keys()];
+function pruneBackoffs(nowMs: number): void {
+  for (const [key, b] of foreignBackoff) if (b.until + FOREIGN_BACKOFF_RESET_MS <= nowMs) foreignBackoff.delete(key);
 }
 
-function startCooldown(deviceKey: string, nowMs: number): void {
+function activeBackoffKeys(nowMs: number): string[] {
+  pruneBackoffs(nowMs);
+  return [...foreignBackoff].filter(([, b]) => b.until > nowMs).map(([key]) => key);
+}
+
+function isBackingOff(deviceKey: string, nowMs: number): boolean {
+  const b = foreignBackoff.get(deviceKey);
+  return b !== undefined && b.until > nowMs;
+}
+
+/* A phase for `deviceKey` has just ended (whatever it did): start the card's next back-off. */
+function startBackoff(deviceKey: string, nowMs: number): void {
   if (!DEVICE_KEY_RE.test(deviceKey)) return;
-  foreignCooldown.delete(deviceKey);
-  activeCooldownKeys(nowMs);
-  while (foreignCooldown.size >= FOREIGN_COOLDOWN_MAX) {
-    const oldest = foreignCooldown.keys().next().value;
+  pruneBackoffs(nowMs);
+  const prev = foreignBackoff.get(deviceKey);
+  const length = prev && nowMs - prev.until <= FOREIGN_BACKOFF_RESET_MS ? Math.min(prev.length * 2, FOREIGN_BACKOFF_MAX_MS) : FOREIGN_BACKOFF_BASE_MS;
+  foreignBackoff.delete(deviceKey);
+  while (foreignBackoff.size >= FOREIGN_COOLDOWN_MAX) {
+    const oldest = foreignBackoff.keys().next().value;
     if (oldest === undefined) break;
-    foreignCooldown.delete(oldest);
+    foreignBackoff.delete(oldest);
   }
-  foreignCooldown.set(deviceKey, nowMs + FOREIGN_COOLDOWN_MS);
+  foreignBackoff.set(deviceKey, { until: nowMs + length, length, logged: false });
 }
 
 /* Per card: the outside-usage phase currently running, shared by concurrent calls (see outsidePhase). */
 const LEADER_ABORTED = Symbol('outsidePhaseLeaderAborted');
 const inflightOutsidePhases = new Map<string, Promise<boolean | typeof LEADER_ABORTED>>();
 
-/** Test-only: forget every card's outside-usage cool-down and any in-flight shared phase. Never called in production. */
+/** Test-only: forget every card's outside-usage back-off and any in-flight shared phase. Never called in production. */
 export function __resetForeignCooldownForTest(): void {
-  foreignCooldown.clear();
+  foreignBackoff.clear();
   inflightOutsidePhases.clear();
 }
 
@@ -495,8 +517,8 @@ export async function withCapacityRetry(
   let lastNoCap: { neededMb: number; deviceKey: string } | null = null;
 
   /* #4995 — outside-usage state, per call. `foreignOptIn` goes false for the rest of the call once
-     the phase gives up on a card (step 4). `foreignKs` are the cards this call was refused
-     advisorily AND re-posted opted in: an opted-in post admitted afterwards clears their cool-down. */
+     the phase gives up on a card (step 4). `reverifyK` is the card whose phase just unloaded something:
+     the one re-post that follows leaves it out of the Allow list, so the sidecar re-checks the card. */
   const now = opts.now ?? Date.now;
   const isAnalysisJobBusy = opts.isAnalysisJobBusy ?? defaultIsAnalyzerJobBusy;
   const readResidency = opts.readOllamaResidency ?? defaultReadOllamaResidency;
@@ -506,8 +528,7 @@ export async function withCapacityRetry(
     ((deviceKey: string, allowAny: boolean, limits: { deadline: number; signal?: AbortSignal; now: () => number }) =>
       evictEndpointsOnDevice(deviceKey, { loggedBusy, attemptedEndpoints, endpointOutcomes, outsideUsage: { allowAny }, limits }));
   let foreignOptIn = true;
-  /* The card the LAST advisory refusal named: an opted-in post admitted after it clears only that card. */
-  let lastForeignK: string | null = null;
+  let reverifyK: string | null = null;
   let lastAllowAny = false;
   let phaseDeadline: number | null = null;
   let outsideOllamaDone = false;
@@ -601,14 +622,24 @@ export async function withCapacityRetry(
       const outcome = await raceAbort(existing);
       /* The LEADER's own abort decided nothing about the card: no lever finished. A follower that was
          not itself aborted runs the phase (becoming the new leader, or joining one that already is)
-         instead of falling to step 4 with a cool-down and a "nothing more could be unloaded" log. */
+         instead of falling to step 4 with a back-off and a "nothing more could be unloaded" log. */
       return outcome === LEADER_ABORTED ? outsidePhase(noCap) : outcome;
     }
-    const run = outsideUsageLevers(noCap).catch((err: unknown) => {
-      if (opts.signal?.aborted) throw err;
-      console.warn(`[gpu] ${opts.engine} on ${K}: unloading what Castwright owns failed (${err instanceof Error ? err.name : 'error'}); loading anyway, as before.`);
-      return false;
-    });
+    /* A phase already ran for this card and its back-off is still running (a call that started before it
+       ended, or the re-post this call sent after its own unload): no levers, straight to step 4. */
+    if (isBackingOff(K, now())) return false;
+    const run = outsideUsageLevers(noCap).then(
+      (v) => {
+        startBackoff(K, now());
+        return v;
+      },
+      (err: unknown) => {
+        if (opts.signal?.aborted) throw err;
+        console.warn(`[gpu] ${opts.engine} on ${K}: unloading what Castwright owns failed (${err instanceof Error ? err.name : 'error'}); loading anyway, as before.`);
+        startBackoff(K, now());
+        return false;
+      },
+    );
     const shared: Promise<boolean | typeof LEADER_ABORTED> = run.then((v) => v, () => LEADER_ABORTED);
     inflightOutsidePhases.set(K, shared);
     void shared.then(() => {
@@ -620,16 +651,14 @@ export async function withCapacityRetry(
   try {
     for (let attempt = 0; ; attempt++) {
       const optedIn = foreignOptIn;
-      const allow = optedIn ? activeCooldownKeys(now()) : [];
+      const skipK = reverifyK;
+      reverifyK = null;
+      const allow = optedIn ? activeBackoffKeys(now()).filter((k) => k !== skipK) : [];
       const headers = optedIn
         ? { [FOREIGN_REFUSE_HEADER]: probeOnly ? 'probe' : 'refuse', ...(allow.length > 0 ? { [FOREIGN_ALLOW_HEADER]: allow.join(',') } : {}) }
         : undefined;
       const response = await doPost(opts.signal, headers);
-      if (response.ok) {
-        /* An opted-in post was admitted: the card is no longer outside-usage-full for us. */
-        if (optedIn && lastForeignK) foreignCooldown.delete(lastForeignK);
-        return response;
-      }
+      if (response.ok) return response;
 
       const noCap = await parseNoCapacity(response.clone());
       if (!noCap) {
@@ -647,16 +676,16 @@ export async function withCapacityRetry(
          processes. Not an own-short refusal, so none of the loop below applies: unload what we own,
          else load anyway. `attempt--` so none of this counts against maxAttempts. */
       if (noCap.foreignOnly === true && optedIn) {
-        lastForeignK = noCap.deviceKey;
         if (await outsidePhase(noCap)) {
+          reverifyK = noCap.deviceKey;
           attempt--;
           continue; // re-post, still opted in
         }
         foreignOptIn = false;
-        /* One log per card per cool-down window, however many concurrent calls reach step 4 together. */
-        const alreadyCooling = activeCooldownKeys(now()).includes(noCap.deviceKey);
-        startCooldown(noCap.deviceKey, now());
-        if (!alreadyCooling) {
+        /* One log per card per back-off, however many concurrent calls reach step 4 together. */
+        const backoff = foreignBackoff.get(noCap.deviceKey);
+        if (!backoff?.logged) {
+          if (backoff) backoff.logged = true;
           /* Notes name only endpoints this path considered (pinned to K; `any` only when it was allowed),
              so an endpoint it deliberately left alone is never described as failed. A throw drops them. */
           let notes: string[] = [];
@@ -674,7 +703,7 @@ export async function withCapacityRetry(
             notes = [];
           }
           console.warn(
-            `[gpu] ${opts.engine} on ${noCap.deviceKey}: about ${Math.round(noCap.foreignMb ?? 0)} MB of this card is held outside Castwright and nothing more could be unloaded${notes.length > 0 ? ` (${notes.join(' ')})` : ''}; loading anyway, as before — it may run slowly.`,
+            `[gpu] ${opts.engine} on ${noCap.deviceKey}: about ${Math.round(noCap.foreignMb ?? 0)} MB of this card is held outside Castwright and nothing more could be unloaded${notes.length > 0 ? ` (${notes.join(' ')})` : ''}; loading anyway, as before — it may run slowly${backoff ? `; not trying again on this card for ${Math.round(backoff.length / 1000)} s` : ''}.`,
           );
         }
         if (probeOnly) return null; // nothing to load anyway: the caller proceeds as today
