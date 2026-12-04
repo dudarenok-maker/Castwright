@@ -3548,5 +3548,78 @@ void main() {
       expect(prompts, isEmpty);
       await pc.dispose();
     });
+
+    test('a check still pending when the book is switched loads nothing in '
+        'the new book', () async {
+      final engine = FakeAudioEngine();
+      const other = [
+        PlayableChapter(uuid: 'v1', path: '/b2/v1.mp3'),
+        PlayableChapter(uuid: 'v2', path: '/b2/v2.mp3'),
+        PlayableChapter(uuid: 'v3', path: '/b2/v3.mp3'),
+      ];
+      Completer<bool>? lan;
+      final fs = InMemoryFileStore();
+      for (final p in ['/b1/u1.mp3', '/b2/v1.mp3']) {
+        await fs.writeBytes(p, const [0]);
+      }
+      final pc = PlayerController(
+        audioEngine: engine,
+        playbackStore: MemPlaybackStore(),
+        playlistLoader: (id) async => id == 'b1' ? chapters : other,
+        clock: () => DateTime.utc(2026, 6, 6, 12),
+        skipBehavior: SkipButtonBehavior.chapter,
+        streaming: StreamingConfig(
+          fileStore: fs,
+          streamOverLan: () => true,
+          onHomeLan: () {
+            final held = lan;
+            lan = null;
+            return held?.future ?? Future.value(false);
+          },
+          urlResolver: (path) => Uri.parse('https://lan:8443$path'),
+          proxy: FakeProxy(),
+          onRepairNeeded: () {},
+        ),
+      );
+      await pc.openBook('b1');
+      final held = Completer<bool>();
+      lan = held;
+      final pick = pc.playChapter('u3'); // chapter 3 of b1, check pending
+      await settle();
+      await pc.openBook('b2'); // b2 opens on its downloaded first chapter
+      final prompts = <String>[];
+      final shown = <String>[];
+      pc.needsDownloadStream.listen(prompts.add);
+      pc.nowPlayingStream.listen((n) => shown.add(n!.id));
+      engine.calls.clear();
+
+      held.complete(true); // b1's u3 could now stream
+      await pick;
+      await settle();
+
+      expect(pc.currentBookId, 'b2');
+      expect(pc.currentChapterUuid, 'v1');
+      expect(engine.calls, isEmpty);
+      expect(shown, isEmpty);
+      expect(prompts, isEmpty);
+      await pc.dispose();
+    });
+
+    test('a paused pick with no chapter held moves to the unloadable chapter '
+        'and prompts once', () async {
+      final engine = FakeAudioEngine();
+      final pc = await player(engine, MemPlaybackStore(), downloaded: {});
+      await pc.openBook('b1'); // u1 cannot load: nothing is held
+      expect(engine.playing, isFalse);
+      final prompts = <String>[];
+      pc.needsDownloadStream.listen(prompts.add);
+
+      await pc.playChapter('u2');
+      await settle();
+
+      expect(pc.currentChapterUuid, 'u2');
+      expect(prompts, ['u2']);
+      await pc.dispose();
+    });
   });
 }
