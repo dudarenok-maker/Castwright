@@ -9633,6 +9633,9 @@ class WhisperEngine:
         self._device = (os.environ.get("ASR_DEVICE", "cpu").strip().lower() or "cpu")
         self._requested_device = self._device  # preserved for /health fell_back detection
         self._model_name = (os.environ.get("ASR_MODEL", "base").strip() or "base")
+        # #2131 — name of the model whose construction last failed, reported on
+        # /health. Only the name: the exception text stays in the log.
+        self._load_failed_model: Optional[str] = None
         # #2047 — optional HuggingFace revision pin for the resolved weights
         # repo (e.g. faster-whisper's "base" -> Systran/faster-whisper-base).
         # Unset by default: production ASR compares a fresh transcript against
@@ -9679,6 +9682,8 @@ class WhisperEngine:
 
     def _ensure_loaded(self, device: Optional[str] = None) -> None:
         if self._model is not None:
+            # Cold loads take no lock, so one can fail after another succeeded.
+            self._load_failed_model = None
             return
         # Capacity-aware placement (#1730 gap 2): the admitted card threads in as
         # a PARAMETER and drives THIS cold load — mirroring the /load path —
@@ -9732,11 +9737,14 @@ class WhisperEngine:
                 **_ct2_kwargs(dev, self._compute_type(dev)),
             )
         except Exception as e:
+            if self._model is None:
+                self._load_failed_model = self._model_name
             raise AsrModelLoadError(
                 f"Whisper model '{self._model_name}' failed to load: {e}"  # exc-text-safe: the route uses this only for CUDA-poison matching and logging; the response body is hardcoded
             ) from e
         # Reflect the resolved card for /health fell_back detection once loaded.
         self._device = dev
+        self._load_failed_model = None
         log.info("Whisper ASR loaded (model=%s device=%s).", self._model_name, dev)
 
     @staticmethod
@@ -12198,6 +12206,8 @@ def health() -> dict[str, Any]:
         # engines, so the one-poll invariant holds. `asr_device` lets an
         # operator confirm whether transcription is on the GPU or CPU.
         "asr_loaded": ASR._model is not None,
+        # #2131 — the Whisper model that failed to load, else null.
+        "asr_load_failed_model": ASR._load_failed_model if ASR._model is None else None,
         "asr_device": ASR._device,
         "spk_loaded": SPK._model is not None,
         "spk_device": SPK.device,

@@ -727,3 +727,99 @@ def test_health_reports_asr_state(asr_client) -> None:
     # Load via a transcribe, then it flips true.
     client.post("/transcribe", content=_pcm(), headers={"X-Sample-Rate": "24000"})
     assert client.get("/health").json()["asr_loaded"] is True
+
+
+# ── the recorded load failure (#2131) ────────────────────────────────────
+
+
+def test_load_failure_records_the_model_name(asr_client, monkeypatch) -> None:
+    _client, engine = asr_client
+    engine._model_name = "basee"
+    _make_constructor_raise(monkeypatch, "Invalid model size 'basee'")
+    with pytest.raises(main.AsrModelLoadError):
+        engine._ensure_loaded()
+    assert engine._load_failed_model == "basee"
+
+
+def test_health_reports_asr_load_failed_model(asr_client, monkeypatch) -> None:
+    client, engine = asr_client
+    engine._model_name = "basee"
+    _make_constructor_raise(monkeypatch, "Invalid model size 'basee'")
+    assert client.get("/health").json()["asr_load_failed_model"] is None
+    assert _post_transcribe(client).status_code == 500
+    assert client.get("/health").json()["asr_load_failed_model"] == "basee"
+    for _ in range(5):
+        assert _post_transcribe(client).status_code == 500
+    assert client.get("/health").json()["asr_load_failed_model"] == "basee"
+
+
+def test_successful_load_clears_the_load_failure(
+    asr_client, fake_whisper_module, monkeypatch
+) -> None:
+    _client, engine = asr_client
+    engine._model_name = "basee"
+    attempts: list[int] = []
+
+    class _FailsOnceWhisperModel(fake_whisper_module):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise ValueError("network is down")
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _FailsOnceWhisperModel)
+    with pytest.raises(main.AsrModelLoadError):
+        engine._ensure_loaded()
+    assert engine._load_failed_model == "basee"
+    engine._ensure_loaded()
+    assert engine._load_failed_model is None
+
+
+def test_inference_failure_does_not_record_a_load_failure(
+    asr_client, fake_whisper_module, monkeypatch
+) -> None:
+    client, engine = asr_client
+
+    def _failing_transcribe(self: Any, audio: Any, **kw: Any):
+        raise RuntimeError("inference blew up")
+
+    monkeypatch.setattr(fake_whisper_module, "transcribe", _failing_transcribe)
+    assert _post_transcribe(client).status_code == 500
+    assert engine._load_failed_model is None
+
+
+def test_missing_faster_whisper_does_not_record_a_load_failure(monkeypatch) -> None:
+    # A None entry in sys.modules makes the import raise ImportError.
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
+    monkeypatch.setattr(main, "_WHISPER_IMPORT_OK", None)
+    engine = main.WhisperEngine()
+    with pytest.raises(RuntimeError, match="faster-whisper"):
+        engine._ensure_loaded()
+    assert engine._load_failed_model is None
+    assert main._WHISPER_IMPORT_OK is False
+
+
+def test_health_reports_null_while_a_model_is_loaded(asr_client) -> None:
+    client, engine = asr_client
+    engine._ensure_loaded()
+    # The leftover of an overlapping cold load that failed after another succeeded.
+    engine._load_failed_model = "basee"
+    assert client.get("/health").json()["asr_load_failed_model"] is None
+
+
+def test_loaded_early_return_clears_a_stale_load_failure(asr_client) -> None:
+    _client, engine = asr_client
+    engine._ensure_loaded()
+    engine._load_failed_model = "basee"
+    engine.transcribe(_pcm(), 24000)
+    assert engine._load_failed_model is None
+
+
+def test_health_load_failure_carries_no_exception_text(asr_client, monkeypatch) -> None:
+    client, engine = asr_client
+    engine._model_name = "basee"
+    _make_constructor_raise(monkeypatch, "SECRET-MARKER-2131 /home/someone/models")
+    assert _post_transcribe(client).status_code == 500
+    r = client.get("/health")
+    assert "SECRET-MARKER-2131" not in r.text
+    assert r.json()["asr_load_failed_model"] == "basee"
