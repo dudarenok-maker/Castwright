@@ -96,9 +96,10 @@ Know its edges, because three of them are wide:
   `check:onbox-register` compares each row with its live-view row. The whole
   Owed section must match: the label line (including any text after the label
   on the same line), every list item one by one, and every non-list paragraph
-  that a bold label (Proven so far, Setup, Criteria) follows on BOTH sides:
-  where the live-view row has no bold label after its list, no trailing
-  paragraph is compared on either side. Every date and
+  that a bold label (Proven so far, Setup, Criteria) follows: where the
+  live-view row has no bold label after its list, its trailing paragraphs
+  beyond the register's count are not compared (a register paragraph the page
+  lacks still fails). Every date and
   every issue/PR number in the register row must also appear in the live-view
   row. Rewording anything else (the opening prose, Proven so far, Setup,
   Criteria text, a title) changes nothing that comparison reads. So does

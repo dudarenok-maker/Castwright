@@ -503,14 +503,14 @@ const MD_LIST_ITEM = /^(?:[-*+]|\d+[.)])\s+(.*)$/;
 const MD_ENDS_ITEM = /^(?:>|#{1,6}(?:\s|$)|\u0060{3}|~~~|<!--|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
 
 // An Owed section: `items` is the list as this side reads it (trailing
-// paragraphs only when a bold label follows them), `trimmed` the same list
-// without any trailing paragraph. The comparison uses `items` only when both
-// sides are labelled, so a correct mirror cannot be refused because the page
-// lays the row out differently.
+// paragraphs only when a bold label follows them), `all` the untrimmed list
+// and `paragraphs` the indexes in it that are non-list paragraphs. The
+// comparison reads `all` for a labelled side and, for an unlabelled one, drops
+// trailing paragraphs only down to the other side's count.
 function owedSection(lead, items, paragraphs, labelled) {
   const trimmed = [...items];
   while (paragraphs.has(trimmed.length - 1)) trimmed.pop();
-  return { lead, items: labelled ? items : trimmed, trimmed, labelled };
+  return { lead, items: labelled ? items : trimmed, all: items, paragraphs, labelled };
 }
 
 // The Owed section between the `**Owed…**` label and the next bold label, or
@@ -674,11 +674,17 @@ function compareOwed(id, registerOwed, pageOwed) {
     const count = (registerOwed ?? pageOwed).items.length;
     return [{ id, kind: 'owed-count', detail: `Owed label only in the ${side} (${count} item(s))` }];
   }
-  // Paragraphs after the list count only when a bold label follows them on
-  // BOTH sides; otherwise each side's trailing paragraphs are dropped.
-  const both = registerOwed.labelled && pageOwed.labelled;
-  const registerItems = both ? registerOwed.items : registerOwed.trimmed;
-  const pageItems = both ? pageOwed.items : pageOwed.trimmed;
+  // A side with no bold label after its Owed list cannot say where its
+  // trailing paragraphs end, so they are dropped only down to the other
+  // side's count: a paragraph the register has and the page lacks still counts.
+  const fit = (side, other) => {
+    if (side.labelled) return side.all;
+    const list = [...side.all];
+    while (list.length > other.all.length && side.paragraphs.has(list.length - 1)) list.pop();
+    return list;
+  };
+  const registerItems = fit(registerOwed, pageOwed);
+  const pageItems = fit(pageOwed, registerOwed);
   if (registerItems.length !== pageItems.length) {
     const detail = `register has ${registerItems.length} Owed item(s), live view has ${pageItems.length}`;
     return [{ id, kind: 'owed-count', detail }];

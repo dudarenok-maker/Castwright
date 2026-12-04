@@ -374,10 +374,49 @@ test('mirror: an Owed paragraph added to both sides of a row with no page label 
   assert.deepEqual(compareRegisterToLiveView(register, page), []);
 });
 
-test('mirror: a paragraph on one side only, page without a bold label, is not a count mismatch', () => {
-  const md = '**Owed:**\n\n- one\n\nNeeds a box.\n\n**Setup:** a box.';
+test('mirror: a page-only trailing paragraph on a page without a bold label passes', () => {
+  const md = '**Owed:**\n\n- one\n\n**Setup:** a box.';
   const html = '<p><strong>Owed:</strong></p><ul><li>one</li></ul><p>Extra.</p><p class="src">src</p>';
   assert.deepEqual(compare(md, html), []);
+});
+
+test('mirror: a register Owed paragraph the page lacks is an owed-count (page without a bold label)', () => {
+  const md = '**Owed:**\n\n- one\n\nNeeds a box.\n\n**Setup:** a box.';
+  const html = '<p><strong>Owed:</strong></p><ul><li>one</li></ul><p class="src">src</p>';
+  assert.deepEqual(compare(md, html).map((f) => f.kind), ['owed-count']);
+});
+
+test('mirror: a register Owed paragraph the page words differently is an owed-item (page without a bold label)', () => {
+  const md = '**Owed:**\n\n- one\n\nNeeds a box.\n\n**Setup:** a box.';
+  const html = '<p><strong>Owed:</strong></p><ul><li>one</li></ul><p>Extra.</p><p class="src">src</p>';
+  assert.deepEqual(compare(md, html).map((f) => f.kind), ['owed-item']);
+});
+
+// A106's page has no bold label after its Owed list; its register row does.
+const a106Register = (para) => {
+  const at = SNAP_REGISTER.indexOf('**Proven so far:**', SNAP_REGISTER.indexOf('### A106'));
+  assert.ok(at > 0);
+  return SNAP_REGISTER.slice(0, at) + para + '\n\n' + SNAP_REGISTER.slice(at);
+};
+const a106Page = (para) => {
+  const close = SNAP_PAGE.indexOf('</ul>', SNAP_PAGE.indexOf('A106')) + '</ul>'.length;
+  return SNAP_PAGE.slice(0, close) + '<p>' + para + '</p>' + SNAP_PAGE.slice(close);
+};
+
+test('mirror: an Owed paragraph added to the register only, page without a bold label, is an owed-count (A106)', () => {
+  const found = compareRegisterToLiveView(
+    a106Register('Criterion 6 is also owed: repeat criterion 2 on a 3-card box.'),
+    SNAP_PAGE,
+  );
+  assert.deepEqual(found.map((f) => [f.id, f.kind]), [['A106', 'owed-count']]);
+});
+
+test('mirror: opposite-meaning Owed paragraphs on both sides, page without a bold label, are an owed-item (A106)', () => {
+  const found = compareRegisterToLiveView(
+    a106Register('A negative criterion-5 result IS a regression.'),
+    a106Page('A negative criterion-5 result is NOT a regression.'),
+  );
+  assert.deepEqual(found.map((f) => [f.id, f.kind]), [['A106', 'owed-item']]);
 });
 
 test('mirror: a wrapped Owed paragraph is one item', () => {
