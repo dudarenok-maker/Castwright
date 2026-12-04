@@ -1084,6 +1084,7 @@ test('main --apply: a book with a present-but-unreadable cast-id-history.json RE
     assert.equal(process.exitCode, 1, 'main must refuse rather than report a clean apply on unreadable history');
     const errOut = errors.join('\n');
     assert.match(errOut, /Refusing --apply/);
+    assert.doesNotMatch(errOut, /did not return a clear ECONNREFUSED/, 'must be the history refusal, not a raced liveness one');
     assert.match(errOut, /cast-id-history\.json/);
     // Never touched — refusal fires before any write.
     assert.equal(readFileSync(castPath, 'utf8'), JSON.stringify(castBefore));
