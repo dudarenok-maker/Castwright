@@ -347,6 +347,21 @@ Run by / date / SHA:
     "busy; not unloading" line for B. B's run ends while the admission polls → B unloaded within
     the same admission; or, if it gave up first, the failure names B as busy for the whole wait.
     Timestamps of A's POST / B's run end / B's POST: ___ Result:
+11. Compound case (#5026): the never-answering Unload URL with two served models, plus another
+    program reloading an Ollama model on the same card each time it is evicted, logging a timestamp
+    per reload (Castwright logs no line for its own Ollama eviction; on a 2-card boot
+    `analyzer.ollama.expectedDevice` must be that card's `nvidia-smi` index, and no analysis job may
+    be running). Render a chapter on that card. From `logs/server.err.log` count the
+    `unload request … failed` lines per model (the line names only the endpoint; take the model from
+    the hanging server's own record of request bodies) and add up the total phase time. Expect each
+    model's failures spaced at least 30 s, then 60 s, 120 s, ... up to 10 minutes apart (the
+    per-(endpoint, model) pause; a request goes out only in a phase after its pause ends, so a gap
+    can run longer), not one pair per 30 s, while the Ollama eviction keeps happening about once per
+    30 s. A `loading anyway, as before` line from a phase that skipped both models (for example one
+    whose re-check after the Ollama eviction was refused) names the endpoint with "its unload
+    requests failed recently, so Castwright did not send them again this time"; if the render prints
+    no such line, record that. Failed lines per model: ___ Gaps: ___ Total phase time: ___
+    Ollama reload timestamps: ___ Result:
 
 Run by / date / SHA:
 
