@@ -85,11 +85,13 @@ We collect signatures by pull request comment, recorded by the CLA Assistant
 GitHub Action.
 
 1. Open your pull request as normal.
-2. Comment on the pull request with **exactly**:
+2. Comment `recheck` on the pull request. The CLA bot replies with the signing
+   prompt, or confirms that everyone has signed.
+3. Reply with **exactly**:
 
    > I have read the CLA Document and I hereby sign the CLA
 
-3. The action records your signature.
+   The action records your signature.
 
 Your GitHub username and the signing timestamp are recorded in
 `signatures/version1/cla.json` on the `cla-signatures` branch. You sign once;
