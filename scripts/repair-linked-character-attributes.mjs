@@ -45,7 +45,7 @@
  * disk. Pass --apply to write each changed cast.json (a .bak is written first).
  *
  * Env:
- *   Workspace (shared rule, scripts/lib/resolve-workspace.mjs): BASE / WORKSPACE_DIR / AUDIOBOOK_WORKSPACE set in the shell
+ *   Workspace (shared rule, scripts/lib/resolve-workspace.mjs): WORKSPACE_DIR / BASE / AUDIOBOOK_WORKSPACE set in the shell
  *   for THIS run is explicit and wins (a relative one resolves against the cwd). Otherwise it
  *   resolves like the server: the folder saved in Settings, then WORKSPACE_DIR in server/.env, then
  *   ../castwright-workspace. A WORKSPACE_DIR that only comes from server/.env is not explicit.
@@ -71,7 +71,7 @@ const APPLY = process.argv.includes('--apply');
 const LOW_QUOTES = Number(process.env.LOW_QUOTES ?? 5);
 const LOW_ATTRS = Number(process.env.LOW_ATTRS ?? 5);
 
-const BASE = resolveWorkspaceRoot({ explicitEnvKeys: ['BASE', 'WORKSPACE_DIR', 'AUDIOBOOK_WORKSPACE'] });
+const BASE = resolveWorkspaceRoot({ explicitEnvKeys: ['BASE', 'AUDIOBOOK_WORKSPACE'] });
 
 const BOOKS_ROOT = path.join(BASE, 'books');
 

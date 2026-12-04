@@ -307,12 +307,19 @@ Describe 'UTF-8 reads for non-ASCII workspace paths' {
             @'
 param($Module, $Repo, $Settings, $Out)
 Import-Module $Module -Force
-# A normal console is not code page 65001; force the OEM one so the module's own
-# OutputEncoding line is what makes this pass, and record what it leaves behind.
-[Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(437)
-$r = Resolve-WorkspaceDir -RepoRoot $Repo -UserSettingsFile $Settings -HomeDir $Repo
-[System.IO.File]::WriteAllText($Out, $r, (New-Object System.Text.UTF8Encoding($false)))
-[System.IO.File]::WriteAllText($Out + '.cp', [string][Console]::OutputEncoding.CodePage)
+# SetConsoleOutputCP changes the console this child shares with its Pester parent, so
+# put back the code page found on entry whatever happens.
+$orig = [Console]::OutputEncoding
+try {
+    # A normal console is not code page 65001; force the OEM one so the module's own
+    # OutputEncoding line is what makes this pass, and record what it leaves behind.
+    [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(437)
+    $r = Resolve-WorkspaceDir -RepoRoot $Repo -UserSettingsFile $Settings -HomeDir $Repo
+    [System.IO.File]::WriteAllText($Out, $r, (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllText($Out + '.cp', [string][Console]::OutputEncoding.CodePage)
+} finally {
+    [Console]::OutputEncoding = $orig
+}
 '@ | Set-Content -Path $child -Encoding ASCII
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $child (Join-Path $script:libDir 'cast-reconcile.psm1') (Join-Path $root 'repo') $settings $out
             $got = [System.IO.File]::ReadAllText($out, [System.Text.Encoding]::UTF8)
@@ -325,14 +332,14 @@ $r = Resolve-WorkspaceDir -RepoRoot $Repo -UserSettingsFile $Settings -HomeDir $
 
     # Windows PowerShell 5.1 hands a native command's argument with a space to
     # CommandLineToArgvW quoting, where a trailing backslash escapes the closing quote.
-    It 'accepts a -Override with a space and a trailing backslash under Windows PowerShell 5.1' -Skip:(-not (Get-Command powershell.exe -ErrorAction SilentlyContinue)) {
+    It 'accepts a -Override with a space and <n> trailing backslash(es) under Windows PowerShell 5.1' -ForEach @(@{ n = 1 }, @{ n = 2 }, @{ n = 3 }) -Skip:(-not (Get-Command powershell.exe -ErrorAction SilentlyContinue)) {
         $root = Join-Path ([System.IO.Path]::GetTempPath()) "castws-bs-$([Guid]::NewGuid())"
         try {
             $target = Join-Path $root 'my lib'
             New-Item -ItemType Directory -Path (Join-Path $root 'repo\server') -Force | Out-Null
             New-Item -ItemType Directory -Path $target -Force | Out-Null
             $overrideFile = Join-Path $root 'override.txt'
-            [System.IO.File]::WriteAllText($overrideFile, ($target + '\'), (New-Object System.Text.UTF8Encoding($false)))
+            [System.IO.File]::WriteAllText($overrideFile, ($target + ('\' * $n)), (New-Object System.Text.UTF8Encoding($false)))
             $out = Join-Path $root 'out.txt'
             $child = Join-Path $root 'child.ps1'
             @'

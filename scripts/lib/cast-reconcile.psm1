@@ -155,8 +155,9 @@ function Resolve-WorkspaceDir {
     $nodeArgs = @($resolver, '--server-root', (Join-Path $RepoRoot 'server'), '--home', $HomeDir)
     # Windows PowerShell 5.1 quotes an argument with a space and a trailing backslash as
     # "...\" -- the \" escapes the closing quote. Doubling the trailing backslash survives
-    # the quoting and resolves to the same folder.
-    if ($Override) { $nodeArgs += @('--workspace', ($Override -replace '\\$', '\\')) }
+    # the quoting and resolves to the same folder. The whole trailing run is doubled so
+    # its length stays even (an odd run escapes the quote, an even one does not).
+    if ($Override) { $nodeArgs += @('--workspace', ($Override -replace '(\\+)$', '$1$1')) }
 
     $savedUser = $env:USER_SETTINGS_FILE
     $savedWorkspace = $env:WORKSPACE_DIR

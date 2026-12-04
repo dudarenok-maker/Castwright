@@ -293,6 +293,18 @@ test('guard discovery finds the scripts that locate the library (not a hand list
   }
 });
 
+// A raw BASE / AUDIOBOOK_WORKSPACE read in the same STATEMENT as the resolver call (`[^;]*`, so a
+// `(process.env.BASE && ...) ||` split over lines is caught too). Property access only: bracket access and
+// destructuring still evade it, and so would a read hoisted into its own earlier statement.
+const RAW_EXTRA_ENV_READ = /process\.env\.(?:BASE|AUDIOBOOK_WORKSPACE)\b[^;]*resolveWorkspaceRoot\(|resolveWorkspaceRoot\([^;]*process\.env\.(?:BASE|AUDIOBOOK_WORKSPACE)\b/;
+
+test('the raw-read guard catches the one-line and the multi-line spelling, and not a separate statement', () => {
+  assert.ok(RAW_EXTRA_ENV_READ.test('const B = process.env.BASE || resolveWorkspaceRoot({});'));
+  assert.ok(RAW_EXTRA_ENV_READ.test("const B =\n  (process.env.BASE && path.resolve(process.env.BASE)) ||\n  resolveWorkspaceRoot({ explicitEnvKeys: ['AUDIOBOOK_WORKSPACE'] });"));
+  assert.ok(RAW_EXTRA_ENV_READ.test('const B = resolveWorkspaceRoot({}) ||\n  process.env.AUDIOBOOK_WORKSPACE;'));
+  assert.ok(!RAW_EXTRA_ENV_READ.test('const url = process.env.BASE;\nconst root = resolveWorkspaceRoot({});'));
+});
+
 test('every discovered workspace-locating script uses the shared resolver and has no hand-rolled default folder', () => {
   const offenders = [];
   for (const name of topLevelScripts) {
@@ -306,7 +318,7 @@ test('every discovered workspace-locating script uses the shared resolver and ha
     }
     // quote chars are \u escapes: a literal quote class here desyncs the quote tracking in server/src/spawn-windows-hide.test.ts
     // a raw BASE / AUDIOBOOK_WORKSPACE read in front of the resolver call re-opens the hole explicitEnvKeys closes
-    if (/process\.env\.(?:BASE|AUDIOBOOK_WORKSPACE)\b[^\n]*resolveWorkspaceRoot\(|resolveWorkspaceRoot\([^\n]*process\.env\.(?:BASE|AUDIOBOOK_WORKSPACE)\b/.test(src)) {
+    if (RAW_EXTRA_ENV_READ.test(src)) {
       offenders.push(`${name}: reads BASE / AUDIOBOOK_WORKSPACE itself instead of passing explicitEnvKeys`);
     }
     if (/([\u0027\u0022\u0060])(?:[^\u0027\u0022\u0060]*[\\/])?(?:audiobook-workspace|AudiobookWorkspace)\1/.test(src)) {
