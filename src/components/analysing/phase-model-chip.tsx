@@ -12,9 +12,10 @@ export type PhaseChipState =
   | 'halted'
   | 'needs-action';
 
-/** What the chip shows while the server has not reported a model:
-    the client's saved selection, or a neutral "Starting…" label. */
-export type UnreportedModel = 'selection' | 'starting';
+/** What the chip shows while the server has not reported a model: the client's
+    saved selection, "Starting…" for a live run, or "Model not reported" for a
+    run that has started and is not live. */
+export type UnreportedModel = 'selection' | 'starting' | 'not-reported';
 
 interface PhaseModelChipProps {
   phaseId: 0 | 1 | 2;
@@ -30,7 +31,8 @@ interface PhaseModelChipProps {
   /** #5156 — what to show while `serverModel` is undefined. 'selection'
       (default) is the Redux-derived saved selection, i.e. the next-run pick.
       'starting' is for a live run, where the saved selection may differ from
-      the model the server then runs. */
+      the model the server then runs. 'not-reported' is for a paused, halted or
+      needs-action run, for the same reason. */
   unreportedModel?: UnreportedModel;
   /** #3141 step 5 — the manuscript this run belongs to, used to read this
       phase's per-run pick (if any) from PhaseModelSwap. Both call sites (the
@@ -105,21 +107,27 @@ export function PhaseModelChip({
   const modelId = useSingle ? effectiveSingleModel : phaseModel;
   /* Prefer the server-reported model id when one has arrived over SSE —
      it reflects what the server ACTUALLY ran on, overriding the client's
-     Redux selection. While serverModel is undefined, show "Starting…" if the
-     caller asked for it, else the Redux derivation. */
-  const starting = serverModel === undefined && unreportedModel === 'starting';
+     Redux selection. While serverModel is undefined, show the neutral label the
+     caller asked for, else the Redux derivation. */
+  const neutralLabel =
+    serverModel !== undefined || unreportedModel === 'selection'
+      ? undefined
+      : unreportedModel === 'starting'
+        ? 'Starting…'
+        : 'Model not reported';
   const label =
     serverModel !== undefined
       ? modelLabel(serverModel, analyzerCatalog)
-      : starting
-        ? 'Starting…'
+      : neutralLabel !== undefined
+        ? neutralLabel
         : serverDefault
           ? 'Server default'
           : modelId != null
             ? modelLabel(modelId, analyzerCatalog)
             : 'Server default';
   const suffixModel =
-    serverModel ?? (starting || serverDefault ? undefined : (modelId ?? undefined));
+    serverModel ??
+    (neutralLabel !== undefined || serverDefault ? undefined : (modelId ?? undefined));
   const suffixes = suffixModel ? runLabelSuffixes(catalogEntryFor(suffixModel, analyzerCatalog)) : [];
   const displayLabel = suffixes.length > 0 ? `${label} · ${suffixes.join(' · ')}` : label;
 

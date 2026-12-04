@@ -6,7 +6,12 @@ import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { uiSlice, uiActions } from '../store/ui-slice';
 import { castSlice } from '../store/cast-slice';
-import { analysisSlice, analysisActions } from '../store/analysis-slice';
+import {
+  analysisSlice,
+  analysisActions,
+  restoredModelPair,
+  type AnalysisStreamSnapshot,
+} from '../store/analysis-slice';
 import { accountSlice } from '../store/account-slice';
 import { bookMetaSlice } from '../store/book-meta-slice';
 import { notificationsSlice } from '../store/notifications-slice';
@@ -4999,6 +5004,129 @@ describe('AnalysingView — model chip reads "Starting…" until the server name
       expect(chip.textContent).not.toContain('Starting');
     }
     expect(screen.getByTestId('phase-model-chip-1').textContent).toContain('Starting…');
+  });
+});
+
+/* #5156 — a run that has started but is not live names only a model the run
+   reported: the snapshot's model on the card of the phase it was reported
+   for, "Model not reported" on every other unreported card. The store's saved
+   selection here is qwen3.5:4b. */
+describe('AnalysingView — a not-live started run names only a reported model (#5156)', () => {
+  function renderViewWithSnapshot(
+    over: Partial<AnalysisStreamSnapshot> = {},
+  ) {
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        analysis: analysisSlice.reducer,
+        account: accountSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+      },
+      preloadedState: {
+        analysis: {
+          activeStream: {
+            bookId: 'book-1',
+            manuscriptId: 'm1',
+            bookTitle: 'the Coalfall Commission',
+            engine: 'gemini' as const,
+            phaseId: 0,
+            phaseLabel: 'Detecting characters',
+            phaseProgress: 0.32,
+            remainingMs: null,
+            lastTickAt: Date.now() - 2_000,
+            state: 'paused' as const,
+            ...over,
+          },
+        },
+      },
+    });
+    render(
+      <Provider store={store}>
+        <AnalysingView manuscriptId="m1" title="the Coalfall Commission" wordCount={2440} onComplete={() => {}} />
+      </Provider>,
+    );
+    return store;
+  }
+  const chipText = (phaseId: number) => getPhaseCardChip(phaseId).textContent ?? '';
+  const expectSeededPhase0 = () => {
+    expect(chipText(0)).toContain('Gemma 4 26B');
+    expect(chipText(1)).toContain('Model not reported');
+    expect(chipText(1)).not.toContain('Qwen3.5 4B');
+  };
+
+  it('1: a paused snapshot seeds the card of modelPhaseId; the other card reads "Model not reported"', async () => {
+    renderViewWithSnapshot({ model: 'gemma-4-26b-a4b-it', modelPhaseId: 0 });
+    await screen.findByRole('button', { name: /resume analysis/i });
+    expectSeededPhase0();
+  });
+
+  it('2: the seed follows modelPhaseId, not the snapshot\'s frontier phaseId', async () => {
+    renderViewWithSnapshot({ phaseId: 1, model: 'gemma-4-26b-a4b-it', modelPhaseId: 0 });
+    await screen.findByRole('button', { name: /resume analysis/i });
+    expect(chipText(1)).not.toContain('Gemma 4 26B');
+    expectSeededPhase0();
+  });
+
+  it('3: a halted snapshot shows the same labels', async () => {
+    renderViewWithSnapshot({
+      state: 'halted',
+      haltCode: 'attribution_drift',
+      haltReason: 'drift',
+      model: 'gemma-4-26b-a4b-it',
+      modelPhaseId: 0,
+    });
+    await screen.findByRole('button', { name: /resume analysis/i });
+    expect(getPhaseCardChip(0)).toHaveAttribute('data-phase-state', 'halted');
+    expectSeededPhase0();
+  });
+
+  it('4: a never-started view keeps the saved selection on both cards', async () => {
+    renderView();
+    await screen.findByRole('button', { name: /start analysis/i });
+    for (const phaseId of [0, 1]) expect(chipText(phaseId)).toContain('Qwen3.5 4B');
+  });
+
+  it('5: a run started in view, then paused after only phase-0 events', async () => {
+    await renderViewWaitingForAnalysis();
+    act(() => {
+      capturedOpts!.onPhase!({ phaseId: 0, progress: 0.2, model: 'gemma-4-26b-a4b-it' });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: /pause analysis/i })[0]);
+    });
+    await screen.findByRole('button', { name: /resume analysis/i });
+    expectSeededPhase0();
+  });
+
+  it('the view\'s own frontier tick stores the model with its phase', async () => {
+    const { store } = await renderViewWaitingForAnalysis();
+    act(() => {
+      capturedOpts!.onPhase!({ phaseId: 1, progress: 0.2, model: 'gemma-4-26b-a4b-it' });
+    });
+    expect(store.getState().analysis.activeStream).toMatchObject({
+      phaseId: 1,
+      model: 'gemma-4-26b-a4b-it',
+      modelPhaseId: 1,
+    });
+  });
+
+  it('a paused snapshot with no pair reads "Model not reported" on both cards', async () => {
+    renderViewWithSnapshot();
+    await screen.findByRole('button', { name: /resume analysis/i });
+    for (const phaseId of [0, 1]) expect(chipText(phaseId)).toContain('Model not reported');
+  });
+
+  it('6: a snapshot restored from the server answer after a reload seeds the same way', async () => {
+    /* The shape both restore paths build (layout.tsx, analysis-stream-middleware.ts). */
+    renderViewWithSnapshot({
+      serverConfirmed: true,
+      kind: 'main',
+      ...restoredModelPair({ model: 'gemma-4-26b-a4b-it', modelPhaseId: 0 }),
+    });
+    await screen.findByRole('button', { name: /resume analysis/i });
+    expect(capturedOpts).toBeUndefined();
+    expectSeededPhase0();
   });
 });
 

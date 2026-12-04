@@ -369,4 +369,23 @@ describe('PhaseModelChip — unreportedModel (#5156)', () => {
     expect(chip.textContent).toContain('Gemini 2.5 Flash');
     expect(chip.textContent).not.toContain('Starting');
   });
+
+  it('reads "Model not reported" instead of the saved model with unreportedModel="not-reported"', () => {
+    renderChip(account, { phaseId: 0, state: 'paused', unreportedModel: 'not-reported' }, ui);
+    const chip = screen.getByTestId('phase-model-chip-0');
+    expect(chip.textContent).not.toContain('Gemini 2.5 Flash');
+    /* Exactly the label: no run-label suffix, state suffix unchanged. */
+    expect(chip.textContent).toBe('Model not reported· paused');
+  });
+
+  it('names the server model when one has been reported, even with "not-reported"', () => {
+    renderChip(
+      account,
+      { phaseId: 0, state: 'paused', unreportedModel: 'not-reported', serverModel: 'gemma-4-26b-a4b-it' },
+      ui,
+    );
+    const chip = screen.getByTestId('phase-model-chip-0');
+    expect(chip.textContent).toContain('Gemma 4 26B');
+    expect(chip.textContent).not.toContain('Model not reported');
+  });
 });

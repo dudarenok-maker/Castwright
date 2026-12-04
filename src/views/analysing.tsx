@@ -695,6 +695,9 @@ export function AnalysingView({
                       phaseLabel: ANALYSIS_PHASES[phaseId]?.label ?? 'Analysing',
                       phaseProgress: progress,
                       lastTickAt: Date.now(),
+                      /* #5156 — keeps model and modelPhaseId paired when the
+                         middleware has no handle open. */
+                      model: serverModel || undefined,
                       ...runEngine,
                     }
                   : { manuscriptId, lastTickAt: Date.now(), ...runEngine },
@@ -1605,6 +1608,49 @@ export function AnalysingView({
   const needsActionMessage = startRefusal ?? haltNeedsActionMessage ?? resumeRequiredMessage;
   const failedPanel = failedPanelCopy(failedChapters, stage1Ready);
 
+  /* An idle page (never started, no rehydrated snapshot) must not render
+     phase 0 as active just because it's the pipeline frontier (#3169) —
+     analysisStarted covers the explicit-click/retry/demo-capture/cold-boot-
+     running paths, resuming covers the #865 reload bridge, and
+     hasStartedOnceRef covers a cold-boot rehydrate of a paused/halted snapshot
+     so those still render exactly as they do today. activeStreamSnapshot (the
+     same cross-navigation signal the rehydrate effect above acts on) is ALSO
+     checked directly rather than relying solely on hasStartedOnceRef: that ref
+     is written by the rehydrate effect with no setState, so on the very first
+     render it hasn't re-rendered yet and `started` would read false —
+     correcting only once some unrelated effect happens to re-render. Reading
+     the selector value instead is present on the first render, so a cold-boot
+     paused/halted snapshot never produces a pending flash. A lingering snapshot
+     for this manuscript is always running/paused/halted — a completed run's
+     snapshot is torn down via clearActiveStream, so this can't wrongly mark a
+     never-started view as started.
+     F3 (#3169 fix wave) — `!!manuscriptId &&` guards against both sides being
+     `undefined`: with no `manuscriptId` prop and no snapshot, the bare `===`
+     read `undefined === undefined` as true, rendering an idle view as active.
+     The rehydrate effect this comment says it mirrors already returns early on
+     `!manuscriptId` — this term needs the same guard to actually mirror it. */
+  const started =
+    analysisStarted ||
+    resuming ||
+    hasStartedOnceRef.current ||
+    (!!manuscriptId && activeStreamSnapshot?.manuscriptId === manuscriptId);
+  /* #5156 — what a card with no reported model reads. Only a never-started view
+     names the saved selection (the next-run pick). */
+  const isLive = isAnalysisRunning || resuming;
+  const unreportedModel = isLive ? 'starting' : started ? 'not-reported' : 'selection';
+  /* #5156 — a started run that is not live seeds one card from the snapshot's
+     model: the card of the phase it was reported for, never the frontier
+     `phaseId`. The view's own reported models win. */
+  const cardModelByPhase =
+    !isLive &&
+    started &&
+    manuscriptId &&
+    activeStreamSnapshot?.manuscriptId === manuscriptId &&
+    typeof activeStreamSnapshot.model === 'string' &&
+    typeof activeStreamSnapshot.modelPhaseId === 'number'
+      ? { [activeStreamSnapshot.modelPhaseId]: activeStreamSnapshot.model, ...serverModelByPhase }
+      : serverModelByPhase;
+
   return (
     <div className="relative min-h-[calc(100vh-64px)] flex flex-col items-center px-6 py-16">
       <div className="absolute inset-0 bg-gradient-hero-wash opacity-60 pointer-events-none" />
@@ -1941,38 +1987,7 @@ export function AnalysingView({
               progressByPhase,
               liveByPhase,
               maxPhase: phase,
-              /* An idle page (never started, no rehydrated snapshot) must not
-                 render phase 0 as active just because it's the pipeline
-                 frontier (#3169) — analysisStarted covers the explicit-click/
-                 retry/demo-capture/cold-boot-running paths, resuming covers
-                 the #865 reload bridge, and hasStartedOnceRef covers a
-                 cold-boot rehydrate of a paused/halted snapshot so those
-                 still render exactly as they do today. activeStreamSnapshot
-                 (the same cross-navigation signal the rehydrate effect above
-                 acts on) is ALSO checked directly rather than relying solely
-                 on hasStartedOnceRef: that ref is written by the rehydrate
-                 effect with no setState, so on the very first render it
-                 hasn't re-rendered yet and `started` would read false —
-                 correcting only once some unrelated effect happens to
-                 re-render. Reading the selector value instead is present
-                 on the first render, so a cold-boot paused/halted snapshot
-                 never produces a pending flash. A lingering snapshot for
-                 this manuscript is always running/paused/halted — a
-                 completed run's snapshot is torn down via
-                 clearActiveStream, so this can't wrongly mark a
-                 never-started view as started.
-                 F3 (#3169 fix wave) — `!!manuscriptId &&` guards against
-                 both sides being `undefined`: with no `manuscriptId` prop
-                 and no snapshot, the bare `===` read `undefined ===
-                 undefined` as true, rendering an idle view as active. The
-                 rehydrate effect this comment says it mirrors already
-                 returns early on `!manuscriptId` — this term
-                 needs the same guard to actually mirror it. */
-              started:
-                analysisStarted ||
-                resuming ||
-                hasStartedOnceRef.current ||
-                (!!manuscriptId && activeStreamSnapshot?.manuscriptId === manuscriptId),
+              started,
               runState:
                 activeStreamSnapshot && activeStreamSnapshot.manuscriptId === manuscriptId
                   ? activeStreamSnapshot.state === 'halted' &&
@@ -1998,10 +2013,10 @@ export function AnalysingView({
                 throttle={throttleByPhase[p.id]}
                 serverModelByPhase={
                   retryBar?.model !== undefined && retryBar.phase === p.id && phaseState === 'active'
-                    ? { ...serverModelByPhase, [p.id]: retryBar.model }
-                    : serverModelByPhase
+                    ? { ...cardModelByPhase, [p.id]: retryBar.model }
+                    : cardModelByPhase
                 }
-                unreportedModel={isAnalysisRunning || resuming ? 'starting' : 'selection'}
+                unreportedModel={unreportedModel}
                 isLocalAnalyzer={isLocalAnalyzer}
                 analysisStarted={analysisStarted}
                 conn={conn}

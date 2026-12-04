@@ -1240,6 +1240,24 @@ describe('analysisStreamMiddleware — #3435 refusal codes on a subscribe POST',
     expect(store2.getState().analysis.activeStream?.subsetOrigin).toBeUndefined();
   });
 
+  it('#5156 — the restored snapshot carries the server\'s model and modelPhaseId pair (and neither when it reports none)', async () => {
+    const restore = async (answer: Record<string, unknown>) => {
+      const store = buildStore();
+      store.dispatch(analysisActions.setActiveStream(baseSnapshot));
+      store.dispatch(analysisActions.applyAnalysisSnapshotTick({ manuscriptId: 'm1', phaseId: 0, phaseProgress: 0.1 }));
+      getAnalysisStateMock.mockResolvedValueOnce(answer);
+      lastCall().reject(new AnalysisError('A chapter retry is running on this book.', 'subset_analysis_running'));
+      await settle();
+      return store.getState().analysis.activeStream;
+    };
+    const withPair = await restore({ ...serverSubset, model: 'gemma-4-26b-a4b-it', modelPhaseId: 0 });
+    expect(withPair).toMatchObject({ kind: 'subset', model: 'gemma-4-26b-a4b-it', modelPhaseId: 0 });
+    const without = await restore(serverSubset);
+    expect(without).toMatchObject({ kind: 'subset' });
+    expect(without).not.toHaveProperty('model');
+    expect(without).not.toHaveProperty('modelPhaseId');
+  });
+
   it('a chapters_restructuring refusal is quiet too: no halt, no toast, snapshot restored from the server', async () => {
     const store = buildStore();
     store.dispatch(analysisActions.setActiveStream(baseSnapshot));

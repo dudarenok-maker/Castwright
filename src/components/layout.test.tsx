@@ -1433,6 +1433,33 @@ describe('Layout -- the analysis hydrate keeps the include origin (#3774)', () =
     expect(snapshotOf(store)).toMatchObject({ bookId: 'bA', kind: 'subset', state: 'running', subsetOrigin: 'include' });
   });
 
+  it('#5156 — a reload copies the server\'s model and modelPhaseId pair into the snapshot', async () => {
+    bookReads();
+    getAnalysisStateMock.mockResolvedValue(
+      liveSubset({ kind: 'main', state: 'paused', model: 'gemma-4-26b-a4b-it', modelPhaseId: 0 }),
+    );
+    /* A confirmed book surfaces only a running analysis, so this book is unconfirmed. */
+    getBookStateMock.mockImplementation(async (id: string) => {
+      const res = bookStateFor(id, revState(id, null, 0, []));
+      return { ...res, state: { ...res.state, castConfirmed: false } };
+    });
+    const store = makeStore();
+    openAt(store, 'bA');
+    renderLayoutAt(store, 'bA');
+    await waitFor(() => expect(snapshotOf(store)).toMatchObject({ state: 'paused', model: 'gemma-4-26b-a4b-it', modelPhaseId: 0 }));
+  });
+
+  it('#5156 — a server answer without the pair yields a snapshot with neither field', async () => {
+    bookReads();
+    getAnalysisStateMock.mockResolvedValue(liveSubset());
+    const store = makeStore();
+    openAt(store, 'bA');
+    renderLayoutAt(store, 'bA');
+    await waitFor(() => expect(snapshotOf(store)?.serverConfirmed).toBe(true));
+    expect(snapshotOf(store)).not.toHaveProperty('model');
+    expect(snapshotOf(store)).not.toHaveProperty('modelPhaseId');
+  });
+
   it('a server answer for a re-analyse run carries subsetOrigin reanalyse', async () => {
     bookReads();
     getAnalysisStateMock.mockResolvedValue(liveSubset({ subsetOrigin: 'reanalyse' }));
