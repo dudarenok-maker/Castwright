@@ -188,21 +188,23 @@ describe("ordinary refusal is today's path (differential)", () => {
 describe('outside-usage phase', () => {
   it('endpoint unload -> waits (<=3 s) for driverFreeMb to rise -> re-posts opted in -> admitted, no cool-down', async () => {
     vi.useFakeTimers();
-    let unloadedAt: number | null = null;
+    const unloadedAt = Date.now();
+    let unloaded = false;
+    let readsSinceUnload = 0;
     const evictEndpointsForeign = vi.fn(async () => {
-      unloadedAt = Date.now();
+      unloaded = true;
       return { attempted: 1, unloaded: 1 };
     });
-    const read = vi.fn(async () => [
-      dev(0, unloadedAt !== null && Date.now() - unloadedAt >= 700 ? 3_000 : 500),
-    ]);
+    // The driver figure rises on the 3rd probe read after the unload (~750 ms of 250 ms polls).
+    const read = vi.fn(async () => [dev(0, unloaded && ++readsSinceUnload >= 3 ? 3_000 : 500)]);
     const { doPost, posts } = scripted([() => foreign(), ok]);
     const p = withCapacityRetry(doPost, opts({ capacityProbe: { read }, evictEndpointsForeign }));
     await vi.advanceTimersByTimeAsync(1_500);
     await p;
     expect(posts).toHaveLength(2);
     expect(posts[1].headers).toEqual({ [REFUSE]: 'refuse' });
-    expect(Date.now() - unloadedAt!).toBeLessThanOrEqual(1_500);
+    expect(readsSinceUnload).toBe(3); // polled until the rise, then stopped
+    expect(Date.now() - unloadedAt).toBeLessThanOrEqual(1_500);
     // K is not cooling down: the next call carries no Allow
     const next = scripted([ok]);
     await withCapacityRetry(next.doPost, opts());
