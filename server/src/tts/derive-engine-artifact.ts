@@ -169,8 +169,10 @@ export async function deriveEngineArtifact(
     );
   } catch (e) {
     if (e instanceof NoCapacityError) {
+      /* #4997 — a pin-blocked refusal names the pinned card (and the card with
+         room); that message is the remedy, so it replaces the generic line. */
       throw new SidecarDesignError(
-        'GPU has no capacity for voice cloning right now — free VRAM and retry.',
+        e.pinBlocked ? e.message : 'GPU has no capacity for voice cloning right now — free VRAM and retry.',
         503,
       );
     }

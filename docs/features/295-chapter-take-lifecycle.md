@@ -146,7 +146,7 @@ Same book as above. `$f` is the full path of the chapter's live audio file.
 
 ### Phase 3 on-box acceptance
 
-This PR adds one on-box register row for Phase 3 (row A139, [owner decision 2026-12-04, point 2](https://github.com/dudarenok-maker/Castwright/issues/4321#issuecomment-7402791323)). It supersedes the spec's placement of that row in Phase 4. Phase 4 (#4324) keeps Row Q's timings and its own rows.
+This PR adds one on-box register row for Phase 3 (row A140, [owner decision 2026-12-04, point 2](https://github.com/dudarenok-maker/Castwright/issues/4321#issuecomment-7402791323)). It supersedes the spec's placement of that row in Phase 4. Phase 4 (#4324) keeps Row Q's timings and its own rows.
 
 On the GPU box, with a real sidecar and a real M4A book:
 
@@ -158,7 +158,7 @@ On the GPU box, with a real sidecar and a real M4A book:
 
 - **Phase 4 ([#4324](https://github.com/dudarenok-maker/Castwright/issues/4324)):** `dropAllTakes` and `relabelTakes`, the live view, Row Q's timings and Phase 4's own on-box register rows.
 
-**On-box acceptance is not owed by Phase 1 or Phase 2,** so neither adds a register row; Phase 3 adds A139 (above). Spec §7 Phase 4 step 3 places Row Q in Phase 4. §8.4 made row Q's OneDrive cells a gate for Phase 2; they were recorded on 2026-11-26 (PR #4724).
+**On-box acceptance is not owed by Phase 1 or Phase 2,** so neither adds a register row; Phase 3 adds A140 (above). Spec §7 Phase 4 step 3 places Row Q in Phase 4. §8.4 made row Q's OneDrive cells a gate for Phase 2; they were recorded on 2026-11-26 (PR #4724).
 
 ## Out of scope
 

@@ -156,6 +156,12 @@ export function readSpliceEpoch(): number | null {
   return spliceEpochReader() + (jobEpochReader?.() ?? 0);
 }
 
+/** #5162 — the number of in-flight splices/QA repairs (zero when unregistered).
+    Wording only: tells a lone repair from several. */
+export function inFlightSpliceCount(): number {
+  return spliceCounter?.() ?? 0;
+}
+
 function spliceActive(): boolean {
   return (spliceCounter?.() ?? 0) > 0;
 }
