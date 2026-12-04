@@ -6,7 +6,10 @@ import { tmpdir, networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/* #4576 — the LAN-address suites must not depend on the host. The leak is the
+/* #5178 (second describe below) — the segment-QA / ASR / speaker knobs must not leak in from the host
+   either; same child-vitest technique.
+
+   #4576 — the LAN-address suites must not depend on the host. The leak is the
    CWD's `.env`: importing the app runs load-env.ts (`process.loadEnvFile('.env')`),
    so a box whose server/.env sets LAN_HTTPS=1 + LAN_AUTH_TOKEN 401s every
    LAN-address request. Re-run the suite in a child vitest whose CWD holds such
@@ -91,12 +94,16 @@ describe('LAN-address suites are hermetic against the host env (#4576)', () => {
       rmSync(cwd, { recursive: true, force: true });
     }
   }, 110_000);
+});
 
-  /* #5178 — the segment-QA / ASR / speaker knobs reach every test file through the INHERITED process env
-     (and, for a file that imports the app, the CWD .env). A QA-repair suite assumes ASR + speaker checks
-     are off; with them on it calls the sidecar's /transcribe and /embed. The sidecar and Ollama are
-     pointed at a dead port so a failure is a clean red, never a call into a live engine. */
-  it('chapter-qa-repair passes with SEG_*/ASR_*/SPK_* knobs in the env and in the CWD .env', () => {
+/* #5178 — the segment-QA / ASR / speaker knobs reach every test file through the INHERITED process env.
+   A QA-repair suite assumes ASR + speaker checks are off; with them on it calls the sidecar's /transcribe
+   and /embed. The sidecar and Ollama are pointed at a dead port so a failure is a clean red, never a call
+   into a live engine. The CWD .env below is there for completeness only: none of the child files import
+   the app, so load-env.ts never re-reads it for them (a file that does import the app would re-populate
+   a deleted name from it, a known limit noted in test-setup.ts). */
+describe('segment-QA knobs are dropped for the whole server suite (#5178)', () => {
+  it('QA-repair, commit-span and models-inventory suites pass with SEG_*/ASR_*/SPK_* knobs in the env', () => {
     const leaked = {
       SEG_ASR_ENABLED: '1',
       SEG_SPK_ENABLED: '1',
@@ -130,6 +137,8 @@ describe('LAN-address suites are hermetic against the host env (#4576)', () => {
           '--reporter=json',
           `--outputFile=${reportFile}`,
           'src/routes/chapter-qa-repair.test.ts',
+          'src/routes/generation.commit-span.test.ts',
+          'src/routes/models-inventory.test.ts',
         ],
         { cwd, env, encoding: 'utf8', timeout: 100_000, windowsHide: true },
       );
@@ -149,7 +158,7 @@ describe('LAN-address suites are hermetic against the host env (#4576)', () => {
         }[];
       };
       const all = report.testResults.flatMap((f) => f.assertionResults);
-      expect(all.length, 'no chapter-qa-repair test ran').toBeGreaterThan(0);
+      expect(all.length, 'no QA-repair / commit-span / models-inventory test ran').toBeGreaterThan(0);
       const failing = all
         .filter((a) => a.status === 'failed')
         .map((a) => `${a.title}: ${(a.failureMessages[0] ?? '').slice(0, 200)}`);
