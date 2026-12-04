@@ -9863,9 +9863,11 @@ async function runSubsetAnalyzerJobBody(
        excluded chapters whose takes the overlay keeps. The chapters being re-analysed are
        replaced by this run's own takes below. The edits are one file read and the cache op
        takes its own lock, so no book lock is needed (generation calls it the same way).
-       Only a book past Confirm: nothing saves sentence edits before it (the manuscript views
-       open after Confirm), so earlier the saved edits are only an earlier analysis's rolls,
-       and copying them would hand every chapter they carry a take S14 reads as this run's. */
+       Only a book past Confirm: in normal navigation nothing saves sentence edits before it
+       (the manuscript views open after Confirm), so earlier the saved edits are an analysis's
+       own rolls (an earlier run's, or this run's), and copying them would hand every chapter
+       they carry a take S14 reads as this run's. A manuscript reached by URL or history on an
+       unconfirmed book can save one anyway (#5232). */
     if (bookReachedConfirm && cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
       const outcome = await refreshCacheFromSavedEdits(loadState, loadDir, {
         excludedChapterIds: loadState.chapters.filter((c) => c.excluded).map((c) => c.id),

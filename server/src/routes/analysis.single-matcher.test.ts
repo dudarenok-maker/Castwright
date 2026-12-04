@@ -5406,6 +5406,17 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       expect(chapterKeys(b)).toEqual(['1', '2']);
     });
 
+    it('#5214 F: a confirmed book whose cache lost confirmReached (reinstall) still copies the saved edits, so chapter 3 survives a subset of chapter 2', async () => {
+      const { b, fresh } = await bookWithEditsAheadOfCache((s) => { s.castConfirmed = true; }, false);
+      expect(chapterKeys(b)).toEqual(['1', '2']);
+      const events = await runSubsetOn(b, fresh, [2]);
+      expect(errCode(events)).not.toBe('resume_required');
+      expect(done(events)).toBe(true);
+      const ch3 = readEdits(b.bookDir).filter((s) => s.chapterId === 3);
+      expect(ch3.length).toBeGreaterThan(0);
+      expect(ch3.every((s) => s.characterId === 'olga')).toBe(true);
+    });
+
     it('#5214 F guard: with no stage1 (flow b) the saved edits are not copied into the cache', async () => {
       const { b, fresh } = await bookWithEditsAheadOfCache(() => {}, true);
       const cache = readCache(b.manuscriptId)!;
