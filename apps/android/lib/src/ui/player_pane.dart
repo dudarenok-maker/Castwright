@@ -137,6 +137,14 @@ class _PlayerPaneState extends State<PlayerPane> {
           _scrollToCurrent(animate: true);
         }
       }));
+      // A chapter that cannot play until it is downloaded (#4991).
+      _subs.add(rt.player.needsDownloadStream.listen((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(const SnackBar(
+              content: Text('Download this chapter to play it')));
+      }));
       // Tick a chapter to "done" the moment it finishes, no reopen needed.
       _subs.add(rt.player.chapterCompletedStream.listen((uuid) {
         if (mounted) setState(() => _finished = {..._finished, uuid});
