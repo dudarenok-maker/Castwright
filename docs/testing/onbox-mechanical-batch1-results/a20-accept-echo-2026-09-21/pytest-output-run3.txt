@@ -8,7 +8,7 @@ erver\tts-sidecar\.venv\Lib\site-packages\onnxruntime\capi\o
 nnxruntime_providers_cuda.dll" which depends on 
 "cudnn64_9.dll" which is missing. (Error 126: "The 
 specified module could not be found.")
-At C:\Users\dudar\AppData\Local\Temp\open-engine-ringer\oe-heartbeat-cline-qwen-cloud-3303-20260921-075313\oe-heartbeat
+At C:\Users\you\AppData\Local\Temp\open-engine-ringer\oe-heartbeat-cline-qwen-cloud-3303-20260921-075313\oe-heartbeat
 -cline-qwen-cloud\oe-a20-run3-helper.ps1:5 char:1
 + & node scripts/run-powershell.mjs server/tts-sidecar/run-golden-tests ...
 + ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

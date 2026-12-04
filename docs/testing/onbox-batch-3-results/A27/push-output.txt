@@ -1,0 +1,9 @@
+# push.py 32 150
+10:31:38 send items=32 total_chars=4880
+10:34:33 HTTP 200 bytes 15736613
+# push.py 32 175
+10:40:23 send items=32 total_chars=5671
+10:44:01 HTTP 200 bytes 18228773
+# push.py 32 200
+10:44:12 send items=32 total_chars=6487
+10:49:23 HTTP 200 bytes 20509733

@@ -51,6 +51,13 @@ test('computeScopes routes server/src/tts/clone-engines.ts to the frontend test 
   assert.equal(scopes.step_test, true);
 });
 
+// The matcher's spelling cases live in src/mocks/no-real-home-path.test.ts, which imports
+// scripts/lib/home-path.mjs, so a diff of only that file must schedule step_test (#4915).
+test('computeScopes routes scripts/lib/home-path.mjs to the frontend test step', () => {
+  const scopes = computeScopes(['scripts/lib/home-path.mjs'], { eventName: 'pull_request' });
+  assert.equal(scopes.step_test, true);
+});
+
 // The endpoint form's drift test (analyzer-endpoints-section.test.tsx) reads the server's
 // BASE_URL_ROUTE_SUFFIXES, so a diff of only that file must schedule step_test (#4980).
 test('computeScopes routes server/src/workspace/analyzer-endpoints.ts to the frontend test step', () => {

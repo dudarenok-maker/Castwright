@@ -27,7 +27,7 @@ into a disposable venv by construction, and the primary checkout's live venv
 touched by anything below.
 
 ```
-$ node scripts/bootstrap-venv.mjs "C:\Users\dudar\AppData\Local\Programs\Python\Python312\python.exe"
+$ node scripts/bootstrap-venv.mjs "C:\Users\you\AppData\Local\Programs\Python\Python312\python.exe"
    (ACCELERATOR=nvidia)
 [bootstrap-venv] creating venv at C:\Claude\Projects\wt-2551-onbox-wave4-retire\server\tts-sidecar\.venv
 ...

@@ -1,0 +1,38 @@
+Readings taken by hand during setup (copied from the run's command output; box local time, UTC+11, 2026-11-29).
+
+Idle baseline, before this run started anything
+  17:23:31  nvidia-smi: 173 MiB used / 7776 MiB free, 0 % util. python.exe pid 50060 held a CUDA context:
+            another job's `pytest tests -m "not golden"` (parent 28884, primary checkout's sidecar venv, started 17:20:14).
+  17:26:15  that job: 5685 MiB used / 2264 MiB free.
+  17:29:42  that job gone: 0 MiB used / 7948 MiB free.
+  17:29:59  nvidia-smi: 0 MiB used / 7948 MiB free; compute apps: steam.exe only; `ollama ps` empty.
+
+Second contention window (a different job, not this run's)
+  17:36:28  nvidia-smi: 7593 MiB used. Per-process dedicated memory (Windows "GPU Process Memory" counter):
+              pid 57648 pytest (full sidecar suite, started 17:32:19) 5600 MB
+              pid 44964 this run's sidecar (Coqui just loaded)        1997 MB
+            The sidecar's own /health still reported free_mb=3610 of 8585.
+            This run unloaded its Coqui model and waited. 17:42:47: that job gone, 0 MiB used.
+
+Ballast sizing probes
+  Probe 1: ballast 5000 MiB, sidecar holding no model.
+            readings taken before the ballast had finished allocating were discarded; its own line:
+            17:43:29 allocated pid=51144 held_MiB=5000 own_view_free_MiB=2048 total_MiB=8187
+  Probe 2:
+  17:44:06  allocated pid=53272 held_MiB=5000 own_view_free_MiB=2048 total_MiB=8187
+  17:44:10  ballast held, sidecar empty:       nvidia-smi 5134 used / 2815 free | sidecar free_mb=7348 torch_reserved_mb=23
+            (the sidecar's reading did not move at all for another process's 5 GB; see #4995)
+  17:44:41  after loading Coqui under it:      nvidia-smi 7131 used /  818 free | sidecar free_mb=3654 torch_reserved_mb=1936
+  17:44:48  ballast released, Coqui resident:  nvidia-smi 1997 used / 5952 free | sidecar free_mb=5436 torch_reserved_mb=1936
+            So once the sidecar holds a model, a second process's ballast does lower its reading (here by 1782 MB).
+
+Lowest nvidia-smi free reading per run (floor asked for by the brief: about 600 MiB)
+  run A   618 MiB
+  run B   470 MiB  (17:52:30, ballast plus a Coqui synth; under the floor)
+  run B2  622 MiB
+  run C   455 MiB  (one sample at 18:01:38 in samplerC.txt, after the refusal at 18:01:31; another job's pytest
+                    processes were also running; under the floor)
+
+End state
+  18:05:38  after stopping every process this run started: nvidia-smi 0 MiB used / 7948 MiB free, compute apps: steam.exe only,
+            no listener on 8210 / 9130 / 5303, `ollama ps` empty.

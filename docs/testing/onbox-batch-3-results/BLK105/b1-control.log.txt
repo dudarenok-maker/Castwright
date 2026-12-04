@@ -1,0 +1,10 @@
+# control: system PATH (no override)
+> where.exe ffmpeg
+%USERPROFILE%\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.1.1-full_build\bin\ffmpeg.exe
+ffmpeg version 8.1.1-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers
+> npm --prefix C:\Claude\Projects\wt-onbox-batch-3\server run pretest
+
+> castwright-server@1.15.0 pretest
+> node ../scripts/preflight-ffmpeg.cjs
+
+EXIT=0

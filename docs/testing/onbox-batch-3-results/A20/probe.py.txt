@@ -1,0 +1,41 @@
+"""Scratch throughput probe (A20 bullet 2): replicates test_instruct_golden._measure's two renders."""
+import json, os, sys, time, shutil, tempfile, logging
+from pathlib import Path
+sys.dont_write_bytecode = True
+for k, v in (("PRELOAD_COQUI", "0"), ("COQUI_PIN_IMPORT_ORDER", "0"), ("QWEN_DEGEN_GUARD", "0"), ("SEG_CAPACITY_ADMISSION", "0")):
+    os.environ.setdefault(k, v)
+side = Path(sys.argv[1]); label = sys.argv[2]; repeats = int(sys.argv[3])
+W = Path(r"C:\Claude\Projects\wt-onbox-batch-3")
+VOICE = "qwen-8434989a52184d08be265"
+fix = json.loads((W / "server/tts-sidecar/tests/golden/expressive_passage.json").read_text(encoding="utf-8"))
+PROBE = "The harbor fell silent as the fog rolled in, swallowing the lanterns one by one."
+PH = {"neutral": "", "whisper": "in a soft, breathy whisper", "angry": "in an angry, raised voice", "excited": "with bright, energetic excitement", "sad": "in a subdued, downcast tone"}
+ORDER = ["neutral", "whisper", "sad", "excited", "angry"]
+td = Path(tempfile.mkdtemp(prefix="a20probe_"))
+for ext in (".pt", ".json"):
+    shutil.copy2(W / "samples/the-coalfall-commission/voices/qwen" / (VOICE + ext), td / (VOICE + ext))
+os.environ["QWEN_VOICES_DIR"] = str(td)
+sys.path.insert(0, str(side))
+logging.basicConfig(level=logging.INFO, format="LOG %(message)s")
+import torch, transformers, main
+print("main from", main.__file__, "torch", torch.__version__, "transformers", transformers.__version__, flush=True)
+print("QWEN env:", {k: v for k, v in os.environ.items() if k.startswith("QWEN_") and "KEY" not in k}, flush=True)
+engine = main.QwenEngine(); engine._voices_dir = str(td)
+def render(tag, texts, instructs, emos):
+    items = [{"voice": VOICE, "text": t, "instruct": i, "emotion": e} for t, i, e in zip(texts, instructs, emos)]
+    c0 = time.process_time(); w0 = time.perf_counter()
+    r = engine.synthesize_batch("1.7b", items, live_instruct=True)
+    wall = time.perf_counter() - w0; cpu = time.process_time() - c0
+    print("RESULT %s %s %s n=%d gen_ms=%.0f audio_ms=%.0f rtf=%.4f wall_s=%.1f proc_cpu_s=%.1f longest_item_s=%.2f at=%s" % (
+        label, tag, "", len(items), r.gen_ms, r.audio_ms, r.gen_ms / r.audio_ms, wall, cpu,
+        max(len(p) for p in r.pcms) / 2 / r.sample_rate, time.strftime("%H:%M:%S")), flush=True)
+render("probe", [PROBE] * 5, [PH[e] for e in ORDER], ORDER)
+inner = getattr(getattr(engine, "_base17", None), "model", None)
+print("attn", getattr(getattr(inner, "config", None), "_attn_implementation", "?"), "device", engine._device,
+      "alloc_MiB", torch.cuda.memory_allocated() // 2**20, "peak_reserved_MiB", torch.cuda.max_memory_reserved() // 2**20, flush=True)
+s = fix["sentences"]
+for n in range(repeats):
+    render("passage%d" % (n + 1), [x["text"] for x in s], [x.get("instruct") or "" for x in s], [x["emotion"] for x in s])
+print("peak_alloc_MiB", torch.cuda.max_memory_allocated() // 2**20, "peak_reserved_MiB", torch.cuda.max_memory_reserved() // 2**20, flush=True)
+engine.unload_base17()
+shutil.rmtree(td, ignore_errors=True)

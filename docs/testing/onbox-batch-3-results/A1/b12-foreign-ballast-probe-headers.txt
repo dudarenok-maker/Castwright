@@ -1,0 +1,7 @@
+HTTP/1.1 200 OK
+date: Fri, 04 Dec 2026 04:18:58 GMT
+server: uvicorn
+x-sample-rate: 24000
+x-base-model: Qwen/Qwen3-TTS-12Hz-0.6B-Base
+content-length: 771840
+content-type: audio/L16;codec=pcm;rate=24000

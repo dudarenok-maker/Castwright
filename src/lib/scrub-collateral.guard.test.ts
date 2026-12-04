@@ -1,7 +1,8 @@
 /* A name-scrub codemod (956978af) rewrote the Tailwind class `backdrop-blur-md` to
    `backdrop-haze-md` in the profile drawer header — a class defined nowhere, so the
    blur silently vanished. This is deliberately narrow: it bans only that rewrite's
-   output token under src/. A class-level undefined-Tailwind check is tracked in #4958. */
+   output token under src/. The class-level undefined-Tailwind check lives in
+   src/lib/tailwind-classes.guard.test.ts (#4958). */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';

@@ -2,7 +2,15 @@
    Type-only and import-free by design: `cast-id-history.ts` must stay free to
    import these without a cycle, so nothing here may import from it. */
 
-export type NotLinkedEntry = string | { bookId?: string; characterId: string };
+/* #4988 — who made a cross-book decline. The plan overlay writes
+   `origin: 'inherited'` on the cross-book entries it copies onto a re-minted
+   row, and a plan-origin dismissal removes exactly those. The
+   cast-not-linked-to route writes `origin: 'user'`, including when the user
+   re-asserts an inherited pair. No origin means a legacy entry or another
+   writer's, and is still treated as user-made. */
+export type NotLinkedEntry =
+  | string
+  | { bookId?: string; characterId: string; origin?: 'inherited' | 'user' };
 export type SupersededKind = 'user' | 'heal' | 'analyzer';
 export type HistoryStatus = 'ok' | 'absent' | 'degraded';
 export interface FreshRow {

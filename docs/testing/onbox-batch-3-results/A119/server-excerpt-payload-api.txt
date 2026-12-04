@@ -1,0 +1,8 @@
+[server] 2026-12-04 14:27:09.479 [analysis] request received manuscript="mns_AFgfcmMWxk" model="openai:probe-llamaswap::qwen35-4b" fresh=true
+[server] 2026-12-04 14:27:09.500 [analysis] start manuscript="mns_AFgfcmMWxk" engine=openai model="openai:probe-llamaswap::qwen35-4b"
+[server] 2026-12-04 14:27:14.966 [analysis] mns=mns_AFgfcmMWxk phase=0 Chapter 1/2 cast done — 1 character in 5s
+[server] 2026-12-04 14:27:38.490 [analysis] mns=mns_AFgfcmMWxk phase=0 Chapter 2/2 cast done — 5 characters in 29s
+[server] 2026-12-04 14:27:40.716 [analysis] mns=mns_AFgfcmMWxk phase=1 Chapter 1/2 done — 1 sentences in 2s
+[server] 2026-12-04 14:28:49.814 [analysis] mns=mns_AFgfcmMWxk phase=1 Chapter 2/2 done — 56 sentences in 1m 11s
+[server] 2026-12-04 14:28:49.815 [analysis] mns=mns_AFgfcmMWxk phase=1 Attributed 57 sentences across 2 chapters
+[server] 2026-12-04 14:28:50.097 [analysis] main run drained manuscript=mns_AFgfcmMWxk

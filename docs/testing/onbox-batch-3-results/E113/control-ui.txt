@@ -1,0 +1,18 @@
+chromium 159.0.8154.6 pid-owner node 33752
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+CAST url=http://127.0.0.1:5303/#/books/derek-landy__skulduggery-pleasant__playing-with-fire/cast
+CAST cast-row-the_torment count=1
+CAST row text="T Torment 1.7B character Torment Qwen · qwen-YaC5ot82IqTLpeDbHd77F · Designed voice 0 Designed Play 12s"
+MODAL (opened) text="FIX AUDIO Torment WHAT TO FIX Loudness Boost a too-quiet voice. No re-synthesis — fast. Re-record Re-synthesise the lines. For wrong tone or voice. LOUDNESS BOOST +3 dB The boost is relative to the current audio — applying it again stacks on top. Tip: apply to one chapter first and audition it in the revisions panel before doing the rest. CHAPTERS (0/0) Torment has no rendered chapters yet — generate audio first. Cancel Apply to 0 chapters"
+MODAL Re-record mode button enabled=true
+MODAL run button="Re-record 0 chapters" enabled=false
+MODAL chapter rows=0
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+GENERATE url=http://127.0.0.1:5303/#/books/derek-landy__skulduggery-pleasant__playing-with-fire/generate
+GENERATE chapter rows in view=42
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+STUB /api/setup/readiness: server said ready=false; page was given ready=true
+GENERATE chapters with a Torment row=[] summed lines=0

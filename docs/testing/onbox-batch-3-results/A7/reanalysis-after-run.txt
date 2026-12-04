@@ -1,0 +1,53 @@
+POST /api/manuscripts/mns_oe4935book1/analysis {"fresh":true}  (sent 07:44:28 UTC, no design job live)
+HTTP/1.1 200 OK
+X-Powered-By: Express
+RateLimit-Policy: 1000;w=60
+RateLimit-Limit: 1000
+RateLimit-Remaining: 946
+RateLimit-Reset: 17
+Content-Type: text/event-stream
+Cache-Control: no-cache
+Connection: keep-alive
+X-Accel-Buffering: no
+Date: Sun, 29 Nov 2026 07:44:29 GMT
+Transfer-Encoding: chunked
+
+(log and series-prior frames only; stream captured for 150 s)
+data: {"kind":"log","phaseId":0,"message":"Discarded cached progress — starting from scratch."}
+data: {"kind":"log","phaseId":0,"message":"Manuscript: 2,897 words, 15,565 characters, 4 chapters"}
+data: {"kind":"log","phaseId":0,"message":"Estimated total time: ~1m 33s (refined after stage 1)"}
+data: {"kind":"log","phaseId":0,"message":"Carrying in 3 characters from prior books in this series (Sela, Oren Ferrier, Probe Without Persona)."}
+data: {"kind":"series-prior","count":3,"names":["Sela","Oren Ferrier","Probe Without Persona"]}
+data: {"kind":"log","phaseId":0,"message":"Detecting cast chapter-by-chapter across 4 chapters via Ollama (qwen3.5:4b)…"}
+data: {"kind":"log","phaseId":0,"message":"Skipping 2 excluded chapters (front/back-matter you opted out of narrating)."}
+data: {"kind":"log","phaseId":0,"message":"Running 2 chapter cast-detections with up to 2 in parallel."}
+data: {"kind":"log","phaseId":0,"message":"Chapter 3/4 cast — Chapter One — The Knock (3,447 chars) via Ollama (qwen3.5:4b)…"}
+data: {"kind":"log","phaseId":0,"message":"Chapter 4/4 cast — Chapter Two — The Pour (12,062 chars) via Ollama (qwen3.5:4b)…"}
+data: {"kind":"log","phaseId":1,"message":"Attributing 4 chapters with Ollama (qwen3.5:4b)…"}
+data: {"kind":"log","phaseId":1,"message":"Estimated stage time: ~1m 18s (pre-flight estimate, refined after stage 1)"}
+data: {"kind":"log","phaseId":1,"message":"Skipping 2 excluded chapters (no audio will be generated)."}
+data: {"kind":"log","phaseId":1,"message":"Running 2 chapters with up to 2 in parallel."}
+data: {"kind":"log","phaseId":0,"message":"Chapter 3/4 cast done — 6 characters in 30s"}
+data: {"kind":"log","phaseId":0,"message":"Chapter 4/4 cast done — 14 characters in 1m 31s"}
+data: {"kind":"log","phaseId":0,"message":"Cast detection: peaked at 2 concurrent analyzer calls (K=2). — app dispatched K=2-wide; if wall-clock didn't improve, Ollama is serving <K slots (raise OLLAMA_NUM_PARALLEL and/or lower num_ctx so K slots fit VRAM)."}
+data: {"kind":"log","phaseId":0,"message":"Dropped 1 fabricated quote on wren-sparrow (e.g. \"'No,' said Wren. 'Sparrow's taken.'\")."}
+data: {"kind":"log","phaseId":0,"message":"Dropped 2 fabricated quotes on probe-nopersona (e.g. \"'Then it is yours when I am done with it,' it said at last. …\")."}
+data: {"kind":"log","phaseId":0,"message":"Dropped 3 fabricated quotes on duvan (e.g. \"'Gentlemen,' said Oduvan, in the voice he kept for cracked i…\")."}
+data: {"kind":"log","phaseId":0,"message":"Dropped 2 fabricated quotes on tam-hollis (e.g. \"'That was me shouting,' said the man in the doorway, who had…\")."}
+data: {"kind":"log","phaseId":0,"message":"Dropped 2 fabricated quotes on maerin (e.g. \"'Tam Hollis,' said Maerin, who had never left, 'you woke hal…\")."}
+data: {"kind":"log","phaseId":0,"message":"Dropped 3 fabricated quotes on widow-casper (e.g. \"'Then tell it the way she told hers,' said Coalfall. 'Badly,…\")."}
+data: {"kind":"log","phaseId":0,"message":"Dropped 1 fabricated quote on brann-weir (e.g. \"'How would you know?' asked Brann, who could not help it.\")."}
+data: {"kind":"log","phaseId":0,"message":"Dropped 1 fabricated quote on berrin-weir (e.g. \"'She's all right,' said Berrin, flat as a shelf, and was, as…\")."}
+data: {"kind":"log","phaseId":0,"message":"Dropped 2 fabricated quotes on father-lessom (e.g. \"'Is it right, do you think? Bells are for souls. I don't kno…\")."}
+data: {"kind":"log","phaseId":0,"message":"Dropped 2 fabricated quotes on sela (e.g. \"'In a moment,' said Sela, which was Maerin's own voice in mi…\")."}
+data: {"kind":"log","phaseId":0,"message":"Dropped 3 fabricated quotes on coalfall (e.g. \"'It's the best in the valley,' said Tam, who had decided som…\")."}
+data: {"kind":"log","phaseId":0,"message":"Dropped 2 fabricated quotes on hart-charcoal-burner (e.g. \"'Cools wrong if you rush it,' he said, to the coals more tha…\")."}
+data: {"kind":"log","phaseId":0,"message":"Quote-match tiers: verbatim=17, terminal-punct=0, segments=1."}
+data: {"kind":"log","phaseId":0,"message":"Kept 2 evidenceless characters the prose still tags as a speaker (Oduvan, Sela) — verifier killed every quote but the dialogue tags prove they speak."}
+data: {"kind":"log","phaseId":0,"message":"Dropped 6 characters with no surviving evidence (Maerin, Widow Casper, Berrin Weir, Father Lessom, +2 more) — verifier killed every attributed quote."}
+data: {"kind":"log","phaseId":0,"message":"Detected 11 characters: Narrator, Master Oduvan, Maerin the reeve, Wren, The dragon, Probe Without Persona, Oduvan, Tam Hollis, Brann Weir, Ivo, Sela"}
+data: {"kind":"log","phaseId":0,"message":"4 chapters identified in 1m 31s"}
+data: {"kind":"log","phaseId":1,"message":"Chapter 3/4 — held back 1m 31s to preserve 10-chapter roster lag."}
+data: {"kind":"log","phaseId":1,"message":"Chapter 4/4 — held back 1m 31s to preserve 10-chapter roster lag."}
+data: {"kind":"log","phaseId":1,"message":"Chapter 3/4 — Chapter One — The Knock (3,447 chars, ~1m 41s) via Ollama (qwen3.5:4b)…"}
+data: {"kind":"log","phaseId":1,"message":"Chapter 4/4 — Chapter Two — The Pour (12,062 chars, ~5m 52s) via Ollama (qwen3.5:4b)…"}

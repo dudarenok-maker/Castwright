@@ -1,0 +1,71 @@
+{
+  "request": "GET http://127.0.0.1:8210/api/books/derek-landy__skulduggery-pleasant__playing-with-fire/state",
+  "status": 200,
+  "cast.characters[id=the_torment]": {
+    "id": "the_torment",
+    "name": "Torment",
+    "lines": 67
+  },
+  "characterIdAliases": {
+    "lightning-dave": "lightning_dave",
+    "the-torment": "the_torment"
+  },
+  "chapters whose chapterCharacters contains the_torment": [
+    17,
+    19,
+    20,
+    38,
+    40
+  ],
+  "chapters whose chapterCharacters contains the-torment": [],
+  "chapterRows": [
+    {
+      "id": 17,
+      "slug": "17-chapter-thirteen-roarhaven",
+      "excluded": false,
+      "audioModelKey": "qwen3-tts-1.7b",
+      "inCompletedSlugs": true,
+      "chapterCharactersHasTheTorment": true,
+      "chapterCharactersHasRawHyphenId": false
+    },
+    {
+      "id": 19,
+      "slug": "19-chapter-fifteen-point-blank",
+      "excluded": false,
+      "audioModelKey": "qwen3-tts-1.7b",
+      "inCompletedSlugs": true,
+      "chapterCharactersHasTheTorment": true,
+      "chapterCharactersHasRawHyphenId": false
+    },
+    {
+      "id": 20,
+      "slug": "20-chapter-sixteen-the-switch",
+      "excluded": false,
+      "audioModelKey": "qwen3-tts-1.7b",
+      "inCompletedSlugs": true,
+      "chapterCharactersHasTheTorment": true,
+      "chapterCharactersHasRawHyphenId": false
+    },
+    {
+      "id": 38,
+      "slug": "38-chapter-thirty-four-unfinished-business",
+      "excluded": false,
+      "audioModelKey": "qwen3-tts-1.7b",
+      "inCompletedSlugs": true,
+      "chapterCharactersHasTheTorment": true,
+      "chapterCharactersHasRawHyphenId": false
+    },
+    {
+      "id": 40,
+      "slug": "40-chapter-thirty-six-giant-spider-madness",
+      "excluded": false,
+      "audioModelKey": "qwen3-tts-1.7b",
+      "inCompletedSlugs": true,
+      "chapterCharactersHasTheTorment": true,
+      "chapterCharactersHasRawHyphenId": false
+    }
+  ],
+  "manuscriptEdits.sentences (served) count": 6609,
+  "manuscriptEdits.sentences with characterId the-torment": 67,
+  "manuscriptEdits.sentences with characterId the_torment": 0
+}

@@ -1,0 +1,20 @@
+effort-none phase 0: heartbeats 15, with receivedBytes=0: 0
+  first heartbeat with bytes: {"kind": "heartbeat", "phaseId": 0, "receivedBytes": 1, "charsPerSec": 0, "elapsedMs": 42562, "sinceLastChunkMs": 42562, "chapterIndex": 1}
+effort-none phase 1: heartbeats 10, with receivedBytes=0: 0
+  first heartbeat with bytes: {"kind": "heartbeat", "phaseId": 1, "receivedBytes": 1, "charsPerSec": 0, "elapsedMs": 7807, "sinceLastChunkMs": 7807, "chapterIndex": 1}
+effort-high phase 0: heartbeats 177, with receivedBytes=0: 132
+  last zero-byte heartbeat: {"kind": "heartbeat", "phaseId": 0, "receivedBytes": 0, "charsPerSec": 0, "elapsedMs": 270275, "sinceLastChunkMs": 85, "chapterIndex": 1}
+  first heartbeat with bytes: {"kind": "heartbeat", "phaseId": 0, "receivedBytes": 87, "charsPerSec": 0, "elapsedMs": 272325, "sinceLastChunkMs": 63, "chapterIndex": 1}
+effort-high phase 1: heartbeats 122, with receivedBytes=0: 109
+  last zero-byte heartbeat: {"kind": "heartbeat", "phaseId": 1, "receivedBytes": 0, "charsPerSec": 0, "elapsedMs": 259959, "sinceLastChunkMs": 34, "chapterIndex": 1}
+  first heartbeat with bytes: {"kind": "heartbeat", "phaseId": 1, "receivedBytes": 54, "charsPerSec": 0, "elapsedMs": 261964, "sinceLastChunkMs": 38, "chapterIndex": 1}
+thinking-off phase 0: heartbeats 8, with receivedBytes=0: 0
+  first heartbeat with bytes: {"kind": "heartbeat", "phaseId": 0, "receivedBytes": 1, "charsPerSec": 0, "elapsedMs": 3593, "sinceLastChunkMs": 3593, "chapterIndex": 1}
+thinking-off phase 1: heartbeats 8, with receivedBytes=0: 0
+  first heartbeat with bytes: {"kind": "heartbeat", "phaseId": 1, "receivedBytes": 1, "charsPerSec": 0, "elapsedMs": 2133, "sinceLastChunkMs": 2133, "chapterIndex": 1}
+thinking-on phase 0: heartbeats 268, with receivedBytes=0: 259
+  last zero-byte heartbeat: {"kind": "heartbeat", "phaseId": 0, "receivedBytes": 0, "charsPerSec": 0, "elapsedMs": 597082, "sinceLastChunkMs": 40, "chapterIndex": 1}
+  first heartbeat with bytes: {"kind": "heartbeat", "phaseId": 0, "receivedBytes": 91, "charsPerSec": 0, "elapsedMs": 599094, "sinceLastChunkMs": 36, "chapterIndex": 1}
+thinking-on phase 1: heartbeats 128, with receivedBytes=0: 85
+  last zero-byte heartbeat: {"kind": "heartbeat", "phaseId": 1, "receivedBytes": 0, "charsPerSec": 0, "elapsedMs": 171968, "sinceLastChunkMs": 37, "chapterIndex": 1}
+  first heartbeat with bytes: {"kind": "heartbeat", "phaseId": 1, "receivedBytes": 113, "charsPerSec": 1, "elapsedMs": 173981, "sinceLastChunkMs": 39, "chapterIndex": 1}

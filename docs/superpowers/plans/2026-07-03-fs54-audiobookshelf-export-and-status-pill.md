@@ -871,7 +871,7 @@ describe('ExportAudiobookModal — Audiobookshelf format toggle (fs-54)', () => 
     mockedApi.createBookExport.mockResolvedValue(makeJob({ status: 'in_progress', progress: 0 }));
 
     render(
-      <Provider store={makeStoreWithSyncFolder('C:\\Users\\me\\OneDrive\\Audiobooks')}>
+      <Provider store={makeStoreWithSyncFolder('C:\\Users\\you\\OneDrive\\Audiobooks')}>
         <ExportAudiobookModal
           open={true}
           bookId="demo__sa__test"

@@ -1,0 +1,12 @@
+2026-11-29 17:33:17.179 [tts:catalog-audit] Could not reach http://127.0.0.1:9130/speakers within 120s — skipping audit. Start the sidecar and run `curl http://127.0.0.1:9130/api/sidecar/catalog-audit` (or restart the server) to retry.
+2026-11-29 18:01:28.443 [voice-library] sample failed NoCapacityError: Not enough GPU memory for qwen (3072MB) — free VRAM or attach a second GPU.
+    at withCapacityRetry (C:\Claude\Projects\wt-onbox-batch-3\server\src\gpu\capacity-retry.ts:482:17)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async SidecarTtsProvider.postWithCapacityRetry (C:\Claude\Projects\wt-onbox-batch-3\server\src\tts\sidecar.ts:436:22)
+    at async SidecarTtsProvider.synthesize (C:\Claude\Projects\wt-onbox-batch-3\server\src\tts\sidecar.ts:235:24)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-batch-3\server\src\routes\voice-library.ts:959:33) {
+  engine: 'qwen',
+  neededMb: 3072,
+  deviceKey: 'cuda:0',
+  blockers: []
+}

@@ -1,0 +1,73 @@
+== logs/tts.log: design-voice and evict-voice requests in order (consecutive identical lines collapsed; the client port tells the two callers apart) ==
+INFO:     127.0.0.1:64064 - "POST /qwen/design-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60555 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60560 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64064 - "POST /qwen/design-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52145 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52146 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56044 - "POST /qwen/design-voice HTTP/1.1" 503 Service Unavailable
+    (previous line x26)
+INFO:     127.0.0.1:64064 - "POST /qwen/design-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52145 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52146 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56044 - "POST /qwen/design-voice HTTP/1.1" 503 Service Unavailable
+    (previous line x33)
+INFO:     127.0.0.1:64064 - "POST /qwen/design-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52145 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52146 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56044 - "POST /qwen/design-voice HTTP/1.1" 503 Service Unavailable
+    (previous line x49)
+INFO:     127.0.0.1:64064 - "POST /qwen/design-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52145 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52146 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56044 - "POST /qwen/design-voice HTTP/1.1" 503 Service Unavailable
+    (previous line x17)
+INFO:     127.0.0.1:55858 - "POST /qwen/design-voice HTTP/1.1" 503 Service Unavailable
+INFO:     127.0.0.1:52211 - "POST /qwen/design-voice HTTP/1.1" 503 Service Unavailable
+    (previous line x4)
+INFO:     127.0.0.1:53632 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64064 - "POST /qwen/design-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61698 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61706 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64064 - "POST /qwen/design-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62482 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62483 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64064 - "POST /qwen/design-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59513 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59514 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64064 - "POST /qwen/design-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59771 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59772 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64064 - "POST /qwen/design-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58026 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60687 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64064 - "POST /qwen/design-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56294 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56303 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64064 - "POST /qwen/design-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62290 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62297 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63284 - "POST /qwen/design-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56553 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56554 - "POST /qwen/evict-voice HTTP/1.1" 200 OK
+== logs/server.err.log (this run, up to the re-analysis) ==
+2026-11-29 18:20:23.282 [tts:catalog-audit] Could not reach http://127.0.0.1:9130/speakers within 120s — skipping audit. Start the sidecar and run `curl http://127.0.0.1:9130/api/sidecar/catalog-audit` (or restart the server) to retry.
+2026-11-29 18:29:46.854 [qwen-voice] design slow (180s) — sidecar /health reachable, extending (ceiling 600s).
+2026-11-29 18:32:48.144 [qwen-voice] design slow (361s) — sidecar /health reachable, extending (ceiling 600s).
+2026-11-29 18:32:59.935 [single-design] failed {
+  bookId: 'castwright__coalfall-saga__the-coalfall-commission-ii',
+  characterId: 'oren-ferrier',
+  name: 'SidecarDesignError',
+  message: 'Not enough GPU memory for qwen (745MB). The standard Qwen voice model is loaded — It is in use by the voice design in progress — wait for the design to finish, then try again.'
+}
+2026-11-29 18:33:31.005 [qwen-voice] design slow (180s) — sidecar /health reachable, extending (ceiling 600s).
+2026-11-29 18:45:59.851 [analysis] master-oduvan has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-11-29 18:45:59.851 [analysis] maerin-the-reeve has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-11-29 18:45:59.851 [analysis] the-dragon has 1 evidence quote(s); analyzer prompt asks for ≥3.
+2026-11-29 18:45:59.851 [analysis] maerin has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-11-29 18:45:59.851 [analysis] brann-weir has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-11-29 18:45:59.851 [analysis] berrin-weir has 1 evidence quote(s); analyzer prompt asks for ≥3.
+2026-11-29 18:45:59.851 [analysis] father-lessom has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-11-29 18:45:59.851 [analysis] ivo has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-11-29 18:45:59.851 [analysis] sela has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-11-29 18:45:59.851 [analysis] hart-charcoal-burner has 2 evidence quote(s); analyzer prompt asks for ≥3.

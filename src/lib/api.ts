@@ -10435,9 +10435,7 @@ async function realRetryCloneEngine(
     { method: 'POST' },
   );
   if (!res.ok)
-    throw new Error(
-      `Voice engine retry failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw new Error((await failureSentence(res)) ?? `Voice engine retry failed (${res.status}).`);
   return res.json();
 }
 
@@ -10469,9 +10467,7 @@ async function realDesignLibraryVoice(body: {
     body: JSON.stringify(body),
   });
   if (!res.ok)
-    throw new Error(
-      `Voice library design failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw new Error((await failureSentence(res)) ?? `Voice library design failed (${res.status}).`);
   return res.json();
 }
 
@@ -10485,9 +10481,7 @@ async function realRedesignLibraryVoice(
     body: JSON.stringify(body),
   });
   if (!res.ok)
-    throw new Error(
-      `Voice library redesign failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw new Error((await failureSentence(res)) ?? `Voice library redesign failed (${res.status}).`);
   return res.json();
 }
 
@@ -10590,6 +10584,31 @@ async function realUnassignLibraryVoice(
   return res.json();
 }
 
+/* #5000 — the sentence a failed response carries, for showing on its own: the
+   JSON body's `message` (cast-view routes) or `error` (voice-library routes), or
+   a short plain-text body. Empty bodies, markup, long dumps and JSON without
+   either field yield undefined, so the caller shows its generic text — and the
+   raw body is logged then, as apiErrorFromResponse does (#2278 round 4,
+   Finding 9), so a gateway fault still leaves a diagnostic. */
+async function failureSentence(res: Response): Promise<string | undefined> {
+  const text = (await res.text().catch(() => '')).trim();
+  let sentence: string | undefined;
+  try {
+    const body = JSON.parse(text) as { message?: unknown; error?: unknown } | null;
+    sentence = [body?.message, body?.error].find(
+      (v): v is string => typeof v === 'string' && v.length > 0,
+    );
+  } catch {
+    sentence = text && text.length <= 200 && !/^[<{[]/.test(text) ? text : undefined;
+  }
+  if (sentence === undefined) {
+    console.error(
+      `Request failed (${res.status})${text ? `: ${text.slice(0, 500)}` : ` ${res.statusText}`}`,
+    );
+  }
+  return sentence;
+}
+
 async function realSampleLibraryVoice(
   voiceUuid: string,
   opts?: { modelKey?: TtsModelKey },
@@ -10600,18 +10619,14 @@ async function realSampleLibraryVoice(
     body: JSON.stringify({ modelKey: opts?.modelKey }),
   });
   if (!res.ok)
-    throw new Error(
-      `Voice library sample failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw new Error((await failureSentence(res)) ?? `Voice library sample failed (${res.status}).`);
   return res.json();
 }
 
 async function realCloneVoiceSample(form: FormData): Promise<CloneSampleCandidate> {
   const res = await fetch('/api/voice-library/clone-sample', { method: 'POST', body: form });
   if (!res.ok)
-    throw new Error(
-      `Clone sample failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw new Error((await failureSentence(res)) ?? `Clone sample failed (${res.status}).`);
   return res.json();
 }
 
@@ -10622,7 +10637,7 @@ async function realCloneVoice(body: CloneVoiceBody): Promise<VoiceLibraryEntry> 
     body: JSON.stringify(body),
   });
   if (!res.ok)
-    throw new Error(`Voice clone failed (${res.status}): ${(await res.text()) || res.statusText}`);
+    throw new Error((await failureSentence(res)) ?? `Voice clone failed (${res.status}).`);
   return res.json();
 }
 
@@ -11130,15 +11145,11 @@ export async function mockCloneVoice(body: CloneVoiceBody): Promise<VoiceLibrary
      is never more permissive than the real server on a rejection the wizard
      can surface. (The panel blocks Continue before this can fire from the UI;
      the guard is here for parity, and for the day that panel gate moves.)
-     Byte-identical to what realCloneVoice produces — it interpolates
-     `await res.text()`, and the route replies `res.status(400).json({ error })`
-     — JSON envelope and all. The wizard renders the message verbatim, so a
-     prettier mock string would hide a real-mode wart no test could ever
-     catch. */
+     Identical to what realCloneVoice throws — it shows the route's
+     `{ error }` sentence alone (failureSentence, #5000) — so the mock throws
+     the bare sentence the wizard would render. */
   if (typeof body.transcript === 'string' && body.transcript.length > MAX_CLONE_TRANSCRIPT_CHARS) {
-    throw new Error(
-      `Voice clone failed (400): {"error":"Transcript is too long (max ${MAX_CLONE_TRANSCRIPT_CHARS} characters)."}`,
-    );
+    throw new Error(`Transcript is too long (max ${MAX_CLONE_TRANSCRIPT_CHARS} characters).`);
   }
   /* #1974 — mirror the real route's structural validation of the consent
      draft BEFORE the attestedBy gate. The route rejects a malformed consent
@@ -11154,9 +11165,7 @@ export async function mockCloneVoice(body: CloneVoiceBody): Promise<VoiceLibrary
     relationship === 'guardian-of-minor';
   const permittedUseValid = consentDraft?.permittedUse === 'personal';
   if (!personName || !relationshipValid || !permittedUseValid) {
-    throw new Error(
-      `Voice clone failed (422): {"error":"A complete consent record (person, relationship, permitted use) is required."}`,
-    );
+    throw new Error('A complete consent record (person, relationship, permitted use) is required.');
   }
   const now = new Date().toISOString();
   /* #1836 — mirror the real route: a supplied non-blank transcript wins over
@@ -11178,7 +11187,7 @@ export async function mockCloneVoice(body: CloneVoiceBody): Promise<VoiceLibrary
     typeof body.consent.attestedBy === 'string' ? body.consent.attestedBy.trim() : '';
   if (relationship !== 'self' && !attestedByTrimmed) {
     throw new Error(
-      `Voice clone failed (400): {"error":"\`consent.attestedBy\` is required when \`consent.relationship\` is not \\"self\\"."}`,
+      '`consent.attestedBy` is required when `consent.relationship` is not "self".',
     );
   }
   const entry: VoiceLibraryEntry = {

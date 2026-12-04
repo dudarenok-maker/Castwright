@@ -1,0 +1,39 @@
+2026-11-29T05:37:57.362Z settings: analysisEngine=gemini defaultAnalysisModel=gemini-3.6-flash
+2026-11-29T05:37:57.414Z import: chapters=1 [{"id":1,"title":"Chapter One","words":3720}] language=en
+2026-11-29T05:37:57.444Z book: bookId=e110-measurement__standalones__e110-timing-gemini-3-6-flash-measured manuscriptId=mns_qRgQjzBZXc title=E110 timing gemini-3.6-flash measured
+2026-11-29T05:37:57.446Z server.log offset at start: 15294
+2026-11-29T05:37:57.448Z POST /manuscripts/mns_qRgQjzBZXc/analysis {"fresh":true,"model":"gemini-3.6-flash"}
+2026-11-29T05:37:57.467Z response 200 text/event-stream
+2026-11-29T05:37:57.517Z sse log p0: Discarded cached progress — starting from scratch.
+2026-11-29T05:37:57.535Z sse log p0: Manuscript: 3,720 words, 19,911 characters, 1 chapter
+2026-11-29T05:37:57.537Z sse log p0: Estimated total time: ~1m 59s (refined after stage 1)
+2026-11-29T05:37:57.558Z sse log p0: Detecting cast chapter-by-chapter across 1 chapter via Gemini 3.6 Flash…
+2026-11-29T05:37:57.560Z first phase frame for phaseId 0 (progress 0.02) logSize=16609
+2026-11-29T05:37:57.562Z sse log p0: Running 1 chapter cast-detection with up to 2 in parallel.
+2026-11-29T05:37:57.565Z sse log p0: Chapter 1/1 cast — Chapter One (19,911 chars) via Gemini 3.6 Flash…
+2026-11-29T05:37:57.567Z first phase frame for phaseId 1 (progress 0.02) logSize=16609
+2026-11-29T05:37:57.569Z sse log p1: Attributing 1 chapter with Gemini 3.6 Flash…
+2026-11-29T05:37:57.571Z sse log p1: Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+2026-11-29T05:37:57.574Z sse log p1: Running 1 chapter with up to 2 in parallel.
+2026-11-29T05:39:08.500Z sse log p0: Chapter 1/1 cast done — 13 characters in 1m 11s
+2026-11-29T05:39:08.504Z sse log p0: Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+2026-11-29T05:39:08.505Z sse log p0: Dropped 1 fabricated quote on maerin (e.g. "Pell Hollis, you woke half the valley over a hay wagon in th…").
+2026-11-29T05:39:08.506Z sse log p0: Quote-match tiers: verbatim=16, terminal-punct=2, segments=7.
+2026-11-29T05:39:08.587Z sse log p0: Detected 13 characters: Narrator, Wren, Oduvan, Maerin, Coalfall, Pell Hollis, Widow Casper, Brann, Berrin, Father Lessom, Ivo, Sela, Hart
+2026-11-29T05:39:08.589Z sse log p0: 1 chapter identified in 1m 11s
+2026-11-29T05:39:08.591Z sse log p1: Chapter 1/1 — held back 1m 11s to preserve 10-chapter roster lag.
+2026-11-29T05:39:08.593Z sse log p1: Chapter 1/1 — Chapter One (19,911 chars, ~5m 55s) via Gemini 3.6 Flash…
+2026-11-29T05:57:28.033Z sse log p1: Chapter 1/1 — attributed in 3 sections.
+2026-11-29T05:57:28.037Z sse log p1: Chapter 1/1 — ⚠ attribution may be incomplete (Duplicated block — 15 consecutive sentences repeat earlier ones at offset 297 (repeat-loop).); kept the best take and flagged the chapter for retry.
+2026-11-29T05:57:28.040Z sse chapter-failed: {"kind":"chapter-failed","chapterId":1,"message":"Some lines in this chapter may be unattributed — the analyzer's answer did not cover every sentence, so the best take was kept and the chapter was flagged.","code":"attribution-incomplete","remediation":"Click Retry on this chapter to re-run attribution. Already-attributed lines are kept; a retry usually fills the gaps.","phase":"attribution"}
+2026-11-29T05:57:28.076Z sse log p1: Chapter 1/1 done — 383 sentences in 18m 19s
+2026-11-29T05:57:28.079Z sse log p1: Attribution: peaked at 0 concurrent analyzer calls (K=2).
+2026-11-29T05:57:28.081Z sse log p1: Attributed 383 sentences across 1 chapter
+2026-11-29T05:57:28.083Z sse log p1: Narrator: 189 lines
+2026-11-29T05:57:28.084Z sse log p1: Coalfall: 47 lines
+2026-11-29T05:57:28.086Z sse log p1: Oduvan: 45 lines
+2026-11-29T05:57:28.087Z sse log p1: Wren: 17 lines
+2026-11-29T05:57:28.089Z sse log p2: No library matches yet (voice library matching is not wired up for this slice).
+2026-11-29T05:57:28.092Z first phase frame for phaseId 2 (progress 0.3333333333333333) logSize=21470
+2026-11-29T05:57:28.564Z sse result: {"kind":"result","keys":["kind","response"]}
+2026-11-29T05:57:28.567Z stream closed; terminal=result; server.log offset at end: 21548
