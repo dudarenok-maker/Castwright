@@ -1562,6 +1562,13 @@ describe('pinned engine refused while another card has room (#4997)', () => {
     expect(err?.message).not.toContain('attach a second GPU');
   });
 
+  it('marks the thrown error as pin-blocked, and only that one', async () => {
+    const pinned = await giveUp({ pinBlocked: true, roomDeviceKey: 'cuda:1' });
+    expect((pinned as NoCapacityError).pinBlocked).toBe(true);
+    const unpinned = await giveUp({ pinBlocked: false, roomDeviceKey: null });
+    expect((unpinned as NoCapacityError).pinBlocked).toBe(false);
+  });
+
   it('without pinBlocked the message is unchanged', async () => {
     const err = await giveUp({ pinBlocked: false, roomDeviceKey: null });
     expect(err?.message).toBe('Not enough GPU memory for qwen (6000MB) — free VRAM or attach a second GPU.');

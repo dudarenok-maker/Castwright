@@ -6,8 +6,9 @@ import type { TtsEngine } from './model-keys.js';
 import type { VramBlocker } from '../gpu/describe-vram-blockers.js';
 
 /* Thrown by SidecarTtsProvider (vram-aware placement, Task 8b) when a synth
-   op still can't fit on any compute device after the eviction nudge + a
-   bounded poll window. Deliberately does NOT carry `{ transient: true }` —
+   op still can't fit on any compute device, or a pinned engine can't fit on its
+   pinned card (#4997, `pinBlocked`), after the eviction nudge + a bounded poll
+   window. Deliberately does NOT carry `{ transient: true }` —
    `withTtsRetry` (./retry.ts) treats an error as retryable ONLY via that
    flag, so this terminates the op and surfaces the message to the caller
    (chapter failure / user toast) instead of replaying the same doomed
@@ -17,6 +18,9 @@ export class NoCapacityError extends Error {
   readonly neededMb: number;
   readonly deviceKey: string;
   readonly blockers: VramBlocker[];
+  /* #4997 — the engine's device pin is what blocks: the message names the pinned
+     card, and the failure classifier shows it to the user as written. */
+  readonly pinBlocked: boolean;
 
   constructor(
     engine: TtsEngine,
@@ -24,7 +28,7 @@ export class NoCapacityError extends Error {
     deviceKey: string,
     blockers: VramBlocker[] = [],
     notes: string[] = [],
-    { genericAdvice = true }: { genericAdvice?: boolean } = {},
+    { genericAdvice = true, pinBlocked = false }: { genericAdvice?: boolean; pinBlocked?: boolean } = {},
   ) {
     /* Name what is actually holding the memory (#1839). The generic "free VRAM"
        line is the fallback for when nothing user-controlled is resident — in
@@ -44,5 +48,6 @@ export class NoCapacityError extends Error {
     this.neededMb = neededMb;
     this.deviceKey = deviceKey;
     this.blockers = blockers;
+    this.pinBlocked = pinBlocked;
   }
 }

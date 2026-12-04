@@ -939,7 +939,10 @@ function noCapacityError(
   const { neededMb, deviceKey, pinBlocked, roomDeviceKey } = refusal;
   if (!pinBlocked) return new NoCapacityError(engine, neededMb, deviceKey, blockers, notes);
   const pinNote = `This engine is set to use ${deviceKey} only; ${roomDeviceKey ?? 'another card'} has room. Change or clear its device setting to use it.`;
-  return new NoCapacityError(engine, neededMb, deviceKey, blockers, [pinNote, ...notes], { genericAdvice: false });
+  return new NoCapacityError(engine, neededMb, deviceKey, blockers, [pinNote, ...notes], {
+    genericAdvice: false,
+    pinBlocked: true,
+  });
 }
 
 /* Parse the sidecar's no-capacity admission-refusal body:
