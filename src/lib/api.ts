@@ -10588,17 +10588,26 @@ async function realUnassignLibraryVoice(
 /* #5000 — the sentence a failed response carries, for showing on its own: the
    JSON body's `message` (cast-view routes) or `error` (voice-library routes), or
    a short plain-text body. Empty bodies, markup, long dumps and JSON without
-   either field yield undefined, so the caller shows its generic text. */
+   either field yield undefined, so the caller shows its generic text — and the
+   raw body is logged then, as apiErrorFromResponse does (#2278 round 4,
+   Finding 9), so a gateway fault still leaves a diagnostic. */
 async function failureSentence(res: Response): Promise<string | undefined> {
   const text = (await res.text().catch(() => '')).trim();
+  let sentence: string | undefined;
   try {
     const body = JSON.parse(text) as { message?: unknown; error?: unknown } | null;
-    return [body?.message, body?.error].find(
+    sentence = [body?.message, body?.error].find(
       (v): v is string => typeof v === 'string' && v.length > 0,
     );
   } catch {
-    return text && text.length <= 200 && !/^[<{[]/.test(text) ? text : undefined;
+    sentence = text && text.length <= 200 && !/^[<{[]/.test(text) ? text : undefined;
   }
+  if (sentence === undefined) {
+    console.error(
+      `Request failed (${res.status})${text ? `: ${text.slice(0, 500)}` : ` ${res.statusText}`}`,
+    );
+  }
+  return sentence;
 }
 
 async function realSampleLibraryVoice(

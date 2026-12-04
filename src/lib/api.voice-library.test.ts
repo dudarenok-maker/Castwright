@@ -819,4 +819,28 @@ describe('voice sample / clone failures show the server sentence (#5000)', () =>
     };
     expect(await messageOf(api.cloneVoice(body))).toBe('A complete consent record is required.');
   });
+  it('logs the raw body when it falls back, so a gateway fault leaves a diagnostic', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      stubFailure(502, '<html><body><h1>502 Bad Gateway</h1></body></html>');
+      await messageOf(api.sampleLibraryVoice('lib-1'));
+      expect(err).toHaveBeenCalledTimes(1);
+      expect(String(err.mock.calls[0][0])).toContain('<h1>502 Bad Gateway</h1>');
+      expect(String(err.mock.calls[0][0])).toContain('502');
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it('does not log when the body already gave a sentence', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      stubFailure(503, JSON.stringify({ error: SENTENCE }));
+      await messageOf(api.sampleLibraryVoice('lib-1'));
+      expect(err).not.toHaveBeenCalled();
+    } finally {
+      err.mockRestore();
+    }
+  });
+
 });
