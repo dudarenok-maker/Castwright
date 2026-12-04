@@ -1,6 +1,7 @@
 /* The A/B take functions in the take module (#4334, spec §7 Phase 1 step 3).
    Moved from the old A/B audio-steps test: every case that pinned today's mp3
-   behaviour stays (P7), and the real-extension cases (P3-P5) are new. The
+   behaviour stays (P7), and the real-extension cases (P3-P5) are new; Accept's
+   cases are `acceptTake`'s, in chapter-take.accept.test.ts. The
    preserve half is `commitTake`'s step 5, covered by chapter-take.commit.test.ts. Residuals H1/H2 stay pinned: restore
    deletes the live take BEFORE the rename and swallows a failed segments
    rename (Phase 3's restoreTake fixes them). */
@@ -22,7 +23,6 @@ vi.mock('./atomic-rename.js', async (importOriginal) => {
 });
 
 import {
-  acceptPreviousAudio,
   findPreviousAudio,
   hasPreviousAudio,
   restorePreviousAudio,
@@ -76,31 +76,6 @@ describe('hasPreviousAudio', () => {
   it('P5: is true for a chapter with only .previous.ogg', () => {
     writeFileSync(p(`${SLUG}.previous.ogg`), '');
     expect(hasPreviousAudio(root, SLUG)).toBe(true);
-  });
-});
-
-describe('acceptPreviousAudio', () => {
-  it("answers 'none' when nothing is preserved", async () => {
-    writeFileSync(p(`${SLUG}.mp3`), 'LIVE');
-    expect(await acceptPreviousAudio(root, SLUG)).toBe('none');
-    expect(existsSync(p(`${SLUG}.mp3`))).toBe(true);
-  });
-
-  it("P7: deletes both .previous files, leaves live, answers 'deleted'", async () => {
-    writeFileSync(p(`${SLUG}.mp3`), 'LIVE');
-    writeFileSync(p(`${SLUG}.previous.mp3`), 'PREV');
-    writeFileSync(p(`${SLUG}.previous.segments.json`), '{}');
-    expect(await acceptPreviousAudio(root, SLUG)).toBe('deleted');
-    expect(names()).toEqual([`${SLUG}.mp3`]);
-    expect(readFileSync(p(`${SLUG}.mp3`), 'utf8')).toBe('LIVE');
-  });
-
-  it('P4: Accept on a .previous.ogg take deletes it and its segments', async () => {
-    writeFileSync(p(`${SLUG}.ogg`), 'LIVE');
-    writeFileSync(p(`${SLUG}.previous.ogg`), 'PREV');
-    writeFileSync(p(`${SLUG}.previous.segments.json`), '{}');
-    expect(await acceptPreviousAudio(root, SLUG)).toBe('deleted');
-    expect(names()).toEqual([`${SLUG}.ogg`]);
   });
 });
 

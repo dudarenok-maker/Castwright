@@ -54,8 +54,12 @@ import { audioDir } from './paths.js';
 import {
   commitRevisionOp,
   dropPendingForChapter,
+  readRevisions,
   recordPending,
   type ChapterRef,
+  type RevisionsFile,
+  type Selection,
+  type StoredRevision,
 } from './revisions-store.js';
 import type { BookStateJson } from './scan.js';
 import { readJson, writeJsonAtomic } from './state-io.js';
@@ -382,9 +386,10 @@ export async function ensureTakeIdentity(
  *
  * Moved here from the old A/B audio steps (file deleted). A previous take keeps
  * its REAL extension (`.previous.m4a`, `.previous.ogg`), where it used to be
- * forced to `.mp3` (H12, H13). Each is the Phase 1 form that `restoreTake` /
- * `acceptTake` (Phase 3) replace. The preserve half of the A/B pair is
- * `commitTake` (below), which moves every live part aside to `.previous.*`.
+ * forced to `.mp3` (H12, H13). `restorePreviousAudio` is the Phase 1 form that
+ * `restoreTake` (below) replaces; Accept is `acceptTake` (below). The preserve
+ * half of the A/B pair is `commitTake`, which moves every live part aside to
+ * `.previous.*`.
  * ------------------------------------------------------------------ */
 
 /** `unlink` on the `renameWithRetry` backoff: the same transient Windows /
@@ -409,19 +414,6 @@ async function unlinkWithRetry(path: string): Promise<void> {
     Phase 1 form. The revisions detector sets `hasPreviousAudio` from it. */
 export function hasPreviousAudio(audioRoot: string, slug: string): boolean {
   return findPreviousAudio(audioRoot, slug) !== null;
-}
-
-/** ACCEPT — the new render wins. Phase 1 form (`acceptTake`, Phase 3,
-    replaces it). Deletes the previous audio, whatever its extension, and
-    `.previous.segments.json` (unlink errors swallowed, as today). 'none' when
-    nothing was preserved. */
-export async function acceptPreviousAudio(audioRoot: string, slug: string): Promise<'deleted' | 'none'> {
-  const previous = findPreviousAudio(audioRoot, slug);
-  if (!previous) return 'none';
-  /* Delete both files — segments.json absence on its own isn't a fault. */
-  await unlink(previous.path).catch(() => {});
-  await unlink(previousPartPath(audioRoot, slug, 'segments')).catch(() => {});
-  return 'deleted';
 }
 
 /** REJECT — the prior render wins. Phase 1 form (`restoreTake`, Phase 3,
@@ -2528,6 +2520,120 @@ export async function restoreTake(
   const { parked } = await finishRestoredTake(handle, journal, journalPath);
   if (parked.length > 0) throw parked[0];
   return 'restored';
+}
+
+/* ------------------------------------------------------------------ *
+ * Accept (§5.A "Accept"): the live-token table and the accept journal
+ * ------------------------------------------------------------------ */
+
+/* Which of the entry's two takes is live, by the LIVE SEGMENTS, never by
+   `state.json`'s `audioTakeId` mirror (E6). Owner decision 2026-12-04 (#4321):
+   an entry with no `takeId` is matched by time, and one with no stamps at all is
+   the B row. A time matches only when both sides are present (R9-4, R10-4). */
+function liveRowOf(entry: StoredRevision, live: TakeSegmentsView | null): 'B' | 'A' | 'other' {
+  const liveTakeId = takeIdOf(live);
+  const isLiveTime = (time: string | null | undefined): boolean =>
+    typeof time === 'string' && live?.synthesizedAt === time;
+  if (entry.takeId === undefined) {
+    if (entry.renderedAt === undefined || isLiveTime(entry.renderedAt)) return 'B';
+  } else if (liveTakeId === entry.takeId) {
+    return 'B';
+  }
+  const isA =
+    typeof entry.previousTakeId === 'string'
+      ? liveTakeId === entry.previousTakeId
+      : isLiveTime(entry.previousRenderedAt);
+  return isA ? 'A' : 'other';
+}
+
+/** `accepted`: recorded. `converged`: a reject's audio step had already run, so
+    `rejected` is recorded instead. `gone`: the entry names neither the live take
+    (it is kept) nor anything still pending. `file` is `revisions.json` after. */
+export type AcceptTakeResult = { kind: 'accepted' | 'converged' | 'gone'; file: RevisionsFile };
+
+/** ACCEPT — the new take wins (§5.A "Accept"), inside the caller's `withBookOp`
+    span, over a slug the caller has settled (`reconcileSlug`). `entry` is the
+    pending entry as read BEFORE that: a promotion at entry hides a
+    client-written one, and it is still accepted (owner decision 2026-12-04).
+
+    The B row is journalled, also with no previous part to discard:
+    `discard-prev` -> `installed` -> the `accepted` record, which is the only
+    accept write -> `cleanup`. No take field changes (D1). A failure before
+    `installed` moves the parts back and throws; a rollback that cannot finish
+    leaves the journal for the next `reconcileSlug`. A failed record throws with
+    nothing unlinked, and the replay records it (E12). A failed cleanup is thrown
+    after the record, with the journal kept. */
+export async function acceptTake(
+  handle: AnyBookHandle,
+  slug: string,
+  entry: StoredRevision,
+  { revisionId, selection }: { revisionId: string; selection: Selection },
+): Promise<AcceptTakeResult> {
+  assertHeld(handle, 'acceptTake');
+  const { bookDir } = handle;
+  const root = audioDir(bookDir);
+  const state = await readBookStateOrThrow(bookDir);
+  const found = state?.chapters.find((c) => c.slug === slug) as { id: number; uuid?: string } | undefined;
+  if (!found) throw new Error(`[take] state.json names no chapter for ${slug}`);
+  const chapter = { id: found.id, slug, ...(found.uuid ? { uuid: found.uuid } : {}) };
+  const chapters = () => chapterRefs(bookDir, chapter);
+  /* Segments do not make a take live (§4.2). */
+  const liveSegments = chapterAudioExists(root, slug)
+    ? await readJsonTolerant<TakeSegmentsView>(livePartPath(root, slug, 'segments'))
+    : null;
+
+  const row = liveRowOf(entry, liveSegments);
+  if (row === 'other') return { kind: 'gone', file: await readRevisions(bookDir, await chapters()) };
+  if (row === 'A') {
+    const commit = await commitRevisionOp(bookDir, await chapters(), 'reject', revisionId);
+    return { kind: commit.kind === 'gone' ? 'gone' : 'converged', file: commit.file };
+  }
+
+  const previousSegments = await readJsonTolerant<TakeSegmentsView>(previousPartPath(root, slug, 'segments'));
+  const journal: AcceptTakeJournal = {
+    op: 'accept',
+    jid: mintJournalId(),
+    phase: 'discard-prev',
+    chapter,
+    liveTakeId: takeIdOf(liveSegments),
+    prevTakeId: takeIdOf(previousSegments),
+    /* Audio first (E18). */
+    parts: { previous: await probeSlugParts(root, slug, 'previous') },
+    revisionId,
+    selection,
+    lost: [],
+  };
+  const journalPath = await writeTakeJournal(handle, slug, journal);
+
+  const discarded: Move[] = [];
+  try {
+    for (const ref of journal.parts.previous) {
+      await moveRefusing(
+        slugPartPath(root, slug, 'previous', ref),
+        discardPath(root, slug, journal.jid, 'prev', partSuffix(ref)),
+        discarded,
+      );
+    }
+    journal.phase = 'installed';
+    await writeTakeJournal(handle, slug, journal);
+  } catch (err) {
+    try {
+      for (const { from, to } of [...discarded].reverse()) await moveRefusing(to, from, []);
+      await unlinkTakeJournal(handle, journalPath);
+    } catch (rollbackErr) {
+      console.error(`[take] ${slug}: rollback failed; the journal is left for the next reconcile:`, rollbackErr);
+    }
+    throw err;
+  }
+
+  const commit = await commitRevisionOp(bookDir, await chapters(), 'accept', revisionId, selection);
+  const parked: unknown[] = [];
+  await cleanUpJournal(handle, journal, journalPath, true, (err) => {
+    console.warn(`[take] ${slug}: the take is accepted; a later step failed:`, err);
+    parked.push(err);
+  });
+  if (parked.length > 0) throw parked[0];
+  return { kind: commit.kind === 'gone' ? 'gone' : 'accepted', file: commit.file };
 }
 
 /* ------------------------------------------------------------------ *

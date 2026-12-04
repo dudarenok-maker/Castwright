@@ -375,7 +375,16 @@ async function renderTake(): Promise<string> {
   return result.newTakeId;
 }
 
-const accept = () => inSpan(() => take.acceptPreviousAudio(audioRoot, SLUG));
+/* An entry with no stamps is `acceptTake`'s B row: the previous take is discarded. */
+const accept = () =>
+  inSpan((book) =>
+    take.acceptTake(
+      book,
+      SLUG,
+      { id: 'r-accept', chapterId: 1, characterId: 'narrator', playable: true, hasPreviousAudio: true, segments: [] },
+      { revisionId: 'r-accept', selection: {} },
+    ),
+  );
 const reject = () => inSpan(() => take.restorePreviousAudio(audioRoot, SLUG));
 
 /* Take A is live with an id, as after any earlier module entry point. */

@@ -1,7 +1,8 @@
 /* Plan 285 (#3400) — server-owned revisions operations (spec §2). One route per
-   operation. Accept and reject run the audio step (today's code,
-   workspace/chapter-take.ts) and then the JSON write, in that order; the JSON is
-   written only if the audio step succeeded.
+   operation. Accept is `acceptTake` (workspace/chapter-take.ts), which owns its
+   audio step and its JSON write. Reject runs the audio step there and then the
+   JSON write, in that order; the JSON is written only if the audio step
+   succeeded.
 
    Since plan 286 (PR 2) the client calls these and writes no revisions of its
    own: the server records pending entries itself (finalize) and refuses client
@@ -12,14 +13,17 @@ import type { Request, Response } from '../http.js';
 import { audioDir } from '../workspace/paths.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import {
-  acceptPreviousAudio,
+  acceptTake,
   clearTakeIdMirror,
-  findChapterAudio,
-  findPreviousAudio,
   restorePreviousAudio,
 } from '../workspace/chapter-take.js';
 import { TakeEntryRefusal, reconcileSlugForEntry } from './take-entry-refusal.js';
-import { requestFailureMessage, withKeyLock } from '../workspace/file-lock.js';
+import {
+  FS_FAILURE_REQUEST_ERROR,
+  requestFailureMessage,
+  requestFailureMessageFs,
+  withKeyLock,
+} from '../workspace/file-lock.js';
 import {
   beginRevisionOp,
   commitRevisionOp,
@@ -38,12 +42,12 @@ export const revisionOpsRouter = Router();
 const NOT_FOUND_MESSAGE = 'This take was replaced by a newer render or is no longer pending.';
 const GONE_MESSAGE = 'This take was resolved or replaced while the operation ran.';
 
-/* Per-chapter serialisation of accept/reject across steps 1-3 (#3400, review
+/* Per-chapter serialisation of accept/reject across their steps (#3400, review
    pass 1). The audio step runs OUTSIDE the revisions lock, so without this an
-   accept's live-audio pre-check can pass while a reject is mid-restore, and the
-   accept then deletes the .previous the reject is about to rename — both takes
-   gone. Lock order: `revision-op` -> `revisions` (the store's leaf lock is taken
-   inside this one for steps 1 and 3); never the other way round.
+   accept can act while a reject is mid-restore and discard the .previous the
+   reject is about to rename — both takes gone. Lock order: `revision-op` ->
+   `revisions` (every revisions-store write here takes its leaf lock inside this
+   one); never the other way round.
 
    The chapter is only known from the entry, so it is resolved with a lock-free
    read first. No pending entry => begin answers already-done/not-found and does
@@ -70,7 +74,7 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/accept', async (req: Requ
     const parsed = parseSelection((req.body ?? {}).selection);
     if (!parsed.ok) return res.status(400).json({ error: 'invalid_selection', message: parsed.message });
     /* #3711 — book-op outermost (order: book-op -> revision-op -> revisions), held
-       across all three steps so a folder rename queued behind this accept lands
+       across both steps so a folder rename queued behind this accept lands
        after the audio step and the revisions.json commit. */
     const outcome = await withBookOp(bookId, (handle) => {
     const { bookDir, state } = handle;
@@ -87,34 +91,28 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/accept', async (req: Requ
           .json({ error: 'revision_not_found', message: NOT_FOUND_MESSAGE, state: toRevisionsState(bookId, begin.file) });
       }
 
-      /* Step 2 — outside the lock. Refuse to delete the last copy: no live audio
-         but a .previous still on disk (a failed restore or a failed finalize
-         rename). The recovery is to retry Reject. Read-only pre-check; the audio
-         code itself is unchanged. The body's state is a fresh lock-free read. */
-      const root = audioDir(bookDir);
-      /* §6.1 lazy migration, BEFORE the pre-check: a legacy chapter's wrong-named
-         file, missing take id or stale state members are fixed first. A failure
-         answers `TakeEntryRefusal`'s fixed text (no fs path). */
+      /* Step 2 — outside the revisions lock. §6.1 first: a legacy chapter's
+         wrong-named file, missing take id or stale state members are fixed, and
+         a lone previous take is promoted. A failure answers `TakeEntryRefusal`'s
+         fixed text (no fs path). */
       await reconcileSlugForEntry(handle, begin.chapter.slug);
-      if (!findChapterAudio(root, begin.chapter.slug) && findPreviousAudio(root, begin.chapter.slug)) {
-        const current = await readRevisions(bookDir, chapters);
-        return res.status(409).json({
-          error: 'live_audio_missing',
-          message:
-            "This chapter's current audio is missing. Reject restores the earlier take; re-rendering the chapter replaces it.",
-          state: toRevisionsState(bookId, current),
+      let result: Awaited<ReturnType<typeof acceptTake>>;
+      try {
+        result = await acceptTake(handle, begin.chapter.slug, begin.entry, {
+          revisionId,
+          selection: parsed.value ?? {},
         });
+      } catch (err) {
+        console.warn(`[revision-ops] accept ${revisionId}: the take could not be accepted:`, err);
+        /* A quick op's failed record step (E12, spec 1525-1526). */
+        throw new TakeEntryRefusal(500, requestFailureMessageFs(err, FS_FAILURE_REQUEST_ERROR), err);
       }
-      await acceptPreviousAudio(root, begin.chapter.slug); // 'deleted' and 'none' both proceed
-
-      /* Step 3 — under the lock. */
-      const commit = await commitRevisionOp(bookDir, chapters, 'accept', revisionId, parsed.value);
-      if (commit.kind === 'gone') {
+      if (result.kind !== 'accepted') {
         return res
           .status(409)
-          .json({ error: 'revision_gone', message: GONE_MESSAGE, state: toRevisionsState(bookId, commit.file) });
+          .json({ error: 'revision_gone', message: GONE_MESSAGE, state: toRevisionsState(bookId, result.file) });
       }
-      return res.json(toRevisionsState(bookId, commit.file));
+      return res.json(toRevisionsState(bookId, result.file));
     });
     });
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'book_not_found', message: 'Book not found.' });

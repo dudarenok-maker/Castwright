@@ -320,7 +320,7 @@ describe('POST …/revisions/:revisionId/accept', () => {
     expect(disk().pending).toEqual([]);
   });
 
-  it('409 revision_gone when the entry was replaced between step 1 and step 3; nothing is written into its place', async () => {
+  it('409 revision_gone when the entry was replaced after step 1; nothing is written into its place', async () => {
     writeFileSync(live(), 'LIVE');
     writeFileSync(prev(), 'PREV');
     seed([entry(1, 'r1')]);
@@ -329,7 +329,7 @@ describe('POST …/revisions/:revisionId/accept', () => {
       '../workspace/revisions-store.js',
     );
     /* Interleave at the store: step 1 runs for real, then a newer render's
-       upsert lands before the route's step 3. */
+       upsert lands before the accept's record. */
     vi.mocked(store.beginRevisionOp).mockImplementationOnce(async (dir, chapters, op, id) => {
       const begun = await real.beginRevisionOp(dir, chapters, op, id);
       await real.recordPending(dir, chapters, {
@@ -357,6 +357,79 @@ describe('POST …/revisions/:revisionId/accept', () => {
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ error: LOCK_CONTENTION_REQUEST_ERROR });
     expect(res.text).not.toContain('SECRET-WORKSPACE');
+  });
+});
+
+/* #4321 step 8 (#5100) — Accept chooses its row from the live segments
+   (`acceptTake`), and `live_audio_missing` is gone (R4-3). */
+describe('POST …/revisions/:revisionId/accept: the live-token table (#4321)', () => {
+  const B = 'bbbbbbbbbbbbbbbb';
+  const A = 'aaaaaaaaaaaaaaaa';
+  const takeEntry = () => ({ ...entry(1, 'r1'), takeId: B, previousTakeId: A, previousRenderedAt: 'T-A' });
+  const liveTake = (takeId: string) => {
+    writeFileSync(live(), 'LIVE');
+    writeFileSync(
+      join(audioRoot, '01-one.segments.json'),
+      JSON.stringify({ durationSec: 1, synthesizedAt: takeId === A ? 'T-A' : 'T-X', takeId }),
+    );
+  };
+
+  it('a live previousTakeId converges: 409 revision_gone with the state, the entry removed, `rejected` appended', async () => {
+    liveTake(A);
+    seed([takeEntry()]);
+    const res = await accept('r1');
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('revision_gone');
+    expect(res.body.state.pending).toEqual([]);
+    expect(res.body.state.timeline['1']).toMatchObject([{ id: 'r1', eventKind: 'rejected' }]);
+    expect(disk().pending).toEqual([]);
+    expect(readFileSync(live(), 'utf8')).toBe('LIVE');
+  });
+
+  it('any other live take answers revision_gone and keeps the entry and the previous take', async () => {
+    liveTake('cccccccccccccccc');
+    writeFileSync(prev(), 'PREV');
+    seed([takeEntry()]);
+    const res = await accept('r1');
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('revision_gone');
+    expect(disk().pending).toHaveLength(1);
+    expect(disk().timeline).toEqual({});
+    expect(readFileSync(prev(), 'utf8')).toBe('PREV');
+  });
+
+  it('(iii) an unstamped entry over a lost take: the promotion makes the previous take live and `accepted` is recorded', async () => {
+    writeFileSync(prev(), 'PREV');
+    seed([legacyEntry(1)]);
+    const res = await accept('revision:1:narrator');
+    expect(res.status).toBe(200);
+    expect(res.text).not.toContain('live_audio_missing');
+    expect(res.body.pending).toEqual([]);
+    expect(res.body.timeline['1']).toMatchObject([{ id: 'revision:1:narrator', eventKind: 'accepted' }]);
+    expect(disk().pending).toEqual([]);
+    expect(readFileSync(live(), 'utf8')).toBe('PREV');
+    expect(existsSync(prev())).toBe(false);
+  });
+
+  it('a failed record answers the curated 500, and the retry replays it into a 200', async () => {
+    writeFileSync(live(), 'LIVE');
+    writeFileSync(prev(), 'PREV');
+    seed([entry(1, 'r1')]);
+    failRevisionsWrite.value = true;
+    const failed = await accept('r1', { selection: { '0': 'B' } });
+    const { FS_FAILURE_REQUEST_ERROR } = await import('../workspace/file-lock.js');
+    expect(failed.status).toBe(500);
+    expect(failed.body).toEqual({ error: FS_FAILURE_REQUEST_ERROR });
+    expect(failed.text).not.toContain('SECRET-WORKSPACE');
+    expect(disk().pending).toHaveLength(1);
+
+    failRevisionsWrite.value = false;
+    const retried = await accept('r1');
+    expect(retried.status).toBe(200);
+    expect(retried.body.pending).toEqual([]);
+    expect(retried.body.timeline['1']).toMatchObject([{ id: 'r1', eventKind: 'accepted' }]);
+    expect(retried.body.acceptedSelections).toEqual({ r1: { '0': 'B' } });
+    expect(existsSync(prev())).toBe(false);
   });
 });
 
@@ -501,7 +574,7 @@ describe('POST …/revisions/:revisionId/reject', () => {
 });
 
 /* #3400 review pass 1 — accept/reject are serialised per chapter across steps
-   1-3. Park the FIRST op's slow unlink, fire the opposing op, let the parked op
+   its steps. Park the FIRST op's slow unlink, fire the opposing op, let the parked op
    finish: the second op must see the first one's outcome, never act on a
    half-moved pair. */
 function parkUnlink(match: (p: string) => boolean) {
@@ -553,7 +626,7 @@ describe('accept / reject on one chapter are serialised (#3400)', () => {
     writeFileSync(live(), 'LIVE');
     writeFileSync(prev(), 'PREV');
     seed([entry(1, 'r1')]);
-    const gate = parkUnlink((p) => p.endsWith('01-one.previous.mp3'));
+    const gate = parkUnlink((p) => /01-one\.discard-[a-z2-7]{16}\.prev\.mp3$/.test(p));
     const accepting = accept('r1').then((r) => r);
     await gate.hit;
     const rejecting = reject('r1').then((r) => r);
