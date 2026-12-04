@@ -5,6 +5,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { accountSlice } from '../../store/account-slice';
+import { uiSlice, uiActions } from '../../store/ui-slice';
 import { StickyAnalysisBar } from './sticky-analysis-bar';
 
 function mount(
@@ -142,6 +143,38 @@ describe('StickyAnalysisBar', () => {
         serverModel: 'gemma-4-26b-a4b-it',
       },
       { defaultAnalysisModel: 'qwen3.5:4b' },
+    );
+    const chip = screen.getByTestId('phase-model-chip-0');
+    expect(chip.textContent).toContain('Gemma 4 26B');
+    expect(chip.textContent).not.toContain('Qwen3.5 4B');
+  });
+
+  it('forwards manuscriptId so the chip reads the per-run phase pick like the card does (#4916)', () => {
+    /* No serverModel yet (pre-first-event, or a Retry before its first
+       event): the chip falls back to the manuscript's per-run pick. Without
+       manuscriptId forwarded the bar would ignore the pick and name the
+       account default instead. */
+    const store = configureStore({
+      reducer: { account: accountSlice.reducer, ui: uiSlice.reducer },
+      preloadedState: {
+        account: { ...accountSlice.getInitialState(), defaultAnalysisModel: 'qwen3.5:4b' },
+      },
+    });
+    store.dispatch(
+      uiActions.setPhaseModelPick({ manuscriptId: 'm1', phaseId: 0, modelId: 'gemma-4-26b-a4b-it' }),
+    );
+    render(
+      <Provider store={store}>
+        <StickyAnalysisBar
+          activePhaseId={0}
+          conn="streaming"
+          isRunning
+          hasStartedOnce
+          isAnalyzerReady
+          onPauseOrResume={vi.fn()}
+          manuscriptId="m1"
+        />
+      </Provider>,
     );
     const chip = screen.getByTestId('phase-model-chip-0');
     expect(chip.textContent).toContain('Gemma 4 26B');
