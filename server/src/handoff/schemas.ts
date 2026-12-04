@@ -151,12 +151,16 @@ export const sentenceSchema = z
        applyNarratorDefault, the dialogue-structure engine's correction pass
        (cross-examine.ts), and stripThirdPartyFrontMatter. Cleared by steps
        that re-assign rather than demote (escalation, tagged-line
-       recovery). NOT written by the id-remap/merge paths —
-       dedupAndPrepare, foldMinorCast, remapCjkHonorificIds,
-       the plan overlay (applyMatchPlan), performCastMerge — which also overwrite
-       characterId (to another character's id, not narrator); whether a
-       re-assignment should also carry a prior is an open design question,
-       #2331. Additive. */
+       recovery). The field is scoped to demotions to narrator (decided
+       2026-12-04, #2331). The steps that re-assign a sentence to another
+       character's id - dedupAndPrepare, foldMinorCast, remapCjkHonorificIds,
+       the plan overlay (applyMatchPlan), performCastMerge - do not write it, by
+       that decision, for the same reason escalation and tagged-line recovery
+       clear it: a re-assignment is not a demotion. So on a narrator sentence
+       its presence means "this sentence was demoted to narrator", and it never
+       records that one of those steps renamed an id. One qualification: the
+       dialogue-structure correction pass records every id it overwrites, so a
+       sentence it moved to a character carries the field too. Additive. */
     priorCharacterId: z.string().optional(),
   })
   .strict();
