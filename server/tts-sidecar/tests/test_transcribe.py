@@ -269,8 +269,8 @@ def test_load_survives_a_whisper_model_that_rejects_an_explicit_none_revision(
     strict_fake_whisper_module, monkeypatch
 ) -> None:
     """R8 — the actual regression this exists to close: `requirements/base.txt`
-    only floors faster-whisper at `>=1.0`, and `WhisperModel.__init__` forwards
-    `**model_kwargs` straight to `ctranslate2.models.Whisper` — on a release
+    floors faster-whisper at `>=1.2` (not an exact pin), and
+    `WhisperModel.__init__` forwards `**model_kwargs` straight to `ctranslate2.models.Whisper` — on a release
     without the named `revision` parameter, `revision=None` passed
     UNCONDITIONALLY (the pre-fix shape) raises `TypeError` and breaks EVERY
     ASR load, pinned or not. `_ensure_loaded()` must not raise here, and the
@@ -722,6 +722,10 @@ def test_machine_load_failure_is_not_wrapped(asr_client, monkeypatch, message) -
         "version v6 or below, but the model has binary version v7",
         "404 Client Error. Repository Not Found for url: "
         "https://huggingface.co/api/models/Systran/faster-whisper-basee/revision/main",
+        # huggingface_hub/utils/_http.py: the 404 for a missing revision (the
+        # `Revision Not Found` alternative of the allow-list).
+        "404 Client Error.\n\nRevision Not Found for url: "
+        "https://huggingface.co/api/models/Systran/faster-whisper-base/revision/nope.",
         # huggingface_hub's `validate_repo_id` — a malformed name (a URL, a path,
         # a trailing slash, a space) is rejected locally and deterministically.
         # One real text per raise in that function.
