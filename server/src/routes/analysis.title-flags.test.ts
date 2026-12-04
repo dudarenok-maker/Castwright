@@ -463,6 +463,24 @@ describe.each(['main', 'subset'] as const)(
     expect(readFileSync(statePath).equals(before)).toBe(true);
   }, 60_000);
 
+  it('an invented chapter before a really shifted one (chapters 2 and 3 swapped) answers hints_out_of_sync (#5145 review)', async () => {
+    const { manuscriptId, bookDir } = await seedBook(
+      `invented-then-swapped-${kind}`,
+      FLAGGED_MANUSCRIPT,
+      [{ title: 'Alpha' }, { title: 'Prologue' }, { title: 'Epilogue' }],
+      (i) => (i === 0 ? 'An invented sentence the model made up entirely.' : lineFor(i === 1 ? 3 : 2)),
+    );
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(manuscriptId);
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const before = readFileSync(statePath);
+    const res = await start(await analysisApp(), manuscriptId);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('hints_out_of_sync');
+    expect(res.body.error).toMatch(/Re-parse it from the book's menu/);
+    expect(readFileSync(statePath).equals(before)).toBe(true);
+  }, 60_000);
+
   it.runIf(kind === 'main')('Start fresh on a book with invented saved sentences is not refused (the advice is reachable)', async () => {
     const { manuscriptId } = await seedBook(
       `invented-fresh-${kind}`,

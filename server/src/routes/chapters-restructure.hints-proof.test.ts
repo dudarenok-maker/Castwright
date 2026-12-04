@@ -299,6 +299,18 @@ describe('a chapter whose saved sentences are in no chapter is refused with its 
   });
 });
 
+describe('a chapter with invented sentences does not hide a shifted one after it (#5145 review)', () => {
+  it('merge answers hints_out_of_sync when chapters 2 and 3 are swapped after an invented chapter 1', async () => {
+    seedState(pairedTitles());
+    seedEdits([['An invented sentence about a dragon over the harbour.'], LINES.storm, LINES.lighthouse]);
+    const before = snapshotDisk();
+    const res = await post('chapters/merge', { chapterIds: [1, 2] });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: REFUSAL, code: 'hints_out_of_sync' });
+    expect(snapshotDisk()).toEqual(before);
+  });
+});
+
 describe('exclude/include: a toggle writes no hints file (round 8, decision 2)', () => {
   it('on a paired book: 200, no hints file', async () => {
     seedState(pairedTitles());

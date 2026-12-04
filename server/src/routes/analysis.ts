@@ -196,7 +196,7 @@ import type { BookStateJson, AnalysisProvenanceReport } from '../workspace/scan.
 import { findBookByManuscriptId, requireBookStateLanguage, BookLanguageUnsetError } from '../workspace/scan.js';
 import { BOOK_GONE, BookStateUnreadableError, bookJobKinds, peekBook } from '../workspace/book-op-lock.js';
 import { busySentence } from '../workspace/busy-sentence.js';
-import { checkParseHintsPairing } from '../workspace/hints-proof.js';
+import { judgeParsePairing } from '../workspace/hints-mismatch.js';
 import { readEditsForHintsCheck, sentencesOf } from '../workspace/hints-proof-io.js';
 import { assertHintsPairWithState, ChapterAnalysisMismatchError, HintsOutOfSyncError } from '../workspace/restructure.js';
 import { runBookJob, type BookJobLease } from '../workspace/book-jobs.js';
@@ -3953,10 +3953,12 @@ export function noteReasoningOverflow(
   return true;
 }
 
-/** The chapter the terminal failure names: the reasoning overflow's (kept on the job) or,
-    for an ungrounded take (#5145), the one the error carries. */
-function terminalFailureChapter(job: AnalysisJob, err: unknown): { id: number; title?: string } | undefined {
-  return job.reasoningOverflowChapter ?? (err instanceof UngroundedAttributionError ? err.chapter : undefined);
+/** The chapter the terminal failure names: for an ungrounded take (#5145), the one the error
+    carries (it wins over a swallowed overflow noted for another chapter); otherwise the
+    reasoning overflow's (kept on the job). */
+export function terminalFailureChapter(job: AnalysisJob, err: unknown): { id: number; title?: string } | undefined {
+  if (err instanceof UngroundedAttributionError) return err.chapter;
+  return job.reasoningOverflowChapter;
 }
 
 /** #3084 P20 — the chapter pools' dispatch check. A job marked by a reasoning
@@ -5265,7 +5267,7 @@ function hintsRefusalBody(verdict: Extract<StartHintsVerdict, { kind: 'refuse' }
        affected book with no rendered audio needs a re-parse, which discards its cast.
     2. Start fresh stops there (plan 290 round 6): a book the sentence check wrongly refuses can still
        be re-analysed without a destructive re-parse.
-    3. Otherwise the saved sentences judge the pairing (`checkParseHintsPairing`, evidence-less
+    3. Otherwise the saved sentences judge the pairing (`judgeParsePairing`, evidence-less
        positions on count/id alone), which catches a same-count reorder made before #3703, the PR #3835
        swaps and a displaced block. It runs only when its pairing by index is the one analysis uses:
        a pure record (an impure one, hints a restructure transformed without persisting, is never
@@ -5324,19 +5326,20 @@ async function parseHintsStartCheck(
     );
     return { kind: 'proceed', why: 'main-rule' };
   }
-  const result = checkParseHintsPairing({
+  const verdict = judgeParsePairing({
     stateChapters: state.chapters,
     sentences: edits.kind === 'ok' ? sentencesOf(edits.value) : [],
     parse: chapterHints.map((h, i) => ({ title: parseTitles![i] ?? null, body: h.body })),
     evidenceLess: 'count-id',
   });
-  if (result.paired) return { kind: 'proceed', why: 'checked' };
-  console.warn(`[analysis] ${JSON.stringify(manuscriptId)}: parse-fallback hints do not pair with state`, result);
-  if (result.reason === 'score' && result.alt === 0) {
-    const chapterTitle = state.chapters.find((c) => c.id === result.chapterId)?.title ?? '';
-    return { kind: 'refuse', why: 'chapter-mismatch', chapterId: result.chapterId, chapterTitle };
+  if (verdict.kind === 'paired') return { kind: 'proceed', why: 'checked' };
+  console.warn(`[analysis] ${JSON.stringify(manuscriptId)}: parse-fallback hints do not pair with state`, verdict);
+  if (verdict.kind === 'mismatch') {
+    const chapterId = verdict.chapterIds[0]!;
+    const chapterTitle = state.chapters.find((c) => c.id === chapterId)?.title ?? '';
+    return { kind: 'refuse', why: 'chapter-mismatch', chapterId, chapterTitle };
   }
-  return { kind: 'refuse', why: result.reason === 'displaced-block' ? 'displaced-block' : 'score' };
+  return { kind: 'refuse', why: verdict.result.reason === 'displaced-block' ? 'displaced-block' : 'score' };
 }
 
 analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {

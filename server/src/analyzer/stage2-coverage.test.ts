@@ -1309,7 +1309,7 @@ describe('take grounding (#5145)', () => {
     expect(validateStage2Coverage(body, swapped, undefined, undefined, '').ungrounded).toBe(true);
   });
 
-  it('is off unless the caller passes the chapter title (a section’s guard must not judge it)', () => {
+  it('is off when the caller passes no chapter title (an invented take is not flagged ungrounded)', () => {
     const v = validateStage2Coverage('Archipelago Wilderness Constantinople.', INVENTED.map(sent));
     expect(v.ungrounded).toBe(false);
     expect(v.ok).toBe(true);

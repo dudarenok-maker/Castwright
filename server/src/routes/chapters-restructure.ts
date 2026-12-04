@@ -88,7 +88,7 @@ import {
   replayRestructureEditsJournal,
   writeRestructureEditsJournal,
 } from '../workspace/restructure-edits-journal.js';
-import { checkParseHintsPairing } from '../workspace/hints-proof.js';
+import { judgeParsePairing as judgeHintsPairing } from '../workspace/hints-mismatch.js';
 import { readEditsForHintsCheck, sentencesOf } from '../workspace/hints-proof-io.js';
 import {
   buildHintsEntry,
@@ -264,23 +264,23 @@ async function judgeParsePairing(bookDir: string, record: ManuscriptRecord): Pro
   if (!pure || !positional || state.sentencesPredateChapters === true) return { mode: 'main' };
   const edits = await readEditsForHintsCheck(bookDir);
   if (edits.kind !== 'ok' && edits.kind !== 'absent') return { mode: 'main' };
-  const result = checkParseHintsPairing({
+  const verdict = judgeHintsPairing({
     stateChapters: state.chapters,
     sentences: edits.kind === 'ok' ? sentencesOf(edits.value) : [],
     parse: chapterHints.map((h, i) => ({ title: parseTitles[i] ?? null, body: h.body })),
     evidenceLess: 'title',
   });
-  if (!result.paired) {
-    console.warn(`[chapters-restructure] ${record.manuscriptId}: parse-fallback hints do not pair with state`, result);
+  if (verdict.kind !== 'paired') {
+    console.warn(`[chapters-restructure] ${record.manuscriptId}: parse-fallback hints do not pair with state`, verdict);
   }
   return {
     mode: 'checked',
-    paired: result.paired,
-    ...(!result.paired && result.reason === 'score' && result.alt === 0
+    paired: verdict.kind === 'paired',
+    ...(verdict.kind === 'mismatch'
       ? {
           mismatch: {
-            chapterId: result.chapterId,
-            chapterTitle: state.chapters.find((c) => c.id === result.chapterId)?.title ?? '',
+            chapterId: verdict.chapterIds[0]!,
+            chapterTitle: state.chapters.find((c) => c.id === verdict.chapterIds[0])?.title ?? '',
           },
         }
       : {}),
