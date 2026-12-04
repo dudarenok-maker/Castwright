@@ -1872,6 +1872,16 @@ async function moveRefusing(from: string, to: string, done: Move[]): Promise<voi
   done.push({ from, to });
 }
 
+/* A forward rename of a restore or an accept: the OS refusing it is a move-step
+   failure (`take_repair_pending`), not a record step to retry. */
+async function moveStep(slug: string, from: string, to: string, done: Move[]): Promise<void> {
+  try {
+    await moveRefusing(from, to, done);
+  } catch (err) {
+    throw new TakeMoveStepError(slug, err);
+  }
+}
+
 interface CommitMoves {
   done: Move[];
   /** A step-5 or step-6 rename met a held file, which is retryable. */
@@ -2568,7 +2578,8 @@ export async function restoreTake(
   try {
     /* `parts.live` and `parts.previous` list the audio first (E15). */
     for (const ref of journal.parts.live) {
-      await moveRefusing(
+      await moveStep(
+        slug,
         slugPartPath(root, slug, 'live', ref),
         discardPath(root, slug, journal.jid, 'live', partSuffix(ref)),
         discarded,
@@ -2579,7 +2590,12 @@ export async function restoreTake(
       await writeTakeJournal(handle, slug, journal);
     }
     for (const ref of journal.parts.previous) {
-      await moveRefusing(slugPartPath(root, slug, 'previous', ref), slugPartPath(root, slug, 'live', ref), promoted);
+      await moveStep(
+        slug,
+        slugPartPath(root, slug, 'previous', ref),
+        slugPartPath(root, slug, 'live', ref),
+        promoted,
+      );
     }
     journal.phase = 'stamp';
     await writeTakeJournal(handle, slug, journal);
@@ -2743,7 +2759,8 @@ export async function acceptTake(
   const discarded: Move[] = [];
   try {
     for (const ref of journal.parts.previous) {
-      await moveRefusing(
+      await moveStep(
+        slug,
         slugPartPath(root, slug, 'previous', ref),
         discardPath(root, slug, journal.jid, 'prev', partSuffix(ref)),
         discarded,

@@ -752,6 +752,17 @@ describe('commit step 4 - never discards the only remaining copy of a chapter au
   });
 });
 
+describe('commit step 0 - a promotion the OS refuses to rename', () => {
+  it('answers repair-pending (a move step), never record-step-failed', async () => {
+    const book = seedBook({});
+    for (const part of ['mp3', 'segments.json', 'peaks.json']) rmSync(join(book.audio, `${SLUG}.${part}`));
+    const staged = await stage(book);
+    faults.rename = (from) => (basename(from) === `${SLUG}.previous.mp3` ? fsError('EBUSY') : undefined);
+
+    expect(await commit(book, staged)).toEqual({ outcome: 'repair-pending' });
+  });
+});
+
 /* ---- classes by protocol step ---------------------------------------------- */
 
 describe('commit step 0 - failure classes by step (R7-4, R8-2)', () => {

@@ -371,6 +371,19 @@ describe('acceptTake: the accept journal', () => {
     expectKept(book, onDisk);
   });
 
+  it('classifies an OS-refused discard as a move step (take_repair_pending), not a record step', async () => {
+    const book = seed(stamped(), { ...liveTake(B, B_AT), ...previousTake() }, { audioRenderedAt: B_AT });
+    faults.rename = (from) =>
+      from.endsWith('.previous.mp3')
+        ? Object.assign(new Error('EBUSY: injected'), { code: 'EBUSY', syscall: 'rename' })
+        : undefined;
+
+    const err = await accept(book, stamped()).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(take.TakeMoveStepError);
+    expect(take.classifyReplayFailure(err)).toBe('move');
+  });
+
   it('keeps the journal when the record step fails, and the next reconcile records `accepted`', async () => {
     const live = liveTake(B, B_AT);
     const book = seed(stamped(), { ...live, ...previousTake() }, { audioRenderedAt: B_AT, audioTakeId: B });

@@ -635,3 +635,30 @@ describe('restoreTake over a previous take whose segments file is unparseable', 
     expect(journalNames(book)).toEqual([]);
   });
 });
+
+describe('restoreTake: an OS-refused rename is a move step (take_repair_pending), not a record step', () => {
+  const classOf = async (run: () => Promise<unknown>): Promise<string> => {
+    const err = await run().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    return take.classifyReplayFailure(err);
+  };
+
+  it('a Reject discarding the live take', async () => {
+    const book = rejectable();
+    faults.rename = refused((from) => from === `${SLUG}.mp3`);
+    expect(await classOf(() => restore(book))).toBe('move');
+  });
+
+  it('a Reject promoting the previous take', async () => {
+    const book = rejectable();
+    faults.rename = refused((from) => from === `${SLUG}.previous.mp3`);
+    expect(await classOf(() => restore(book))).toBe('move');
+  });
+
+  it('the promotion at an entry point, over a lone previous take', async () => {
+    const book = seed(takeOf(A, 'previous', 'mp3'));
+    faults.rename = refused((from) => from === `${SLUG}.previous.mp3`);
+    expect(await classOf(() => reconcile(book))).toBe('move');
+    expect(journalNames(book)).toEqual([]);
+  });
+});
