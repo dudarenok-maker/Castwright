@@ -7608,6 +7608,9 @@ const MOCK_USER_SETTINGS: UserSettings = {
      engine assumptions are unchanged; tests exercising the Qwen-default seed
      override this fixture (or getUserSettings) directly. */
   resolvedTtsModelKey: FRONTEND_ACCOUNT_DEFAULTS.defaultTtsModelKey,
+  /* #2639 — the resolved address a blank field means: the bundled voice engine
+     on its default port. Read-only mirror of the server's GET/PUT response. */
+  resolvedSidecarUrl: 'http://127.0.0.1:9000',
   apiKeyStatus: 'unset',
   workspaceRoot: '(mock)/audiobook-workspace',
   workspaceSource: 'default',
@@ -8246,7 +8249,10 @@ async function mockPutUserSettings(patch: UserSettingsPatch): Promise<UserSettin
         defaultAnalysisModel,
         defaultTtsEngine,
         defaultTtsModelKey,
-        sidecarUrl,
+        /* #2639 reserved spelling (plan 299, decision A) — the exact factory
+           string is stored with a trailing slash so an older build's rewrite
+           reads as "not chosen", matching the server's writeUserSettings. */
+        sidecarUrl: sidecarUrl === 'http://localhost:9000' ? 'http://localhost:9000/' : sidecarUrl,
         workspaceDirOverride,
         exportSyncFolder,
         dualModelEnabled,

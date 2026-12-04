@@ -149,7 +149,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
      the stored key, so re-selecting a different engine is a real change. */
   const effectiveTtsModelKey = account.resolvedTtsModelKey ?? account.defaultTtsModelKey;
   const [defaultTtsModelKey, setDefaultTtsModelKey] = useState<TtsModelKey>(effectiveTtsModelKey);
-  const [sidecarUrl, setSidecarUrl] = useState(account.sidecarUrl);
+  const [sidecarUrl, setSidecarUrl] = useState(account.sidecarUrl ?? '');
   /* #3084 — the persisted engine enum. The picker offers 'local', 'gemini' and 'openai', and
      picking an analysis model above also sets it (an endpoint id means 'openai'). */
   const [analysisEngine, setAnalysisEngine] = useState<AnalysisEngine>(account.analysisEngine);
@@ -179,7 +179,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
     setDefaultAnalysisModel(account.defaultAnalysisModel);
     setDefaultTtsEngine(account.defaultTtsEngine);
     setDefaultTtsModelKey(account.resolvedTtsModelKey ?? account.defaultTtsModelKey);
-    setSidecarUrl(account.sidecarUrl);
+    setSidecarUrl(account.sidecarUrl ?? '');
     setAnalysisEngine(account.analysisEngine);
     setAutoStartSidecar(account.autoStartSidecar ?? true);
     setDualModelEnabled(account.dualModelEnabled ?? false);
@@ -211,10 +211,10 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
 
   /* srv-21 — block Save on a sidecar URL that isn't an http(s) private/loopback
      host (prevents pointing the server's outbound fetches at an arbitrary
-     remote). NOTE: an empty value is NOT actually allowed — the settings
-     schema requires sidecarUrl to be non-empty (#2632 N22), so this check's
-     blank-string carve-out never reaches Save in practice; it exists only so
-     an in-progress clear doesn't flash the invalid-URL error while typing. */
+     remote). #2639 task 2 — a blank value is the real "not chosen" state:
+     not an invalid URL, and Save sends it as `null`. (Until the server half
+     of #2639 lands, the unchanged settings schema still answers 400 to a
+     `null` save, exactly as it 400s an empty string today.) */
   const sidecarUrlInvalid = sidecarUrl.trim() !== '' && !isPrivateHostUrl(sidecarUrl);
 
   const dirty = useMemo(() => {
@@ -222,7 +222,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
       defaultAnalysisModel !== account.defaultAnalysisModel ||
       defaultTtsEngine !== account.defaultTtsEngine ||
       defaultTtsModelKey !== effectiveTtsModelKey ||
-      sidecarUrl !== account.sidecarUrl ||
+      (sidecarUrl.trim() || null) !== account.sidecarUrl ||
       analysisEngine !== account.analysisEngine ||
       dualModelEnabled !== (account.dualModelEnabled ?? false) ||
       generationWorkers !== (account.generationWorkers ?? 1) ||
@@ -258,7 +258,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
          Qwen-when-installed. Preserve a prior explicit pin. */
       defaultTtsModelKeyExplicit:
         defaultTtsModelKey !== effectiveTtsModelKey ? true : account.defaultTtsModelKeyExplicit,
-      sidecarUrl,
+      sidecarUrl: sidecarUrl.trim() || null,
       analysisEngine,
       autoStartSidecar,
       dualModelEnabled,

@@ -52,7 +52,11 @@ export const FRONTEND_ACCOUNT_DEFAULTS: Pick<
      cloning. Flip in lockstep with
      server/src/workspace/user-settings.ts DEFAULT_USER_SETTINGS. */
   defaultTtsModelKey: 'kokoro-v1',
-  sidecarUrl: 'http://localhost:9000',
+  /* #2639 — "not chosen" until the user types one; the effective address then
+     comes from LOCAL_TTS_URL / the per-checkout LOCAL_TTS_PORT derivation.
+     Flip in lockstep with server/src/workspace/user-settings.ts
+     DEFAULT_USER_SETTINGS (which flips in #2639 task 3). */
+  sidecarUrl: null,
   /* Local-first: matches the analysis-model default above; Gemini is
      opt-in via the Defaults step. Flip in lockstep with
      server/src/workspace/user-settings.ts DEFAULT_USER_SETTINGS. */

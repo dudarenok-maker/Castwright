@@ -4242,16 +4242,29 @@ export interface components {
              */
             resolvedTtsModelKey?: "kokoro-v1" | "qwen3-tts-0.6b" | "qwen3-tts-1.7b" | "coqui-xtts-v2" | "gemini-2.5-flash" | "gemini-3.1-flash";
             /**
-             * @description Overrides the LOCAL_TTS_URL env var ONLY when explicitly set by
-             *     the user to a value other than the factory default
-             *     (http://localhost:9000) — a factory-default value (whether typed
-             *     by the user or written incidentally by an unrelated settings
-             *     write) is treated as no choice at all, so it never shadows
-             *     LOCAL_TTS_URL or the per-checkout LOCAL_TTS_PORT derivation
-             *     (#2632). Re-read on every request by the sidecar provider +
-             *     health probe.
+             * @description #2639 — `null` means nobody chose a voice engine URL: resolution
+             *     falls through to `LOCAL_TTS_URL` when set, then the per-checkout
+             *     `LOCAL_TTS_PORT` derivation, so every checkout keeps the voice
+             *     engine it runs. Any string is a deliberate choice of that
+             *     address, including the factory address (held on disk as
+             *     `http://localhost:9000/` with its trailing slash — the reserved
+             *     spelling an older build cannot reproduce). A PUT sends `null` to
+             *     clear the choice back to "not chosen"; an empty string is
+             *     rejected with 400, and omitting the key leaves the stored value
+             *     alone. Re-read on every request by the sidecar provider + health
+             *     probe.
              */
-            sidecarUrl: string;
+            sidecarUrl: string | null;
+            /**
+             * @description READ-ONLY effective voice engine URL for the server that answered:
+             *     the stored `sidecarUrl` when it holds a private http(s) URL, else
+             *     `LOCAL_TTS_URL` when set, else the per-checkout
+             *     `http://127.0.0.1:<LOCAL_TTS_PORT>` derivation (#2639). A true
+             *     mirror of `resolvedTtsModelKey`: never stored, not required, and
+             *     ignored when a PUT sends it — a blank field can hint which
+             *     address "not chosen" resolves to without the input being seeded.
+             */
+            readonly resolvedSidecarUrl?: string;
             /**
              * @description Analyzer dispatch. `local` routes through OllamaAnalyzer (falling
              *     back, one hop, to the analyzer.fallback.target config knob when the
@@ -4632,7 +4645,7 @@ export interface components {
              *     defaultTtsModelKey.
              */
             defaultTtsModelKeyExplicit?: boolean;
-            sidecarUrl?: string;
+            sidecarUrl?: string | null;
             /** @enum {string} */
             analysisEngine?: "local" | "gemini" | "openai";
             allowCloudFallback?: boolean;
