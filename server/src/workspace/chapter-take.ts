@@ -51,7 +51,12 @@ import {
 import { updateStateAtDir } from './book-state-update.js';
 import { FS_FAILURE_REQUEST_ERROR, requestFailureMessageFs } from './file-lock.js';
 import { audioDir } from './paths.js';
-import { dropPendingForChapter, recordPending, type ChapterRef } from './revisions-store.js';
+import {
+  commitRevisionOp,
+  dropPendingForChapter,
+  recordPending,
+  type ChapterRef,
+} from './revisions-store.js';
 import type { BookStateJson } from './scan.js';
 import { readJson, writeJsonAtomic } from './state-io.js';
 import {
@@ -845,14 +850,6 @@ function isCommitShaped(journal: AnyTakeJournal): journal is TakeJournal {
     case 'accept':
       return false;
   }
-}
-
-/* The commit-shaped journal a replay step needs. Nothing writes a `restore` or
-   `accept` journal yet; until step 2 of #4321 replays them, meeting one is a
-   record-step failure. */
-function commitShaped(journal: AnyTakeJournal): TakeJournal {
-  if (isCommitShaped(journal)) return journal;
-  throw new Error(`[take] ${journal.chapter.slug}: replay of this ${journal.op} journal lands in step 2`);
 }
 
 type Check = (value: unknown) => boolean;
@@ -2128,11 +2125,12 @@ async function pathsStartingWith(root: string, prefix: string): Promise<string[]
   return (await readdir(root)).filter((name) => name.startsWith(prefix)).map((name) => join(root, name));
 }
 
-/* Step 8. The journal goes LAST: only after step 7 recorded the take, with its own
-   discards and every superseded journal gone. `true` when it is gone. */
-async function cleanUpCommit(
+/* Step 8, and the `cleanup` phase of a restore or accept replay. The journal goes
+   LAST: only after the record step (step 7; a restore's stamp) succeeded, with its
+   own discards and every superseded journal gone. `true` when it is gone. */
+async function cleanUpJournal(
   handle: AnyBookHandle,
-  journal: TakeJournal,
+  journal: AnyTakeJournal,
   journalPath: string,
   recorded: boolean,
   park: (err: unknown) => void,
@@ -2158,7 +2156,7 @@ async function cleanUpCommit(
   /* Oldest first, stopping at the first failure (R10-3): no journal is unlinked
      while it names one that is still present. */
   let chainGone = true;
-  for (const old of journal.supersedes) {
+  for (const old of isCommitShaped(journal) ? journal.supersedes : []) {
     try {
       const [failure] = await unlinkEach(old.discards.map((name) => join(root, name)));
       if (failure) throw failure;
@@ -2194,7 +2192,7 @@ async function finishInstalledTake(
     parked.push(err);
   };
   const { recorded, reviewOutcome } = await recordInstalledTake(handle, journal, park);
-  const gone = await cleanUpCommit(handle, journal, journalPath, recorded, park);
+  const gone = await cleanUpJournal(handle, journal, journalPath, recorded, park);
   return { reviewOutcome, gone, parked };
 }
 
@@ -2413,22 +2411,21 @@ export type PartRow =
 /* R9-1: a name only this journal creates. Every other name is a slug name, which
    a sync client or Explorer can refill. Phase 4's drop journal adds its
    only-copy target under `.orphaned/`. */
-function isJournalUnique(path: string, journal: TakeJournal): boolean {
+function isJournalUnique(path: string, journal: AnyTakeJournal): boolean {
   const name = basename(path);
   const { slug } = journal.chapter;
   return (
-    name.startsWith(`${slug}.next-${journal.newTakeId}.`) ||
-    name.startsWith(discardPrefix(slug, journal.jid))
+    name.startsWith(discardPrefix(slug, journal.jid)) ||
+    (isCommitShaped(journal) && name.startsWith(`${slug}.next-${journal.newTakeId}.`))
   );
 }
 
 /** The row `probe` puts `move` in. Pure: reads no disk. */
 export function decidePartRow(probe: PartProbe, move: PartMove, journal: AnyTakeJournal): PartRow {
-  const commit = commitShaped(journal);
   if (!probe.source) return probe.target ? 'done' : 'absent';
   if (!probe.target) return 'rename';
-  if (isJournalUnique(move.to, commit)) return 'foreign-source';
-  if (isJournalUnique(move.from, commit)) return 'foreign-target';
+  if (isJournalUnique(move.to, journal)) return 'foreign-source';
+  if (isJournalUnique(move.from, journal)) return 'foreign-target';
   return 'two-slug-names';
 }
 
@@ -2666,14 +2663,17 @@ export async function applyPartMoves(
  * Ownership's unparseable rule, R6-3)
  *
  * A commit or `replace` journal before `installed` rolls back; from
- * `installed` on it rolls forward. No replay installs forward (R10-1).
+ * `installed` on it rolls forward. No replay installs forward (R10-1). A
+ * restore (and promotion) journal rolls back at `discard-live` and forward from
+ * `promote`; an accept journal rolls back at `discard-prev` and forward from
+ * `installed` (E18).
  * ------------------------------------------------------------------ */
 
 /** What one replay of a slug did. `gone`: no file of the journal that was in
     charge is left in `audio/`. A superseding journal that rolled back leaves the
     journals it named as leftovers: the next replay takes the one then in charge.
-    `parked`: the take is committed but a later step failed (`error`, the first);
-    the caller raises it. */
+    `parked`: the replay rolled forward but a later step failed (`error`, the
+    first); the caller raises it. */
 export type ReplayOutcome =
   | { result: 'none' | 'rolled-back' | 'rolled-forward'; gone: true }
   | { result: 'parked'; gone: boolean; error: unknown };
@@ -2803,8 +2803,9 @@ async function staleAudioMoves(root: string, journal: TakeJournal): Promise<Part
   return moves;
 }
 
-/* One undo step, its lost parts recorded in the journal (R8-1), each once. */
-async function undoStep(handle: AnyBookHandle, journal: TakeJournal, moves: PartMove[]): Promise<void> {
+/* One step of renames (an undo step, or a restore's `promote`), its lost parts
+   recorded in the journal (R8-1), each once. */
+async function undoStep(handle: AnyBookHandle, journal: AnyTakeJournal, moves: PartMove[]): Promise<void> {
   const { lost } = await applyPartMoves(handle, journal, moves);
   const key = (l: LostPart) => `${l.take}:${partSuffix(l)}`;
   const known = new Set(journal.lost.map(key));
@@ -2894,15 +2895,149 @@ async function rollBackJournal(handle: AnyBookHandle, journalPath: string, journ
   }
 }
 
+const audioLast = (list: readonly TakeJournalPart[]): TakeJournalPart[] =>
+  [...list].sort((a, b) => Number(a.part === 'audio') - Number(b.part === 'audio'));
+
+const audioFirst = (list: readonly TakeJournalPart[]): TakeJournalPart[] =>
+  [...list].sort((a, b) => Number(b.part === 'audio') - Number(a.part === 'audio'));
+
+/* The rollback of a restore's `discard-live` or an accept's `discard-prev`: every
+   part moves from its discard name back to its slug name, the audio last, so the
+   take reads as present only once it is whole. Then the journal goes. */
+async function rollBackDiscard(
+  handle: AnyBookHandle,
+  journal: RestoreTakeJournal | AcceptTakeJournal,
+  journalPath: string,
+): Promise<ReplayOutcome> {
+  const root = audioDir(handle.bookDir);
+  const { slug } = journal.chapter;
+  const [take, takeId, role, list] =
+    journal.op === 'restore'
+      ? (['live', journal.liveTakeId, 'live', journal.parts.live] as const)
+      : (['previous', journal.prevTakeId, 'prev', journal.parts.previous] as const);
+  await undoStep(
+    handle,
+    journal,
+    audioLast(list).map(
+      (part): PartMove => ({
+        ...part,
+        take,
+        takeId,
+        from: discardPath(root, slug, journal.jid, role, partSuffix(part)),
+        to: slugPartPath(root, slug, take, part),
+      }),
+    ),
+  );
+  await unlinkTakeJournal(handle, journalPath);
+  return { result: 'rolled-back', gone: true };
+}
+
+const forwardOutcome = (gone: boolean, parked: readonly unknown[]): ReplayOutcome =>
+  parked.length > 0 ? { result: 'parked', gone, error: parked[0] } : { result: 'rolled-forward', gone: true };
+
+const parker = (slug: string, parked: unknown[]) => (err: unknown): void => {
+  console.warn(`[take] ${slug}: the replay rolled forward; a later step failed:`, err);
+  parked.push(err);
+};
+
+/* A restore or promotion journal (§5.A "Reject"). Back at `discard-live`; from
+   `promote` on, forward: finish the promote renames (audio first; a part at both
+   slug names by E15), stamp the restored take, then clean up. A failed stamp is
+   parked: the discard set still goes, and the journal stays at `stamp`. */
+async function replayRestore(
+  handle: AnyBookHandle,
+  journal: RestoreTakeJournal,
+  journalPath: string,
+): Promise<ReplayOutcome> {
+  if (journal.phase === 'discard-live') return rollBackDiscard(handle, journal, journalPath);
+  const root = audioDir(handle.bookDir);
+  const { slug } = journal.chapter;
+  if (journal.phase === 'promote') {
+    await undoStep(
+      handle,
+      journal,
+      audioFirst(journal.parts.previous).map(
+        (part): PartMove => ({
+          ...part,
+          take: 'previous',
+          takeId: journal.prevTakeId,
+          from: slugPartPath(root, slug, 'previous', part),
+          to: slugPartPath(root, slug, 'live', part),
+        }),
+      ),
+    );
+    journal.phase = 'stamp';
+    await writeTakeJournal(handle, slug, journal);
+  }
+  const parked: unknown[] = [];
+  const park = parker(slug, parked);
+  let stamped = true;
+  if (journal.phase === 'stamp') {
+    /* Never a new decode (R7-7). A previous take with no segments takes the
+       journalled length, and a failed decode clears `duration`; one whose
+       segments have since been lost keeps `duration`. */
+    const indexed = journal.parts.previous.some((p) => p.part === 'segments');
+    const unindexedDuration =
+      journal.restoredDurationSec !== null
+        ? formatDuration(journal.restoredDurationSec)
+        : indexed
+          ? undefined
+          : '';
+    try {
+      await stampStateFromLiveTake(handle, slug, { takeChanged: true, unindexedDuration });
+    } catch (err) {
+      park(err);
+      stamped = false;
+    }
+  }
+  /* TODO(#5097): a promotion journal's owed `dropEntry` lands here, after the
+     stamp and before the cleanup. */
+  const gone = await cleanUpJournal(handle, journal, journalPath, stamped, park);
+  return forwardOutcome(gone, parked);
+}
+
+/* An accept journal (§5.A "Accept"; E18, R11-1). Back at `discard-prev`; from
+   `installed` on, forward: record `accepted`, then clean up. A failed record
+   throws with nothing unlinked (E12: block and retry). */
+async function replayAccept(
+  handle: AnyBookHandle,
+  journal: AcceptTakeJournal,
+  journalPath: string,
+): Promise<ReplayOutcome> {
+  if (journal.phase === 'discard-prev') return rollBackDiscard(handle, journal, journalPath);
+  if (journal.phase !== 'cleanup') {
+    const { bookDir } = handle;
+    const chapters = await chapterRefs(bookDir, journal.chapter);
+    await commitRevisionOp(bookDir, chapters, 'accept', journal.revisionId, journal.selection);
+  }
+  const parked: unknown[] = [];
+  const gone = await cleanUpJournal(handle, journal, journalPath, true, parker(journal.chapter.slug, parked));
+  return forwardOutcome(gone, parked);
+}
+
+/* A commit or `replace` journal: back before `installed`, forward from it. */
+async function replayCommit(
+  handle: AnyBookHandle,
+  journal: TakeJournal,
+  journalPath: string,
+): Promise<ReplayOutcome> {
+  if (!isCommittedPhase(journal.phase)) {
+    await rollBackJournal(handle, journalPath, journal);
+    return { result: 'rolled-back', gone: true };
+  }
+  const { gone, parked } = await finishInstalledTake(handle, journal, journalPath);
+  return forwardOutcome(gone, parked);
+}
+
 /** Replay `slug`'s leftover journals from `listing`, under the caller's book-op.
     Every journal is read first; an unparseable one is quarantined with its
     discards and then counts as absent (R6-3). The one no other names is in
-    charge, and only it is replayed: rolled back before `installed`, forward
-    from it. Decodes nothing.
+    charge, and only it is replayed, in its `op`'s direction (the section note
+    above). Decodes nothing.
 
     Throws, with the journal in charge kept: a journal read's own error;
     `TakeJournalConflictError`; `TakeMoveStepError` for a rename the OS refused;
-    any other error of a rollback step. */
+    any other error of a rollback or promote step, or of an accept's record. */
 export async function replaySlugJournals(
   handle: AnyBookHandle,
   slug: string,
@@ -2925,15 +3060,16 @@ export async function replaySlugJournals(
   if (found.length === 0) return { result: 'none', gone: true };
   const claiming = journalsInCharge(found);
   if (claiming.length > 1) throw new TakeJournalConflictError(slug, claiming.length);
-  const [{ path }] = claiming;
-  const journal = commitShaped(claiming[0].journal);
-  if (!isCommittedPhase(journal.phase)) {
-    await rollBackJournal(handle, path, journal);
-    return { result: 'rolled-back', gone: true };
+  const [{ path, journal }] = claiming;
+  switch (journal.op) {
+    case 'commit':
+    case 'replace':
+      return replayCommit(handle, journal, path);
+    case 'restore':
+      return replayRestore(handle, journal, path);
+    case 'accept':
+      return replayAccept(handle, journal, path);
   }
-  const { gone, parked } = await finishInstalledTake(handle, journal, path);
-  if (parked.length > 0) return { result: 'parked', gone, error: parked[0] };
-  return { result: 'rolled-forward', gone: true };
 }
 
 /** The fsck's way out of a `TakeJournalConflictError`: move every journal that

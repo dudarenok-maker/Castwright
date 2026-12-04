@@ -490,35 +490,17 @@ describe('restore and accept journals (#4321 step 1)', () => {
   });
 
   it.each([restoreJournal(), acceptJournal()] as AnyTakeJournal[])(
-    'answers a record-step error for a replay of the $op journal, and moves nothing',
-    async (written) => {
-      const book = seedBook();
-      writeFileSync(join(book.audio, `${SLUG}.mp3`), 'x');
-      const failure = await withHandle(book, async (h) => {
-        await take.writeTakeJournal(h, SLUG, written);
-        return take.replaySlugJournals(h, SLUG, await take.listTakeJournals(h)).then(
-          () => null,
-          (err: unknown) => err,
-        );
-      });
-      expect((failure as Error).message).toContain('lands in step 2');
-      expect(take.classifyReplayFailure(failure)).toBe('record');
-      expect(readdirSync(book.audio).sort()).toEqual([`${SLUG}.mp3`, `${SLUG}.take-journal.${JID}.json`]);
-    },
-  );
-
-  it.each([restoreJournal(), acceptJournal()] as AnyTakeJournal[])(
-    'decides no part row for the $op journal',
+    'takes a discard name of the $op journal as journal-unique',
     (written) => {
       const move = {
         part: 'segments' as const,
         size: 1,
         take: 'previous' as const,
         takeId: null,
-        from: `${SLUG}.previous.segments.json`,
-        to: `${SLUG}.segments.json`,
+        from: `${SLUG}.discard-${JID}.prev.segments.json`,
+        to: `${SLUG}.previous.segments.json`,
       };
-      expect(() => take.decidePartRow({ source: true, target: true }, move, written)).toThrow(/lands in step 2/);
+      expect(take.decidePartRow({ source: true, target: true }, move, written)).toBe('foreign-target');
     },
   );
 });
