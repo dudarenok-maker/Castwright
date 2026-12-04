@@ -91,6 +91,11 @@ export function clearAnalysisBusy(bookDir: string): void {
 export function isAnalysisBusy(bookDir: string): boolean {
   return (analysisBusy.get(bookDir) ?? 0) > 0;
 }
+/** #5154 — test-only: the analysing ref count, so a test can tell a leaked or doubly-released
+    claim from the boolean `isAnalysisBusy`. */
+export function _analysisBusyCountForTests(bookDir: string): number {
+  return analysisBusy.get(bookDir) ?? 0;
+}
 
 export function markDesignBusy(bookDir: string, kind: DesignKind = 'bulk'): void {
   designBusy.set(bookDir, kind);

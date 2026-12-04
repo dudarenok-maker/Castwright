@@ -5309,7 +5309,51 @@ function designInProgressSentence(bookDir: string): string {
     : 'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before re-analysing.';
 }
 
-analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
+/* #5154 (owner decision 2026-12-04: claim before awaiting) -- one start request's claim on the
+   book's analysing flag. `take` runs in the same synchronous block as the design_in_progress check,
+   so a "Design full cast" start landing in the route's later awaits sees the book as analysing.
+   Keyed on the directory it was taken under, never the job's (the lease may name another; mark and
+   clear must use one key). An in-memory ref count, not a lock: nothing waits on it.
+
+   `release` is once-only. It runs right after the job takes its own mark, and otherwise when the
+   start ends without a job: the handler's `finally`, or -- once `handOver` has passed the claim to
+   the start function, which outlives the handler -- that function's. */
+interface AnalysisStartClaim {
+  take(bookDir: string): void;
+  release(): void;
+  handOver<A>(start: (arg: A) => Promise<unknown>): (arg: A) => Promise<unknown>;
+}
+
+function withAnalysisStartClaim(
+  handler: (req: Request, res: Response, claim: AnalysisStartClaim) => Promise<unknown>,
+): (req: Request, res: Response) => Promise<void> {
+  return async (req, res) => {
+    let claimedDir: string | null = null;
+    let handedOver = false;
+    const claim: AnalysisStartClaim = {
+      take(bookDir) {
+        markAnalysisBusy(bookDir);
+        claimedDir = bookDir;
+      },
+      release() {
+        if (claimedDir === null) return;
+        clearAnalysisBusy(claimedDir);
+        claimedDir = null;
+      },
+      handOver: (start) => (arg) => {
+        handedOver = true;
+        return start(arg).finally(() => claim.release());
+      },
+    };
+    try {
+      await handler(req, res, claim);
+    } finally {
+      if (!handedOver) claim.release();
+    }
+  };
+}
+
+analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, claim) => {
   const manuscriptId = req.params.id;
   /* D2 (#3169) — `requestedModel` / `requestedFresh` used to be parsed much
      further down (right before the Phase 0 analyzer selection), so nothing
@@ -5397,6 +5441,8 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
         console.log(`[analysis] refused design_in_progress manuscript=${JSON.stringify(manuscriptId)}`);
         return res.status(409).json({ error: designInProgressSentence(rec.bookDir), code: 'design_in_progress' });
       }
+      /* #5154 -- no `await` between the check above and this claim. */
+      if (rec?.bookDir) claim.take(rec.bookDir);
     }
   }
 
@@ -5536,7 +5582,7 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
      book-op); every join / refusal / selection-error return inside it releases the
      token. A record with no `bookId` (an upload not yet on disk) has no folder to
      protect and runs unregistered. */
-  const startMain = async (lease: BookJobLease | null): Promise<unknown> => {
+  const startMain = claim.handOver(async (lease: BookJobLease | null): Promise<unknown> => {
   /* PR #3714 review pass 6 — run on the record the lease names, read BEFORE the
      re-check below so #3004's window stays `await`-free. */
   const leased = await recordForLease(manuscriptId, record, lease);
@@ -5661,6 +5707,7 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
   /* #3435 decision A — a writer from here until it leaves (endJob + drain). */
   joinWriters(job);
   if (job.bookDir) markAnalysisBusy(job.bookDir);
+  claim.release(); // #5154 -- after the job's own mark, so the book is never un-claimed in between
   /* #3084 P1 — the endpoints both phases will use (Task 3c.10's `preflight` targets, resolved
      exactly as selection resolves them, per-run phase picks included) stay busy for the whole
      run, gaps between chunk calls included, so TTS eviction does not unload them mid-run. */
@@ -5709,7 +5756,7 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
   /* #3711 — hold the lease until the tracked units have actually drained (NOT the
      drain deadline). A job the runner never ended has nothing left to wait for. */
   if (job.ended) await job.settled;
-  };
+  });
   if (!record.bookId) {
     void startMain(null).catch((e) => console.error('[analysis] main job failed', e));
     return;
@@ -5737,7 +5784,7 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
     return res.end();
   }
   registered.done.catch((e) => console.error('[analysis] main job failed', e));
-});
+}));
 
 export interface MainAnalyzerJobOpts {
   requestedFresh: boolean;
@@ -9126,7 +9173,7 @@ analysisRouter.post('/:id/analysis/pause', async (req: Request, res: Response) =
    special-casing. The differences are operational: no `fresh` reset,
    no concurrency pool (overkill for a handful of chapters), no Phase 2
    stub (we don't redo voice matching for a subset). */
-analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response) => {
+analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req, res, claim) => {
   const manuscriptId = req.params.id;
   /* D2 (#3169) — this route had no per-click `[analysis]`-prefixed line at
      all (worse than the parent route's old `if (requestedModel)`-guarded
@@ -9201,6 +9248,8 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
         console.log(`[analysis-subset] refused design_in_progress manuscript=${JSON.stringify(manuscriptId)}`);
         return res.status(409).json({ error: designInProgressSentence(rec.bookDir), code: 'design_in_progress' });
       }
+      /* #5154 -- no `await` between the check above and this claim. */
+      if (rec?.bookDir) claim.take(rec.bookDir);
     }
   }
 
@@ -9398,7 +9447,7 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
   /* #3711 — same as the main POST: a registered `analysis` job whose registration
      `await` sits after the awaits above and before the synchronous re-check window in
      `startSubset`; the lease is released when the (sequential) subset run ends. */
-  const startSubset = async (lease: BookJobLease | null): Promise<unknown> => {
+  const startSubset = claim.handOver(async (lease: BookJobLease | null): Promise<unknown> => {
   /* PR #3714 review pass 6 — same as `startMain`: run on the record the lease
      names, and re-derive the chapters from it, before the `await`-free re-check. */
   const leased = await recordForLease(manuscriptId, record, lease);
@@ -9493,6 +9542,7 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
   job.runEpoch = beginRunEpoch(manuscriptId);
   inFlightSubsetByManuscript.set(manuscriptId, job);
   if (job.bookDir) markAnalysisBusy(job.bookDir);
+  claim.release(); // #5154 -- after the job's own mark, so the book is never un-claimed in between
   /* #3084 P1 — the endpoints both phases will use (Task 3c.10's `preflight` targets, resolved
      exactly as selection resolves them, per-run phase picks included) stay busy for the whole
      run, gaps between chunk calls included, so TTS eviction does not unload them mid-run. */
@@ -9533,7 +9583,7 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
     allowStage1ShrinkSubset,
   ).catch((e) => console.error('[analysis-subset] subset job rejected', e));
   if (job.ended) await job.settled;
-  };
+  });
   if (!record.bookId) {
     void startSubset(null).catch((e) => console.error('[analysis-subset] subset job failed', e));
     return;
@@ -9561,7 +9611,7 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
     return res.end();
   }
   registered.done.catch((e) => console.error('[analysis-subset] subset job failed', e));
-});
+}));
 
 /* Detached subset-retry analyzer body. Extracted from the request
    handler in plan 32 D1 so the work survives a client disconnect

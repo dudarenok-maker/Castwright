@@ -1,0 +1,337 @@
+/* #5154 (owner decision 2026-12-04: claim before awaiting) -- an analysis START takes the book's
+   analysing claim in the same synchronous block as the design_in_progress check, so a "Design full
+   cast" start landing while the route is still awaiting is refused, and every exit that starts no job
+   releases the claim. Harness copied from analysis.design-busy.test.ts; the bulk design route and its
+   sidecar fetch seam follow book-op.design-jobs.test.ts.
+
+   Deterministic: `resolvePreflightDigests`, awaited between the early check and the job's own mark in
+   both start routes, is held on a one-shot gate. No sleeps. */
+
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import express from 'express';
+import request from 'supertest';
+import type { Analyzer, AnalyzerSelection } from '../analyzer/index.js';
+import type { Stage1ChapterOutput, Stage2ChapterOutput } from '../handoff/schemas.js';
+
+interface HeldGate {
+  reached: () => void;
+  release: Promise<void>;
+}
+
+vi.mock('./ollama-health.js', () => ({
+  detectOllamaDevice: vi.fn(async () => 'cuda'),
+  unloadResidentOllama: vi.fn(async () => {}),
+}));
+vi.mock('../gpu/analyzer-device-state.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../gpu/analyzer-device-state.js')>()),
+  setLastKnownAnalyzerDevice: vi.fn(),
+}));
+vi.mock('../analyzer/preflight.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../analyzer/preflight.js')>();
+  return {
+    ...actual,
+    resolvePreflightDigests: async (...args: Parameters<typeof actual.resolvePreflightDigests>) => {
+      const g = globalThis as Record<string, unknown>;
+      const held = g.__design_claim_race_gate as HeldGate | undefined;
+      if (held) {
+        delete g.__design_claim_race_gate; // one-shot
+        held.reached();
+        await held.release;
+      }
+      return actual.resolvePreflightDigests(...args);
+    },
+  };
+});
+vi.mock('../analyzer/select-analyzer.js', async () => {
+  const actual = await vi.importActual<typeof import('../analyzer/select-analyzer.js')>(
+    '../analyzer/select-analyzer.js',
+  );
+  return {
+    ...actual,
+    selectAnalyzerForPhase: () => {
+      const g = globalThis as Record<string, unknown>;
+      if (g.__design_claim_race_selection_error) throw new Error('selection exploded');
+      return g.__design_claim_race_selection;
+    },
+    isPerPhaseModelSelectionActive: () => false,
+  };
+});
+/* The bulk design route's sidecar seam: were the design wrongly allowed to start, it must still end. */
+vi.mock('undici', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('undici')>();
+  const { writesStagedPt } = await import('../test-utils/staged-sidecar-fetch.js');
+  return {
+    ...actual,
+    fetch: writesStagedPt((...args: unknown[]) => (globalThis.fetch as unknown as (...a: unknown[]) => unknown)(...args)),
+  };
+});
+vi.mock('../analyzer/voice-style.js', () => ({
+  generateVoiceStylePersona: vi.fn(async () => 'a bright, quick-witted voice'),
+  personaSharesGpu: vi.fn().mockReturnValue(false),
+}));
+vi.mock('../tts/persona-gpu-plan.js', () => ({
+  preparePersonaBatch: vi.fn().mockResolvedValue({ onCpu: false, keepAlive: 0 }),
+  resolvePersonaGpuPlan: vi.fn().mockReturnValue({ onCpu: false, evict: false, keepAlive: 0 }),
+}));
+
+const AUTHOR = 'Design Claim Race Author';
+const SERIES = 'Standalones';
+const LINE = '"The plan is set." Silence followed by rain.';
+const MANUSCRIPT = `# Alpha\n\nIt began.\n\n${LINE}\n`;
+const NOVA = { id: 'nova', name: 'Nova', role: 'character', color: '#abc', evidence: [{ quote: 'The plan is set.' }] };
+const ANALYSIS_RUNNING =
+  'Analysis is running for this book. Wait for it to finish before designing the full cast (re-analysis rewrites the cast).';
+const KINDS = ['main', 'subset'] as const;
+type Kind = (typeof KINDS)[number];
+
+let workspaceRoot: string;
+let audioDir: string;
+const settingsTmpDir = mkdtempSync(join(tmpdir(), 'audiobook-analysis-claim-race-settings-'));
+process.env.USER_SETTINGS_FILE = join(settingsTmpDir, 'user-settings.json');
+writeFileSync(process.env.USER_SETTINGS_FILE, JSON.stringify({ minorCastMinLines: 1 }));
+
+let designLock: typeof import('../tts/design-lock.js');
+let analysis: typeof import('./analysis.js');
+let opLock: typeof import('../workspace/book-op-lock.js');
+let app: express.Express;
+
+beforeAll(async () => {
+  workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-analysis-claim-race-'));
+  audioDir = mkdtempSync(join(tmpdir(), 'audiobook-analysis-claim-race-audio-'));
+  process.env.WORKSPACE_DIR = workspaceRoot;
+  process.env.VOICE_SAMPLE_AUDIO_DIR = audioDir;
+  process.env.STRUCTURE_ENGINE = '0';
+  process.env.CASTWRIGHT_VRAM_SAMPLE = '0';
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers({ 'Content-Type': 'audio/L16', 'X-Sample-Rate': '24000' }),
+      arrayBuffer: async () => new ArrayBuffer(14_400),
+      json: async () => ({}),
+    })),
+  );
+  analysis = await import('./analysis.js');
+  designLock = await import('../tts/design-lock.js');
+  opLock = await import('../workspace/book-op-lock.js');
+  const { castDesignRouter } = await import('./cast-design.js');
+  app = express();
+  app.use(express.json());
+  app.use('/api/manuscripts', analysis.analysisRouter);
+  app.use('/api/books', castDesignRouter);
+}, 120_000);
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+  for (const dir of [workspaceRoot, audioDir, settingsTmpDir]) {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+  delete process.env.WORKSPACE_DIR;
+  delete process.env.VOICE_SAMPLE_AUDIO_DIR;
+  delete process.env.STRUCTURE_ENGINE;
+  delete process.env.CASTWRIGHT_VRAM_SAMPLE;
+});
+
+afterEach(() => {
+  const g = globalThis as Record<string, unknown>;
+  delete g.__design_claim_race_gate;
+  delete g.__design_claim_race_selection;
+  delete g.__design_claim_race_selection_error;
+});
+
+function stubSelection(): AnalyzerSelection {
+  const analyzer: Analyzer = {
+    runStage1: () => Promise.reject(new Error('not used')),
+    async runStage1Chapter(): Promise<Stage1ChapterOutput> {
+      return { characters: [NOVA] } as Stage1ChapterOutput;
+    },
+    async runStage2Chapter(_m: string, chapterId: number): Promise<Stage2ChapterOutput> {
+      return { sentences: [{ id: chapterId * 100 + 1, chapterId, characterId: 'nova', confidence: 0.9, text: LINE }] };
+    },
+    runEmotionChapter: () => Promise.reject(new Error('not used')),
+    runScriptReviewChapter: () => Promise.reject(new Error('not used')),
+    runStage3Chapter: () => Promise.reject(new Error('not used')),
+    runAttributionEscalation: () => Promise.resolve(null),
+  };
+  return { analyzer, engine: 'gemini', model: 'phase1-model', fallbackModel: null, fallbackEngine: null };
+}
+
+/* An analysed one-chapter book with a cast (cached stage1, so a subset start takes its
+   already-analysed branch). */
+async function seedBook(tag: string) {
+  const title = `Design Claim Race ${tag}`;
+  const manuscriptId = `m_design_claim_race_${tag}_${Date.now()}`;
+  const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, title);
+  mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
+  const { makeBookId } = await import('../workspace/paths.js');
+  const bookId = makeBookId(AUTHOR, SERIES, title);
+  writeFileSync(join(bookDir, 'manuscript.md'), MANUSCRIPT);
+  writeFileSync(
+    join(bookDir, '.audiobook', 'state.json'),
+    JSON.stringify({
+      bookId,
+      manuscriptId,
+      title,
+      author: AUTHOR,
+      series: SERIES,
+      seriesPosition: null,
+      isStandalone: true,
+      manuscriptFile: 'manuscript.md',
+      castConfirmed: true,
+      language: 'en',
+      chapters: [{ id: 1, slug: '01-x', title: 'Alpha' }],
+      coverGradient: ['#000', '#fff'],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }),
+  );
+  writeFileSync(join(bookDir, '.audiobook', 'cast.json'), JSON.stringify({ characters: [NOVA] }));
+  writeFileSync(
+    join(bookDir, '.audiobook', 'manuscript-edits.json'),
+    JSON.stringify({ sentences: [{ id: 1, chapterId: 1, characterId: 'nova', text: LINE }] }),
+  );
+  const { saveAnalysisCache } = await import('../store/analysis-cache.js');
+  await saveAnalysisCache(manuscriptId, {
+    version: 2,
+    stage1: { characters: [NOVA], chapters: [{ id: 1, title: 'Alpha' }] },
+    chapters: {},
+  } as never);
+  return { manuscriptId, bookId, bookDir };
+}
+
+/** Send an analysis start and resolve once it is parked on the gate, between the early check and the
+    job's own busy mark. */
+async function startHeld(manuscriptId: string, kind: Kind) {
+  const g = globalThis as Record<string, unknown>;
+  g.__design_claim_race_selection = stubSelection();
+  let reached!: () => void;
+  const isReached = new Promise<void>((r) => (reached = r));
+  let open!: () => void;
+  let fail!: (e: Error) => void;
+  const release = new Promise<void>((resolve, reject) => {
+    open = resolve;
+    fail = reject;
+  });
+  g.__design_claim_race_gate = { reached, release } satisfies HeldGate;
+  const pending =
+    kind === 'main'
+      ? request(app).post(`/api/manuscripts/${manuscriptId}/analysis`).send({ fresh: false })
+      : request(app).post(`/api/manuscripts/${manuscriptId}/analysis/chapters`).send({ chapterIds: [1] });
+  const response = pending.then((r) => r); // supertest sends on `then`
+  response.catch(() => undefined);
+  await isReached;
+  return { response, open, fail };
+}
+
+const count = (bookDir: string) => designLock._analysisBusyCountForTests(bookDir);
+
+/** The job's own release can follow the response's end (a main run drains after endJob). */
+const settlesAt = (bookDir: string, n: number) => vi.waitFor(() => expect(count(bookDir)).toBe(n), { timeout: 10_000 });
+
+describe('#5154 -- the analysing claim is held from the early design check', () => {
+  it.each(KINDS)('refuses a bulk design that lands inside a %s start, and releases once the run ends', async (kind) => {
+    const { manuscriptId, bookId, bookDir } = await seedBook(`held-${kind}`);
+    const held = await startHeld(manuscriptId, kind);
+    try {
+      const design = await request(app)
+        .post(`/api/books/${bookId}/cast/design`)
+        .send({ characterIds: ['nova'], modelKey: 'qwen3-tts-0.6b' });
+      expect(design.status).toBe(409);
+      expect(design.body.error).toBe(ANALYSIS_RUNNING);
+      expect(designLock.isAnalysisBusy(bookDir)).toBe(true);
+    } finally {
+      held.open();
+    }
+    const res = await held.response;
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/text\/event-stream/);
+    expect(res.text).not.toContain('design_in_progress');
+    await settlesAt(bookDir, 0);
+    expect(designLock.isAnalysisBusy(bookDir)).toBe(false);
+  });
+});
+
+describe('#5154 -- a start that begins no job releases its claim', () => {
+  /* Each case holds one unrelated analysing ref, so a leaked claim (2) and a double release (0) both
+     show. */
+  async function seedWithOtherRef(tag: string) {
+    const book = await seedBook(tag);
+    designLock.markAnalysisBusy(book.bookDir);
+    return book;
+  }
+
+  it.each(KINDS)('a %s start that joins a job registered during its awaits', async (kind) => {
+    const { manuscriptId, bookDir } = await seedWithOtherRef(`join-${kind}`);
+    const held = await startHeld(manuscriptId, kind);
+    expect(count(bookDir)).toBe(2);
+    let joined!: (s: { res: express.Response }) => void;
+    const subscriber = new Promise<{ res: express.Response }>((r) => (joined = r));
+    const subscribers = new Set<{ res: express.Response }>();
+    subscribers.add = function (s) {
+      joined(s);
+      return Set.prototype.add.call(this, s) as typeof subscribers;
+    };
+    analysis.__testRegisterJobForTest({
+      controller: new AbortController(),
+      subscribers,
+      manuscriptId,
+      kind,
+      subsetChapterIds: kind === 'subset' ? [1] : undefined,
+      bookDir: null,
+      replay: {
+        logs: [],
+        lastPhase: null,
+        lastEta: null,
+        lastCastUpdate: null,
+        failedByChapterId: new Map(),
+        lastSeriesPrior: null,
+        warnings: new Map(),
+      },
+    } as unknown as Parameters<typeof analysis.__testRegisterJobForTest>[0]);
+    held.open();
+    (await subscriber).res.end();
+    expect((await held.response).status).toBe(200);
+    await settlesAt(bookDir, 1);
+  });
+
+  it.each(KINDS)('a %s start whose analyzer selection fails (SSE error exit)', async (kind) => {
+    const { manuscriptId, bookDir } = await seedWithOtherRef(`selection-${kind}`);
+    const held = await startHeld(manuscriptId, kind);
+    expect(count(bookDir)).toBe(2);
+    (globalThis as Record<string, unknown>).__design_claim_race_selection_error = true;
+    held.open();
+    const res = await held.response;
+    expect(res.text).toContain('"kind":"error"');
+    expect(res.text).toContain('selection exploded');
+    await settlesAt(bookDir, 1);
+  });
+
+  it.each(KINDS)('a %s start refused at registration by a render (book_busy)', async (kind) => {
+    const { manuscriptId, bookId, bookDir } = await seedWithOtherRef(`render-${kind}`);
+    const held = await startHeld(manuscriptId, kind);
+    expect(count(bookDir)).toBe(2);
+    const releaseRender = opLock.__addBookJobToken(bookId, 'render');
+    try {
+      held.open();
+      const res = await held.response;
+      expect(res.text).toContain('"code":"book_busy"');
+      await settlesAt(bookDir, 1);
+    } finally {
+      releaseRender();
+    }
+  });
+
+  it.each(KINDS)('a %s start that throws between the claim and the job', async (kind) => {
+    const { manuscriptId, bookDir } = await seedWithOtherRef(`throw-${kind}`);
+    const held = await startHeld(manuscriptId, kind);
+    expect(count(bookDir)).toBe(2);
+    held.fail(new Error('digest read exploded'));
+    await held.response.catch(() => undefined); // the headers are flushed: express drops the socket
+    await settlesAt(bookDir, 1);
+  });
+});
