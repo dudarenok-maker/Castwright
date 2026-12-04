@@ -48,6 +48,8 @@ const LINE = '"The plan is set." Silence followed by rain.';
 const MANUSCRIPT = `# Alpha\n\nIt began.\n\n${LINE}\n`;
 const SENTENCE =
   'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before re-analysing.';
+const SINGLE_SENTENCE =
+  'A single voice design is in progress for this book. Wait for it to finish before re-analysing.';
 const NOVA = { id: 'nova', name: 'Nova', role: 'character', color: '#abc', evidence: [{ quote: 'The plan is set.' }] };
 
 let workspaceRoot: string;
@@ -156,8 +158,8 @@ function start(app: express.Express, manuscriptId: string, kind: 'main' | 'subse
     : request(app).post(`/api/manuscripts/${manuscriptId}/analysis/chapters`).send({ chapterIds: [1] });
 }
 
-function markBusy(bookDir: string) {
-  designLock.markDesignBusy(bookDir);
+function markBusy(bookDir: string, kind?: 'bulk' | 'single') {
+  designLock.markDesignBusy(bookDir, kind);
   markedDirs.push(bookDir);
 }
 
@@ -181,6 +183,20 @@ describe('#5001 — an analysis start while "Design full cast" is running', () =
       expect(res.body.error).toBe(SENTENCE);
       expect(readFileSync(castPath).equals(castBefore)).toBe(true);
       expect(readFileSync(statePath).equals(stateBefore)).toBe(true);
+    },
+  );
+
+  it.each(['main', 'subset'] as const)(
+    'names a single voice design (not "Design full cast") when that is what is live — %s start',
+    async (kind) => {
+      const { manuscriptId, bookDir } = await seedBook(`single-${kind}`);
+      markBusy(bookDir, 'single');
+
+      const res = await start(await analysisApp(), manuscriptId, kind);
+
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('design_in_progress');
+      expect(res.body.error).toBe(SINGLE_SENTENCE);
     },
   );
 

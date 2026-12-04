@@ -9073,8 +9073,8 @@ export interface operations {
              *     `error` event with `code: book_busy` and the sentence in `message`. A
              *     request that joins a running analysis is never refused. Wait for the
              *     render to finish, then try again.
-             *     `design_in_progress` (#5001): a start is refused while a "Design full cast" run is live for
-             *     the book (body `{ error: <curated sentence>, code: design_in_progress }`; a 409 only, never
+             *     `design_in_progress` (#5001): a start is refused while a "Design full cast" run or a single
+             *     voice design is live for the book (body `{ error: <curated sentence>, code: design_in_progress }`; a 409 only, never
              *     an SSE event).
              */
             409: {
@@ -9163,8 +9163,8 @@ export interface operations {
              *     code: book_busy }`; arrives as a terminal SSE `error` event with
              *     `code: book_busy` and the sentence in `message` when the render registered
              *     after the stream opened). Nothing was written. `design_in_progress` (#5001): a start is
-             *     refused while a "Design full cast" run is live for the book (body `{ error: <curated
-             *     sentence>, code: design_in_progress }`; a 409 only, never an SSE event).
+             *     refused while a "Design full cast" run or a single voice design is live for the book
+             *     (body `{ error: <curated sentence>, code: design_in_progress }`; a 409 only, never an SSE event).
              */
             409: {
                 headers: {

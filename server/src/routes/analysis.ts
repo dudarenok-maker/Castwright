@@ -200,7 +200,7 @@ import { checkParseHintsPairing } from '../workspace/hints-proof.js';
 import { readEditsForHintsCheck, sentencesOf } from '../workspace/hints-proof-io.js';
 import { assertHintsPairWithState, HintsOutOfSyncError } from '../workspace/restructure.js';
 import { runBookJob, type BookJobLease } from '../workspace/book-jobs.js';
-import { markAnalysisBusy, clearAnalysisBusy, isDesignBusy, isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
+import { markAnalysisBusy, clearAnalysisBusy, isDesignBusy, designBusyKind, isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
 import { scanSeriesCharactersForBookId } from '../workspace/series-cast-scan.js';
 import { dedupSeriesPrior } from '../workspace/series-prior-dedup.js';
 import {
@@ -5303,8 +5303,11 @@ async function parseHintsStartCheck(
 }
 
 /* #5001 -- the `design_in_progress` 409 sentence, shared by both analysis start routes. */
-const DESIGN_IN_PROGRESS_SENTENCE =
-  'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before re-analysing.';
+function designInProgressSentence(bookDir: string): string {
+  return designBusyKind(bookDir) === 'single'
+    ? 'A single voice design is in progress for this book. Wait for it to finish before re-analysing.'
+    : 'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before re-analysing.';
+}
 
 analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
   const manuscriptId = req.params.id;
@@ -5392,7 +5395,7 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
          cast.json, and re-analysis rewrites the whole cast: a START is refused while it is live. */
       if (rec?.bookDir && isDesignBusy(rec.bookDir)) {
         console.log(`[analysis] refused design_in_progress manuscript=${JSON.stringify(manuscriptId)}`);
-        return res.status(409).json({ error: DESIGN_IN_PROGRESS_SENTENCE, code: 'design_in_progress' });
+        return res.status(409).json({ error: designInProgressSentence(rec.bookDir), code: 'design_in_progress' });
       }
     }
   }
@@ -9196,7 +9199,7 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
          cast.json, and re-analysis rewrites the whole cast: a START is refused while it is live. */
       if (rec?.bookDir && isDesignBusy(rec.bookDir)) {
         console.log(`[analysis-subset] refused design_in_progress manuscript=${JSON.stringify(manuscriptId)}`);
-        return res.status(409).json({ error: DESIGN_IN_PROGRESS_SENTENCE, code: 'design_in_progress' });
+        return res.status(409).json({ error: designInProgressSentence(rec.bookDir), code: 'design_in_progress' });
       }
     }
   }
