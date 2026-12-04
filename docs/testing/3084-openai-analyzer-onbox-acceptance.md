@@ -347,6 +347,24 @@ Run by / date / SHA:
     "busy; not unloading" line for B. B's run ends while the admission polls → B unloaded within
     the same admission; or, if it gave up first, the failure names B as busy for the whole wait.
     Timestamps of A's POST / B's run end / B's POST: ___ Result: PARTLY RUN (2026-12-04) — A unloaded at once (17:07:03.129), B `busy; not unloading` (17:07:03.130), no further line; B's run ending during the admission was not run. Evidence: a138-a116-a136-onbox-2026-12-04.md.
+11. Compound case (#5026): the never-answering Unload URL with two served models, plus another
+    program reloading an Ollama model on the same card each time it is evicted, logging a timestamp
+    per reload (Castwright logs no line for its own Ollama eviction; on a 2-card boot
+    `analyzer.ollama.expectedDevice` must be that card's `nvidia-smi` index, and no analysis job may
+    be running). Render a Kokoro or Coqui chapter (per-sentence `/synthesize`; a Qwen render runs
+    the outside-usage phase once per chapter, so it cannot show this) that runs for at least about 280 s of wall time, with the outside reloader active throughout (a long Coqui chapter, or several Kokoro chapters rendered back to back; the playing time of the audio does not count)
+    on that card. From `logs/server.err.log` count the
+    `unload request … failed` lines per model (the line names only the endpoint; take the model from
+    the hanging server's own record of request bodies) and add up the total phase time. Expect
+    at most 5 failed requests per model over 10 minutes, with growing gaps (about 54 s, 86 s,
+    150 s (at least about 130 s), ... and never under the pause of 30 s, 60 s, 120 s, ... up to 10 minutes; a request goes
+    out only in a phase after its pause ends, so a gap can run longer), against about 12 per model
+    at roughly 50 s spacing on `main` (#5026), while the Ollama eviction keeps happening about once
+    per 30 s. A render that ran under about 280 s of wall time with fewer than 3 failed requests per model is too short to tell this build from `main` (which fails at about 10 s, 63 s, 116 s, 169 s, 222 s and 275 s): run it again for longer. At 280 s or more, fewer than 3 failed requests per model means the requests are not being sent (for example the endpoint was skipped: check its GPU binding and settings) or the build is wrong. That is a setup problem or a failure, not a reason to run longer; record it. A `loading anyway, as before` line from a phase that skipped both models (for example one
+    whose re-check after the Ollama eviction was refused) names the endpoint with "its unload
+    requests failed recently, so Castwright did not send them again this time"; if the render prints
+    no such line, record that. Failed lines per model: ___ Gaps: ___ Wall time: ___ Total phase time: ___
+    Ollama reload timestamps: ___ Result:
 
 Run by / date / SHA:
 
