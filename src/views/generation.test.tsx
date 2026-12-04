@@ -3786,6 +3786,22 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
     expect(store2.getState().chapters.analysisGapById?.[1]).toBeUndefined();
   });
 
+  /* #5145 - the Include flow's refusal also names the chapter to re-analyse: it gets the gap note
+     (and a Re-analyse), and the include is rolled back. */
+  it('a chapter_analysis_mismatch refusal of an Include puts the gap note on the named chapter', async () => {
+    const sentence =
+      'The saved analysis of chapter 2 ("Chapter 2") does not match its text. Re-analyse that chapter from the Generate screen to rebuild it.';
+    const store = makeIncludeStore();
+    runAnalysisForChaptersSpy.mockRejectedValueOnce(
+      Object.assign(new AnalysisError(sentence, 'chapter_analysis_mismatch'), { chapterId: 2 }),
+    );
+    renderInclude(store);
+    fireEvent.click(await screen.findByRole('button', { name: /\+ Include in book/i }));
+    await waitFor(() => expect(store.getState().chapters.analysisGapById?.[2]).toEqual({ message: sentence }));
+    expect(store.getState().chapters.analysisGapById?.[3]).toBeUndefined();
+    expect(setChapterExcludedSpy).toHaveBeenLastCalledWith('b1', 3, true);
+  });
+
   /* #3435 - `cast_incomplete` is a soft stop (a chapter outside this batch, or
      the target's own cast, still has no cast): the row shows the server's
      message, an Include is rolled back as for any failed include, and no
