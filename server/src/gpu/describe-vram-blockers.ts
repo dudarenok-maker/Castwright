@@ -55,8 +55,9 @@ export interface VramBlocker {
 export interface VramBlockerHealth {
   /** #5000 — Coqui XTTS residency. Named again by owner decision: the refusal
       is reachable while Coqui is in use or was used in the last 30 seconds.
-      During a render or repair (`generationActive`) the remedy is to wait, so
-      nobody is told to stop a live render. */
+      During a render or repair (`generationActive`) the remedy is to wait (unless the
+      refused op is that render's or repair's own Coqui synth, see `blockedEngine`),
+      so nobody is told to stop a live render. */
   coquiLoaded?: boolean;
   /** #5000 — Coqui's device family from the sidecar's device map. 'cpu' means
       it holds no VRAM and is not listed (as Kokoro, #4066); absent/unknown is
