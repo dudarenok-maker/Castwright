@@ -153,7 +153,7 @@ The bulk design job has only ever been run to 2 of 12 characters on the box, bec
 - VRAM headroom holds for the whole 12-character run (VoiceDesign 1.7B beside a resident Ollama is the plan-108 OOM): no CUDA out-of-memory error, and `committed_mb` stays within its 47.58 GB ceiling to the terminal state. `vram_reserved_mb` has no stated bound: record its readings across the run. The 2026-09-06 reading covered only 2 characters.
 - A second-tab single "Design & preview" request against a sibling book's character, sent while the bulk job holds the GPU, serialises correctly and then resolves with a result or a visible error. The 2026-09-06 attempt never resolved, with no error and no toast.
 - Rows flip: each character's cast row flips to "Designed" as the run designs it.
-- Designed voices survive an attempted re-analysis: once the run has designed voices, an attempted re-analysis of the book answers 409 and the designed voices survive it.
+- Designed voices survive an attempted re-analysis: while the run is live, an attempted re-analysis of the book answers HTTP 409 with code `design_in_progress` and the designed voices survive; after the run has ended, a re-analysis is accepted and every designed voice is still there.
 
 **Proven so far:** 2026-09-06, the pill survived a hard reload mid-run (the client re-subscribed to the live job), and VRAM headroom held (`committed_mb` 8.4 to 18.8 GB against a 47.58 GB ceiling, `vram_reserved_mb` never above about 5.8 GB), but only across 2 characters. The concurrent request showed correct GPU fairness (`inflight_synth` never above 1) (`onbox-mechanical-batch1-results/step-2-a6-a7.md`).
 

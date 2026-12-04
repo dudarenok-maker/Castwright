@@ -3259,7 +3259,8 @@ function analysisRefusalFromBody(status: number, body: string, codes: readonly s
   const { error, message, code } = (parsed ?? {}) as { error?: unknown; message?: unknown; code?: unknown };
   /* #3829 - the restructure routes' shape: the curated sentence is in `error`, the code in `code`. */
   /* #3436 - `book_busy` (the book is rendering) carries the same shape. */
-  if ((code === 'hints_out_of_sync' || code === 'book_busy') && typeof error === 'string' && error) {
+  /* #5001 - so does `design_in_progress` (a "Design full cast" run is live for the book). */
+  if ((code === 'hints_out_of_sync' || code === 'book_busy' || code === 'design_in_progress') && typeof error === 'string' && error) {
     return new AnalysisError(error, code);
   }
   if (typeof error !== 'string' || !codes.includes(error)) return null;
