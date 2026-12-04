@@ -383,19 +383,8 @@ async function withInstantCensus(fn) {
   }
 }
 
-// Castwright#3361 behavioural pair. Both measure the span the hanging step was
-// ALIVE for (first heartbeat -> last heartbeat, written by the fixture itself),
-// not the `[timeout] ... after Ns` figure: that one also contains taskkill plus
-// a synchronous runCensus (a PowerShell CIM spawn, 0.8-3.5s measured on a real
-// one), which is variance unrelated to the budget under test. withInstantCensus
-// stubs that spawn in this helper, so the figure no longer includes census time
-// here. The fixture keeps beating until killTreeFn lands, so the span ends at
-// the kill, not when the budget fires: it excludes the census but still includes
-// taskkill latency (a few hundred ms), which the tolerances allow for. The span
-// is only returned when the log shows the budget ended the
-// step (a fixture that exits on its own would otherwise be measured as a cut),
-// and the fixture's largest heartbeat gap rides along for failure messages.
-export async function runHangingStepSpanMs(extraEnv) {
+// A throwaway repo whose `test` step hangs and appends a heartbeat every 100 ms.
+function makeBeatingStepFixture() {
   const dir = makeGitFixture();
   writeHangingFixture(dir, 'test'); // vitest-backed name => affectedByContention
   writeFileSync(
@@ -412,6 +401,23 @@ export async function runHangingStepSpanMs(extraEnv) {
   );
   gitAt(dir, ['add', '.']);
   gitAt(dir, ['commit', '-q', '-m', 'fixture']);
+  return dir;
+}
+
+// Castwright#3361 behavioural pair. Both measure the span the hanging step was
+// ALIVE for (first heartbeat -> last heartbeat, written by the fixture itself),
+// not the `[timeout] ... after Ns` figure: that one also contains taskkill plus
+// a synchronous runCensus (a PowerShell CIM spawn, 0.8-3.5s measured on a real
+// one), which is variance unrelated to the budget under test. withInstantCensus
+// stubs that spawn in this helper, so the figure no longer includes census time
+// here. The fixture keeps beating until killTreeFn lands, so the span ends at
+// the kill, not when the budget fires: it excludes the census but still includes
+// taskkill latency (a few hundred ms), which the tolerances allow for. The span
+// is only returned when the log shows the budget ended the
+// step (a fixture that exits on its own would otherwise be measured as a cut),
+// and the fixture's largest heartbeat gap rides along for failure messages.
+export async function runHangingStepSpanMs(extraEnv) {
+  const dir = makeBeatingStepFixture();
   const originalLog = console.log;
   let runLoggedAt = null;
   const logs = [];
@@ -464,6 +470,94 @@ export async function runHangingStepSpanMs(extraEnv) {
     'the hanging fixture outlived the step kill: beat.txt kept growing after the step ended',
   );
   return { spanMs: last - runLoggedAt, maxGapMs: maxGap };
+}
+
+// A backstop against a step that never starts (npm/node startup), not a
+// performance bound.
+const FIRST_BEAT_BACKSTOP_MS = 120_000;
+
+// #4983: reads the per-step budget runPipeline actually applied, from the delay
+// of the timer runStepProcess arms for its real `npm run test` child, instead of
+// inferring it from how long the child stayed alive. That timer is held, and
+// fired as soon as the fixture has beaten once, so npm/node startup under load
+// can neither use up the budget nor stretch a measurement. Only the budget timer
+// is held: it is the first setTimeout after the spawn, armed synchronously. The
+// delay is what is left of the budget after the spawn call returned.
+export async function runHangingStepAppliedBudgetMs(extraEnv) {
+  const dir = makeBeatingStepFixture();
+  const beatPath = join(dir, 'beat.txt');
+  const readBeats = () => (existsSync(beatPath) ? readFileSync(beatPath, 'utf8') : '');
+  const realSpawn = childProcess.spawn;
+  const realSetTimeout = globalThis.setTimeout;
+  let child = null;
+  let budget = null;
+  childProcess.spawn = (cmd, ...rest) => {
+    const spawned = realSpawn(cmd, ...rest);
+    if (cmd === 'npm' && child === null) {
+      child = spawned;
+      globalThis.setTimeout = (fire, delayMs) => {
+        globalThis.setTimeout = realSetTimeout;
+        budget = { fire, delayMs };
+        return { unref() {} };
+      };
+    }
+    return spawned;
+  };
+  syncBuiltinESMExports();
+  const originalLog = console.log;
+  const logs = [];
+  console.log = (...args) => {
+    logs.push(args.map(String).join(' '));
+  };
+  let settled = false;
+  let run = null;
+  try {
+    run = withInstantCensus(() =>
+      runPipeline({
+        argv: ['--steps', 'test'],
+        cwd: dir,
+        env: { ...scrubGitEnvForThrowawayRepo(process.env), SKIP_CONTENTION_CHECK: '1', ...extraEnv },
+      }),
+    );
+    const markSettled = () => {
+      settled = true;
+    };
+    run.then(markSettled, markSettled);
+    const giveUpAt = Date.now() + FIRST_BEAT_BACKSTOP_MS;
+    while (!readBeats().includes('\n')) {
+      assert.ok(!settled, `the run ended before the hanging step's first heartbeat\ncaptured logs:\n${logs.join('\n')}`);
+      assert.ok(Date.now() < giveUpAt, `no heartbeat from the hanging step within ${FIRST_BEAT_BACKSTOP_MS}ms`);
+      await new Promise((r) => realSetTimeout(r, 50));
+    }
+    assert.ok(budget, 'runPipeline armed no budget timer right after spawning the step');
+    budget.fire();
+    const code = await run;
+    assert.notEqual(code, 0, 'the hanging step must time out, not pass');
+  } catch (e) {
+    // The budget timer is held, so nothing else will end the step on this path.
+    if (child && !settled) {
+      _internals.killStepChildTree(child);
+      await run?.catch(() => {});
+    }
+    throw e;
+  } finally {
+    console.log = originalLog;
+    globalThis.setTimeout = realSetTimeout;
+    childProcess.spawn = realSpawn;
+    syncBuiltinESMExports();
+  }
+  assert.ok(
+    logs.some((l) => l.startsWith('[timeout] test')),
+    `expected the budget (not the fixture) to end the step -- no [timeout] test line, got:\n${logs.join('\n')}`,
+  );
+  const beatText = readBeats();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(
+    readBeats().length,
+    beatText.length,
+    'the hanging fixture outlived the step kill: beat.txt kept growing after the step ended',
+  );
+  return budget.delayMs;
 }
 
 // Strip ambient GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE/GIT_PREFIX (and anything
