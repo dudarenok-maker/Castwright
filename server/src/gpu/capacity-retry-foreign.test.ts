@@ -1307,3 +1307,35 @@ describe('a successful unload is a flat 30 s back-off and clears the failure str
     expect(w.lever).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('a call whose own re-check is refused logs for itself (#4995 review pass 3)', () => {
+  it('two operations sharing a phase that frees room for only one: the larger one logs the load-on-top, the admitted one does not', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const lever = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      return { attempted: 1, unloaded: 1 };
+    });
+    let freed = false;
+    const read = async () => [dev(0, freed ? 3_000 : 500)];
+    const freeing = async () => {
+      const r = await lever();
+      freed = true;
+      return r;
+    };
+    // The small op fits once the model is gone; the large one is still refused advisorily and ends in step 4.
+    const small = withCapacityRetry(
+      async (_s?: AbortSignal, h?: Record<string, string>) => (!h || freed ? ok() : foreign()),
+      opts({ evictEndpointsForeign: freeing, capacityProbe: { read }, engine: 'kokoro' }),
+    );
+    const large = withCapacityRetry(
+      async (_s?: AbortSignal, h?: Record<string, string>) => (!h ? ok() : foreign()),
+      opts({ evictEndpointsForeign: freeing, capacityProbe: { read }, engine: 'qwen' }),
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    await Promise.all([small, large]);
+    const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('held outside Castwright'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('[gpu] qwen on cuda:0');
+  });
+});

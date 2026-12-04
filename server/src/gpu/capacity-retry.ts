@@ -582,6 +582,9 @@ export async function withCapacityRetry(
       evictEndpointsOnDevice(deviceKey, { loggedBusy, attemptedEndpoints, endpointOutcomes, outsideUsage: { allowAny }, limits }));
   let foreignOptIn = true;
   let reverifyK: string | null = null;
+  /* This call's own re-check after an unload was refused: it is about to load on top of a full card, whatever
+     another call's re-check said, so it logs for itself (step 4). */
+  let recheckRefused = false;
   let lastAllowAny = false;
   let phaseDeadline: number | null = null;
   let outsideOllamaDone = false;
@@ -725,7 +728,10 @@ export async function withCapacityRetry(
         return response;
       }
       lastNoCap = noCap;
-      if (verifying) settleBackoff(verifying, false, now());
+      if (verifying) {
+        recheckRefused = true;
+        settleBackoff(verifying, false, now());
+      }
 
       /* Probe mode never reaches the ordinary loop below: nothing here may evict, wait or retry for a
          refusal that is not the advisory one (an old sidecar would have done a real load). */
@@ -748,9 +754,10 @@ export async function withCapacityRetry(
           continue; // re-post, still opted in
         }
         foreignOptIn = false;
-        /* One log per card per back-off, however many concurrent calls reach step 4 together. */
+        /* One log per card per back-off, however many concurrent calls reach step 4 together; plus one for a call
+           whose own re-check was refused although another call's settled the phase as successful. */
         const backoff = foreignBackoff.get(noCap.deviceKey);
-        if (!backoff?.logged) {
+        if (!backoff?.logged || recheckRefused) {
           if (backoff) backoff.logged = true;
           /* Notes name only endpoints this path considered (pinned to K; `any` only when it was allowed),
              so an endpoint it deliberately left alone is never described as failed. A throw drops them. */
