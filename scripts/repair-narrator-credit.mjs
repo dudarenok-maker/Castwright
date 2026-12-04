@@ -21,19 +21,20 @@
  * disk. Pass --apply to write each changed state.json (a .bak is written first).
  *
  * Env:
- *   BASE                 workspace root (overrides everything)
- *   AUDIOBOOK_WORKSPACE  workspace root (same default the server uses)
- *   default              <home>/AudiobookWorkspace
+ *   Workspace (shared rule, scripts/lib/resolve-workspace.mjs): WORKSPACE_DIR (then BASE / AUDIOBOOK_WORKSPACE) set in the
+ *   shell for THIS run is explicit and wins (a relative one resolves against the cwd). Otherwise it
+ *   resolves like the server: the folder saved in Settings, then WORKSPACE_DIR in server/.env, then
+ *   ../castwright-workspace. A WORKSPACE_DIR that only comes from server/.env is not explicit.
  *
  * Usage:
  *   node scripts/repair-narrator-credit.mjs            # dry run
  *   node scripts/repair-narrator-credit.mjs --apply    # write
- *   BASE="C:/AudiobookWorkspace" node scripts/repair-narrator-credit.mjs --apply
+ *   BASE="D:/books-lib" node scripts/repair-narrator-credit.mjs --apply
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
 
 // ---------------------------------------------------------------------------
@@ -101,10 +102,7 @@ function findAudiobookDirs(root) {
 export async function main(argv = process.argv.slice(2), booksRootOverride) {
   const APPLY = argv.includes('--apply');
 
-  const BASE =
-    (process.env.BASE && path.resolve(process.env.BASE)) ||
-    (process.env.AUDIOBOOK_WORKSPACE && path.resolve(process.env.AUDIOBOOK_WORKSPACE)) ||
-    path.join(os.homedir(), 'AudiobookWorkspace');
+  const BASE = resolveWorkspaceRoot({ explicitEnvKeys: ['BASE', 'AUDIOBOOK_WORKSPACE'] });
 
   const BOOKS_ROOT = booksRootOverride ?? path.join(BASE, 'books');
 

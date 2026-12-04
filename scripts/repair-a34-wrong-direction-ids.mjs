@@ -113,9 +113,10 @@
  * least one confirmed `repairs` entry.
  *
  * Env:
- *   BASE / WORKSPACE_DIR / AUDIOBOOK_WORKSPACE   workspace root (same
- *     fallback chain as every other repair script here); default
- *     `<home>/AudiobookWorkspace`.
+ *   Workspace (shared rule, scripts/lib/resolve-workspace.mjs): WORKSPACE_DIR / BASE /
+ *     AUDIOBOOK_WORKSPACE set in the shell for THIS run is explicit and wins (a relative one
+ *     resolves against the cwd). Otherwise it resolves like the server: the folder saved in
+ *     Settings, then WORKSPACE_DIR in server/.env, then ../castwright-workspace.
  *   PORT             loopback port the --apply liveness probe checks
  *                     (default 8080).
  *   LAN_HTTPS_PORT   LAN HTTPS port the --apply liveness probe ALSO checks
@@ -146,9 +147,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 import {
   collectBooks,
   collectBakNameEntries,
@@ -376,12 +377,7 @@ export function planWorkspaceRepairs(bookInputs, deps = { normaliseForMatch }) {
 // ---------------------------------------------------------------------------
 
 function resolveWorkspaceDir() {
-  return (
-    (process.env.BASE && path.resolve(process.env.BASE)) ||
-    (process.env.WORKSPACE_DIR && path.resolve(process.env.WORKSPACE_DIR)) ||
-    (process.env.AUDIOBOOK_WORKSPACE && path.resolve(process.env.AUDIOBOOK_WORKSPACE)) ||
-    path.join(os.homedir(), 'AudiobookWorkspace')
-  );
+  return resolveWorkspaceRoot({ explicitEnvKeys: ['BASE', 'AUDIOBOOK_WORKSPACE'] });
 }
 
 const readJsonSync = (p) => {
@@ -650,9 +646,9 @@ export async function main(argv = process.argv.slice(2), workspaceDirOverride) {
   if (shouldRefuseApplyForEmptyScan(apply, books.length)) {
     console.error(
       `\nRefusing --apply: 0 books found at workspace (${workspaceDir}). This usually means ` +
-        `WORKSPACE_DIR is wrong — this script does not read server/.env, so a bare invocation ` +
-        `defaults to <home>/AudiobookWorkspace, which may not be where the real workspace lives. ` +
-        `Point WORKSPACE_DIR (or BASE/AUDIOBOOK_WORKSPACE) at the real workspace root and re-run.`,
+        `the workspace folder is wrong (a saved Settings folder, WORKSPACE_DIR in server/.env, or a ` +
+        `BASE / WORKSPACE_DIR / AUDIOBOOK_WORKSPACE set in this shell). Point one of them at the real ` +
+        `workspace root and re-run.`,
     );
     process.exitCode = 1;
     return;

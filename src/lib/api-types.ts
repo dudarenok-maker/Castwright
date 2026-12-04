@@ -4462,7 +4462,7 @@ export interface components {
              * @description Where WORKSPACE_ROOT was resolved from. `override` when
              *     user-settings.json's workspaceDirOverride was used at boot,
              *     `env` when WORKSPACE_DIR was, `default` when the built-in
-             *     `../audiobook-workspace` fallback applied.
+             *     `../castwright-workspace` fallback applied.
              * @enum {string}
              */
             readonly workspaceSource: "env" | "default" | "override";

@@ -681,11 +681,15 @@ export const STEPS = [
       // at RUNTIME as source pins (log-utils.Tests.ps1, sidecar-sweep-port
       // .Tests.ps1) with no module-graph edge, so a diff touching only one
       // of them printed test:scripts [cached] / skipped it on CI.
+      // run-golden-tests.ps1 (#5007 review): golden-bless-pytest-args.Tests.ps1
+      // reads it at RUNTIME as a source pin and run-golden-tests.Tests.ps1 runs
+      // it; same no-module-graph-edge shape as the two entries above.
       extraFiles: [
         'scripts/tests/run.ps1',
         'scripts/run-powershell.mjs',
         'scripts/start-app.ps1',
         'scripts/stop-app.ps1',
+        'server/tts-sidecar/run-golden-tests.ps1',
       ],
       includeLockfiles: ['root'],
     },
