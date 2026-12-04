@@ -239,7 +239,7 @@ describe('#5026 replay through the default restricted endpoint lever', () => {
 
     /* (b) Stalled time is the hanging POSTs from (a), 2 models x 5 x 10 s = 100 s, plus OUTSIDE_WAIT_MS (3 s) in each
        Ollama phase. A phase is that 3 s at least and is followed by FOREIGN_BACKOFF_BASE_MS (30 s) with no phase,
-       so at most floor(600 / 33) + 1 = 19 start in 600 s: 57 s. Total 157 s (243 s before the fix). */
+       so at most floor(600 / 33) + 1 = 19 start in 600 s: 57 s. Total 157 s (276 s with the pause skip disabled). */
     const maxPhases = Math.floor(TOTAL_MS / (OUTSIDE_WAIT_MS + FOREIGN_BACKOFF_BASE_MS)) + 1;
     const maxStalledMs = MODELS.length * maxPostsPerModel * ENDPOINT_UNLOAD_TIMEOUT_MS + maxPhases * OUTSIDE_WAIT_MS;
     expect.soft(stalledMs, 'ms stalled in the outside-usage phase').toBeLessThanOrEqual(maxStalledMs);
