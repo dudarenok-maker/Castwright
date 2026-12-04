@@ -81,7 +81,13 @@ import {
 import { classifyAnalysisFailure } from './failure-taxonomy.js';
 import { preparePersonaBatch } from '../tts/persona-gpu-plan.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
-import { markDesignBusy, clearDesignBusy, isAnalysisBusy, isDesignBusy } from '../tts/design-lock.js';
+import {
+  markDesignBusy,
+  clearDesignBusy,
+  designBusyKind,
+  isAnalysisBusy,
+  isDesignBusy,
+} from '../tts/design-lock.js';
 import { ensureSidecarEngineReady } from '../tts/ensure-sidecar-loaded.js';
 
 type DesignScope = 'bases' | 'variants' | 'both';
@@ -886,6 +892,19 @@ async function runDesignJob(
   });
 }
 
+/** #5154 — runs a design request with a slot for the claim it holds. A claim still in the slot when
+    `fn` settles (an early return or a throw before the job took it over) is released. */
+async function releasingDesignClaim<T>(
+  fn: (claim: { bookDir: string | null }) => Promise<T>,
+): Promise<T> {
+  const claim: { bookDir: string | null } = { bookDir: null };
+  try {
+    return await fn(claim);
+  } finally {
+    if (claim.bookDir !== null) clearDesignBusy(claim.bookDir);
+  }
+}
+
 castDesignRouter.post('/:bookId/cast/design', async (req: Request, res: Response) => {
   const { bookId } = req.params;
   const body = (req.body ?? {}) as {
@@ -926,7 +945,7 @@ castDesignRouter.post('/:bookId/cast/design', async (req: Request, res: Response
      yet and the failure is a plain JSON status. */
   let registered;
   try {
-    registered = await runBookJob(bookId, 'design', async (located) => {
+    registered = await runBookJob(bookId, 'design', (located) => releasingDesignClaim(async (claim) => {
   const { bookDir } = located;
 
   const existing = inFlightByBook.get(bookId);
@@ -945,7 +964,9 @@ castDesignRouter.post('/:bookId/cast/design', async (req: Request, res: Response
     if (isDesignBusy(bookDir)) {
       return res.status(409).json({
         error:
-          'A single voice design is in progress for this book. Wait for it to finish before designing the full cast.',
+          designBusyKind(bookDir) === 'single'
+            ? 'A single voice design is in progress for this book. Wait for it to finish before designing the full cast.'
+            : 'A "Design full cast" run is already in progress for this book.',
       });
     }
     if (!isTtsModelKey(body.modelKey)) {
@@ -954,6 +975,11 @@ castDesignRouter.post('/:bookId/cast/design', async (req: Request, res: Response
         .json({ error: `modelKey must be one of: ${Object.keys(TTS_MODEL_LABELS).join(', ')}` });
     }
     modelKey = body.modelKey;
+    /* #5154 -- claim before awaiting: taken in the same synchronous span as the busy checks, so no
+       analysis or design start can pass its own check while this one is still preparing. The job's
+       `endJob` clears it; until the job takes it over, `releasingDesignClaim` does. */
+    markDesignBusy(bookDir, 'bulk');
+    claim.bookDir = bookDir;
     /* #3713 -- a start decides, once: a job that would write a repaired series-mate is refused (409,
        before any job or stream exists) unless the request carries the current repair epoch, so a running
        job never reports a skip and re-attaching to one checks nothing. */
@@ -1048,7 +1074,7 @@ castDesignRouter.post('/:bookId/cast/design', async (req: Request, res: Response
     currentName: null,
   };
   inFlightByBook.set(bookId, job);
-  markDesignBusy(bookDir);
+  claim.bookDir = null; // the job owns the claim now
   const subscriber: DesignSubscriber = { send, res, keepAlive };
   job.subscribers.add(subscriber);
   res.on('close', () => {
@@ -1106,7 +1132,7 @@ castDesignRouter.post('/:bookId/cast/design', async (req: Request, res: Response
       });
     }
   });
-    });
+    }));
   } catch (e) {
     console.error('[cast-design] job registration failed', e);
     return res.status(500).json({ error: requestFailureMessage(e, 'Could not start the cast design.') });
