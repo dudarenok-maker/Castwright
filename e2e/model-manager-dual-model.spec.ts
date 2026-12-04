@@ -70,6 +70,32 @@ test.describe('Model Manager — dual-model TTS flag', () => {
 
     await expect(checkbox).toBeChecked();
   });
+
+  /* #2639 — a chosen voice engine URL can be saved and then cleared again by
+     blanking the field. Mock mode keeps settings in memory, so no reload. */
+  test('the Voice engine URL saves a choice and clears it by saving blank', async ({ page }) => {
+    await page.goto('/#/models');
+    await waitForRouteReady(page);
+
+    const field = page.getByTestId('account-sidecar-url');
+    const save = page.getByRole('button', { name: /save changes/i });
+
+    await field.fill('http://localhost:9000');
+    await save.click();
+    await expect(field).toHaveValue('http://localhost:9000/');
+
+    await field.fill('');
+    await save.click();
+    await expect
+      .poll(async () => {
+        const s = await readAccountSlice(page);
+        return s.sidecarUrl;
+      })
+      .toBeNull();
+    await expect(page.getByTestId('sidecar-url-invalid')).toHaveCount(0);
+    await expect(field).toHaveValue('');
+    await expect(field).toHaveAttribute('placeholder', /^Automatic \(/);
+  });
 });
 
 test.describe('Model Manager — Qwen install (per-row)', () => {

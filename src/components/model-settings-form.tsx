@@ -211,10 +211,10 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
 
   /* srv-21 — block Save on a sidecar URL that isn't an http(s) private/loopback
      host (prevents pointing the server's outbound fetches at an arbitrary
-     remote). #2639 task 2 — a blank value is the real "not chosen" state:
-     not an invalid URL, and Save sends it as `null`. (Until the server half
-     of #2639 lands, the unchanged settings schema still answers 400 to a
-     `null` save, exactly as it 400s an empty string today.) */
+     remote). #2639 — blank is a valid state meaning "not chosen": Save sends it
+     as `null`, which clears any stored choice. The resolved address is only
+     ever the input's hint, never its value: every save sends this field, so a
+     prefilled value would turn an unrelated save into a choice. */
   const sidecarUrlInvalid = sidecarUrl.trim() !== '' && !isPrivateHostUrl(sidecarUrl);
 
   const dirty = useMemo(() => {
@@ -451,13 +451,15 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
       <SettingsSection group={GROUP_SERVER_CONFIG} overriddenCount={0}>
         <FieldRow
           label="Voice engine URL"
-          sublabel="Voice engine endpoint used to generate speech. Defaults to the voice engine bundled with this app. Only change this if you're pointing at a different voice engine — do not leave it blank; an empty value fails validation and discards the whole save."
+          sublabel="Voice engine endpoint used to generate speech. Leave blank to use the voice engine bundled with this app. Only fill this in if you're pointing at a different voice engine."
         >
           <input
             type="text"
             value={sidecarUrl}
             onChange={(e) => setSidecarUrl(e.target.value)}
-            placeholder="http://localhost:9000"
+            placeholder={
+              account.resolvedSidecarUrl ? `Automatic (${account.resolvedSidecarUrl})` : ''
+            }
             data-testid="account-sidecar-url"
             className="w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink focus:outline-hidden focus:ring-2 focus:ring-magenta/30"
           />
