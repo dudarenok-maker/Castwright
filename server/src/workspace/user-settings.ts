@@ -1441,9 +1441,10 @@ async function performUserSettingsRead(): Promise<UserSettings> {
   // The migrations, the endpoint drop and the schema parse: one derivation, shared
   // with primeUserSettingsCacheReadOnly. The write-back and the archive stay here, in the same order as before.
   const { settings, migrated, dropped } = deriveSettingsFromRaw(raw, new Date());
-  /* Not for a strand (I3): under a live marker the stamp is STAMP_FORCE_REREAD, so a
-     later read migrates once the sibling is done; under a dead one the strand
-     write-back above already wrote `migrated`. */
+  /* Not for a strand (I3): on a stranded read main must not be written under a live
+     sibling marker (the stamp is STAMP_FORCE_REREAD, so a later read migrates once
+     the sibling is done). When the marker is dead, the strand write-back above
+     already wrote `migrated`, so a second write would be redundant. */
   if (migrated !== raw && !stranded) {
     await writeJsonAtomic(USER_SETTINGS_PATH, migrated, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } }).catch(
       (err) => {
