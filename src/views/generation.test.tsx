@@ -7,6 +7,8 @@ import { Provider } from 'react-redux';
 import { MemoryRouter, Outlet, Routes, Route, useNavigate } from 'react-router';
 import { chaptersSlice, STALL_THRESHOLD_MS } from '../store/chapters-slice';
 import { manuscriptSlice } from '../store/manuscript-slice';
+import { loadedBookSlice } from '../store/loaded-book-slice';
+import { loadedPair } from '../store/loaded-book-slice.test-helpers';
 import { uiSlice, uiActions } from '../store/ui-slice';
 import { RESTRUCTURING_REASON } from '../store/restructure-lock';
 import { changeLogSlice } from '../store/change-log-slice';
@@ -212,6 +214,7 @@ function makeStore() {
       ui: uiSlice.reducer,
       chapters: chaptersSlice.reducer,
       manuscript: manuscriptSlice.reducer,
+      loadedBook: loadedBookSlice.reducer,
       changeLog: changeLogSlice.reducer,
       cast: castSlice.reducer,
       library: librarySlice.reducer,
@@ -587,6 +590,7 @@ describe('GenerationView — #3440 step 4: aliased sentences join drifted attrib
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -704,6 +708,7 @@ describe('GenerationView — counters exclude ignored chapters (regression)', ()
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -761,6 +766,7 @@ describe('GenerationView — counters exclude ignored chapters (regression)', ()
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -813,6 +819,7 @@ describe('GenerationView — counters exclude ignored chapters (regression)', ()
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -865,6 +872,7 @@ describe('GenerationView — counters exclude ignored chapters (regression)', ()
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -919,6 +927,7 @@ describe('GenerationView — counters exclude ignored chapters (regression)', ()
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -979,6 +988,7 @@ describe('GenerationView — early-tick render guards (regression)', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1093,6 +1103,7 @@ describe('GenerationView — per-character progress is derived from the manuscri
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1190,6 +1201,7 @@ describe('GenerationView — heartbeat / stalled state', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1259,6 +1271,7 @@ describe('GenerationView — activity sidebar', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1426,6 +1439,7 @@ describe('GenerationView — header action once the run is complete', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1483,6 +1497,7 @@ describe('GenerationView — header action once the run is complete', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1672,6 +1687,7 @@ describe('GenerationView — engine drift detection (plan 35)', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1843,6 +1859,7 @@ describe('GenerationView — reassignment staleness caption (Bug 2)', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1921,6 +1938,7 @@ describe('GenerationView — precise reassignment staleness via render map (#650
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -1997,6 +2015,7 @@ describe('GenerationView — precise reassignment staleness via render map (#650
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -2063,6 +2082,7 @@ describe('GenerationView — precise text-edit staleness via render text map (#1
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -2151,6 +2171,7 @@ describe('GenerationView — precise instruct-edit staleness via render instruct
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -2232,6 +2253,7 @@ describe('GenerationView — bulk Regenerate all drifted (plan 35 follow-up)', (
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -2464,17 +2486,21 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
     activeStream,
     withMiddleware,
     chapters = [chapter1, chapter2, ch3Excluded],
+    preloadedState,
   }: {
     selectedModel?: string;
     activeStream?: { bookId: string; modelKey: string };
     withMiddleware?: boolean;
     chapters?: Chapter[];
+    /** Take this state as it is: none of the seeding below runs. */
+    preloadedState?: object;
   } = {}) {
     const store = configureStore({
       reducer: {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -2484,7 +2510,10 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
         notifications: notificationsSlice.reducer,
       },
       middleware: (g) => (withMiddleware ? g().concat(analysisStreamMiddleware) : g()),
+      /* Cast so the option does not take over the store's state type. */
+      preloadedState: preloadedState as undefined,
     });
+    if (preloadedState) return store;
     store.dispatch(chaptersSlice.actions.setChapters(chapters));
     store.dispatch(chaptersSlice.actions.setCurrentBookId('b1'));
     /* Order matters: hydrateFromAnalysis FIRST while manuscriptId is
@@ -5062,6 +5091,42 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
       expect(s.manuscript.sentences.some((x) => x.id === 51)).toBe(true);
       expect(s.chapters.analysisGapById?.[1]).toBeUndefined();
     });
+
+    /* #3519 — the reverse of P4a: the stage names A again while the pair still
+       names B (B's read landed, A's re-read has not). The pair decides, so the
+       result is skipped whatever the stage says. */
+    it('a Re-analyse result with the stage back on A while the pair names B is skipped', async () => {
+      const store = makeIncludeStore();
+      const { run, view, opts } = await startReanalyse(store);
+      view.unmount();
+      openBookB(store, true);
+      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+      expect(store.getState().loadedBook).toEqual(
+        loadedPair({ bookId: 'b2', manuscriptId: 'm2' }),
+      );
+      const before = bookView(store);
+      act(() => opts.onCastUpdate?.({ characters: [villain] }));
+      await act(async () => run.resolve(subsetResponse));
+      await flush();
+      expect(bookView(store)).toEqual(before);
+    });
+  });
+
+  /* #3519 — redux-persist restores the manuscript slice's ids before any read,
+     while the pair is still null: the view takes its manuscript from the pair,
+     so it names none yet. */
+  it('Re-analyse starts no run while only the restored manuscript slice names a manuscript', async () => {
+    const hydrated = makeIncludeStore().getState();
+    const store = makeIncludeStore({
+      preloadedState: { ...hydrated, loadedBook: loadedPair({}) },
+    });
+    expect(store.getState().manuscript.manuscriptId).toBe('m1');
+    renderInclude(store);
+    fireEvent.click(screen.getByTestId('chapter-row-1-reanalyse'));
+    fireEvent.click(await screen.findByRole('button', { name: /Re-analyse chapter/i }));
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(runAnalysisForChaptersSpy).not.toHaveBeenCalled();
+    expect(store.getState().analysis.activeStream).toBeNull();
   });
 });
 
@@ -5135,6 +5200,7 @@ describe('GenerationView — stuck-queued escape hatch + generated-time (side: s
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -5246,6 +5312,7 @@ describe('GenerationView — Resume generation button (fe-17)', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -5405,6 +5472,7 @@ describe('GenerationView — srv-27 advisory QA badge', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -5495,6 +5563,7 @@ describe('GenerationView — fe-29 More-help deep-link', () => {
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,
@@ -5639,6 +5708,7 @@ describe('GenerationView — runtime so far ignores excluded chapters (#3919)', 
         ui: uiSlice.reducer,
         chapters: chaptersSlice.reducer,
         manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
         changeLog: changeLogSlice.reducer,
         cast: castSlice.reducer,
         library: librarySlice.reducer,

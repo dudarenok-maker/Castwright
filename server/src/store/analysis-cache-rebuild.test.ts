@@ -104,6 +104,136 @@ describe('rebuildCacheFromEdits', () => {
     expect(cache.chapters).toEqual({});
   });
 
+  it('#3506 replace mode with a remap and zero sentences carries the records instead of clearing', async () => {
+    /* A book paused before any Phase 1 roll: a cast per chapter, no takes. */
+    const cast = (id: string) => [{ id, name: id, role: 'minor', color: '#fff' }];
+    await saveAnalysisCache(manuscriptId, {
+      chapters: {},
+      chapterCast: { 1: cast('a'), 2: cast('b'), 3: cast('c') },
+      castDurations: { 1: 11, 2: 12, 3: 13 },
+    });
+    writeFileSync(editsPath, JSON.stringify({ sentences: [] }));
+
+    /* A reorder [3, 1, 2], with new chapter 1 (old 3) reset as a merge would. */
+    await rebuildCacheFromEdits(manuscriptId, editsPath, {
+      mode: 'replace',
+      remap: {
+        idMap: new Map([
+          [1, 2],
+          [2, 3],
+          [3, 1],
+        ]),
+        resetNewIds: new Set([1]),
+      },
+    });
+    const cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapters).toEqual({});
+    expect(cache.chapterCast).toEqual({ 2: cast('a'), 3: cast('b') });
+    expect(cache.castDurations).toEqual({ 2: 11, 3: 12 });
+    expect(cache.pendingAttributionChapterIds).toEqual([1]);
+  });
+
+  it('#3506 replace mode with a remap and zero sentences leaves an absent cache absent', async () => {
+    writeFileSync(editsPath, JSON.stringify({ sentences: [] }));
+    await rebuildCacheFromEdits(manuscriptId, editsPath, {
+      mode: 'replace',
+      remap: { idMap: new Map([[1, 1]]), resetNewIds: new Set([1]) },
+    });
+    expect(existsSync(cachePath(manuscriptId))).toBe(false);
+  });
+
+  /* #3507 + #3506 — a restructure passes both: the remap moves the chapter-keyed records and a
+     no-text chapter's `[]` take follows its chapter, in the same op, once per nonce. */
+  it('#3507 a remap with carryNoText keeps the no-text [] take under its new id, with and without sentences', async () => {
+    const cast = (id: string) => [{ id, name: id, role: 'minor', color: '#fff' }];
+    /* Chapter 1 has text, 2 is no-text, 3 is no-text. A reorder [2, 3, 1]: old 2 -> 1, 3 -> 2, 1 -> 3. */
+    const seed = () =>
+      saveAnalysisCache(manuscriptId, {
+        chapters: { 1: [{ id: 1, chapterId: 1, characterId: 'narr', text: 'A1' }], 2: [], 3: [] },
+        chapterCast: { 1: cast('a'), 2: cast('b') },
+      });
+    const opts = {
+      mode: 'replace' as const,
+      carryNoText: { 2: 1, 3: 2, 1: 3 },
+      remap: { idMap: new Map([[2, 1], [3, 2], [1, 3]]), resetNewIds: new Set<number>(), nonce: 'n-1' },
+    };
+
+    await seed();
+    writeFileSync(editsPath, JSON.stringify({ sentences: [{ id: 1, chapterId: 3, characterId: 'narr', text: 'A1' }] }));
+    await rebuildCacheFromEdits(manuscriptId, editsPath, opts);
+    let cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapters).toEqual({ 1: [], 2: [], 3: [{ id: 1, chapterId: 3, characterId: 'narr', text: 'A1' }] });
+    expect(cache.chapterCast).toEqual({ 1: cast('b'), 3: cast('a') });
+
+    /* A replay over the stamped cache is skipped whole. */
+    await rebuildCacheFromEdits(manuscriptId, editsPath, opts);
+    expect((await loadAnalysisCache(manuscriptId)).chapters).toEqual(cache.chapters);
+    expect((await loadAnalysisCache(manuscriptId)).chapterCast).toEqual(cache.chapterCast);
+
+    /* A book whose included chapters are all no-text has no sentences at all. */
+    await clearAnalysisCache(manuscriptId);
+    await saveAnalysisCache(manuscriptId, { chapters: { 1: [], 2: [] } });
+    writeFileSync(editsPath, JSON.stringify({ sentences: [] }));
+    await rebuildCacheFromEdits(manuscriptId, editsPath, {
+      mode: 'replace',
+      carryNoText: { 1: 2, 2: 1 },
+      remap: { idMap: new Map([[1, 2], [2, 1]]), resetNewIds: new Set<number>() },
+    });
+    cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapters).toEqual({ 1: [], 2: [] });
+
+    /* A merge of two no-text chapters resets its survivor, but it has nothing to attribute: not pending. */
+    await clearAnalysisCache(manuscriptId);
+    await saveAnalysisCache(manuscriptId, { chapters: { 1: [], 2: [], 3: [] } });
+    await rebuildCacheFromEdits(manuscriptId, editsPath, {
+      mode: 'replace',
+      carryNoText: { 1: 1, 2: 1, 3: 2 },
+      remap: { idMap: new Map([[1, 1], [3, 2]]), resetNewIds: new Set([1]) },
+    });
+    cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapters).toEqual({ 1: [], 2: [] });
+    expect(cache.pendingAttributionChapterIds ?? []).toEqual([]);
+  });
+
+  /* #3506 pass 2 — the remap is not idempotent, so a nonce makes it apply once:
+     the first rebuild remaps and stamps it, a second one with the same nonce
+     leaves the records alone. A remap without a nonce applies every time, as before. */
+  it('#3506 a remap with a nonce applies once; without one it applies every time', async () => {
+    const cast = (id: string) => [{ id, name: id, role: 'minor', color: '#fff' }];
+    const reorder = { idMap: new Map([[1, 2], [2, 3], [3, 1]]), resetNewIds: new Set<number>() };
+    writeFileSync(editsPath, JSON.stringify({ sentences: [] }));
+    const seed = () =>
+      saveAnalysisCache(manuscriptId, { chapters: {}, chapterCast: { 1: cast('a'), 2: cast('b') } });
+
+    await seed();
+    for (let i = 0; i < 2; i++) {
+      await rebuildCacheFromEdits(manuscriptId, editsPath, {
+        mode: 'replace',
+        remap: { ...reorder, nonce: 'n-1' },
+      });
+    }
+    let cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapterCast).toEqual({ 2: cast('a'), 3: cast('b') });
+    expect(cache.restructureRemapNonce).toBe('n-1');
+
+    /* A different restructure's nonce remaps again. */
+    await rebuildCacheFromEdits(manuscriptId, editsPath, {
+      mode: 'replace',
+      remap: { ...reorder, nonce: 'n-2' },
+    });
+    cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapterCast).toEqual({ 1: cast('b'), 3: cast('a') });
+
+    await clearAnalysisCache(manuscriptId);
+    await seed();
+    for (let i = 0; i < 2; i++) {
+      await rebuildCacheFromEdits(manuscriptId, editsPath, { mode: 'replace', remap: reorder });
+    }
+    cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapterCast).toEqual({ 1: cast('b'), 3: cast('a') });
+    expect(cache.restructureRemapNonce).toBeUndefined();
+  });
+
   it('replace mode clears the cache when manuscript-edits.json is missing', async () => {
     await saveAnalysisCache(manuscriptId, {
       chapters: { 1: [{ id: 1, chapterId: 1, characterId: 'narr', text: 'stale' }] },
