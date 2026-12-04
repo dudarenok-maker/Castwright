@@ -129,13 +129,16 @@ export function isHardTimeoutAbort(reason: unknown): boolean {
    handed. */
 const FOREIGN_REFUSE_HEADER = 'X-Capacity-Foreign';
 const FOREIGN_ALLOW_HEADER = 'X-Capacity-Foreign-Allow';
-/** Every outside-usage phase that runs for a card starts a back-off for it: later calls send the card in
-    `X-Capacity-Foreign-Allow` and run no levers for it. The first lasts this long ... */
+/** After an outside-usage phase for a card, later calls send the card in `X-Capacity-Foreign-Allow` and run no
+    levers for it. A SUCCESSFUL phase (a lever unloaded something and the re-post that follows it was admitted: the
+    card really came free) starts a FLAT back-off of this length, does not escalate and clears the card's failure
+    streak. An UNSUCCESSFUL phase (nothing could be unloaded, the re-post was refused again, or the levers threw)
+    starts one of this length for the first, ... */
 export const FOREIGN_BACKOFF_BASE_MS = 30_000;
-/** ... it doubles each time a phase runs for the card within `FOREIGN_BACKOFF_RESET_MS` of the END of its previous
-    back-off, up to this cap ... */
+/** ... which doubles each time an unsuccessful phase for the card ends within `FOREIGN_BACKOFF_RESET_MS` of the END of
+    the previous unsuccessful one's back-off, up to this cap ... */
 export const FOREIGN_BACKOFF_MAX_MS = 600_000;
-/** ... and starts over at the base after this long without a phase for the card. */
+/** ... and starts over at the base after this long without an unsuccessful phase for the card. */
 export const FOREIGN_BACKOFF_RESET_MS = 600_000;
 /** The whole outside-usage phase (levers + waiting) spends at most this per call. */
 export const OUTSIDE_PHASE_BUDGET_MS = 25_000;
@@ -152,12 +155,19 @@ const FOREIGN_COOLDOWN_MAX = 8;
 const DEVICE_KEY_RE = /^(cuda|rocm):\d{1,2}$/;
 
 /* Module-level, per device key. Insertion-ordered and capped, so the oldest entry makes room. `until` is when
-   the back-off ends; the entry outlives it by FOREIGN_BACKOFF_RESET_MS so the next phase knows to double.
-   `logged`: the step-4 "nothing more could be unloaded" line was printed for this back-off. */
+   the current back-off ends; the entry outlives it by FOREIGN_BACKOFF_RESET_MS. `logged`: the step-4 "nothing more
+   could be unloaded" line was printed for this back-off (a successful phase never prints it). `failUntil` /
+   `failLen` are the end and length of the last UNSUCCESSFUL phase's back-off: the failure streak that the next
+   unsuccessful phase doubles and that one successful unload clears. `pendingVerify`: a phase unloaded something and
+   its back-off is provisional (flat) until the re-post that follows it says whether the card really came free;
+   the first re-post to report decides, once, however many calls share the phase. */
 interface ForeignBackoff {
   until: number;
   length: number;
   logged: boolean;
+  pendingVerify: boolean;
+  failUntil?: number;
+  failLen?: number;
 }
 const foreignBackoff = new Map<string, ForeignBackoff>();
 
@@ -175,19 +185,54 @@ function isBackingOff(deviceKey: string, nowMs: number): boolean {
   return b !== undefined && b.until > nowMs;
 }
 
-/* A phase for `deviceKey` has just ended (whatever it did): start the card's next back-off. */
-function startBackoff(deviceKey: string, nowMs: number): void {
-  if (!DEVICE_KEY_RE.test(deviceKey)) return;
-  pruneBackoffs(nowMs);
-  const prev = foreignBackoff.get(deviceKey);
-  const length = prev && nowMs - prev.until <= FOREIGN_BACKOFF_RESET_MS ? Math.min(prev.length * 2, FOREIGN_BACKOFF_MAX_MS) : FOREIGN_BACKOFF_BASE_MS;
+function putBackoff(deviceKey: string, entry: ForeignBackoff): void {
   foreignBackoff.delete(deviceKey);
   while (foreignBackoff.size >= FOREIGN_COOLDOWN_MAX) {
     const oldest = foreignBackoff.keys().next().value;
     if (oldest === undefined) break;
     foreignBackoff.delete(oldest);
   }
-  foreignBackoff.set(deviceKey, { until: nowMs + length, length, logged: false });
+  foreignBackoff.set(deviceKey, entry);
+}
+
+/* An UNSUCCESSFUL phase for `deviceKey` just ended: escalate the card's failure streak. */
+function startFailBackoff(deviceKey: string, nowMs: number): void {
+  if (!DEVICE_KEY_RE.test(deviceKey)) return;
+  pruneBackoffs(nowMs);
+  const prev = foreignBackoff.get(deviceKey);
+  const streak = prev?.failUntil !== undefined && prev.failLen !== undefined && nowMs - prev.failUntil <= FOREIGN_BACKOFF_RESET_MS;
+  const length = streak ? Math.min((prev?.failLen ?? 0) * 2, FOREIGN_BACKOFF_MAX_MS) : FOREIGN_BACKOFF_BASE_MS;
+  putBackoff(deviceKey, { until: nowMs + length, length, logged: false, pendingVerify: false, failUntil: nowMs + length, failLen: length });
+}
+
+/* A phase unloaded something: flat provisional back-off, the failure streak untouched until the re-post says. */
+function startProvisionalBackoff(deviceKey: string, nowMs: number): void {
+  if (!DEVICE_KEY_RE.test(deviceKey)) return;
+  pruneBackoffs(nowMs);
+  const prev = foreignBackoff.get(deviceKey);
+  putBackoff(deviceKey, {
+    until: nowMs + FOREIGN_BACKOFF_BASE_MS,
+    length: FOREIGN_BACKOFF_BASE_MS,
+    logged: true,
+    pendingVerify: true,
+    failUntil: prev?.failUntil,
+    failLen: prev?.failLen,
+  });
+}
+
+/* The re-post after an unload has been answered. Admitted: the card really came free, so the back-off is a flat 30 s
+   from now and the failure streak is cleared. Refused again: the phase was unsuccessful after all, so it escalates. Only
+   the first call to report for a phase counts (followers of a shared phase each re-post). A flat 30 s per successful
+   phase also bounds the case of another client reloading a model on the card right after each unload: at most one
+   eviction per 30 s, which is the accepted cost. */
+function settleBackoff(deviceKey: string, admitted: boolean, nowMs: number): void {
+  const b = foreignBackoff.get(deviceKey);
+  if (!b || !b.pendingVerify) return;
+  if (admitted) {
+    putBackoff(deviceKey, { until: nowMs + FOREIGN_BACKOFF_BASE_MS, length: FOREIGN_BACKOFF_BASE_MS, logged: true, pendingVerify: false });
+  } else {
+    startFailBackoff(deviceKey, nowMs);
+  }
 }
 
 /* Per card: the outside-usage phase currently running, shared by concurrent calls (see outsidePhase). */
@@ -226,7 +271,10 @@ export interface CapacityRetryOpts {
       came, with no lever and no wait. */
   probeOnly?: boolean;
   /** #4995 — told when the call starts and stops spending time in the outside-usage phase (the levers and
-      the wait for the card, or a wait on another call's phase for the same card; at most about 28 s). Every
+      the wait for the card, or a wait on another call's phase for the same card). One phase is bounded at about
+      28 s: a 2 s capacity read, Ollama's reads and its unload (2 s each), the endpoint POSTs up to the 25 s phase
+      deadline, and a wait of at most 3 s. A call that joins a phase whose leader then aborts runs its own after
+      that wait, so the worst real span is about twice that, about 56 s. Every
       `'start'` is followed by an `'end'`, whatever the phase did. A caller with its own hard ceiling uses it
       to leave that time out of the ceiling (`/api/sidecar/load`). */
   onOutsidePhase?: (state: 'start' | 'end') => void;
@@ -635,13 +683,14 @@ export async function withCapacityRetry(
     if (isBackingOff(K, now())) return false;
     const run = outsideUsageLevers(noCap).then(
       (v) => {
-        startBackoff(K, now());
+        if (v) startProvisionalBackoff(K, now());
+        else startFailBackoff(K, now());
         return v;
       },
       (err: unknown) => {
         if (opts.signal?.aborted) throw err;
         console.warn(`[gpu] ${opts.engine} on ${K}: unloading what Castwright owns failed (${err instanceof Error ? err.name : 'error'}); loading anyway, as before.`);
-        startBackoff(K, now());
+        startFailBackoff(K, now());
         return false;
       },
     );
@@ -658,12 +707,16 @@ export async function withCapacityRetry(
       const optedIn = foreignOptIn;
       const skipK = reverifyK;
       reverifyK = null;
+      const verifying = skipK; // the re-post that follows an unload: its answer decides whether that phase succeeded
       const allow = optedIn ? activeBackoffKeys(now()).filter((k) => k !== skipK) : [];
       const headers = optedIn
         ? { [FOREIGN_REFUSE_HEADER]: probeOnly ? 'probe' : 'refuse', ...(allow.length > 0 ? { [FOREIGN_ALLOW_HEADER]: allow.join(',') } : {}) }
         : undefined;
       const response = await doPost(opts.signal, headers);
-      if (response.ok) return response;
+      if (response.ok) {
+        if (verifying) settleBackoff(verifying, true, now());
+        return response;
+      }
 
       const noCap = await parseNoCapacity(response.clone());
       if (!noCap) {
@@ -672,6 +725,7 @@ export async function withCapacityRetry(
         return response;
       }
       lastNoCap = noCap;
+      if (verifying) settleBackoff(verifying, false, now());
 
       /* Probe mode never reaches the ordinary loop below: nothing here may evict, wait or retry for a
          refusal that is not the advisory one (an old sidecar would have done a real load). */

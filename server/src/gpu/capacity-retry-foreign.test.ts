@@ -1028,7 +1028,7 @@ describe('escalating per-card back-off (#4995 review S1)', () => {
     expect(allowedCalls).toBeGreaterThan(100); // everything between the phases rode the Allow list
   });
 
-  it('a lever that SUCCEEDS every time (another client reloads the model) follows the same schedule, not one eviction per call', async () => {
+  it('a lever that reports an unload every time but whose re-post is refused again (the card stays full) escalates like a give-up, not one eviction per call', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const reload = async () => ({ attempted: 1, unloaded: 1 });
@@ -1149,5 +1149,161 @@ describe('onOutsidePhase — the caller is told when time is spent in the outsid
     await leader;
     expect(leaderEvents).toEqual(['start', 'end']);
     expect(followerEvents).toEqual(['start', 'end']);
+  });
+});
+
+describe('a successful unload is a flat 30 s back-off and clears the failure streak (#4995 review pass 2)', () => {
+  type Step = 'give-up' | 'freed' | 'still-full';
+
+  /** One card. Each call finds it full again (another program or client refilled it) unless the sidecar is told the card is allowed;
+      a lever step decides what the phase does: nothing to unload, an unload that really frees the card, or one that does not. */
+  function world(script: (phase: number) => Step) {
+    let phase = 0;
+    const steps: Step[] = [];
+    const lever = vi.fn(async () => {
+      const step = script(phase++);
+      steps.push(step);
+      current.freed = step === 'freed';
+      return { attempted: 1, unloaded: step === 'give-up' ? 0 : 1 };
+    });
+    const current = { freed: false };
+    // The driver figure rises as soon as the first unload is read back, so the 3 s wait ends at its first poll.
+    const read = vi.fn(async () => [dev(0, current.freed ? 3_000 : 500)]);
+    const posts: Array<Record<string, string> | undefined> = [];
+    const render = async () => {
+      current.freed = false;
+      const doPost = vi.fn(async (_s?: AbortSignal, headers?: Record<string, string>) => {
+        posts.push(headers);
+        if (!headers) return ok();
+        if ((headers[ALLOW] ?? '').split(',').includes(K)) return ok();
+        return current.freed ? ok() : foreign();
+      });
+      const p = withCapacityRetry(doPost, opts({ evictEndpointsForeign: lever, capacityProbe: { read } }));
+      let done = false;
+      const watched = p.then(
+        (r) => ((done = true), r),
+        (e) => ((done = true), Promise.reject(e)),
+      );
+      for (let i = 0; i < 200 && !done; i++) await vi.advanceTimersByTimeAsync(250);
+      await watched;
+      return posts[posts.length - 1];
+    };
+    return { render, lever, steps };
+  }
+  const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  it('alternating analysis and render every 2 minutes with a lever that works: EVERY render is unloaded, for 30+ minutes', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const w = world(() => 'freed');
+    for (let i = 0; i < 16; i++) {
+      await w.render();
+      await wait(120_000);
+    }
+    expect(w.lever).toHaveBeenCalledTimes(16);
+  });
+
+  it('another client reloading the model within seconds: at most one eviction per 30 s (flat), the accepted bound', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const t0 = Date.now();
+    let evictions = 0;
+    const times: number[] = [];
+    const lever = vi.fn(async () => {
+      times.push(Date.now() - t0);
+      evictions++;
+      return { attempted: 1, unloaded: 1 };
+    });
+    // a world with this lever: the unload frees the card for the call that ran it
+    const freed = { v: false };
+    const read = async () => [dev(0, freed.v ? 3_000 : 500)];
+    while (Date.now() - t0 < 1_200_000) {
+      freed.v = false;
+      const doPost = async (_s?: AbortSignal, h?: Record<string, string>) =>
+        !h || (h[ALLOW] ?? '').split(',').includes(K) || freed.v ? ok() : foreign();
+      const p = withCapacityRetry(
+        doPost,
+        opts({
+          capacityProbe: { read },
+          evictEndpointsForeign: async () => {
+            const r = await lever();
+            freed.v = true;
+            return r;
+          },
+        }),
+      );
+      let done = false;
+      void p.then(() => (done = true), () => (done = true));
+      for (let i = 0; i < 200 && !done; i++) await vi.advanceTimersByTimeAsync(250);
+      await p;
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(evictions).toBeGreaterThan(25);
+    expect(evictions).toBeLessThan(45);
+    for (let i = 1; i < times.length; i++) {
+      expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(30_000);
+      expect(times[i] - times[i - 1]).toBeLessThan(36_000); // flat: never doubled
+    }
+  });
+
+  it('a failure streak at 240 s followed by one successful unload: the next failure starts again at 30 s', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const w = world((n) => (n === 4 ? 'freed' : 'give-up'));
+    await w.render(); // give-up: 30 s
+    await wait(31_000);
+    await w.render(); // 60 s
+    await wait(61_000);
+    await w.render(); // 120 s
+    await wait(121_000);
+    await w.render(); // 240 s
+    await wait(241_000);
+    await w.render(); // freed: flat 30 s, streak cleared
+    expect(w.steps).toEqual(['give-up', 'give-up', 'give-up', 'give-up', 'freed']);
+    await wait(31_000);
+    await w.render(); // phase 6: give-up, the first of a new streak: 30 s
+    await wait(31_000);
+    await w.render(); // had the streak survived this would still be backing off (480 s)
+    expect(w.lever).toHaveBeenCalledTimes(7);
+  });
+
+  it('an unload the lever reports but whose re-post is refused again counts as unsuccessful and escalates', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const w = world(() => 'still-full');
+    await w.render(); // 30 s
+    await wait(31_000);
+    await w.render(); // 60 s
+    await wait(31_000);
+    const third = await w.render(); // still inside the 60 s: sent as Allow, no phase
+    expect(third).toEqual({ [REFUSE]: 'refuse', [ALLOW]: K });
+    expect(w.lever).toHaveBeenCalledTimes(2);
+    await wait(31_000);
+    await w.render(); // 62 s after the second phase: it is over
+    expect(w.lever).toHaveBeenCalledTimes(3);
+  });
+
+  it('followers of one shared phase end up with ONE back-off: three refused re-posts escalate once, not three times', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const w = world((n) => (n === 0 ? 'give-up' : 'still-full'));
+    await w.render(); // 30 s
+    await wait(31_000);
+    const lever = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      return { attempted: 1, unloaded: 1 };
+    });
+    const calls = [1, 2, 3].map(() =>
+      withCapacityRetry(
+        async (_s?: AbortSignal, h?: Record<string, string>) => (!h || (h[ALLOW] ?? '').split(',').includes(K) ? ok() : foreign()),
+        opts({ evictEndpointsForeign: lever }),
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    await Promise.all(calls);
+    expect(lever).toHaveBeenCalledTimes(1);
+    await wait(61_000); // a single escalation is 60 s; three would be 240 s
+    await w.render();
+    expect(w.lever).toHaveBeenCalledTimes(2);
   });
 });
