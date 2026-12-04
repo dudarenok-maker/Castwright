@@ -65,6 +65,7 @@ function tone(seconds: number, amp: number): Buffer {
 }
 
 let root: string;
+let priorSegAsr: string | undefined;
 let app: Express;
 let bookId: string;
 let audioPath: string;
@@ -74,6 +75,11 @@ let coordination: typeof import('./chapter-job-coordination.js');
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'splice-register-first-'));
   process.env.WORKSPACE_DIR = root;
+  /* Pinned off: a box whose server/.env carries SEG_ASR_ENABLED=1 has it loaded on import (loadEnvFile
+     never overrides a set variable), and the repair's ASR gate then calls the sidecar and re-records,
+     which this engine-less test cannot serve. Restored in afterAll. */
+  priorSegAsr = process.env.SEG_ASR_ENABLED;
+  process.env.SEG_ASR_ENABLED = '0';
   const [{ chapterSpliceRouter }, { chapterQaRepairRouter }, paths, mp3] = await Promise.all([
     import('./chapter-splice.js'),
     import('./chapter-qa-repair.js'),
@@ -144,6 +150,8 @@ beforeEach(() => {
   vi.mocked(generation.abortInFlightChapterJob).mockClear();
 });
 afterAll(() => {
+  if (priorSegAsr === undefined) delete process.env.SEG_ASR_ENABLED;
+  else process.env.SEG_ASR_ENABLED = priorSegAsr;
   rmSync(root, { recursive: true, force: true });
 });
 
