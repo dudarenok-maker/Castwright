@@ -614,6 +614,20 @@ def test_synthesize_resident_engine_ignores_the_pin(monkeypatch, synth_client, f
     assert outcomes[0] == outcomes[1]
 
 
+def test_synthesize_unresolvable_uuid_pin_warns_once_not_per_call(monkeypatch, synth_client, caplog):
+    """#4997 review: /synthesize reads the engine's device pin on every request,
+    so a removed card's 'cuda-uuid:' pin must log its uuid_unresolved warning
+    once, not once per sentence. (Unique uuid: the dedupe is process-wide.)"""
+    monkeypatch.setenv("COQUI_DEVICE", "cuda-uuid:GPU-gone-4997")
+    monkeypatch.setattr(main, "_enumerate_cuda_devices", lambda tm=None: [])
+    _arm_two_cards(monkeypatch, 9000, 9000)
+    with caplog.at_level("WARNING"):
+        for _ in range(5):
+            assert synth_client.post("/synthesize", json=_synth_body()).status_code == 200
+    warns = [r for r in caplog.records if "GPU-gone-4997" in r.getMessage() and "uuid_unresolved" in r.getMessage()]
+    assert len(warns) == 1, [r.getMessage() for r in warns]
+
+
 # --- device-targeted idle_evict (#1721) ---
 
 

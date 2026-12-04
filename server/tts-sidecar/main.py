@@ -4102,6 +4102,13 @@ def _resolve_uuid_to_index(value: Optional[str], torch_module: Any = None) -> Op
     return None
 
 
+# (var, raw) pairs whose uuid_unresolved warning has already been logged. The
+# pin is read per /synthesize call (#4997), so an unresolvable pin would
+# otherwise log once per sentence. Keyed on the raw value, so changing the env
+# value re-arms the warning.
+_UUID_UNRESOLVED_WARNED: set = set()
+
+
 def _read_device_env(var_name: str) -> Optional[str]:
     """Read a *_DEVICE env var, resolving a Plan-2 UUID form to this box's
     current index. Every device-knob env read should go through this instead
@@ -4111,7 +4118,9 @@ def _read_device_env(var_name: str) -> Optional[str]:
     raw = os.environ.get(var_name)
     resolved = _resolve_uuid_to_index(raw)
     if raw and raw.startswith("cuda-uuid:") and resolved is None:
-        log.warning("%s=%s did not match any visible GPU (uuid_unresolved) — falling back to auto.", var_name, raw)
+        if (var_name, raw) not in _UUID_UNRESOLVED_WARNED:
+            _UUID_UNRESOLVED_WARNED.add((var_name, raw))
+            log.warning("%s=%s did not match any visible GPU (uuid_unresolved) — falling back to auto.", var_name, raw)
         return "auto"
     return resolved
 
