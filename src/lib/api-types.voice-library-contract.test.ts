@@ -254,7 +254,7 @@ describe('openapi: POST /api/voice-library/{voiceUuid}/engines/{engine}/retry [P
   });
 
   it('surfaces a non-2xx retry as a throw rather than a silent no-op', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('boom', { status: 404 })));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 404 })));
     await expect(api.retryCloneEngine('lib-1', 'qwen')).rejects.toThrow('Voice engine retry failed (404)');
   });
 });

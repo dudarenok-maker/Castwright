@@ -1,0 +1,54 @@
+{
+  "_comment": "Golden baseline for the Kokoro fixture (ops-11; content fields added by ops-45 / #1911; ASR-stack fields added by #2004; whisper_model_revision added by #2047). Re-bless after editing fixture.json or an intentional Kokoro weights upgrade: `npm run test:golden-audio -- --bless` on a box with the weights, then commit. `metadata` records the weights SHA + kokoro-onnx version so a model bump is legible (a sample-count mismatch then explains 'you upgraded the model') -- and, as of #2004, `faster_whisper_version`/`ctranslate2_version` the same way for the ASR side that produces `transcript` below (a stack bump on THAT side is what actually moves a transcript on the tolerance-0 content-drift check; a mismatch explains 'you upgraded Whisper', not 'the audio changed'). `test_golden_regression.py`'s `_make_whisper()` also now pins `ASR_COMPUTE_TYPE` outright (alongside `ASR_MODEL`/`ASR_DEVICE`), so a stray ambient value can't silently apply to a golden run either. As of #2047, it ALSO pins `ASR_MODEL_REVISION` (the HuggingFace revision the 'base' weights resolve to) and stamps it into `metadata.whisper_model_revision` -- the last previously-unpinned input to the tolerance-0 gate, closing the gap #2045/#2004 left open (that PR scoped to tests/golden/**; the WhisperModel construction it would have needed to touch lives in main.py). NOTE: this committed baseline predates a re-bless under #2004 -- `metadata` is still missing `faster_whisper_version`/`ctranslate2_version`/`whisper_model_revision` until the next on-box `--bless` run records them; the CODE already stamps all three, this file just hasn't been re-blessed since. Each entry is sample-count/duration (asserted within `tolerance`) plus, since #1911, `transcript` (the recorded Whisper output -- the content-drift reference, asserted at tolerance 0) and `text_edits` (that transcript's edit distance from fixture.json's `text`, used as the re-bless cap: a later bless may not exceed `text_edits + 1`). A bless that would silently overwrite a DIFFERING `transcript` is refused unless GOLDEN_REBLESS_CONTENT=1 is also set -- see compare.bless_guard.",
+  "metadata": {
+    "kokoro_onnx_version": "0.5.0",
+    "model_sha256": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
+    "faster_whisper_version": "1.2.1",
+    "ctranslate2_version": "4.8.0",
+    "whisper_model_revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+    "blessed_at": "2026-06-05"
+  },
+  "tolerance": 0.05,
+  "entries": {
+    "narrator-plain": {
+      "voice": "af_heart",
+      "sample_rate": 24000,
+      "sample_count": 63488,
+      "duration_sec": 2.6453,
+      "transcript": "The lighthouse keeper, watch the grey sea roll in.",
+      "text_edits": 1
+    },
+    "numbers-and-year": {
+      "voice": "af_heart",
+      "sample_rate": 24000,
+      "sample_count": 123904,
+      "duration_sec": 5.1627,
+      "transcript": "In 1999, all seven of them boarded the four, 15 trained to dover.",
+      "text_edits": 3
+    },
+    "abbreviations": {
+      "voice": "am_michael",
+      "sample_rate": 24000,
+      "sample_count": 110592,
+      "duration_sec": 4.608,
+      "transcript": "Dr. Hollies and Mr. Vane arrived at St. Aldrich's before noon.",
+      "text_edits": 2
+    },
+    "quotes-and-punctuation": {
+      "voice": "bf_emma",
+      "sample_rate": 24000,
+      "sample_count": 62976,
+      "duration_sec": 2.624,
+      "transcript": "Wait, she said, did you really mean it all of it?",
+      "text_edits": 0
+    },
+    "multi-sentence-group": {
+      "voice": "bm_george",
+      "sample_rate": 24000,
+      "sample_count": 100352,
+      "duration_sec": 4.1813,
+      "transcript": "He paused at the door, the whole way was silent, then he stepped through.",
+      "text_edits": 2
+    }
+  }
+}

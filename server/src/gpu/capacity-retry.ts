@@ -23,6 +23,7 @@ import {
   evictEndpointsOnDevice,
   endpointUnloadNotes as defaultEndpointUnloadNotes,
   type EndpointUnloadOutcome,
+  __resetEndpointUnloadPausesForTest,
 } from './endpoint-eviction.js';
 import { NoCapacityError } from '../tts/tts-errors.js';
 import type { TtsEngine } from '../tts/model-keys.js';
@@ -239,10 +240,12 @@ function settleBackoff(deviceKey: string, admitted: boolean, nowMs: number): voi
 const LEADER_ABORTED = Symbol('outsidePhaseLeaderAborted');
 const inflightOutsidePhases = new Map<string, Promise<boolean | typeof LEADER_ABORTED>>();
 
-/** Test-only: forget every card's outside-usage back-off and any in-flight shared phase. Never called in production. */
+/** Test-only: forget every card's outside-usage back-off, any in-flight shared phase and every endpoint's unload
+    pause (#5026). Never called in production. */
 export function __resetForeignCooldownForTest(): void {
   foreignBackoff.clear();
   inflightOutsidePhases.clear();
+  __resetEndpointUnloadPausesForTest();
 }
 
 /* Whole-job "is the analyzer LLM in use" state for the Ollama lever: a main/subset analysis OR a
@@ -401,6 +404,8 @@ interface BlockerMessageContext {
   isGenerationKnownActive: () => boolean;
   isRepairOnlyKnownActive: () => boolean;
   isRenderSynth: boolean;
+  /** #5000 — the refused op's engine, so a Coqui op is never told to stop Coqui. */
+  engine?: string;
   /** #4533 — in-flight voice design / variant mint counts. */
   inFlightDesignMint: () => { design: number; mint: number };
   /** #4533 — the caller's own purpose, subtracted from the counts above. */
@@ -441,12 +446,14 @@ async function defaultDescribeBlockers(
       designInFlight: sameDevice && live.design - (ctx.purpose === 'design' ? 1 : 0) > 0,
       mintInFlight: sameDevice && live.mint - (ctx.purpose === 'mint' ? 1 : 0) > 0,
       coquiLoaded: health.modelLoaded,
+      coquiDevice: health.devices?.coqui,
       kokoroLoaded: health.kokoroLoaded,
       kokoroDevice: health.devices?.kokoro,
       kokoroPreload: health.kokoroLoaded ? ctx.isKokoroPreloadOn() : false,
       generationActive: ctx.isGenerationKnownActive(),
       repairOnly: ctx.isRepairOnlyKnownActive(),
       blockedOpIsRender: ctx.isRenderSynth,
+      blockedEngine: ctx.engine,
       qwenLoaded: health.qwenLoaded,
       qwenBase17Loaded: health.qwenBase17Loaded,
       // Qualified by deviceKey (#2678 review finding F1), same as
@@ -541,6 +548,7 @@ export async function withCapacityRetry(
     isGenerationKnownActive: opts.isGenerationKnownActive ?? isGenerationKnownActive,
     isRepairOnlyKnownActive: opts.isRepairOnlyKnownActive ?? isRepairOnlyKnownActive,
     isRenderSynth: opts.isRenderSynth === true,
+    engine: opts.engine,
     inFlightDesignMint: opts.inFlightDesignMint ?? inFlightDesignMintCounts,
     purpose: opts.purpose,
   };

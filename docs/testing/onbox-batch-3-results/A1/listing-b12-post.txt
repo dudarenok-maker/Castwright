@@ -1,0 +1,10 @@
+voice-library\_candidates\
+voice-library\_candidates\b8643ea2-99c1-465e-86ab-3279345f5ffe\
+voice-library\_candidates\b8643ea2-99c1-465e-86ab-3279345f5ffe\candidate.json 462
+voice-library\_candidates\b8643ea2-99c1-465e-86ab-3279345f5ffe\master.wav 960044
+voice-library\cdc8006a-bf7b-4a04-b0cf-d021321e2bc4\
+voice-library\cdc8006a-bf7b-4a04-b0cf-d021321e2bc4\master.wav 960044
+voice-library\cdc8006a-bf7b-4a04-b0cf-d021321e2bc4\voice.json 1484
+voice-library\vnoH9kwoKzpcLeqQXwr2h\
+voice-library\vnoH9kwoKzpcLeqQXwr2h\voice.json 631
+voices\qwen: 69 files, 32 .pt

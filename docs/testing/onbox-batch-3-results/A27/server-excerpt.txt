@@ -1,0 +1,15 @@
+# server.log
+2026-12-04 10:10:19.738 [sidecar] spawned pid=39384 (PRELOAD_COQUI=0, PRELOAD_QWEN=sidecar-default, PRELOAD_KOKORO=sidecar-default, modelKey=qwen3-tts-1.7b)
+2026-12-04 10:15:49.205 [sidecar] spawned pid=14628 (PRELOAD_COQUI=0, PRELOAD_QWEN=sidecar-default, PRELOAD_KOKORO=sidecar-default, modelKey=qwen3-tts-1.7b)
+2026-12-04 10:21:01.837 [generation] chapter 3 "Chapter One — The Knock" rendered: lines=47 groups=48 audio=188.6s synth=255.1s rtf=1.35 (0.74x realtime); run: 1 ch, rtf=1.35, 14.1 ch/hr
+2026-12-04 10:31:09.824 [generation] chapter 4 "Chapter Two — The Pour" rendered: lines=174 groups=175 audio=773.2s synth=573.7s rtf=0.74 (1.35x realtime); run: 1 ch, rtf=0.74, 6.3 ch/hr
+2026-12-04 10:38:27.549 [generation] chapter 3 "Chapter One — The Knock" rendered: lines=47 groups=48 audio=189.7s synth=405.7s rtf=2.14 (0.47x realtime); run: 2 ch, rtf=1.02, 7.1 ch/hr
+2026-12-04 10:38:32.395 [sidecar] supervisor: child exited (code=43 signal=null); respawning in 2000ms (attempt 1/5).
+2026-12-04 10:38:34.411 [sidecar] spawned pid=30944 (PRELOAD_COQUI=0, PRELOAD_QWEN=sidecar-default, PRELOAD_KOKORO=sidecar-default, modelKey=qwen3-tts-1.7b)
+2026-12-04 10:50:23.504 [sidecar] supervisor: child exited (code=43 signal=null); respawning in 2000ms (attempt 1/5).
+2026-12-04 10:50:25.547 [sidecar] spawned pid=30700 (PRELOAD_COQUI=0, PRELOAD_QWEN=sidecar-default, PRELOAD_KOKORO=sidecar-default, modelKey=qwen3-tts-1.7b)
+
+# server.err.log
+2026-12-04 10:38:32.393 [sidecar] child exited (code=43, signal=null) at 2026-12-04 10:38:32.393
+2026-12-04 10:50:23.502 [sidecar] child exited (code=43, signal=null) at 2026-12-04 10:50:23.502
+2026-12-04 10:50:25.569 [generation] chapter 4 (04-chapter-two-the-pour): sidecar unavailable mid-synth (recycle/respawn) — riding out the respawn, re-attempt 1/2 (preserving completed groups).

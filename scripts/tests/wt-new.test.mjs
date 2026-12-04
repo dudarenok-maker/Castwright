@@ -184,6 +184,16 @@ test('renderServerEnv sets an isolated WORKSPACE_DIR (not the primary checkout, 
   );
 });
 
+// #2347: a folder saved in Settings (workspaceDirOverride) outranks WORKSPACE_DIR,
+// so the isolation this file promises holds only while none is saved. The
+// generated header has to say so rather than promise it unconditionally.
+test('renderServerEnv header says isolation is conditional on no saved workspace folder', () => {
+  const ports = computePorts(1);
+  const text = renderServerEnv({ slot: 1, branch: 'feat/server-x', ports });
+  assert.match(text, /saved in Settings/i);
+  assert.match(text, /workspaceDirOverride/);
+});
+
 test('renderServerEnv still carries PORT and WORKSPACE_DIR', () => {
   const ports = computePorts(2);
   const serverEnv = parseEnvLocal(renderServerEnv({ slot: 2, branch: 'feat/server-x', ports }));

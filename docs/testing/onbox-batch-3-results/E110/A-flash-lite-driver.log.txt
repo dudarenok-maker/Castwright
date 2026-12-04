@@ -1,0 +1,45 @@
+2026-11-29T05:26:56.942Z settings: analysisEngine=gemini defaultAnalysisModel=gemini-3.5-flash-lite
+2026-11-29T05:26:57.045Z import: chapters=1 [{"id":1,"title":"Chapter One","words":3720}] language=en
+2026-11-29T05:26:57.081Z book: bookId=e110-measurement__standalones__e110-timing-gemini-3-5-flash-lite manuscriptId=mns_GXf6UrkMEk chapter title=E110 timing gemini-3.5-flash-lite
+2026-11-29T05:26:57.084Z server.log offset at start: 894
+2026-11-29T05:26:57.085Z POST /manuscripts/mns_GXf6UrkMEk/analysis {"fresh":true}
+2026-11-29T05:26:57.099Z response 200 text/event-stream
+2026-11-29T05:26:57.149Z sse log p0: Discarded cached progress — starting from scratch.
+2026-11-29T05:26:57.192Z sse log p0: Manuscript: 3,720 words, 19,911 characters, 1 chapter
+2026-11-29T05:26:57.194Z sse log p0: Estimated total time: ~1m 59s (refined after stage 1)
+2026-11-29T05:26:57.209Z sse log p0: Detecting cast chapter-by-chapter across 1 chapter via Gemini 3.5 Flash Lite…
+2026-11-29T05:26:57.211Z first phase frame for phaseId 0 (progress 0.02) logSize=2228
+2026-11-29T05:26:57.213Z sse log p0: Running 1 chapter cast-detection with up to 2 in parallel.
+2026-11-29T05:26:57.214Z sse log p0: Chapter 1/1 cast — Chapter One (19,911 chars) via Gemini 3.5 Flash Lite…
+2026-11-29T05:26:57.216Z first phase frame for phaseId 1 (progress 0.02) logSize=2228
+2026-11-29T05:26:57.219Z sse log p1: Attributing 1 chapter with Gemini 3.5 Flash Lite…
+2026-11-29T05:26:57.220Z sse log p1: Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+2026-11-29T05:26:57.222Z sse log p1: Running 1 chapter with up to 2 in parallel.
+2026-11-29T05:27:07.607Z sse log p0: Chapter 1: stage-1 missed tagged speaker(s) Sela — retrying detection (attempt 2).
+2026-11-29T05:27:22.237Z sse log p0: Chapter 1/1 cast done — 13 characters in 25s
+2026-11-29T05:27:22.241Z sse log p0: Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+2026-11-29T05:27:22.242Z sse log p0: Dropped 1 fabricated quote on wren (e.g. "I never sigh, who sighed.").
+2026-11-29T05:27:22.244Z sse log p0: Dropped 1 fabricated quote on maerin (e.g. "Pell Hollis, you woke half the valley over a hay wagon in th…").
+2026-11-29T05:27:22.246Z sse log p0: Dropped 2 fabricated quotes on father-lessom (e.g. "Is it right, do you think? Bells are for souls. I don't know…").
+2026-11-29T05:27:22.248Z sse log p0: Quote-match tiers: verbatim=11, terminal-punct=3, segments=8.
+2026-11-29T05:27:22.249Z sse log p0: Dropped 1 character with no surviving evidence (Father Lessom) — verifier killed every attributed quote.
+2026-11-29T05:27:22.362Z sse log p0: Detected 12 characters: Narrator, Master Oduvan, Wren, Maerin, Coalfall, Pell Hollis, Widow Casper, Brann Weir, Berrin Weir, Ivo, Sela, Hart
+2026-11-29T05:27:22.364Z sse log p0: 1 chapter identified in 25s
+2026-11-29T05:27:22.367Z sse log p1: Chapter 1/1 — held back 25s to preserve 10-chapter roster lag.
+2026-11-29T05:27:22.370Z sse log p1: Chapter 1/1 — Chapter One (19,911 chars, ~2m 6s) via Gemini 3.5 Flash Lite…
+2026-11-29T05:29:47.109Z sse throttle: {"kind":"throttle","phaseId":1,"chapterIndex":1,"model":"gemini-3.5-flash-lite","waitMs":1649,"reason":"retry-after"}
+2026-11-29T05:29:53.364Z sse throttle: {"kind":"throttle","phaseId":1,"chapterIndex":1,"model":"gemini-3.5-flash-lite","waitMs":7088,"reason":"retry-after"}
+2026-11-29T05:32:09.223Z sse log p1: Chapter 1/1 — attributed in 3 sections.
+2026-11-29T05:32:09.225Z sse log p1: Chapter 1/1 — ⚠ attribution may be incomplete (Duplicated block — 29 consecutive sentences repeat earlier ones at offset 314 (repeat-loop).); kept the best take and flagged the chapter for retry.
+2026-11-29T05:32:09.226Z sse chapter-failed: {"kind":"chapter-failed","chapterId":1,"message":"Some lines in this chapter may be unattributed — the analyzer's answer did not cover every sentence, so the best take was kept and the chapter was flagged.","code":"attribution-incomplete","remediation":"Click Retry on this chapter to re-run attribution. Already-attributed lines are kept; a retry usually fills the gaps.","phase":"attribution"}
+2026-11-29T05:32:09.259Z sse log p1: Chapter 1/1 done — 407 sentences in 4m 47s
+2026-11-29T05:32:09.261Z sse log p1: Attribution: peaked at 0 concurrent analyzer calls (K=2).
+2026-11-29T05:32:09.262Z sse log p1: Attributed 407 sentences across 1 chapter
+2026-11-29T05:32:09.264Z sse log p1: Narrator: 190 lines
+2026-11-29T05:32:09.265Z sse log p1: Master Oduvan: 56 lines
+2026-11-29T05:32:09.266Z sse log p1: Coalfall: 55 lines
+2026-11-29T05:32:09.267Z sse log p1: Maerin: 25 lines
+2026-11-29T05:32:09.269Z sse log p2: No library matches yet (voice library matching is not wired up for this slice).
+2026-11-29T05:32:09.270Z first phase frame for phaseId 2 (progress 0.3333333333333333) logSize=8318
+2026-11-29T05:32:09.663Z sse result: {"kind":"result","keys":["kind","response"]}
+2026-11-29T05:32:09.665Z stream closed; terminal=result; server.log offset at end: 8396

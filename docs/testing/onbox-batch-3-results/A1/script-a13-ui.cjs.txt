@@ -1,0 +1,127 @@
+const { createRequire } = require('node:module');
+const req = createRequire('C:/Claude/Projects/wt-onbox-batch-3/package.json');
+const { chromium } = req('playwright');
+
+const S = '~/AppData/Local/Temp/open-engine-scratch/claude-4944-20261204-040247';
+const EV = S + '/ev';
+const FE = 'http://127.0.0.1:5303';
+const BOOK = 'castwright__coalfall-saga__the-coalfall-commission';
+const clone = require(S + '/clone1.json');
+const log = (...a) => console.log(...a);
+
+(async () => {
+  const browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const api = [];
+  page.on('response', (r) => {
+    const u = r.url();
+    if (/\/api\/voice-library/.test(u)) api.push(`${r.request().method()} ${u.replace(FE, '')} -> ${r.status()}`);
+  });
+  const step = async (name, fn) => {
+    try { await fn(); } catch (e) { log(`STEP ${name} ERROR: ${e.message.split('\n')[0]}`); await page.screenshot({ path: `${EV}/err-${name}.png` }); }
+  };
+  const dismiss = async () => {
+    for (const n of [/got it/i, /dismiss/i, /^close$/i, /not now/i, /skip/i]) {
+      const b = page.getByRole('button', { name: n });
+      if (await b.count() && await b.first().isVisible()) await b.first().click().catch(() => {});
+    }
+  };
+
+  await step('voices', async () => {
+    await page.goto(`${FE}/#/voices`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('tab', { name: 'My voices' }).or(page.getByRole('button', { name: 'My voices', exact: true })).first().click({ timeout: 30000 });
+    await page.getByRole('heading', { name: 'My voices' }).first().waitFor({ timeout: 30000 });
+    await page.waitForTimeout(2000);
+    log('voices heading "My voices" count:', await page.getByRole('heading', { name: 'My voices' }).count());
+    log('voices "Clone a voice" buttons:', await page.getByRole('button', { name: /Clone a voice/ }).count());
+    log('voices clone entry name visible:', await page.getByText(clone.name).first().isVisible());
+    await page.getByRole('heading', { name: 'My voices' }).first().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${EV}/a13-voices.png` });
+    await page.getByRole('button', { name: /Clone a voice/ }).first().click();
+    await page.getByTestId('clone-voice-wizard').waitFor({ timeout: 5000 });
+    log('CTA opens wizard:', await page.getByTestId('clone-voice-wizard').isVisible());
+    await page.screenshot({ path: `${EV}/a13-voices-wizard-open.png` });
+  });
+
+  const open = async (name) => {
+    await page.waitForTimeout(3000);
+    await page.getByText(name, { exact: true }).first().click({ timeout: 20000 });
+    await page.waitForTimeout(2500);
+  };
+  const toVoicesThenCast = async () => {
+    await page.goto(`${FE}/#/voices`, { waitUntil: 'domcontentloaded' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('tab', { name: 'My voices' }).or(page.getByRole('button', { name: 'My voices', exact: true })).first().click({ timeout: 30000 });
+    await page.getByRole('heading', { name: 'My voices' }).first().waitFor({ timeout: 30000 });
+    await page.waitForTimeout(1500);
+    await page.evaluate((h) => { window.location.hash = h; }, `#/books/${BOOK}/cast`);
+  };
+
+  await step('freshload-control', async () => {
+    const before = api.length;
+    await page.goto(`${FE}/#/books/${BOOK}/cast`, { waitUntil: 'domcontentloaded' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await open('Hart');
+    log('FRESH LOAD drawer "Or use a voice from My voices" count:', await page.getByText('Or use a voice from My voices').count());
+    log('FRESH LOAD drawer save button count:', await page.getByTestId('profile-drawer-save-to-my-voices').count());
+    log('FRESH LOAD voice-library requests:', JSON.stringify(api.slice(before)));
+    await page.screenshot({ path: `${EV}/a13-drawer-freshload.png` });
+  });
+
+  await step('assign', async () => {
+    await toVoicesThenCast();
+    await open('Hart');
+    const btn = page.getByTestId(`profile-drawer-my-voice-${clone.voiceUuid}`);
+    await btn.waitFor({ timeout: 20000 });
+    await btn.scrollIntoViewIfNeeded();
+    log('drawer "Or use a voice from My voices" count:', await page.getByText('Or use a voice from My voices').count());
+    log('drawer my-voice button text:', await btn.innerText());
+    log('drawer "Clone a voice" buttons:', await page.getByRole('button', { name: /Clone a voice/ }).count());
+    await page.screenshot({ path: `${EV}/a13-drawer-before-assign.png` });
+    const resp = page.waitForResponse((r) => r.url().includes(`/api/voice-library/${clone.voiceUuid}/assign`), { timeout: 30000 });
+    await btn.click();
+    const r = await resp;
+    log('assign status:', r.status());
+    log('assign body:', (await r.text()).slice(0, 600));
+    await page.waitForTimeout(2500);
+    const err = page.getByTestId('profile-drawer-my-voices-error');
+    log('drawer error:', (await err.count()) ? await err.innerText() : '(none)');
+    await page.screenshot({ path: `${EV}/a13-drawer-after-assign.png` });
+  });
+
+  await step('promote', async () => {
+    await toVoicesThenCast();
+    await open('Wren');
+    const btn = page.getByTestId('profile-drawer-save-to-my-voices');
+    await btn.waitFor({ timeout: 20000 });
+    await btn.scrollIntoViewIfNeeded();
+    log('drawer save button text:', await btn.innerText());
+    await page.screenshot({ path: `${EV}/a13-drawer-before-save.png` });
+    const resp = page.waitForResponse((r) => r.url().includes('/api/voice-library/promote'), { timeout: 60000 });
+    await btn.click();
+    const r = await resp;
+    log('promote status:', r.status());
+    log('promote body:', (await r.text()).slice(0, 700));
+    await page.waitForTimeout(2500);
+    const err = page.getByTestId('profile-drawer-my-voices-error');
+    log('drawer error:', (await err.count()) ? await err.innerText() : '(none)');
+    await page.screenshot({ path: `${EV}/a13-drawer-after-save.png` });
+  });
+  await step('advanced', async () => {
+    await page.goto(`${FE}/#/advanced`, { waitUntil: 'domcontentloaded' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(6000);
+    const heads = await page.locator('h1, h2, h3').allInnerTexts();
+    log('advanced headings:', JSON.stringify(heads));
+    const body = await page.locator('body').innerText();
+    log('advanced body length:', body.length);
+    log('advanced body matches /voice library/i:', JSON.stringify(body.match(/.{0,60}voice library.{0,60}/gi)));
+    log('advanced body matches /voices\\.library/i:', JSON.stringify(body.match(/.{0,60}voices\.library.{0,60}/gi)));
+    require('node:fs').writeFileSync(`${EV}/a13-advanced-text.txt`, body);
+    await page.screenshot({ path: `${EV}/a13-advanced.png`, fullPage: true });
+  });
+
+  log('--- voice-library responses seen by browser');
+  [...new Set(api)].forEach((l) => log(l));
+  await browser.close();
+})();

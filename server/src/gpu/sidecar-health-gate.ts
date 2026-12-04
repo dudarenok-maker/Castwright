@@ -63,10 +63,10 @@ export interface SidecarHealthSnapshot {
   qwenDeviceKey?: string | null;
   vramReservedMb?: number | null;
   /** #4066 — the side-14 per-engine device family map ('cuda' | 'cpu' | …),
-      read for Kokoro only: a CPU-resident Kokoro holds no VRAM, so the
+      read for Kokoro and Coqui: a CPU-resident engine holds no VRAM, so the
       admission lever never unloads it and the give-up message never names it.
       `SidecarHealthResult.devices` (a `SidecarDeviceMap`) is assignable. */
-  devices?: { kokoro?: string | null } | null;
+  devices?: { kokoro?: string | null; coqui?: string | null } | null;
 }
 
 let provider: (() => Promise<SidecarHealthSnapshot>) | null = null;

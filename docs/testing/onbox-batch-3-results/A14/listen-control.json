@@ -1,0 +1,20 @@
+{
+  "url": "http://localhost:8210/#/books/castwright__coalfall-saga__the-coalfall-commission/listen",
+  "capturedAt": "2026-12-03T22:29:37.282Z",
+  "chapters": [
+    {
+      "id": 3,
+      "badgeText": "−16.1 LUFS",
+      "badgeTitle": "On target — −16.1 LUFS (target -16 LUFS). LRA 3.6 LU, true peak -0.9 dBTP. Measured 12/4/2026, 9:25:25 AM",
+      "suspectText": null,
+      "suspectTitle": null
+    },
+    {
+      "id": 4,
+      "badgeText": "−16.6 LUFS",
+      "badgeTitle": "On target — −16.6 LUFS (target -16 LUFS). LRA 3.8 LU, true peak -0.3 dBTP. Measured 12/4/2026, 9:29:21 AM",
+      "suspectText": null,
+      "suspectTitle": null
+    }
+  ]
+}

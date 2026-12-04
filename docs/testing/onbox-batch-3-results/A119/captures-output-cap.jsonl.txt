@@ -1,0 +1,2 @@
+{"capture":1,"max_tokens":64,"has_max_tokens":true,"kwargs":{"enable_thinking":true},"finish":"length","reasoningDeltas":64,"contentDeltas":0}
+{"capture":8,"model":"qwen35-4b-ncap","has_max_tokens":false,"has_max_completion_tokens":false,"kwargs":{"enable_thinking":true},"finish":"length","reasoningDeltas":128,"contentDeltas":0}

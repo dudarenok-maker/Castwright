@@ -1,0 +1,99 @@
+2026-12-04 11:01:50.608 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-04 11:01:50.608 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-04 11:01:50.608 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-04 11:01:50.613 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+2026-12-04 11:01:50.617 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cuda', 'qwen': 'cuda'} (state=ready).
+2026-12-04 11:02:20.627 [sidecar] Preloading Kokoro at startup (PRELOAD_KOKORO=1)…
+2026-12-04 11:02:26.045 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-04 11:02:28.500 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-04 11:02:28.501 [sidecar] Kokoro preload complete — /synthesize is hot.
+2026-12-04 11:02:28.501 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-04 11:03:40.217 [sidecar] kokoro synth: voice=af_bella text_len=93 gen_ms=4716 audio_ms=5205 rtf=0.91
+2026-12-04 11:03:41.676 [sidecar] kokoro synth: voice=af_bella text_len=93 gen_ms=422 audio_ms=5205 rtf=0.08
+2026-12-04 11:03:43.122 [sidecar] kokoro synth: voice=af_bella text_len=93 gen_ms=439 audio_ms=5205 rtf=0.08
+2026-12-04 11:03:44.221 [sidecar] Kokoro model unloaded.
+2026-12-04 11:03:46.226 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-04 11:03:48.567 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-04 11:03:49.360 [sidecar] kokoro synth: voice=af_bella text_len=93 gen_ms=793 audio_ms=5205 rtf=0.15
+2026-12-04 11:03:51.429 [sidecar] Kokoro model unloaded.
+2026-12-04 11:03:53.437 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-04 11:03:55.766 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-04 11:03:56.549 [sidecar] kokoro synth: voice=af_bella text_len=93 gen_ms=783 audio_ms=5205 rtf=0.15
+2026-12-04 11:04:09.499 [sidecar] Kokoro model unloaded.
+2026-12-04 11:04:09.503 [sidecar] Loading Qwen VoiceDesign model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign on cuda:0 (transient) …
+2026-12-04 11:04:25.625 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign attn_implementation=sdpa device=cuda:0
+2026-12-04 11:04:25.628 [sidecar] Qwen VoiceDesign loaded.
+2026-12-04 11:04:25.628 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-04 11:04:38.216 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-04 11:04:38.221 [sidecar] Qwen Base loaded.
+2026-12-04 11:05:04.882 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-04 11:05:07.022 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-04 11:05:07.047 [sidecar] Designed + cached Qwen voice 'qwen-staging-YFRZzywVVbvutXUXtzrRo' (instruct='a warm, gentle young woman, mid-paced, with a hint of anxiety').
+2026-12-04 11:05:07.742 [sidecar] kokoro synth: voice=af_bella text_len=93 gen_ms=721 audio_ms=5205 rtf=0.14
+2026-12-04 11:05:31.342 [sidecar] qwen voice design: voice=qwen-staging-YFRZzywVVbvutXUXtzrRo lang=English load_ms=28718 design_fwd_ms=26222 distil_ms=438 audition_ms=24294 total_ms=81839
+2026-12-04 11:06:24.814 [sidecar] Qwen models unloaded — reserved VRAM 5750→23MB (freed 5727MB).
+2026-12-04 11:06:28.287 [sidecar] Kokoro model unloaded.
+2026-12-04 11:06:28.290 [sidecar] Loading Qwen VoiceDesign model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign on cuda:0 (transient) …
+2026-12-04 11:06:39.777 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign attn_implementation=sdpa device=cuda:0
+2026-12-04 11:06:39.780 [sidecar] Qwen VoiceDesign loaded.
+2026-12-04 11:06:39.780 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-04 11:06:48.832 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-04 11:06:48.836 [sidecar] Qwen Base loaded.
+2026-12-04 11:07:14.501 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-04 11:07:16.515 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-04 11:07:16.527 [sidecar] Designed + cached Qwen voice 'qwen-staging-AMBlwGU5LKRplf4OY4G5C' (instruct='a warm, gentle young woman, mid-paced, with a hint of anxiety').
+2026-12-04 11:07:17.189 [sidecar] kokoro synth: voice=af_bella text_len=93 gen_ms=674 audio_ms=5205 rtf=0.13
+2026-12-04 11:07:39.619 [sidecar] qwen voice design: voice=qwen-staging-AMBlwGU5LKRplf4OY4G5C lang=English load_ms=20546 design_fwd_ms=25439 distil_ms=224 audition_ms=23091 total_ms=71329
+2026-12-04 11:09:51.297 [sidecar] Qwen VoiceDesign unloaded (Base stays resident).
+2026-12-04 11:09:51.297 [sidecar] Qwen VoiceDesign freed after >120s idle (watchdog).
+2026-12-04 11:09:52.324 [sidecar] Kokoro model unloaded.
+2026-12-04 11:09:52.841 [sidecar] Qwen models unloaded — reserved VRAM 1913→23MB (freed 1890MB).
+2026-12-04 11:09:52.844 [sidecar] Loading Qwen VoiceDesign model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign on cuda:0 (transient) …
+2026-12-04 11:10:04.236 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign attn_implementation=sdpa device=cuda:0
+2026-12-04 11:10:04.239 [sidecar] Qwen VoiceDesign loaded.
+2026-12-04 11:10:04.239 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-04 11:10:13.446 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-04 11:10:13.450 [sidecar] Qwen Base loaded.
+2026-12-04 11:10:46.588 [sidecar] Designed + cached Qwen voice 'qwen-staging-qL_btx8lH0L6NmPyfi4ix' (instruct='a gruff, deep-voiced elderly man, slow and deliberate').
+2026-12-04 11:10:56.752 [sidecar] qwen voice design: voice=qwen-staging-qL_btx8lH0L6NmPyfi4ix lang=English load_ms=20605 design_fwd_ms=32860 distil_ms=264 audition_ms=10163 total_ms=63907
+2026-12-04 11:11:43.480 [sidecar] Qwen models unloaded — reserved VRAM 5752→46MB (freed 5706MB).
+2026-12-04 11:11:43.504 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-04 11:11:45.833 [sidecar] Kokoro pinned to cuda:0 via provider device_id (session built once).
+2026-12-04 11:11:45.833 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-04 11:18:55.844 [sidecar] Kokoro model unloaded.
+2026-12-04 11:18:58.850 [sidecar] Loading Qwen VoiceDesign model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign on cuda:0 (transient) …
+2026-12-04 11:19:10.545 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign attn_implementation=sdpa device=cuda:0
+2026-12-04 11:19:10.548 [sidecar] Qwen VoiceDesign loaded.
+2026-12-04 11:19:10.548 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-04 11:19:19.317 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-04 11:19:19.320 [sidecar] Qwen Base loaded.
+2026-12-04 11:19:42.309 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-04 11:19:44.684 [sidecar] Designed + cached Qwen voice 'a105-4940-A-overlapdefault' (instruct='a warm, gentle young woman, mid-paced, with a hint of anxiety').
+2026-12-04 11:19:44.690 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-04 11:19:45.370 [sidecar] kokoro synth: voice=af_bella text_len=93 gen_ms=680 audio_ms=5205 rtf=0.13
+2026-12-04 11:20:11.085 [sidecar] qwen voice design: voice=a105-4940-A-overlapdefault lang=English load_ms=20471 design_fwd_ms=22748 distil_ms=239 audition_ms=26400 total_ms=72235
+2026-12-04 11:20:59.910 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-04 11:20:59.910 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-04 11:20:59.911 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-04 11:20:59.915 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+2026-12-04 11:20:59.919 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cuda', 'qwen': 'cuda'} (state=ready).
+2026-12-04 11:22:10.380 [sidecar] Preloading Kokoro at startup (PRELOAD_KOKORO=1)…
+2026-12-04 11:22:14.149 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-04 11:22:16.514 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-04 11:22:16.515 [sidecar] Kokoro preload complete — /synthesize is hot.
+2026-12-04 11:22:16.515 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-04 11:22:25.345 [sidecar] Evicting resident Kokoro to free VRAM for VoiceDesign load.
+2026-12-04 11:22:25.396 [sidecar] Kokoro model unloaded.
+2026-12-04 11:22:25.397 [sidecar] Loading Qwen VoiceDesign model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign on cuda:0 (transient) …
+2026-12-04 11:22:37.858 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign attn_implementation=sdpa device=cuda:0
+2026-12-04 11:22:37.861 [sidecar] Qwen VoiceDesign loaded.
+2026-12-04 11:22:37.861 [sidecar] Loading Qwen Base model=Qwen/Qwen3-TTS-12Hz-0.6B-Base on cuda:0 …
+2026-12-04 11:22:47.138 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-04 11:22:47.143 [sidecar] Qwen Base loaded.
+2026-12-04 11:23:10.655 [sidecar] Designed + cached Qwen voice 'a105-4940-A-overlap-admoff' (instruct='a warm, gentle young woman, mid-paced, with a hint of anxiety').
+2026-12-04 11:23:46.491 [sidecar] Loading Kokoro model=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\kokoro-v1.0.onnx voices=C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\voices\kokoro\voices-v1.0.bin ...
+2026-12-04 11:23:48.725 [sidecar] Kokoro loaded. English voices: 28 (filtered from 54 total in manifest).
+2026-12-04 11:23:48.731 [sidecar] Designed + cached Qwen voice 'a105-4940-B-overlap-admoff' (instruct='a gruff, deep-voiced elderly man, slow and deliberate').
+2026-12-04 11:23:51.639 [sidecar] kokoro synth: voice=af_bella text_len=93 gen_ms=2913 audio_ms=5205 rtf=0.56
+2026-12-04 11:24:15.306 [sidecar] qwen voice design: voice=a105-4940-A-overlap-admoff lang=English load_ms=21798 design_fwd_ms=23061 distil_ms=410 audition_ms=64650 total_ms=109961
+2026-12-04 11:24:50.047 [sidecar] qwen voice design: voice=a105-4940-B-overlap-admoff lang=English load_ms=0 design_fwd_ms=35584 distil_ms=293 audition_ms=61316 total_ms=122878

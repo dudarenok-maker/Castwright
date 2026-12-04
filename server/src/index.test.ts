@@ -48,6 +48,7 @@ import {
   bootStartSidecarSupervisor,
   bootStartSidecarAfterCoquiExtras,
   bootRepairDuplicateBookIds,
+  bootWarnWorkspaceOverride,
   publishServerOwnerMarker,
   type ShutdownDeps,
 } from './index.js';
@@ -419,6 +420,28 @@ describe('bootRepairDuplicateBookIds (#3713)', () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+});
+
+describe('bootWarnWorkspaceOverride (#2347)', () => {
+  it('warns with the collision text, [server]-prefixed', () => {
+    const warn = vi.fn();
+    bootWarnWorkspaceOverride('the saved folder is in use', warn);
+    expect(warn).toHaveBeenCalledWith('[server] the saved folder is in use');
+  });
+
+  it('stays silent when there is no collision', () => {
+    const warn = vi.fn();
+    bootWarnWorkspaceOverride(null, warn);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('main() calls it once the workspace root is logged, so deleting the call goes red', () => {
+    const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+    const logged = source.indexOf('[server] workspace root: ');
+    const wired = source.indexOf('bootWarnWorkspaceOverride();');
+    expect(logged, 'workspace root log not found').toBeGreaterThan(-1);
+    expect(wired, 'main() must call bootWarnWorkspaceOverride()').toBeGreaterThan(logged);
   });
 });
 

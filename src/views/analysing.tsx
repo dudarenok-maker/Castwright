@@ -239,6 +239,13 @@ export function AnalysingView({
      on `kind: 'phase'` SSE events. Lets PhaseModelChip display what the
      server ACTUALLY ran on rather than the client's Redux selection. */
   const [serverModelByPhase, setServerModelByPhase] = useState<Record<number, string>>({});
+  /* #4916 — while a per-chapter Retry stream is live, the sticky bar tracks the
+     Retry's OWN current phase and model. The Retry never writes
+     serverModelByPhase: a phase card shows the Retry's model only while the
+     Retry is live on that phase and the card is active, then reverts to the
+     main run's model (the cards are not otherwise reset). Null whenever no
+     Retry is streaming, so the bar reads the main run again. */
+  const [retryBar, setRetryBar] = useState<{ phase: number; model?: string } | null>(null);
   /* Server-refined total-remaining-ms. Null until the first chapter
      completes — then the heading swaps from the static describeSize
      string (Gemini-calibrated 22ms/word) to a value that reflects the
@@ -1040,6 +1047,7 @@ export function AnalysingView({
     if (!manuscriptId) return;
     if (retryingChapterId !== null) return;
     setRetryingChapterId(chapterId);
+    setRetryBar({ phase: 0 });
     /* #3435 — the refused-start line is about that start; a Retry supersedes it.
        So does the failed main run's red banner: whatever this Retry ends in is
        what the screen shows. */
@@ -1126,9 +1134,13 @@ export function AnalysingView({
         model: requestModel,
         /* #3435 — set only by the subset shrink banner's Accept. */
         allowStage1Shrink: opts.allowStage1Shrink || undefined,
-        onPhase: ({ phaseId, progress, live, analysisEngine, analysisGpu }) => {
+        onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu }) => {
           markEvent();
           setConn('streaming');
+          setRetryBar((prev) => ({
+            phase: phaseId,
+            model: serverModel ?? (prev?.phase === phaseId ? prev.model : undefined),
+          }));
           setProgressByPhase((prev) => ({ ...prev, [phaseId]: progress }));
           if (live) setLiveByPhase((prev) => ({ ...prev, [phaseId]: live }));
           const newMax = Math.max(maxPhaseRef.current, phaseId);
@@ -1341,6 +1353,7 @@ export function AnalysingView({
       })
       .finally(() => {
         setRetryingChapterId(null);
+        setRetryBar(null);
         setDroppedQuotesRefreshKey((k) => k + 1);
         /* #3435 (C-8) — re-read the book-state facts after the subset ended. */
         setBookStateRefreshKey((k) => k + 1);
@@ -1605,12 +1618,14 @@ export function AnalysingView({
           its containing block had nothing left to scroll WITHIN. */}
       {manuscriptId && isAnalysisRunning && (
         <StickyAnalysisBar
-          activePhaseId={phase}
+          activePhaseId={retryBar?.phase ?? phase}
           conn={conn}
           isRunning={isAnalysisRunning}
           hasStartedOnce={hasStartedOnceRef.current}
           isAnalyzerReady={isAnalyzerReady}
           onPauseOrResume={handlePauseOrResume}
+          serverModel={retryBar ? retryBar.model : serverModelByPhase[phase]}
+          manuscriptId={manuscriptId}
         />
       )}
       <div className="relative max-w-2xl w-full">
@@ -1981,7 +1996,11 @@ export function AnalysingView({
                 live={liveByPhase[p.id] ?? null}
                 heartbeat={heartbeatByPhase[p.id]}
                 throttle={throttleByPhase[p.id]}
-                serverModelByPhase={serverModelByPhase}
+                serverModelByPhase={
+                  retryBar?.model !== undefined && retryBar.phase === p.id && phaseState === 'active'
+                    ? { ...serverModelByPhase, [p.id]: retryBar.model }
+                    : serverModelByPhase
+                }
                 isLocalAnalyzer={isLocalAnalyzer}
                 analysisStarted={analysisStarted}
                 conn={conn}

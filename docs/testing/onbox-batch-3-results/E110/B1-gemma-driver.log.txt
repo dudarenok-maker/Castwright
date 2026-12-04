@@ -1,0 +1,32 @@
+2026-11-29T05:35:03.702Z settings: analysisEngine=gemini defaultAnalysisModel=gemma-4-31b-it
+2026-11-29T05:35:03.748Z import: chapters=1 [{"id":1,"title":"Chapter One","words":3720}] language=en
+2026-11-29T05:35:03.772Z book: bookId=e110-measurement__standalones__e110-timing-gemma-4-31b-it-measured manuscriptId=mns_sFra3v7B4h title=E110 timing gemma-4-31b-it measured
+2026-11-29T05:35:03.774Z server.log offset at start: 12105
+2026-11-29T05:35:03.774Z POST /manuscripts/mns_sFra3v7B4h/analysis {"fresh":true,"model":"gemma-4-31b-it"}
+2026-11-29T05:35:03.790Z response 200 text/event-stream
+2026-11-29T05:35:03.834Z sse log p0: Discarded cached progress — starting from scratch.
+2026-11-29T05:35:03.845Z sse log p0: Manuscript: 3,720 words, 19,911 characters, 1 chapter
+2026-11-29T05:35:03.846Z sse log p0: Estimated total time: ~1m 59s (refined after stage 1)
+2026-11-29T05:35:03.862Z sse log p0: Detecting cast chapter-by-chapter across 1 chapter via Gemma 4 31B…
+2026-11-29T05:35:03.864Z first phase frame for phaseId 0 (progress 0.02) logSize=13401
+2026-11-29T05:35:03.866Z sse log p0: Running 1 chapter cast-detection with up to 2 in parallel.
+2026-11-29T05:35:03.867Z sse log p0: Chapter 1/1 cast — Chapter One (19,911 chars) via Gemma 4 31B…
+2026-11-29T05:35:03.871Z first phase frame for phaseId 1 (progress 0.02) logSize=13401
+2026-11-29T05:35:03.872Z sse log p1: Attributing 1 chapter with Gemma 4 31B…
+2026-11-29T05:35:03.874Z sse log p1: Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+2026-11-29T05:35:03.877Z sse log p1: Running 1 chapter with up to 2 in parallel.
+2026-11-29T05:35:05.371Z sse throttle: {"kind":"throttle","phaseId":0,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":1827,"reason":"retry-after"}
+2026-11-29T05:35:07.213Z sse throttle: {"kind":"throttle","phaseId":0,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":56728,"reason":"tpm"}
+2026-11-29T05:35:48.955Z sse log p0: Chapter 1/1 — no response from Gemma 4 31B in 45s, still waiting.
+2026-11-29T05:36:05.201Z sse throttle: {"kind":"throttle","phaseId":0,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":4901,"reason":"retry-after"}
+2026-11-29T05:36:10.106Z sse throttle: {"kind":"throttle","phaseId":0,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":53996,"reason":"tpm"}
+2026-11-29T05:36:33.975Z sse log p0: Chapter 1/1 — no response from Gemma 4 31B in 1m 30s, still waiting.
+2026-11-29T05:37:19.393Z sse log p0: Chapter 1/1 — no response from Gemma 4 31B in 2m 16s, still waiting.
+2026-11-29T05:37:42.306Z sse log p0: ❌ Chapter 1/1 cast FAILED — Chapter One: Gemma 4 31B returned 503 (UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.
+2026-11-29T05:37:42.309Z sse log p0: Continuing without chapter 1 in the cast roster (2m 38s spent). Re-run analysis to retry.
+2026-11-29T05:37:42.319Z sse chapter-failed: {"kind":"chapter-failed","chapterId":1,"message":"Gemma 4 31B returned 503 (UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","code":"analyzer-unreachable","remediation":"Gemini is temporarily unavailable. Retry the chapter, or resume the run later.","phase":"cast"}
+2026-11-29T05:37:42.323Z sse log p0: Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+2026-11-29T05:37:42.325Z sse log p0: Phase 0 paused — 1 chapter still needs cast detection (see ❌ lines above). Phase 1 won't start until every chapter has a roster — retry below or re-run analysis.
+2026-11-29T05:37:42.327Z sse log p1: Attribution: peaked at 0 concurrent analyzer calls (K=2).
+2026-11-29T05:37:42.329Z sse error: {"kind":"error","code":"cast_incomplete","message":"Phase 0 paused — 1 chapter still needs cast detection (Chapter One). Retry to continue."}
+2026-11-29T05:37:42.331Z stream closed; terminal=error; server.log offset at end: 15294

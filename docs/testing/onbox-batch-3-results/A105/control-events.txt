@@ -1,0 +1,16 @@
+2026-12-04 11:03:32.452 prep: /unload qwen -> 200
+2026-12-04 11:03:32.469 prep: /load kokoro -> 200 b'{"status":"ready"}'
+2026-12-04 11:03:32.495 prep state: {'kokoro_loaded': True, 'qwen_design_resident': False, 'qwen_loaded': False, 'qwen_base17_loaded': False, 'inflight_synth': 0}
+2026-12-04 11:03:35.496 warm1 kokoro POST /synthesize send
+2026-12-04 11:03:40.219 warm1 kokoro POST /synthesize -> HTTP 200, 249856 bytes, latency 4.72s
+2026-12-04 11:03:41.221 warm2 kokoro POST /synthesize send
+2026-12-04 11:03:41.679 warm2 kokoro POST /synthesize -> HTTP 200, 249856 bytes, latency 0.45s
+2026-12-04 11:03:42.680 warm3 kokoro POST /synthesize send
+2026-12-04 11:03:43.124 warm3 kokoro POST /synthesize -> HTTP 200, 249856 bytes, latency 0.44s
+2026-12-04 11:03:44.222 /unload kokoro -> 200
+2026-12-04 11:03:46.222 cold1 kokoro POST /synthesize send
+2026-12-04 11:03:49.363 cold1 kokoro POST /synthesize -> HTTP 200, 249856 bytes, latency 3.14s
+2026-12-04 11:03:51.431 /unload kokoro -> 200
+2026-12-04 11:03:53.432 cold2 kokoro POST /synthesize send
+2026-12-04 11:03:56.551 cold2 kokoro POST /synthesize -> HTTP 200, 249856 bytes, latency 3.12s
+2026-12-04 11:03:58.723 probe done

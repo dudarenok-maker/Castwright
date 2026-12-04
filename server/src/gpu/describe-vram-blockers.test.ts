@@ -2,8 +2,73 @@ import { describe, it, expect } from 'vitest';
 import { describeVramBlockers } from './describe-vram-blockers.js';
 
 describe('describeVramBlockers', () => {
-  it('does not list Coqui — admission auto-evicts an idle one (#1894)', () => {
-    expect(describeVramBlockers({ coquiLoaded: true })).toEqual([]);
+  it('#5000: names a resident Coqui XTTS and where its Stop button is', () => {
+    const out = describeVramBlockers({ coquiLoaded: true });
+    expect(out).toHaveLength(1);
+    expect(out[0].model).toBe('Coqui XTTS');
+    expect(out[0].remedy).toContain('Stop Coqui XTTS');
+    expect(out[0].remedy).toContain('Voice engines loaded');
+  });
+
+  it('#5000: tells the user to wait, never to Stop Coqui, while a render is in flight', () => {
+    for (const blockedOpIsRender of [false, true]) {
+      const out = describeVramBlockers({ coquiLoaded: true, generationActive: true, blockedOpIsRender });
+      expect(out).toHaveLength(1);
+      expect(out[0].model).toBe('Coqui XTTS');
+      expect(out[0].remedy).toMatch(/wait for the render to finish, or pause it/);
+      expect(out[0].remedy).not.toContain('Stop');
+    }
+  });
+
+  it('#5000: a repair-only Coqui blocker says wait for the repair, never "pause" or Stop', () => {
+    const out = describeVramBlockers({ coquiLoaded: true, generationActive: true, repairOnly: true });
+    expect(out).toEqual([
+      { model: 'Coqui XTTS', remedy: 'A chapter repair is in progress and may be using it — wait for it to finish, then try again.' },
+    ]);
+  });
+
+  it('#5000: a Coqui reported on the CPU holds no VRAM and is not listed', () => {
+    expect(describeVramBlockers({ coquiLoaded: true, coquiDevice: 'cpu' })).toEqual([]);
+    expect(describeVramBlockers({ coquiLoaded: true, coquiDevice: 'cuda' }).map((b) => b.model)).toEqual(['Coqui XTTS']);
+  });
+
+  it('#5000: when the blocked op is itself Coqui the remedy is wait-if-busy or free memory, no Stop', () => {
+    const out = describeVramBlockers({ coquiLoaded: true, blockedEngine: 'coqui' });
+    expect(out).toHaveLength(1);
+    expect(out[0].model).toBe('Coqui XTTS');
+    expect(out[0].remedy).not.toContain('Stop');
+    expect(out[0].remedy).toContain('wait for it to finish');
+    expect(describeVramBlockers({ coquiLoaded: true, blockedEngine: 'qwen' })[0].remedy).toContain('Stop Coqui XTTS');
+  });
+
+  it('#5000: a Coqui op that is itself the render/repair is not told to wait for itself', () => {
+    const out = describeVramBlockers({
+      coquiLoaded: true,
+      coquiDevice: 'cuda',
+      blockedEngine: 'coqui',
+      generationActive: true,
+      repairOnly: true,
+      blockedOpIsRender: true,
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0].remedy).toContain('free graphics memory used by other programs');
+    expect(out[0].remedy).not.toContain('repair is in progress');
+    expect(out[0].remedy).not.toContain('Stop');
+  });
+
+  it('#5000: a Coqui audition during a render still gets the render-wait wording', () => {
+    const out = describeVramBlockers({
+      coquiLoaded: true,
+      blockedEngine: 'coqui',
+      generationActive: true,
+      blockedOpIsRender: false,
+    });
+    expect(out[0].remedy).toMatch(/wait for the render to finish, or pause it/);
+  });
+
+  it('#5000: does not name Coqui when it is not loaded', () => {
+    expect(describeVramBlockers({ coquiLoaded: false })).toEqual([]);
+    expect(describeVramBlockers({})).toEqual([]);
   });
 
   it('names Kokoro with the preload-setting remedy when Preload Kokoro IS on', () => {
@@ -86,8 +151,9 @@ describe('describeVramBlockers', () => {
     expect(out[0].remedy).toMatch(/wait for the render to finish, or pause it/);
   });
 
-  it('lists Kokoro only when both Coqui and Kokoro are resident', () => {
-    expect(describeVramBlockers({ coquiLoaded: true, kokoroLoaded: true })).toHaveLength(1);
+  it('#5000: lists Coqui first, then Kokoro, when both are resident', () => {
+    const out = describeVramBlockers({ coquiLoaded: true, kokoroLoaded: true });
+    expect(out.map((b) => b.model)).toEqual(['Coqui XTTS', 'Kokoro']);
   });
 
   it('never names a Qwen base — admission frees those itself', () => {

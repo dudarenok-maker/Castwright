@@ -1,0 +1,14 @@
+Analyzer chunking & truncation guards
+Analyzer prompts & skills
+⚠
+Analyzer models & endpoints
+Voice engine & device
+⚠
+Voice batching & throughput
+Per-sentence QA gates
+Audio loudness targets
+GPU arbitration, memory & lifecycle
+⚠
+Analyzer rate limits
+LAN access & device tokens
+Dialogue-structure attribution

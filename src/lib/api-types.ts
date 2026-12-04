@@ -1231,8 +1231,12 @@ export interface paths {
          *     `(sourceId, targetId)` pair from the suggestions file, so a later
          *     re-analysis never re-suggests or joins it. For a plan-origin pair it also
          *     removes from `newRow` the cross-book `notLinkedTo` entries that the
-         *     candidate also holds (the new row inherited them as that candidate's
-         *     namesake). When the history file cannot
+         *     candidate also holds and that carry `origin: "inherited"` — the ones
+         *     the plan overlay recorded as the re-minted row's inherited copy (#4988).
+         *     An entry with `origin: "user"` (written by the not-linked-to route) is
+         *     kept, as is one with no origin (a legacy entry or another writer's,
+         *     treated as user-made).
+         *     When the history file cannot
          *     be read the record is skipped (the edges and the removal still apply).
          *     Does NOT perform any merge.
          */
@@ -3135,8 +3139,9 @@ export interface paths {
          *     Wren vs adult Wren)." Writes a symmetric `notLinkedTo` pair to BOTH
          *     books' cast.json so the duplicate-candidate predicate stops surfacing
          *     the pair on either side. Cross-book only (same author + series, neither
-         *     standalone); self-pair and same-book pairs are rejected. Idempotent — an
-         *     already-present pair is a no-op on that side.
+         *     standalone); self-pair and same-book pairs are rejected. Idempotent — a
+         *     pair already present on that side with `origin: 'user'` is a no-op; an
+         *     inherited or origin-less entry for the pair is rewritten to `'user'`.
          */
         post: operations["markNotLinkedTo"];
         /**
@@ -4470,7 +4475,7 @@ export interface components {
              * @description Where WORKSPACE_ROOT was resolved from. `override` when
              *     user-settings.json's workspaceDirOverride was used at boot,
              *     `env` when WORKSPACE_DIR was, `default` when the built-in
-             *     `../audiobook-workspace` fallback applied.
+             *     `../castwright-workspace` fallback applied.
              * @enum {string}
              */
             readonly workspaceSource: "env" | "default" | "override";
@@ -5378,7 +5383,7 @@ export interface components {
          *     classifier can name something actionable); the route's own terminal
          *     codes (`language_unset`, `cast_incomplete`, `stage1_shrink_refused`,
          *     `resume_required`, `aborted`, `STALE_BOOK_DIR`, `unknown_manuscript`,
-         *     `design_in_progress`, `bad_request`, `chapter_excluded`,
+         *     `bad_request`, `chapter_excluded`,
          *     `main_analysis_running`, `subset_analysis_running`,
          *     `chapters_restructuring`, `analysis_cache_legacy`) carry `code`
          *     and `message` only — `main_analysis_running` also carries
@@ -6083,6 +6088,11 @@ export interface components {
             notLinkedTo?: {
                 bookId: string;
                 characterId: string;
+                /**
+                 * @description #4988 — who made the entry. `inherited`: the analysis plan overlay copied it onto a re-minted row as its candidate's namesake. `user`: the not-linked-to route wrote it. Absent on entries predating the field or written by another writer; those are treated as user-made. A plan-origin merge-suggestion dismissal removes only cross-book entries carrying `inherited`.
+                 * @enum {string}
+                 */
+                origin?: "inherited" | "user";
             }[];
         };
         VoiceLibraryResponse: {
@@ -6611,6 +6621,11 @@ export interface components {
             notLinkedTo?: {
                 bookId: string;
                 characterId: string;
+                /**
+                 * @description #4988 — who made the entry. `inherited`: the analysis plan overlay copied it onto a re-minted row as its candidate's namesake. `user`: the not-linked-to route wrote it. Absent on entries predating the field or written by another writer; those are treated as user-made. A plan-origin merge-suggestion dismissal removes only cross-book entries carrying `inherited`.
+                 * @enum {string}
+                 */
+                origin?: "inherited" | "user";
             }[];
             /**
              * @description Ids of the earlier books whose series voice link this character was
@@ -6897,7 +6912,7 @@ export interface components {
             excludeFromSynthesis?: boolean;
             /** @description #1679 — read-only editorial flag: true on the first sentence after a word-free scene break (* * *, <hr>) in the source. Display-only; never spoken, never affects attribution. */
             sceneBreakBefore?: boolean;
-            /** @description #1984 D18 — the characterId this sentence carried before a post-stage-2 step DEMOTED it (never written by the model). Written by every known demotion site: reconcileSentenceCharacterIds, applyNarratorDefault, the dialogue-structure engine's correction pass (cross-examine.ts), and stripThirdPartyFrontMatter. Cleared by steps that re-assign rather than demote (escalation, tagged-line recovery). NOT written by the id-remap/merge paths — dedupAndPrepare, foldMinorCast, remapCjkHonorificIds, the plan overlay (applyMatchPlan), performCastMerge — which also overwrite characterId (to another character's id, not narrator); whether a re-assignment should also carry a prior is an open design question, #2331. */
+            /** @description #1984 D18 — the characterId this sentence carried before a post-stage-2 step DEMOTED it (never written by the model). Written by these demotion sites: reconcileSentenceCharacterIds, applyNarratorDefault, the dialogue-structure engine's correction pass (cross-examine.ts), stripThirdPartyFrontMatter, and rerouteDeletedTargets (the plan persist's reroute of a deleted target's lines to narrator). Cleared by steps that re-assign rather than demote (escalation, tagged-line recovery). The field is scoped to demotions to narrator (decided 2026-12-04, #2331). The steps that re-assign a sentence to another character's id - dedupAndPrepare's merge rewrites, foldMinorCast, remapCjkHonorificIds, the plan overlay's id re-assignments (applyMatchPlan), performCastMerge (a merge whose target is the narrator moves lines to narrator) - do not write it, by that decision (the same persist's deleted-target reroute does, as a demotion to narrator), for the same reason escalation and tagged-line recovery clear it: a re-assignment is not a demotion. So on a narrator sentence its presence means "this sentence was demoted to narrator", and it never records that one of those steps renamed an id. They do not clear it either: a value the sentence already carried stays on the rewritten sentence (e.g. one the correction pass recorded), so on a character sentence it can name an id that was since merged away or renamed. Two qualifications: the dialogue-structure correction pass records every id it overwrites, so a sentence it moved to a character carries the field too; and absence is not proof that the model assigned narrator, because dedupAndPrepare's bare-first-person-pronoun fallback (dedupeRosterByName) and a performCastMerge into the narrator move lines to narrator without writing the field, and keep any value the sentence already carried (e.g. one the correction pass recorded), so a narrator sentence can carry a value that does not mark a demotion. */
             priorCharacterId?: string;
         };
         /**
@@ -9086,6 +9101,9 @@ export interface operations {
              *     `error` event with `code: book_busy` and the sentence in `message`. A
              *     request that joins a running analysis is never refused. Wait for the
              *     render to finish, then try again.
+             *     `design_in_progress` (#5001): a start is refused while a "Design full cast" run or a single
+             *     voice design from the drawer (`design-voice/stream`) is live for the book (body `{ error: <curated sentence>, code: design_in_progress }`; a 409 only, never
+             *     an SSE event).
              */
             409: {
                 headers: {
@@ -9095,10 +9113,10 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /**
-                         * @description Present only on `hints_out_of_sync` (#3829) and `book_busy` (#3436); then `error` holds the curated sentence rather than a code.
+                         * @description Present only on `hints_out_of_sync` (#3829), `book_busy` (#3436) and `design_in_progress` (#5001); then `error` holds the curated sentence rather than a code.
                          * @enum {string}
                          */
-                        code?: "hints_out_of_sync" | "book_busy";
+                        code?: "hints_out_of_sync" | "book_busy" | "design_in_progress";
                         /** @description User-facing reason (both #3435 refusals). */
                         message?: string;
                         /** @description Present on `main_analysis_running`: always true here. */
@@ -9172,7 +9190,9 @@ export interface operations {
              *     splice remix or a dry-run scan), so the run was not started (body `{ error: <curated sentence>,
              *     code: book_busy }`; arrives as a terminal SSE `error` event with
              *     `code: book_busy` and the sentence in `message` when the render registered
-             *     after the stream opened). Nothing was written.
+             *     after the stream opened). Nothing was written. `design_in_progress` (#5001): a start is
+             *     refused while a "Design full cast" run or a single voice design from the drawer (`design-voice/stream`) is live for the book
+             *     (body `{ error: <curated sentence>, code: design_in_progress }`; a 409 only, never an SSE event).
              */
             409: {
                 headers: {
@@ -9186,10 +9206,10 @@ export interface operations {
                         draining?: boolean;
                         message: string;
                     } | {
-                        /** @description Curated sentence: re-parse the book from its Library menu. */
+                        /** @description Curated sentence for the refusal; for `hints_out_of_sync` it says to re-parse the book from its Library menu. */
                         error: string;
                         /** @enum {string} */
-                        code: "hints_out_of_sync" | "book_busy";
+                        code: "hints_out_of_sync" | "book_busy" | "design_in_progress";
                     };
                 };
             };

@@ -10,10 +10,11 @@
    neither side standalone. Cross-series rejection is intentional — a
    global "ignore this pair forever" list is out of scope.
 
-   Idempotent: if the pair is already present on either side, that side
-   is a no-op; the other side still gets the write so both ends settle
-   into agreement on retry. Self-pair (same book + same character id)
-   is rejected with 400. */
+   Idempotent: a pair already present on a side with `origin: 'user'` is a
+   no-op on that side; an inherited or origin-less entry for the pair is
+   rewritten to `'user'` (#4988). The other side still gets the write so
+   both ends settle into agreement on retry. Self-pair (same book + same
+   character id) is rejected with 400. */
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
@@ -109,8 +110,10 @@ castNotLinkedToRouter.post(
 
       /* Pair-write: add (otherBookId, otherCharacterId) to source.notLinkedTo,
          and (sourceBookId, sourceCharacterId) to other.notLinkedTo. Each side
-         deduped — if the entry already exists on a given side, that side is
-         a no-op. Symmetric write avoids stale half-state on retry. */
+         deduped — if an `origin: 'user'` entry already exists on a given side,
+         that side is a no-op; an inherited or origin-less entry for the pair is
+         marked `'user'` (#4988). Symmetric write avoids stale half-state on
+         retry. */
       const sourceChanged = appendNotLinked(sourceCharacter, otherBookId, otherCharacterId);
       const otherChanged = appendNotLinked(otherCharacter, sourceBookId, sourceCharacterId);
 
@@ -263,19 +266,24 @@ castNotLinkedToRouter.delete(
   },
 );
 
-/* Append the (bookId, characterId) entry to `character.notLinkedTo` in place.
-   Returns true when the write changed the array, false when the entry was
-   already present (keeps the disk write fully idempotent). */
+/* Append the (bookId, characterId) entry to `character.notLinkedTo` in place,
+   recorded as `origin: 'user'` (#4988). An existing entry for the pair that is
+   inherited or has no origin is set to `'user'`. Returns true when the write
+   changed the array, false when the entry was already `'user'` (keeps the disk
+   write fully idempotent). */
 function appendNotLinked(
   character: PersistedCharacter,
   bookId: string,
   characterId: string,
 ): boolean {
   const existing = character.notLinkedTo ?? [];
-  if (existing.some((p) => p.bookId === bookId && p.characterId === characterId)) {
-    return false;
+  const present = existing.find((p) => p.bookId === bookId && p.characterId === characterId);
+  if (present) {
+    if (present.origin === 'user') return false;
+    present.origin = 'user';
+    return true;
   }
-  character.notLinkedTo = [...existing, { bookId, characterId }];
+  character.notLinkedTo = [...existing, { bookId, characterId, origin: 'user' }];
   return true;
 }
 

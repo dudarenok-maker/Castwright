@@ -858,7 +858,7 @@ by a stale persisted override.
   failing against dead routes (the failure mode that motivated the removal).
 - No "Voice library" group appears in Advanced settings.
 
-**Result:** ☐ P ☐ F ☐ B ☐ N/A  **Notes:**
+**Result:** ☑ P ☐ F ☐ B ☐ N/A  **Notes:** PASS 2026-12-04 (#4944). Routes 200 / 400 with the stale override in place; UI items seen in the order `#/voices` then the drawer. A fresh load straight into the Cast view shows no My voices picker (#5053). Evidence: onbox-batch-3-results/A1/.
 
 ---
 
@@ -1365,9 +1365,9 @@ set in `server/.env` (or the sidecar's environment) and the sidecar restarted.
   `.pt`/entry dir for the aborted uuid.
 - Step 4: identical user-visible outcome with admission off.
 
-**Record:** device used = ______  · `neededMb` on the 503 = ______
+**Record:** device used = cuda:0  · `neededMb` on the 503 = 3072
 
-**Result:** ☐ P ☐ F ☐ B ☐ N/A  **Notes:**
+**Result:** ☑ P ☐ F ☐ B ☐ N/A  **Notes:** PASS 2026-12-04 (#4944). Clone 200 on cuda:0; occupied card: 503 `noCapacity`, `neededMb` 3072, retryable, nothing partial. Memory held by another process was not refused on the tested commit (#4995). Evidence: onbox-batch-3-results/A1/.
 
 ---
 
@@ -1399,7 +1399,7 @@ sidecar rejected *our* request, not the client's).
   reads as **502** to the browser (per the #1822 policy comment at
   `voice-library.ts:1024-1030`, moved from the pre-3c `:793-802`), not 4xx.
 
-**Result:** ☐ P ☐ F ☐ B ☐ N/A  **Notes:**
+**Result:** ☐ P ☑ F ☐ B ☐ N/A  **Notes:** FAIL 2026-12-04 (#4944). Stopped sidecar answers 502, not 503 (#5052); nothing persisted, candidate survived, direct 400 and route 502 for a sidecar 4xx held. Evidence: onbox-batch-3-results/A1/.
 
 ---
 
@@ -3374,7 +3374,7 @@ Mark each: **P** pass · **F** fail · **B** blocked · **N/A** not applicable.
 | A-10 | Write-time consent guard; nothing persisted | **P** | 422 consent message; missing `candidateId` 400; unknown 404; lib entries 0→0; `.pt` 605→605; candidate NOT consumed |
 | A-11 | `/revoke` stamps `revokedAt` | **P** | 200; `revokedAt` set, `personName`/`relationship`/`permittedUse`/`attestedAt`/`attestedBy` unchanged; entry dir + `voice.json` survive; `master` now absent; unknown uuid → 404 |
 | A-12 | Sample route 403s a revoked voice | **P** | 403 `This cloned voice has no valid consent and cannot be played.` exact; healthy control 200 `cached:true` |
-| A-13 | Voice library unconditionally available | | |
+| A-13 | Voice library unconditionally available | **P** | PASS 2026-12-04 (#4944). Routes 200 / 400 with the stale override in place; UI items seen in the order `#/voices` then the drawer. A fresh load straight into the Cast view shows no My voices picker (#5053). Evidence: onbox-batch-3-results/A1/. |
 
 #### Section B — 3b1 (13)
 
@@ -3391,8 +3391,8 @@ Mark each: **P** pass · **F** fail · **B** blocked · **N/A** not applicable.
 | B-09 | Chapter renders, consistent across lines | **P** (#2923) | Measured via cosine. Genuine full-chapter generation (not splice) — EN ch2 "The Knock", `chapter_complete`, `audioQa.status:"ok"`, 206.7s, `audioEngines:{"coqui":5}`. 5 narrator lines cropped to matched 2.4s windows, embedded, compared pairwise/vs source/vs floor: pairwise **0.576–0.704**; vs source clip **0.185–0.239** (shorter window, expected); floor **-0.064 to 0.020** |
 | B-10 | Consistent across chapters | **P** (#2923) | Measured via cosine. Three genuine full-chapter generations, no splices: EN ch2 (206.7s), EN ch3 "The Pour" (770.9s, 163 segments, completed after retries from real cross-worktree GPU contention), RU ch2 (263.6s). Same book/language cross-chapter cosines **0.524–0.665** (comparable to within-chapter); floor **-0.080 to -0.018**. Different book/language (EN vs RU, same cloned voice): cross cosines **0.294–0.459** (positive, above floor, lower than same-language as expected); floor **-0.121 to -0.044** |
 | B-11 | Un-derived clone assign → 409 | | |
-| B-12 | Capacity-admission-**ON** branch of `/qwen/clone-voice` | | |
-| B-13 | Sidecar failure status preserved, nothing persisted | | |
+| B-12 | Capacity-admission-**ON** branch of `/qwen/clone-voice` | **P** | PASS 2026-12-04 (#4944). Clone 200 on cuda:0; occupied card: 503 `noCapacity`, `neededMb` 3072, retryable, nothing partial. Memory held by another process was not refused on the tested commit (#4995). Evidence: onbox-batch-3-results/A1/. |
+| B-13 | Sidecar failure status preserved, nothing persisted | **F** | FAIL 2026-12-04 (#4944). Stopped sidecar answers 502, not 503 (#5052); nothing persisted, candidate survived, direct 400 and route 502 for a sidecar 4xx held. Evidence: onbox-batch-3-results/A1/. |
 
 #### Section C — 3b2 (21)
 
@@ -3576,7 +3576,7 @@ B-08/09/10/11/12/13, E-06) and 8 remained blocked. Of the highest-risk ⭐ set
 (C-01, C-08, C-10, C-17, E-01, E-02, E-06, E-07), every one had passed
 except **E-06**, still not reached.
 
-#### Cumulative — current (through wave 12, 2026-09-06/07)
+#### Cumulative — through wave 12 (2026-09-06/07) [superseded, kept for history]
 
 Recomputed after wave 12's #2920/#2923 browser and cosine-identity runs
 (A-07/A-08/A-09/B-01 UI/B-02/C-15 live half, B-08/B-09/B-10, E-04 re-run) and
@@ -3605,6 +3605,19 @@ E-07), every one has now passed except **E-06**, whose kit is staged but
 whose Coqui-derive half is blocked on this box's GPU capacity. The one
 Critical defect Run 1 found (#1941) was discovered *outside* the scripted
 steps, while populating an artifact set for C-10.
+
+#### Cumulative — after on-box batch 3 (2026-12-04) [current]
+
+A-13 and B-12 passed and B-13 failed (#5052). Only B-11 is not reached.
+
+| Section | Total | P | F | B | N/A | not reached |
+|---|---|---|---|---|---|---|
+| A (3a) | 13 | 13 | 0 | 0 | 0 | 0 |
+| B (3b1) | 13 | 8 | 1 | 2 | 1 | 1 |
+| C (3b2) | 21 | 20 | 1 | 0 | 0 | 0 |
+| D (cross-cutting) | 4 | 3 | 0 | 1 | 0 | 0 |
+| E (3c) | 9 | 8 | 0 | 1 | 0 | 0 |
+| **All** | **60** | **52** | **2** | **4** | **1** | **1** |
 
 ### 7.2 Defects found
 

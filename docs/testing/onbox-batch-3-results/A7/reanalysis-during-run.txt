@@ -1,0 +1,7 @@
+POST /api/manuscripts/mns_oe4935book1/analysis {"fresh":true}  (sent 07:36:47 UTC, job at 7/12)
+:ok
+
+data: {"kind":"error","code":"design_in_progress","message":"A \"Design full cast\" run is in progress for this book. Wait for it to finish (or cancel it) before re-analysing."}
+
+
+HTTP_STATUS=200 content_type=text/event-stream

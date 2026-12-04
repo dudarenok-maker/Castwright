@@ -1,0 +1,11 @@
+2026-11-29T03:59:33.716Z server before: listener pid=54636 started=2026-11-29T14:36:40.8386879+11:00
+2026-11-29T03:59:33.932Z portable ffmpeg.exe before: "ffmpeg version 4.4.1-essentials_build-www.gyan.dev Copyright (c) 2000-2021 the FFmpeg developers" sha256=8436760AF8F81C95EFF92D854A7684E6D3CEDB872888420359FC45C8EB2664AC
+2026-11-29T03:59:38.767Z before readiness.ready=true blockers.ffmpeg={"status":"warn","cause":"ffmpeg-too-old","message":"ffmpeg 4.4 is older than Castwright supports (6.0+).","remediation":"Castwright is tested against ffmpeg 6.0 and newer — the audio pipeline parses ffmpeg's loudness output, which changes between versions. Upgrade ffmpeg, then click Recheck."}
+2026-11-29T03:59:38.769Z before diagnostics.overall=warn ffmpeg={"id":"ffmpeg","label":"ffmpeg / ffprobe","status":"warn","detail":"both present · ffmpeg 4.4 — older than the supported 6.0+"}
+2026-11-29T04:00:26.226Z before swap, wizard: outdated=1 ready=0 missing=0
+2026-11-29T04:00:26.322Z before swap, admin: row={"status":"warn","text":"ffmpeg / ffprobe both present · ffmpeg 4.4 — older than the supported 6.0+"} dot={"status":"warn","bg":"oklch(0.769 0.188 70.08)","cls":"inline-block w-2 h-2 rounded-full bg-amber-500","label":"Admin — warnings present"}
+2026-11-29T04:00:29.139Z CONTROL (old ffmpeg still in place) clicked Re-check: new readiness requests=1 response ffmpeg=warn/ffmpeg-too-old ready=true
+2026-11-29T04:00:29.356Z CONTROL wizard after Re-check: outdated=1 ready=0 missing=0
+2026-11-29T04:00:30.029Z SCRIPT ERROR Error: EPERM: operation not permitted, rename '%USERPROFILE%\AppData\Local\Temp\ffmpeg44-4930-20261129-032713\ffmpeg-4.4.1-essentials_build\bin\ffmpeg.new' -> '%USERPROFILE%\AppData\Local\Temp\ffmpeg44-4930-20261129-032713\ffmpeg-4.4.1-essentials_build\bin\ffmpeg.exe'
+    at Object.renameSync (node:fs:1073:11)
+    at %USERPROFILE%\AppData\Local\Temp\open-engine-scratch\claude-4930-20261129-032713\ui-b.cjs:94:6

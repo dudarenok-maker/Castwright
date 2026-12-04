@@ -11,8 +11,12 @@
 #      all missing.
 #
 # Otherwise runs ONLY the `-m golden` tests (the model-free golden helper unit
-# test stays in the fast `test:sidecar` tier). Extra args are forwarded to
-# pytest, so the orchestrator can pass `-k coqui` etc. Set GOLDEN_BLESS=1 to
+# test stays in the fast `test:sidecar` tier), as TWO pytest processes: every
+# golden except the instruct golden first, then test_instruct_golden.py alone,
+# so the Whisper and Kokoro goldens cannot slow its throughput measurement
+# (#5007). Both always run and their exit codes are merged into one (see
+# Merge-GoldenPytestExitCodes). Extra args are forwarded to both
+# pytest processes, so the orchestrator can pass `-k coqui` etc. Set GOLDEN_BLESS=1 to
 # record the baseline instead of asserting. GOLDEN_ASR=0 disables the
 # ops-45 / #1911 content-drift check for this run (still SKIPs everything
 # else per the usual gates); GOLDEN_REBLESS_CONTENT=1 additionally permits a
@@ -150,17 +154,15 @@ if (-not $kokoroPresent -and -not $qwenPresent -and -not $coquiPresent) {
 # scripts\lib\golden-bless-pytest-args.ps1 (dot-sourced above) so they're
 # unit-testable -- this script's own gates (venv / pytest / weights) stop a
 # stub-module test harness before reaching this point.
-$pytestArgs = Get-GoldenBlessPytestArgs -TestsDir $testsDir -CallerArgs @($args) -GoldenBlessEnvValue $env:GOLDEN_BLESS
-
 Push-Location $here
 try {
-    # $pytestArgs (built above by Get-GoldenBlessPytestArgs) includes -rs
+    # Two pytest processes, the instruct golden alone in the second (#5007).
+    # Both argvs come from Get-GoldenBlessPytestArgs, so each includes -rs
     # (ops-45 / #1911 s5): print the reason for every SKIP. Without it a
     # skip is a single "s" and GOLDEN_ASR=0 (or an unblessed baseline) is an
     # invisible off-switch -- addopts in pytest.ini is just `-q`, with no
     # -rs/-ra of its own.
-    & $venvPython -m pytest @pytestArgs
-    $code = $LASTEXITCODE
+    $code = Invoke-GoldenPytestSplit -Python $venvPython -TestsDir $testsDir -CallerArgs @($args) -GoldenBlessEnvValue $env:GOLDEN_BLESS
 } finally {
     Pop-Location
 }
