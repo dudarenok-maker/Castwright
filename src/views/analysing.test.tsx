@@ -4688,3 +4688,29 @@ describe('AnalysingView — run-level "How to fix" block (#3084 F7)', () => {
   });
 });
 
+/* #4916 — the sticky analysis bar's header chip must read the model the
+   server actually ran (the SSE `phase` event's `model` field), like the
+   phase cards already do, instead of the client's Redux selection. The
+   view-test store's un-hydrated default is qwen3.5:4b (ui.selectedModel
+   is seeded from DEFAULT_MODEL), so the Gemma label can only appear once
+   the event's model reaches BOTH chip copies as props. */
+describe('AnalysingView — sticky bar chip mirrors the server-reported model (#4916)', () => {
+  it('both phase-model-chip-0 elements (card + sticky) show the same Gemma label after a phase event', async () => {
+    await renderViewWaitingForAnalysis();
+    act(() => {
+      capturedOpts?.onPhase?.({ phaseId: 0, progress: 0.05, model: 'gemma-4-26b-a4b-it' });
+    });
+    /* While the run is live there are exactly two chip-0 instances: the
+       PhaseCard's and the sticky bar's. Both must carry the
+       server-reported Gemma label, not the store's qwen3.5:4b default. */
+    const chips = screen.getAllByTestId('phase-model-chip-0');
+    expect(chips).toHaveLength(2);
+    for (const chip of chips) {
+      expect(chip.textContent).toContain('Gemma 4 26B');
+      expect(chip.textContent).not.toContain('Qwen3.5 4B');
+    }
+    /* Same label, same text — the bar must not drift from the card. */
+    expect(chips[0].textContent).toBe(chips[1].textContent);
+  });
+});
+

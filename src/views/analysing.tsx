@@ -1611,6 +1611,8 @@ export function AnalysingView({
           hasStartedOnce={hasStartedOnceRef.current}
           isAnalyzerReady={isAnalyzerReady}
           onPauseOrResume={handlePauseOrResume}
+          serverModel={serverModelByPhase[phase]}
+          manuscriptId={manuscriptId}
         />
       )}
       <div className="relative max-w-2xl w-full">

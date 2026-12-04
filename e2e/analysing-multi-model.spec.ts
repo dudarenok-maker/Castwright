@@ -32,6 +32,23 @@ async function readAnalysisStream(page: Page) {
   });
 }
 
+/* #4916 — both `phase-model-chip-0` copies (the PhaseCard's and the sticky
+   analysis bar's) must name the SAME server-reported model, not merely
+   exist. The sticky copy only mounts while phase 0 is the active phase
+   (the mock sweeps all four phases in ~7.6 s), so poll for the moment
+   both agree on the mock's server-reported label. */
+async function expectChip0CopiesAgreeOnServerModel(page: Page) {
+  await expect
+    .poll(
+      async () => {
+        const texts = await page.getByTestId('phase-model-chip-0').allTextContents();
+        return texts.length === 2 && texts[0].includes('Qwen3.5 9B (local)') && texts[0] === texts[1];
+      },
+      { timeout: 8_000 },
+    )
+    .toBe(true);
+}
+
 /* Run this file's tests sequentially on a single worker. Each test does a cold
  * `bootFreshBookIntoAnalysing` (goto('/') + upload flow) that triggers a route-level
  * React.lazy chunk load; with fullyParallel + local workers these cold-loads pile
@@ -50,6 +67,8 @@ test.describe('plan 95 — analysing multi-model UI + sticky bar', () => {
        assert via count + visibility, not single-match getByTestId. */
     await expect(page.getByTestId('phase-model-chip-0').first()).toBeVisible({ timeout: 5_000 });
     await expect(page.getByTestId('phase-model-chip-0')).toHaveCount(2);
+    /* #4916 — both copies must also read the SAME server-reported text. */
+    await expectChip0CopiesAgreeOnServerModel(page);
     /* Phase 1 chip only renders inside the PhaseCard (the sticky bar
        only mounts the chip for the ACTIVE phase). One occurrence. */
     await expect(page.getByTestId('phase-model-chip-1')).toBeVisible();
@@ -70,12 +89,12 @@ test.describe('plan 95 — analysing multi-model UI + sticky bar', () => {
        than the UI default" path). With Task 2 wired, the chip now prefers
        the server-reported id over the Redux selection (Gemini 3.1 Flash Lite),
        so both chips must show the 9B label once the SSE arrives. */
-    await expect(page.getByTestId('phase-model-chip-0').first()).toContainText(
-      'Qwen3.5 9B (local)',
-    );
+    await expectChip0CopiesAgreeOnServerModel(page);
     await expect(phase1.first()).toContainText('Qwen3.5 9B (local)');
     /* And no false promise of a handoff that won't happen with the split off. */
-    await expect(phase1).not.toContainText(/warms up/i);
+    /* The sticky bar may have moved on to phase 1 by now, giving two
+       chip-1 copies, so assert that NONE of them carries the hint. */
+    await expect(phase1.filter({ hasText: /warms up/i })).toHaveCount(0);
   });
 
   test('sticky bar remains in viewport after the page scrolls', async ({ page }) => {
