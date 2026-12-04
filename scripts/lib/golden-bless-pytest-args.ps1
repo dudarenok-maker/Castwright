@@ -138,3 +138,31 @@ function Merge-GoldenPytestExitCodes {
     }
     return 0
 }
+
+# Invoke-GoldenPytestSplit -- #5007 step 2 of 2 (task #5039). Runs the two
+# processes Get-GoldenSplitPytestArgs describes, Rest first and then the
+# instruct golden alone, and returns the one merged exit code. The second
+# process always runs, even when the first fails, so one run reports every
+# golden. pytest's output goes to the host (Out-Host): left on the pipeline
+# it would become part of this function's return value.
+
+function Invoke-GoldenPytestSplit {
+    param(
+        [Parameter(Mandatory)][string]$Python,
+        [Parameter(Mandatory)][string]$TestsDir,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$CallerArgs,
+        [AllowNull()][string]$GoldenBlessEnvValue
+    )
+
+    $split = Get-GoldenSplitPytestArgs -TestsDir $TestsDir -CallerArgs $CallerArgs -GoldenBlessEnvValue $GoldenBlessEnvValue
+    $restArgs = $split.Rest
+    $instructArgs = $split.Instruct
+
+    & $Python -m pytest @restArgs | Out-Host
+    $restCode = $LASTEXITCODE
+
+    & $Python -m pytest @instructArgs | Out-Host
+    $instructCode = $LASTEXITCODE
+
+    return Merge-GoldenPytestExitCodes -RestCode $restCode -InstructCode $instructCode
+}

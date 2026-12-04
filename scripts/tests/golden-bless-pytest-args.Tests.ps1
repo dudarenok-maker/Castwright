@@ -171,3 +171,60 @@ Describe 'Merge-GoldenPytestExitCodes' {
         Merge-GoldenPytestExitCodes -RestCode 2 -InstructCode 1 | Should -Be 2
     }
 }
+
+# Invoke-GoldenPytestSplit -- #5007 step 2 of 2 (#5039). The runner's two
+# pytest processes. The stub standing in for python is a .ps1 (not a .cmd)
+# because CI also runs this file under pwsh on Linux: `& <stub>` appends its
+# arguments to a log, one line per invocation, and exits with the code
+# listed for that invocation. It also writes to stdout, as pytest does, so
+# the cases fail if that output ever leaks into the returned exit code.
+
+Describe 'Invoke-GoldenPytestSplit' {
+    BeforeAll {
+        $testsDir = Join-Path 'tests' 'golden'
+        $instructFile = Join-Path $testsDir 'test_instruct_golden.py'
+        $log = Join-Path $TestDrive 'invocations.log'
+        $codes = Join-Path $TestDrive 'codes.txt'
+        $stub = Join-Path $TestDrive 'python-stub.ps1'
+        Set-Content -Path $stub -Value @'
+$log = Join-Path $PSScriptRoot 'invocations.log'
+Add-Content -Path $log -Value ($args -join '|')
+$n = @(Get-Content -Path $log).Count
+$codes = @(Get-Content -Path (Join-Path $PSScriptRoot 'codes.txt'))
+Write-Output "stub pytest output $n"
+exit ([int]$codes[$n - 1])
+'@
+
+        function Invoke-SplitWithStub {
+            param([int]$FirstCode, [int]$SecondCode)
+            Remove-Item -Path $log -ErrorAction SilentlyContinue
+            Set-Content -Path $codes -Value @($FirstCode, $SecondCode)
+            Invoke-GoldenPytestSplit -Python $stub -TestsDir $testsDir -CallerArgs @('-k', 'kokoro') -GoldenBlessEnvValue $null
+        }
+    }
+
+    It 'invokes python exactly twice, the Rest argv first and then the Instruct argv, each after -m pytest' {
+        Invoke-SplitWithStub -FirstCode 0 -SecondCode 0 | Out-Null
+        $lines = @(Get-Content -Path $log)
+        $lines.Count | Should -Be 2
+        $lines[0] | Should -Be ((@('-m', 'pytest', $testsDir, '-m', 'golden', '--tb=short', '-q', '-rs', '-k', 'kokoro', "--ignore=$instructFile")) -join '|')
+        $lines[1] | Should -Be ((@('-m', 'pytest', $instructFile, '-m', 'golden', '--tb=short', '-q', '-rs', '-k', 'kokoro')) -join '|')
+    }
+
+    It 'still runs the second process when the first exits 1' {
+        Invoke-SplitWithStub -FirstCode 1 -SecondCode 0 | Out-Null
+        @(Get-Content -Path $log).Count | Should -Be 2
+    }
+
+    It 'returns only the merged exit code for (<First>,<Second>) -> <Expected>' -ForEach @(
+        @{ First = 0; Second = 0; Expected = 0 }
+        @{ First = 1; Second = 0; Expected = 1 }
+        @{ First = 0; Second = 1; Expected = 1 }
+        @{ First = 5; Second = 0; Expected = 0 }
+        @{ First = 5; Second = 5; Expected = 5 }
+    ) {
+        $result = @(Invoke-SplitWithStub -FirstCode $First -SecondCode $Second)
+        $result.Count | Should -Be 1
+        $result[0] | Should -Be $Expected
+    }
+}
