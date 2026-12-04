@@ -32,8 +32,9 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { parseEnv } from 'node:util';
 
-import { planBookLanguage, cacheChaptersFor, main } from '../repair-missing-book-language.mts';
+import { planBookLanguage, cacheChaptersFor, main, resolveBooksRootThenLoadEnv } from '../repair-missing-book-language.mts';
 import { cachePath } from '../../server/src/store/analysis-cache.js';
 import { detectManuscriptLanguage } from '../../server/src/tts/detect-language.js';
 import { countWords, FRONT_MATTER_WORD_THRESHOLD } from '../../server/src/parsers/front-matter.js';
@@ -1388,6 +1389,59 @@ test('main: an EXISTING books root leaves the exit code untouched', async () => 
     assert.equal(process.exitCode, 0, 'an existing (even empty) books root is a normal run, not an error');
   } finally {
     process.exitCode = before;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// resolveBooksRootThenLoadEnv — the books root is resolved BEFORE server/.env
+// is seeded into the process env (#5159), so a .env-only WORKSPACE_DIR is not
+// read as an explicit per-run one. main() always gets its root from here
+// unless a test hands it one, so this is the only place the order is pinned.
+// ---------------------------------------------------------------------------
+
+function envRootFixture(): { tmp: string; serverRoot: string; saved: string; envWs: string; settings: string } {
+  const tmp = mkdtempSync(join(tmpdir(), 'repair-book-language-root-order-'));
+  const serverRoot = join(tmp, 'server');
+  const saved = join(tmp, 'saved');
+  const envWs = join(tmp, 'env-ws');
+  mkdirSync(serverRoot, { recursive: true });
+  writeFileSync(join(serverRoot, '.env'), `WORKSPACE_DIR=${envWs}\n`);
+  const settings = join(tmp, 'settings.json');
+  writeFileSync(settings, JSON.stringify({ workspaceDirOverride: saved }));
+  return { tmp, serverRoot, saved, envWs, settings };
+}
+
+// Stands in for loadServerDotEnv: seeds the injected env from the fixture
+// server/.env the way process.loadEnvFile seeds process.env (never overwrites).
+function seedFrom(serverRoot: string, env: NodeJS.ProcessEnv): () => void {
+  return () => {
+    for (const [k, v] of Object.entries(parseEnv(readFileSync(join(serverRoot, '.env'), 'utf8')))) {
+      if (!(k in env)) env[k] = v;
+    }
+  };
+}
+
+test('resolveBooksRootThenLoadEnv: a server/.env WORKSPACE_DIR is not explicit, so the saved folder wins', () => {
+  const { tmp, serverRoot, saved, settings } = envRootFixture();
+  try {
+    const env: NodeJS.ProcessEnv = { USER_SETTINGS_FILE: settings };
+    const root = resolveBooksRootThenLoadEnv({ env, home: tmp, serverRoot, loadDotEnv: seedFrom(serverRoot, env) });
+    assert.equal(root, join(saved, 'books'));
+    assert.ok(env.WORKSPACE_DIR, 'the .env was still seeded after resolving');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('resolveBooksRootThenLoadEnv: a shell WORKSPACE_DIR still beats the saved folder', () => {
+  const { tmp, serverRoot, settings } = envRootFixture();
+  try {
+    const shellWs = join(tmp, 'shell-ws');
+    const env: NodeJS.ProcessEnv = { USER_SETTINGS_FILE: settings, WORKSPACE_DIR: shellWs };
+    const root = resolveBooksRootThenLoadEnv({ env, home: tmp, serverRoot, loadDotEnv: seedFrom(serverRoot, env) });
+    assert.equal(root, join(shellWs, 'books'));
+  } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 });

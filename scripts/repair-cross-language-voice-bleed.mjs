@@ -29,16 +29,19 @@
  * Usage:
  *   node scripts/repair-cross-language-voice-bleed.mjs           # dry run
  *   node scripts/repair-cross-language-voice-bleed.mjs --apply   # writes cast.json
- * Env: WORKSPACE_DIR (default C:\AudiobookWorkspace on Windows dev boxes).
+ * Workspace (shared rule, scripts/lib/resolve-workspace.mjs): WORKSPACE_DIR set in the shell for THIS
+ * run is explicit and wins (a relative one resolves against the cwd). Otherwise it resolves like the
+ * server: the folder saved in Settings, then WORKSPACE_DIR in server/.env, then ../castwright-workspace.
  * No server dependency — safe to run whether or not the app is running,
  * though avoid running it while a design job is actively writing the SAME
  * book's cast.json.
  */
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 const APPLY = process.argv.includes('--apply');
-const WORKSPACE_DIR = process.env.WORKSPACE_DIR || 'C:\\AudiobookWorkspace';
+const WORKSPACE_DIR = resolveWorkspaceRoot({});
 const BOOKS_ROOT = join(WORKSPACE_DIR, 'books');
 const QWEN_VOICES_DIR = join(WORKSPACE_DIR, 'voices', 'qwen');
 
