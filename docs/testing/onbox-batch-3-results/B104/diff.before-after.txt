@@ -1,0 +1,52 @@
+before cast.json sha256=731949bbcb037a0d9202dfb18d3ccf3d8833fd305dcbc07e6afd25003e644bea characters=13
+after  cast.json sha256=8b8221bfc8af7585c5224beaf41cd47fb2145087028ec7c05c86f2c61a3c6ff1 characters=16
+designed characters in BEFORE: 12
+same  narrator: 4 voice fields present, all 10 compared equal; voice=qwen-8434989a52184d08be265
+same  master-oduvan: 6 voice fields present, all 10 compared equal; voice=qwen-71bc8eac778240ca9637c
+same  wren: 6 voice fields present, all 10 compared equal; voice=qwen-dcf959bc701d4e90acd84
+same  maerin: 6 voice fields present, all 10 compared equal; voice=qwen-c52cec715f5642f7af0c8
+same  coalfall-dragon: 6 voice fields present, all 10 compared equal; voice=qwen-6f3dcb392e804d8d9c9a6
+same  tam-hollis: 7 voice fields present, all 10 compared equal; voice=qwen-4334e74258ae41239764d
+same  widow-casper: 6 voice fields present, all 10 compared equal; voice=qwen-f1e9c2132e3148b39d886
+same  brann-weir: 4 voice fields present, all 10 compared equal; voice=qwen-646185bc06f9437db88bc
+same  berrin-weir: 4 voice fields present, all 10 compared equal; voice=qwen-5fc748d516a24bf7b54a1
+same  father-lessom: 4 voice fields present, all 10 compared equal; voice=qwen-1333d776ef3b4e72acaa1
+same  ivo: 4 voice fields present, all 10 compared equal; voice=qwen-0abceba4-5eba-4d8f-8bdf-46bee14c931d
+same  sela: 4 voice fields present, all 10 compared equal; voice=qwen-141ff105686148c4ab882
+manifest qwen-0abceba4-5eba-4d8f-8bdf-46bee14c931d: designModel=null baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=undefined pt.sha256=8ca323afd40b02c2
+manifest qwen-1333d776ef3b4e72acaa1: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:a34bfdd19030dc16 pt.sha256=8fde514eba14a8c4
+manifest qwen-1333d776ef3b4e72acaa1__whisper: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-Base baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:5afb53f74b7f913b pt.sha256=9892f69b5fadc33d
+manifest qwen-141ff105686148c4ab882: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:113a8373b21791e8 pt.sha256=d828acc09c18b6e2
+manifest qwen-141ff105686148c4ab882__excited: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-Base baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:a17a52e94e3c8326 pt.sha256=16c9a7f4809210ff
+manifest qwen-141ff105686148c4ab882__sad: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-Base baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:4b6fb408f09249bc pt.sha256=4a98191c902a9ae7
+manifest qwen-4334e74258ae41239764d: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:9ab6153094c221be pt.sha256=20d67473cc7b3696
+manifest qwen-4334e74258ae41239764d__angry: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-Base baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:50c6a790c875ac18 pt.sha256=8523865bda95110d
+manifest qwen-4334e74258ae41239764d__excited: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-Base baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:a17a52e94e3c8326 pt.sha256=3232d70604e8c1c5
+manifest qwen-5fc748d516a24bf7b54a1: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:8547194b8f363bde pt.sha256=3d27013e3d5a6eb8
+manifest qwen-646185bc06f9437db88bc: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:4e5b70aa298a6b99 pt.sha256=bd47623ce2909594
+manifest qwen-6f3dcb392e804d8d9c9a6: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:a0fa438d7caf347f pt.sha256=6c72f2383e620532
+manifest qwen-6f3dcb392e804d8d9c9a6__sad: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-Base baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:4b6fb408f09249bc pt.sha256=8802f9cfdbcc9f23
+manifest qwen-71bc8eac778240ca9637c: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:ffdb3639145b1966 pt.sha256=dcd6145b08b42322
+manifest qwen-71bc8eac778240ca9637c__excited: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-Base baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:a17a52e94e3c8326 pt.sha256=b5c3cfcc96e0eb1a
+manifest qwen-8434989a52184d08be265: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:b9ab94e8eb81b88c pt.sha256=38fa01c0ee90e7b2
+manifest qwen-8434989a52184d08be265__excited: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-Base baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:a17a52e94e3c8326 pt.sha256=6c056d5297d50ee4
+manifest qwen-8434989a52184d08be265__whisper: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-Base baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:5afb53f74b7f913b pt.sha256=4e508f6b2344af7b
+manifest qwen-c52cec715f5642f7af0c8: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:210fb6d6b7e8219c pt.sha256=26f32917be98bc4c
+manifest qwen-c52cec715f5642f7af0c8__angry: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-Base baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:50c6a790c875ac18 pt.sha256=baa5b7974ceb325d
+manifest qwen-c52cec715f5642f7af0c8__excited: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-Base baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:a17a52e94e3c8326 pt.sha256=5a890c2ec2e127f6
+manifest qwen-c52cec715f5642f7af0c8__whisper: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-Base baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:5afb53f74b7f913b pt.sha256=f47f5eb5c6dee253
+manifest qwen-dcf959bc701d4e90acd84: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:2c4cc86144c27de2 pt.sha256=d2ea1694497c0f76
+manifest qwen-dcf959bc701d4e90acd84__whisper: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-Base baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:5afb53f74b7f913b pt.sha256=c662389dcbcb1cbf
+manifest qwen-f1e9c2132e3148b39d886: designModel=Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign baseModel=Qwen/Qwen3-TTS-12Hz-0.6B-Base instruct=sha256:4b65775acc2cf6ea pt.sha256=1da80f75c4494014
+manifest xtts-0abceba4-5eba-4d8f-8bdf-46bee14c931d: designModel=undefined baseModel=undefined instruct=undefined pt.sha256=1d2980ef10928f68
+non-voice fields that changed (information only):
+  evidence: 12 (narrator, master-oduvan, maerin, coalfall-dragon, tam-hollis, widow-casper, brann-weir, berrin-weir, father-lessom, ivo, sela, hart)
+  lines: 10 (narrator, master-oduvan, maerin, coalfall-dragon, tam-hollis, widow-casper, brann-weir, ivo, sela, hart)
+  scenes: 4 (narrator, maerin, coalfall-dragon, tam-hollis)
+  aliases: 12 (narrator, master-oduvan, maerin, coalfall-dragon, tam-hollis, widow-casper, brann-weir, berrin-weir, father-lessom, ivo, sela, hart)
+  attributes: 11 (master-oduvan, maerin, coalfall-dragon, tam-hollis, widow-casper, brann-weir, berrin-weir, father-lessom, ivo, sela, hart)
+added ids: maerin-the-reeve, wren-sparrow, unknown-male
+removed ids: none
+voice names checked: 26, voice files compared: 69
+RESULT: designed-voice diff is EMPTY
+exit=0

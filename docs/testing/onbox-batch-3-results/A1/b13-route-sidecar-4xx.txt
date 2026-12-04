@@ -1,0 +1,14 @@
+HTTP/1.1 502 Bad Gateway
+X-Powered-By: Express
+RateLimit-Policy: 1000;w=60
+RateLimit-Limit: 1000
+RateLimit-Remaining: 933
+RateLimit-Reset: 24
+Content-Type: application/json; charset=utf-8
+Content-Length: 62
+ETag: W/"3e-qTCefw5jYyl+KAffX6WJbC7zne8"
+Date: Fri, 04 Dec 2026 04:30:02 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"X-Ref-Text header (base64 transcript) is required."}

@@ -1,0 +1,24 @@
+{
+  "schema": 3,
+  "devices": [
+    {
+      "id": "5a19b9caf17d5c49",
+      "label": "E120 emulator fresh",
+      "tokenHash":"<redacted>",
+      "createdAt": "2026-12-04T04:47:50.707Z",
+      "expiresAt": "2027-12-04T04:47:50.707Z",
+      "scope": "companion",
+      "lastSeenAt": "2026-12-04T04:47:55.497Z"
+    },
+    {
+      "id": "d7aa1e78cfaa34b4",
+      "label": "E120 grep control",
+      "tokenHash":"<redacted>",
+      "createdAt": "2026-12-04T05:08:35.774Z",
+      "expiresAt": "2027-12-04T05:08:35.774Z",
+      "scope": "companion",
+      "lastSeenAt": "2026-12-04T05:08:35.852Z",
+      "revoked": true
+    }
+  ]
+}

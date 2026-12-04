@@ -6,7 +6,7 @@
 > 222), **discharged 2026-08-27 (on-box wave 9)** and removed from the
 > register, and A2 (capacity-aware GPU placement, plan 264), **discharged
 > 2026-09-08** (#2950) and removed from the register — both walkthroughs
-> below stay for historical context only. (Today's register A8 is an
+> below stay for historical context only. (Today's register A8 (discharged 2026-12-04 (#4926), removed from the register) is an
 > unrelated row — batch QA re-record, plan 228.)
 > Follows the shared format fixed by
 > [`onbox-sitting-plan.md`](onbox-sitting-plan.md) §5; the re-resolution rule of

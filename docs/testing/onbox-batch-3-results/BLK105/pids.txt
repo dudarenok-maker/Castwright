@@ -1,0 +1,9 @@
+pid=51672 ppid=43920 node.exe created=14:36:38 cmd="C:\Program Files\nodejs\node.exe" ..\scripts\dev-server.mjs
+pid=8140 ppid=51672 conhost.exe created=14:36:38 cmd=\??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=17872 ppid=51672 node.exe created=14:36:39 cmd="C:\Program Files\nodejs\node.exe" C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\tsx\dist\cli.mjs watch --include=.env --report-exclude-env --report-exclude-net
+pid=54636 ppid=17872 node.exe created=14:36:40 cmd="C:\Program Files\nodejs\node.exe" --require C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\tsx\dist\preflight.cjs --import file:///C:/Claude/Projects/wt-onbox-b
+pid=7460 ppid=54636 powershell.exe created=14:38:03 cmd=powershell.exe -ExecutionPolicy Bypass -NoProfile -File C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\start.ps1
+pid=33284 ppid=7460 python.exe created=14:38:05 cmd="C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\.venv\Scripts\python.exe" -m uvicorn main:app --host 127.0.0.1 --port 9130
+pid=54588 ppid=33284 python.exe created=14:38:05 cmd="%USERPROFILE%\AppData\Local\Programs\Python\Python312\python.exe" -m uvicorn main:app --host 127.0.0.1 --port 9130
+pid=54748 ppid=60892 node.exe created=14:54:31 cmd="C:\Program Files\nodejs\node.exe" node_modules\vite\bin\vite.js --strictPort --config %USERPROFILE%\AppData\Local\Temp\open-engine-scratch\claude-4930-20261129-032713\v
+pid=39360 ppid=54748 conhost.exe created=14:54:31 cmd=\??\C:\WINDOWS\system32\conhost.exe 0x4

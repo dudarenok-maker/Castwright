@@ -1,0 +1,24 @@
+2026-11-29T04:01:08.040Z server before: listener pid=54636 started=2026-11-29T14:36:40.8386879+11:00
+2026-11-29T04:01:08.244Z portable ffmpeg.exe before: "ffmpeg version 4.4.1-essentials_build-www.gyan.dev Copyright (c) 2000-2021 the FFmpeg developers" sha256=8436760AF8F81C95EFF92D854A7684E6D3CEDB872888420359FC45C8EB2664AC
+2026-11-29T04:01:10.456Z before readiness.ready=true blockers.ffmpeg={"status":"warn","cause":"ffmpeg-too-old","message":"ffmpeg 4.4 is older than Castwright supports (6.0+).","remediation":"Castwright is tested against ffmpeg 6.0 and newer — the audio pipeline parses ffmpeg's loudness output, which changes between versions. Upgrade ffmpeg, then click Recheck."}
+2026-11-29T04:01:10.459Z before diagnostics.overall=warn ffmpeg={"id":"ffmpeg","label":"ffmpeg / ffprobe","status":"warn","detail":"both present · ffmpeg 4.4 — older than the supported 6.0+"}
+2026-11-29T04:01:26.236Z before swap, wizard: outdated=1 ready=0 missing=0
+2026-11-29T04:01:26.293Z before swap, admin: row={"status":"warn","text":"ffmpeg / ffprobe both present · ffmpeg 4.4 — older than the supported 6.0+"} dot={"status":"warn","bg":"oklch(0.769 0.188 70.08)","cls":"inline-block w-2 h-2 rounded-full bg-amber-500","label":"Admin — warnings present"}
+2026-11-29T04:01:35.100Z CONTROL (old ffmpeg still in place) clicked Re-check: new readiness requests=2 response ffmpeg=warn/ffmpeg-too-old ready=true
+2026-11-29T04:01:35.110Z CONTROL wizard after Re-check: outdated=1 ready=0 missing=0
+2026-11-29T04:01:35.547Z replace succeeded on attempt 1
+2026-11-29T04:01:35.550Z SWAP done: copied %USERPROFILE%\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.1.1-full_build\bin\ffmpeg.exe -> %USERPROFILE%\AppData\Local\Temp\ffmpeg44-4930-20261129-032713\ffmpeg-4.4.1-essentials_build\bin\ffmpeg.exe
+2026-11-29T04:01:37.162Z portable ffmpeg.exe after: "ffmpeg version 8.1.1-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers" sha256=09948D4CDD0650DA6FF5A87577469F2A218DC2615AE379F8F734D24C49DE0F73 ; system ffmpeg sha256 unchanged=true (09948D4CDD0650DA6FF5A87577469F2A218DC2615AE379F8F734D24C49DE0F73)
+2026-11-29T04:01:37.171Z after swap, before click, wizard (no auto-flip expected): outdated=1 ready=0 missing=0
+2026-11-29T04:01:40.923Z AFTER SWAP clicked Re-check: new readiness requests=1 response ffmpeg=pass/pass ready=false
+2026-11-29T04:01:41.071Z AFTER SWAP wizard: outdated=0 ready=1 missing=0
+2026-11-29T04:01:41.078Z AFTER SWAP ready card text: Audio assembly ready ffmpeg is installed on this machine — Castwright can assemble finished audiobooks.
+2026-11-29T04:01:41.205Z AFTER SWAP summary row data-status=ok text="Audio assembly ffmpeg installed Review ›" aria="Audio assembly: ready"
+2026-11-29T04:01:57.120Z AFTER SWAP admin row ok at +22s after swap (own 30 s poll, no reload): {"status":"ok","text":"ffmpeg / ffprobe both present · ffmpeg 8.1"}
+2026-11-29T04:01:57.872Z AFTER SWAP admin dot ok at +22s after swap: {"status":"ok","bg":"oklch(0.723 0.219 149.579)","cls":"inline-block w-2 h-2 rounded-full bg-green-500","label":"Admin — all systems healthy"}
+2026-11-29T04:01:58.051Z AFTER SWAP wizard-tab dot: {"status":"ok","bg":"oklch(0.723 0.219 149.579)","cls":"inline-block w-2 h-2 rounded-full bg-green-500","label":"Admin — all systems healthy"}
+2026-11-29T04:01:58.052Z page load events since before the swap: wizard=0 admin=0
+2026-11-29T04:02:02.270Z after readiness.ready=true blockers.ffmpeg={"status":"pass","cause":"pass","message":"ffmpeg and ffprobe are both installed.","remediation":""}
+2026-11-29T04:02:02.272Z after diagnostics.overall=fail ffmpeg={"id":"ffmpeg","label":"ffmpeg / ffprobe","status":"ok","detail":"both present · ffmpeg 8.1"}
+2026-11-29T04:02:11.242Z server after: listener pid=54636 started=2026-11-29T14:36:40.8386879+11:00
+2026-11-29T04:02:11.473Z browser closed

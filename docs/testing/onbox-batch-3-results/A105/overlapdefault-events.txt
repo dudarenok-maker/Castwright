@@ -1,0 +1,14 @@
+2026-12-04 11:18:55.760 prep: /unload qwen -> 200
+2026-12-04 11:18:55.762 prep: /load kokoro -> 200 b'{"status":"ready"}'
+2026-12-04 11:18:55.782 prep state: {'kokoro_loaded': True, 'qwen_design_resident': False, 'qwen_loaded': False, 'qwen_base17_loaded': False, 'inflight_synth': 0}
+2026-12-04 11:18:55.845 prep: /unload kokoro -> 200 (so design A passes admission)
+2026-12-04 11:18:58.846 A design POST sidecar /qwen/design-voice voiceId=a105-4940-A-overlapdefault send
+2026-12-04 11:19:19.336 design A models loaded: {'kokoro_loaded': False, 'qwen_design_resident': True, 'qwen_loaded': True, 'qwen_base17_loaded': False, 'inflight_synth': 1}
+2026-12-04 11:19:19.337 B design POST sidecar /qwen/design-voice voiceId=a105-4940-B-overlapdefault send
+2026-12-04 11:19:19.360 B design -> HTTP 503, 55 bytes after 0.02s body=b'{"noCapacity":true,"neededMb":745,"deviceKey":"cuda:0"}'
+2026-12-04 11:19:20.867 state at kokoro send: {'kokoro_loaded': False, 'qwen_design_resident': True, 'qwen_loaded': True, 'qwen_base17_loaded': False, 'inflight_synth': 1}
+2026-12-04 11:19:20.867 K kokoro POST /synthesize send
+2026-12-04 11:19:45.372 K kokoro POST /synthesize -> HTTP 200, 249856 bytes, latency 24.51s
+2026-12-04 11:20:11.087 A design -> HTTP 200, 268800 bytes after 72.24s
+2026-12-04 11:20:17.099 state after all: {'kokoro_loaded': True, 'qwen_design_resident': True, 'qwen_loaded': True, 'qwen_base17_loaded': False, 'inflight_synth': 0}
+2026-12-04 11:20:17.261 probe done

@@ -1,0 +1,44 @@
+param([int]$BallastMiB = 5100)
+. "$PSScriptRoot\a4-lib.ps1"
+"=== Run B: Qwen audition refused for capacity while Coqui is resident and in use ==="
+"--- pre-warm: learn Coqui's per-synth footprint (below 5 samples the 3584 MB seed would refuse the keep-alive synths too)"
+1..4 | ForEach-Object {
+    Invoke-Audition "B prewarm $_" '/api/voices/raw-coqui-prewarm/sample' (New-CoquiBody "Pre warm line $_ for the Coqui footprint, $(Get-Date -Format 'HH mm ss fff').") | Where-Object { $_ -notmatch '^request body' }
+}
+"footprints: $((Invoke-RestMethod "$Side/debug/memory" -TimeoutSec 5).footprints | Select-Object coqui,qwen | ConvertTo-Json -Compress)"
+"--- reload Coqui so its cached VRAM is back at the just-loaded figure"
+"unload: $((Invoke-WebRequest -Method Post "$Api/api/sidecar/unload" -ContentType 'application/json' -Body '{"engine":"coqui"}' -TimeoutSec 120 -SkipHttpErrorCheck).Content)"
+Start-Sleep 3
+"load:   $((Invoke-WebRequest -Method Post "$Api/api/sidecar/load" -ContentType 'application/json' -Body '{"engine":"coqui"}' -TimeoutSec 150 -SkipHttpErrorCheck).Content)"
+"footprints: $((Invoke-RestMethod "$Side/debug/memory" -TimeoutSec 5).footprints | Select-Object coqui,qwen | ConvertTo-Json -Compress)"
+Get-State 'B baseline, Coqui loaded, no ballast'
+Start-Ballast $BallastMiB 'ballastB'
+$st = Get-State 'B ballast held'
+$st
+$freeMiB = [int](($st -replace '.*nvidia-smi used,free=\d+ MiB, (\d+) MiB.*', '$1'))
+if ($freeMiB -lt 600) {
+    "ABORT: nvidia-smi free $freeMiB MiB is under the floor"
+    Stop-Ballast 'ballastB'
+    return
+}
+Remove-Item "$S\keepaliveB.log" -ErrorAction SilentlyContinue
+$sampler = Start-Sampler 'samplerB'
+$keep = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList '-NoProfile', '-File', "$S\keepalive.ps1", '-Name', 'keepaliveB' -WindowStyle Hidden -PassThru
+try {
+    for ($i = 0; $i -lt 40; $i++) {
+        Start-Sleep 1
+        if ((Test-Path "$S\keepaliveB.log") -and (Select-String -Path "$S\keepaliveB.log" -Pattern 'status=' -Quiet)) { break }
+    }
+    "first keep-alive result:"; Get-Content "$S\keepaliveB.log"
+    Get-State 'B before Qwen audition'
+    Invoke-Audition 'B pressure' '/api/voices/a4-audition/sample' (New-QwenBody 'A four pressure line, Qwen audition while Coqui is resident.')
+    Get-State 'B right after refusal'
+}
+finally {
+    Stop-Worker 'keepaliveB' $keep
+    Stop-Worker 'samplerB' $sampler
+    Stop-Ballast 'ballastB'
+}
+Get-State 'B ballast released'
+Invoke-Audition 'B control (ballast released, Coqui still resident)' '/api/voices/a4-audition/sample' (New-QwenBody 'A four pressure line, Qwen audition while Coqui is resident.')
+Get-State 'B after control'

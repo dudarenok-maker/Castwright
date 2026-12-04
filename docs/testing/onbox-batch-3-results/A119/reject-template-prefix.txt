@@ -1,0 +1,2 @@
+{%- if castwright_note is defined %}{{- raise_exception('castwright_note: unsupported value ' ~ castwright_note) }}{%- endif %}
+(followed by the model's own chat template, unchanged, as read from llama-server /props)

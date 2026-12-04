@@ -1,0 +1,47 @@
+import datetime, json, os, subprocess, sys, time, urllib.request, urllib.error, wave
+S = os.path.dirname(os.path.abspath(__file__))
+SC = 'http://127.0.0.1:9130'
+name, mode = sys.argv[1], sys.argv[2]
+out = open(f'{S}/{name}-events.txt', 'w', encoding='utf-8')
+def now(): return datetime.datetime.now().strftime('%Y/%m/%d %H:%M:%S.%f')[:-3]
+def ev(m):
+    line = f'{now()} {m}'; print(line, flush=True); out.write(line + '\n'); out.flush()
+def get(path):
+    with urllib.request.urlopen(SC + path, timeout=60) as f: return json.loads(f.read())
+with wave.open(f'{S}/clip.wav', 'rb') as w:
+    rate = w.getframerate(); pcm = w.readframes(w.getnframes()); secs = w.getnframes() / rate
+def smi():
+    return subprocess.check_output(['nvidia-smi', '--query-gpu=memory.used,memory.free', '--format=csv,noheader']).decode().strip()
+def state(tag):
+    h = get('/health'); c = get('/capacity')['devices'][0]
+    ev(f"{tag}: nvidia-smi used,free = {smi()} | /capacity cuda:0 freeMb={c['freeMb']} totalMb={c['totalMb']} | /health asr_loaded={h['asr_loaded']} asr_device={h['asr_device']} free_mb={h['gpus'][0]['free_mb']} kokoro_loaded={h['kokoro_loaded']} qwen_loaded={h['qwen_loaded']} inflight_synth={h['inflight_synth']}")
+def post(tag):
+    ev(f'{tag}: before, nvidia-smi used,free = {smi()}')
+    ev(f'{tag}: POST /transcribe X-Sample-Rate={rate} X-Language=en body={len(pcm)} bytes ({secs:.2f} s int16 mono)')
+    t = time.time()
+    r = urllib.request.Request(SC + '/transcribe', data=pcm, headers={'X-Sample-Rate': str(rate), 'X-Language': 'en', 'Content-Type': 'application/octet-stream'})
+    try:
+        with urllib.request.urlopen(r, timeout=600) as f: status, body = f.status, f.read()
+    except urllib.error.HTTPError as e: status, body = e.code, e.read()
+    ev(f'{tag}: HTTP {status} in {time.time()-t:.2f} s body={body.decode()[:400]}')
+    return status
+if mode == 'squeeze1':
+    state('squeezed, before'); st = [post('squeezed request 1')]; ev(f'503 count = {st.count(503)} of {len(st)}'); state('squeezed, after')
+elif mode == 'squeeze':
+    state('squeezed, before')
+    st = [post(f'squeezed request {i}') for i in (1, 2, 3)]
+    ev(f'503 count = {st.count(503)} of {len(st)}')
+    state('squeezed, after')
+else:
+    csv = open(f'{S}/{name}-gpu.csv', 'w')
+    p = subprocess.Popen(['nvidia-smi', '--query-gpu=timestamp,memory.used,memory.free', '--format=csv', '-lms', '100'], stdout=csv)
+    try:
+        state('before cold load')
+        time.sleep(4)
+        post('cold request')
+        time.sleep(3)
+        post('warm request')
+        time.sleep(3)
+        state('after')
+    finally:
+        p.terminate(); p.wait(); csv.close()

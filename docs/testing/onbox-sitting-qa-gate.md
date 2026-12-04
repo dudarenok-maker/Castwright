@@ -25,7 +25,7 @@
 > above and in the correction/re-resolution notes below are as of 2026-08-21
 > and have drifted across several later register waves; the Procedure
 > headings and the register-rows line carry the current IDs (#3405). Current mapping, re-resolved against
-> `onbox-acceptance-register.md`: **A9→A8** (Batch QA RTF, plan 228),
+> `onbox-acceptance-register.md`: **A9→A8** (discharged 2026-12-04 (#4926), removed from the register) (Batch QA RTF, plan 228),
 > **A10→A9** (per-character splice, plan 176), **A11→A10** (structured failure
 > taxonomy, plan 173), **A21→A14** (suspect/Listen dBTP agreement, plan 274 §6
 > row 1), **A22→A15** (measurement-failure renders untrusted, plan 274 §6 row
@@ -163,7 +163,7 @@ rendered (not flat / not the mock's placeholder value).
 Result: _(fill in — RTF/QA/VRAM/wall-time rows present: yes/no)_
 Result: _(fill in — sparkline tracks real per-chapter RTF: yes/no, describe)_
 
-### 6. Suspect-badge / Listen-badge dBTP agreement (A14 — plan 274 §6 row 1)
+### 6. Suspect-badge / Listen-badge dBTP agreement (A14 (discharged 2026-12-04 (#4926), removed from the register) — plan 274 §6 row 1)
 
 **Do:** Using the full multi-chapter render already produced in Steps 1–2/5,
 check every chapter that carries a true-peak-related Suspect reason.

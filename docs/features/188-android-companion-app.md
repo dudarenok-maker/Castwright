@@ -98,7 +98,7 @@ path the live camera uses. 193 app Dart tests green.
 
 The Flutter + Android toolchain is installed and the app **runs on a Pixel 10 Pro emulator**:
 
-- **Flutter** 3.44.1 at `C:\Users\dudar\flutter` (on the User PATH; or `C:\Users\dudar\flutter\bin\flutter.bat`).
+- **Flutter** 3.44.1 at `C:\Users\you\flutter` (on the User PATH; or `C:\Users\you\flutter\bin\flutter.bat`).
 - **Android SDK** at `%LOCALAPPDATA%\Android\Sdk` — `ANDROID_HOME` set, licences accepted, cmdline-tools + platform-tools installed (`adb` on PATH).
 - **Emulator:** AVD `Pixel_10_Pro` — `flutter emulators --launch Pixel_10_Pro`.
 - **App code:** `apps/android/` (pkg `audiobook_companion`). Layers: `lib/src/domain` (models), `lib/src/data` (cert pinning, pairing service/store, API client), `lib/src/ui` (pairing + QR screens).

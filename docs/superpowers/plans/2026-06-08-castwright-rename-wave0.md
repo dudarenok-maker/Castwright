@@ -429,24 +429,24 @@ describe('planTransition', () => {
   it('plans a move when the old dir exists and the new one does not', () => {
     const exists = (p) => p.endsWith('audiobook-workspace') || p.endsWith('.audiobook-generator');
     const plan = planTransition({
-      home: '/home/u',
+      home: '/home/you',
       repoRoot: '/repo',
       exists,
     });
     expect(plan).toEqual([
       { from: '/repo/../audiobook-workspace', to: '/repo/../castwright-workspace' },
-      { from: '/home/u/.audiobook-generator', to: '/home/u/.castwright' },
+      { from: '/home/you/.audiobook-generator', to: '/home/you/.castwright' },
     ]);
   });
 
   it('skips a move when the old dir is missing', () => {
-    const plan = planTransition({ home: '/home/u', repoRoot: '/repo', exists: () => false });
+    const plan = planTransition({ home: '/home/you', repoRoot: '/repo', exists: () => false });
     expect(plan).toEqual([]);
   });
 
   it('skips a move when the new dir already exists (no clobber)', () => {
     const exists = (p) => p.includes('audiobook') || p.endsWith('castwright-workspace') || p.endsWith('.castwright');
-    const plan = planTransition({ home: '/home/u', repoRoot: '/repo', exists });
+    const plan = planTransition({ home: '/home/you', repoRoot: '/repo', exists });
     expect(plan).toEqual([]);
   });
 });

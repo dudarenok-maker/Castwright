@@ -1,0 +1,16 @@
+$S = $env:OE_RUN_SCRATCH
+Set-Location $S
+$log = "$S\ab.log"
+$py = 'C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar\.venv\Scripts\python.exe'
+$new = 'C:\Claude\Projects\wt-onbox-batch-3\server\tts-sidecar'
+$old = "$S\old\server\tts-sidecar"
+$smi = Start-Process nvidia-smi -ArgumentList '--query-gpu=timestamp,pstate,utilization.gpu,memory.used,clocks.sm,clocks.mem,power.draw,temperature.gpu,clocks_event_reasons.active','--format=csv','-l','2' -RedirectStandardOutput "$S\ab.smi.csv" -WindowStyle Hidden -PassThru
+$cpu = Start-Process pwsh -ArgumentList "-NoProfile -Command `"while(`$true){ `$c=Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter \`"Name='_Total'\`"; '{0} util={1} perf={2} base={3}' -f (Get-Date -Format HH:mm:ss),`$c.PercentProcessorUtility,`$c.PercentProcessorPerformance,`$c.ProcessorFrequency; Start-Sleep 5 }`"" -RedirectStandardOutput "$S\ab.cpu.txt" -WindowStyle Hidden -PassThru
+"SMIPID=$($smi.Id) CPUPID=$($cpu.Id)" | Out-File $log -Encoding utf8
+foreach ($run in @(@('new-A',$new),@('old-A',$old),@('new-B',$new),@('old-B',$old))) {
+  "=== $($run[0]) start $(Get-Date -Format HH:mm:ss)" | Out-File $log -Append -Encoding utf8
+  cmd /c "`"$py`" -B -u `"$S\probe.py`" `"$($run[1])`" $($run[0]) 3 2>&1" | Out-File $log -Append -Encoding utf8
+  "=== $($run[0]) exit $LASTEXITCODE" | Out-File $log -Append -Encoding utf8
+}
+Stop-Process -Id $smi.Id, $cpu.Id -Force
+"EXIT=0" | Out-File $log -Append -Encoding utf8

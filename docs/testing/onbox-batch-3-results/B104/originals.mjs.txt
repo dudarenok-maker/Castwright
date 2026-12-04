@@ -1,0 +1,55 @@
+// B104: list (sha256, size, mtime, path) the ORIGINAL book folder plus every voice file and
+// voice-library entry its cast.json references; optionally copy them into the worktree workspace.
+// Read-only on the source. Usage: node originals.mjs <realWorkspace> <outListing> [<destWorkspace>]
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, copyFileSync, existsSync, constants } from 'node:fs';
+import { join, dirname, relative } from 'node:path';
+
+const [src, out, dest] = process.argv.slice(2);
+const BOOK = join('books', 'Castwright', 'Standalones', 'The Coalfall Commission');
+const walk = (d) =>
+  readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)],
+  );
+const cast = JSON.parse(readFileSync(join(src, BOOK, '.audiobook', 'cast.json'), 'utf8'));
+const names = new Set();
+const library = new Set();
+for (const c of cast.characters) {
+  for (const slot of Object.values(c.overrideTtsVoices ?? {})) {
+    if (slot?.name) names.add(slot.name);
+    if (slot?.libraryUuid) library.add(slot.libraryUuid);
+    for (const v of Object.values(slot?.variants ?? {})) if (v?.name) names.add(v.name);
+  }
+}
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const voiceFiles = [];
+for (const n of names) {
+  const dir = join(src, 'voices', n.split('-')[0]); // qwen-* -> voices/qwen, xtts-* -> voices/xtts
+  const re = new RegExp(`^${esc(n)}(\\.|__1\\.7b\\.)`);
+  const hits = readdirSync(dir).filter((f) => re.test(f));
+  if (!hits.includes(`${n}.pt`)) console.log(`NOTE: no ${n}.pt in the original workspace`);
+  voiceFiles.push(...hits.map((f) => join(dir, f)));
+}
+const libFiles = [...library].flatMap((u) => {
+  const d = join(src, 'voice-library', u);
+  if (!existsSync(d)) { console.log(`NOTE: no voice-library entry ${u}`); return []; }
+  return walk(d);
+});
+const bookFiles = walk(join(src, BOOK));
+const files = [...bookFiles, ...voiceFiles, ...libFiles].sort();
+const lines = files.map((f) => {
+  const s = statSync(f);
+  const h = createHash('sha256').update(readFileSync(f)).digest('hex');
+  return `${h}  ${String(s.size).padStart(9)}  ${s.mtime.toISOString()}  ${relative(src, f).replaceAll('\\', '/')}`;
+});
+writeFileSync(out, lines.join('\n') + '\n');
+console.log(`referenced voice names=${names.size} voice files=${voiceFiles.length} voice-library files=${libFiles.length} book files=${bookFiles.length}`);
+if (dest) {
+  if (existsSync(join(dest, BOOK))) throw new Error('destination book already exists');
+  for (const f of files) {
+    const t = join(dest, relative(src, f));
+    mkdirSync(dirname(t), { recursive: true });
+    copyFileSync(f, t, constants.COPYFILE_EXCL);
+  }
+  console.log(`copied ${files.length} files to ${dest}`);
+}
