@@ -1,7 +1,9 @@
 /* Workspace path resolution and slug helpers.
 
-   Workspace root resolves from WORKSPACE_DIR (env), defaulting to
-   ../castwright-workspace relative to the server folder. The books/ tree is
+   Workspace root resolves from a folder saved in Settings if there is one
+   (workspaceDirOverride, see below), else WORKSPACE_DIR (env), defaulting to
+   ../castwright-workspace relative to the server folder. A saved folder
+   therefore also defeats a per-worktree WORKSPACE_DIR. The books/ tree is
    always three levels deep: <Author>/<Series>/<Book>. Standalone titles use
    a synthetic series named 'Standalones'. */
 
