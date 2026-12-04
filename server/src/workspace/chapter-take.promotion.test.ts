@@ -183,6 +183,48 @@ describe('reconcileSlug step 6: R3-5 promotion', () => {
     expect(orphaned(book)).toEqual(orphanLiveB());
   });
 
+  /* Spec §6.1 step 6 and §4.2 ("live segments, no live audio, no previous"): the
+     quarantine does not depend on there being a previous take (PR #5220). */
+  it('quarantines orphan live sidecars when there is no previous take either', async () => {
+    const book = seed({ ...orphanLiveB(), [`${SLUG}.lufs.json`]: '{"of":"B"}' });
+
+    await reconcile(book);
+
+    expect(audioFiles(book)).toEqual({});
+    expect(Object.keys(orphaned(book)).sort()).toEqual(
+      [`${SLUG}.lufs.json`, `${SLUG}.peaks.json`, `${SLUG}.segments.json`].sort(),
+    );
+    expect(chapterState(book)).toMatchObject({ audioTakeId: B, audioRenderedAt: B_AT });
+  });
+
+  it('does nothing for a book with no audio folder at all', async () => {
+    const book = seed({});
+    rmSync(book.audio, { recursive: true, force: true });
+
+    await expect(reconcile(book)).resolves.toBeUndefined();
+
+    expect(existsSync(book.audio)).toBe(false);
+  });
+
+  it('leaves orphan sidecars alone with no previous take when a journal names the slug', async () => {
+    const journal = `${SLUG}.take-journal.not-a-jid.json`;
+    const book = seed({ ...orphanLiveB(), [journal]: '{ pending' });
+
+    await reconcile(book);
+
+    expect(audioFiles(book)[`${SLUG}.segments.json`]).toBe(orphanLiveB()[`${SLUG}.segments.json`]);
+    expect(orphaned(book)).toEqual({});
+  });
+
+  it('leaves orphan sidecars alone with no previous take under promote: false', async () => {
+    const book = seed(orphanLiveB());
+
+    await reconcile(book, { promote: false });
+
+    expect(Object.keys(audioFiles(book)).sort()).toEqual([`${SLUG}.peaks.json`, `${SLUG}.segments.json`]);
+    expect(orphaned(book)).toEqual({});
+  });
+
   it('promotes when there is no live audio and a previous take, and nothing to quarantine', async () => {
     const book = seed(previousA());
 

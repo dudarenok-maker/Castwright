@@ -1359,14 +1359,23 @@ export async function reconcileSlug(
    `restoreTake`. An excluded chapter's previous take is quarantined instead
    (OD6). A slug a journal names is left untouched. A slug `state.json` does not
    list keeps its previous take: nothing says whether it is excluded. With no
-   previous take, nothing here moves. */
+   previous take the orphan live sidecars are still quarantined (§4.2: the
+   chapter reads unrendered), and nothing else moves. */
 async function settleNoLiveTake(handle: AnyBookHandle, slug: string): Promise<void> {
   const root = audioDir(handle.bookDir);
-  if (findPreviousAudio(root, slug) === null) return;
+  /* A book with no audio folder has no takes, and no journal, to settle. */
+  if (!existsSync(root)) return;
   /* On disk: commit step 0 gets here past a journal it is about to supersede. */
   if ((await readdir(root)).some((name) => namesSlugJournal(name, slug))) return;
   const pathsOf = async (role: 'live' | 'previous') =>
     (await probeSlugParts(root, slug, role)).map((ref) => slugPartPath(root, slug, role, ref));
+  if (findPreviousAudio(root, slug) === null) {
+    const stray = await pathsOf('live');
+    if (stray.length > 0) {
+      await quarantineToOrphaned(handle, stray, `step 6: ${slug} has live sidecars and no live audio`);
+    }
+    return;
+  }
   /* Read before anything moves: an unreadable state moves nothing. */
   const state = await readBookStateOrThrow(handle.bookDir);
   const chapter = state?.chapters.find((c) => c.slug === slug);

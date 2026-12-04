@@ -421,14 +421,19 @@ describe('commitTake - the committed take', () => {
     expect(pending(book)).toEqual([]);
   });
 
-  it('a first render over orphan live sidecars discards them; they never become previous', async () => {
+  it('a first render over orphan live sidecars quarantines them (step 0); they never become previous', async () => {
     const book = await seedBook({ live: null, previous: null });
     writeFileSync(join(book.audio, `${SLUG}.peaks.json`), 'orphan');
     writeFileSync(join(book.audio, `${SLUG}.lufs.json`), 'orphan');
     await commit(book, await stage(book));
     expect(readdirSync(book.audio).sort()).toEqual(
-      ['lufs.json', 'mp3', 'peaks.json', 'segments.json'].map((s) => `${SLUG}.${s}`),
+      ['.orphaned', ...['lufs.json', 'mp3', 'peaks.json', 'segments.json'].map((s) => `${SLUG}.${s}`)].sort(),
     );
+    const quarantined = readdirSync(join(book.audio, '.orphaned'), { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => e.name)
+      .sort();
+    expect(quarantined).toEqual([`${SLUG}.lufs.json`, `${SLUG}.peaks.json`]);
     expect(json(book, `${SLUG}.peaks.json`)).toEqual({ peaks: ['new'] });
   });
 

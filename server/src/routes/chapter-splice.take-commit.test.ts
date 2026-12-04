@@ -540,14 +540,19 @@ describe('hasPreviousAudio comes from the commit (#4320, N6)', () => {
     expect(completed(frames)?.hasPreviousAudio).toBe(true);
   });
 
-  it('is false when nothing became previous', async () => {
-    /* The live audio is gone by the commit: there is no take to keep. */
+  /* Step 0 quarantines the orphan sidecars of a chapter whose live audio is gone (spec
+     §6.1 step 6), so a partial writer's base take is no longer live: it fails as
+     changed, and no take or previous file results. */
+  it('fails as changed, with no previous take, when the live audio vanished before the commit', async () => {
     betweenReadAndCommit = () => rmSync(join(audioRoot, `${SLUG}.mp3`));
 
     const frames = await splice();
 
-    expect(completed(frames), JSON.stringify(frames)).toBeTruthy();
-    expect(completed(frames)?.hasPreviousAudio).toBe(false);
+    expect(completed(frames)).toBeUndefined();
+    expect(frames.at(-1)).toMatchObject({
+      type: 'chapter_failed',
+      errorReason: 'the chapter changed while this ran; retry',
+    });
     expect(existsSync(join(audioRoot, `${SLUG}.previous.mp3`))).toBe(false);
   });
 });
