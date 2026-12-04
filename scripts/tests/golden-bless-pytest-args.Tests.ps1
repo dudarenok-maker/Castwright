@@ -228,3 +228,27 @@ exit ([int]$codes[$n - 1])
         $result[0] | Should -Be $Expected
     }
 }
+
+# run-golden-tests.ps1 must reach the split (#5007 review). Every case above
+# tests the lib directly, and run-golden-tests.Tests.ps1 stops at the weights
+# gate, so nothing else notices if the runner goes back to one pytest process.
+# A source pin: the runner calls Invoke-GoldenPytestSplit, and the only
+# `-m pytest` in it is the `--version` probe -- a second one is a direct
+# pytest launch bypassing the split.
+
+Describe 'run-golden-tests.ps1 uses the split' {
+    BeforeAll {
+        $runnerPath = Join-Path (Join-Path (Join-Path $repoRoot 'server') 'tts-sidecar') 'run-golden-tests.ps1'
+        # Drop comment lines so prose mentioning pytest cannot satisfy or trip the pins.
+        $runnerCode = @(Get-Content -Path $runnerPath | Where-Object { $_ -notmatch '^\s*#' })
+    }
+
+    It 'calls Invoke-GoldenPytestSplit' {
+        @($runnerCode | Where-Object { $_ -match 'Invoke-GoldenPytestSplit\s+-Python' }).Count | Should -Be 1
+    }
+
+    It 'has no direct pytest launch other than the --version probe' {
+        $direct = @($runnerCode | Where-Object { $_ -match '-m\s+pytest\b' -and $_ -notmatch '-m\s+pytest\s+--version' })
+        $direct.Count | Should -Be 0 -Because ("direct pytest launch(es): " + ($direct -join ' // '))
+    }
+}
