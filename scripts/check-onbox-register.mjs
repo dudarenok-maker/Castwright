@@ -448,9 +448,10 @@ export function parseLiveViewRowBlocks(liveViewHtml) {
 }
 
 // #3398: the register-vs-live-view comparison. The live view mirrors the
-// register: per row, the Owed items match item by item, and every date and
-// every issue/PR number in the register row appears in the live-view row. The
-// other prose is not compared.
+// register: per row, the Owed section matches (the label line, every list item
+// and every non-list paragraph), and every date and every issue/PR number in
+// the register row appears in the live-view row. The other prose is not
+// compared.
 
 // Only real HTML tag names are stripped, so a markdown placeholder such as
 // `<id>` or `<slug>` survives to meet the page's `&lt;id&gt;`.
@@ -501,18 +502,29 @@ const MD_LIST_ITEM = /^(?:[-*+]|\d+[.)])\s+(.*)$/;
 // not: block quote, heading, fence, HTML comment, thematic break.
 const MD_ENDS_ITEM = /^(?:>|#{1,6}(?:\s|$)|```|~~~|<!--|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
 
-// The top-level list items between the `**Owed…**` label and the next bold
-// label, or null when the row has no label.
+// The Owed section between the `**Owed…**` label and the next bold label, or
+// null when the row has no label: { lead, items }, where lead is the label
+// line itself and items are the top-level list items and the non-list
+// paragraphs, in document order. A paragraph counts only when a bold label
+// follows it: the older rows run their unlabelled Proven / Setup prose on from
+// the list instead, and the page lays that out differently.
 function markdownOwedItems(lines) {
   const label = lines.findIndex((line) => MD_OWED_LABEL.test(line));
   if (label === -1) return null;
   const items = [];
+  const paragraphs = new Set();
   let open = false;
+  let paragraph = false;
   let afterBlank = false;
+  let labelled = false;
   for (const line of lines.slice(label + 1)) {
-    if (line.startsWith('**')) break;
+    if (line.startsWith('**')) {
+      labelled = true;
+      break;
+    }
     if (!line.trim()) {
       afterBlank = true;
+      paragraph = false;
       continue;
     }
     const ends = MD_ENDS_ITEM.test(line);
@@ -520,15 +532,24 @@ function markdownOwedItems(lines) {
     if (item) {
       items.push(item[1].trim());
       open = true;
+      paragraph = false;
     } else if (!ends && open && (/^\s/.test(line) || !afterBlank)) {
       const rest = line.trim();
       items[items.length - 1] += ` ${rest.match(MD_LIST_ITEM)?.[1] ?? rest}`;
+    } else if (!ends && paragraph) {
+      items[items.length - 1] += ` ${line.trim()}`;
     } else {
       open = false;
+      paragraph = !ends;
+      if (paragraph) {
+        items.push(line.trim());
+        paragraphs.add(items.length - 1);
+      }
     }
     afterBlank = false;
   }
-  return items;
+  while (!labelled && paragraphs.has(items.length - 1)) items.pop();
+  return { lead: lines[label], items };
 }
 
 // Row ID -> { text, owed } for every register row: a `### <ID>` section, or an
@@ -545,9 +566,16 @@ export function parseRegisterRowBodies(registerText) {
     const boundary = bullet ? /^(?:#{2,3} |---\s*$|- )/ : /^(?:#{2,3} |---\s*$)/;
     let end = start + 1;
     while (end < unfenced.length && !boundary.test(unfenced[end])) end++;
+    // A commented-out bullet is not rendered, so it is not an Owed item; the
+    // comment keeps its newlines so the line shapes stay put.
+    const visible = unfenced
+      .slice(start, end)
+      .join('\n')
+      .replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, ''))
+      .split('\n');
     rows.set((heading ?? bullet)[1], {
       text: stripHtmlComments(lines.slice(start, end).join('\n')),
-      owed: markdownOwedItems(unfenced.slice(start, end)),
+      owed: markdownOwedItems(visible),
     });
   }
   return rows;
@@ -555,20 +583,40 @@ export function parseRegisterRowBodies(registerText) {
 
 const HTML_OWED_LABEL = /<p\b[^>]*>\s*<(strong|b)>\s*Owed(?:\s*\((?:(?!<\/\1>)[\s\S])*?\))?\s*:?\s*<\/\1>/;
 
-// The top-level `<li>`s of the list(s) between the Owed label and the next
-// bold-labelled paragraph, or null when the row has no label.
+// The live-view counterpart of `markdownOwedItems`: the label paragraph, then
+// the top-level `<li>`s and the non-list paragraphs up to the next
+// bold-labelled (or `src`) paragraph, or null when the row has no label.
 function liveViewOwedItems(block) {
   const label = block.match(HTML_OWED_LABEL);
   if (!label) return null;
-  const rest = block.slice(label.index + label[0].length);
+  const labelEnd = block.indexOf('</p>', label.index);
+  const lead = block.slice(label.index, labelEnd === -1 ? undefined : labelEnd);
+  const rest = labelEnd === -1 ? '' : block.slice(labelEnd + 4);
   const items = [];
   let depth = 0;
   let itemStart = null;
+  let paragraphStart = null;
+  const paragraphs = new Set();
+  let labelled = false;
   for (const tag of rest.matchAll(/<(\/?)(ul|ol|li|p)(?=[\s>])[^>]*>/g)) {
     const [whole, closing, name] = tag;
     const after = tag.index + whole.length;
     if (name === 'p') {
-      if (depth === 0 && !closing && /^\s*<(?:strong|b)>/.test(rest.slice(after))) break;
+      if (depth !== 0) continue;
+      if (closing) {
+        if (paragraphStart !== null) {
+          items.push(rest.slice(paragraphStart, tag.index).trim());
+          paragraphs.add(items.length - 1);
+        }
+        paragraphStart = null;
+      } else if (/^\s*<(?:strong|b)>/.test(rest.slice(after))) {
+        labelled = true;
+        break;
+      } else if (/\bclass="src"/.test(whole)) {
+        break;
+      } else {
+        paragraphStart = after;
+      }
     } else if (name === 'li') {
       if (depth !== 1) continue;
       if (!closing) itemStart = after;
@@ -580,7 +628,8 @@ function liveViewOwedItems(block) {
       depth += closing ? -1 : 1;
     }
   }
-  return items;
+  while (!labelled && paragraphs.has(items.length - 1)) items.pop();
+  return { lead, items };
 }
 
 // The live-view counterpart of `parseRegisterRowBodies`: row ID -> { text,
@@ -596,23 +645,40 @@ export function parseLiveViewRowMirrors(liveViewHtml) {
   return rows;
 }
 
+// The part of each string around the first character where they differ.
+function differingWindows(left, right) {
+  let at = 0;
+  while (at < left.length && at < right.length && left[at] === right[at]) at++;
+  const from = Math.max(0, at - 30);
+  const window = (text) => `${from > 0 ? '...' : ''}${text.slice(from, at + 60)}${text.length > at + 60 ? '...' : ''}`;
+  return [window(left), window(right)];
+}
+
+// The register writes `**Owed:**` where the page has `Owed` with the colon
+// outside or absent; a colon after the label is not content.
+const OWED_LABEL_COLON = /^(owed(?: \([^)]*\))?) ?:/;
+
 function compareOwed(id, registerOwed, pageOwed) {
   if (registerOwed === null && pageOwed === null) return [];
   if (registerOwed === null || pageOwed === null) {
     const side = registerOwed === null ? 'live view' : 'register';
-    const count = (registerOwed ?? pageOwed).length;
+    const count = (registerOwed ?? pageOwed).items.length;
     return [{ id, kind: 'owed-count', detail: `Owed label only in the ${side} (${count} item(s))` }];
   }
-  if (registerOwed.length !== pageOwed.length) {
-    const detail = `register has ${registerOwed.length} Owed item(s), live view has ${pageOwed.length}`;
+  if (registerOwed.items.length !== pageOwed.items.length) {
+    const detail = `register has ${registerOwed.items.length} Owed item(s), live view has ${pageOwed.items.length}`;
     return [{ id, kind: 'owed-count', detail }];
   }
-  return registerOwed.flatMap((item, i) => {
-    const left = normaliseMirrorText(item);
-    const right = normaliseMirrorText(pageOwed[i]);
+  const pairs = [
+    ['label line', registerOwed.lead, pageOwed.lead],
+    ...registerOwed.items.map((item, i) => [`item ${i + 1}`, item, pageOwed.items[i]]),
+  ];
+  return pairs.flatMap(([what, registerText, pageText]) => {
+    const left = normaliseMirrorText(registerText).replace(OWED_LABEL_COLON, '$1');
+    const right = normaliseMirrorText(pageText).replace(OWED_LABEL_COLON, '$1');
     if (left === right) return [];
-    const detail = `item ${i + 1}: register "${left.slice(0, 80)}" / live view "${right.slice(0, 80)}"`;
-    return [{ id, kind: 'owed-item', detail }];
+    const [leftWindow, rightWindow] = differingWindows(left, right);
+    return [{ id, kind: 'owed-item', detail: `${what}: register "${leftWindow}" / live view "${rightWindow}"` }];
   });
 }
 
@@ -3286,12 +3352,25 @@ function runCheckOnboxRegisterCli() {
     return true;
   };
 
+  // #3398: report only. Lists where a live-view row does not mirror its
+  // register row, and exits 0 whatever it finds. The default run below fails on
+  // the same findings.
+  if (process.argv.includes('--mirror-report')) {
+    if (process.argv.length > 3) {
+      console.error('--mirror-report takes no other arguments. Run it on its own.');
+      throw new CliExitError(1);
+    }
+    console.log(formatMirrorReport(read(REGISTER), read(LIVE_VIEW)));
+    return;
+  }
+
   // --stamped-since <ref> (#3116): opt-in, invoked by CI with HEAD^1 (the
   // merge commit's first parent, the base tip at merge time). Answers ONE
   // question — did the live view's rendered content change since <ref> without
   // the publish counter moving — and stays independent of the register-vs-live-view
-  // comparison below: it reads neither REGISTER (no `read(REGISTER)` above this
-  // block, deliberately) nor does it require LIVE_VIEW to exist (a newly-added
+  // comparison below: it reads neither REGISTER (the `--mirror-report` branch above
+  // returns before this block, so no `read(REGISTER)` is reached on this path,
+  // deliberately) nor does it require LIVE_VIEW to exist (a newly-added
   // file has nothing to compare against; see the ENOENT handling below). No network fetch here — that would make
   // the no-flag run's offline guarantee a lie if this block ever grew a
   // dependency on it; the caller (the workflow, or an operator by hand) is
@@ -3307,18 +3386,6 @@ function runCheckOnboxRegisterCli() {
   // between is credited to your branch). Merge the target in, then pass it
   // explicitly -- that is CI's comparison. Un-merged, the result mixes main's
   // changes with yours; see the header comment on resolveStampedSinceBaseline.
-  // #3398: report only. Lists where a live-view row does not mirror its
-  // register row, and exits 0 whatever it finds. The default run below fails on
-  // the same findings.
-  if (process.argv.includes('--mirror-report')) {
-    if (process.argv.length > 3) {
-      console.error('--mirror-report takes no other arguments. Run it on its own.');
-      throw new CliExitError(1);
-    }
-    console.log(formatMirrorReport(read(REGISTER), read(LIVE_VIEW)));
-    return;
-  }
-
   const stampedSinceIdx = process.argv.indexOf('--stamped-since');
   if (stampedSinceIdx !== -1) {
     // #3116 review finding 2: --stamped-since is incompatible with

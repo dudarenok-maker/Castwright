@@ -2,8 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   compareRegisterToLiveView,
   normaliseMirrorText,
@@ -67,7 +68,8 @@ test('mirror: the markdown parser stops a row at --- and Owed at the next bold l
     `${mdRow('A101', '**Owed:** Both of these.\n\n1. one\n   wrapped\n   - nested\n2. two\n\n**Setup:**\n\n- not owed')}\n- outside\n`,
   );
   const row = rows.get('A101');
-  assert.deepEqual(row.owed, ['one wrapped nested', 'two']);
+  assert.equal(row.owed.lead, '**Owed:** Both of these.');
+  assert.deepEqual(row.owed.items, ['one wrapped nested', 'two']);
   assert.ok(!row.text.includes('outside'));
 });
 
@@ -88,7 +90,8 @@ test('mirror: the HTML parser reads summary, body and top-level Owed items', () 
     ),
   );
   const row = rows.get('A101');
-  assert.deepEqual(row.owed.map(normaliseMirrorText), ['one nested', 'two']);
+  assert.deepEqual(row.owed.items.map(normaliseMirrorText), ['one nested', 'two']);
+  assert.equal(normaliseMirrorText(row.owed.lead), 'owed (2 of 3):');
   assert.ok(row.text.includes('Thing (#12)'));
 });
 
@@ -108,16 +111,21 @@ test('mirror: owed-count when only one side has the label', () => {
   assert.match(compare('none', owedHtml('one'))[0].detail, /only in the live view/);
 });
 
-test('mirror: owed-item names the item number and the first 80 characters of each side', () => {
+test('mirror: owed-item names the item number and the text around the first difference', () => {
   const long = 'x'.repeat(100);
   const found = compare(owedMd('same', `${long} register`), owedHtml('same', `${long.replace('x', 'y')} page`));
   assert.equal(found.length, 1);
   assert.equal(found[0].id, 'A101');
   assert.equal(found[0].kind, 'owed-item');
+  // The window starts at the first differing character, so a change past
+  // character 80 does not print two identical strings.
   assert.equal(
     found[0].detail,
-    `item 2: register "${'x'.repeat(80)}" / live view "y${'x'.repeat(79)}"`,
+    `item 2: register "${'x'.repeat(60)}..." / live view "y${'x'.repeat(59)}..."`,
   );
+  const late = `${'x'.repeat(200)} register`;
+  const lateFound = compare(owedMd(late), owedHtml(late.replace('register', 'page')));
+  assert.equal(lateFound[0].detail, `item 1: register "...${'x'.repeat(29)} register" / live view "...${'x'.repeat(29)} page"`);
 });
 
 test('mirror: date-missing when the page lacks a register date', () => {
@@ -172,7 +180,7 @@ test('mirror: a block quote directly after the last Owed bullet is not part of i
     '',
     '**Setup:** a box.',
   ].join('\n');
-  assert.deepEqual(parseRegisterRowBodies(mdRow('A101', md)).get('A101').owed, [
+  assert.deepEqual(parseRegisterRowBodies(mdRow('A101', md)).get('A101').owed.items, [
     'First.',
     'If practical, force a swap-step failure and read the log.',
   ]);
@@ -181,7 +189,7 @@ test('mirror: a block quote directly after the last Owed bullet is not part of i
 test('mirror: a heading, fence or thematic break at column 0 also ends an Owed item', () => {
   for (const ender of ['#### Notes', '***', '___', '<!-- note -->']) {
     const row = parseRegisterRowBodies(mdRow('A101', `**Owed:**\n\n- one\n${ender}\ntail`)).get('A101');
-    assert.deepEqual(row.owed, ['one'], ender);
+    assert.deepEqual(row.owed.items, ['one'], ender);
   }
 });
 
@@ -241,4 +249,98 @@ test('mirror: the default run fails a date-missing drift and names the row', () 
   assert.match(run.stderr, /rows do not mirror/);
   assert.match(run.stderr, /B101: date-missing: 2026-09-06/);
   assert.doesNotMatch(run.stdout, /check:onbox-register: OK/);
+});
+
+test('mirror: the label line is compared, whichever side of the bold a parenthetical sits', () => {
+  const md = (text) => `**Owed** (${text}):\n\n- one`;
+  const html = (text) => `<p><strong>Owed (${text}):</strong></p><ul><li>one</li></ul>`;
+  assert.deepEqual(compare(md('see Setup'), html('see Setup')), []);
+  assert.deepEqual(compare(md('see Setup'), `<p><strong>Owed</strong> (see Setup):</p><ul><li>one</li></ul>`), []);
+  const found = compare(md('see Setup'), html('see below'));
+  assert.equal(found.length, 1);
+  assert.equal(found[0].kind, 'owed-item');
+  assert.match(found[0].detail, /^label line: /);
+  // Text after the label on the same line is part of it (shaped like row E107).
+  const same = compare('**Owed:** never co-reside.\n\n- one', '<p><strong>Owed:</strong> always co-reside.</p><ul><li>one</li></ul>');
+  assert.equal(same[0].kind, 'owed-item');
+  assert.match(same[0].detail, /^label line: /);
+});
+
+test('mirror: a non-list Owed paragraph before the next bold label is compared', () => {
+  const md = (text) => `**Owed:**\n\n- one\n\n${text}\n\n**Proven so far:** x.`;
+  const html = (text) =>
+    `<p><strong>Owed:</strong></p><ul><li>one</li></ul><p>${text}</p><p><strong>Proven so far:</strong> x.</p>`;
+  assert.deepEqual(compare(md('Not a regression.'), html('Not a regression.')), []);
+  const found = compare(md('Not a regression.'), html('A regression.'));
+  assert.equal(found.length, 1);
+  assert.equal(found[0].kind, 'owed-item');
+  assert.match(found[0].detail, /^item 2: /);
+  // A paragraph on one side only changes the count.
+  assert.equal(compare(md('Extra.'), owedHtml('one') + '<p><strong>Proven so far:</strong> x.</p>')[0].kind, 'owed-count');
+});
+
+test('mirror: unlabelled prose after the list, with no bold label after it, is not Owed text', () => {
+  // Shaped like row C1: the older rows run Proven / Setup prose on unlabelled.
+  const md = '**Owed:**\n\n- one\n\n**Setup:** a box.';
+  const html = '<p><strong>Owed:</strong></p><ul><li>one</li></ul><p>Needs a box.</p><p class="src">src</p>';
+  assert.deepEqual(compare(md, html), []);
+  assert.deepEqual(compare('**Owed:**\n\n- one\n\nNeeds a box.', html), []);
+});
+
+test('mirror: a commented-out Owed bullet is not an item', () => {
+  const md = '**Owed:**\n\n- one\n<!--\n- retired item\n-->\n- two';
+  assert.deepEqual(parseRegisterRowBodies(mdRow('A101', md)).get('A101').owed.items, ['one', 'two']);
+  assert.deepEqual(compare(md, owedHtml('one', 'two')), []);
+});
+
+test('mirror: an Unconfirmed bullet ends at the next bullet', () => {
+  const rows = parseRegisterRowBodies(
+    '## Unconfirmed\n\n- **UNC101 · maybe** since 2026-01-02\n- **UNC102 · other** see #77\n',
+  );
+  assert.ok(!rows.get('UNC101').text.includes('UNC102'));
+  assert.ok(!rows.get('UNC101').text.includes('#77'));
+  assert.ok(rows.get('UNC102').text.includes('#77'));
+});
+
+test('mirror: comparison ignores case only', () => {
+  assert.equal(normaliseMirrorText('Run The CLI'), normaliseMirrorText('<em>run the cli</em>'));
+  assert.deepEqual(compare(owedMd('Run The CLI'), owedHtml('run the cli')), []);
+});
+
+// The real files, with the drifts the pass-1 review applied by hand.
+const REAL_REGISTER = readFileSync(
+  fileURLToPath(new URL('../../docs/testing/onbox-acceptance-register.md', import.meta.url)),
+  'utf8',
+);
+const REAL_PAGE = readFileSync(
+  fileURLToPath(new URL('../../docs/testing/onbox-acceptance-register-live-view.html', import.meta.url)),
+  'utf8',
+);
+
+test('mirror: the real register and live view mirror each other', () => {
+  assert.deepEqual(compareRegisterToLiveView(REAL_REGISTER, REAL_PAGE), []);
+});
+
+for (const [name, id, from, to] of [
+  ['A105 never -> always', 'A105', 'never co-reside', 'always co-reside'],
+  ['E107 fix-agent -> implementer', 'E107', 'dispatch a real <code>fix-agent</code>', 'dispatch a real <code>implementer</code>'],
+  ['A106 criteria 2 to 5 -> 2 to 4', 'A106', 'run sheet criteria 2 to 5', 'run sheet criteria 2 to 4'],
+]) {
+  test(`mirror: a real-page edit is caught (${name})`, () => {
+    assert.ok(REAL_PAGE.includes(from), from);
+    const found = compareRegisterToLiveView(REAL_REGISTER, REAL_PAGE.replace(from, to));
+    assert.deepEqual(found.map((f) => [f.id, f.kind]), [[id, 'owed-item']]);
+  });
+}
+
+test('mirror: an edit to the register alone is caught (A105)', () => {
+  const found = compareRegisterToLiveView(REAL_REGISTER.replace('never co-reside', 'always co-reside'), REAL_PAGE);
+  assert.deepEqual(found.map((f) => [f.id, f.kind]), [['A105', 'owed-item']]);
+});
+
+test('mirror: the trailing E107 paragraph inverted is caught', () => {
+  const from = 'is not a regression, because the guard fails open';
+  assert.ok(REAL_PAGE.includes(from) && REAL_REGISTER.includes(from));
+  const found = compareRegisterToLiveView(REAL_REGISTER, REAL_PAGE.replace(from, 'is a regression, because the guard fails open'));
+  assert.deepEqual(found.map((f) => [f.id, f.kind]), [['E107', 'owed-item']]);
 });
