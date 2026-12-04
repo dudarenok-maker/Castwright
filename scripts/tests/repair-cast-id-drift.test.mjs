@@ -2525,8 +2525,10 @@ describe('shouldRefuseApplyForUnreadableBooks (#2097)', () => {
  *  this test for a reason that has nothing to do with the code under
  *  test. This instead PROVES a `rangeSize`-port CONSECUTIVE window is free
  *  by actually binding a real listener on every port in it (an OS refuses
- *  a bind on an occupied port, so a successful bind is real evidence, not
- *  an assumption), then releases them immediately before the probe under
+ *  a bind on an occupied port, so a successful bind is strong evidence —
+ *  though not conclusive on Windows, where binding 127.0.0.1 succeeds
+ *  beside another process's `::` listener on the same port; the retries in
+ *  the callers (#5050) absorb that), then releases them immediately before the probe under
  *  test runs. Retries with a fresh random base on a bind collision rather
  *  than asserting anything about the failed candidate. There remains a
  *  short residual race between releasing the verified-free ports and the
@@ -2767,12 +2769,42 @@ describe('probePortRangeRefused (#2090)', () => {
     // The clamp excludes 65536-65549 from the probed set entirely rather than
     // crashing on them, so every reported port is inside 65530-65535. Not
     // asserted `[]`: 65530-65535 is inside the Windows/macOS ephemeral range
-    // and nothing verifies it free (#5050) — the idle-range `[]` case is
-    // pinned by the "every port in the range" test above.
+    // and nothing verifies it free (#5050).
     assert.ok(
       notRefused.every((p) => p >= 65530 && p <= 65535),
       `expected only ports in 65530-65535, got ${JSON.stringify(notRefused)}`,
     );
+    // The in-window check above cannot see a clamp that over-refuses or drops
+    // the top of the range, and the idle-range `[]` case is now covered only
+    // below 30000. Pin the ceiling itself: hold a listener on 65535 (falling
+    // back to 65534 … 65531 if that bind fails) — the probe must still reach
+    // and report it, so the clamp keeps the ports up to 65535 inclusive.
+    let held = null;
+    let heldPort = 0;
+    for (const p of [65535, 65534, 65533, 65532, 65531]) {
+      const s = net.createServer();
+      try {
+        await new Promise((resolve, reject) => {
+          s.once('error', reject);
+          s.listen(p, '127.0.0.1', resolve);
+        });
+        held = s;
+        heldPort = p;
+        break;
+      } catch {
+        s.close();
+      }
+    }
+    assert.ok(held, 'could not hold any listener in 65531-65535');
+    try {
+      const withHeld = await probePortRangeRefused(65530, '127.0.0.1');
+      assert.ok(
+        withHeld.includes(heldPort),
+        `expected held ${heldPort} to be reported, got ${JSON.stringify(withHeld)}`,
+      );
+    } finally {
+      await new Promise((resolve) => held.close(resolve));
+    }
   });
 
   test('C1 (pre-merge review, 2026-08-05): a non-numeric startPort (NaN) refuses instead of silently probing nothing', async () => {
