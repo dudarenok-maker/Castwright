@@ -862,6 +862,33 @@ async function findVerifiedFreeRange(rangeSize, host = '127.0.0.1') {
   throw new Error(`could not find ${rangeSize} consecutive free ports after 25 attempts`);
 }
 
+/** (#5050) `findVerifiedFreeRange` releases its ports before returning, so a
+ *  concurrently running test can bind one of them before main()'s liveness
+ *  probe connects (check-then-use race on a shared runner) — main then
+ *  refuses `--apply` for the WRONG reason ("did not return a clear
+ *  ECONNREFUSED"), and the reason-specific assertions fail. Re-select both
+ *  ranges and re-run main(), but ONLY when the captured refusal is that
+ *  liveness one. Safe to repeat: the liveness probe runs before main()
+ *  touches the workspace at all, so a probe-refused attempt writes nothing.
+ *  Resets `errors` and `process.exitCode` between attempts so the caller's
+ *  assertions run against the FINAL attempt only. The two selections are
+ *  independent calls and may in principle return overlapping ranges; both
+ *  are idle either way, so the probe outcome is unaffected. Returns the
+ *  number of attempts used. */
+async function mainApplyWithIdlePorts(tmp, errors, { find = findVerifiedFreeRange, attempts = 5 } = {}) {
+  for (let i = 1; ; i += 1) {
+    const httpBase = await find(AUTO_REBIND_RANGE, '127.0.0.1');
+    const lanBase = await find(AUTO_REBIND_RANGE, '127.0.0.1');
+    process.env.PORT = String(httpBase);
+    process.env.LAN_HTTPS_PORT = String(lanBase);
+    errors.length = 0;
+    process.exitCode = 0;
+    await main(['--apply'], tmp);
+    const racedAway = errors.some((e) => /did not return a clear ECONNREFUSED/.test(e));
+    if (!racedAway || i >= attempts) return i;
+  }
+}
+
 /** One good, cleanly-scannable book, plus one book whose cast.json is
  *  truncated mid-JSON (present but unreadable — evidence LOST) alongside a
  *  cast-id-history.json carrying a wrong-direction entry. The broken book's
@@ -916,15 +943,10 @@ test('main --apply: a book with a present-but-unreadable cast.json REFUSES the w
     const brokenCastBefore = readFileSync(brokenCastPath, 'utf8');
     const brokenHistoryBefore = readFileSync(brokenHistoryPath, 'utf8');
 
-    // Two disjoint verified-free ranges so the liveness probe (which must
-    // pass for this test to reach the collectBooks-driven refusal at all)
-    // never reports a false live listener.
-    const httpBase = await findVerifiedFreeRange(AUTO_REBIND_RANGE, '127.0.0.1');
-    const lanBase = await findVerifiedFreeRange(AUTO_REBIND_RANGE, '127.0.0.1');
-    process.env.PORT = String(httpBase);
-    process.env.LAN_HTTPS_PORT = String(lanBase);
-
-    await main(['--apply'], tmp);
+    // Verified-free ranges so the liveness probe (which must pass for this
+    // test to reach the collectBooks-driven refusal at all) never reports a
+    // false live listener; re-selected if a port is raced away (#5050).
+    await mainApplyWithIdlePorts(tmp, errors);
 
     assert.equal(process.exitCode, 1, 'main must refuse rather than report a clean apply');
     const errOut = errors.join('\n');
@@ -977,12 +999,7 @@ test('main --apply: a zero-book workspace refuses rather than silently succeedin
   const prevLan = process.env.LAN_HTTPS_PORT;
   try {
     // No books/ directory at all — the emptiest possible workspace.
-    const httpBase = await findVerifiedFreeRange(AUTO_REBIND_RANGE, '127.0.0.1');
-    const lanBase = await findVerifiedFreeRange(AUTO_REBIND_RANGE, '127.0.0.1');
-    process.env.PORT = String(httpBase);
-    process.env.LAN_HTTPS_PORT = String(lanBase);
-
-    await main(['--apply'], tmp);
+    await mainApplyWithIdlePorts(tmp, errors);
 
     assert.equal(process.exitCode, 1, 'must refuse --apply against a zero-book scan, not exit 0 having written nothing');
     const errOut = errors.join('\n');
@@ -1062,12 +1079,7 @@ test('main --apply: a book with a present-but-unreadable cast-id-history.json RE
     writeFileSync(historyPath, '{"schema":1,"supersededBy":{"oduvan"'); // truncated mid-JSON
     const historyBeforeRaw = readFileSync(historyPath, 'utf8');
 
-    const httpBase = await findVerifiedFreeRange(AUTO_REBIND_RANGE, '127.0.0.1');
-    const lanBase = await findVerifiedFreeRange(AUTO_REBIND_RANGE, '127.0.0.1');
-    process.env.PORT = String(httpBase);
-    process.env.LAN_HTTPS_PORT = String(lanBase);
-
-    await main(['--apply'], tmp);
+    await mainApplyWithIdlePorts(tmp, errors);
 
     assert.equal(process.exitCode, 1, 'main must refuse rather than report a clean apply on unreadable history');
     const errOut = errors.join('\n');
@@ -1078,6 +1090,56 @@ test('main --apply: a book with a present-but-unreadable cast-id-history.json RE
     assert.equal(readFileSync(historyPath, 'utf8'), historyBeforeRaw);
   } finally {
     console.error = realError;
+    process.exitCode = 0;
+    if (prevPort === undefined) delete process.env.PORT;
+    else process.env.PORT = prevPort;
+    if (prevLan === undefined) delete process.env.LAN_HTTPS_PORT;
+    else process.env.LAN_HTTPS_PORT = prevLan;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('#5050: a probe port raced away between range selection and main() is retried on fresh ranges, and the real refusal is asserted', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'a34-repair-raced-port-'));
+  const errors = [];
+  const realError = console.error;
+  const realLog = console.log;
+  console.error = (...args) => errors.push(args.join(' '));
+  console.log = () => {};
+  const prevPort = process.env.PORT;
+  const prevLan = process.env.LAN_HTTPS_PORT;
+  const racers = [];
+  try {
+    // Inject the race: the first selected range gets a live listener bound
+    // inside it after selection, before main() probes (what a concurrent
+    // test did on CI). Later selections are left alone.
+    let calls = 0;
+    const find = async (size, host) => {
+      const base = await findVerifiedFreeRange(size, host);
+      calls += 1;
+      if (calls === 1) {
+        const s = net.createServer();
+        await new Promise((resolve, reject) => {
+          s.once('error', reject);
+          s.listen(base + 2, host, resolve);
+        });
+        racers.push(s);
+      }
+      return base;
+    };
+
+    // Zero-book workspace: after a clean probe main refuses with "0 books found".
+    const attempts = await mainApplyWithIdlePorts(tmp, errors, { find });
+
+    assert.ok(attempts > 1, 'the raced first attempt must have been retried');
+    assert.equal(process.exitCode, 1);
+    const errOut = errors.join('\n');
+    assert.doesNotMatch(errOut, /did not return a clear ECONNREFUSED/, 'final attempt must not be the raced liveness refusal');
+    assert.match(errOut, /0 books found/);
+  } finally {
+    await Promise.all(racers.map((s) => new Promise((resolve) => s.close(resolve))));
+    console.error = realError;
+    console.log = realLog;
     process.exitCode = 0;
     if (prevPort === undefined) delete process.env.PORT;
     else process.env.PORT = prevPort;
