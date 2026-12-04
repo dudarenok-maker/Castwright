@@ -33,6 +33,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+import pytest
+
 
 SIDECAR_ROOT = Path(__file__).resolve().parent.parent
 if str(SIDECAR_ROOT) not in sys.path:
@@ -727,3 +729,104 @@ def test_asr_cold_reservation_discards_when_nvml_is_unavailable(monkeypatch) -> 
     run_case(body())
 
     assert fp.records == [("asr", None, {}, 0, False)]
+
+
+# --- #4995: the foreign-PID guard resolves its card by UUID, not by index ----
+
+
+@pytest.fixture(autouse=True)
+def _no_torch_uuid_by_default(monkeypatch) -> None:
+    """These tests script NVML by device INDEX (`_FakePynvml`), the shape the
+    guard still falls back to when torch exposes no UUID. Pin the seam so a
+    box with a real CUDA torch cannot send them down the UUID path; the
+    UUID-matching test below re-enables it explicitly."""
+    monkeypatch.setattr(main, "_cuda_uuid", lambda i: None)
+
+
+class _TwoCardPynvml:
+    """NVML enumerating cards in the OPPOSITE order to torch: NVML index 0 is
+    card "bbbb" (no foreign process), index 1 is "aaaa" (a foreign PID)."""
+
+    def __init__(self) -> None:
+        self.cards = [("bbbb", []), ("aaaa", [os.getpid() + 999])]
+        self.refcount = 0
+
+    def nvmlInit(self):  # noqa: N802
+        self.refcount += 1
+
+    def nvmlShutdown(self):  # noqa: N802
+        self.refcount -= 1
+
+    def nvmlDeviceGetCount(self):  # noqa: N802
+        return len(self.cards)
+
+    def nvmlDeviceGetHandleByIndex(self, index):  # noqa: N802
+        return index
+
+    def nvmlDeviceGetUUID(self, handle):  # noqa: N802
+        return "GPU-" + self.cards[handle][0]
+
+    def nvmlDeviceGetComputeRunningProcesses(self, handle):  # noqa: N802
+        return [_FakeProc(pid) for pid in self.cards[handle][1]]
+
+
+def test_foreign_pid_holds_device_matches_the_card_by_uuid_not_torch_index(monkeypatch) -> None:
+    """torch's cuda:0 is card "aaaa", which NVML lists SECOND. The old
+    `nvmlDeviceGetHandleByIndex(0)` read card "bbbb" and answered False (no
+    foreign process) while a foreign PID sat on the real card.
+
+    Mutation that must fail it: go back to
+    `pynvml.nvmlDeviceGetHandleByIndex(index)` in `_foreign_pid_holds_device`."""
+    fake = _TwoCardPynvml()
+    monkeypatch.setattr(main, "_load_pynvml", lambda: fake)
+    monkeypatch.setattr(main, "_cuda_uuid", lambda i: {0: "aaaa", 1: "bbbb"}[i])
+    monkeypatch.setattr(main, "_DRIVER_MEM", main._DriverMemReader())
+    assert main.PlacementController._foreign_pid_holds_device("cuda:0") is True
+    assert main.PlacementController._foreign_pid_holds_device("cuda:1") is False
+
+
+def test_foreign_pid_holds_device_is_unknown_when_the_uuid_matches_no_nvml_card(monkeypatch) -> None:
+    """A torch UUID NVML does not list (e.g. MIG) -> the conservative `None`
+    (discard), never a guess at another card."""
+    fake = _TwoCardPynvml()
+    monkeypatch.setattr(main, "_load_pynvml", lambda: fake)
+    monkeypatch.setattr(main, "_cuda_uuid", lambda i: "zzzz")
+    monkeypatch.setattr(main, "_DRIVER_MEM", main._DriverMemReader())
+    assert main.PlacementController._foreign_pid_holds_device("cuda:0") is None
+
+
+def _uuid_path_reservation(monkeypatch, index: int):
+    """A cold ASR reservation on `cuda:<index>` with the foreign-PID guard on
+    its UUID path (`_cuda_uuid` unpinned, NVML listing the cards in the
+    opposite order to torch). Returns what the footprint table recorded."""
+    devices = [dev(index=index)]
+    pc, fp = make_pc(devices, peak=400, resident=lambda e: None)
+    _patch_free_mb(monkeypatch, [5000, 4900])  # a genuine 100 MB cold delta
+    monkeypatch.setattr(main, "_load_pynvml", lambda: _TwoCardPynvml())
+    monkeypatch.setattr(main, "_cuda_uuid", lambda i: {0: "aaaa", 1: "bbbb"}[i])
+    monkeypatch.setattr(main, "_DRIVER_MEM", main._DriverMemReader())
+
+    async def body():
+        async with pc.reservation("asr", None, {}, cpu_capable=False, heavy=False):
+            pass
+        return _RAN
+
+    run_case(body())
+    return fp.records
+
+
+def test_asr_cold_reservation_discards_through_the_uuid_path_on_the_foreign_card(monkeypatch) -> None:
+    """#4995 re-review — the same discard as the index-path test above, but
+    through `reservation()` with the UUID match live: torch's cuda:0 is card
+    "aaaa" (NVML lists it second, a foreign PID on it).
+
+    Mutation that must fail it: go back to
+    `nvmlDeviceGetHandleByIndex(index)` in `_foreign_pid_holds_device` — it
+    reads card "bbbb", finds no foreign PID, and records the 100 MB sample."""
+    assert _uuid_path_reservation(monkeypatch, 0) == [("asr", None, {}, 0, False)]
+
+
+def test_asr_cold_reservation_keeps_the_sample_on_the_clean_card_through_the_uuid_path(monkeypatch) -> None:
+    """Control: torch's cuda:1 is "bbbb", which has no foreign PID — the
+    genuine delta is kept, so the discard above comes from the UUID match."""
+    assert _uuid_path_reservation(monkeypatch, 1) == [("asr", None, {}, 100, False)]

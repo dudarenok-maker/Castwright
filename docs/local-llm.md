@@ -202,7 +202,9 @@ allocates entirely outside it, so a warm forward measured that way read ~0 MB
 (silently dropped by the `<= 0` observation guard) and never accumulated real
 samples. `reservation()` measures ASR specifically via a device-wide
 free-memory DELTA instead (`PlacementController._device_free_mb`,
-`torch.cuda.mem_get_info`), which DOES see CTranslate2's allocations. Four
+`torch.cuda.mem_get_info`, a per-process reading on the Windows card it was measured on (display-attached, card 0; an eGPU run saw other processes) — it sees
+this sidecar's own CTranslate2 allocations, which is what the delta needs, but
+not another program's), which DOES see CTranslate2's allocations. Four
 guards keep that delta honest rather than optimistic: an after-reading must
 be present at all; a reading is discarded outright when any other engine
 holds a concurrent reservation on the same device (the ledger's own
@@ -375,6 +377,17 @@ the env vars — most commonly because they were set in a user shell rather
 than as system env vars, or because the Ollama service was restarted before
 the env vars were saved. `Get-Item Env:OLLAMA_KV_CACHE_TYPE` in a fresh
 PowerShell window after restart is the quickest sanity check.
+
+**Declaring the analyzer's GPU (`analyzer.ollama.expectedDevice`, "Expected analyzer GPU").**
+Castwright cannot pin an external Ollama daemon to a card, so this setting is a
+declaration: the `nvidia-smi` index you pinned Ollama to (e.g. `0`), which Castwright
+assumes is the same index the voice engine uses for CUDA. It does two things: a
+detected split that contradicts it is called out in Advanced Configuration, and on a
+box with more than one CUDA card it tells Castwright which card the analyzer lives
+on. When a voice model cannot load because something *outside* Castwright is filling
+that card, and no analysis, script review or voice-design job is running, Castwright
+may then unload the idle Ollama model to make room. Left blank on a multi-GPU box,
+Ollama is never unloaded for that purpose; on a single-card box the setting is not needed.
 
 ## Why qwen3.5:4b is the default
 

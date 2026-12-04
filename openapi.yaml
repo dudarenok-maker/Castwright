@@ -10116,6 +10116,7 @@ components:
         label: { type: string, description: "e.g. 'cuda:0'." }
         totalMb: { type: number, minimum: 0 }
         freeMb: { type: number, minimum: 0 }
+        driverFreeMb: { type: number, minimum: 0, nullable: true, description: "#4995 — the driver-wide (NVML) free VRAM of a CUDA card, in MiB; null when unreadable or switched off, absent on older sidecars and on non-CUDA rows. freeMb stays torch's per-process figure." }
 
     GpuQueueState:
       type: object
