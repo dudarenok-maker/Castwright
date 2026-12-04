@@ -92,7 +92,7 @@ test('a parser crash from a bare callback is reported with its message, and the 
   writeFileSync(join(lib, 'crash.epub'), 'x');
   const rep = scanLibrary(lib, {
     parserModule: writeParser(aux, join(aux, 'marker.txt')),
-    timeoutMs: 20_000,
+    timeoutMs: 120_000, // per-file hang backstop, not a performance assertion: 20 s expired under load (#4983)
   });
   const crash = byName(rep.entries, 'crash.epub');
   assert.equal(crash.status, 'unparsed');
@@ -118,7 +118,8 @@ test('a linked folder is listed as a skipped link, not followed and not silently
     return;
   }
   try {
-    const rep = scanLibrary(lib, { parserModule: writeParser(aux, join(aux, 'm.txt')), timeoutMs: 20_000 });
+    // per-file hang backstop, not a performance assertion: 20 s expired under load (#4983)
+    const rep = scanLibrary(lib, { parserModule: writeParser(aux, join(aux, 'm.txt')), timeoutMs: 120_000 });
     assert.equal(byName(rep.entries, 'linked-folder').status, 'link');
     assert.equal(byName(rep.entries, 'real.md').status, 'parsed');
     assert.ok(!rep.entries.some((e) => e.path.endsWith('inside.md')), 'the link must not be followed');
@@ -148,11 +149,11 @@ test('a parse that never settles is reported timed out and the scan goes on', ()
   writeFileSync(join(lib, 'ok.md'), 'x');
   const rep = scanLibrary(lib, {
     parserModule: writeParser(aux, join(aux, 'm.txt')),
-    timeoutMs: 8000,
+    timeoutMs: 90_000, // per-file hang backstop; hang.md spends all of it, ok.md must fit inside: 8 s expired under load (#4983)
   });
   const hang = byName(rep.entries, 'hang.md');
   assert.equal(hang.status, 'unparsed');
-  assert.match(hang.reason ?? '', /timed out after 8 s/);
+  assert.match(hang.reason ?? '', /timed out after 90 s/);
   assert.equal(byName(rep.entries, 'ok.md').status, 'parsed');
   rmSync(lib, { recursive: true, force: true });
   rmSync(aux, { recursive: true, force: true });
@@ -165,7 +166,7 @@ test('a child that hard-exits without reporting is unparsed with its exit code',
   writeFileSync(join(lib, 'ok.md'), 'x');
   const rep = scanLibrary(lib, {
     parserModule: writeParser(aux, join(aux, 'm.txt')),
-    timeoutMs: 20_000,
+    timeoutMs: 120_000, // per-file hang backstop, not a performance assertion: 20 s expired under load (#4983)
   });
   const e = byName(rep.entries, 'exit.md');
   assert.equal(e.status, 'unparsed');
@@ -185,7 +186,8 @@ test('an .fb2 file is listed unsupported and never spawned; reports go only unde
   writeFileSync(join(lib, 'sub', 'book.fb2'), 'x');
   writeFileSync(join(lib, 'notes.docx'), 'x');
   writeFileSync(join(lib, 'good.md'), 'x');
-  const rep = scanLibrary(lib, { parserModule: writeParser(aux, marker), timeoutMs: 20_000 });
+  // per-file hang backstop, not a performance assertion: 20 s expired under load (#4983)
+  const rep = scanLibrary(lib, { parserModule: writeParser(aux, marker), timeoutMs: 120_000 });
   const fb2 = byName(rep.entries, 'book.fb2');
   assert.equal(fb2.status, 'unsupported');
   assert.equal(fb2.extension, 'fb2');
