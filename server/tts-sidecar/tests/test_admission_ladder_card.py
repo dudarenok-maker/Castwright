@@ -207,6 +207,13 @@ def test_pinned_refusal_skips_a_card_the_driver_figure_says_is_full():
     assert not nc.get("pinBlocked") and "roomDeviceKey" not in nc
     cards[1].pop("driverFreeMb")
     assert _refusal(cards, pinned="cuda:0").get("roomDeviceKey") == "cuda:1"
+    # The per-process figure caps the driver's too: torch's freeMb is below PEAK
+    # while the driver figure is above it (the empty-card WDDM case), so the
+    # card has no room for this op and must not be named.
+    cards = _cards(900, PEAK - 1000)
+    cards[1]["driverFreeMb"] = 9000
+    nc = _refusal(cards, pinned="cuda:0")
+    assert not nc.get("pinBlocked") and "roomDeviceKey" not in nc
 
 
 def test_unpinned_refusal_sets_neither_field():
