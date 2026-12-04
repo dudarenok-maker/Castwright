@@ -298,9 +298,12 @@ runs last, after everything else is evicted.
 > **#5007 note (instruct `rtf_max` refusal).** The in-process Whisper check
 > slowed the instruct passage; PR #5155 runs the instruct golden in its own
 > pytest process to fix that, unmeasured on-box. Isolated rtf was 0.613 and
-> 0.666 (instruct golden alone, 2 runs, `onbox-batch-3-results/A20/throughput-suite.txt`)
-> against the 0.6667 refusal point, so the margin is narrow; the failed unflagged
-> bless read 0.800 to 0.833 (`bless-console.txt` there). In step 15
+> 0.666 (instruct golden alone, 2 runs, `onbox-batch-3-results/A20/throughput-suite.txt`
+> alone-1 and alone-2, in #5007's 2026-12-04 diagnosis) against the 0.6667 point
+> where `rtf_max` leaves the 1.0 floor, so a run at 0.67 or above still refuses.
+> The full-suite runs with Whisper read 0.778 and 0.826 (`throughput-suite.txt`
+> full-1 and full-2), and the unflagged bless that failed read 0.800 to 0.833
+> (derived from `rtf_max` 1.25, `bless-console.txt` there). In step 15
 > record the instruct `rtf` and whether the bless completes. A refusal on
 > `tolerances.rtf_max` means the split did not fix it: record the rtf, reopen
 > or file a follow-up, and do not discharge the row.
