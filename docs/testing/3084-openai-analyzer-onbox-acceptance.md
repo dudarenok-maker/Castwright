@@ -322,31 +322,31 @@ Run by / date / SHA:
 
 ## 9. Same-card eviction — register row A116
 
-1. Idle, one served model: Qwen on the endpoint's card → one unload POST logged, Qwen loaded. Result:
+1. Idle, one served model: Qwen on the endpoint's card → one unload POST logged, Qwen loaded. Result: PASS (2026-12-04, single card) — `"swapa" no longer holds ma (HTTP 200)` once, load 200 in 10.0 s, no `loading anyway` line. Evidence: a138-a116-a136-onbox-2026-12-04.md.
 2. Qwen on the other card → no unload POST. Result:
 3. Mid-run, between two chunk calls (log shows a finished chunk, the next not yet sent): Qwen
    load on the endpoint's card → no unload POST; the next chunk call needs no model reload;
    Resume prompts. Timestamps of chunk end / Qwen request / next chunk start: ___ Result:
 4. Two served models (phase 0 and phase 1 on different models of the endpoint), run finished →
    two unload POSTs, both models unloaded. Unload Qwen, load it again without analysing → no
-   unload POST (the models left the served set). Result:
+   unload POST (the models left the served set). Result: PASS (2026-12-04) — two `no longer holds` lines (ma, mb), `/running` empty; the second load: 200 in 9.2 s, no unload POST, no line. Evidence: a138-a116-a136-onbox-2026-12-04.md.
 5. Unload URL without `{model}` → the Settings warning shows; the save succeeds. Result:
-6. Unload URL removed → NoCapacityError text names "Unload URL" and the endpoint. Result:
+6. Unload URL removed → NoCapacityError text names "Unload URL" and the endpoint. Result: PASS WITH A NOTE (2026-12-04) — the load succeeded (200 in 9.3 s) with no unload POST and one `loading anyway, as before` line whose parenthetical names the endpoint and says it has no Unload URL (not a NoCapacityError). Evidence: a138-a116-a136-onbox-2026-12-04.md.
 7. Run starts during a blocking unload POST (time the Qwen load so the next chunk call begins
    while the POST is out): chapter continues, one model reload, admission retries, and exactly
    one "busy; not unloading" line for that admission. Timestamps: ___ Result:
 8. Restart with the endpoint still holding a model, no analysis yet, then load Qwen on its card:
-   no unload POST, and the failure names the endpoint and "since Castwright started". Result:
+   no unload POST, and the failure names the endpoint and "since Castwright started". Result: PASS WITH A NOTE (2026-12-04) — no unload POST; the load succeeded (200 in 12.7 s) with one `loading anyway` line naming the endpoint and saying Castwright has no model on record (none has run since Castwright started); not a failure. Evidence: a138-a116-a136-onbox-2026-12-04.md.
 9. Unload URL points at a server that never answers (or answers past 10 s), two served models:
    load Qwen on its card and let the admission poll several times before giving up. Exactly ONE
    unload POST per model across the whole admission (two), the lever's share of the wait near
    2 × 10 s (Σ served models × 10 s), not `maxAttempts` × 10 s, and the failure says every unload
    request to that endpoint failed. Then render a chapter on that card: number of denied synth
-   ops ___, time lost ___ (each denied synthesize call repays the bound). Result:
+   ops ___, time lost ___ (each denied synthesize call repays the bound). Result: PASS WITH A NOTE (2026-12-04) — one attempt per model (10 s each, phase 20 s), load 200 in 29.5 s, the line says every unload request failed; the render behind it logged one phase and one `loading anyway` line (wall 663.4 s on an overloaded card, no baseline). A cold Coqui load behind it took the older own-short path (47.3 s) and did not exercise this. Evidence: a138-a116-a136-onbox-2026-12-04.md.
 10. Two endpoints on one card, analysis running on B only: Qwen load → A unloaded at once, one
     "busy; not unloading" line for B. B's run ends while the admission polls → B unloaded within
     the same admission; or, if it gave up first, the failure names B as busy for the whole wait.
-    Timestamps of A's POST / B's run end / B's POST: ___ Result:
+    Timestamps of A's POST / B's run end / B's POST: ___ Result: PARTLY RUN (2026-12-04) — A unloaded at once (17:07:03.129), B `busy; not unloading` (17:07:03.130), no further line; B's run ending during the admission was not run. Evidence: a138-a116-a136-onbox-2026-12-04.md.
 11. Compound case (#5026): the never-answering Unload URL with two served models, plus another
     program reloading an Ollama model on the same card each time it is evicted, logging a timestamp
     per reload (Castwright logs no line for its own Ollama eviction; on a 2-card boot
