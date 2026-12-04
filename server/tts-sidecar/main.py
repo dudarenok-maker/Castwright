@@ -9742,10 +9742,10 @@ class WhisperEngine:
         # #2047/R8 — `revision` is passed CONDITIONALLY, not as
         # `revision=self._model_revision` unconditionally: `WhisperModel.__init__`
         # forwards **model_kwargs straight through to
-        # `ctranslate2.models.Whisper`, and `requirements/base.txt` only floors
-        # faster-whisper at >=1.0 — a 1.0.x release without the named `revision`
-        # parameter would raise `TypeError` on `revision=None` and break EVERY
-        # ASR load, pinned or not. Omitting the kwarg entirely when unset (the
+        # `ctranslate2.models.Whisper`, and `requirements/base.txt` floors
+        # faster-whisper at >=1.2 (not an exact pin) — a release without the named
+        # `revision` parameter would raise `TypeError` on `revision=None` and break
+        # EVERY ASR load, pinned or not. Omitting the kwarg entirely when unset (the
         # common case) is what actually makes this a byte-for-byte no-op for a
         # caller that doesn't set ASR_MODEL_REVISION, rather than just
         # "harmless on the faster-whisper version this was tested against."
