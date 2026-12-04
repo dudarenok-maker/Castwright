@@ -82,30 +82,33 @@ export function realHomeNameLengths(text) {
  * Lengths of every non-placeholder account name in a file's raw bytes. A file is
  * never skipped for carrying a NUL: UTF-16 text (a Windows PowerShell 5.1 `>`
  * capture) is full of them, and one stray NUL must not exempt a whole doc. A
- * UTF-16 BOM selects the decoder; anything else is scanned as UTF-8 with the
- * NULs left in, and, when it has NULs, also as BOM-less UTF-16 in both byte
- * orders, so a binary file is read as noise rather than trusted as clean.
+ * UTF-16 BOM selects the first decoder; anything else is scanned as UTF-8 with the
+ * NULs left in. When the file has NULs it is also read as UTF-8 and as BOM-less
+ * UTF-16 in both byte orders, BOM or not, so a binary file is read as noise
+ * rather than trusted as clean and a BOM never exempts a differently-encoded tail.
  * @param {Buffer} bytes
  * @returns {number[]}
  */
 export function realHomeNameLengthsInBytes(bytes) {
-  let text;
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) text = bytes.subarray(2).toString('utf16le');
-  else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+  const texts = [];
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+    texts.push(bytes.subarray(2).toString('utf16le'));
+    if (bytes.includes(0)) texts.push(bytes.toString('utf8'));
+  } else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
     // Node has no utf16be decoder: swap16 needs an even length, so drop a trailing odd byte.
     const body = bytes.subarray(2, 2 + ((bytes.length - 2) & ~1));
-    text = Buffer.from(body).swap16().toString('utf16le');
-  } else {
-    text = bytes.toString('utf8');
-    // No BOM but NULs: could be UTF-16 written without one (Node 'utf16le', cmd /U).
-    // Read it both ways round (offset 0 = LE, offset 1 = BE) and keep every hit.
-    if (bytes.includes(0)) {
-      return [text, bytes.toString('utf16le'), bytes.subarray(1).toString('utf16le')].flatMap(
-        realHomeNameLengths,
-      );
-    }
+    texts.push(Buffer.from(body).swap16().toString('utf16le'));
+    if (bytes.includes(0)) texts.push(bytes.toString('utf8'));
+  } else texts.push(bytes.toString('utf8'));
+  // With NULs the file could carry more than the BOM-selected encoding: a UTF-8 or
+  // odd-aligned UTF-16 tail appended to a capture (PS 5.1 Add-Content, Git Bash >>),
+  // or UTF-16 written without a BOM (Node 'utf16le', cmd /U). Read the raw bytes as
+  // UTF-8 (BOM files only; no-BOM already has it) and as UTF-16LE at both offsets
+  // (offset 1 = BE), and keep every hit.
+  if (bytes.includes(0)) {
+    texts.push(bytes.toString('utf16le'), bytes.subarray(1).toString('utf16le'));
   }
-  return realHomeNameLengths(text);
+  return texts.flatMap(realHomeNameLengths);
 }
 
 function walk(dir, keep) {
