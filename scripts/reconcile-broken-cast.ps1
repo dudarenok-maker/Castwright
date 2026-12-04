@@ -16,7 +16,7 @@
 #                     1. `workspaceDirOverride` from $env:USER_SETTINGS_FILE, else
 #                        ~/.castwright/user-settings.json (else, with no
 #                        USER_SETTINGS_FILE, the legacy server/user-settings.json)
-#                     2. server/.env  WORKSPACE_DIR
+#                     2. WORKSPACE_DIR from the shell, else server/.env
 #                     3. <repo>/castwright-workspace
 #   -SkipConfirm    Bypass the y/N prompt. Used by Pester tests; do not
 #                   pass in production unless you really mean it.
