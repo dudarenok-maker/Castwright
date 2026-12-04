@@ -4,6 +4,7 @@
    endpoint (P3), each re-checked against the endpoint's run/call busy state immediately
    before it is sent (P1). No VRAM figure exists for endpoints, so the caller does not gate
    this on analyzerEvictWouldHelp; it re-probes capacity after. */
+import { createHash } from 'node:crypto';
 import { fetch as undiciFetch } from 'undici';
 import { getCachedUserSettings, type UserSettings } from '../workspace/user-settings.js';
 /* Known secrets through 3b's leaf gate, never from user-settings.ts (A9). */
@@ -253,8 +254,9 @@ export async function evictEndpointsOnDevice(
       if (attemptedEndpoints?.has(key)) continue;
       const url = resolveUnloadUrl(endpoint, model);
       /* #5026: still paused after a failed unload: nothing is sent and no slot is spent. The pause is keyed on the
-         resolved URL too, so a fixed Unload URL is a different request and goes out at once. */
-      const pauseKey = `${key}::${url ?? ''}`;
+         resolved URL and a fingerprint of the API key too (never the key itself), so a fixed Unload URL or a corrected
+         key is a different request and goes out at once. */
+      const pauseKey = `${key}::${url ?? ''}::${stored ? createHash('sha256').update(stored.key).digest('hex').slice(0, 8) : ''}`;
       if (outside && isUnloadPaused(pauseKey, nowMs())) {
         const outcome = outcomeFor(endpointOutcomes, endpoint.id);
         if (outcome) outcome.paused += 1;

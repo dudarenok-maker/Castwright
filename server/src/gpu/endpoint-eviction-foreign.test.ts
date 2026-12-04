@@ -511,6 +511,10 @@ describe('evictEndpointsOnDevice — per-(endpoint, model) pause after a failed 
       setUnloadUrl: (unloadUrl: string) => {
         s = settings([ep('swap', 'cuda:0', unloadUrl)]);
       },
+      /** Save an API key for the endpoint, as a user pasting a corrected one would. */
+      setApiKey: (key: string) => {
+        s = { ...s, analyzerEndpointKeys: { swap: { key, origin: 'http://127.0.0.1:8080' } } };
+      },
       busy: false,
       now: () => clock,
       setClock: (t: number) => {
@@ -597,6 +601,17 @@ describe('evictEndpointsOnDevice — per-(endpoint, model) pause after a failed 
     w.setUnloadUrl('http://127.0.0.1:8080/api/models/fixed/{model}');
     expect((await w.call()).sent).toEqual(['a']);
     expect(w.urls).toEqual(['http://127.0.0.1:8080/api/models/unload/a', 'http://127.0.0.1:8080/api/models/fixed/a']);
+  });
+
+  it('a corrected API key is a different request: the pause of the old key does not hold it back', async () => {
+    const w = pauseWorld();
+    w.setApiKey('stale-key-0001');
+    expect((await w.call()).sent).toEqual(['a']);
+    expect((await w.call()).sent, 'still paused with the old key').toEqual([]);
+    w.setApiKey('fresh-key-0002');
+    expect((await w.call()).sent).toEqual(['a']);
+    w.setApiKey('fresh-key-0002');
+    expect((await w.call()).sent, 'the new key failed too, so it is paused in turn').toEqual([]);
   });
 
   it('a busy skip starts no pause', async () => {
