@@ -270,12 +270,12 @@ describe('#3435 refusal codes map to AnalysisError(message, code)', () => {
   });
 
   /* #5145 - a chapter whose saved sentences are in no chapter is the same 409 shape under its own
-     code: the user must see the server's sentence (Start fresh, not re-parse). */
+     code: the user must see the server's sentence (re-analyse the chapter, not re-parse). */
   it('maps a 409 chapter_analysis_mismatch body to AnalysisError(error sentence, code) on both readers', async () => {
     const { api, AnalysisError } = await import('./api');
     const MISMATCH = {
       error:
-        'The saved analysis of chapter 2 ("The Lighthouse") does not match its text. Run the analysis again with Start fresh to rebuild it.',
+        'The saved analysis of chapter 2 ("The Lighthouse") does not match its text. Re-analyse that chapter to rebuild it.',
       code: 'chapter_analysis_mismatch',
     };
     for (const start of [

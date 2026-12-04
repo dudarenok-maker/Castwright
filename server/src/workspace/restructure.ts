@@ -804,14 +804,16 @@ export class HintsOutOfSyncError extends Error {
 
 /** #5145 -- the sentence check refused a chapter whose saved sentences are in NO chapter of the
     book (`alt === 0`): saved analysis text that is not from this book. The chapters did not shift,
-    so re-parsing is the wrong advice; Start fresh rebuilds the analysis (it keeps cast.json, the
-    voices and the merge decisions, and discards the cached progress and the per-sentence edits).
+    so re-parsing is the wrong advice. Re-analysing that chapter replaces its sentences (the
+    chapter-subset start lets it through when every mismatched chapter is in the request; the
+    wording is the product's own, the Generate row's "Re-analyse"); Start fresh also rebuilds it but
+    redoes every chapter's sentences and un-confirms the book (`castConfirmed: false`).
     Answered with the same 409 status and the same `{ error, code }` shape as HintsOutOfSyncError. */
 export class ChapterAnalysisMismatchError extends Error {
   readonly code = 'chapter_analysis_mismatch';
   constructor(chapterId: number, chapterTitle: string) {
     super(
-      `The saved analysis of chapter ${chapterId} ("${chapterTitle}") does not match its text. Run the analysis again with Start fresh to rebuild it; Start fresh discards the analysis progress and sentence attributions but keeps the cast, its voices and your merge decisions. There is no need to re-parse the book.`,
+      `The saved analysis of chapter ${chapterId} ("${chapterTitle}") does not match its text. Re-analyse that chapter to rebuild it. Start fresh also rebuilds it, but it redoes every chapter's sentences and sends the book back to Confirm. There is no need to re-parse the book.`,
     );
     this.name = 'ChapterAnalysisMismatchError';
   }

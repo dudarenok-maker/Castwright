@@ -276,7 +276,7 @@ describe('a same-count reorder with remapped sentences is refused', () => {
 });
 
 /* #5145 -- saved sentences that are in NO chapter of the book (`alt === 0`) are not a
-   shifted chapter list: the refusal keeps its 409 but names the chapter and says Start fresh. */
+   shifted chapter list: the refusal keeps its 409 but names the chapter and says to re-analyse it. */
 describe('a chapter whose saved sentences are in no chapter is refused with its own code (#5145)', () => {
   const INVENTED = [
     'The invented sentence about a dragon over the harbour.',
@@ -291,7 +291,9 @@ describe('a chapter whose saved sentences are in no chapter is refused with its 
     expect(res.status).toBe(409);
     expect(res.body.code).toBe('chapter_analysis_mismatch');
     expect(res.body.error).toContain('chapter 2 ("The Lighthouse")');
-    expect(res.body.error).toContain('Start fresh');
+    // The advice is to re-analyse that chapter; Start fresh is named only as the heavier alternative.
+    expect(res.body.error).toContain('Re-analyse that chapter to rebuild it');
+    expect(res.body.error).toContain('Start fresh also rebuilds it');
     expect(res.body.error).not.toMatch(/re-parsing discards/i);
     expect(snapshotDisk()).toEqual(before);
     const verdict = proof.results[0] as { paired: boolean; reason?: string; alt?: number };

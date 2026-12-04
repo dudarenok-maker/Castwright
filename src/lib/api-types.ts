@@ -3830,7 +3830,7 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description 409 body of the chapter-restructure routes (merge, split, reorder, bulk exclude, rename, refresh-titles). `analysis_running`: an analysis job holds the book (or a restructure already claimed it). `book_busy` (#3774): ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book. `hints_out_of_sync` (#3791, #3837): the manuscript hints do not pair with state.json. Merge, split and reorder refuse a different chapter count or ids. For hints from a fresh parse, every restructure (merge, split, reorder, rename, refresh-titles) also refuses a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). Rename and refresh-titles do not check count or ids. Bulk exclude refuses only a prune (an empty chapter dropped, changing the count) on a parse-fallback book that does not pair, count and ids included; a pure toggle is never refused. Re-parse the book first. `chapter_analysis_mismatch` (#5145): the same sentence check refused a chapter whose saved sentences are in no chapter of the book (not a shifted chapter list); the sentence names the chapter and says to run the analysis again with Start fresh instead of re-parsing. `error` is a curated sentence with no filesystem path. */
+        /** @description 409 body of the chapter-restructure routes (merge, split, reorder, bulk exclude, rename, refresh-titles). `analysis_running`: an analysis job holds the book (or a restructure already claimed it). `book_busy` (#3774): ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book. `hints_out_of_sync` (#3791, #3837): the manuscript hints do not pair with state.json. Merge, split and reorder refuse a different chapter count or ids. For hints from a fresh parse, every restructure (merge, split, reorder, rename, refresh-titles) also refuses a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). Rename and refresh-titles do not check count or ids. Bulk exclude refuses only a prune (an empty chapter dropped, changing the count) on a parse-fallback book that does not pair, count and ids included; a pure toggle is never refused. Re-parse the book first. `chapter_analysis_mismatch` (#5145): the same sentence check refused a chapter whose saved sentences are in no chapter of the book (not a shifted chapter list); the sentence names the chapter and says to re-analyse that chapter instead of re-parsing (Start fresh also rebuilds it, but redoes every chapter's sentences). `error` is a curated sentence with no filesystem path. */
         RestructureConflictError: {
             error: string;
             /** @enum {string} */
@@ -9077,10 +9077,13 @@ export interface operations {
              *     `chapter_analysis_mismatch` (#5145): the sentence check found a chapter
              *     whose saved sentences are in no chapter of the book at all (not a shifted
              *     chapter list); same body shape, and `error` names the chapter and says to
-             *     run the analysis again with Start fresh instead of re-parsing (Start fresh
-             *     skips this check, discards the analysis progress and per-sentence
-             *     attributions, and keeps the cast, its voices and merge decisions).
-             *     Refused on the main and the subset start alike.
+             *     re-analyse that chapter to rebuild it instead of re-parsing (Start fresh
+             *     skips this check and also rebuilds it, but redoes every chapter's sentences
+             *     and sends the book back to Confirm). Refused on the main start and on a
+             *     subset start that leaves a mismatched chapter out of its `chapterIds`
+             *     (naming the first one left out); a subset start whose `chapterIds` cover
+             *     every mismatched chapter proceeds, and its re-analysis replaces those
+             *     chapters' sentences.
              *     This code is a 409 only; it never arrives as an SSE event. The other
              *     refusal codes above can also arrive as a terminal SSE `error` event
              *     when the conflict appears after the stream opened.
@@ -9178,8 +9181,8 @@ export interface operations {
              *     sentences do not match its position; body `{ error: <curated sentence>, code }`
              *     and nothing was written. `chapter_analysis_mismatch` (#5145): the same
              *     sentence check, when a chapter's saved sentences are in no chapter of the
-             *     book; the sentence names the chapter and says to run the analysis again
-             *     with Start fresh rather than re-parse. `book_busy` (#3436): the book has a RENDER job
+             *     book; the sentence names the chapter and says to re-analyse that chapter
+             *     rather than re-parse (a start whose chapter ids cover every such chapter proceeds). `book_busy` (#3436): the book has a RENDER job
              *     registered (generation, a chapter re-record or a QA repair that writes; not a
              *     splice remix or a dry-run scan), so the run was not started (body `{ error: <curated sentence>,
              *     code: book_busy }`; arrives as a terminal SSE `error` event with

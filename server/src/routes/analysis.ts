@@ -5240,7 +5240,17 @@ function releaseBusyAndPin(job: AnalysisJob): void {
 type StartHintsVerdict =
   | {
       kind: 'proceed';
-      why: 'not-parse' | 'not-on-disk' | 'book-gone' | 'state-unreadable' | 'foreign-state' | 'fresh' | 'main-rule' | 'checked';
+      why:
+        | 'not-parse'
+        | 'not-on-disk'
+        | 'book-gone'
+        | 'state-unreadable'
+        | 'foreign-state'
+        | 'fresh'
+        | 'main-rule'
+        | 'checked'
+        /* #5145 -- a chapter-subset start that re-analyses every chapter whose saved sentences are in no chapter. */
+        | 'reanalysing-mismatch';
     }
   | { kind: 'refuse'; why: 'count-id' | 'score' | 'displaced-block' }
   /* #5145 -- `score` with `alt === 0`: the chapter's saved sentences are in no chapter of the book. */
@@ -5273,12 +5283,16 @@ function hintsRefusalBody(verdict: Extract<StartHintsVerdict, { kind: 'refuse' }
        a pure record (an impure one, hints a restructure transformed without persisting, is never
        re-hydrated -- A1), ids 1..n in order on both sides, readable edits, and no stale-evidence
        marker. Else main's count/id rule stands.
+    4. A chapter whose saved sentences are in no chapter (`mismatch`, #5145) is refused, except by a
+       chapter-subset start (`reanalyseChapterIds`) whose request covers EVERY such chapter: that
+       re-analysis replaces those chapters' sentences (owner decision 2026-12-04), and the rest of
+       the book pairs. A request that leaves one out is refused naming the first it leaves out.
     One lock-free, write-free span: the book is read through `peekBook`, like the `loadState` read in
     the runners, and an unreadable, foreign or vanished state.json fails open. */
 async function parseHintsStartCheck(
   manuscriptId: string,
   record: ManuscriptRecord,
-  opts: { fresh: boolean },
+  opts: { fresh: boolean; reanalyseChapterIds?: ReadonlySet<number> },
 ): Promise<StartHintsVerdict> {
   if (record.hintsSource !== 'parse') return { kind: 'proceed', why: 'not-parse' };
   if (!record.bookDir) return { kind: 'proceed', why: 'not-on-disk' };
@@ -5335,7 +5349,8 @@ async function parseHintsStartCheck(
   if (verdict.kind === 'paired') return { kind: 'proceed', why: 'checked' };
   console.warn(`[analysis] ${JSON.stringify(manuscriptId)}: parse-fallback hints do not pair with state`, verdict);
   if (verdict.kind === 'mismatch') {
-    const chapterId = verdict.chapterIds[0]!;
+    const chapterId = verdict.chapterIds.find((id) => !opts.reanalyseChapterIds?.has(id));
+    if (chapterId === undefined) return { kind: 'proceed', why: 'reanalysing-mismatch' };
     const chapterTitle = state.chapters.find((c) => c.id === chapterId)?.title ?? '';
     return { kind: 'refuse', why: 'chapter-mismatch', chapterId, chapterTitle };
   }
@@ -9224,7 +9239,10 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
     const live = inFlightSubsetByManuscript.get(manuscriptId);
     if (!(live && !live.controller.signal.aborted)) {
       const rec = await getOrHydrateManuscript(manuscriptId);
-      const verdict = rec ? await parseHintsStartCheck(manuscriptId, rec, { fresh: false }) : null;
+      const reanalyseChapterIds = new Set(
+        Array.isArray(body?.chapterIds) ? body.chapterIds.filter((n): n is number => Number.isInteger(n)) : [],
+      );
+      const verdict = rec ? await parseHintsStartCheck(manuscriptId, rec, { fresh: false, reanalyseChapterIds }) : null;
       if (verdict?.kind === 'refuse') {
         const refusal = hintsRefusalBody(verdict);
         console.log(`[analysis-subset] refused ${refusal.code} manuscript=${JSON.stringify(manuscriptId)} why=${verdict.why}`);
