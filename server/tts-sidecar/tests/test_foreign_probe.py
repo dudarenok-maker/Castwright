@@ -193,3 +193,48 @@ def test_controller_probe_holds_nothing_and_runs_no_ladder():
     assert out == {"neededMb": 6000, "deviceKey": "cuda:0", "foreignOnly": True, "foreignMb": 6800}
     assert box.ledger.try_hold_calls == 0 and box.ledger.hold_calls == 0
     assert not box.ladder_ran
+
+
+# --- the allow log on the probe path (#4995 review pass 2) --------------------
+
+
+def _short_lines(caplog):
+    return [r.getMessage() for r in caplog.records if "short by the driver's figure only" in r.getMessage()]
+
+
+@pytest.mark.parametrize("site", list(QWEN_BODIES))
+def test_probe_on_an_allow_listed_full_card_logs_the_admission_line_once_and_still_loads_nothing(
+    site, monkeypatch, load_client_qwen, caplog
+):
+    import logging
+
+    _arm(monkeypatch, FULL)
+    monkeypatch.setattr(main._placement, "_foreign_log_last", {})
+    now = [1000.0]
+    monkeypatch.setattr(main._placement, "_foreign_log_clock", lambda: now[0])
+    trip = _Tripwires(monkeypatch, load_client_qwen)
+    allow = {**PROBE, "X-Capacity-Foreign-Allow": "cuda:0"}
+    with caplog.at_level(logging.INFO):
+        for _ in range(3):
+            r = load_client_qwen.post("/load", json=QWEN_BODIES[site], headers=allow)
+            assert r.status_code == 200 and r.json() == {"status": "probe", "wouldRefuse": False}
+        assert len(_short_lines(caplog)) == 1  # one per card per 60 s, the same limiter a real admission uses
+        now[0] += 61
+        load_client_qwen.post("/load", json=QWEN_BODIES[site], headers=allow)
+        assert len(_short_lines(caplog)) == 2
+    assert _short_lines(caplog)[0].startswith("admission (qwen): cuda:0 is short by the driver's figure only")
+    trip.assert_nothing_happened()
+
+
+@pytest.mark.parametrize("site", list(QWEN_BODIES))
+def test_probe_with_room_and_allow_logs_nothing(site, monkeypatch, load_client_qwen, caplog):
+    import logging
+
+    _arm(monkeypatch, ROOMY)
+    monkeypatch.setattr(main._placement, "_foreign_log_last", {})
+    with caplog.at_level(logging.INFO):
+        r = load_client_qwen.post(
+            "/load", json=QWEN_BODIES[site], headers={**PROBE, "X-Capacity-Foreign-Allow": "cuda:0"}
+        )
+    assert r.status_code == 200 and r.json() == {"status": "probe", "wouldRefuse": False}
+    assert _short_lines(caplog) == []

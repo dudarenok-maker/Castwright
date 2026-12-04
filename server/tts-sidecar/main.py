@@ -5684,7 +5684,12 @@ class PlacementController:
             outside = self._foreign_shortfall(
                 devices, candidates, None, constraint, credit_card, credit_mb, peak, reserve_cap
             )
-        if outside is None or outside["deviceKey"] in (foreign.get("allow") or ()):
+        if outside is None:
+            return None
+        if outside["deviceKey"] in (foreign.get("allow") or ()):
+            # Same rate-limited line a real admission writes for an allow-listed card, so a back-off leaves a trace
+            # for a Qwen render too (a probe has no load to carry it).
+            self._log_foreign_admit(engine, outside["deviceKey"], outside["foreignMb"])
             return None
         return {
             "neededMb": max(peak - credit_mb, 0),
