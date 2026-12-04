@@ -87,8 +87,9 @@ runs last, after everything else is evicted.
 
 ### A6 + A7 · Bulk voice-design recycle resilience (plan 200) + Design full cast (plan 195) — steps 1–3
 
-> **Criteria source:** [`onbox-acceptance-register.md`](onbox-acceptance-register.md)
-> A6 `:719-730`, A7 `:732-741`; ship notes in
+> **Criteria source:** rows A6 and A7 (the `### A6 ·` and `### A7 ·` headings) in
+> [`onbox-acceptance-register.md`](onbox-acceptance-register.md#group-a--the-gpu-box);
+> ship notes in
 > `docs/features/200-bulk-design-recycle-resilience.md` and
 > `docs/features/195-design-full-cast.md`.
 > Re-resolved 2026-08-20: `gh issue view 690` → closed 2026-06-09T21:29:55Z,
@@ -239,8 +240,9 @@ runs last, after everything else is evicted.
 
 ### A4 · Audition engine + tier fidelity (#1849) — steps 11–14
 
-> **Criteria source:** [`onbox-acceptance-register.md`](onbox-acceptance-register.md)
-> `:690-703`. Re-resolved 2026-08-20: `gh pr view 1849` →
+> **Criteria source:** row A4 (the `### A4 ·` heading) in
+> [`onbox-acceptance-register.md`](onbox-acceptance-register.md#group-a--the-gpu-box).
+> Re-resolved 2026-08-20: `gh pr view 1849` →
 > `{"mergedAt":"2026-07-26T21:39:59Z","state":"MERGED","title":"fix(frontend,server):
 > audition in the character's engine at the book's tier"}` — matches. No run
 > sheet or issue references an on-box listening pass since. All four checks
