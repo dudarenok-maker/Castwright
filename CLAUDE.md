@@ -1316,7 +1316,9 @@ invalid commit messages sail through, pre-push verify never fires. In that case:
    three — in `.env.local`; separately, set `PORT` **and `LOCAL_TTS_PORT`** in
    `server/.env`. Point `WORKSPACE_DIR` at a directory this worktree
    alone owns (e.g. `../castwright-workspace-<slug>`, relative to `server/`)
-   so two servers never share one `cast.json`/`state.json`. Do not copy the
+   so two servers never share one `cast.json`/`state.json` (this holds only while no
+   folder is saved in Settings: that `workspaceDirOverride` outranks `WORKSPACE_DIR`,
+   and the server warns at boot when it does). Do not copy the
    primary checkout's `server/.env` wholesale — that would leak secrets like
    `GEMINI_API_KEY` into the worktree (#2345); `.env.local` carries no
    secrets, so writing it from scratch is fine.

@@ -14,7 +14,8 @@
      WORKSPACE_DIR=C:/AudiobookWorkspace npx tsx scripts/audit-audio-asr-drift.mts
 
    Env overrides:
-     WORKSPACE_DIR  workspace root containing books/ (default: ../audiobook-workspace)
+     WORKSPACE_DIR  workspace root containing books/ (explicit and wins when set in the shell for this run, relative to the cwd;
+                    else the folder saved in Settings, then WORKSPACE_DIR in server/.env (relative to server/), then ../castwright-workspace)
      ASR_DEVICE     cpu (default) | cuda — where the sidecar runs Whisper
      SEG_ASR_*      the same WER thresholds the live gate reads (segment-asr-qa.ts) */
 
@@ -28,12 +29,11 @@ import {
   buildCastNameAllowlist,
 } from '../server/src/tts/segment-asr-qa.js';
 import { isRerecordableSegment } from '../server/src/audio/build-synth-replacement.js';
+import { resolveWorkspaceRoot } from './lib/resolve-workspace.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
-const WORKSPACE_DIR = resolve(
-  process.env.WORKSPACE_DIR || join(repoRoot, '..', 'audiobook-workspace'),
-);
+const WORKSPACE_DIR = resolveWorkspaceRoot({ serverRoot: join(repoRoot, 'server') });
 const bookFilter = process.argv.find((a) => a.startsWith('--book='))?.slice('--book='.length);
 
 interface SegmentLike {
