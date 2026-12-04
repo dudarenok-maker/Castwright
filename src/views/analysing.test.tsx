@@ -1,7 +1,7 @@
 // Pairs with docs/features/archive/04-analysing-view-progress.md
 
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, act, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, act, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { uiSlice, uiActions } from '../store/ui-slice';
@@ -3406,6 +3406,138 @@ describe('AnalysingView — failed-chapter retry', () => {
       expect(chip.textContent).toContain('Gemma 4 26B');
       expect(chip.textContent).not.toContain('Qwen3.5 4B');
     }
+  });
+
+  /* #4916 owner decision (b): while a Retry stream is live the sticky bar
+     tracks the Retry's OWN phase + model, not the main run's frontier; the
+     main run's cards and per-phase models are not reset by the Retry. */
+  describe('sticky bar during a per-chapter Retry', () => {
+    const renderPausedAtPhase1 = async () => {
+      getBookStateImpl = () => Promise.resolve(makeBookState([44]));
+      const store = configureStore({
+        reducer: {
+          ui: uiSlice.reducer,
+          cast: castSlice.reducer,
+          analysis: analysisSlice.reducer,
+          account: accountSlice.reducer,
+          bookMeta: bookMetaSlice.reducer,
+        },
+      });
+      render(
+        <Provider store={store}>
+          <AnalysingView
+            manuscriptId="m1"
+            bookId="b1"
+            title="the Coalfall Commission"
+            wordCount={2440}
+            onComplete={() => {}}
+          />
+        </Provider>,
+      );
+      const startBtn = await screen.findByRole('button', { name: /start analysis/i });
+      await act(async () => {
+        fireEvent.click(startBtn);
+      });
+      await waitFor(() => expect(capturedOpts).toBeDefined());
+      await act(async () => {
+        capturedOpts!.onPhase!({ phaseId: 0, progress: 1, model: 'qwen3.5:4b' });
+        capturedOpts!.onPhase!({ phaseId: 1, progress: 0.3, model: 'gemini-3.1-flash-lite' });
+      });
+      await screen.findByRole('button', { name: /retry chapter/i });
+      await act(async () => {
+        fireEvent.click(screen.getAllByRole('button', { name: /pause analysis/i })[0]);
+      });
+    };
+
+    it('shows the Retry\'s phase and model, and leaves the main run\'s phase-1 card alone', async () => {
+      await renderPausedAtPhase1();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /retry chapter/i }));
+      });
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({
+          phaseId: 0,
+          progress: 0.1,
+          model: 'gemma-4-26b-a4b-it',
+        });
+      });
+      const bar = screen.getByTestId('sticky-analysis-bar');
+      expect(within(bar).getByTestId('sticky-phase-chip').textContent).toMatch(/^Phase 0\b/);
+      expect(within(bar).getByTestId('phase-model-chip-0').textContent).toContain('Gemma 4 26B');
+      expect(within(bar).queryByTestId('phase-model-chip-1')).toBeNull();
+      /* The main run's phase-1 card still names its own model. */
+      expect(screen.getByTestId('phase-model-chip-1').textContent).toContain('Gemini 3.1 Flash Lite');
+    });
+
+    it('returns to the main run\'s state once the Retry ends', async () => {
+      await renderPausedAtPhase1();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /retry chapter/i }));
+      });
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({
+          phaseId: 0,
+          progress: 0.1,
+          model: 'gemma-4-26b-a4b-it',
+        });
+      });
+      await act(async () => {
+        resolveSubset!({ characters: [], phases: [] } as never);
+      });
+      const resumeBtn = await screen.findByRole('button', { name: /resume analysis|start analysis/i });
+      await act(async () => {
+        fireEvent.click(resumeBtn);
+      });
+      await waitFor(() => expect(capturedOpts).toBeDefined());
+      act(() => {
+        capturedOpts!.onPhase!({ phaseId: 0, progress: 0.2, model: 'qwen3.5:4b' });
+      });
+      const bar = screen.getByTestId('sticky-analysis-bar');
+      expect(within(bar).getByTestId('phase-model-chip-0').textContent).toContain('Qwen3.5 4B');
+      expect(within(bar).getByTestId('phase-model-chip-0').textContent).not.toContain('Gemma');
+    });
+  });
+
+  /* View -> bar forwarding of manuscriptId: with a per-run pick and no
+     server-reported model, the chip resolves its label from the store by
+     manuscriptId, so both copies must agree. */
+  it('forwards manuscriptId to the sticky bar so its chip matches the card', async () => {
+    getBookStateImpl = () => Promise.resolve(makeBookState([44]));
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        analysis: analysisSlice.reducer,
+        account: accountSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+      },
+    });
+    render(
+      <Provider store={store}>
+        <AnalysingView
+          manuscriptId="m1"
+          bookId="b1"
+          title="the Coalfall Commission"
+          wordCount={2440}
+          onComplete={() => {}}
+        />
+      </Provider>,
+    );
+    const startBtn = await screen.findByRole('button', { name: /start analysis/i });
+    await act(async () => {
+      fireEvent.click(startBtn);
+    });
+    await waitFor(() => expect(capturedOpts).toBeDefined());
+    act(() => {
+      store.dispatch(
+        uiActions.setPhaseModelPick({ manuscriptId: 'm1', phaseId: 0, modelId: 'gemma-4-26b-a4b-it' }),
+      );
+      capturedOpts!.onPhase!({ phaseId: 0, progress: 0.05 });
+    });
+    const chips = screen.getAllByTestId('phase-model-chip-0');
+    expect(chips).toHaveLength(2);
+    expect(chips[0].textContent).toContain('Gemma 4 26B');
+    expect(chips[0].textContent).toBe(chips[1].textContent);
   });
 });
 
