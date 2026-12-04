@@ -1815,6 +1815,52 @@ test('UTF-8 encoding check: the npm script pin rejects a neutered script — iss
   }
 });
 
+const CHECK_HOME_PATH_SCRIPT = /^node scripts\/check-home-path\.mjs$/;
+
+test('Home path check: must be unconditional, exact command, script wired — issue #4915', () => {
+  // The real-home-path guard scans docs/**, the sidecar README and the mock
+  // layer, none of which vitest's `--changed` selection reaches, so it must run
+  // on every PR (docs-only included). Without this pin deleting the step,
+  // adding an `if:`, neutering `run:` or renaming the npm script would leave
+  // every suite green. Same block extraction as the UTF-8 pin above.
+  const yamlLines = source.split('\n');
+  const stepStartIdx = yamlLines.findIndex((l) => /^\s*- name: Home path check\s*$/.test(l));
+  assert.ok(stepStartIdx >= 0, 'Home path check step (- name: Home path check) not found in workflow');
+  const stepIndent = /^(\s*)/.exec(yamlLines[stepStartIdx])[1].length;
+
+  const stepLines = [yamlLines[stepStartIdx]];
+  for (let i = stepStartIdx + 1; i < yamlLines.length; i += 1) {
+    const line = yamlLines[i];
+    if (line.trim() === '') {
+      stepLines.push(line);
+      continue;
+    }
+    if (/^(\s*)/.exec(line)[1].length <= stepIndent) break;
+    stepLines.push(line);
+  }
+  const stepBlock = stepLines.join('\n');
+
+  assert.ok(
+    !/^\s*if:/m.test(stepBlock),
+    'Home path check step must be unconditional (no `if:` guard): it must run on every PR, including docs-only.',
+  );
+  assert.ok(
+    !/^\s*continue-on-error:/im.test(stepBlock),
+    'Home path check step must not set `continue-on-error:`; a failure must fail the job.',
+  );
+  assert.ok(
+    /^\s*run:\s*npm run check:home-path\s*$/m.test(stepBlock),
+    'Home path check step must execute `npm run check:home-path`, not a neutered or renamed command.',
+  );
+
+  const pkg = JSON.parse(readFileSync(resolve(repoRoot, 'package.json'), 'utf8'));
+  assert.match(
+    pkg.scripts['check:home-path'] ?? '',
+    CHECK_HOME_PATH_SCRIPT,
+    "package.json's `check:home-path` script must run scripts/check-home-path.mjs.",
+  );
+});
+
 // ---------------------------------------------------------------------------
 // ffmpeg-floor leg contract (#4461). package.json castwright.ffmpeg.minimum is
 // a SUPPORT floor ("the oldest ffmpeg we test against"); the `ffmpeg-floor` job

@@ -16,7 +16,7 @@
 >
 > - **Repo:** `C:\Claude\Projects\Audiobook-Generator` (Windows; both PowerShell and a git-bash Bash tool are available). **All work for this plan is under `apps/android`** (a Flutter app). **Scope is `app` ONLY** — do not touch `src/`, `server/`, `docs/` (except the one task that says so), or anything outside `apps/android`.
 > - **Branch:** `fix/app-pairing-mlkit-decoder` is already checked out — commit onto it. **Never commit to `main`.**
-> - **Flutter:** `flutter` is on PATH (also `C:\Users\dudar\flutter\bin\flutter.bat`). Run Dart tests with `cd apps/android && flutter test <path>`.
+> - **Flutter:** `flutter` is on PATH (also `C:\Users\you\flutter\bin\flutter.bat`). Run Dart tests with `cd apps/android && flutter test <path>`.
 > - **Dart package name is `castwright`** → imports are `package:castwright/...` (e.g. `package:castwright/src/domain/pairing_qr.dart`). The Android `applicationId`/package is **`ai.castwright`**.
 > - **Commit convention (husky-enforced, do NOT bypass):** subject `\<type\>(app): \<subject\>`, **≤100 chars**; types `feat|fix|docs|build|chore|refactor|test`. Never `--no-verify`. Pre-commit runs scope-filtered tests.
 > - **Bash-tool commit gotcha:** the Bash tool is **git-bash, not PowerShell** — write messages with plain `-m "..."` flags (one per line), NOT PowerShell `@'...'@` here-strings (that lands `@` as the subject and the hook rejects it).
@@ -878,10 +878,10 @@ git commit -m "feat(app): drop CAMERA permission; declare castwright.ai/pair App
 
 - [ ] **Step 1: User generates the upload keystore**
 
-Ask the user to run (PowerShell, in their own terminal — choose a path OUTSIDE the repo, e.g. `C:\Users\dudar\.castwright-keys\`):
+Ask the user to run (PowerShell, in their own terminal — choose a path OUTSIDE the repo, e.g. `C:\Users\you\.castwright-keys\`):
 
 ```
-keytool -genkeypair -v -keystore C:\Users\dudar\.castwright-keys\castwright-upload.jks `
+keytool -genkeypair -v -keystore C:\Users\you\.castwright-keys\castwright-upload.jks `
   -keyalg RSA -keysize 4096 -validity 10000 -alias castwright
 ```
 They choose + record the store/key passwords in their password manager.
@@ -892,7 +892,7 @@ They choose + record the store/key passwords in their password manager.
 storePassword=<store password>
 keyPassword=<key password>
 keyAlias=castwright
-storeFile=C:/Users/dudar/.castwright-keys/castwright-upload.jks
+storeFile=C:/Users/you/.castwright-keys/castwright-upload.jks
 ```
 
 - [ ] **Step 3: Build a release-signed APK and confirm it is NOT debug-signed**
