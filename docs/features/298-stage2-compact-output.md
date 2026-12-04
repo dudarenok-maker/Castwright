@@ -41,6 +41,7 @@ Recorded on [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366), 
 3. **A forked attribution prompt: compact is skipped.** While `prompt.sentenceAttribution` is forked, the run uses the full-text shape and logs one line for the run.
 4. **Default: stays `full` until both on-box rows pass.** Then a separate PR changes it to `compact` for every engine. There is no per-engine knob. The review added conditions on that PR, see "Limits".
 5. **Confidence in the compact reply: only when below 0.75.** An absent `confidence` means 0.9. (The draft's recommendation; the owner did not object.)
+6. **Parser tags: rebuilt text drops them and the server maps them to `emotion`.** Confirmed by the owner on 2026-12-04 after the review. The rebuild reuses `server/src/handoff/emotion-from-tags.ts`: `[shouting]`→`angry`, `[whispers]`→`whisper`, `[excited]`→`excited`; the other tags are removed and set nothing. A stored sentence stays as it is today. The alternative (the model copies tags into its anchors and stored text keeps them) is not built.
 
 Settled in this plan without an owner choice, each with its reason:
 
@@ -50,13 +51,9 @@ Settled in this plan without an owner choice, each with its reason:
 - **The compact call gets its own handoff key.** `writeInbox` deletes the previous outbox file under the same key (`server/src/handoff/protocol.ts:108-112`), so a fallback or shadow full-text call under the compact call's key would delete the compact reply that explains the fallback.
 - **The compact skill is read from disk and is not a forkable prompt knob**, like `non_story_classification` (`server/src/analyzer/runner/prompt.ts:37-39`). The plan then adds exactly one settings row, and the fork rule has one prompt to look at.
 
-### Owner confirmation owed
-
-One item, from the review: **rebuilt text drops the parser's `[tags]` and the server maps them to `emotion`** (`[shouting]`→`angry`, `[whispers]`→`whisper`, `[excited]`→`excited`; the rest removed), which keeps a stored sentence as it is today. The alternative is that the model copies tags into its anchors and stored text keeps them. The plan builds the first.
-
 ### Still open
 
-Nothing else is open for the owner. Three values are set by measurement, not by choice: the segment-count floor (V8, starting at 0.6), the anchor length (starting at four words), and the go/no-go reading of the offline replay (bar fixed below; the number comes from the operator's books).
+Nothing is open for the owner. Three values are set by measurement, not by choice: the segment-count floor (V8, starting at 0.6), the anchor length (starting at four words), and the go/no-go reading of the offline replay (the 5% and 10% bars below are starting values, not calibrated; the number itself comes from the operator's books).
 
 ## Findings from reading the code
 
@@ -362,7 +359,9 @@ Test commands. Every new test file below runs in the main server battery: `npm -
 
 Fixtures. A chapter body in any test here comes from the real parser (`parseText`, `server/src/parsers/text.ts:281`), never from the markdown file read raw, so it carries the tags a real body carries. The shared fixture is Chapter One of `server/src/__fixtures__/the-coalfall-commission.md` (its line 29 holds a quote with `!`, so the parsed body has an `[excited]` tag), with a new committed full-text attribution at `server/src/analyzer/__fixtures__/stage2-compact/coalfall-ch1.full.json` (hand-written to the skill's rules: no tags in `text`) and a helper `toCompact(full, words)` that derives a compact reply from a full-text one.
 
-### Task 1. Compact schema and the rebuild function (PR A)
+### Task 1. Compact schema and the rebuild function
+
+**PR A.**
 
 *Benefit (technical):* the whole safety argument lives in one pure, exhaustively testable function before any model is involved.
 
@@ -380,7 +379,9 @@ Fixtures. A chapter body in any test here comes from the real parser (`parseText
   - `npm --prefix server run test -- src/analyzer/stage2-compact.test.ts src/analyzer/dialogue-structure src/analyzer/stage2-coverage.test.ts` passes; `npm run typecheck` passes.
 - **Not in scope:** any caller in the product; the skill; the knob; any change to how the aligner or the coverage guard behaves.
 
-### Task 2. Offline replay measurement (PR A; its real-book run is the gate)
+### Task 2. Offline replay measurement
+
+**PR A.** Its real-book run is the gate.
 
 *Benefit (technical):* shows, at no model cost, whether the rules reject replies that are fine, before any model-facing code is written.
 
@@ -400,7 +401,9 @@ Fixtures. A chapter body in any test here comes from the real parser (`parseText
   - What this measures and does not: it tests whether sentence starts the model copied in full can be located and tile the body. A model writing anchors directly may do better or worse; that is the shadow run's job. The bar is set at 10% because the on-box row requires 90% of calls to validate, and the replay is the easier case.
 - **Not in scope:** any model call; reading or writing the workspace; a register row (PR A ships no behaviour that needs proving).
 
-### Task 3. Compact skill and compact prompt variants (PR B, conditional on the gate)
+### Task 3. Compact skill and compact prompt variants
+
+**PR B**, built only if the gate reads "go".
 
 *Benefit (technical):* the model is told the shape in words, so compact works where no grammar is enforced (Gemini JSON mode, an OpenAI-compatible endpoint with structured output off).
 
@@ -416,7 +419,9 @@ Fixtures. A chapter body in any test here comes from the real parser (`parseText
   - `npm --prefix server run test -- src/analyzer/runner/stage2-compact-skill.test.ts src/routes/analysis.test.ts` passes; `npm run test:hooks` passes.
 - **Not in scope:** sending the skill to any model; changing a word of the existing skill; the fork-skip rule (task 5).
 
-### Task 4. Analyzer plumbing (PR B, conditional)
+### Task 4. Analyzer plumbing
+
+**PR B**, built only if the gate reads "go".
 
 *Benefit (architectural):* every engine and the fallback chain reach the new shape through the one runner, with no per-engine code.
 
@@ -434,7 +439,9 @@ Fixtures. A chapter body in any test here comes from the real parser (`parseText
   - `npm --prefix server run test -- src/analyzer src/handoff` passes; `npm --prefix server run test:slow -- src/analyzer/gemini.test.ts` passes; `npm run typecheck` passes.
 - **Not in scope:** calling the new method from the route; any per-engine prompt or payload change; the rate limiter.
 
-### Task 5. The knob and the seam (PR B, conditional)
+### Task 5. The knob and the seam
+
+**PR B**, built only if the gate reads "go".
 
 *Benefit (user):* the faster path exists and can be switched on, and a bad reply costs time, never a wrong voice.
 
@@ -454,7 +461,9 @@ Fixtures. A chapter body in any test here comes from the real parser (`parseText
   - `npm --prefix server run test -- src/routes/analysis.stage2-compact.test.ts src/analyzer/sentence-progress.test.ts src/config` passes; `npm run config:check` and `npm run test:hooks` pass; `npm run typecheck` passes.
 - **Not in scope:** `shadow`; chunk-budget changes; any change to `runStage2ChapterChunked` or the coverage guard; the frontend; changing the default.
 
-### Task 6. Structure-engine and guard regression on rebuilt text (PR B, conditional)
+### Task 6. Structure-engine and guard regression on rebuilt text
+
+**PR B**, built only if the gate reads "go".
 
 *Benefit (technical):* shows the downstream jobs (J5 to J8) really are unaffected, on a fixture that can prove it.
 
@@ -471,7 +480,9 @@ The existing fixture cannot: its mock is 14 dialogue fragments with no dashes an
   - `npm --prefix server run test -- src/routes/analysis.stage2-compact.structure.test.ts` passes.
 - **Not in scope:** production code, and the existing `analysis.structure-fixture.test.ts`. If a case fails because of a real defect in tasks 1 to 5, the implementer reports it and does not widen this commit; the fix is dispatched separately per the repo's incidental-findings rule.
 
-### Task 7. Shadow mode (PR B, conditional)
+### Task 7. Shadow mode
+
+**PR B**, built only if the gate reads "go".
 
 *Benefit (technical):* turns every estimate in this plan into a measurement on the operator's own books before anything changes for them.
 
@@ -491,7 +502,9 @@ The existing fixture cannot: its mock is 14 dialogue fragments with no dashes an
   - `npm --prefix server run test -- src/analyzer/stage2-compact-compare.test.ts src/routes/analysis.stage2-compact.test.ts src/analyzer/runner src/config` passes; `npm run config:check` and `npm run test:hooks` pass.
 - **Not in scope:** a UI for the records; aggregating records across a book (the run sheet does that with the comparison function from a throwaway script); calibrating V8 or the anchor length.
 
-### Task 8. Docs and bookkeeping; adds the on-box rows (PR B, conditional)
+### Task 8. Docs and bookkeeping, including the on-box rows
+
+**PR B**, built only if the gate reads "go".
 
 *Benefit (user):* the operator can find the switch, and the owed acceptance is recorded where it will be run.
 
