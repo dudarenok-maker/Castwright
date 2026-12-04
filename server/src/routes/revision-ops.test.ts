@@ -256,14 +256,16 @@ describe('POST …/revisions/:revisionId/accept', () => {
     expect(res.body.error).toBe('book_not_found');
   });
 
-  it('409 live_audio_missing when live is gone but .previous exists — nothing deleted, nothing written', async () => {
+  /* R3-5 (#4321): the entry's migration promotes the lone previous take first.
+     Interim until `acceptTake` (#5100) answers 409 revision_gone here. */
+  it('live gone but .previous exists: the previous take is promoted before the accept, never discarded', async () => {
     writeFileSync(prev(), 'PREV');
     seed([entry(1, 'r1')]);
     const res = await accept('r1');
-    expect(res.status).toBe(409);
-    expect(res.body).toMatchObject({ error: 'live_audio_missing', state: { rev: 3 } });
-    expect(readFileSync(prev(), 'utf8')).toBe('PREV');
-    expect(disk().pending).toHaveLength(1);
+    expect(res.status).toBe(200);
+    expect(readFileSync(live(), 'utf8')).toBe('PREV');
+    expect(existsSync(prev())).toBe(false);
+    expect(res.body.pending).toEqual([]);
   });
 
   it('proceeds and clears the entry when NEITHER live nor .previous exists', async () => {
@@ -412,7 +414,9 @@ describe('POST …/revisions/:revisionId/reject', () => {
     expect(disk().rev).toBe(3);
   });
 
-  it('restore throws → 500 restore_failed; accept then refuses; a retried reject recovers', async () => {
+  /* R3-5 (#4321): after a failed reject the next entry's migration promotes the
+     previous take. Interim until Reject goes through `restoreTake` (#5101). */
+  it('restore throws → 500 restore_failed; accept fails while the take cannot move; a retry promotes it', async () => {
     writeFileSync(live(), 'LIVE');
     writeFileSync(prev(), 'PREV');
     seed([entry(1, 'r1')]);
@@ -425,15 +429,15 @@ describe('POST …/revisions/:revisionId/reject', () => {
     expect(readFileSync(prev(), 'utf8')).toBe('PREV');
 
     const refused = await accept('r1');
-    expect(refused.status).toBe(409);
-    expect(refused.body.error).toBe('live_audio_missing');
+    expect(refused.status).toBe(500);
     expect(readFileSync(prev(), 'utf8')).toBe('PREV');
+    expect(disk().pending).toHaveLength(1);
 
     failRestore.value = false;
     const retried = await reject('r1');
-    expect(retried.status).toBe(200);
+    expect(retried.status).toBe(409);
     expect(readFileSync(live(), 'utf8')).toBe('PREV');
-    expect(retried.body.timeline['1']).toMatchObject([{ id: 'r1', eventKind: 'rejected' }]);
+    expect(existsSync(prev())).toBe(false);
   });
 
   it('an `accepted` timeline entry is not a reject outcome: 404 after an accept', async () => {
@@ -726,34 +730,35 @@ describe('lazy migration at Accept / Reject (#4339)', () => {
     expect('audioTakeId' in chapterNow()).toBe(false);
   });
 
-  it('Reject in the orphan-segments shape (no live audio): restores the previous take and leaves state.json at it', async () => {
+  /* R3-5 (#4321): the migration promotes and stamps; the Phase 1 reject then
+     finds no previous take. Interim until #5101 moves Reject to `restoreTake`. */
+  it('Reject in the orphan-segments shape (no live audio): the migration restores the previous take and stamps it', async () => {
     patchChapter({ audioRenderedAt: 'T-A', duration: '0:12', audioQa: { score: 0.9 } });
     writeFileSync(seg(), JSON.stringify({ durationSec: 20, synthesizedAt: 'T-B' }));
     writeFileSync(prev(), MP3_BYTES);
     writeFileSync(prevSeg(), JSON.stringify({ durationSec: 12, synthesizedAt: 'T-A' }));
     seed([entry(1, 'r1')]);
-    const before = chapterNow();
 
     const res = await reject('r1');
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(409);
     expect(JSON.parse(readFileSync(seg(), 'utf8')).synthesizedAt).toBe('T-A');
-    expect(chapterNow()).toEqual(before);
+    expect(chapterNow()).toMatchObject({ audioRenderedAt: 'T-A', duration: '00:12' });
   });
 
-  it('Accept in the orphan-segments shape (no live audio): state.json is not re-stamped from the orphan segments', async () => {
+  /* R3-5 (#4321). Interim until `acceptTake` (#5100). */
+  it('Accept in the orphan-segments shape (no live audio): state.json is stamped from the promoted take, not the orphan segments', async () => {
     patchChapter({ audioRenderedAt: 'T-A', duration: '0:12', audioQa: { score: 0.9 } });
     writeFileSync(seg(), JSON.stringify({ durationSec: 20, synthesizedAt: 'T-B' }));
     writeFileSync(prev(), MP3_BYTES);
     writeFileSync(prevSeg(), JSON.stringify({ durationSec: 12, synthesizedAt: 'T-A' }));
     seed([entry(1, 'r1')]);
-    const before = chapterNow();
 
     const res = await accept('r1');
 
-    expect(res.status).toBe(409);
-    expect(res.body.error).toBe('live_audio_missing');
-    expect(chapterNow()).toEqual(before);
+    expect(res.status).toBe(200);
+    expect(JSON.parse(readFileSync(seg(), 'utf8')).synthesizedAt).toBe('T-A');
+    expect(chapterNow()).toMatchObject({ audioRenderedAt: 'T-A', duration: '00:12' });
   });
 
   it('a corrupt live segments.json does not block Reject (main never parsed it on this route)', async () => {

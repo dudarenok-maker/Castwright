@@ -460,7 +460,8 @@ export async function restorePreviousAudio(audioRoot: string, slug: string): Pro
  * Lazy migration, steps 1-3 (§6.1) and the quarantine (OD8)
  *
  * `reconcileSlug` (below) calls `migrateSlugFiles`, then runs the identity
- * (step 4) and the re-stamp (step 5). Step 6 belongs to Phase 3.
+ * (step 4) and the re-stamp (step 5), or, with no live audio, step 6
+ * (`settleNoLiveTake`).
  *
  * NO DECODE UNDER `book` (§4.4, R8-3): `decodeDurationSec` runs under the
  * caller's book-op only, never inside `updateStateAtDir` or `withBookLock`.
@@ -1357,8 +1358,11 @@ async function segmentsDescribeLiveAudio(
 
 /** Bring one chapter slug's take up to the current model, under the caller's
     book-op (the handle is asserted first): `replaySlugJournals` first, then
-    `sweepSlug`, `migrateSlugFiles` (steps 1-3), `ensureTakeIdentity` (step 4)
-    and the `state.json` re-stamp (step 5). The sweep runs before the migration,
+    `sweepSlug`, `migrateSlugFiles` (steps 1-3), `ensureTakeIdentity` (step 4),
+    then the `state.json` re-stamp (step 5) or, with no live audio, step 6
+    (`settleNoLiveTake`: R3-5's promotion). `promote: false` skips step 6 and
+    leaves that shape as it is; Phase 4's `dropAllTakes` passes it, every other
+    entry point takes the default. The sweep runs before the migration,
     so an orphan previous segments file is gone before a live file can be made
     previous beside it.
 
@@ -1382,7 +1386,8 @@ async function segmentsDescribeLiveAudio(
     A caller about to REPLACE the live take (Reject, restore-unrecorded) passes
     `restamp: false`: Phase 1 restores without stamping (Phase 3's
     `restoreTake` stamps the restored take), and a stamp from the take that
-    request deletes would describe a take that is no longer there.
+    request deletes would describe a take that is no longer there. Step 6 is
+    not a re-stamp: its promotion stamps the take it restores either way.
 
     A failed step-5 `state.json` write is logged and swallowed (spec State-write
     table); every other error propagates: the route entry points curate them,
@@ -1390,7 +1395,7 @@ async function segmentsDescribeLiveAudio(
 export async function reconcileSlug(
   handle: AnyBookHandle,
   slug: string,
-  opts: { restamp?: boolean; migrate?: boolean; listing?: TakeJournalListing } = {},
+  opts: { restamp?: boolean; migrate?: boolean; promote?: boolean; listing?: TakeJournalListing } = {},
 ): Promise<void> {
   assertHeld(handle, 'reconcileSlug');
   let listing = opts.listing ?? (await listTakeJournals(handle));
@@ -1404,16 +1409,46 @@ export async function reconcileSlug(
   if (replayed.result === 'parked') throw replayed.error;
   if (opts.migrate === false) return;
   await sweepSlug(handle, slug, listing);
-  await migrateAndRestamp(handle, slug, opts.restamp !== false, ensureTakeIdentity);
+  await migrateAndRestamp(handle, slug, opts.restamp !== false, ensureTakeIdentity, opts.promote !== false);
 }
 
-/* `reconcileSlug` after its replay: §6.1 steps 1-5. `identity` is step 4,
+/* §6.1 step 6, R3-5's promotion (§4.2), for a slug with no live audio and a
+   previous take: the orphan live sidecars are quarantined, never renamed onto,
+   and then the previous take, the only copy, is promoted by a journalled
+   `restoreTake`. An excluded chapter's previous take is quarantined instead
+   (OD6). A slug a journal names is left untouched. A slug `state.json` does not
+   list keeps its previous take: nothing says whether it is excluded. With no
+   previous take, nothing here moves. */
+async function settleNoLiveTake(handle: AnyBookHandle, slug: string): Promise<void> {
+  const root = audioDir(handle.bookDir);
+  if (findPreviousAudio(root, slug) === null) return;
+  /* On disk: commit step 0 gets here past a journal it is about to supersede. */
+  if ((await readdir(root)).some((name) => namesSlugJournal(name, slug))) return;
+  const pathsOf = async (role: 'live' | 'previous') =>
+    (await probeSlugParts(root, slug, role)).map((ref) => slugPartPath(root, slug, role, ref));
+  /* Read before anything moves: an unreadable state moves nothing. */
+  const state = await readBookStateOrThrow(handle.bookDir);
+  const chapter = state?.chapters.find((c) => c.slug === slug);
+  const orphans = await pathsOf('live');
+  if (orphans.length > 0) {
+    await quarantineToOrphaned(handle, orphans, `step 6: ${slug} has live sidecars and no live audio`);
+  }
+  if (!chapter) return;
+  if (chapter.excluded) {
+    await quarantineToOrphaned(handle, await pathsOf('previous'), `step 6: ${slug} is excluded`);
+    return;
+  }
+  await restoreTake(handle, slug, { promotion: true });
+}
+
+/* `reconcileSlug` after its replay: §6.1 steps 1-6. `identity` is step 4,
    which commit step 0 runs without letting it fail the commit. */
 async function migrateAndRestamp(
   handle: AnyBookHandle,
   slug: string,
   restamp: boolean,
   identity: typeof ensureTakeIdentity,
+  promote = true,
 ): Promise<void> {
   await migrateSlugFiles(handle, slug);
   const root = audioDir(handle.bookDir);
@@ -1426,7 +1461,11 @@ async function migrateAndRestamp(
     mirrorState: restamp,
     ...(verified ? { onlyIfIdentity: verified.identity } : {}),
   });
-  if (!restamp || !chapterAudioExists(root, slug)) return;
+  if (!chapterAudioExists(root, slug)) {
+    if (promote) await settleNoLiveTake(handle, slug);
+    return;
+  }
+  if (!restamp) return;
   try {
     await updateHandleState(handle, async (state) => {
       const idx = state.chapters.findIndex((c) => c.slug === slug);

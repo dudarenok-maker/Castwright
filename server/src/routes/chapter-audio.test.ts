@@ -692,14 +692,16 @@ describe('chapter-audio router', () => {
           rmIfExists(`${SLUG}.segments.json`);
         });
 
-        it('orphan-segments shape (no live audio): state.json is left at the previous take that is restored', async () => {
+        /* R3-5 (#4321): the migration promotes and stamps the previous take, so
+           the route's own restore finds none. Interim until #5101. */
+        it('orphan-segments shape (no live audio): the migration restores the previous take and stamps it', async () => {
           resetAudio(); writePreviousMp3(); writePreviousSegments();
           writeFileSync(liveSegs(), JSON.stringify({ durationSec: 20, synthesizedAt: 'T-B', modelKey: 'm-b' }));
-          const before = chapterNow();
           const res = await request(app).post(RU());
-          expect(res.status).toBe(204);
+          expect(res.status).toBe(404);
+          expect(res.body.error).toBe('no_previous_audio');
           expect(existsSync(join(audioRoot, `${SLUG}.mp3`))).toBe(true);
-          expect(chapterNow()).toEqual(before);
+          expect(chapterNow().audioRenderedAt).toBe(JSON.parse(readFileSync(liveSegs(), 'utf8')).synthesizedAt);
         });
 
         it('deletes audioTakeId from state.json: state never names the take it just deleted', async () => {

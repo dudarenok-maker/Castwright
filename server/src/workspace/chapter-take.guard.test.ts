@@ -264,7 +264,6 @@ interface AllowEntry {
 const ALLOWLIST: Record<string, AllowEntry> = {
   // Builder-rooted writers (#4319 review 2): respelled through the module's path builders in phase 1, still writing from outside it. Each leaves with the later phase that moves its writer in.
   'audio/render-integrity/aggregate.ts': { count: 2, removedBy: 4321, reason: "scoring writes verdicts per character through livePartPath, and the attempted marker through attemptedPath (:667); #4321's commitScoring owns both writes." },
-  'workspace/fsck-orphan-audio.ts': { count: 3, removedBy: 4321, reason: "the boot fsck's case-1 promotion. #4321's restoreTake promotion replaces fsck case 1, so this entry leaves with Phase 3. Case 2's orphan .previous.segments.json and the .stale files belong to Phase 2's Sweep (#4320), in the take module." },
   'audio/rewrite-chapter-slugs.ts': { count: 9, removedBy: 4324, reason: "restructure's rename/split/merge slug rewrite moves take files by builder paths; #4324's relabelTakes replaces it." },
   'export/build-m4b.ts': { count: 1, permanentCount: 1, removedBy: 'permanent', reason: "permanent: liveAudioPath used only to NAME an export snapshot in the m4b staging dir (hard link / copy of a chapter mp3, #4223); not a chapter take, nothing to migrate." },
   'import/scan-import-folder.ts': { count: 1, permanentCount: 1, removedBy: 'permanent', reason: "mkdir of audioDir(stage): the audio/ directory itself, not a take part." },

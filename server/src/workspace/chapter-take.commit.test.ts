@@ -301,7 +301,7 @@ const committedNow = async (book: Seeded, takeId: string): Promise<boolean> => {
 function snapshot(audio: string): Record<string, string> {
   return Object.fromEntries(
     readdirSync(audio)
-      .filter((n) => !n.includes('.next-'))
+      .filter((n) => !n.includes('.next-') && n !== '.orphaned')
       .sort()
       .map((n) => [n, readFileSync(join(audio, n), 'base64')]),
   );
@@ -507,7 +507,7 @@ describe('commitTake - what becomes previous', () => {
     expect(json(book, `${SLUG}.previous.segments.json`).takeId).toBe(B);
   });
 
-  it('interim only-copy rule: no live audio and a previous take present keeps the previous take', async () => {
+  it('no live audio and a previous take present: the promoted previous take is preserved again (R3-5)', async () => {
     const book = await seedBook({ live: null });
     const before = snapshot(book.audio);
     /* A live segments file with no audio is not a take; it must not displace the previous one. */
