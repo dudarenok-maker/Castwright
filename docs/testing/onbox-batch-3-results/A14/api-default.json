@@ -1,0 +1,102 @@
+{
+  "capturedAt": "2026-12-03T22:20:07.724Z",
+  "rows": [
+    {
+      "id": 3,
+      "title": "Chapter One — The Knock",
+      "audioModelKey": "kokoro-v1",
+      "audioEngines": {
+        "kokoro": 5
+      },
+      "audioRenderedAt": "2026-12-03T22:08:37.565Z",
+      "qaStatus": "ok",
+      "qaReasons": [],
+      "qaTruePeakDb": -1,
+      "reasonFigure": null,
+      "chapterLufs": {
+        "i": -16.1,
+        "lra": 3.6,
+        "tp": -1,
+        "target": -16,
+        "twoPass": true,
+        "normalizationType": "dynamic",
+        "measuredAt": "2026-12-03T22:08:34.040Z",
+        "measurementSource": "ebur128"
+      },
+      "badgeFigure": "-1.0",
+      "rawEqual": true
+    },
+    {
+      "id": 4,
+      "title": "Chapter Two — The Pour",
+      "audioModelKey": "kokoro-v1",
+      "audioEngines": {
+        "kokoro": 11
+      },
+      "audioRenderedAt": "2026-12-03T22:19:44.919Z",
+      "qaStatus": "ok",
+      "qaReasons": [],
+      "qaTruePeakDb": -0.3,
+      "reasonFigure": null,
+      "chapterLufs": {
+        "i": -16.5,
+        "lra": 3.8,
+        "tp": -0.3,
+        "target": -16,
+        "twoPass": true,
+        "normalizationType": "dynamic",
+        "measuredAt": "2026-12-03T22:19:31.444Z",
+        "measurementSource": "ebur128"
+      },
+      "badgeFigure": "-0.3",
+      "rawEqual": true
+    }
+  ],
+  "chapterLufsKeys": [
+    "1",
+    "2",
+    "3",
+    "4"
+  ],
+  "qaReportStatus": 200,
+  "qaReport": {
+    "bookId": "castwright__coalfall-saga__the-coalfall-commission",
+    "generatedAt": "2026-12-03T22:20:07.731Z",
+    "chaptersTotal": 4,
+    "chaptersRendered": 2,
+    "totalLines": 221,
+    "acoustic": {
+      "linesChecked": 221,
+      "linesRerecorded": 0,
+      "chaptersFlagged": 0
+    },
+    "asr": {
+      "linesVerified": 221,
+      "linesFlaggedDrift": 4
+    },
+    "voiceDrift": {
+      "attribution": "full",
+      "speakerCheckEnabled": false,
+      "chaptersEligible": 0,
+      "chaptersScored": 0,
+      "chaptersEmbedFailed": 0,
+      "chaptersWithVerdicts": 0,
+      "charactersOnRoster": 0,
+      "charactersChecked": 0,
+      "charactersPending": [],
+      "charactersNeedingRerender": [],
+      "charactersNeedingRerenderChapters": {},
+      "mismatches": [],
+      "inconclusiveCount": 0,
+      "uncheckedCharacterIds": []
+    },
+    "configDrift": {
+      "counts": {
+        "mild": 0,
+        "moderate": 0,
+        "severe": 0
+      },
+      "events": []
+    }
+  }
+}

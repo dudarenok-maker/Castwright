@@ -1,0 +1,10 @@
+post-kill tree walk 13:41:24.147
+pid=62656  ppid=17248  start=13:40:41.118 cmd.exe     :: "C:\WINDOWS\system32\cmd.exe" /d /s /c "npm run verify -- --steps test:server --no-cache > "C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4928-20261129-020757\out-b2var\console.log" 2>&1"
+pid=52968  ppid=62656  start=13:40:41.141 conhost.exe :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=45812  ppid=62656  start=13:40:42.137 node.exe    :: "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\npm\bin\npm-cli.js" run verify -- --steps test:server --no-cache
+pid=46388  ppid=45812  start=13:40:44.511 cmd.exe     :: C:\WINDOWS\system32\cmd.exe /d /s /c node scripts/verify-cache.mjs --steps test:server --no-cache
+pid=67120  ppid=46388  start=13:40:44.615 node.exe    :: node  scripts/verify-cache.mjs --steps test:server --no-cache
+pid=52576  ppid=60336  start=13:41:11.390 node.exe    :: "node"   "C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\.bin\\..\vitest\vitest.mjs" run
+pid=49936  ppid=52576  start=13:41:16.326 node.exe    :: "C:\Program Files\nodejs\node.exe" --experimental-import-meta-resolve --require C:/Claude/Projects/wt-onbox-batch-3/server/node_modules/vitest/suppres ... \Projects\wt-onbox-batch-3\server\node_modules\vitest\dist\workers\forks.js
+pid=56060  ppid=52576  start=13:41:16.359 node.exe    :: "C:\Program Files\nodejs\node.exe" C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\vitest\dist\workers\watchdog.js
+pid=56660  ppid=52576  start=13:41:16.389 node.exe    :: "C:\Program Files\nodejs\node.exe" --experimental-import-meta-resolve --require C:/Claude/Projects/wt-onbox-batch-3/server/node_modules/vitest/suppres ... \Projects\wt-onbox-batch-3\server\node_modules\vitest\dist\workers\forks.js

@@ -1,0 +1,37 @@
+[server] 2026-12-04 12:07:35.208 [analysis] request received manuscript="mns_zwXeQKS9qX" model="openai:probe-llamaswap::qwen36-35b-a3b-q2" fresh=true
+[server] 2026-12-04 12:07:35.218 [analysis] start manuscript="mns_zwXeQKS9qX" engine=openai model="openai:probe-llamaswap::qwen36-35b-a3b-q2"
+[server] 2026-12-04 12:15:01.298 [openai:probe-llamaswap] stream idle ?ms — retrying in 1365ms (attempt 2/3)
+[server] 2026-12-04 12:17:39.831 [analysis] main run drained manuscript=mns_zwXeQKS9qX
+[server] 2026-12-04 12:19:45.534 [analysis] request received manuscript="mns_ifP8WSKUVz" model="openai:probe-llamaswap::qwen36-35b-a3b-q2" fresh=true
+[server] 2026-12-04 12:19:45.552 [analysis] start manuscript="mns_ifP8WSKUVz" engine=openai model="openai:probe-llamaswap::qwen36-35b-a3b-q2"
+[server] 2026-12-04 12:29:19.451 [analysis] main run drained manuscript=mns_ifP8WSKUVz
+[server] 2026-12-04 12:39:14.790 [analysis] request received manuscript="mns_28MCp-qk5F" model="openai:probe-llamaswap::qwen36-35b-a3b-q2" fresh=true
+[server] 2026-12-04 12:39:14.814 [analysis] start manuscript="mns_28MCp-qk5F" engine=openai model="openai:probe-llamaswap::qwen36-35b-a3b-q2"
+[server] 2026-12-04 12:40:27.212 [analysis] mns=mns_28MCp-qk5F phase=0 Chapter 1/1 cast done — 2 characters in 1m 12s
+[server] 2026-12-04 12:40:27.241 [analysis] mns=mns_28MCp-qk5F phase=0 Detected 2 characters: Narrator, Master Oduvan
+[server] 2026-12-04 12:40:56.247 [analysis] mns=mns_28MCp-qk5F phase=1 Chapter 1/1 done — 5 sentences in 29s
+[server] 2026-12-04 12:40:56.248 [analysis] mns=mns_28MCp-qk5F phase=1 Attributed 5 sentences across 1 chapter
+[server] 2026-12-04 12:40:56.533 [analysis] main run drained manuscript=mns_28MCp-qk5F
+[server] 2026-12-04 12:41:14.180 [analysis] request received manuscript="mns_fz2-kwAEvz" model="openai:probe-llamaswap::qwen36-35b-a3b-q2" fresh=true
+[server] 2026-12-04 12:41:14.195 [analysis] start manuscript="mns_fz2-kwAEvz" engine=openai model="openai:probe-llamaswap::qwen36-35b-a3b-q2"
+[server] 2026-12-04 12:47:43.937 [analysis] mns=mns_fz2-kwAEvz phase=0 Chapter 1/1 cast done — 3 characters in 6m 30s
+[server] 2026-12-04 12:47:44.061 [analysis] mns=mns_fz2-kwAEvz phase=0 Detected 3 characters: Narrator, Master Oduvan, Wren
+[server] 2026-12-04 12:52:32.097 [analysis] mns=mns_fz2-kwAEvz phase=1 Chapter 1/1 done — 6 sentences in 4m 48s
+[server] 2026-12-04 12:52:32.097 [analysis] mns=mns_fz2-kwAEvz phase=1 Attributed 6 sentences across 1 chapter
+[server] 2026-12-04 12:52:42.428 [analysis] main run drained manuscript=mns_fz2-kwAEvz
+[server] 2026-12-04 12:52:58.449 [analysis] request received manuscript="mns_yoxBV8CNBm" model="openai:probe-llamaswap::qwen36-35b-a3b-q2" fresh=true
+[server] 2026-12-04 12:52:58.461 [analysis] start manuscript="mns_yoxBV8CNBm" engine=openai model="openai:probe-llamaswap::qwen36-35b-a3b-q2"
+[server] 2026-12-04 12:53:17.426 [analysis] mns=mns_yoxBV8CNBm phase=0 Chapter 1/1 cast done — 2 characters in 19s
+[server] 2026-12-04 12:53:17.443 [analysis] mns=mns_yoxBV8CNBm phase=0 Detected 2 characters: Narrator, Master Oduvan
+[server] 2026-12-04 12:53:34.627 [analysis] mns=mns_yoxBV8CNBm phase=1 Chapter 1/1 done — 6 sentences in 17s
+[server] 2026-12-04 12:53:34.627 [analysis] mns=mns_yoxBV8CNBm phase=1 Attributed 6 sentences across 1 chapter
+[server] 2026-12-04 12:53:34.905 [analysis] main run drained manuscript=mns_yoxBV8CNBm
+[server] 2026-12-04 12:53:46.243 [analysis] request received manuscript="mns_4laKkxSi3P" model="openai:probe-llamaswap::qwen36-35b-a3b-q2" fresh=true
+[server] 2026-12-04 12:53:46.255 [analysis] start manuscript="mns_4laKkxSi3P" engine=openai model="openai:probe-llamaswap::qwen36-35b-a3b-q2"
+[server] 2026-12-04 13:04:02.696 [analysis] mns=mns_4laKkxSi3P phase=0 Chapter 1/1 cast done — 2 characters in 10m 16s
+[server] 2026-12-04 13:04:02.714 [analysis] mns=mns_4laKkxSi3P phase=0 Detected 2 characters: Narrator, Master Oduvan
+[server] 2026-12-04 13:08:23.388 [analysis] mns=mns_4laKkxSi3P phase=1 Chapter 1/1 done — 6 sentences in 4m 21s
+[server] 2026-12-04 13:08:23.389 [analysis] mns=mns_4laKkxSi3P phase=1 Attributed 6 sentences across 1 chapter
+[server] 2026-12-04 13:08:23.660 [analysis] main run drained manuscript=mns_4laKkxSi3P
+[server] 2026-12-04 13:27:34.946 [analyzer-models] test of openai:probe-llamaswap::qwen36-35b-a3b-q2 inconclusive: ModelTestInconclusiveError
+[server] 2026-12-04 14:16:04.246 [analyzer-models] test of openai:probe-llamaswap::qwen36-35b-a3b-q2 inconclusive: ModelTestInconclusiveError

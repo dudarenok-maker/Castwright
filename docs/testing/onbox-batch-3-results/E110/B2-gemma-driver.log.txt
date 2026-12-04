@@ -1,0 +1,35 @@
+2026-11-29T05:57:38.511Z settings: analysisEngine=gemini defaultAnalysisModel=gemma-4-31b-it
+2026-11-29T05:57:38.563Z import: chapters=1 [{"id":1,"title":"Chapter One","words":3720}] language=en
+2026-11-29T05:57:38.596Z book: bookId=e110-measurement__standalones__e110-timing-gemma-4-31b-it-attempt2 manuscriptId=mns_2maoK96178 title=E110 timing gemma-4-31b-it attempt2
+2026-11-29T05:57:38.598Z server.log offset at start: 21548
+2026-11-29T05:57:38.600Z POST /manuscripts/mns_2maoK96178/analysis {"fresh":true,"model":"gemma-4-31b-it"}
+2026-11-29T05:57:38.614Z response 200 text/event-stream
+2026-11-29T05:57:38.673Z sse log p0: Discarded cached progress — starting from scratch.
+2026-11-29T05:57:38.685Z sse log p0: Manuscript: 3,720 words, 19,911 characters, 1 chapter
+2026-11-29T05:57:38.687Z sse log p0: Estimated total time: ~1m 59s (refined after stage 1)
+2026-11-29T05:57:38.706Z sse log p0: Detecting cast chapter-by-chapter across 1 chapter via Gemma 4 31B…
+2026-11-29T05:57:38.708Z first phase frame for phaseId 0 (progress 0.02) logSize=22844
+2026-11-29T05:57:38.710Z sse log p0: Running 1 chapter cast-detection with up to 2 in parallel.
+2026-11-29T05:57:38.712Z sse log p0: Chapter 1/1 cast — Chapter One (19,911 chars) via Gemma 4 31B…
+2026-11-29T05:57:38.714Z first phase frame for phaseId 1 (progress 0.02) logSize=22844
+2026-11-29T05:57:38.715Z sse log p1: Attributing 1 chapter with Gemma 4 31B…
+2026-11-29T05:57:38.717Z sse log p1: Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+2026-11-29T05:57:38.719Z sse log p1: Running 1 chapter with up to 2 in parallel.
+2026-11-29T05:57:39.822Z sse throttle: {"kind":"throttle","phaseId":0,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":1496,"reason":"retry-after"}
+2026-11-29T05:57:41.326Z sse throttle: {"kind":"throttle","phaseId":0,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":57549,"reason":"tpm"}
+2026-11-29T05:58:23.855Z sse log p0: Chapter 1/1 — no response from Gemma 4 31B in 45s, still waiting.
+2026-11-29T05:58:55.069Z sse throttle: {"kind":"throttle","phaseId":0,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":4748,"reason":"retry-after"}
+2026-11-29T05:58:59.818Z sse throttle: {"kind":"throttle","phaseId":0,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":39199,"reason":"tpm"}
+2026-11-29T05:59:40.331Z sse log p0: Chapter 1/1 — no response from Gemma 4 31B in 45s, still waiting.
+2026-11-29T06:02:20.203Z sse log p0: Chapter 1/1 cast done — 13 characters in 4m 41s
+2026-11-29T06:02:20.206Z sse log p0: Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+2026-11-29T06:02:20.285Z sse log p0: Detected 13 characters: Narrator, Master Oduvan, Wren, Maerin, Coalfall, Pell Hollis, Widow Casper, Brann Weir, Berrin Weir, Father Lessom, Ivo, Sela, Hart
+2026-11-29T06:02:20.288Z sse log p0: 1 chapter identified in 4m 42s
+2026-11-29T06:02:20.289Z sse log p1: Chapter 1/1 — held back 4m 42s to preserve 10-chapter roster lag.
+2026-11-29T06:02:20.291Z sse log p1: Chapter 1/1 — Chapter One (19,911 chars, ~23m 28s) via Gemma 4 31B…
+2026-11-29T06:02:30.375Z sse throttle: {"kind":"throttle","phaseId":1,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":1822,"reason":"retry-after"}
+2026-11-29T06:02:33.012Z sse throttle: {"kind":"throttle","phaseId":1,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":5545,"reason":"retry-after"}
+2026-11-29T06:02:38.572Z sse throttle: {"kind":"throttle","phaseId":1,"chapterIndex":1,"model":"gemma-4-31b-it","waitMs":42453,"reason":"tpm"}
+2026-11-29T06:03:22.191Z sse chapter-failed: {"kind":"chapter-failed","chapterId":1,"message":"Gemma 4 31B returned 503 (UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","code":"analyzer-unreachable","remediation":"Gemini is temporarily unavailable. Retry the chapter, or resume the run later.","phase":"attribution"}
+2026-11-29T06:03:22.193Z sse error: {"kind":"error","code":"analyzer-unreachable","message":"Gemma 4 31B returned 503 (UNAVAILABLE): This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","remediation":"Gemini is temporarily unavailable. Retry the chapter, or resume the run later.","detail":"status: UNAVAILABLE"}
+2026-11-29T06:03:22.197Z stream closed; terminal=error; server.log offset at end: 24924

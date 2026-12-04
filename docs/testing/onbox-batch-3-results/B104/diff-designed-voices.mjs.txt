@@ -1,0 +1,95 @@
+// B104: diff every designed-voice field between two cast.json files, and every voice file
+// (.json manifest: designModel / instruct / baseModel; .pt) that the BEFORE cast references.
+//
+// usage: node diff-designed-voices.mjs <before-cast.json> <after-cast.json> <before-voices-dir> <after-voices-dir>
+// exit 0 = no designed-voice difference; exit 1 = at least one difference; exit 2 = nothing to compare.
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+const [beforePath, afterPath, beforeVoices, afterVoices] = process.argv.slice(2);
+const sha = (p) => (existsSync(p) ? createHash('sha256').update(readFileSync(p)).digest('hex') : 'MISSING');
+const load = (p) => JSON.parse(readFileSync(p, 'utf8').replace(/^﻿/, ''));
+const before = load(beforePath);
+const after = load(afterPath);
+
+// Every cast.json field that carries a designed voice. designModel / instruct / baseModel are
+// listed too, so a copy of them inside cast.json would be compared if one existed.
+const FIELDS = ['ttsEngine', 'overrideTtsVoices', 'voiceStyle', 'voiceUuid', 'voiceId', 'voiceState',
+  'ttsModelKey', 'designModel', 'instruct', 'baseModel'];
+const ser = (v) => (v === undefined ? '<absent>' : JSON.stringify(v)); // key order is preserved
+const refs = (c) => {
+  const out = [];
+  for (const slot of Object.values(c.overrideTtsVoices ?? {})) {
+    if (slot?.name) out.push(slot.name);
+    for (const v of Object.values(slot?.variants ?? {})) if (v?.name) out.push(v.name);
+  }
+  return out;
+};
+
+let diffs = 0;
+const flag = (m) => { diffs += 1; console.log(`DIFF  ${m}`); };
+console.log(`before cast.json sha256=${sha(beforePath)} characters=${before.characters.length}`);
+console.log(`after  cast.json sha256=${sha(afterPath)} characters=${after.characters.length}`);
+
+const designed = before.characters.filter((c) => refs(c).length > 0);
+if (designed.length === 0) { console.log('no designed voices in BEFORE file'); process.exit(2); }
+console.log(`designed characters in BEFORE: ${designed.length}`);
+
+for (const b of designed) {
+  const a = after.characters.find((c) => c.id === b.id);
+  if (!a) { flag(`${b.id}: character is MISSING from after cast.json`); continue; }
+  let present = 0;
+  const changed = [];
+  for (const f of FIELDS) {
+    if (b[f] !== undefined) present += 1;
+    if (ser(b[f]) !== ser(a[f])) changed.push(f);
+  }
+  for (const f of changed) flag(`${b.id}.${f}: before=${ser(b[f]).slice(0, 160)} after=${ser(a[f]).slice(0, 160)}`);
+  if (!changed.length) console.log(`same  ${b.id}: ${present} voice fields present, all ${FIELDS.length} compared equal; voice=${refs(b)[0]}`);
+}
+
+// Characters that gained or changed a voice without having one before are reported too.
+for (const a of after.characters) {
+  const b = before.characters.find((c) => c.id === a.id);
+  if (refs(a).length && (!b || !refs(b).length)) flag(`${a.id}: has a designed voice AFTER but not BEFORE`);
+}
+
+const names = [...new Set(designed.flatMap(refs))].sort();
+let files = 0;
+for (const n of names) {
+  const esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`^${esc}(\\.|__1\\.7b\\.)`);
+  const engineDir = n.split('-')[0]; // qwen-* -> voices/qwen, xtts-* -> voices/xtts
+  const [bd, ad] = [join(beforeVoices, engineDir), join(afterVoices, engineDir)];
+  const list = [...new Set([...readdirSync(bd), ...readdirSync(ad)])].filter((f) => re.test(f)).sort();
+  if (!list.includes(`${n}.pt`)) flag(`${n}.pt: not found in either voices folder`);
+  for (const f of list) {
+    files += 1;
+    const [hb, ha] = [sha(join(bd, f)), sha(join(ad, f))];
+    if (hb !== ha) flag(`voice file ${engineDir}/${f}: before=${hb.slice(0, 16)} after=${ha.slice(0, 16)}`);
+  }
+  const mp = join(ad, `${n}.json`);
+  if (existsSync(mp)) {
+    const m = load(mp);
+    const ih = m.instruct == null ? m.instruct : `sha256:${createHash('sha256').update(String(m.instruct)).digest('hex').slice(0, 16)}`;
+    console.log(`manifest ${n}: designModel=${m.designModel} baseModel=${m.baseModel} instruct=${ih} pt.sha256=${sha(join(ad, `${n}.pt`)).slice(0, 16)}`);
+  } else flag(`${n}.json manifest missing after`);
+}
+
+// Not a pass/fail input: what ELSE changed, to show the run really rewrote cast.json.
+const other = {};
+for (const a of after.characters) {
+  const b = before.characters.find((c) => c.id === a.id);
+  if (!b) continue;
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (!FIELDS.includes(k) && ser(a[k]) !== ser(b[k])) (other[k] ??= []).push(a.id);
+  }
+}
+console.log('non-voice fields that changed (information only):');
+for (const [k, ids] of Object.entries(other)) console.log(`  ${k}: ${ids.length} (${ids.join(', ')})`);
+console.log(`added ids: ${after.characters.filter((a) => !before.characters.some((b) => b.id === a.id)).map((c) => c.id).join(', ') || 'none'}`);
+console.log(`removed ids: ${before.characters.filter((b) => !after.characters.some((a) => a.id === b.id)).map((c) => c.id).join(', ') || 'none'}`);
+console.log(`voice names checked: ${names.length}, voice files compared: ${files}`);
+console.log(diffs === 0 ? 'RESULT: designed-voice diff is EMPTY' : `RESULT: ${diffs} designed-voice difference(s)`);
+process.exit(diffs === 0 ? 0 : 1);

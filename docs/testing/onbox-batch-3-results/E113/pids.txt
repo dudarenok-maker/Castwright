@@ -1,0 +1,9 @@
+57196	53876	node.exe
+11600	57196	conhost.exe
+27672	57196	node.exe
+36364	27672	node.exe
+68316	36364	esbuild.exe
+47604	53876	node.exe
+62552	47604	conhost.exe
+listen before stop: port 8210 127.0.0.1 pid 36364
+listen before stop: port 5303 127.0.0.1 pid 47604

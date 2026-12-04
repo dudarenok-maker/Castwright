@@ -75,7 +75,7 @@ Tracked for the beta because real testers run 12/16 GB cards; not required for t
 - **Wave 4** (MB-accounting + split UI) tracked open as issue #845 (beta-relevant; see Out of scope).
 - Design hardened across three adversarial-review passes (correctness/safety, scope/YAGNI, subagent-executability) before any code — see spec §11 + the plan "review fixes baked in" sections.
 - **On-box GPU acceptance — owner-confirmed 2026-08-27** (this was register
-  row A8 at time of discharge; the row was then removed and Group A
+  row A8 at time of discharge (today's A8: discharged 2026-12-04 (#4926), removed from the register); the row was then removed and Group A
   renumbered, so "A8" now names an unrelated row — do not follow it forward.
   See `docs/testing/onbox-acceptance-register.md`'s wave-9b changelog entry
   for the discharge record): all 5 steps of the walkthrough

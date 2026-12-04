@@ -1,0 +1,1 @@
+{"noCapacity":true,"neededMb":3072,"deviceKey":"cuda:0"}

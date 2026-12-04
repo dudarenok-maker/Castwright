@@ -70,7 +70,7 @@ appear as a single file the way #3325's probes did.**
 
 | File | Role |
 |---|---|
-| `C:\Users\dudar\.claude\projects\C--Users-dudar-AppData-Local-Temp-open-engine-ringer-oe-heartbeat-claude-3354-20260921-081052-oe-heartbeat-claude\d78961ad-373f-4ae1-80f5-82286ab1c404.jsonl` | the **dispatching** session's own transcript (845 KB, 171 entries) |
+| `C:\Users\you\.claude\projects\C--Users-you-AppData-Local-Temp-open-engine-ringer-oe-heartbeat-claude-3354-20260921-081052-oe-heartbeat-claude\d78961ad-373f-4ae1-80f5-82286ab1c404.jsonl` | the **dispatching** session's own transcript (845 KB, 171 entries) |
 | `...\d78961ad-373f-4ae1-80f5-82286ab1c404\subagents\agent-aee3d97f828c02eb4.jsonl` | the **dispatched subagent's own, separate** transcript (210 KB, 17 entries) |
 
 The existing 7-transcript corpus never had to make this choice: all 7 entries
@@ -94,7 +94,7 @@ Parser: `docs/ops/3263-transcript-extraction-feasibility.md`'s `## Parser
 source` section (the #3340-corrected version), copied verbatim except the
 `CORPUS` array (data, not logic — see that file's own header comment) into
 `parse-transcripts-3354.mjs`, kept outside every checkout at
-`C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-3354-20260921-081052\parse-transcripts-3354.mjs`.
+`C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-3354-20260921-081052\parse-transcripts-3354.mjs`.
 Ground truth (`briefed`) for both entries:
 `C:\Claude\Projects\wt-3272-pipeline-floor-throttle`.
 
@@ -107,8 +107,8 @@ Q1TURNS n=2   <- only 2 of 171 entries are "prompt turns" by the parser's own
                  is the Agent dispatch itself.
 Q2 pathsDistinct=52 guardRootsCovered=10 cwdRootsCovered=1 pathsUnderNoRoot=28
 Q2 assignedPathAmongPaths=YES (2)
-Q2 H1_lastTurnFirstPath=C:\Users\dudar\.claude\skills\open-agent-engine => MISS
-Q2 H2_lastSdkTurnFirstPath=C:\Users\dudar\.claude\skills\open-agent-engine => MISS
+Q2 H1_lastTurnFirstPath=C:\Users\you\.claude\skills\open-agent-engine => MISS
+Q2 H2_lastSdkTurnFirstPath=C:\Users\you\.claude\skills\open-agent-engine => MISS
 Q2 H2r_lastSdkTurnFirstDeclaredRootPath=C:\Claude\Projects\Audiobook-Generator => MISS
 Q2 H3_mostFrequent=...\oe-heartbeat-claude => MISS
 Q2 H4_mostFrequentDeclaredRootPath=...\oe-heartbeat-claude => MISS
@@ -298,7 +298,7 @@ alternatives — not something to infer from this doc's own struture.
 ## Parser invocation
 
 ```
-node C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-3354-20260921-081052\parse-transcripts-3354.mjs
+node C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-3354-20260921-081052\parse-transcripts-3354.mjs
 ```
 
 Exit code `0`, full output (`KNOWN_ROOTS` block, both corpus entries, the

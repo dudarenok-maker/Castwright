@@ -55,17 +55,25 @@ export function userOwnedFingerprint(row: Record<string, unknown>): string {
   return createHash('sha256').update(JSON.stringify(canonical(owned))).digest('hex');
 }
 
+type CrossBookDecline = { bookId: string; characterId: string; origin?: 'inherited' | 'user' };
+
 /** Cross-book entries only: a same-book entry (bare string, no `bookId`, or the
     current book) is a decision about THIS book's ids and must not ride onto a
     row that may be a different person. */
-function crossBookOnly(entries: unknown[] | undefined, currentBookId: string | undefined): NotLinkedEntry[] {
-  const out: NotLinkedEntry[] = [];
+function crossBookOnly(
+  entries: unknown[] | undefined,
+  currentBookId: string | undefined,
+): CrossBookDecline[] {
+  const out: CrossBookDecline[] = [];
   for (const e of entries ?? []) {
     if (!e || typeof e !== 'object') continue;
-    const { bookId, characterId } = e as { bookId?: unknown; characterId?: unknown };
+    const { bookId, characterId, origin } = e as { bookId?: unknown; characterId?: unknown; origin?: unknown };
     if (typeof characterId !== 'string' || typeof bookId !== 'string') continue;
     if (bookId === currentBookId) continue;
-    out.push({ bookId, characterId });
+    /* #4988 - the entry keeps its own origin. */
+    out.push(
+      origin === 'inherited' || origin === 'user' ? { bookId, characterId, origin } : { bookId, characterId },
+    );
   }
   return out;
 }
@@ -359,9 +367,12 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
          a snapshot's roster leaves a reused decision's lines/scenes unset (the row is
          normally on disk with its own), and when it is not, this is its first write. */
       const out: Rec = { ...row, id: target, lines: row.lines ?? 0, scenes: row.scenes ?? 0 };
+      /* #4988 - the cross-book entries copied from the candidates' declines are
+         stamped inherited, so a plan-origin dismissal may take exactly those back.
+         An entry the row already carries is not a copy: it keeps its own origin. */
       const nl = unionNotLinkedTo(
         crossBookOnly(out.notLinkedTo as unknown[] | undefined, currentBookId),
-        crossBookOnly(declines, currentBookId),
+        crossBookOnly(declines, currentBookId).map((e) => ({ ...e, origin: 'inherited' as const })),
       );
       if (nl.length > 0) out.notLinkedTo = nl;
       else delete out.notLinkedTo;

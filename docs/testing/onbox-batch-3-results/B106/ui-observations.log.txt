@@ -1,0 +1,86 @@
+===== 04-control =====
+2026-11-29T05:01:39.095Z url http://127.0.0.1:5303/#/books/castwright__standalones__b106-second-book/cast
+2026-11-29T05:01:39.106Z status-pill Status
+2026-11-29T05:01:39.111Z body has "Detecting emotions" false
+2026-11-29T05:01:39.262Z CMD-OK
+===== 05-starts-switch =====
+2026-11-29T05:01:54.185Z STARTS flag before open false requests before 0
+2026-11-29T05:01:54.560Z STARTS opened http://127.0.0.1:5303/#/books/castwright__standalones__the-coalfall-commission/cast
+2026-11-29T05:01:55.341Z STARTS first request 2026-11-29T05:01:55.309Z #1 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a"
+2026-11-29T05:01:56.934Z STARTS status-pill Analysing · 0%
+2026-11-29T05:01:58.196Z STARTS popover substage-row ["Detecting emotions 0% Chapter 1 of 2"]
+2026-11-29T05:01:58.353Z STARTS flag during run false
+2026-11-29T05:02:02.370Z B proxy tail before switch ["2026-11-29T04:56:10.345Z proxy listening on 11555 -> 127.0.0.1:11434","2026-11-29T05:01:55.309Z #1 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 user=\"--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a\""]
+2026-11-29T05:02:02.428Z B pill before switch Analysing · 0%
+2026-11-29T05:02:02.434Z B CLICK switch to second book
+2026-11-29T05:02:05.127Z B url http://127.0.0.1:5303/#/books/castwright__standalones__b106-second-book/cast pill Status popover []
+2026-11-29T05:03:35.450Z B pill samples every 5s for 90s ["Status"]
+2026-11-29T05:03:35.583Z B new requests since switch 0
+2026-11-29T05:03:35.586Z B flag after false second book flag (unset)
+2026-11-29T05:03:35.587Z B proxy tail ["2026-11-29T04:56:10.345Z proxy listening on 11555 -> 127.0.0.1:11434","2026-11-29T05:01:55.309Z #1 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 user=\"--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a\"","2026-11-29T05:02:02.765Z #1 ABORTED-BY-CALLER bytes=0 after=7456ms"]
+2026-11-29T05:03:35.587Z CMD-OK
+===== 06-resume-reload =====
+2026-11-29T05:03:53.958Z RESUME flag before reopen false requests 1 url http://127.0.0.1:5303/#/books/castwright__standalones__b106-second-book/cast
+2026-11-29T05:03:53.958Z RESUME CLICK open Coalfall
+2026-11-29T05:03:54.763Z RESUME first request 2026-11-29T05:03:54.697Z #2 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a"
+2026-11-29T05:03:57.353Z RESUME pill Analysing · 0% popover ["Detecting emotions 0% Chapter 1 of 2"] flag false
+2026-11-29T05:04:04.762Z RESUME response 2026-11-29T05:04:04.699Z #2 RESPONSE-STARTED status=200 after=10003ms
+2026-11-29T05:04:07.791Z RELOAD pill before Analysing · 25% flag before false proxy tail ["2026-11-29T05:04:06.105Z #2 COMPLETE bytes=7394 after=11409ms","2026-11-29T05:04:06.437Z #3 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=29309 user=\"--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 4 --- ## Sentences (a\""]
+2026-11-29T05:04:07.793Z RELOAD page.reload()
+2026-11-29T05:04:08.411Z RELOAD done, url http://127.0.0.1:5303/#/books/castwright__standalones__the-coalfall-commission/cast
+2026-11-29T05:04:11.406Z RELOAD first request after 2026-11-29T05:04:11.274Z #4 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a"
+2026-11-29T05:04:14.109Z RELOAD pill after Analysing · 25% popover ["Detecting emotions 25% Chapter 2 of 2 · less than a minute left"] flag false
+2026-11-29T05:04:14.110Z RELOAD response 2026-11-29T05:04:11.567Z #4 RESPONSE-STARTED status=200 after=294ms
+2026-11-29T05:04:17.130Z CLOSE pill before Analysing · 25% proxy tail ["2026-11-29T05:04:12.800Z #5 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=29309 user=\"--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 4 --- ## Sentences (a\"","2026-11-29T05:04:13.851Z #5 RESPONSE-STARTED status=200 after=1053ms"]
+2026-11-29T05:04:17.131Z CLOSE page.close()
+2026-11-29T05:04:37.165Z CLOSE new requests in 20s with the app closed 0 flag false proxy tail ["2026-11-29T05:04:13.851Z #5 RESPONSE-STARTED status=200 after=1053ms","2026-11-29T05:04:17.214Z #5 ABORTED-BY-CALLER bytes=16213 after=4416ms"]
+2026-11-29T05:04:49.768Z CLOSE reopened on library: url http://127.0.0.1:5303/#/ new requests 1 pill Status flag false
+2026-11-29T05:04:49.910Z CLOSE CLICK open Coalfall
+2026-11-29T05:04:50.002Z CLOSE first request after open 2026-11-29T05:04:39.255Z #6 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a"
+2026-11-29T05:04:52.682Z CLOSE pill after Analysing · 0% popover ["Detecting emotions 25% Chapter 2 of 2 · less than a minute left"] flag false
+2026-11-29T05:04:52.682Z CMD-OK
+===== 07-control-full =====
+2026-11-29T05:05:50.650Z CONTROL pill samples ["Analysing · 25%","Analysing · 50%","Analysing · 75%","Status"]
+2026-11-29T05:05:53.706Z CONTROL flag at end true pill Status popover []
+2026-11-29T05:05:53.706Z CMD-OK
+===== 09-generation =====
+2026-11-29T05:07:02.667Z C flag reset by hand -> false
+2026-11-29T05:07:06.669Z C first request 2026-11-29T05:07:06.634Z #11 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 user="--- manuscriptId: mns_-8zHQk0f3q task: emotion-annotation chapterId: 3 --- ## Sentences (a"
+2026-11-29T05:07:17.827Z C long request in flight 2026-11-29T05:07:17.622Z #12 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=29309 system="You are an automat
+2026-11-29T05:07:22.848Z C pill before click Analysing · 25% flag false proxy tail ["2026-11-29T05:07:17.622Z #12 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=29","2026-11-29T05:07:21.138Z #12 RESPONSE-STARTED status=200 after=3517ms"]
+2026-11-29T05:07:23.101Z C CLICK "Generate this chapter" (chapter 3)
+2026-11-29T05:07:24.070Z C pill 0.7s after click Generating · 0% proxy tail ["2026-11-29T05:07:23.317Z #12 ABORTED-BY-CALLER bytes=10795 after=5696ms"]
+2026-11-29T05:07:26.655Z C popover after click []
+2026-11-29T05:08:57.134Z C pill samples every 5s for 90s ["Generating · 0%","Status"]
+2026-11-29T05:08:58.431Z C popover at end []
+2026-11-29T05:08:58.435Z C new analyzer requests since click 0 flag false
+2026-11-29T05:08:58.684Z C samples 1110 first 2026-11-29T05:07:07.289Z last 2026-11-29T05:08:58.408Z maxGapMs 210 tally {"resume":{"enabled":505,"absent":605},"row3generate":{"enabled":159,"absent":951},"otherGenerate":{"enabled":505,"absent":605},"tab":{"enabled":1110}} disabledEvents 0
+2026-11-29T05:08:58.685Z C transitions [{"t":"2026-11-29T05:07:07.289Z","resume":"enabled","row3generate":"enabled","otherGenerate":"enabled","tab":"enabled","pill":"Analysing · 0%"},{"t":"2026-11-29T05:07:17.685Z","resume":"enabled","row3generate":"enabled","otherGenerate":"enabled","tab":"enabled","pill":"Analysing · 25%"},{"t":"2026-11-29T05:07:23.313Z","resume":"absent","row3generate":"absent","otherGenerate":"absent","tab":"enabled","pill":"Generating · 0%"},{"t":"2026-11-29T05:08:23.911Z","resume":"enabled","row3generate":"absent","otherGenerate":"enabled","tab":"enabled","pill":"Status"}]
+2026-11-29T05:08:58.685Z CMD-OK
+===== 10-analysis =====
+2026-11-29T05:09:28.769Z A flag before reopen false pill Status
+2026-11-29T05:09:29.921Z A first request 2026-11-29T05:09:29.795Z #13 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL s
+2026-11-29T05:09:52.797Z A long prosody request in flight 2026-11-29T05:09:52.730Z #14 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 us
+2026-11-29T05:09:57.828Z A pill before Analysing · 25% flag false proxy tail ["2026-11-29T05:09:52.730Z #14 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=29","2026-11-29T05:09:56.408Z #14 RESPONSE-STARTED status=200 after=3679ms"]
+2026-11-29T05:09:58.003Z A confirm dialog open; proxy tail ["2026-11-29T05:09:56.408Z #14 RESPONSE-STARTED status=200 after=3679ms"]
+2026-11-29T05:09:58.005Z A CLICK "Re-analyse chapter"
+2026-11-29T05:09:59.151Z A pill 1s after Retrying · 2% flag false proxy tail ["2026-11-29T05:09:58.188Z #14 ABORTED-BY-CALLER bytes=8494 after=5459ms","2026-11-29T05:09:58.546Z #15 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=8935 system=\"You are an automated worker, not a human. Follow the schema, rules, and JSON ex"]
+2026-11-29T05:10:00.485Z A popover during analysis []
+2026-11-29T05:10:00.485Z CMD-OK
+===== 11-analysis-wait =====
+2026-11-29T05:11:04.419Z A pill transitions ["2026-11-29T05:10:07.934Z Retrying · 25% flag=false","2026-11-29T05:10:11.042Z Retrying · 33% flag=false","2026-11-29T05:10:13.099Z Retrying · 35% flag=false","2026-11-29T05:10:15.142Z Retrying · 36% flag=false","2026-11-29T05:10:17.604Z Retrying · 37% flag=false","2026-11-29T05:10:18.633Z Status flag=false"]
+2026-11-29T05:11:04.503Z A samples 939 transitions [{"t":"2026-11-29T05:09:30.200Z","resume":"enabled","regenerate":"enabled","pill":"Analysing · 0%"},{"t":"2026-11-29T05:09:58.106Z","resume":"DISABLED","regenerate":"absent","pill":"Retrying · 2%"},{"t":"2026-11-29T05:10:17.909Z","resume":"enabled","regenerate":"absent","pill":"Status"}]
+2026-11-29T05:11:04.504Z A requests after click 2 ["2026-11-29T05:09:58.546Z #15 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=8935 user=\"--- manuscriptId: mns_-8zHQk0f3q stage: 1-ch3 --- # Phase 0a — Per-chap","2026-11-29T05:10:18.006Z #16 REQUEST /api/generate model=qwen3.5:4b num_ctx=undefined userChars=0 user=\"\""]
+2026-11-29T05:11:04.505Z A prosody-task requests after click 0
+2026-11-29T05:11:04.506Z A flag at end false url http://127.0.0.1:5303/#/books/castwright__standalones__the-coalfall-commission/generate
+2026-11-29T05:11:05.628Z A popover at end []
+2026-11-29T05:11:05.628Z CMD-OK
+===== 12-switch-streaming =====
+2026-11-29T05:11:36.213Z B2 CLICK open Coalfall; flag false
+2026-11-29T05:11:37.860Z B2 first request 2026-11-29T05:11:37.678Z #17 REQUEST /api/chat model=qwen3.5:4b num_ctx=32768 userChars=6617 system="You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL s
+2026-11-29T05:11:52.590Z B2 streaming 2026-11-29T05:11:52.464Z #18 RESPONSE-STARTED status=200 after=3480ms
+2026-11-29T05:11:58.719Z B2 pill before Analysing · 25% popover ["Detecting emotions 25% Chapter 2 of 2 · ~2m left"] flag false proxy tail ["2026-11-29T05:11:52.464Z #18 RESPONSE-STARTED status=200 after=3480ms"]
+2026-11-29T05:11:58.723Z B2 CLICK switch to second book
+2026-11-29T05:12:01.238Z B2 pill after Status popover []
+2026-11-29T05:13:01.274Z B2 after 60 s: new requests 0 pill Status flag false second flag (unset) proxy tail ["2026-11-29T05:11:52.464Z #18 RESPONSE-STARTED status=200 after=3480ms","2026-11-29T05:11:58.961Z #18 ABORTED-BY-CALLER bytes=31012 after=9977ms"]
+2026-11-29T05:13:01.274Z CMD-OK

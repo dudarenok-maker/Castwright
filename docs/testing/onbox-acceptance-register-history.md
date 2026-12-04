@@ -4,6 +4,42 @@ This is the register's change log up to 2026-11-28, moved out of [the register](
 
 New changes are not logged here. A discharge records its outcome in the run sheet, the results folder or the issue, and the pull request carries the rest.
 
+## Rows discharged by on-box batch 3 (#4926)
+
+Folded into the register on 2026-12-04 (#4945). These eight rows were removed because every owed observation was run on the box and passed; the owed count went from 80 to 72.
+
+### A6, Bulk voice-design recycle resilience (plan 200)
+
+2026-11-29: "Design full cast" over 12 characters on the 8 GB card, production start, reached 12/12 (`Designed 12.`) with no halt and no sidecar restart. The Gemini persona-write failure path was not exercised; the row did not ask for it. Evidence: [`onbox-batch-3-results/A6/`](onbox-batch-3-results/A6/).
+
+### A8, Batch the QA re-record loops (plan 228)
+
+2026-12-04: a QA-flagging Qwen chapter with `qa.asr.device=cuda` read the app's own RTF 1.02, with both re-record loops running and no Coqui load, on a busy CPU. A short chapter rendered first, with nothing flagged and a cold start, read 1.75 and was not counted. No multi-line re-record round occurred in this run. Evidence: [`onbox-batch-3-results/A8/`](onbox-batch-3-results/A8/).
+
+### A14, Real-book QA/badge agreement after the loudness measurement hoist (plan 274)
+
+2026-12-04: with loudness settings raised to provoke it, both Coalfall chapters (Kokoro) quoted the same true peak in the Suspect reason and the Listen badge (1.5 and 1.7 dBTP); the default and control passes raised no reason. Evidence: [`onbox-batch-3-results/A14/`](onbox-batch-3-results/A14/).
+
+### A27, Sidecar auto-scaled recycle thresholds on a fresh install (#2179)
+
+2026-12-04: crossing the 90 percent soft VRAM line set `recycle_pending` and recycled at the chapter boundary; crossing the 98 percent line self-exited with code 43, not an out-of-memory failure, and the chapter resumed on the new process. The pressure came from direct Qwen 1.7B batches inside the sidecar. The RAM-ceiling crossing was not owed (owner ruling 2026-11-28, #4953). Evidence: [`onbox-batch-3-results/A27/`](onbox-batch-3-results/A27/).
+
+### A119, Custom payload on real servers (#3084 wave 5b)
+
+2026-12-04: payload fields reached llama-swap and Ollama and chapters completed; a rejected value showed `[redacted]` on screen and in `logs/server.log` (the rejection came from llama-server with a scratch chat template, because neither server as shipped echoes a value for a settable field); the output-cap read-only field and both overflow wordings were seen. Evidence: [`onbox-batch-3-results/A119/`](onbox-batch-3-results/A119/).
+
+### B104, A Resume on a cast-confirmed book keeps every designed voice (#3435)
+
+2026-11-29: after a paused and resumed run on a copy of a real book, the designed-voice diff was empty, with a control showing the diff can fail. Outside the criterion: some lines moved to new rows with no voice (`wren`, `maerin`, the dragon); no issue was filed. Evidence: [`onbox-batch-3-results/B104/`](onbox-batch-3-results/B104/).
+
+### B106, The background emotion re-run yields to and is aborted by real work (#3435)
+
+2026-11-29: all six observations passed against a real Ollama (start, analysis, book switch, generation with Generate never disabled, resume, reload and close-reopen). Seen once, outside the criteria: loading the app at the library briefly started a run for the previously open book. Evidence: [`onbox-batch-3-results/B106/`](onbox-batch-3-results/B106/).
+
+### E113, Drifted attribution id on the real Playing with Fire book (#3440)
+
+2026-11-29, on a copy of the real book: `the_torment` read 67 lines (per chapter on the Generate view) and Fix audio listed chapters 17, 19, 20, 38 and 40 with Re-record enabled; a control with the join broken showed 0. Evidence: [`onbox-batch-3-results/E113/`](onbox-batch-3-results/E113/).
+
 ## Rows removed in the 2026-11-28 cleanup (#4883)
 
 The first step of the cleanup took the owed count from 92 to 88. Each of these four rows was removed because its acceptance had already been run and recorded, but the row had been left in place. Nothing was removed on the strength of tests passing.
@@ -159,7 +195,7 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 > to) added. Group B 8 → 9. `next-id` bumped B108 → B109 in the same change. Row is owed; not
 > run here.
 >
-> **Prior change: 2026-10-30 (#3084 wave 5b, PR 5b), 71 → 73.** Rows **A119**
+> **Prior change: 2026-10-30 (#3084 wave 5b, PR 5b), 71 → 73.** Rows **A119** (discharged 2026-12-04 (#4926), removed from the register)
 > (custom payload on real servers) and **E115** (Gemini config payload) added from #3084 PR 5b's
 > run sheet (`3084-openai-analyzer-onbox-acceptance.md` §14–§15). Group A 40 → 41, E 15 → 16.
 > `next-id` bumped A119 → A120 and E115 → E116 in the same change. Rows are owed; not run here.
@@ -228,12 +264,12 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 > § "Live structured output"). Group A 34 → 35. `next-id` bumped A113 → A114
 > in the same change. Row is owed; not run here.
 >
-> **Prior change: 2026-10-09 (#3440), 62 → 63.** Row **E113** added — the real-book
+> **Prior change: 2026-10-09 (#3440), 62 → 63.** Row **E113** (discharged 2026-12-04 (#4926), removed from the register) added — the real-book
 > line-count and Fix-audio check for the drifted-attribution-id fix, owed because
 > unit/integration/e2e coverage all run in mock mode and nobody has yet confirmed the
 > real Playing with Fire book against it. Group E `next-id` marker bumped E113 → E114.
 >
-> **Prior change: 2026-10-08 (#3435, plan 287), 61 → 62.** Row **B106** (the
+> **Prior change: 2026-10-08 (#3435, plan 287), 61 → 62.** Row **B106** (discharged 2026-12-04 (#4926), removed from the register) (the
 > background emotion re-run yields to and is aborted by real work on a real
 > analyzer) added from plan 287's "On-box acceptance owed" item 3. Group B
 > 6 → 7. `next-id` bumped B106 → B107 in the same change. Owed; not run here.
