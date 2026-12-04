@@ -3469,6 +3469,91 @@ describe('AnalysingView — failed-chapter retry', () => {
       expect(screen.getByTestId('phase-model-chip-1').textContent).toContain('Gemini 3.1 Flash Lite');
     });
 
+    /* The phase card's chip is the copy that is NOT inside the sticky bar. */
+    const cardChipText = (phaseId: number) => {
+      const bar = screen.queryByTestId('sticky-analysis-bar');
+      const card = screen
+        .getAllByTestId(`phase-model-chip-${phaseId}`)
+        .find((el) => !bar?.contains(el));
+      return card!.textContent ?? '';
+    };
+
+    it('A: a finished phase-0 card keeps the main run\'s model before, during and after a Retry', async () => {
+      await renderPausedAtPhase1();
+      expect(cardChipText(0)).toContain('Qwen3.5 4B');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /retry chapter/i }));
+      });
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({
+          phaseId: 0,
+          progress: 0.1,
+          model: 'gemma-4-26b-a4b-it',
+        });
+      });
+      expect(cardChipText(0)).toContain('Qwen3.5 4B');
+      expect(cardChipText(0)).not.toContain('Gemma');
+      await act(async () => {
+        resolveSubset!({ characters: [], phases: [] } as never);
+      });
+      await screen.findByRole('button', { name: /resume analysis|start analysis/i });
+      expect(cardChipText(0)).toContain('Qwen3.5 4B');
+      expect(cardChipText(0)).not.toContain('Gemma');
+    });
+
+    it('B: an active phase-0 card names the Retry\'s model only while the Retry streams', async () => {
+      getBookStateImpl = () => Promise.resolve(makeBookState([44]));
+      const store = configureStore({
+        reducer: {
+          ui: uiSlice.reducer,
+          cast: castSlice.reducer,
+          analysis: analysisSlice.reducer,
+          account: accountSlice.reducer,
+          bookMeta: bookMetaSlice.reducer,
+        },
+      });
+      render(
+        <Provider store={store}>
+          <AnalysingView
+            manuscriptId="m1"
+            bookId="b1"
+            title="the Coalfall Commission"
+            wordCount={2440}
+            onComplete={() => {}}
+          />
+        </Provider>,
+      );
+      const startBtn = await screen.findByRole('button', { name: /start analysis/i });
+      await act(async () => {
+        fireEvent.click(startBtn);
+      });
+      await waitFor(() => expect(capturedOpts).toBeDefined());
+      await act(async () => {
+        capturedOpts!.onPhase!({ phaseId: 0, progress: 0.6, model: 'qwen3.5:4b' });
+      });
+      await screen.findByRole('button', { name: /retry chapter/i });
+      await act(async () => {
+        fireEvent.click(screen.getAllByRole('button', { name: /pause analysis/i })[0]);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /retry chapter/i }));
+      });
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({
+          phaseId: 0,
+          progress: 0.1,
+          model: 'gemma-4-26b-a4b-it',
+        });
+      });
+      expect(cardChipText(0)).toContain('Gemma 4 26B');
+      await act(async () => {
+        resolveSubset!({ characters: [], phases: [] } as never);
+      });
+      await screen.findByRole('button', { name: /resume analysis|start analysis/i });
+      expect(cardChipText(0)).toContain('Qwen3.5 4B');
+      expect(cardChipText(0)).not.toContain('Gemma');
+    });
+
     it('returns to the main run\'s state once the Retry ends', async () => {
       await renderPausedAtPhase1();
       await act(async () => {

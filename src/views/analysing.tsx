@@ -240,9 +240,11 @@ export function AnalysingView({
      server ACTUALLY ran on rather than the client's Redux selection. */
   const [serverModelByPhase, setServerModelByPhase] = useState<Record<number, string>>({});
   /* #4916 — while a per-chapter Retry stream is live, the sticky bar tracks the
-     Retry's OWN current phase and model (the main run's cards and
-     serverModelByPhase are left alone). Null whenever no Retry is streaming, so
-     the bar reads the main run again. */
+     Retry's OWN current phase and model. The Retry never writes
+     serverModelByPhase: a phase card shows the Retry's model only while the
+     Retry is live on that phase and the card is active, then reverts to the
+     main run's model (the cards are not otherwise reset). Null whenever no
+     Retry is streaming, so the bar reads the main run again. */
   const [retryBar, setRetryBar] = useState<{ phase: number; model?: string } | null>(null);
   /* Server-refined total-remaining-ms. Null until the first chapter
      completes — then the heading swaps from the static describeSize
@@ -1135,9 +1137,6 @@ export function AnalysingView({
         onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu }) => {
           markEvent();
           setConn('streaming');
-          if (serverModel) {
-            setServerModelByPhase((prev) => ({ ...prev, [phaseId]: serverModel }));
-          }
           setRetryBar((prev) => ({
             phase: phaseId,
             model: serverModel ?? (prev?.phase === phaseId ? prev.model : undefined),
@@ -1997,7 +1996,11 @@ export function AnalysingView({
                 live={liveByPhase[p.id] ?? null}
                 heartbeat={heartbeatByPhase[p.id]}
                 throttle={throttleByPhase[p.id]}
-                serverModelByPhase={serverModelByPhase}
+                serverModelByPhase={
+                  retryBar?.model !== undefined && retryBar.phase === p.id && phaseState === 'active'
+                    ? { ...serverModelByPhase, [p.id]: retryBar.model }
+                    : serverModelByPhase
+                }
                 isLocalAnalyzer={isLocalAnalyzer}
                 analysisStarted={analysisStarted}
                 conn={conn}
