@@ -18,6 +18,7 @@ vi.mock('../gpu/capacity-retry.js', () => ({ withCapacityRetry: vi.fn() }));
 import { deriveEngineArtifact } from './derive-engine-artifact.js';
 import { SidecarDesignError } from './design-voice-core.js';
 import { withCapacityRetry } from '../gpu/capacity-retry.js';
+import { NoCapacityError } from './tts-errors.js';
 
 /* Some calls this suite exercises moved to undici's fetch (they need a
    dispatcher so a legitimate multi-minute wait isn't cut off at undici's
@@ -106,6 +107,30 @@ describe('deriveEngineArtifact (qwen)', () => {
     await expect(
       deriveEngineArtifact('abc', 'qwen', { masterPcm: Buffer.from([1]), sampleRate: 24000, refText: 't' }),
     ).rejects.toMatchObject({ name: 'SidecarDesignError', status: 503, code: 'gpu_poisoned' });
+  });
+
+  it('#4997: a pin-blocked NoCapacityError carries its own message (naming the pinned card) at the same 503', async () => {
+    const msg = 'Not enough GPU memory for qwen (4096MB). The card you pinned it to (cuda:1) is full; cuda:0 has room.';
+    mockWithCapacityRetry.mockRejectedValue(
+      new NoCapacityError('qwen', 4096, 'cuda:1', [], [msg.split('. ').slice(1).join('. ')], {
+        genericAdvice: false,
+        pinBlocked: true,
+      }),
+    );
+    await expect(
+      deriveEngineArtifact('abc', 'qwen', { masterPcm: Buffer.from([1]), sampleRate: 24000, refText: 't' }),
+    ).rejects.toMatchObject({ name: 'SidecarDesignError', status: 503, message: msg });
+  });
+
+  it('an ordinary NoCapacityError keeps the fixed voice-cloning message at 503', async () => {
+    mockWithCapacityRetry.mockRejectedValue(new NoCapacityError('qwen', 4096, 'cuda:0'));
+    await expect(
+      deriveEngineArtifact('abc', 'qwen', { masterPcm: Buffer.from([1]), sampleRate: 24000, refText: 't' }),
+    ).rejects.toMatchObject({
+      name: 'SidecarDesignError',
+      status: 503,
+      message: 'GPU has no capacity for voice cloning right now — free VRAM and retry.',
+    });
   });
 
   it('rejects a qwen derive missing refText with a 400, before ever reaching the sidecar', async () => {
