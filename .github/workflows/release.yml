@@ -89,8 +89,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     # 30 (not 25): same verify:quick + build as cross-os.yml (no Audit step
     # here), whose Windows Verify step grew from 10.8 to 17.8 min (job 12.8 ->
-    # ~20.3 min) and hit the old cap; keeps both at verify.yml's windows-tests
-    # cap (#3696).
+    # ~20.3 min) and hit the old cap; keeps both at 30 (#3696; verify.yml's
+    # windows-tests was level with it until #5227 raised that to 45).
     timeout-minutes: 30
     strategy:
       fail-fast: false

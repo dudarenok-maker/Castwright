@@ -196,6 +196,8 @@ history at cut time.
 
 ## 🧪 Test gates
 
+- **The Windows verify leg's timeout is raised from 30 to 45 minutes (#5227).** `verify.yml`'s `windows-tests` job succeeded in p50 23.0 / p90 28.2 / max 29.9 min over the last 56 PR Verify runs, so the 30-min cap sat inside the healthy range and cancelled PR #5220 twice. `scripts/tests/cross-os-ffmpeg-install.test.mjs` pins the 45-min floor; the `cross-os-verify` legs keep their separate 30-min #3696 floor, and the comments that tied them to the windows-tests cap were reworded.
+
 - **The sidecar golden runner now measures the instruct golden in its own pytest process (#5007).** `server/tts-sidecar/run-golden-tests.ps1` ran every golden in one process, where the Whisper content check and the Kokoro goldens loaded first and cut the instruct golden's measured throughput by 20 to 30%, enough for a routine `--bless` to refuse on `tolerances.rtf_max`. It now calls `Invoke-GoldenPytestSplit` (`scripts/lib/golden-bless-pytest-args.ps1`): every other golden first, then `test_instruct_golden.py` alone, both always run, and the two exit codes are merged (exit 5, nothing collected, from only one of the two does not fail the run).
 
 - **The mobile/tablet visual baselines now gate a release, and a run that executes nothing fails (#4203).** `cross-os.yml` and `release.yml` run `test:e2e:mobile:visual` as a blocking step, then `scripts/assert-playwright-ran.mjs` checks its JSON report for `expected > 0`, `skipped === 0` and at least one pass in each of `mobile-chrome` / `tablet-chrome` (`--projects`). It also fails on any `failed` or `flaky` test, so a test that passed only on retry blocks `publish`, deliberately; `scripts/tests/mobile-visual-gate.test.mjs` pins the wiring.

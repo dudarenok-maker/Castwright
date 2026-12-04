@@ -734,8 +734,9 @@ for (const path of new Set([...COMPOSITE_CALLERS, ...WINDOWS_FFMPEG_WORKFLOWS]))
 // #3696: the macOS + Windows cross-os-verify matrix runs the full
 // verify:quick (test:all) + build (cross-os.yml also audits). Windows' Verify
 // step grew from 10.8 to 17.8 min (job 12.8 -> ~20.3 min); run 38498989695 was
-// cancelled at 20m07s by the old 20-min cap. 30 is verify.yml's windows-tests
-// cap, which these legs are kept level with -- it is not a measurement.
+// cancelled at 20m07s by the old 20-min cap. 30 is the #3696 floor for these
+// legs (measured ~20 min); it is no longer tied to verify.yml's windows-tests
+// (raised to 45 by #5227).
 const CROSS_OS_VERIFY_MIN_TIMEOUT = 30;
 
 // Parsed (not text-sliced) so a comment or reordering near a job key can never
@@ -756,7 +757,7 @@ for (const path of WORKFLOWS) {
     const cap = jobTimeout(path, 'cross-os-verify');
     assert.ok(
       cap >= CROSS_OS_VERIFY_MIN_TIMEOUT,
-      `cross-os-verify timeout-minutes is ${cap}, below the ${CROSS_OS_VERIFY_MIN_TIMEOUT}-min floor (verify.yml's windows-tests cap) (#3696)`,
+      `cross-os-verify timeout-minutes is ${cap}, below the ${CROSS_OS_VERIFY_MIN_TIMEOUT}-min floor (#3696)`,
     );
   });
 }
@@ -772,5 +773,19 @@ test(`release.yml: verify job timeout-minutes is >= ${RELEASE_VERIFY_MIN_TIMEOUT
   assert.ok(
     cap >= RELEASE_VERIFY_MIN_TIMEOUT,
     `release.yml verify timeout-minutes is ${cap}, below the ${RELEASE_VERIFY_MIN_TIMEOUT}-min floor (#3696)`,
+  );
+});
+
+// #5227: verify.yml's windows-tests leg ran the 30-min cap too close. Over the
+// last 56 PR Verify runs the successful legs took p50 23.0, p90 28.2, max 29.9
+// min; PR #5220 was cancelled at 30 min twice. 45 leaves headroom over the
+// observed max without hiding a genuine hang.
+const VERIFY_WINDOWS_MIN_TIMEOUT = 45;
+
+test(`verify.yml: windows-tests job timeout-minutes is >= ${VERIFY_WINDOWS_MIN_TIMEOUT} (#5227)`, () => {
+  const cap = jobTimeout(resolve(repoRoot, '.github', 'workflows', 'verify.yml'), 'windows-tests');
+  assert.ok(
+    cap >= VERIFY_WINDOWS_MIN_TIMEOUT,
+    `verify.yml windows-tests timeout-minutes is ${cap}, below the ${VERIFY_WINDOWS_MIN_TIMEOUT}-min floor (#5227)`,
   );
 });
