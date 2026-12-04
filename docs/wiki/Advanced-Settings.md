@@ -396,8 +396,13 @@ starts, Castwright asks the same question with a check-only request that loads
 and unloads none of the voice engine's models; if the card is full of other
 programs it frees the same things, and the Qwen model then loads when the
 render first needs it, as it always did. If nothing could be freed it loads
-anyway, as before, and logs one line; it pauses these attempts for that card
-for 30 seconds.
+anyway, as before, and logs one line; it then pauses these attempts for that
+card for 30 seconds, and each time it has to try again within 10 minutes of a
+pause ending the pause doubles (at most 10 minutes), so a slow Unload URL is not
+re-tried for every sentence of a render. Castwright counts the box as
+single-card when the voice engine sees one NVIDIA card, so with
+`CUDA_VISIBLE_DEVICES` hiding a card, pin your endpoints to a card and set
+*Expected analyzer GPU*.
 `SIDECAR_CAPACITY_DRIVER_FREE` (env only, **on by default**) set to `0` turns
 the driver reading, and with it all of this, off — restart the sidecar to
 apply. Setting `SEG_CAPACITY_ADMISSION`
