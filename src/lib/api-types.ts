@@ -5265,6 +5265,10 @@ export interface components {
              * @enum {string}
              */
             subsetOrigin?: "include" | "reanalyse";
+            /** @description The last model id a phase event of this run reported. Present only together with `modelPhaseId`; absent when no phase event carried a model, and on snapshots written before #5156. */
+            model?: string;
+            /** @description The phase `model` was reported for. Present only together with `model`. */
+            modelPhaseId?: number;
             /** @description Persisted snapshot only, when `state` is `halted`. */
             haltCode?: string;
             /** @description Persisted snapshot only, when `state` is `halted`; trimmed to 256 characters. */

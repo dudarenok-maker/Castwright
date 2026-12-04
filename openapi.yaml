@@ -7693,6 +7693,12 @@ components:
           type: string
           enum: [include, reanalyse]
           description: Live snapshot only (never persisted), only when `kind` is `subset` (#3774).
+        model:
+          type: string
+          description: 'The last model id a phase event of this run reported. Present only together with `modelPhaseId`; absent when no phase event carried a model, and on snapshots written before #5156.'
+        modelPhaseId:
+          type: integer
+          description: The phase `model` was reported for. Present only together with `model`.
         haltCode:
           type: string
           description: Persisted snapshot only, when `state` is `halted`.

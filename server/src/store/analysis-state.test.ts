@@ -173,6 +173,21 @@ describe('analysis-state store', () => {
     expect(got!.engine).toBe('local');
   });
 
+  it('round-trips the model and the phase it was reported for (#5156)', async () => {
+    await writeAnalysisState(bookDir, {
+      manuscriptId: 'm_test',
+      phaseId: 2,
+      phaseLabel: 'Finalising',
+      phaseProgress: 0.1,
+      state: 'paused',
+      model: 'm1',
+      modelPhaseId: 1,
+      lastTickAt: Date.now(),
+    });
+    const got = await readAnalysisState(bookDir);
+    expect(got).toMatchObject({ model: 'm1', modelPhaseId: 1 });
+  });
+
   it('readAnalysisState returns null when the file is malformed JSON', async () => {
     /* OneDrive interrupted us mid-write, or a tester edited the file
        by hand. Caller should treat as "no state" rather than 500. */
