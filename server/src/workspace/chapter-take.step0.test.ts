@@ -6,7 +6,7 @@
    pointed at a tempdir BEFORE the modules load (paths.ts caches it at import).
    Real files, real handles. */
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { CommitTakeOptions, StagedTake, TakeJournal } from './chapter-take.js';
@@ -82,6 +82,7 @@ let take: typeof import('./chapter-take.js');
 let lock: typeof import('./book-op-lock.js');
 let paths: typeof import('./paths.js');
 let fileLock: typeof import('./file-lock.js');
+let chapterStart: typeof import('../routes/generation-chapter-start.js');
 
 const SLUG = 'ch-01';
 const CHAPTER_ID = 3;
@@ -101,6 +102,7 @@ beforeAll(async () => {
   lock = await import('./book-op-lock.js');
   paths = await import('./paths.js');
   fileLock = await import('./file-lock.js');
+  chapterStart = await import('../routes/generation-chapter-start.js');
 });
 
 afterAll(() => {
@@ -294,7 +296,8 @@ async function crashAt(book: Seeded, phase: string): Promise<{ staged: StagedTak
 /** Journals no other journal names. */
 const unsuperseded = (book: Seeded): string[] => {
   const all = journals(book);
-  const named = new Set(all.flatMap((j) => j.supersedes.map((s) => s.jid)));
+  /* A restore or accept journal names none. */
+  const named = new Set(all.flatMap((j) => (j.supersedes ?? []).map((s) => s.jid)));
   return all.filter((j) => !named.has(j.jid)).map((j) => j.jid);
 };
 
@@ -549,6 +552,174 @@ describe('commit step 0 - repeats until it settles (R10-3)', () => {
     expect(
       JSON.parse(readFileSync(join(book.audio, `${SLUG}.previous.segments.json`), 'utf8')),
     ).toMatchObject({ takeId: first.staged.takeId });
+  });
+});
+
+/* ---- supersession of restore and promotion journals (E12) ------------------ */
+
+/** The render's two record-step spans: chapter start, then the budgeted commit.
+    `sleeps` collects every wait either budget took. */
+async function render(book: Seeded) {
+  const sleeps: number[] = [];
+  const start = await chapterStart.openChapterStartSpan({
+    bookId: book.bookId,
+    bookDir: book.bookDir,
+    slug: SLUG,
+    signal: new AbortController().signal,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+    },
+  });
+  if (!start.ready) return { start, sleeps, staged: null, commit: null };
+  const staged = await stage(book);
+  const committed = take.runWithRecordStepBudget(
+    (run: (h: import('./book-op-lock.js').BookHandle) => Promise<void>) => lock.withBookOp(book.bookId, run),
+    (h) => take.commitTake(h, staged, commitOpts({ startTakeId: start.startTakeId })),
+    {
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    },
+  );
+  const failure: unknown = await committed.then(
+    (value) => value,
+    (err: unknown) => err,
+  );
+  return { start, sleeps, staged, commit: failure };
+}
+
+const pendingEntry = (id: string) => ({
+  id,
+  chapterId: CHAPTER_ID,
+  characterId: 'narrator',
+  playable: true,
+  hasPreviousAudio: true,
+  segments: [],
+  origin: 'server',
+});
+const writePending = (book: Seeded, id: string): void =>
+  writeFileSync(
+    revisionsPath(book),
+    JSON.stringify({ schema: 1, fileId: null, rev: 5, pending: [pendingEntry(id)] }),
+  );
+const anyJournals = (book: Seeded): Array<Record<string, unknown>> =>
+  journals(book) as unknown as Array<Record<string, unknown>>;
+
+describe('commit step 0 - supersedes restore and promotion journals (E12)', () => {
+  /** A `restoreTake` whose stamp fails and whose discards cannot be unlinked:
+      its journal stays at `stamp`, and the previous take A is live. */
+  async function stuckAtStamp(book: Seeded, promotion: boolean) {
+    /* A promotion starts with no live take. */
+    const live = [`${SLUG}.mp3`, `${SLUG}.segments.json`, `${SLUG}.peaks.json`];
+    if (promotion) live.forEach((n) => rmSync(join(book.audio, n)));
+    failStamp();
+    faults.unlink = (path) => (path.includes('.discard-') ? fsError('EISDIR', 'unlink') : undefined);
+    await expect(inSpan(book, (h) => take.restoreTake(h, SLUG, { promotion }))).rejects.toMatchObject({
+      code: 'EACCES',
+    });
+    const [journal] = anyJournals(book);
+    expect(journal).toMatchObject({ op: 'restore', phase: 'stamp', promotion });
+    const jid = journal.jid as string;
+    const discards = names(book, `.discard-${jid}.`);
+    expect(discards.length > 0).toBe(!promotion);
+    faults.unlink = (path) => (path.includes(`.discard-${jid}.`) ? fsError('EISDIR', 'unlink') : undefined);
+    clearLogs();
+    return { jid, discards };
+  }
+
+  it.each([
+    ['restore', false],
+    ['promotion', true],
+  ])(
+    'a render supersedes a %s journal stuck on its stamp without retrying it, and a later replay finishes both',
+    async (_label, promotion) => {
+      const book = seedBook();
+      const old = await stuckAtStamp(book, promotion);
+
+      const out = await render(book);
+
+      expect(out.start).toMatchObject({ ready: true });
+      /* Neither budget retried anything. */
+      expect(out.sleeps).toEqual([]);
+      /* Loud at its own step 7 (the routes answer `take_details_pending`). */
+      expect(out.commit).toMatchObject({ code: 'EACCES' });
+      const newTakeId = out.staged!.takeId;
+      expect(liveId(book)).toBe(newTakeId);
+      expect(take.liveStaging.has(newTakeId)).toBe(false);
+      const own = journalOf(book, newTakeId);
+      expect(own.phase).toBe('installed');
+      expect(own.supersedes).toEqual([{ jid: old.jid, discards: old.discards, dropEntry: promotion }]);
+      expect(unsuperseded(book).filter((jid) => jid !== old.jid)).toEqual([own.jid]);
+
+      disarm();
+      writePending(book, 'revision:3:stale');
+      clearLogs();
+      await reconcile(book);
+
+      expect(chapterState(book)).toMatchObject({ audioTakeId: newTakeId, duration: '01:05' });
+      /* A promotion's owed drop runs first, then this commit's own record. */
+      const recorded = faults.revisions.map(pendingIds);
+      if (promotion) expect(recorded).toEqual([[], [entryId(newTakeId)]]);
+      else expect(recorded.at(-1)).toContain(entryId(newTakeId));
+      const chain = [...old.discards, journalName(old.jid), journalName(own.jid)];
+      expect(faults.unlinks.map((p) => basename(p)).filter((n) => chain.includes(n))).toEqual(chain);
+      expect(names(book, '.take-journal.')).toEqual([]);
+      expect(names(book, '.discard-')).toEqual([]);
+    },
+  );
+
+  it('supersedes it inside the commit with one replay and no retry', async () => {
+    const book = seedBook();
+    const old = await stuckAtStamp(book, false);
+    const staged = await stage(book);
+
+    await expect(commit(book, staged)).rejects.toMatchObject({ code: 'EACCES' });
+
+    /* One attempt for the leftover journal (its one replay), one for step 7. */
+    expect(stateWrites()).toBe(2);
+    expect(journalOf(book, staged.takeId).supersedes.map((s) => s.jid)).toEqual([old.jid]);
+    expect(liveId(book)).toBe(staged.takeId);
+  });
+
+  it('leaves an accept journal stuck on its record off the list: the record-step budget, then the curated sentence', async () => {
+    const book = seedBook();
+    const jid = 'dddddddddddddddd';
+    const revisionId = 'revision:3:accept';
+    writePending(book, revisionId);
+    const previous = names(book, '.previous.');
+    const parts = previous.map((n) => {
+      const suffix = n.slice(`${SLUG}.previous.`.length);
+      const size = readFileSync(join(book.audio, n)).length;
+      renameSync(join(book.audio, n), join(book.audio, `${SLUG}.discard-${jid}.prev.${suffix}`));
+      return suffix === 'mp3'
+        ? { part: 'audio' as const, ext: 'mp3' as const, size }
+        : { part: suffix.replace('.json', '') as 'segments' | 'peaks', size };
+    });
+    await inSpan(book, (h) =>
+      take.writeTakeJournal(h, SLUG, {
+        op: 'accept',
+        jid,
+        phase: 'installed',
+        chapter: { id: CHAPTER_ID, slug: SLUG, uuid: 'uuid-3' },
+        liveTakeId: B,
+        prevTakeId: A,
+        parts: { previous: parts },
+        revisionId,
+        selection: {},
+        lost: [],
+      }),
+    );
+    faults.rename = (_from, to) => (basename(to) === 'revisions.json' ? fsError('EACCES') : undefined);
+
+    const out = await render(book);
+
+    expect(out.start).toEqual({ ready: false, errorReason: fileLock.FS_PERMANENT_FAILURE_REQUEST_ERROR });
+    expect(out.sleeps).toEqual([1000, 2000]);
+    /* The commit's step 0 does not supersede it either. */
+    const staged = await stage(book);
+    expect(await commit(book, staged)).toMatchObject({ outcome: 'record-step-failed', err: { code: 'EACCES' } });
+    expect(liveId(book)).toBe(B);
+    expect(anyJournals(book).map((j) => j.jid)).toEqual([jid]);
   });
 });
 

@@ -1843,16 +1843,12 @@ async function openCommit(
   const prevTakeId = hasPrevious ? takeIdOf(previousSegments) : null;
   /* R3-1, a full render only: another render committed meanwhile, and the
      previous take is the user's pre-render audio. */
-  const committedMeanwhile =
+  const keepPrevious =
     !partial &&
     hasPrevious &&
     isTakeId(opts.startTakeId) &&
     liveTakeId !== opts.startTakeId &&
     prevTakeId === opts.startTakeId;
-  /* Interim only-copy rule: with no live take the previous one is the only
-     copy. Phase 3 (#4321) removes this. */
-  const onlyCopy = !hasLive && hasPrevious;
-  const keepPrevious = committedMeanwhile || onlyCopy;
   const preserved = hasLive && !keepPrevious;
   /* E6: the entry's stamps describe whichever take ends up previous. */
   const becomesPrevious = preserved
@@ -3687,21 +3683,37 @@ export async function runWithRecordStepBudget<T, S, H extends AnyBookHandle = Bo
   }
 }
 
-/* E12's list as widened by E14, for Phase 2's per-slug journals: past every
-   move, so the next commit's own stamp, record and cleanup dominate what it
-   still owes. Any other `op` is off the list. */
-const isSupersedable = (journal: AnyTakeJournal): journal is TakeJournal =>
-  isCommitShaped(journal) && isCommittedPhase(journal.phase);
+/** E12's list as widened by E14: past every move, so the next commit's own
+    stamp, record and cleanup dominate what the journal still owes. A commit or
+    `replace` journal at `installed` or later, a restore or promotion journal at
+    `stamp` or later, and nothing else. */
+export function isSupersedable(journal: AnyTakeJournal): journal is TakeJournal | RestoreTakeJournal {
+  switch (journal.op) {
+    case 'commit':
+    case 'replace':
+      return isCommittedPhase(journal.phase);
+    case 'restore':
+      return journal.phase === 'stamp' || journal.phase === 'cleanup';
+    case 'accept':
+      return false;
+  }
+}
 
 /* What the superseding journal records for `journal`: the chain it had itself
    superseded, oldest first (R9-3), then `journal` with the discards it still
-   owes. One still at `installed` owes its entry drop. */
-async function absorbJournal(root: string, journal: TakeJournal): Promise<TakeJournalSuperseded[]> {
+   owes. A commit or `replace` journal still at `installed` owes its entry drop,
+   as does a promotion still at `stamp` (R6-8). */
+async function absorbJournal(
+  root: string,
+  journal: TakeJournal | RestoreTakeJournal,
+): Promise<TakeJournalSuperseded[]> {
   const owed = await pathsStartingWith(root, discardPrefix(journal.chapter.slug, journal.jid));
-  return [
-    ...journal.supersedes,
-    { jid: journal.jid, discards: owed.map((p) => basename(p)), dropEntry: journal.phase === 'installed' },
-  ];
+  const chain = isCommitShaped(journal) ? journal.supersedes : [];
+  const dropEntry =
+    journal.op === 'restore'
+      ? journal.promotion && journal.phase === 'stamp'
+      : journal.phase === 'installed';
+  return [...chain, { jid: journal.jid, discards: owed.map((p) => basename(p)), dropEntry }];
 }
 
 /* Replay `slug`'s leftover journals until the slug settles (R10-3): a rolled-back

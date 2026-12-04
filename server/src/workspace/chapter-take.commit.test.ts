@@ -507,21 +507,64 @@ describe('commitTake - what becomes previous', () => {
     expect(json(book, `${SLUG}.previous.segments.json`).takeId).toBe(B);
   });
 
-  it('no live audio and a previous take present: the promoted previous take is preserved again (R3-5)', async () => {
+  it('interim only-copy rule removed: no live audio and a previous take present is promoted at step 0, then preserved normally (R3-5)', async () => {
     const book = await seedBook({ live: null });
     const before = snapshot(book.audio);
     /* A live segments file with no audio is not a take; it must not displace the previous one. */
     writeFileSync(join(book.audio, `${SLUG}.segments.json`), JSON.stringify(segmentsFile(LIVE_AT, 20, B)));
     const staged = await stage(book);
+    let journal: Record<string, unknown> | undefined;
+    faults.rename = (from, to) => {
+      if (!journal && isStep5(from, to)) {
+        const [name] = names(book.audio, '.take-journal.').filter((n) => !n.includes('.tmp-'));
+        journal = json(book, name);
+      }
+      return undefined;
+    };
 
     await commit(book, staged);
 
+    expect(journal).toMatchObject({ liveTakeId: A, prevTakeId: null, keepPrevious: false, preserved: true });
     const after = snapshot(book.audio);
     for (const suffix of ['mp3', ...SIDECARS]) {
       expect(after[`${SLUG}.previous.${suffix}`], suffix).toBe(before[`${SLUG}.previous.${suffix}`]);
     }
     expect(json(book, `${SLUG}.segments.json`).takeId).toBe(staged.takeId);
     expect(names(book.audio, '.discard-')).toEqual([]);
+  });
+
+  /* The one way left to reach step 4 with no live audio beside a previous take:
+     a superseded journal stops step 0's promotion, and the live audio was removed
+     from outside. Step 4 has no branch for it any more. */
+  it('interim only-copy rule removed: step 4 itself no longer keeps the previous take when there is no live audio', async () => {
+    const book = await seedBook();
+    const first = await stage(book);
+    faults.stamp = Object.assign(new Error('injected EACCES'), { code: 'EACCES' });
+    await expect(commit(book, first)).rejects.toMatchObject({ code: 'EACCES' });
+    rmSync(join(book.audio, `${SLUG}.mp3`));
+    const staged = await stage(book);
+    let journal: Record<string, unknown> | undefined;
+    faults.rename = (from, to) => {
+      if (!journal && from.includes('.next-') && !from.includes('.tmp-') && !to.includes('.next-')) {
+        journal = names(book.audio, '.take-journal.')
+          .filter((n) => !n.includes('.tmp-'))
+          .map((n) => json(book, n))
+          .find((j) => j.newTakeId === staged.takeId);
+      }
+      return undefined;
+    };
+
+    await expect(commit(book, staged)).rejects.toMatchObject({ code: 'EACCES' });
+
+    expect(journal).toMatchObject({
+      liveTakeId: null,
+      prevTakeId: B,
+      keepPrevious: false,
+      preserved: false,
+      entry: null,
+    });
+    expect(names(book.audio, '.previous.')).toEqual([]);
+    expect(json(book, `${SLUG}.segments.json`).takeId).toBe(staged.takeId);
   });
 
   it('journals the review inputs, the entry stamps and every present part with its size before it moves anything', async () => {
