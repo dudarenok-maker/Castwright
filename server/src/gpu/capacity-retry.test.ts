@@ -1402,6 +1402,8 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     kokoroPreload: boolean;
     generationActive: boolean;
     engine?: string;
+    isRenderSynth?: boolean;
+    repairOnly?: boolean;
   }): Promise<string> {
     setProbeSidecarHealthProvider(async () => opts.health);
     const err = await withCapacityRetry(async () => noCapacityResponse(6_144, 'cuda:0'), {
@@ -1413,6 +1415,8 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
       evictIdleTts: async () => false,
       isKokoroPreloadOn: () => opts.kokoroPreload,
       isGenerationKnownActive: () => opts.generationActive,
+      ...(opts.isRenderSynth ? { isRenderSynth: true } : {}),
+      ...(opts.repairOnly ? { isRepairOnlyKnownActive: () => true } : {}),
       pollMs: 0,
       maxAttempts: 2,
     }).catch((e: unknown) => e);
@@ -1449,7 +1453,7 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     expect(msg).toContain('free VRAM or attach a second GPU');
   });
 
-  it('#5000: a refused Coqui op is never told to stop Coqui — wait only', async () => {
+  it('#5000: a refused Coqui op is never told to stop Coqui and is told to wait if it is busy', async () => {
     const msg = await giveUpMessage({
       health: { modelLoaded: true, devices: { coqui: 'cuda' } },
       kokoroPreload: false,
@@ -1472,6 +1476,21 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     expect(msg).not.toContain('Stop Coqui XTTS');
     expect(msg).toContain('free graphics memory used by other programs');
     expect(msg).toContain('attach a second GPU');
+  });
+
+  it('#5000: a Coqui splice/QA repair refused for memory is not told to wait for itself', async () => {
+    const msg = await giveUpMessage({
+      health: { modelLoaded: true, devices: { coqui: 'cuda' } },
+      kokoroPreload: false,
+      generationActive: true,
+      engine: 'coqui',
+      isRenderSynth: true,
+      repairOnly: true,
+    });
+    expect(msg).toContain('Coqui XTTS is loaded');
+    expect(msg).not.toContain('repair is in progress');
+    expect(msg).not.toContain('Stop Coqui XTTS');
+    expect(msg).toContain('free graphics memory used by other programs');
   });
 
   it('keeps the Preload Kokoro remedy when the setting really is on', async () => {

@@ -19,7 +19,10 @@
    a refusal is still reachable while Coqui is in use or was used in the last
    30 seconds, and the user then got no actionable line. While a render or
    repair is in flight the remedy is to wait, so nobody is told to stop a live
-   render.
+   render — except when the refused op is itself that render's or repair's own
+   Coqui synth (a splice, QA repair or render line): there is nothing else to
+   wait for, so it gets the Coqui-op wording above. A Coqui audition during a
+   render keeps the wait.
 
    Kokoro stays listed (but see the render-in-flight rule below). It has a Stop pill reachable wherever it's resident
    (the top bar / global TTS notice banner —
@@ -93,13 +96,17 @@ export interface VramBlockerHealth {
   repairOnly?: boolean;
   /** #4066 — the blocked op is that render's own synth call, so the render is
       the one asking for capacity and is never named as what holds the Qwen
-      model. Kokoro and Coqui still get the wait remedy during a render. */
+      model. Kokoro still gets the wait remedy during a render, and so does Coqui
+      unless the op is itself a Coqui one (see `blockedEngine`). */
   blockedOpIsRender?: boolean;
   /** #5000 — the engine of the refused op. When it is 'coqui', Stop Coqui is
       never advised: the sidecar's own eviction leaves Coqui out for a Coqui op
       (it would unload the model that op is about to reload), so the remedy is
       to wait if it is busy, otherwise to free memory used by other programs
-      or attach a second GPU. */
+      or attach a second GPU. While a render or repair is in flight a Coqui op
+      that is NOT itself that render/repair (an audition) still gets the
+      render/repair wait; the render's or repair's own Coqui synth
+      (`blockedOpIsRender`) does not, since it would be told to wait for itself. */
   blockedEngine?: string;
   /** #4533 — a voice design is in flight, so the lever held the standard Qwen
       base back for it. */
@@ -116,14 +123,16 @@ const RENDER_WAIT =
 export function describeVramBlockers(health: VramBlockerHealth): VramBlocker[] {
   const out: VramBlocker[] = [];
   const inUseWait = health.repairOnly ? REPAIR_WAIT : RENDER_WAIT;
+  const coquiOp = health.blockedEngine === 'coqui';
   if (health.coquiLoaded && health.coquiDevice !== 'cpu') {
     out.push({
       model: 'Coqui XTTS',
-      remedy: health.generationActive
-        ? inUseWait
-        : health.blockedEngine === 'coqui'
-          ? 'If it is busy, wait for it to finish; otherwise free graphics memory used by other programs, or attach a second GPU.'
-          : 'If it is busy, wait for it to finish; otherwise press "Stop Coqui XTTS" in the "Voice engines loaded" row under the top bar.',
+      remedy:
+        health.generationActive && !(coquiOp && health.blockedOpIsRender)
+          ? inUseWait
+          : coquiOp
+            ? 'If it is busy, wait for it to finish; otherwise free graphics memory used by other programs, or attach a second GPU.'
+            : 'If it is busy, wait for it to finish; otherwise press "Stop Coqui XTTS" in the "Voice engines loaded" row under the top bar.',
     });
   }
   if (health.kokoroLoaded && health.kokoroDevice !== 'cpu') {

@@ -32,13 +32,38 @@ describe('describeVramBlockers', () => {
     expect(describeVramBlockers({ coquiLoaded: true, coquiDevice: 'cuda' }).map((b) => b.model)).toEqual(['Coqui XTTS']);
   });
 
-  it('#5000: when the blocked op is itself Coqui the remedy is wait-only, no Stop', () => {
+  it('#5000: when the blocked op is itself Coqui the remedy is wait-if-busy or free memory, no Stop', () => {
     const out = describeVramBlockers({ coquiLoaded: true, blockedEngine: 'coqui' });
     expect(out).toHaveLength(1);
     expect(out[0].model).toBe('Coqui XTTS');
     expect(out[0].remedy).not.toContain('Stop');
     expect(out[0].remedy).toContain('wait for it to finish');
     expect(describeVramBlockers({ coquiLoaded: true, blockedEngine: 'qwen' })[0].remedy).toContain('Stop Coqui XTTS');
+  });
+
+  it('#5000: a Coqui op that is itself the render/repair is not told to wait for itself', () => {
+    const out = describeVramBlockers({
+      coquiLoaded: true,
+      coquiDevice: 'cuda',
+      blockedEngine: 'coqui',
+      generationActive: true,
+      repairOnly: true,
+      blockedOpIsRender: true,
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0].remedy).toContain('free graphics memory used by other programs');
+    expect(out[0].remedy).not.toContain('repair is in progress');
+    expect(out[0].remedy).not.toContain('Stop');
+  });
+
+  it('#5000: a Coqui audition during a render still gets the render-wait wording', () => {
+    const out = describeVramBlockers({
+      coquiLoaded: true,
+      blockedEngine: 'coqui',
+      generationActive: true,
+      blockedOpIsRender: false,
+    });
+    expect(out[0].remedy).toMatch(/wait for the render to finish, or pause it/);
   });
 
   it('#5000: does not name Coqui when it is not loaded', () => {
