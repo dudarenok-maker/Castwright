@@ -119,7 +119,7 @@ function attemptKey(endpointId: string, model: string | undefined): string {
   return `${endpointId}::${model ?? ''}`;
 }
 
-/* #5026 — module-level, keyed by attemptKey(endpoint, model) plus the resolved unload URL, so it outlasts one admission. `until` is when the
+/* #5026 — module-level, keyed by attemptKey(endpoint, model), the resolved unload URL and an 8-hex sha256 fingerprint of the stored API key (never the key), so it outlasts one admission. `until` is when the
    current pause ends; `failUntil` / `failLen` are the end and length of the last failure's pause: the streak the next
    failure doubles. The entry outlives `until` by ENDPOINT_UNLOAD_PAUSE_RESET_MS. */
 const unloadPauses = new Map<string, { until: number; failUntil: number; failLen: number }>();
