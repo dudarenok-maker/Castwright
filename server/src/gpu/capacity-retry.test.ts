@@ -1493,6 +1493,18 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     expect(msg).toContain('free graphics memory used by other programs');
   });
 
+  it('#5162: a splice/QA repair refused for memory with Kokoro on the GPU names Stop Kokoro, not a wait for itself', async () => {
+    const msg = await giveUpMessage({
+      health: { kokoroLoaded: true, devices: { kokoro: 'cuda' } },
+      kokoroPreload: false,
+      generationActive: true,
+      isRenderSynth: true,
+      repairOnly: true,
+    });
+    expect(msg).toMatch(/Kokoro is loaded — Press "Stop Kokoro"/);
+    expect(msg).not.toContain('repair is in progress');
+  });
+
   it('keeps the Preload Kokoro remedy when the setting really is on', async () => {
     const msg = await giveUpMessage({
       health: { kokoroLoaded: true, devices: { kokoro: 'cuda' } },

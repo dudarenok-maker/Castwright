@@ -151,6 +151,21 @@ describe('describeVramBlockers', () => {
     expect(out[0].remedy).toMatch(/wait for the render to finish, or pause it/);
   });
 
+  it('#5162: a splice/QA repair whose own synth is refused names Kokoro and its remedy, not a wait for itself', () => {
+    const own = { kokoroLoaded: true, kokoroDevice: 'cuda', generationActive: true, repairOnly: true, blockedOpIsRender: true };
+    for (const kokoroPreload of [false, undefined]) {
+      const out = describeVramBlockers({ ...own, kokoroPreload });
+      expect(out).toHaveLength(1);
+      expect(out[0].model).toBe('Kokoro');
+      expect(out[0].remedy).toBe('Press "Stop Kokoro" in the "Voice engines loaded" row under the top bar.');
+      expect(out[0].remedy).not.toContain('repair is in progress');
+    }
+    expect(describeVramBlockers({ ...own, kokoroPreload: true })[0].remedy).toBe(
+      'Turn off "Preload Kokoro at startup" in settings.',
+    );
+    expect(describeVramBlockers({ ...own, kokoroDevice: 'cpu' })).toEqual([]);
+  });
+
   it('#5000: lists Coqui first, then Kokoro, when both are resident', () => {
     const out = describeVramBlockers({ coquiLoaded: true, kokoroLoaded: true });
     expect(out.map((b) => b.model)).toEqual(['Coqui XTTS', 'Kokoro']);

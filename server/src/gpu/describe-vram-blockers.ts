@@ -24,7 +24,17 @@
    wait for, so it gets the Coqui-op wording above. A Coqui audition during a
    render keeps the wait.
 
-   Kokoro stays listed (but see the render-in-flight rule below). It has a Stop pill reachable wherever it's resident
+   Kokoro stays listed. While a render or repair is in flight its remedy is to
+   wait, with one exception (#5162, owner decision): when a splice or QA repair
+   is the only thing in flight and the refused op is that repair's own synth,
+   the message is shown after the repair has failed, so Kokoro gets the same
+   remedy as when nothing is in flight. A chapter render's own synth keeps the
+   wait (#4079): the render goes on to further lines and may reload Kokoro as a
+   fallback. Known residue: a Listen-row QA repair can run during a render and
+   reads as repair-only in the render's chapter gap (./evict-idle-tts.ts), so
+   there the new remedy may advise Stop Kokoro while the render is between
+   chapters; Kokoro reloads on its next fallback line, which #4079 accepted.
+   It has a Stop pill reachable wherever it's resident
    (the top bar / global TTS notice banner —
    src/components/tts-notice-banner.tsx). When the "Preload Kokoro at startup"
    setting is ON, stopping it only frees the VRAM until the sidecar next
@@ -92,13 +102,16 @@ export interface VramBlockerHealth {
       declined and a resident standard Qwen model is in use by it. */
   generationActive?: boolean;
   /** #4075 — the only thing in flight is a splice or QA repair, not a chapter
-      render. It cannot be paused, so the remedy is to wait. Only read
-      alongside `generationActive`. */
+      render. It cannot be paused, so the remedy for what it may be using is to
+      wait (for Coqui and Kokoro, see `blockedOpIsRender` for the refused op
+      being the repair's own synth). Only read alongside `generationActive`. */
   repairOnly?: boolean;
   /** #4066 — the blocked op is that render's own synth call, so the render is
       the one asking for capacity and is never named as what holds the Qwen
-      model. Kokoro still gets the wait remedy during a render, and so does Coqui
-      unless the op is itself a Coqui one (see `blockedEngine`). */
+      model. Kokoro still gets the wait remedy during a render, except when
+      `repairOnly` is also set (#5162: the repair's own synth has failed, so
+      there is nothing to wait for). Coqui gets the wait remedy unless the op is
+      itself a Coqui one (see `blockedEngine`). */
   blockedOpIsRender?: boolean;
   /** #5000 — the engine of the refused op. When it is 'coqui', Stop Coqui is
       never advised: the sidecar's own eviction leaves Coqui out for a Coqui op
@@ -140,12 +153,16 @@ export function describeVramBlockers(health: VramBlockerHealth): VramBlocker[] {
     out.push({
       model: 'Kokoro',
       /* During a render, Stop would kill a Kokoro fallback line in flight —
-         the same "never advise a destructive action" rule as Coqui above. */
-      remedy: health.generationActive
-        ? inUseWait
-        : health.kokoroPreload
-          ? 'Turn off "Preload Kokoro at startup" in settings.'
-          : 'Press "Stop Kokoro" in the "Voice engines loaded" row under the top bar.',
+         the same "never advise a destructive action" rule as Coqui above.
+         Exception (#5162): a splice/QA repair's own refused synth, with nothing
+         else known in flight, must not be told to wait for itself (see the
+         header for the chapter-gap residue). */
+      remedy:
+        health.generationActive && !(health.repairOnly && health.blockedOpIsRender)
+          ? inUseWait
+          : health.kokoroPreload
+            ? 'Turn off "Preload Kokoro at startup" in settings.'
+            : 'Press "Stop Kokoro" in the "Voice engines loaded" row under the top bar.',
     });
   }
   if (health.generationActive && !health.blockedOpIsRender && (health.qwenLoaded || health.qwenBase17Loaded)) {
