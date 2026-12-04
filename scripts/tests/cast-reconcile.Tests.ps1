@@ -228,3 +228,50 @@ Describe 'Resolve-WorkspaceDir' {
         Resolve-Under @{ Override = $script:fromEnv } | Should -Be (Resolve-Path $script:fromEnv).Path
     }
 }
+
+# Windows PowerShell 5.1 -- the engine `npm run reconcile-cast` runs -- decodes a
+# BOM-less file as ANSI unless told otherwise, and Node writes user-settings.json
+# and reads server\.env as BOM-less UTF-8. pwsh 7 (CI, and what test:scripts
+# prefers) defaults to UTF-8, so only the static pin below can go red there; the
+# behavioural case needs powershell.exe and so runs on a Windows box only.
+Describe 'UTF-8 reads for non-ASCII workspace paths' {
+    BeforeAll {
+        $script:libDir = Join-Path $PSScriptRoot '..\lib'
+        $script:scriptsDir = Join-Path $PSScriptRoot '..'
+        # Built from code points so this file stays ASCII (ps-ascii-scan).
+        $script:folderName = 'Audio' + [char]0x0410 + 'u' + [char]0x00FC
+    }
+
+    It 'passes -Encoding UTF8 to every Get-Content in the reconcile module and script' {
+        foreach ($f in @('lib\cast-reconcile.psm1', 'reconcile-broken-cast.ps1')) {
+            $lines = Get-Content (Join-Path $script:scriptsDir $f) | Where-Object { $_ -match '^\s*[^#\s].*\bGet-Content\b' }
+            $lines | Should -Not -BeNullOrEmpty
+            foreach ($line in $lines) { $line | Should -Match '-Encoding\s+UTF8' }
+        }
+    }
+
+    It 'resolves a BOM-less UTF-8 saved folder with non-ASCII characters under Windows PowerShell 5.1' -Skip:(-not (Get-Command powershell.exe -ErrorAction SilentlyContinue)) {
+        $root = Join-Path ([System.IO.Path]::GetTempPath()) "castws-utf8-$([Guid]::NewGuid())"
+        try {
+            $target = Join-Path $root $script:folderName
+            New-Item -ItemType Directory -Path (Join-Path $root 'repo\server') -Force | Out-Null
+            New-Item -ItemType Directory -Path $target -Force | Out-Null
+            $settings = Join-Path $root 'settings.json'
+            $json = (@{ workspaceDirOverride = $target } | ConvertTo-Json)
+            [System.IO.File]::WriteAllText($settings, $json, (New-Object System.Text.UTF8Encoding($false)))
+            $out = Join-Path $root 'out.txt'
+            $child = Join-Path $root 'child.ps1'
+            @'
+param($Module, $Repo, $Settings, $Out)
+Import-Module $Module -Force
+$r = Resolve-WorkspaceDir -RepoRoot $Repo -UserSettingsFile $Settings -HomeDir $Repo
+[System.IO.File]::WriteAllText($Out, $r, (New-Object System.Text.UTF8Encoding($false)))
+'@ | Set-Content -Path $child -Encoding ASCII
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $child (Join-Path $script:libDir 'cast-reconcile.psm1') (Join-Path $root 'repo') $settings $out
+            $got = [System.IO.File]::ReadAllText($out, [System.Text.Encoding]::UTF8)
+            $got | Should -Be (Resolve-Path -LiteralPath $target).Path
+        } finally {
+            Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}

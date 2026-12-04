@@ -37,7 +37,7 @@ function Get-CastReconciliationSummary {
 
     if (Test-Path $statePath) {
         try {
-            $state = Get-Content $statePath -Raw | ConvertFrom-Json
+            $state = Get-Content $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
             $result.BookId       = $state.bookId
             $result.ManuscriptId = $state.manuscriptId
             $result.Title        = $state.title
@@ -49,7 +49,7 @@ function Get-CastReconciliationSummary {
 
     if (Test-Path $castPath) {
         try {
-            $cast = Get-Content $castPath -Raw | ConvertFrom-Json
+            $cast = Get-Content $castPath -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($cast.characters) {
                 $result.CastCharacterCount = @($cast.characters).Count
                 $result.CastCharacterIds   = @($cast.characters | ForEach-Object { $_.id })
@@ -59,7 +59,7 @@ function Get-CastReconciliationSummary {
 
     if (Test-Path $editsPath) {
         try {
-            $edits = Get-Content $editsPath -Raw | ConvertFrom-Json
+            $edits = Get-Content $editsPath -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($edits.sentences) {
                 $sentences = @($edits.sentences)
                 $result.EditsSentenceCount = $sentences.Count
@@ -156,7 +156,7 @@ function Resolve-WorkspaceDir {
         param([string] $File)
         if (-not (Test-Path $File)) { return $null }
         try {
-            $parsed = Get-Content $File -Raw | ConvertFrom-Json
+            $parsed = Get-Content $File -Raw -Encoding UTF8 | ConvertFrom-Json
             $value = "$($parsed.workspaceDirOverride)".Trim()
             if ($value) { return $value }
         } catch { }
@@ -173,7 +173,7 @@ function Resolve-WorkspaceDir {
 
     $envFile = Join-Path $serverDir '.env'
     if (Test-Path $envFile) {
-        $envVal = Get-Content $envFile | Where-Object { $_ -match '^\s*WORKSPACE_DIR\s*=' }
+        $envVal = Get-Content $envFile -Encoding UTF8 | Where-Object { $_ -match '^\s*WORKSPACE_DIR\s*=' }
         if ($envVal) {
             $val = ($envVal -replace '^\s*WORKSPACE_DIR\s*=\s*', '').Trim()
             if ($val) { return (& $resolveAgainstServer $val) }

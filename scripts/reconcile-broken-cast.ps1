@@ -50,7 +50,7 @@ function Find-BookDir {
                 $statePath = Join-Path $title.FullName '.audiobook\state.json'
                 if (-not (Test-Path $statePath)) { continue }
                 try {
-                    $state = Get-Content $statePath -Raw | ConvertFrom-Json
+                    $state = Get-Content $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
                     if ($state.bookId -eq $TargetBookId) {
                         return $title.FullName
                     }
