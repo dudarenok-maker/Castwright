@@ -35,9 +35,11 @@ function refusalOf(err: unknown): TakeEntryRefusal {
 }
 
 /** `reconcileSlug` for a route: a failure is thrown as a `TakeEntryRefusal`. */
-export async function reconcileSlugForEntry(...args: Parameters<typeof reconcileSlug>): Promise<void> {
+export async function reconcileSlugForEntry(
+  ...args: Parameters<typeof reconcileSlug>
+): ReturnType<typeof reconcileSlug> {
   try {
-    await reconcileSlug(...args);
+    return await reconcileSlug(...args);
   } catch (err) {
     console.warn(`[take] ${args[1]}: the chapter's take could not be settled:`, err);
     throw refusalOf(err);

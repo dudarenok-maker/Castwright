@@ -544,6 +544,20 @@ describe('POST …/revisions/:revisionId/reject', () => {
     expect(disk().rev).toBe(3);
   });
 
+  /* PR #5220: the entry's promotion has already brought the previous take back,
+     which is what Reject asks for; answering no_previous_audio would report a
+     failure over a restore that happened. */
+  it('an unstamped entry over a lost live take: the promotion restores the previous take and `rejected` is recorded', async () => {
+    writeFileSync(prev(), 'PREV');
+    seed([entry(1, 'r1')]);
+    const res = await reject('r1');
+    expect(res.status).toBe(200);
+    expect(res.body.timeline['1']).toMatchObject([{ id: 'r1', eventKind: 'rejected' }]);
+    expect(readFileSync(live(), 'utf8')).toBe('PREV');
+    expect(existsSync(prev())).toBe(false);
+    expect(disk().pending).toEqual([]);
+  });
+
   it('409 no_previous_audio when nothing is preserved; JSON untouched', async () => {
     writeFileSync(live(), 'LIVE');
     seed([entry(1, 'r1')]);
@@ -914,7 +928,8 @@ describe('lazy migration at Accept / Reject (#4339)', () => {
   });
 
   /* R3-5 (#4321): the migration promotes and stamps, so the reject's own restore
-     finds no previous take. */
+     finds no previous take; the take is back all the same, so `rejected` is
+     recorded (PR #5220). */
   it('Reject in the orphan-segments shape (no live audio): the migration restores the previous take and stamps it', async () => {
     patchChapter({ audioRenderedAt: 'T-A', duration: '0:12', audioQa: { score: 0.9 } });
     writeFileSync(seg(), JSON.stringify({ durationSec: 20, synthesizedAt: 'T-B' }));
@@ -924,7 +939,8 @@ describe('lazy migration at Accept / Reject (#4339)', () => {
 
     const res = await reject('r1');
 
-    expect(res.status).toBe(409);
+    expect(res.status).toBe(200);
+    expect(res.body.timeline['1']).toMatchObject([{ id: 'r1', eventKind: 'rejected' }]);
     expect(JSON.parse(readFileSync(seg(), 'utf8')).synthesizedAt).toBe('T-A');
     expect(chapterNow()).toMatchObject({ audioRenderedAt: 'T-A', duration: '00:12' });
   });

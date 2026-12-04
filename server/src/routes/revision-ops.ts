@@ -122,10 +122,10 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/reject', async (req: Requ
          No re-stamp (`restamp: false`): the restore stamps the take it brings
          back. A failure answers `TakeEntryRefusal`'s fixed text (never the fs
          error's own path-bearing message). */
-      await reconcileSlugForEntry(handle, begin.chapter.slug, { restamp: false });
+      const { promoted } = await reconcileSlugForEntry(handle, begin.chapter.slug, { restamp: false });
       let result: Awaited<ReturnType<typeof rejectTake>>;
       try {
-        result = await rejectTake(handle, begin.chapter.slug, begin.entry);
+        result = await rejectTake(handle, begin.chapter.slug, begin.entry, { promoted });
       } catch (err) {
         console.warn(`[revision-ops] reject ${revisionId}: the take could not be rejected:`, err);
         /* A quick op's failed record step: a parked stamp or the JSON write. */

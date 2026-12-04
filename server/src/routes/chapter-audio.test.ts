@@ -720,13 +720,13 @@ describe('chapter-audio router', () => {
         });
 
         /* R3-5 (#4321): the migration promotes and stamps the previous take, so
-           the route's own restore finds none. */
+           the route's own restore finds none; the take is restored all the same,
+           so the answer is the restore's success (PR #5220). */
         it('orphan-segments shape (no live audio): the migration restores the previous take and stamps it', async () => {
           resetAudio(); writePreviousMp3(); writePreviousSegments();
           writeFileSync(liveSegs(), JSON.stringify({ durationSec: 20, synthesizedAt: 'T-B', modelKey: 'm-b' }));
           const res = await request(app).post(RU());
-          expect(res.status).toBe(404);
-          expect(res.body.error).toBe('no_previous_audio');
+          expect(res.status).toBe(204);
           expect(existsSync(join(audioRoot, `${SLUG}.mp3`))).toBe(true);
           expect(chapterNow().audioRenderedAt).toBe(JSON.parse(readFileSync(liveSegs(), 'utf8')).synthesizedAt);
         });

@@ -452,7 +452,7 @@ describe('the sweep, through reconcileSlug', () => {
     put(book, `${SLUG}.discard-${JID}.prev.mp3`, `${SLUG}.mp3.stale`, `${SLUG}.next-${ID}.mp3`);
     faults.rename = (from) => (from.endsWith('.prev.mp3') ? fsError('EXDEV') : undefined);
 
-    await expect(reconcile(book)).resolves.toBeUndefined();
+    await expect(reconcile(book)).resolves.toEqual({ promoted: false });
 
     expect(has(book, `${SLUG}.discard-${JID}.prev.mp3`)).toBe(true);
     expect(has(book, `${SLUG}.next-${ID}.mp3`)).toBe(false);

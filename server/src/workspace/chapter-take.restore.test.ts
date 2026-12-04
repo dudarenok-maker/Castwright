@@ -621,7 +621,7 @@ describe('restoreTake over a previous take whose segments file is unparseable', 
     pend(book, pendingEntry());
     await expect(rejectWith(book, pendingEntry())).resolves.toMatchObject({ kind: 'rejected' });
     expectRejected(book);
-    await expect(reconcile(book)).resolves.toBeUndefined();
+    await expect(reconcile(book)).resolves.toEqual({ promoted: false });
     expect(journalNames(book)).toEqual([]);
   });
 
@@ -631,7 +631,7 @@ describe('restoreTake over a previous take whose segments file is unparseable', 
     faults.stamp = error;
     await expect(restore(book)).rejects.toBe(error);
     faults.stamp = null;
-    await expect(reconcile(book)).resolves.toBeUndefined();
+    await expect(reconcile(book)).resolves.toEqual({ promoted: false });
     expect(journalNames(book)).toEqual([]);
   });
 });

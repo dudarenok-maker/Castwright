@@ -1332,12 +1332,16 @@ async function segmentsDescribeLiveAudio(
 
     A failed step-5 `state.json` write is logged and swallowed (spec State-write
     table); every other error propagates: the route entry points curate them,
-    the fsck logs them. */
+    the fsck logs them.
+
+    Answers `{ promoted }`: step 6's promotion restored the previous take. An
+    entry point that was about to restore it itself (Reject, restore-unrecorded)
+    then has nothing left to restore, and reports the restore that happened. */
 export async function reconcileSlug(
   handle: AnyBookHandle,
   slug: string,
   opts: { restamp?: boolean; migrate?: boolean; promote?: boolean; listing?: TakeJournalListing } = {},
-): Promise<void> {
+): Promise<{ promoted: boolean }> {
   assertHeld(handle, 'reconcileSlug');
   let listing = opts.listing ?? (await listTakeJournals(handle));
   let replayed = await replaySlugJournals(handle, slug, listing);
@@ -1348,9 +1352,11 @@ export async function reconcileSlug(
     replayed = await replaySlugJournals(handle, slug, listing);
   }
   if (replayed.result === 'parked') throw replayed.error;
-  if (opts.migrate === false) return;
+  if (opts.migrate === false) return { promoted: false };
   await sweepSlug(handle, slug, listing);
-  await migrateAndRestamp(handle, slug, opts.restamp !== false, ensureTakeIdentity, opts.promote !== false);
+  return {
+    promoted: await migrateAndRestamp(handle, slug, opts.restamp !== false, ensureTakeIdentity, opts.promote !== false),
+  };
 }
 
 /* §6.1 step 6, R3-5's promotion (§4.2), for a slug with no live audio and a
@@ -1360,13 +1366,14 @@ export async function reconcileSlug(
    (OD6). A slug a journal names is left untouched. A slug `state.json` does not
    list keeps its previous take: nothing says whether it is excluded. With no
    previous take the orphan live sidecars are still quarantined (§4.2: the
-   chapter reads unrendered), and nothing else moves. */
-async function settleNoLiveTake(handle: AnyBookHandle, slug: string): Promise<void> {
+   chapter reads unrendered), and nothing else moves. `true` when the previous
+   take was promoted. */
+async function settleNoLiveTake(handle: AnyBookHandle, slug: string): Promise<boolean> {
   const root = audioDir(handle.bookDir);
   /* A book with no audio folder has no takes, and no journal, to settle. */
-  if (!existsSync(root)) return;
+  if (!existsSync(root)) return false;
   /* On disk: commit step 0 gets here past a journal it is about to supersede. */
-  if ((await readdir(root)).some((name) => namesSlugJournal(name, slug))) return;
+  if ((await readdir(root)).some((name) => namesSlugJournal(name, slug))) return false;
   const pathsOf = async (role: 'live' | 'previous') =>
     (await probeSlugParts(root, slug, role)).map((ref) => slugPartPath(root, slug, role, ref));
   if (findPreviousAudio(root, slug) === null) {
@@ -1374,7 +1381,7 @@ async function settleNoLiveTake(handle: AnyBookHandle, slug: string): Promise<vo
     if (stray.length > 0) {
       await quarantineToOrphaned(handle, stray, `step 6: ${slug} has live sidecars and no live audio`);
     }
-    return;
+    return false;
   }
   /* Read before anything moves: an unreadable state moves nothing. */
   const state = await readBookStateOrThrow(handle.bookDir);
@@ -1383,39 +1390,37 @@ async function settleNoLiveTake(handle: AnyBookHandle, slug: string): Promise<vo
   if (orphans.length > 0) {
     await quarantineToOrphaned(handle, orphans, `step 6: ${slug} has live sidecars and no live audio`);
   }
-  if (!chapter) return;
+  if (!chapter) return false;
   if (chapter.excluded) {
     await quarantineToOrphaned(handle, await pathsOf('previous'), `step 6: ${slug} is excluded`);
-    return;
+    return false;
   }
-  await restoreTake(handle, slug, { promotion: true });
+  return (await restoreTake(handle, slug, { promotion: true })) === 'restored';
 }
 
 /* `reconcileSlug` after its replay: §6.1 steps 1-6. `identity` is step 4,
-   which commit step 0 runs without letting it fail the commit. */
+   which commit step 0 runs without letting it fail the commit. `true` when
+   step 6 promoted the previous take. */
 async function migrateAndRestamp(
   handle: AnyBookHandle,
   slug: string,
   restamp: boolean,
   identity: typeof ensureTakeIdentity,
   promote = true,
-): Promise<void> {
+): Promise<boolean> {
   await migrateSlugFiles(handle, slug);
   const root = audioDir(handle.bookDir);
   let verified: { identity: string; legacy: boolean } | null = null;
   if (restamp && chapterAudioExists(root, slug)) {
     verified = await segmentsDescribeLiveAudio(handle, root, slug);
-    if (!verified) return;
+    if (!verified) return false;
   }
   await identity(handle, slug, {
     mirrorState: restamp,
     ...(verified ? { onlyIfIdentity: verified.identity } : {}),
   });
-  if (!chapterAudioExists(root, slug)) {
-    if (promote) await settleNoLiveTake(handle, slug);
-    return;
-  }
-  if (!restamp) return;
+  if (!chapterAudioExists(root, slug)) return promote ? settleNoLiveTake(handle, slug) : false;
+  if (!restamp) return false;
   try {
     await updateHandleState(handle, async (state) => {
       const idx = state.chapters.findIndex((c) => c.slug === slug);
@@ -1450,6 +1455,7 @@ async function migrateAndRestamp(
        failure above still throws. */
     console.warn(`[take] state.json re-stamp failed for ${slug}:`, err);
   }
+  return false;
 }
 
 /* ------------------------------------------------------------------ *
@@ -2670,7 +2676,9 @@ export type RejectTakeResult =
 
 /** REJECT — the previous take wins (§5.A "Reject", "Retry recognition"), inside
     the caller's `withBookOp` span, over a slug the caller has settled
-    (`reconcileSlug`). `entry` is the pending entry as read BEFORE that. The B
+    (`reconcileSlug`). `entry` is the pending entry as read BEFORE that.
+    `promoted`: that settling promoted the previous take, so the B row has nothing
+    left to restore and records `rejected` for the restore that happened. The B
     row runs `restoreTake` and then records `rejected`; the A row only records,
     its audio step having run already (H17); any other live take moves and
     records nothing. A restore that failed after the previous take became live
@@ -2680,6 +2688,7 @@ export async function rejectTake(
   handle: AnyBookHandle,
   slug: string,
   entry: StoredRevision,
+  { promoted = false }: { promoted?: boolean } = {},
 ): Promise<RejectTakeResult> {
   assertHeld(handle, 'rejectTake');
   const { bookDir } = handle;
@@ -2693,7 +2702,7 @@ export async function rejectTake(
     let restored = false;
     try {
       const outcome = await restoreTake(handle, slug, { promotion: false, onRestored: () => (restored = true) });
-      if (outcome === 'none') return unrecorded('none');
+      if (outcome === 'none' && !promoted) return unrecorded('none');
     } catch (error) {
       if (restored) throw error;
       return { kind: 'restore-failed', error };
