@@ -288,7 +288,8 @@ test('every discovered workspace-locating script uses the shared resolver and ha
       || !/\b(?:resolveWorkspaceRoot|resolveSharedWorkspaceRoot)\(/.test(src)) {
       offenders.push(`${name}: does not import and call the shared resolver`);
     }
-    if (/(['"`])(?:[^'"`]*[\\/])?(?:audiobook-workspace|AudiobookWorkspace)\1/.test(src)) {
+    // quote chars are \u escapes: a literal quote class here desyncs the quote tracking in server/src/spawn-windows-hide.test.ts
+    if (/([\u0027\u0022\u0060])(?:[^\u0027\u0022\u0060]*[\\/])?(?:audiobook-workspace|AudiobookWorkspace)\1/.test(src)) {
       offenders.push(`${name}: hand-rolled audiobook-workspace / AudiobookWorkspace default`);
     }
   }
