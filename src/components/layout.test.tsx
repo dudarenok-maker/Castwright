@@ -7199,6 +7199,19 @@ describe('Layout mounts the Coqui extras notice (#4961)', () => {
   });
 });
 
+/* #2131 — the Whisper pill's "failed to load" state is driven only by this prop.
+   The badge's own tests render it directly, so pin the wiring in the source. */
+describe('Layout wires the ASR load failure into the status pill (#2131)', () => {
+  const source = readFileSync(join(process.cwd(), 'src', 'components', 'layout.tsx'), 'utf8');
+
+  it('renders <AsrStatusBadge> with loadFailed from the hook', () => {
+    const mount = source.indexOf('<AsrStatusBadge');
+    expect(mount, 'Layout must mount AsrStatusBadge').toBeGreaterThan(-1);
+    const props = source.slice(mount, source.indexOf('/>', mount));
+    expect(props).toContain('loadFailed={ttsLifecycle.asr.loadFailedModel != null}');
+  });
+});
+
 /* #4961 N3 — the install runs BEFORE the sidecar starts, so on a view with no book
    a Gemini default has no engine pill and nothing resident: `showTtsControls` is
    false. The extras notice must still mount, or the "installing" line never shows. */

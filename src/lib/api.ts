@@ -7392,6 +7392,9 @@ export interface SidecarHealth {
   asrEnabled?: boolean;
   asrLoaded?: boolean;
   asrDevice?: string | null;
+  /* #2131 — the Whisper model name the running sidecar last failed to load; null when
+     none failed or one is loaded. Absent on an older server or an unreachable probe. */
+  asrLoadFailedModel?: string | null;
   /* #3084 N5 — both are already on the wire (server/src/routes/sidecar-health.ts:540, :548);
      the frontend type simply stopped omitting them. `qwenDeviceKey` is the concrete "cuda:N" a
      resident QwenEngine sits on (null when none is resident, or on an older sidecar);

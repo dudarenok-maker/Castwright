@@ -2077,7 +2077,11 @@ export function Layout() {
           server has ASR enabled (SEG_ASR_ENABLED). No Load/Stop: it loads
           lazily on /transcribe and idle-evicts. */}
       {ttsLifecycle.asr.enabled && (
-        <AsrStatusBadge state={ttsLifecycle.asr.state} device={ttsLifecycle.asr.device} />
+        <AsrStatusBadge
+          state={ttsLifecycle.asr.state}
+          device={ttsLifecycle.asr.device}
+          loadFailed={ttsLifecycle.asr.loadFailedModel != null}
+        />
       )}
     </span>
   ) : null;
