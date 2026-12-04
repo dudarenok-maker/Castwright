@@ -1,0 +1,96 @@
+import json, sys, threading, time, datetime, subprocess, urllib.request, urllib.error
+S = 'C:/Users/dudar/AppData/Local/Temp/open-engine-scratch/claude-4940-20261203-235928/a105'
+SC = 'http://127.0.0.1:9130'; SV = 'http://127.0.0.1:8210'
+BOOK = 'castwright__coalfall-saga__the-coalfall-commission'
+TEXT = 'The commission arrived at Coalfall on a grey morning, sealed in wax the colour of old embers.'
+name = sys.argv[1]
+out = open(f'{S}/{name}-events.txt', 'w', encoding='utf-8')
+lock = threading.Lock()
+def now(): return datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
+def ev(m):
+    with lock:
+        line = f'{now()} {m}'; print(line, flush=True); out.write(line + '\n'); out.flush()
+def req(url, body=None, timeout=600):
+    r = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(r, timeout=timeout) as f: return f.status, f.read()
+    except urllib.error.HTTPError as e: return e.code, e.read()
+def health(): return json.loads(req(SC + '/health', timeout=30)[1])
+def state(h):
+    return {k: h[k] for k in ('kokoro_loaded','qwen_design_resident','qwen_loaded','qwen_base17_loaded','inflight_synth')}
+stop = threading.Event()
+def health_loop():
+    with open(f'{S}/{name}-health.jsonl', 'w') as f:
+        while not stop.is_set():
+            try:
+                t = now(); h = health(); f.write(json.dumps({'sent': t, 'recv': now(), **state(h), 'free_mb': h['gpus'][0]['free_mb'], 'torch_reserved_mb': h['gpus'][0]['torch_reserved_mb']}) + '\n'); f.flush()
+            except Exception as e: f.write(json.dumps({'sent': now(), 'err': str(e)}) + '\n')
+            time.sleep(0.25)
+def smi(args, fn):
+    return subprocess.Popen(['nvidia-smi', *args, '--format=csv', '-lms', '250'], stdout=open(f'{S}/{fn}', 'w'), stderr=subprocess.STDOUT)
+def synth(label):
+    ev(f'{label} kokoro POST /synthesize send'); t = time.perf_counter()
+    c, b = req(SC + '/synthesize', {'engine': 'kokoro', 'model': 'kokoro-v1', 'voice': 'af_bella', 'text': TEXT})
+    ev(f'{label} kokoro POST /synthesize -> HTTP {c}, {len(b)} bytes, latency {time.perf_counter()-t:.2f}s' + ('' if c == 200 else f' body={b[:300]!r}'))
+def design(label, char, persona):
+    ev(f'{label} design POST /api/books/{BOOK}/cast/{char}/design-voice send (preview:true)'); t = time.perf_counter()
+    c, b = req(f'{SV}/api/books/{BOOK}/cast/{char}/design-voice', {'persona': persona, 'sampleVoiceId': f'a105-4940-{label}-{name}', 'modelKey': 'qwen3-tts-0.6b', 'preview': True})
+    ev(f'{label} design -> HTTP {c} after {time.perf_counter()-t:.2f}s body={b[:400].decode("utf-8","replace")}')
+def direct(label, instruct):
+    vid = f'a105-4940-{label}-{name}'
+    ev(f'{label} design POST sidecar /qwen/design-voice voiceId={vid} send'); t = time.perf_counter()
+    c, b = req(SC + '/qwen/design-voice', {'voiceId': vid, 'instruct': instruct})
+    ev(f'{label} design -> HTTP {c}, {len(b)} bytes after {time.perf_counter()-t:.2f}s' + ('' if c == 200 else f' body={b[:400]!r}'))
+def th(fn, *a):
+    x = threading.Thread(target=fn, args=a); x.start(); return x
+def wait_for(pred, label, limit=400):
+    t = time.time()
+    while time.time() - t < limit:
+        h = health()
+        if pred(h): ev(f'{label}: {state(h)}'); return
+        time.sleep(0.2)
+    ev(f'TIMEOUT waiting for {label}'); raise SystemExit(1)
+def prep():
+    c, b = req(SC + '/unload', {'engine': 'qwen'}); ev(f'prep: /unload qwen -> {c}')
+    c, b = req(SC + '/load', {'engine': 'kokoro', 'model': 'kokoro-v1'}); ev(f'prep: /load kokoro -> {c} {b[:200]!r}')
+    wait_for(lambda h: h['kokoro_loaded'] and not h['qwen_design_resident'] and h['inflight_synth'] == 0, 'prep state')
+procs = [smi(['--query-gpu=timestamp,memory.used,utilization.gpu'], f'{name}-gpu.csv'), smi(['--query-compute-apps=timestamp,pid,process_name,used_memory'], f'{name}-apps.csv')]
+hl = th(health_loop)
+try:
+    prep()
+    if name.startswith('overlapdefault'):
+        c, b = req(SC + '/unload', {'engine': 'kokoro'}); ev(f'prep: /unload kokoro -> {c} (so design A passes admission)')
+    time.sleep(3)
+    ready = lambda h: h['qwen_design_resident'] and h['qwen_loaded']
+    if name.startswith('control'):
+        for i in range(3): synth(f'warm{i+1}'); time.sleep(1)
+        for i in range(2):
+            c, b = req(SC + '/unload', {'engine': 'kokoro'}); ev(f'/unload kokoro -> {c}'); time.sleep(2); synth(f'cold{i+1}'); time.sleep(2)
+    elif name.startswith('overlap'):
+        ts = [th(direct, 'A', 'a warm, gentle young woman, mid-paced, with a hint of anxiety')]
+        wait_for(ready, 'design A models loaded')
+        ts.append(th(direct, 'B', 'a gruff, deep-voiced elderly man, slow and deliberate'))
+        time.sleep(1.5)
+        ev(f'state at kokoro send: {state(health())}')
+        ts.append(th(synth, 'K'))
+        for x in ts: x.join()
+        time.sleep(6)
+        ev(f'state after all: {state(health())}')
+    else:
+        a = th(design, 'A', 'wren', 'a warm, gentle young woman, mid-paced, with a hint of anxiety')
+        wait_for(ready, 'design A models loaded')
+        ts = [a]
+        if name.startswith('double'):
+            ts.append(th(design, 'B', 'master-oduvan', 'a gruff, deep-voiced elderly man, slow and deliberate'))
+            time.sleep(1.5)
+        else:
+            time.sleep(1.0)
+        ev(f'state at kokoro send: {state(health())}')
+        ts.append(th(synth, 'K'))
+        for x in ts: x.join()
+        time.sleep(6)
+        ev(f'state after all: {state(health())}')
+finally:
+    stop.set(); hl.join()
+    for p in procs: p.terminate()
+    ev('probe done')

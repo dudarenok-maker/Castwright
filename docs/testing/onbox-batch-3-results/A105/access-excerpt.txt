@@ -1,0 +1,21 @@
+# logs/tts.log (uvicorn access lines, no timestamps), POSTs for this run, in file order. line-range xN path status port
+8639-8640   single: prep /unload, /load
+8654-8658   x2  /qwen/design-voice 503   port=65241   (server route, A, Kokoro still resident)
+8662        x1  /unload 200
+8983        x1  /synthesize 200          (probe K)
+9072        x1  /qwen/design-voice 200   port=65241   (A)
+9101-9102   double: prep /unload, /load
+9117-9121   x2  /qwen/design-voice 503   port=54759   (server route, A)
+9125        x1  /unload 200
+9371        x1  /synthesize 200          (probe K)
+9456        x1  /qwen/design-voice 200   port=54759   (A)
+9460-10126  x65 /qwen/design-voice 503   port=54759   (server route, B, after A finished)
+10130-10131 x2  /unload 200
+10361       x1  /qwen/design-voice 200   port=54759   (B)
+10407       x1  /qwen/design-voice 503   port=51683   (direct-first-refused: Kokoro resident)
+13753       x1  /qwen/design-voice 503   port=55046   (overlapdefault: B while A forwards)
+13843       x1  /synthesize 200          (probe K)
+13939       x1  /qwen/design-voice 200   port=51595   (overlapdefault: A)
+14376       x1  /synthesize 200          (probe K, overlap-admoff)
+14465       x1  /qwen/design-voice 200   port=65062   (overlap-admoff: A)
+14596       x1  /qwen/design-voice 200   port=65258   (overlap-admoff: B)
