@@ -11,7 +11,6 @@
 $ErrorActionPreference = "Stop"
 
 Import-Module (Join-Path $PSScriptRoot "lib\log-utils.psm1") -Force
-Import-Module (Join-Path $PSScriptRoot "lib\vite-lock.psm1") -Force
 
 # --- Layout ---------------------------------------------------------------
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
@@ -132,16 +131,16 @@ function Get-ServedHealth($port, $useHttps) {
     } catch { return $null }
 }
 
+# vite >= 8.4.0 leaves node_modules\.vite\lock\*.json behind after a
+# taskkill /T /F and then refuses to start. Drop every lock whose PID is not a
+# live node process (port-independent; see scripts/clear-stale-vite-lock.mjs).
+# Best-effort: a failure here must not stop the launch.
+try { & node (Join-Path $PSScriptRoot "clear-stale-vite-lock.mjs") | Out-Null } catch {}
+
 $toStart = @()
 foreach ($svc in $services) {
     $pidPath = Join-Path $runDir "$($svc.Name).pid"
     $portBusy = Test-PortListening $svc.Port
-    if ($svc.Name -eq 'frontend') {
-        # vite >= 8.4.0 leaves node_modules\.vite\lock\*.json behind after a
-        # taskkill /T /F and then refuses to start; a free port means no live
-        # dev server, so the leftovers are stale (see vite-lock.psm1).
-        Clear-StaleViteLock -RepoRoot $repoRoot -PortInUse $portBusy | Out-Null
-    }
     if ($portBusy) {
         if ($svc.Name -eq 'server') {
             $h = Get-ServedHealth $svc.Port $lanHttps
