@@ -146,6 +146,7 @@ import { uiActions } from '../store/ui-slice';
 import { selectGenerationActivityCount } from '../store/queue-slice';
 import { enqueueQueueEntries } from '../store/queue-thunks';
 import { api, AnalysisError } from '../lib/api';
+import { mismatchedChapterGap } from '../lib/mismatched-chapter-gap';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
 import { useReverseLocalAnalyzerGuard } from '../hooks/use-reverse-local-analyzer-guard';
 import { ANALYSIS_PHASES } from '../data/analysis-phases';
@@ -1130,10 +1131,9 @@ export function GenerationView({
      a failed analysis; it is also rebuilt from the server's failure records on the next load).
      Only an included chapter gets one (an excluded row has no gap note). */
   function noteMismatchedChapter(e: unknown): void {
-    if (!(e instanceof AnalysisError) || e.code !== 'chapter_analysis_mismatch' || e.chapterId === undefined) return;
-    const named = store.getState().chapters.chapters.find((c) => c.id === e.chapterId);
-    if (!named || named.excluded === true || !isOpenBook()) return;
-    dispatch(chaptersActions.setAnalysisGap({ chapterId: e.chapterId, message: e.message }));
+    const gap = mismatchedChapterGap(e, store.getState().chapters.chapters);
+    if (!gap || !isOpenBook()) return;
+    dispatch(chaptersActions.setAnalysisGap(gap));
   }
 
   function handleIncludeClick(chapterId: number): void {
