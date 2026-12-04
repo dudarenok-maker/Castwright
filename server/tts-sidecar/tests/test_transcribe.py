@@ -652,6 +652,70 @@ def test_transcribe_route_omits_word_timestamps_by_default(asr_client) -> None:
     assert resp.json()["words"] is None
 
 
+# ── /transcribe: model-load failure (#2131) ──────────────────────────────
+
+
+def _make_constructor_raise(monkeypatch, message: str) -> None:
+    """Replace the stubbed `faster_whisper.WhisperModel` with one whose
+    constructor raises — the shape of an unresolvable ASR_MODEL."""
+
+    class _UnloadableWhisperModel:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            raise ValueError(message)
+
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _UnloadableWhisperModel)
+
+
+def _post_transcribe(client: TestClient):
+    return client.post("/transcribe", content=_pcm(), headers={"X-Sample-Rate": "24000"})
+
+
+def test_transcribe_route_marks_a_model_load_failure(asr_client, monkeypatch) -> None:
+    client, _engine = asr_client
+    _make_constructor_raise(monkeypatch, "Invalid model size 'basee'")
+    r = _post_transcribe(client)
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Internal error.", "asrLoadFailed": True}
+
+
+def test_transcribe_route_inference_failure_keeps_the_plain_body(
+    asr_client, fake_whisper_module, monkeypatch
+) -> None:
+    client, _engine = asr_client
+
+    def _failing_transcribe(self: Any, audio: Any, **kw: Any):
+        raise RuntimeError("inference blew up")
+
+    monkeypatch.setattr(fake_whisper_module, "transcribe", _failing_transcribe)
+    r = _post_transcribe(client)
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Internal error."}
+
+
+def test_transcribe_route_load_failure_body_carries_no_exception_text(
+    asr_client, monkeypatch
+) -> None:
+    client, _engine = asr_client
+    _make_constructor_raise(monkeypatch, "SECRET-MARKER-2131 /home/someone/models")
+    r = _post_transcribe(client)
+    assert r.status_code == 500
+    assert "SECRET-MARKER-2131" not in r.text
+
+
+def test_load_failure_with_poison_text_still_marks_poisoned(asr_client, monkeypatch) -> None:
+    client, _engine = asr_client
+    # Never arm the real os._exit timer; poison state is a module global.
+    monkeypatch.setattr(main, "_schedule_poison_exit", lambda: None)
+    main._reset_poison_for_test()
+    try:
+        _make_constructor_raise(monkeypatch, "CUDA error: device-side assert triggered")
+        r = _post_transcribe(client)
+        assert r.status_code == 503
+        assert r.json()["poisoned"] is True
+    finally:
+        main._reset_poison_for_test()
+
+
 # ── /health surfaces ASR state ───────────────────────────────────────────
 
 

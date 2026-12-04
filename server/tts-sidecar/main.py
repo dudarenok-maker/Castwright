@@ -9579,6 +9579,14 @@ class QwenEngine(Engine):
         )
 
 
+class AsrModelLoadError(RuntimeError):
+    """The `WhisperModel(...)` construction itself failed (#2131) — an
+    unresolvable `ASR_MODEL`, say — as opposed to one transcribe failing.
+    `/transcribe` marks its answer so the server treats it as permanent. The
+    original exception text stays in the message so the route's CUDA-poison
+    pattern match still sees it."""
+
+
 class WhisperEngine:
     """ASR (speech-to-text) for the per-sentence content-QA gate (srv-31).
 
@@ -9715,11 +9723,18 @@ class WhisperEngine:
         # common case) is what actually makes this a byte-for-byte no-op for a
         # caller that doesn't set ASR_MODEL_REVISION, rather than just
         # "harmless on the faster-whisper version this was tested against."
-        self._model = WhisperModel(
-            self._model_name,
-            **({"revision": self._model_revision} if self._model_revision else {}),
-            **_ct2_kwargs(dev, self._compute_type(dev)),
-        )
+        # #2131 — only the construction is wrapped: an import or inference
+        # failure must never be reported as a model that cannot load.
+        try:
+            self._model = WhisperModel(
+                self._model_name,
+                **({"revision": self._model_revision} if self._model_revision else {}),
+                **_ct2_kwargs(dev, self._compute_type(dev)),
+            )
+        except Exception as e:
+            raise AsrModelLoadError(
+                f"Whisper model '{self._model_name}' failed to load: {e}"  # exc-text-safe: the route uses this only for CUDA-poison matching and logging; the response body is hardcoded
+            ) from e
         # Reflect the resolved card for /health fell_back detection once loaded.
         self._device = dev
         log.info("Whisper ASR loaded (model=%s device=%s).", self._model_name, dev)
@@ -13691,6 +13706,10 @@ async def transcribe(req: Request) -> Response:
         if _CUDA_POISON_RE.search(err_str):
             _mark_cuda_poisoned(err_str)
             return JSONResponse({"detail": "Internal error.", "poisoned": True}, status_code=503)
+        # #2131 — a model that cannot load is permanent, not a mid-restart blip.
+        # Checked after the poison fence: a poisoned load still needs a recycle.
+        if isinstance(e, AsrModelLoadError):
+            return JSONResponse({"detail": "Internal error.", "asrLoadFailed": True}, status_code=500)
         return JSONResponse({"detail": "Internal error."}, status_code=500)
     finally:
         _inflight_synth -= 1  # srv-31: clears the recycle drain regardless of outcome
