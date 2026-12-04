@@ -9862,8 +9862,11 @@ async function runSubsetAnalyzerJobBody(
        no stage1 and ends `resume_required`), and only a state.json of this book can name the
        excluded chapters whose takes the overlay keeps. The chapters being re-analysed are
        replaced by this run's own takes below. The edits are one file read and the cache op
-       takes its own lock, so no book lock is needed (generation calls it the same way). */
-    if (cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
+       takes its own lock, so no book lock is needed (generation calls it the same way).
+       Only a book past Confirm: nothing saves sentence edits before it (the manuscript views
+       open after Confirm), so earlier the saved edits are only an earlier analysis's rolls,
+       and copying them would hand every chapter they carry a take S14 reads as this run's. */
+    if (bookReachedConfirm && cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
       const outcome = await refreshCacheFromSavedEdits(loadState, loadDir, {
         excludedChapterIds: loadState.chapters.filter((c) => c.excluded).map((c) => c.id),
       }).catch((e) => {

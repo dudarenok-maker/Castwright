@@ -1962,9 +1962,14 @@ this archive commit); the PR link is the durable pointer to the merge.
 - **Post-ship note (#5214, owner decision 2026-12-05): the subset job copies the saved edits into the cache first.**
   The subset persist writes every chapter's cached take to `manuscript-edits.json`, and a manuscript PUT never
   updates the cache, so re-analysing one chapter reverted the user's edits to every other chapter back to the
-  cached text. Flow (a) (stage1 present) now calls `refreshCacheFromEdits` (the overlay a render, a splice, a QA
-  repair and a restructure use) once at run start, after the cache and state are read and before the chapter takes
-  are read, only when the saved edits carry sentences. The re-analysed chapters are replaced by the run's own takes;
+  cached text. The job now calls `refreshCacheFromSavedEdits` (which runs `refreshCacheFromEdits` in overlay mode,
+  as a render, a splice and a QA repair do; a restructure calls `refreshCacheFromEdits` in `replace` mode) once at run start,
+  after the cache and state are read and before the chapter takes are read, only when ALL of these hold: the cache
+  has stage1 (flow (a)), `state.json` belongs to this manuscript, the saved edits carry sentences, and the book has
+  reached Confirm. The last is because nothing saves sentence edits before Confirm, so earlier the saved edits are
+  only an earlier analysis's rolls (a reinstall or bundle import keeps them without the cache, which lives in the
+  install), and copying them would give chapters this run never attributed a take that the S14 result gate reads
+  as current. The re-analysed chapters are replaced by the run's own takes;
   a chapter with a `chapter_analysis_mismatch` that is not in the request keeps exactly its saved sentences. A main
   run resumed non-fresh over a cache with current takes has the same revert; that is not fixed here (it needs its own
   gate on a fresh start, and a state read the main job does not make).

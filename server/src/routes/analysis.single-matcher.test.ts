@@ -5377,6 +5377,62 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       expect(after.filter((s) => s.chapterId === 2).length).toBeGreaterThan(0);
     });
 
+    /** A book whose saved edits (chapters 1-3, all `olga`, from an earlier analysis) outlived its cache:
+        the cache now holds takes for chapters 1-2 only (stage1 kept). */
+    const bookWithEditsAheadOfCache = async (patchState: (state: Record<string, unknown>) => void, confirmReached: boolean) => {
+      const b = seed(PRIORS());
+      const OLGA_FRESH = { id: 'olga', name: 'Olga', role: 'minor', color: '#444444', gender: 'female', evidence: [{ quote: 'Olga nodded' }] } as unknown as CharacterOutput;
+      const fresh = { roster: [NARR, WREN_FRESH, OLGA_FRESH], speakerId: () => 'olga' };
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', fresh))).toBe(true);
+      const cache = readCache(b.manuscriptId)!;
+      delete cache.chapters[3];
+      if (confirmReached) cache.confirmReached = true;
+      else delete cache.confirmReached;
+      await saveAnalysisCache(b.manuscriptId, cache);
+      const statePath = join(b.bookDir, '.audiobook', 'state.json');
+      const state = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>;
+      patchState(state);
+      writeFileSync(statePath, JSON.stringify(state));
+      return { b, fresh: { roster: fresh.roster, speakerId: PRIOR_ID } };
+    };
+    const chapterKeys = (b: HarnessBook): string[] => Object.keys(readCache(b.manuscriptId)?.chapters ?? {}).sort();
+
+    it('#5214 F: before Confirm, saved edits from an earlier analysis are not copied into the cache, so S14 still demands chapter 3', async () => {
+      const { b, fresh } = await bookWithEditsAheadOfCache((s) => { s.castConfirmed = false; }, false);
+      expect(chapterKeys(b)).toEqual(['1', '2']);
+      const events = await runSubsetOn(b, fresh, [2]);
+      expect(errCode(events)).toBe('resume_required');
+      expect(done(events)).toBe(false);
+      expect(chapterKeys(b)).toEqual(['1', '2']);
+    });
+
+    it('#5214 F guard: with no stage1 (flow b) the saved edits are not copied into the cache', async () => {
+      const { b, fresh } = await bookWithEditsAheadOfCache(() => {}, true);
+      const cache = readCache(b.manuscriptId)!;
+      delete cache.stage1;
+      await saveAnalysisCache(b.manuscriptId, cache);
+      const events = await runSubsetOn(b, fresh, [2]);
+      expect(errCode(events)).toBe('resume_required');
+      expect(chapterKeys(b)).not.toContain('3');
+    });
+
+    it("#5214 F: a state.json of another manuscript is refused before any copy of the saved edits (nor into that manuscript's cache)", async () => {
+      const otherId = `${'other'}-${Date.now()}-${Math.random()}`;
+      const { b, fresh } = await bookWithEditsAheadOfCache((s) => { s.manuscriptId = otherId; }, true);
+      try {
+        /* A cache of that other manuscript, which a copy keyed off its state.json would fill from this book's edits. */
+        await saveAnalysisCache(otherId, { version: ANALYSIS_CACHE_VERSION, chapters: {} } as never);
+        const evs = await runSubsetOn(b, fresh, [2]);
+        /* The run-start identity check refuses such a book first, so the copy's own manuscript-id guard
+           is a second line behind it that no whole-job test can reach; this pins the outcome. */
+        expect(errCode(evs)).toBe('STALE_BOOK_DIR');
+        expect(chapterKeys(b)).not.toContain('3');
+        expect(readCache(otherId)?.chapters).toEqual({});
+      } finally {
+        await clearAnalysisCache(otherId);
+      }
+    });
+
     it("M5: a mid-subset merge of a stopped main run's row leaves no addedRows entry for the source", async () => {
       const b = seed([{ ...NARR }, { ...LEAD_WREN }]);
       await stoppedMain(b, ONE_ROW as never);
