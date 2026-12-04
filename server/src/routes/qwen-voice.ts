@@ -66,7 +66,7 @@ import { isFsError, isLockAcquisitionTimeout, requestFailureMessage, requestFail
 import { EMOTIONS, type Emotion } from '../handoff/schemas.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { isTtsModelKey, TTS_MODEL_LABELS, type TtsModelKey } from '../tts/index.js';
-import { withDesignLock, isDesignBusy } from '../tts/design-lock.js';
+import { withDesignLock, isDesignBusy, designBusyKind } from '../tts/design-lock.js';
 import { buildHintFromCast, toVoiceLike, type CastCharacter } from '../tts/synthesise-chapter.js';
 import { forEachMatchingCastCharacter, hasClonedSlotAmongMatches } from './voices.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
@@ -2475,9 +2475,13 @@ qwenVoiceRouter.post(
        (serializing via the per-book lock). Refuse a competing single design so
        a drawer click can't fight the bulk run for the same voiceId. */
     if (isDesignBusy(bookDir)) {
+      /* #5001 — name the design that is actually live: a drawer design (single)
+         has no "Design full cast" run to cancel. */
       return res.status(409).json({
         error:
-          'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before designing a single voice.',
+          designBusyKind(bookDir) === 'single'
+            ? 'A single voice design is in progress for this book. Wait for it to finish before designing another voice.'
+            : 'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before designing a single voice.',
       });
     }
     /* fs-2 — design the voice in the BOOK's language. The sidecar bakes this

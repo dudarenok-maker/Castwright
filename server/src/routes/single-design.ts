@@ -407,7 +407,7 @@ singleDesignRouter.post(
       controller: new AbortController(),
     };
     inFlightByBook.set(bookId, job);
-    markDesignBusy(bookDir);
+    markDesignBusy(bookDir, 'single');
     const subscriber: Subscriber = { send, res, keepAlive };
     job.subscribers.add(subscriber);
     res.on('close', () => {
