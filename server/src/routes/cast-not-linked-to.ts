@@ -109,8 +109,10 @@ castNotLinkedToRouter.post(
 
       /* Pair-write: add (otherBookId, otherCharacterId) to source.notLinkedTo,
          and (sourceBookId, sourceCharacterId) to other.notLinkedTo. Each side
-         deduped — if the entry already exists on a given side, that side is
-         a no-op. Symmetric write avoids stale half-state on retry. */
+         deduped — if a user-made entry already exists on a given side, that
+         side is a no-op; re-asserting a pair the plan overlay wrote (an
+         `origin: 'inherited'` entry) upgrades it to user-made (#4988).
+         Symmetric write avoids stale half-state on retry. */
       const sourceChanged = appendNotLinked(sourceCharacter, otherBookId, otherCharacterId);
       const otherChanged = appendNotLinked(otherCharacter, sourceBookId, sourceCharacterId);
 
@@ -265,15 +267,20 @@ castNotLinkedToRouter.delete(
 
 /* Append the (bookId, characterId) entry to `character.notLinkedTo` in place.
    Returns true when the write changed the array, false when the entry was
-   already present (keeps the disk write fully idempotent). */
+   already present (keeps the disk write fully idempotent). #4988: an entry
+   the plan overlay wrote carries `origin: 'inherited'`; re-asserting that
+   pair makes it the user's own, so the origin is cleared. */
 function appendNotLinked(
   character: PersistedCharacter,
   bookId: string,
   characterId: string,
 ): boolean {
   const existing = character.notLinkedTo ?? [];
-  if (existing.some((p) => p.bookId === bookId && p.characterId === characterId)) {
-    return false;
+  const present = existing.find((p) => p.bookId === bookId && p.characterId === characterId);
+  if (present) {
+    if (present.origin === undefined) return false;
+    delete present.origin;
+    return true;
   }
   character.notLinkedTo = [...existing, { bookId, characterId }];
   return true;

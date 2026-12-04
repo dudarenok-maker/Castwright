@@ -2,7 +2,13 @@
    Type-only and import-free by design: `cast-id-history.ts` must stay free to
    import these without a cycle, so nothing here may import from it. */
 
-export type NotLinkedEntry = string | { bookId?: string; characterId: string };
+/* #4988 — who made a cross-book decline. Absent (or a legacy entry predating
+   the field) counts as user-made and is kept by a plan-origin dismissal: only
+   the plan overlay writes `origin: 'inherited'`, on the cross-book entries it
+   copies onto a re-minted row, and a plan-origin dismissal removes exactly
+   those. cast-not-linked-to's route clears it again when the user re-asserts
+   the pair, upgrading the entry back to user-made. */
+export type NotLinkedEntry = string | { bookId?: string; characterId: string; origin?: 'inherited' };
 export type SupersededKind = 'user' | 'heal' | 'analyzer';
 export type HistoryStatus = 'ok' | 'absent' | 'degraded';
 export interface FreshRow {

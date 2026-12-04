@@ -282,6 +282,49 @@ describe('POST /api/books/:bookId/cast/:characterId/not-linked-to', () => {
     expect(after).toEqual(before);
   });
 
+  it('#4988: marking a pair the plan overlay inherited makes it the user\'s own, and a dismissal keeps it', async () => {
+    const inherited = { bookId: exileBookId, characterId: 'wren', origin: 'inherited' };
+    const mirrored = { bookId: keeperBookId, characterId: 'wren', origin: 'inherited' };
+    const wren = initialKeeperCast[1];
+    const keeperDir = writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      { ...wren, notLinkedTo: [inherited] },
+      { ...wren, id: 'wren-2', notLinkedTo: [inherited] },
+    ]);
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, EXILE_BOOK, exileBookId, [
+      { ...initialExileCast[1], notLinkedTo: [mirrored] },
+    ]);
+
+    const res = await callNotLinked(keeperBookId, 'wren-2', {
+      otherBookId: exileBookId,
+      otherCharacterId: 'wren',
+    });
+    expect(res.status).toBe(200);
+
+    const userEdge = { bookId: exileBookId, characterId: 'wren' };
+    const marked = readCast(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK).characters[1];
+    expect(marked.notLinkedTo).toEqual([userEdge]);
+    const other = readCast(workspaceRoot, AUTHOR, SERIES, EXILE_BOOK).characters[0];
+    expect(other.notLinkedTo).toEqual([
+      mirrored,
+      { bookId: keeperBookId, characterId: 'wren-2' },
+    ]);
+
+    const { dismissSuggestionDurably } = await import('../store/cast-merge-suggestions.js');
+    const { castMergeSuggestionsJsonPath } = await import('../workspace/paths.js');
+    writeFileSync(
+      castMergeSuggestionsJsonPath(keeperDir),
+      JSON.stringify({
+        suggestions: [
+          { sourceId: 'wren-2', targetId: 'wren', reason: 'r', origin: 'plan', newRow: 'wren-2', candidate: 'wren' },
+        ],
+      }),
+    );
+    await dismissSuggestionDurably(keeperDir, keeperBookId, 'wren-2', 'wren', () => {});
+
+    const after = readCast(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK).characters[1];
+    expect(after.notLinkedTo).toEqual([userEdge, { bookId: keeperBookId, characterId: 'wren' }]);
+  });
+
   /* #1981 (Task 8) — this route now holds withCastLocks([source, other])
      across its read-through-write span, sorted so a concurrent call with
      the two books in opposite roles can't AB/BA the promise-chain mutex.

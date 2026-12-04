@@ -34,7 +34,7 @@ import { retireCharacterId, CastIdHistoryUnreadableError } from '../store/cast-i
 import { removeSuggestionPairsLocked } from '../store/cast-merge-suggestions.js';
 import { clearNotLinkedEdgesForDroppedRejectionsLocked } from '../store/not-linked-edges.js';
 import { retargetPlanForMerge } from '../store/plan-overlay.js';
-import { unionNotLinkedTo } from '../store/cast-name-match.js';
+import { unionKeepingUserMarks } from '../store/cast-name-match.js';
 import type { NotSamePersonRecord } from '../store/reanalysis-types.js';
 import { normaliseForMatch } from './analysis.js';
 import { castIdentityBusyRefusal } from './book-state.js';
@@ -191,8 +191,9 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
        dropped (it would become a self-edge, or a dangling one for the id that
        is about to retire); a same-book entry naming a THIRD row, and every
        cross-book entry — including one whose characterId happens to equal
-       `targetId` — survives. */
-    const declines = unionNotLinkedTo(target.notLinkedTo, source.notLinkedTo ?? []).filter(
+       `targetId` — survives. #4988: a pair either row holds as the user's own
+       mark stays the user's own. */
+    const declines = unionKeepingUserMarks(target.notLinkedTo, source.notLinkedTo ?? []).filter(
       (e) => !namesSameBookRow(e, bookId, [sourceId, targetId]),
     );
     if (declines.length) merged.notLinkedTo = declines as CharacterOutput['notLinkedTo'];

@@ -42,13 +42,15 @@ export function declinesLinkOf(c: Record<string, unknown>, other: Record<string,
   });
 }
 
+const declineKeyOf = (e: unknown): string =>
+  e && typeof e === 'object'
+    ? JSON.stringify([(e as { bookId?: unknown }).bookId, (e as { characterId?: unknown }).characterId])
+    : `s:${String(e)}`;
+
 /** `a` plus the entries of `b` it lacks, deduped by (bookId, characterId); a
     bare-string entry dedupes by its value. Never mutates either input. */
 export function unionNotLinkedTo(a: unknown[] | undefined, b: unknown[]): unknown[] {
-  const keyOf = (e: unknown): string =>
-    e && typeof e === 'object'
-      ? JSON.stringify([(e as { bookId?: unknown }).bookId, (e as { characterId?: unknown }).characterId])
-      : `s:${String(e)}`;
+  const keyOf = declineKeyOf;
   const out = [...(a ?? [])];
   const seen = new Set(out.map(keyOf));
   for (const e of b) {
@@ -58,4 +60,18 @@ export function unionNotLinkedTo(a: unknown[] | undefined, b: unknown[]): unknow
     out.push(e);
   }
   return out;
+}
+
+/** #4988 - `unionNotLinkedTo` for folding one persisted row into another: an
+    edge either row holds without `origin: 'inherited'` (the user's own mark, or
+    a legacy entry) comes out without it, whichever row was listed first. */
+export function unionKeepingUserMarks(a: unknown[] | undefined, b: unknown[]): unknown[] {
+  const isInherited = (e: unknown): boolean =>
+    !!e && typeof e === 'object' && (e as { origin?: unknown }).origin === 'inherited';
+  const own = new Set([...(a ?? []), ...b].filter((e) => !isInherited(e)).map(declineKeyOf));
+  return unionNotLinkedTo(a, b).map((e) => {
+    if (!isInherited(e) || !own.has(declineKeyOf(e))) return e;
+    const { origin: _origin, ...rest } = e as Record<string, unknown>;
+    return rest;
+  });
 }

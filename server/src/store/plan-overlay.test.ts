@@ -171,8 +171,8 @@ describe('overlayPlanOntoCast', () => {
     const r = overlay({ current: [], plan, roster: [{ id: 'n1', name: 'Newt' }, { id: 'n2', name: 'Newton' }] });
     expect(r.characters).toHaveLength(1);
     expect((r.characters[0] as PriorRow).notLinkedTo).toEqual([
-      { bookId: 'b8', characterId: 'x' },
-      { bookId: 'b9', characterId: 'y' },
+      { bookId: 'b8', characterId: 'x', origin: 'inherited' },
+      { bookId: 'b9', characterId: 'y', origin: 'inherited' },
     ]);
   });
 
@@ -362,6 +362,24 @@ describe('overlayPlanOntoCast', () => {
     });
     const r = overlay({ current: [], plan: planOf(d), roster: [{ id: 'z', name: 'Zed' }] });
     expect(r.characters[0]).toMatchObject({ notLinkedTo: [{ bookId: 'b9', characterId: 'q' }] });
+  });
+
+  it("#4988: the overlay stamps origin 'inherited' on the declines it copies onto a re-minted row", () => {
+    const d = nw('z', 'z-2', { inheritedDeclines: [{ bookId: 'b9', characterId: 'q' }] });
+    const r = overlay({ current: [{ id: 'z', name: 'Zed' }], plan: planOf(d), roster: [{ id: 'z', name: 'Zed' }] });
+    expect((r.characters.find((c) => c.id === 'z-2') as PriorRow).notLinkedTo).toEqual([
+      { bookId: 'b9', characterId: 'q', origin: 'inherited' },
+    ]);
+  });
+
+  it("#4988: a narrator added at persist keeps its prior row's own mark unstamped", () => {
+    const own = { bookId: 'b9', characterId: 'q' };
+    const r = overlayPlanOntoCast({
+      current: [], roster: [{ id: 'narrator', name: 'Narrator', notLinkedTo: [own] }],
+      plan: planOf(join('narrator', 'narrator')), resolve: () => null, historyStatus: 'ok', ledger: {},
+      currentBookId: BOOK, mode: 'persist',
+    });
+    expect((r.characters[0] as PriorRow).notLinkedTo).toEqual([own]);
   });
 
   it('item 11: a bucket id joins a prior bucket row and keeps its name', () => {

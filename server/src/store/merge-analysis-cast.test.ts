@@ -114,6 +114,18 @@ describe('dedupePriorCastByName', () => {
     expect(dedupePriorCastByName(prior, 'book-2').cast).toHaveLength(2);
   });
 
+  it("#4988: the collapse keeps a dropped row's user mark over the survivor's inherited copy", () => {
+    const mark = { bookId: 'book-1', characterId: 'x' };
+    const { cast } = dedupePriorCastByName(
+      [
+        { id: 'tom', name: 'Old Tom', voiceState: 'locked', lines: 0, notLinkedTo: [{ ...mark, origin: 'inherited' }] },
+        { id: 'tom-2', name: 'Old Tom', lines: 3, notLinkedTo: [mark] },
+      ],
+      'book-2',
+    );
+    expect(cast[0].notLinkedTo).toEqual([mark]);
+  });
+
   it('the collapse unions every dropped notLinkedTo onto the survivor, deduped by (bookId, characterId) (#3965)', () => {
     const shared = { bookId: 'book-1', characterId: 'tom' };
     const prior: C[] = [
