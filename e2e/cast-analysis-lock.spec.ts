@@ -63,6 +63,15 @@ test('while a re-analysis runs the cast is read-only and nothing is saved; when 
   }, BOOK);
   const start = page.getByRole('button', { name: /Start analysis/i });
   await expect(start).toBeVisible({ timeout: 10_000 });
+  /* The first run's roster can still have a cast save queued behind the
+     persistence debounce; the gate's rise flush (cast-gate.ts, by design) sends
+     it the moment the second run starts, so it would be counted as a write made
+     DURING the run. Drain the book's queue first (the flush resolves once every
+     queued save has landed), then take the baseline. */
+  await page.evaluate(async (id) => {
+    const { flushBookPersistence } = await import('/src/store/persistence-middleware.ts');
+    await ((window as unknown as Win).__store__.dispatch(flushBookPersistence(id)) as unknown as Promise<void>);
+  }, BOOK);
   const putsBeforeRun = await putCount(page);
   /* Hold the finished mock run open (busy stays `['analysis']`) until the spec
      has made its during-run assertions; see the seam in mockAnalyseManuscript. */
