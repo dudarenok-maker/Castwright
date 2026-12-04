@@ -4102,6 +4102,13 @@ def _resolve_uuid_to_index(value: Optional[str], torch_module: Any = None) -> Op
     return None
 
 
+# (var, raw) pairs whose uuid_unresolved warning has already been logged. The
+# pin is read per /synthesize call (#4997), so an unresolvable pin would
+# otherwise log once per sentence. Keyed on the raw value, so changing the env
+# value re-arms the warning.
+_UUID_UNRESOLVED_WARNED: set = set()
+
+
 def _read_device_env(var_name: str) -> Optional[str]:
     """Read a *_DEVICE env var, resolving a Plan-2 UUID form to this box's
     current index. Every device-knob env read should go through this instead
@@ -4111,7 +4118,9 @@ def _read_device_env(var_name: str) -> Optional[str]:
     raw = os.environ.get(var_name)
     resolved = _resolve_uuid_to_index(raw)
     if raw and raw.startswith("cuda-uuid:") and resolved is None:
-        log.warning("%s=%s did not match any visible GPU (uuid_unresolved) — falling back to auto.", var_name, raw)
+        if (var_name, raw) not in _UUID_UNRESOLVED_WARNED:
+            _UUID_UNRESOLVED_WARNED.add((var_name, raw))
+            log.warning("%s=%s did not match any visible GPU (uuid_unresolved) — falling back to auto.", var_name, raw)
         return "auto"
     return resolved
 
@@ -5934,6 +5943,26 @@ class PlacementController:
             # weights on the credited card, which is what Node compares against
             # that card's raw free memory (#4079).
             admission = {"noCapacity": {"neededMb": max(peak - credit_mb, 0), "deviceKey": device_key}}
+            # #4997 — a cold, pinned engine that another card could take: say
+            # the pin is what blocks it. Report only; the pin still wins.
+            # `best_fit` is the admission's own headroom reading (reserve and
+            # held reservations included) and picks the roomiest card that fits.
+            # A card whose driver-wide figure (#4995) is smaller must fit on
+            # that one too, else the hint names a card other programs filled.
+            if credit_card is None and resident is None and pinned is not None:
+                driver = {
+                    self._device_key(d): d["driverFreeMb"]
+                    for d in devices
+                    if d["kind"] != "cpu" and isinstance(d.get("driverFreeMb"), int)
+                }
+                others = [
+                    (k, min(free, driver.get(k, free)), total)
+                    for k, free, total in self._gpu_candidates(devices, None)
+                    if k != pinned
+                ]
+                room = self.ledger.best_fit(others, peak, reserve_cap)
+                if room is not None:
+                    admission["noCapacity"].update(pinBlocked=True, roomDeviceKey=room)
         protected_step: Optional[str] = None
         if held is not None and protect is not None:
             # From the hold until release, no OTHER admission's ladder may
@@ -6171,6 +6200,8 @@ def _no_capacity(adm: dict) -> JSONResponse:
             "deviceKey": nc["deviceKey"],
             "foreignOnly": nc.get("foreignOnly", False),
             "foreignMb": nc.get("foreignMb", 0),
+            "pinBlocked": nc.get("pinBlocked", False),
+            "roomDeviceKey": nc.get("roomDeviceKey"),
         },
         status_code=503,
     )
@@ -13554,6 +13585,7 @@ async def synthesize(req: Request) -> Response:
             cap = _ENGINE_CAPACITY_PROFILE.get(engine_id, {"cpu_capable": False, "heavy": True})
             async with _placement.reservation(
                 engine_id, model, {}, cpu_capable=cap["cpu_capable"], heavy=cap["heavy"],
+                pinned=_engine_env_pin(engine_id),
                 foreign=_foreign_policy(req),
             ) as adm:
                 if "noCapacity" in adm:
