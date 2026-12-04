@@ -52,7 +52,7 @@ book and dispatches `resubscribe` when a job is live.
   route → two designs for the same stable `voiceId` can't corrupt the sidecar `.pt`/audition cache.
 - **Mutual exclusion:** the bulk start 409s while analysis is live (and the single-design route
   409s while a bulk job is live); the analysis start routes answer HTTP 409 with code `design_in_progress`
-  before any stream opens while a bulk job OR a single voice design is live (the sentence names whichever one it is); after the run ends re-analysis is allowed again, designed voices preserved. Keyed on `bookDir` (the busy registry, ref-counted for analysis main+subset).
+  before any stream opens while a bulk job OR a single voice design is live (the sentence names whichever one it is); after the run ends re-analysis is allowed again, designed voices preserved. (A start that passes the early check can still race a design that registers before `markAnalysisBusy`: #5154.) Keyed on `bookDir` (the busy registry, ref-counted for analysis main+subset).
 - **Freshness-skip + minimal-patch writes** shrink the generic lost-update window. A full
   `serializeCastMutation` across all 15 cast.json writers is an explicit **follow-up**, not here.
 - **UI defense-in-depth:** the drawer's "Design a Qwen voice" button is disabled while a bulk run
