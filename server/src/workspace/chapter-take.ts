@@ -2420,7 +2420,9 @@ async function journalledSlugs(handle: AnyBookHandle, slugs: readonly string[]):
 
 /** The score pass's pre-read step: mint the identity of every chapter's takes, so the
     pass reads embeddings and segments that already carry ids. A slug a journal
-    names is skipped. */
+    names is skipped. A chapter whose mint fails is logged and left, like commit
+    step 0's (R8-2): the pass then scores it with null ids, and one chapter never
+    fails the whole book's pass. */
 export async function ensureScoringIdentity(
   handle: AnyBookHandle,
   slugs: readonly string[],
@@ -2428,7 +2430,12 @@ export async function ensureScoringIdentity(
   assertHeld(handle, 'ensureScoringIdentity');
   const named = await journalledSlugs(handle, slugs);
   for (const slug of slugs) {
-    if (!named.has(slug)) await ensureTakeIdentity(handle, slug);
+    if (named.has(slug)) continue;
+    try {
+      await ensureTakeIdentity(handle, slug);
+    } catch (err) {
+      console.warn(`[take] ${slug}: take id not minted before scoring:`, err);
+    }
   }
 }
 

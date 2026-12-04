@@ -145,4 +145,19 @@ describe('ensureScoringIdentity', () => {
     expect(idOf('ch2')).toBeUndefined();
     expect(existsSync(file(dir, `ch2.take-journal.${JOURNAL}.json`))).toBe(true);
   });
+
+  /* PR #5220: one chapter whose mint fails (here: its segments cannot be read) must not
+     fail the whole book's score pass, as commit step 0 already tolerates (R8-2). */
+  it('tolerates a chapter whose mint fails: it is logged, and the other chapters are still minted', async () => {
+    const dir = newBook();
+    for (const slug of ['ch1', 'ch2']) writeFileSync(file(dir, `${slug}.mp3`), 'audio');
+    mkdirSync(file(dir, 'ch1.segments.json'));
+    writeSegments(dir, 'ch2');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(inSpan(dir, (h) => ensureScoringIdentity(h, ['ch1', 'ch2']))).resolves.toBeUndefined();
+
+    expect(JSON.parse(readFileSync(file(dir, 'ch2.segments.json'), 'utf8')).takeId).toEqual(expect.any(String));
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('ch1'))).toBe(true);
+  });
 });
