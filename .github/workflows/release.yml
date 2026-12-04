@@ -88,8 +88,9 @@ jobs:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # 45 (was 30, and 25 before that): same verify:quick + build as
-    # cross-os.yml (no Audit step here). #3696 raised 25 -> 30 after the
-    # Windows leg hit the old cap. At v1.15.0 (run 43375535330) the Windows leg
+    # cross-os.yml (no Audit step here). #3696 raised 25 -> 30 (this leg had
+    # ~5 min of slack under 25; the leg that hit its 20-min cap was
+    # cross-os.yml's, run 38498989695). At v1.15.0 (run 43375535330) the Windows leg
     # took 28.4 min, so #5227 raised it to 45, level with cross-os.yml.
     timeout-minutes: 45
     strategy:
