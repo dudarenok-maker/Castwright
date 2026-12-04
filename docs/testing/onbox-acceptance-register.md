@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 51 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 52 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 7 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**80 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**81 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A139 -->
+<!-- next-id: A140 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -969,6 +969,21 @@ On the Windows card this was measured on (the display-attached 4070 laptop GPU, 
 **Setup:** The 8 GB RTX 4070 Laptop on Windows, a CUDA build of llama-server (so its model sits in dedicated VRAM), a local Ollama with a model large enough to show in `nvidia-smi`, the sidecar. The last bullet needs the 2-card boot (8 GB + 16 GB). Known limits to keep in mind: outside usage registers from roughly 900 MiB of other programs' memory because of the WDDM empty-card offset; busy design, analysis and script-review jobs block the Ollama step; the Linux reading offset is unmeasured. The sidecar's `/synthesize` capacity check honours engine pins as `/load` does ([#4997](https://github.com/dudarenok-maker/Castwright/issues/4997)).
 
 **Criteria:** This row. Clears when each bullet is recorded with the `/capacity`, `nvidia-smi` and log lines it produced. Issue [#4995](https://github.com/dudarenok-maker/Castwright/issues/4995); plan [296](../features/296-driver-wide-free-vram.md).
+
+### A139 · A pinned engine's capacity check adds no measurable time per sentence, and its refusal names both cards ([#4997](https://github.com/dudarenok-maker/Castwright/issues/4997)) · **the two-card box (8 GB RTX 4070 + 16 GB RTX 5070 Ti), a TTS engine pinned by its device setting**
+
+`/synthesize`'s capacity check now honours the engine's device pin, and when the pinned card is short while another card has room the message says the device setting is what blocks it. The unit tests use a fake ledger and a fake sidecar: neither the per-sentence cost on a real render nor the refusal on two real cards has been seen.
+
+**Owed:**
+
+- **The pin check costs nothing per sentence.** On the box, with an engine pinned by its device setting (`QWEN_DEVICE`, `COQUI_DEVICE` or `KOKORO_DEVICE`), render a chapter of at least 100 sentences and compare per-sentence `/synthesize` time with the same chapter rendered on `main` before this change. The pin check must add no measurable time per sentence: state both medians and the difference.
+- **The refusal names both cards.** Force the refusal once: pin the engine, not yet loaded, to a card held short while another card has room, and record the message, which must name both cards.
+
+**Proven so far:** Nothing on the box.
+
+**Setup:** The two-card box, as row A138 describes it: the 2-card boot (8 GB + 16 GB) on Windows and the TTS sidecar.
+
+**Criteria:** This row. Clears when both medians, their difference and the refusal message are recorded. Issue [#5071](https://github.com/dudarenok-maker/Castwright/issues/5071) and the PR that closes [#4997](https://github.com/dudarenok-maker/Castwright/issues/4997).
 
 ## Group B — local Ollama analyzer only
 
