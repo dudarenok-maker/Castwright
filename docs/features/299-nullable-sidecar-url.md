@@ -6,7 +6,7 @@ owner: null
 
 # Nullable `sidecarUrl`: "not chosen" becomes a value the setting can hold (#2639)
 
-> Status: active (design of record for #2639; both rounds of owner choices of 2026-12-04 and the adversarial review applied; no code yet)
+> Status: active (design of record for #2639; both rounds of owner choices of 2026-12-04 and the adversarial review applied; Tasks 1-7 committed on `fix/server-2639-nullable-sidecar-url`, not yet merged)
 > Key files: `server/src/workspace/user-settings.ts`, `server/src/routes/user-settings.ts`, `openapi.yaml`, `src/lib/api-types.ts` (generated), `src/components/model-settings-form.tsx`, `src/lib/account-defaults.ts`, `src/lib/api.ts` (mock), `server/.env.example`
 > URL surface: Admin → Model Manager → Server configuration → "Voice engine URL"
 > OpenAPI ops: `GET /api/user/settings`, `PUT /api/user/settings`
@@ -516,4 +516,6 @@ For the main thread to file. Labels: `bug`. Not part of #2639.
 
 ## Ship notes
 
-(Filled in when status flips to `stable`.)
+Not shipped yet; the shipped date and merge SHA are filled in when status flips to `stable`.
+
+Commits on `fix/server-2639-nullable-sidecar-url`: Task 1 `4c7ca89f`, Task 2 `c544732e`, Task 3 `e3a57934`, Task 4 `abda1ec4`, Task 5 `8d1b1f43`, Task 6 `e27968b1`, Task 7 the docs commit that follows them.
