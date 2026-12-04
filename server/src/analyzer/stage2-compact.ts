@@ -113,6 +113,15 @@ function boundaryFor(body: string, matchStart: number, floor: number): number {
         continue;
       }
     }
+    /* A dash or « that a space (Russian `— `, French `« `) parts from its words. */
+    let spaced = at;
+    while (spaced > floor && /[^\S\n]/.test(body[spaced - 1])) spaced -= 1;
+    if (spaced < at && spaced > floor && '«-–—'.includes(body[spaced - 1])) {
+      if (isOpeningMark(body, spaced - 1)) {
+        at = spaced - 1;
+        continue;
+      }
+    }
     break;
   }
   const lineStart = at === 0 ? 0 : body.lastIndexOf('\n', at - 1) + 1;

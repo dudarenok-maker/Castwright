@@ -173,6 +173,24 @@ describe('rehydrateCompactStage2: boundary rule', () => {
     expect(textsOf(body, [first.slice(0, -1), second], second)).toEqual([first, second]);
   });
 
+  it('keeps a mid-line Russian dash, which a space separates from its words', () => {
+    const body = 'Они ждали.\n— Идём, — сказала она. — Пора уже идти домой.';
+    const anchors = ['Они ждали.', 'Идём,', 'сказала она.', 'Пора уже идти домой.'];
+    expect(textsOf(body, anchors, 'Пора уже идти домой')).toEqual([
+      'Они ждали.',
+      '— Идём,',
+      '— сказала она.',
+      '— Пора уже идти домой.',
+    ]);
+  });
+
+  it('keeps a French opening guillemet and leaves the closing one behind', () => {
+    const body = 'Il attendit. Il dit : « Viens vite. » Puis il partit.';
+    expect(
+      textsOf(body, ['Il attendit.', 'Il dit :', 'Viens vite.', 'Puis il partit.'], 'Puis il partit'),
+    ).toEqual(['Il attendit.', 'Il dit :', '« Viens vite. »', 'Puis il partit.']);
+  });
+
   it('keeps a word-free scene rule in the first sentence', () => {
     const body = '---\n\nThe forge had gone cold.';
     expect(textsOf(body, ['The forge had gone'], 'forge had gone cold')).toEqual([

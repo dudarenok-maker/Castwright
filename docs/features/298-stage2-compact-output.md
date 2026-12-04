@@ -203,7 +203,7 @@ rehydrateCompactStage2(body, chapterId, compact) ->
 **Boundary rule.** Models drop the leading dash or opening quote from a sentence about as often as they keep it; the aligner documents this (`aligner.ts:175-208`). An anchor without its marker matches after the marker, and a boundary left there would hand the dash or quote to the previous segment. So each segment's boundary is its anchor's match position moved left:
 
 1. over any closed-vocabulary tag run and the whitespace around it;
-2. over contiguous opening marks directly before that: brackets and opening-only quotes always; a dash, or a glyph that closes a quote in some language, only when it is not attached to the text before it, so `"Go,"she` keeps its closing quote (`isOpeningMark`, `server/src/analyzer/stage2-compact.ts`; agreed by the operator on #5131);
+2. over contiguous opening marks directly before that: brackets and opening-only quotes always; a dash, or a glyph that closes a quote in some language, only when it is not attached to the text before it, so `"Go,"she` keeps its closing quote (`isOpeningMark`, `server/src/analyzer/stage2-compact.ts`; agreed by the operator on #5131). A dash or `«` that a space (not a line break) separates from the anchor, as in Russian `— ` and French `« `, is crossed too, so `Il dit : « Viens vite. »` with anchor `Viens vite.` keeps the `«` with the quote; a closing `»` stays with the words before it, and the rule never crosses a word;
 3. repeating 1 and 2 until neither applies;
 4. to the start of the line, when only non-word characters lie between the boundary and the previous newline;
 5. never left of the previous anchor's end.
