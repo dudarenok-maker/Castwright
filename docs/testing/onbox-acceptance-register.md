@@ -885,7 +885,7 @@ On the Windows card this was measured on (the display-attached 4070 laptop GPU, 
 
 **Setup:** The two-card box, as row A138 describes it: the 2-card boot (8 GB + 16 GB) on Windows and the TTS sidecar.
 
-**Criteria:** This row. Clears when both medians, their difference and the refusal message are recorded. Issue [#5071](https://github.com/dudarenok-maker/Castwright/issues/5071) and the PR that closes [#4997](https://github.com/dudarenok-maker/Castwright/issues/4997).
+**Criteria:** This row. Clears when both medians, their difference, the count of `/synthesize` calls the timing covered and the refusal message are recorded. Issue [#5071](https://github.com/dudarenok-maker/Castwright/issues/5071) and the PR that closes [#4997](https://github.com/dudarenok-maker/Castwright/issues/4997).
 
 ## Group B — local Ollama analyzer only
 
