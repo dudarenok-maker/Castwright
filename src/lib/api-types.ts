@@ -4248,7 +4248,7 @@ export interface components {
             resolvedTtsModelKey?: "kokoro-v1" | "qwen3-tts-0.6b" | "qwen3-tts-1.7b" | "coqui-xtts-v2" | "gemini-2.5-flash" | "gemini-3.1-flash";
             /**
              * @description #2639 — `null` means nobody chose a voice engine URL: resolution
-             *     falls through to `LOCAL_TTS_URL` when set, then the per-checkout
+             *     falls through to `LOCAL_TTS_URL` (when set, private and not the factory address), then the per-checkout
              *     `LOCAL_TTS_PORT` derivation, so every checkout keeps the voice
              *     engine it runs. Any string is a deliberate choice of that
              *     address, including the factory address (held on disk as
@@ -4263,7 +4263,7 @@ export interface components {
             /**
              * @description READ-ONLY effective voice engine URL for the server that answered:
              *     the stored `sidecarUrl` when it holds a private http(s) URL, else
-             *     `LOCAL_TTS_URL` when set, else the per-checkout
+             *     `LOCAL_TTS_URL` when set, private and not the factory address, else the per-checkout
              *     `http://127.0.0.1:<LOCAL_TTS_PORT>` derivation (#2639). A true
              *     mirror of `resolvedTtsModelKey`: never stored, not required, and
              *     ignored when a PUT sends it — a blank field can hint which

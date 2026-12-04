@@ -41,7 +41,7 @@ All `file:line` citations are against `origin/main` at `a773c610` (this branch a
 4. **Clearing a choice: blank the field and Save.** No extra button.
 5. **A chosen URL whose port differs from this checkout's own voice engine says nothing.** No log line, no note in the UI.
 6. **An empty-string `PUT` answers 400.** Only `null` clears.
-7. **The `defaultAnalysisModel` shadowing finding goes to its own issue.** Not filed yet; the text to file is Appendix A.
+7. **The `defaultAnalysisModel` shadowing finding goes to its own issue.** Filed as #5127; the issue text is Appendix A.
 
 ### Round 2 (after the adversarial review)
 
@@ -207,7 +207,7 @@ The set an unstamped file loses is the set the interim already ignores for being
 - The reserved spelling: without it an older build's write reads as a choice and every worktree talks to port 9000.
 - `writeUpgradeMeta` can no longer set `schemaVersion`: without that, a write could un-stamp a file, and the unstamped rule would then delete a deliberate `http://localhost:9000/`.
 
-A build older than fs-1 has no `schemaVersion` in its schema, so its writes un-stamp the file; the unstamped rule then applies, which also heals. Which releases that covers was not checked beyond the owner's `v1.6.0` to `v1.15.0` statement.
+A build older than fs-1 has no `schemaVersion` in its schema, so its writes un-stamp the file; the unstamped rule then applies, which also heals the factory fill. That rule folds every factory spelling, so it also deletes a deliberate `http://localhost:9000/` or `http://127.0.0.1:9000` choice: for builds that old, the intact-choice claim above does not hold. Which releases that covers was not checked beyond the owner's `v1.6.0` to `v1.15.0` statement.
 
 ## Server changes
 
@@ -471,7 +471,7 @@ The user-facing note does not ask anyone to re-enter an address. On a normal ins
 
 ## Findings made in passing
 
-- **`defaultAnalysisModel` / `OLLAMA_MODEL`:** owed as its own issue; text in Appendix A.
+- **`defaultAnalysisModel` / `OLLAMA_MODEL`:** filed as #5127; text in Appendix A.
 - `server/.env.example:409` says the derived URL is `http://localhost:<port>`; the code returns `http://127.0.0.1:<port>` (`user-settings.ts:1752`). Fixed in Task 7.
 - `user-settings.ts:1647` and the test title at `user-settings.test.ts:1092` cite `openapi.yaml:4539` for the `sidecarUrl` description; it is at `:6437`. Both lines are rewritten in Task 3.
 - `setSidecarUrl` (`src/store/account-slice.ts:195-197`) is unused. Removed in Task 2.
@@ -494,7 +494,7 @@ Re-checked against `a773c610` on 2026-12-04. Nothing in this plan was run by its
 11. Whether numbers 297 and 298 are claimed by open plan PRs. No `299-*.md` exists on `origin/main` at `a773c610`.
 12. Line numbers are from `a773c610`; `user-settings.ts` changes often. The implementer re-anchors by symbol name where a line has moved.
 
-## Appendix A. Issue to file: `defaultAnalysisModel` shadowing (not filed)
+## Appendix A. Issue to file: `defaultAnalysisModel` shadowing (filed as #5127)
 
 For the main thread to file. Labels: `bug`. Not part of #2639.
 
