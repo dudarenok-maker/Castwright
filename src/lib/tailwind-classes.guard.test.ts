@@ -206,8 +206,9 @@ function collectCssClassSelectors(css: string): Set<string> {
   const classes = new Set<string>();
   postcss.parse(css, { from: STYLES_CSS }).walkRules((rule) => {
     for (const selector of rule.selector.split(',')) {
-      for (const match of selector.matchAll(/\.([A-Za-z_][\w-]*)/g)) {
-        const name = match[1];
+      // Escape-aware: `.hover\:bg-white:hover` is the class `hover:bg-white`, not `hover`.
+      for (const match of selector.matchAll(/\.((?:[A-Za-z_]|\\.)(?:[\w-]|\\.)*)/g)) {
+        const name = match[1]?.replace(/\\(.)/g, '$1');
         if (name) classes.add(name);
       }
     }
@@ -363,6 +364,16 @@ describe('tailwind-classes guard: fixture self-tests', () => {
     const fixture =
       "function Demo(s) { return <div className={s === 'failed' || s !== 'ok' || s == 'warn' || s != `card` ? 'bg-ink' : 'text-ink'} />; }";
     expect(scanFixture(fixture).map((use) => use.token)).toEqual(['bg-ink', 'text-ink']);
+  });
+
+  it('reads an escaped styles.css selector whole, and flags a bare `hover` token', () => {
+    const classes = collectCssClassSelectors(
+      '[data-theme="dark"] .hover\\:bg-white:hover { color: red }',
+    );
+    expect(classes.has('hover:bg-white')).toBe(true);
+    expect(classes.has('hover')).toBe(false);
+    const fixture = 'function Demo() { return <div className="p-2 hover" />; }';
+    expect(undefinedIn(fixture)).toEqual(['hover <- fixture.tsx:1']);
   });
 
   it('drops the fragment glued to a ${} hole but keeps the separated token', () => {
