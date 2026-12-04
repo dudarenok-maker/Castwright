@@ -275,8 +275,8 @@ runs last, after everything else is evicted.
 
 ### A20 · Golden-audio bless guards + `_make_kokoro` against a real engine (PR #2032) — steps 15–18
 
-> **Criteria source:** [`onbox-acceptance-register.md`](onbox-acceptance-register.md)
-> `:1412-1518` (full procedure already spelled out there — cited, not
+> **Criteria source:** row A20 (the `### A20 ·` heading) in [`onbox-acceptance-register.md`](onbox-acceptance-register.md#group-a--the-gpu-box)
+> (full procedure already spelled out there — cited, not
 > restated in full, except where a step needs the exact command). Re-resolved
 > 2026-08-20: `gh pr view 2032` →
 > `{"mergedAt":"2026-07-31T23:19:54Z","state":"MERGED"}`; `gh issue view
