@@ -11137,15 +11137,11 @@ export async function mockCloneVoice(body: CloneVoiceBody): Promise<VoiceLibrary
      is never more permissive than the real server on a rejection the wizard
      can surface. (The panel blocks Continue before this can fire from the UI;
      the guard is here for parity, and for the day that panel gate moves.)
-     Byte-identical to what realCloneVoice produces — it interpolates
-     `await res.text()`, and the route replies `res.status(400).json({ error })`
-     — JSON envelope and all. The wizard renders the message verbatim, so a
-     prettier mock string would hide a real-mode wart no test could ever
-     catch. */
+     Identical to what realCloneVoice throws — it shows the route's
+     `{ error }` sentence alone (failureSentence, #5000) — so the mock throws
+     the bare sentence the wizard would render. */
   if (typeof body.transcript === 'string' && body.transcript.length > MAX_CLONE_TRANSCRIPT_CHARS) {
-    throw new Error(
-      `Voice clone failed (400): {"error":"Transcript is too long (max ${MAX_CLONE_TRANSCRIPT_CHARS} characters)."}`,
-    );
+    throw new Error(`Transcript is too long (max ${MAX_CLONE_TRANSCRIPT_CHARS} characters).`);
   }
   /* #1974 — mirror the real route's structural validation of the consent
      draft BEFORE the attestedBy gate. The route rejects a malformed consent
@@ -11161,9 +11157,7 @@ export async function mockCloneVoice(body: CloneVoiceBody): Promise<VoiceLibrary
     relationship === 'guardian-of-minor';
   const permittedUseValid = consentDraft?.permittedUse === 'personal';
   if (!personName || !relationshipValid || !permittedUseValid) {
-    throw new Error(
-      `Voice clone failed (422): {"error":"A complete consent record (person, relationship, permitted use) is required."}`,
-    );
+    throw new Error('A complete consent record (person, relationship, permitted use) is required.');
   }
   const now = new Date().toISOString();
   /* #1836 — mirror the real route: a supplied non-blank transcript wins over
@@ -11185,7 +11179,7 @@ export async function mockCloneVoice(body: CloneVoiceBody): Promise<VoiceLibrary
     typeof body.consent.attestedBy === 'string' ? body.consent.attestedBy.trim() : '';
   if (relationship !== 'self' && !attestedByTrimmed) {
     throw new Error(
-      `Voice clone failed (400): {"error":"\`consent.attestedBy\` is required when \`consent.relationship\` is not \\"self\\"."}`,
+      '`consent.attestedBy` is required when `consent.relationship` is not "self".',
     );
   }
   const entry: VoiceLibraryEntry = {

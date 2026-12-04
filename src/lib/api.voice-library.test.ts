@@ -467,7 +467,7 @@ describe('mock assign guards (fs-38 Wave 3c, Task 29)', () => {
           candidateId: 'cand-1',
           consent: undefined as any,
         }),
-      ).rejects.toThrow(/422/);
+      ).rejects.toThrow(/A complete consent record/);
       await expect(
         mockCloneVoice({
           candidateId: 'cand-1',
@@ -485,7 +485,7 @@ describe('mock assign guards (fs-38 Wave 3c, Task 29)', () => {
             permittedUse: 'personal',
           } as any,
         }),
-      ).rejects.toThrow(/422/);
+      ).rejects.toThrow(/A complete consent record/);
       await expect(
         mockCloneVoice({
           candidateId: 'cand-1',
@@ -507,7 +507,7 @@ describe('mock assign guards (fs-38 Wave 3c, Task 29)', () => {
             permittedUse: 'personal',
           },
         }),
-      ).rejects.toThrow(/422/);
+      ).rejects.toThrow(/A complete consent record/);
       await expect(
         mockCloneVoice({
           candidateId: 'cand-1',
@@ -530,7 +530,7 @@ describe('mock assign guards (fs-38 Wave 3c, Task 29)', () => {
             permittedUse: 'commercial' as any,
           },
         }),
-      ).rejects.toThrow(/422/);
+      ).rejects.toThrow(/A complete consent record/);
     });
 
     it('accepts valid self consent without attestedBy', async () => {
