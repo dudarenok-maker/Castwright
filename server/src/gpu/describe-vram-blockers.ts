@@ -10,7 +10,11 @@
    evictIdleQwenBase now reclaims BOTH idle Qwen tiers for a non-Qwen op, not
    just the one tier a Qwen op's own elevate-only rule would free.
 
-   Coqui XTTS is named whenever it is resident (#5000, owner decision). #1894
+   Coqui XTTS is named whenever it is resident on the GPU (#5000, owner
+   decision); a Coqui reported on the CPU holds no VRAM and is skipped, as
+   Kokoro is. When the refused op is itself Coqui the remedy is to wait if it is
+   busy, otherwise to free memory used by other programs or attach a second GPU
+   (the sidecar never evicts Coqui for a Coqui op), and never to stop it. #1894
    left it out because the sidecar's admission path reclaims an idle XTTS, but
    a refusal is still reachable while Coqui is in use or was used in the last
    30 seconds, and the user then got no actionable line. While a render or
@@ -93,8 +97,9 @@ export interface VramBlockerHealth {
   blockedOpIsRender?: boolean;
   /** #5000 — the engine of the refused op. When it is 'coqui', Stop Coqui is
       never advised: the sidecar's own eviction leaves Coqui out for a Coqui op
-      (it would unload the model that op is about to reload), so the only
-      remedy is to wait. */
+      (it would unload the model that op is about to reload), so the remedy is
+      to wait if it is busy, otherwise to free memory used by other programs
+      or attach a second GPU. */
   blockedEngine?: string;
   /** #4533 — a voice design is in flight, so the lever held the standard Qwen
       base back for it. */
