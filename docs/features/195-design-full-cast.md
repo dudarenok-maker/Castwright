@@ -52,7 +52,7 @@ book and dispatches `resubscribe` when a job is live.
   route → two designs for the same stable `voiceId` can't corrupt the sidecar `.pt`/audition cache.
 - **Mutual exclusion:** the bulk start 409s while analysis is live (and the single-design route
   409s while a bulk job is live); the analysis start routes answer HTTP 409 with code `design_in_progress`
-  before any stream opens while a bulk job OR a single drawer voice design (`design-voice/stream`) is live (the sentence names whichever one it is); after the run ends re-analysis is allowed again, designed voices preserved. (A start that passes the early check can still race a design that registers before `markAnalysisBusy`: #5154.) Keyed on `bookDir` (the busy registry, ref-counted for analysis main+subset).
+  before any stream opens while a bulk job OR a single drawer voice design (`design-voice/stream`) is live (the sentence names whichever one it is); after the run ends re-analysis is allowed again, designed voices preserved. (Each start — analysis main/subset, bulk design, single design — claims its busy flag in the same synchronous span as its busy check, before any `await`, and releases it on every early exit, so a start that passes its check can no longer race another that registers later: #5154.) Keyed on `bookDir` (the busy registry: ref-counted for analysis main+subset; for design, a bulk flag plus a count of live single designs, #5182).
 - **Freshness-skip + minimal-patch writes** shrink the generic lost-update window. A full
   `serializeCastMutation` across all 15 cast.json writers is an explicit **follow-up**, not here.
 - **UI defense-in-depth:** the drawer's "Design a Qwen voice" button is disabled while a bulk run
@@ -69,6 +69,9 @@ book and dispatches `resubscribe` when a job is live.
   persona fallback, freshness-skip, failure-continues, mutual-exclusion 409s, status/pause/bare-idle.
 - `server/src/tts/design-lock.test.ts` — mutex serialization + busy ref-counting.
 - `server/src/routes/analysis.design-busy.test.ts` — analysis start (main + subset) while a bulk or single design is live → plain 409 `design_in_progress` naming the live kind; cast/state untouched; allowed after the run ends.
+- `server/src/routes/analysis.design-claim-race.test.ts` — analysis start (main + subset) held mid-window by a gated await → a competing bulk design is refused; the claim is released on early exits.
+- `server/src/routes/cast-design.claim-race.test.ts` — bulk start held mid-window by a gated await → a competing analysis, single design or second bulk start is refused; the claim is released on early exits.
+- `server/src/routes/single-design.claim-race.test.ts` — drawer start held mid-window by a gated await → a competing bulk, analysis or second drawer start is refused; early exits release only its own claim and drawer slot.
 - `e2e/design-full-cast.spec.ts` — confirm → ready cast (Qwen project) → click → pill "Designing"
   → rows flip to "Designed" → button clears.
 
