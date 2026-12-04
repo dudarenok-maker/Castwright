@@ -5934,6 +5934,15 @@ class PlacementController:
             # weights on the credited card, which is what Node compares against
             # that card's raw free memory (#4079).
             admission = {"noCapacity": {"neededMb": max(peak - credit_mb, 0), "deviceKey": device_key}}
+            # #4997 — a cold, pinned engine that another card could take: say
+            # the pin is what blocks it. Report only; the pin still wins.
+            # `best_fit` is the admission's own headroom reading (reserve and
+            # held reservations included) and picks the roomiest card that fits.
+            if credit_card is None and resident is None and pinned is not None:
+                others = [c for c in self._gpu_candidates(devices, None) if c[0] != pinned]
+                room = self.ledger.best_fit(others, peak, reserve_cap)
+                if room is not None:
+                    admission["noCapacity"].update(pinBlocked=True, roomDeviceKey=room)
         protected_step: Optional[str] = None
         if held is not None and protect is not None:
             # From the hold until release, no OTHER admission's ladder may
@@ -6171,6 +6180,8 @@ def _no_capacity(adm: dict) -> JSONResponse:
             "deviceKey": nc["deviceKey"],
             "foreignOnly": nc.get("foreignOnly", False),
             "foreignMb": nc.get("foreignMb", 0),
+            "pinBlocked": nc.get("pinBlocked", False),
+            "roomDeviceKey": nc.get("roomDeviceKey"),
         },
         status_code=503,
     )

@@ -191,11 +191,12 @@ def test_own_short_refusal_is_unchanged_and_the_wire_body_says_foreign_only_fals
     box = Box([dev(0, free=3000, driver=1000)])
     adm, _ = box.run()
     assert adm == {"noCapacity": {"neededMb": PEAK, "deviceKey": "cuda:0"}}
-    # ... and the HTTP body (`_no_capacity`) adds foreignOnly:false, foreignMb:0.
+    # ... and the HTTP body (`_no_capacity`) adds the defaulted fields.
     import json
 
     assert json.loads(main._no_capacity(adm).body) == {
         "noCapacity": True, "neededMb": PEAK, "deviceKey": "cuda:0", "foreignOnly": False, "foreignMb": 0,
+        "pinBlocked": False, "roomDeviceKey": None,
     }
     # an opted-in own-short request is NOT an advisory refusal: the ladder ran
     box3 = Box([dev(0, free=3000, driver=1000)])
@@ -318,7 +319,10 @@ def test_pinned_engine_k_is_restricted_to_the_pinned_card():
     devs = [dev(0, free=3000, driver=3000), dev(1, free=7800, driver=500)]
     box = Box(devs)
     adm, _ = box.run(pinned="cuda:0", foreign=REFUSE)
-    assert adm == {"noCapacity": {"neededMb": PEAK, "deviceKey": "cuda:0"}}
+    # #4997: cuda:1 fits on the per-process figure, so the pin is reported.
+    assert adm == {
+        "noCapacity": {"neededMb": PEAK, "deviceKey": "cuda:0", "pinBlocked": True, "roomDeviceKey": "cuda:1"}
+    }
     assert box.steps_called == ["cuda:0"]
     # pinned to the outside-filled card: refused, naming it
     adm, _ = Box(devs).run(pinned="cuda:1", foreign=REFUSE)
@@ -496,6 +500,7 @@ def test_no_capacity_helper_defaults_the_new_fields():
 
     assert json.loads(body) == {
         "noCapacity": True, "neededMb": 5, "deviceKey": "cuda:0", "foreignOnly": False, "foreignMb": 0,
+        "pinBlocked": False, "roomDeviceKey": None,
     }
 
 

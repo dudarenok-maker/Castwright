@@ -9,6 +9,8 @@ import asyncio
 import sys
 from pathlib import Path
 
+import pytest
+
 SIDECAR_ROOT = Path(__file__).resolve().parent.parent
 if str(SIDECAR_ROOT) not in sys.path:
     sys.path.insert(0, str(SIDECAR_ROOT))
@@ -147,3 +149,55 @@ def test_ladder_does_not_log_a_step_that_freed_nothing_or_raised(caplog):
     lines = [r.getMessage() for r in caplog.records if "evicted step" in r.getMessage()]
     assert any("step spk on cuda:0" in m for m in lines), lines
     assert not any("step noop" in m or "step boom" in m for m in lines), lines
+
+
+# --- #4997: the refusal reports that the pin is what blocks the op ------------
+
+
+def _refusal(devs, resident=None, pinned=None):
+    """The `noCapacity` dict `reservation()` answers for a coqui op."""
+    pc = _make(devs, [], resident)
+
+    async def once():
+        async with pc.reservation("coqui", None, {}, cpu_capable=False, heavy=True, pinned=pinned) as adm:
+            return adm
+
+    return asyncio.run(once())["noCapacity"]
+
+
+def _cards(*free):
+    return [
+        {"kind": "cuda", "index": i, "label": f"g{i}", "totalMb": 12288, "freeMb": f}
+        for i, f in enumerate(free)
+    ]
+
+
+def test_pinned_short_card_with_room_elsewhere_reports_the_pin_blocks():
+    nc = _refusal(_devs(), pinned="cuda:0")
+    assert nc["deviceKey"] == "cuda:0"
+    assert nc.get("pinBlocked") is True
+    assert nc.get("roomDeviceKey") == "cuda:1"
+
+
+def test_pinned_refusal_names_the_roomiest_other_card():
+    nc = _refusal(_cards(900, 7000, 9000), pinned="cuda:0")
+    assert nc.get("roomDeviceKey") == "cuda:2"
+
+
+@pytest.mark.parametrize("other_free", [2000, PEAK + 200])
+def test_pinned_refusal_with_the_other_card_also_too_small(other_free):
+    # PEAK + 200 covers the peak but not the peak plus the 500 MB reserve.
+    nc = _refusal(_cards(900, other_free), pinned="cuda:0")
+    assert not nc.get("pinBlocked")
+    assert "roomDeviceKey" not in nc
+
+
+def test_unpinned_refusal_sets_neither_field():
+    nc = _refusal(_cards(900, 2000))
+    assert "pinBlocked" not in nc and "roomDeviceKey" not in nc
+
+
+def test_resident_on_the_short_card_with_a_pin_elsewhere_sets_neither_field():
+    nc = _refusal(_devs(), resident=lambda e: "cuda:0", pinned="cuda:1")
+    assert nc["deviceKey"] == "cuda:0"
+    assert "pinBlocked" not in nc and "roomDeviceKey" not in nc

@@ -572,6 +572,8 @@ def test_synthesize_cold_pinned_refusal_names_the_pinned_card(monkeypatch, synth
     assert r.status_code == 503, f"{r.status_code}, admission={admissions}"
     assert r.json()["noCapacity"] is True
     assert r.json()["deviceKey"] == "cuda:0"
+    assert r.json()["pinBlocked"] is True
+    assert r.json()["roomDeviceKey"] == "cuda:1"
 
 
 def test_synthesize_pinned_refusal_does_not_name_the_roomiest_card(monkeypatch, synth_client):
