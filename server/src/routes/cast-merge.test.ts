@@ -1206,6 +1206,42 @@ describe('cast-merge — single matcher (#4031 Task 13)', () => {
     ]);
   });
 
+  it("#4988: a merge never downgrades a user's mark to the other row's inherited copy", async () => {
+    const u = uniq();
+    const src = `org-src-${u}`;
+    const tgt = `org-tgt-${u}`;
+    const a = { bookId: 'series-book-1', characterId: 'zed' };
+    const b = { bookId: 'series-book-1', characterId: 'yan' };
+    const c = { bookId: 'series-book-1', characterId: 'ola' };
+    seedRows([
+      row(src, { notLinkedTo: [a, { ...b, origin: 'inherited' }, { ...c, origin: 'inherited' }] }),
+      row(tgt, { notLinkedTo: [{ ...a, origin: 'inherited' }, b] }),
+    ]);
+
+    expect((await merge(src, tgt)).status).toBe(200);
+
+    expect(castRow(tgt)!.notLinkedTo).toEqual([a, b, { ...c, origin: 'inherited' }]);
+  });
+
+  it("#4988: a merge keeps origin 'user' over an inherited copy and over no origin", async () => {
+    const u = uniq();
+    const src = `usr-src-${u}`;
+    const tgt = `usr-tgt-${u}`;
+    const a = { bookId: 'series-book-1', characterId: 'zed' };
+    const b = { bookId: 'series-book-1', characterId: 'yan' };
+    seedRows([
+      row(src, { notLinkedTo: [{ ...a, origin: 'user' }, { ...b, origin: 'user' }] }),
+      row(tgt, { notLinkedTo: [{ ...a, origin: 'inherited' }, b] }),
+    ]);
+
+    expect((await merge(src, tgt)).status).toBe(200);
+
+    expect(castRow(tgt)!.notLinkedTo).toEqual([
+      { ...a, origin: 'user' },
+      { ...b, origin: 'user' },
+    ]);
+  });
+
   it('item 13: a cross-book entry whose characterId equals targetId survives', async () => {
     const u = uniq();
     const src = `x13-src-${u}`;
