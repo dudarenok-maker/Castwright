@@ -1,0 +1,1 @@
+data: {"type":"error","code":"design_failed","message":"Not enough GPU memory for qwen (745MB). The standard Qwen voice model is loaded â€” It is in use by the voice design in progress â€” wait for the design to finish, then try again."}

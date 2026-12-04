@@ -1,0 +1,26 @@
+import json, os, subprocess, threading, time, urllib.request, urllib.error
+S = os.path.dirname(os.path.abspath(__file__))
+exec(open(f'{S}/probe.py', encoding='utf-8').read().split("if mode ==")[0].replace("name, mode = sys.argv[1], sys.argv[2]", "name, mode = 'design', 'x'"))
+done = threading.Event()
+def design():
+    ev('design POST /qwen/design-voice voiceId=a110-4941-pressure send')
+    r = urllib.request.Request(SC + '/qwen/design-voice', data=json.dumps({'voiceId': 'a110-4941-pressure', 'instruct': 'A calm middle-aged woman with a warm, low voice.'}).encode(), headers={'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(r, timeout=600) as f: ev(f'design HTTP {f.status}')
+    except urllib.error.HTTPError as e: ev(f'design HTTP {e.code} {e.read().decode()[:300]}')
+    except Exception as e: ev(f'design error {e}')
+    done.set()
+t = threading.Thread(target=design); t.start()
+deadline = time.time() + 150
+while time.time() < deadline and not done.is_set():
+    used = int(subprocess.check_output(['nvidia-smi', '--query-gpu=memory.used', '--format=csv,noheader,nounits']).split()[0])
+    h = get('/health')
+    if used > 5000 and h['qwen_design_resident']: break
+    time.sleep(0.5)
+state('design in flight, before')
+ev(f"design still in flight: {not done.is_set()}")
+post('request during design')
+ev(f"design still in flight after response: {not done.is_set()}")
+state('design in flight, after')
+t.join(600)
+state('design finished')

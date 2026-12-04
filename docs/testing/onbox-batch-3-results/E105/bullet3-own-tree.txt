@@ -1,0 +1,37 @@
+own tree after recycled-pid filtering: 36 processes; alive now (same pid and start): 0
+pid=66768  ppid=53008  start=13:26:06.711 cmd.exe        last-sampled=13:30:45.908 :: "C:\WINDOWS\system32\cmd.exe" /d /s /c "npm run verify -- --no-cache > "C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4928-20261129-020757\out-b3\console.log" 2>&1"
+pid=10824  ppid=66768  start=13:26:06.738 conhost.exe    last-sampled=13:30:45.908 :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=56008  ppid=66768  start=13:26:06.872 cmd.exe        last-sampled=13:26:07.536 :: C:\WINDOWS\system32\cmd.exe /c CALL "C:\Program Files\nodejs\\node.exe" "C:\Program Files\nodejs\\node_modules\npm\bin\npm-prefix.js"
+pid=65304  ppid=56008  start=13:26:06.942 node.exe       last-sampled=13:26:07.536 :: "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\npm\bin\npm-prefix.js"
+pid=11880  ppid=66768  start=13:26:07.492 node.exe       last-sampled=13:30:45.908 :: "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\npm\bin\npm-cli.js" run verify -- --no-cache
+pid=36548  ppid=11880  start=13:26:09.398 cmd.exe        last-sampled=13:30:45.908 :: C:\WINDOWS\system32\cmd.exe /d /s /c node scripts/verify-cache.mjs --no-cache
+pid=48232  ppid=36548  start=13:26:09.510 node.exe       last-sampled=13:30:45.908 :: node  scripts/verify-cache.mjs --no-cache
+pid=45392  ppid=48232  start=13:26:09.786 cmd.exe        last-sampled=13:26:34.867 :: C:\WINDOWS\system32\cmd.exe /d /s /c "npm run check:register-citations"
+pid=67836  ppid=45392  start=13:26:10.503 node.exe       last-sampled=13:26:33.784 :: "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\npm\bin\npm-cli.js" run check:register-citations
+pid=52028  ppid=67836  start=13:26:12.447 cmd.exe        last-sampled=13:26:33.784 :: C:\WINDOWS\system32\cmd.exe /d /s /c node scripts/check-register-citations.mjs
+pid=67488  ppid=52028  start=13:26:12.528 node.exe       last-sampled=13:26:33.784 :: node  scripts/check-register-citations.mjs
+pid=46592  ppid=67488  start=13:26:12.734 git.exe        last-sampled=13:26:12.964 :: git ls-files
+pid=45884  ppid=46592  start=13:26:12.750 conhost.exe    last-sampled=13:26:12.964 :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=66572  ppid=48232  start=13:26:34.677 cmd.exe        last-sampled=13:26:38.092 :: C:\WINDOWS\system32\cmd.exe /d /s /c "npm run check:plan-numbers"
+pid=14456  ppid=66572  start=13:26:35.461 node.exe       last-sampled=13:26:38.092 :: "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\npm\bin\npm-cli.js" run check:plan-numbers
+pid=49908  ppid=48232  start=13:26:38.911 nvidia-smi.exe last-sampled=13:26:39.185 :: nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits
+pid=58660  ppid=49908  start=13:26:38.927 conhost.exe    last-sampled=13:26:39.185 :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=8132   ppid=48232  start=13:26:39.510 powershell.exe last-sampled=13:26:42.391 :: powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -match 'vitest|verify-cache\.mjs' } | Select-Object -ExpandProperty ProcessId) -join \"`n\""
+pid=48832  ppid=8132   start=13:26:39.963 conhost.exe    last-sampled=13:26:42.391 :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=63820  ppid=48232  start=13:27:22.442 pwsh.exe       last-sampled=13:27:24.057 :: pwsh -ExecutionPolicy Bypass -NoProfile -Command "$ErrorActionPreference = 'Stop'; . 'C:\Claude\Projects\wt-onbox-batch-3\scripts\lib\select-pester5.p ... e Pester); if ($m) { \"$($m.Version)|$($m.Path)\" } else { 'unavailable' }"
+pid=41264  ppid=63820  start=13:27:22.475 conhost.exe    last-sampled=13:27:24.057 :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=60672  ppid=48232  start=13:27:37.195 git.exe        last-sampled=13:27:37.957 :: git ls-files --cached --others --exclude-standard
+pid=52752  ppid=60672  start=13:27:37.205 conhost.exe    last-sampled=13:27:37.957 :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=61780  ppid=60672  start=13:27:37.309 git.exe        last-sampled=13:27:37.957 :: git.exe ls-files --cached --others --exclude-standard
+pid=67296  ppid=48232  start=13:27:47.515 cmd.exe        last-sampled=13:30:42.417 :: C:\WINDOWS\system32\cmd.exe /d /s /c "npm run lint"
+pid=9828   ppid=67296  start=13:27:47.672 cmd.exe        last-sampled=13:27:48.866 ::
+pid=46628  ppid=9828   start=13:27:47.754 node.exe       last-sampled=13:27:48.866 ::
+pid=51088  ppid=67296  start=13:27:48.742 node.exe       last-sampled=13:30:42.417 :: "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\npm\bin\npm-cli.js" run lint
+pid=37412  ppid=51088  start=13:27:51.407 cmd.exe        last-sampled=13:30:42.417 :: C:\WINDOWS\system32\cmd.exe /d /s /c eslint . --max-warnings 0
+pid=19156  ppid=37412  start=13:27:51.865 node.exe       last-sampled=13:30:42.417 :: "node"   "C:\Claude\Projects\wt-onbox-batch-3\node_modules\.bin\\..\eslint\bin\eslint.js" . --max-warnings 0
+pid=12504  ppid=48232  start=13:30:37.188 powershell.exe last-sampled=13:30:39.802 :: powershell -NoProfile -Command "$WarningPreference='SilentlyContinue'; $InformationPreference='SilentlyContinue'; $ProgressPreference='SilentlyContinu ... UserModeTime + [double]$_.KernelModeTime)/1e7}} | ConvertTo-Json -Compress"
+pid=48052  ppid=12504  start=13:30:37.241 conhost.exe    last-sampled=13:30:39.802 :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=59480  ppid=48232  start=13:30:40.667 taskkill.exe   last-sampled=13:30:42.417 :: taskkill /PID 67296 /T /F
+pid=31992  ppid=59480  start=13:30:40.982 conhost.exe    last-sampled=13:30:42.417 :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=51224  ppid=48232  start=13:30:42.606 powershell.exe last-sampled=13:30:45.908 :: powershell -NoProfile -Command "$WarningPreference='SilentlyContinue'; $InformationPreference='SilentlyContinue'; $ProgressPreference='SilentlyContinu ... UserModeTime + [double]$_.KernelModeTime)/1e7}} | ConvertTo-Json -Compress"
+pid=60872  ppid=51224  start=13:30:42.616 conhost.exe    last-sampled=13:30:45.908 :: \??\C:\WINDOWS\system32\conhost.exe 0x4

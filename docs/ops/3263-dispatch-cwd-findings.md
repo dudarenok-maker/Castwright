@@ -61,7 +61,7 @@ Raw, verbatim, single-line `PreToolUse` payload captured by the wired logger
 exact byte content the logger wrote):
 
 ```json
-{"session_id":"b5a1be31-7f94-4441-b986-c1cebda324f3","transcript_path":"C:\\Users\\dudar\\.claude\\projects\\C--Claude-Projects-wt-3263-cwd-dispatch-spike\\b5a1be31-7f94-4441-b986-c1cebda324f3.jsonl","cwd":"C:\\Claude\\Projects\\Audiobook-Generator\\.claude\\worktrees\\agent-a5672e0bf6137163a","prompt_id":"d465a54e-8112-46f2-95b0-88600fa4c8fd","permission_mode":"bypassPermissions","agent_id":"a5672e0bf6137163a","agent_type":"fix-agent","hook_event_name":"PreToolUse","tool_name":"PowerShell","tool_input":{"command":"Get-Location","description":"Get current working directory"},"tool_use_id":"toolu_01QiHnwg9qnR8sF8s9sUvEnP"}
+{"session_id":"b5a1be31-7f94-4441-b986-c1cebda324f3","transcript_path":"C:\\Users\\you\\.claude\\projects\\C--Claude-Projects-wt-3263-cwd-dispatch-spike\\b5a1be31-7f94-4441-b986-c1cebda324f3.jsonl","cwd":"C:\\Claude\\Projects\\Audiobook-Generator\\.claude\\worktrees\\agent-a5672e0bf6137163a","prompt_id":"d465a54e-8112-46f2-95b0-88600fa4c8fd","permission_mode":"bypassPermissions","agent_id":"a5672e0bf6137163a","agent_type":"fix-agent","hook_event_name":"PreToolUse","tool_name":"PowerShell","tool_input":{"command":"Get-Location","description":"Get current working directory"},"tool_use_id":"toolu_01QiHnwg9qnR8sF8s9sUvEnP"}
 ```
 
 `cwd` is `C:\Claude\Projects\Audiobook-Generator\.claude\worktrees\agent-a5672e0bf6137163a` —
@@ -201,13 +201,13 @@ inferred from behavior alone.
 **Result: no effect, observed directly, not inferred.** One session (`cwd` =
 this worktree throughout) ran, in order: (1) an `Agent` dispatch (no
 `isolation`) asked to report its own `Get-Location`; (2) a plain `Bash cd`
-to a different absolute path (`/c/Users/dudar/AppData/Local/Temp`); (3) a
+to a different absolute path (`/c/Users/you/AppData/Local/Temp`); (3) a
 second `Agent` dispatch, same brief. Both dispatches' `PreToolUse` payloads,
 captured raw by the wired logger:
 
 ```json
-{"ts":"2026-09-20T02:21:59.440Z","raw":"{\"session_id\":\"41eacf8a-bc27-4ed5-a66a-7589a9a9928a\",\"transcript_path\":\"C:\\\\Users\\\\dudar\\\\.claude\\\\projects\\\\C--Claude-Projects-wt-3263-cwd-dispatch-spike\\\\41eacf8a-bc27-4ed5-a66a-7589a9a9928a.jsonl\",\"cwd\":\"C:\\\\Claude\\\\Projects\\\\wt-3263-cwd-dispatch-spike\",\"prompt_id\":\"18f67767-6aa7-448f-a45c-1c886ab4b33f\",\"permission_mode\":\"bypassPermissions\",\"agent_id\":\"a71fc54b8d439f393\",\"agent_type\":\"fix-agent\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"PowerShell\",\"tool_input\":{\"command\":\"Get-Location\",\"description\":\"Get current working directory\"},\"tool_use_id\":\"toolu_01JNKY5K6ksuW3iXg8p6NfZh\"}"}
-{"ts":"2026-09-20T02:22:13.016Z","raw":"{\"session_id\":\"41eacf8a-bc27-4ed5-a66a-7589a9a9928a\",\"transcript_path\":\"C:\\\\Users\\\\dudar\\\\.claude\\\\projects\\\\C--Claude-Projects-wt-3263-cwd-dispatch-spike\\\\41eacf8a-bc27-4ed5-a66a-7589a9a9928a.jsonl\",\"cwd\":\"C:\\\\Claude\\\\Projects\\\\wt-3263-cwd-dispatch-spike\",\"prompt_id\":\"18f67767-6aa7-448f-a45c-1c886ab4b33f\",\"permission_mode\":\"bypassPermissions\",\"agent_id\":\"ad03a5dd3c30789d0\",\"agent_type\":\"fix-agent\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"PowerShell\",\"tool_input\":{\"command\":\"Get-Location\",\"description\":\"Get current working directory\"},\"tool_use_id\":\"toolu_011zab7QRA75vPeWSWzatVaG\"}"}
+{"ts":"2026-09-20T02:21:59.440Z","raw":"{\"session_id\":\"41eacf8a-bc27-4ed5-a66a-7589a9a9928a\",\"transcript_path\":\"C:\\\\Users\\\\you\\\\.claude\\\\projects\\\\C--Claude-Projects-wt-3263-cwd-dispatch-spike\\\\41eacf8a-bc27-4ed5-a66a-7589a9a9928a.jsonl\",\"cwd\":\"C:\\\\Claude\\\\Projects\\\\wt-3263-cwd-dispatch-spike\",\"prompt_id\":\"18f67767-6aa7-448f-a45c-1c886ab4b33f\",\"permission_mode\":\"bypassPermissions\",\"agent_id\":\"a71fc54b8d439f393\",\"agent_type\":\"fix-agent\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"PowerShell\",\"tool_input\":{\"command\":\"Get-Location\",\"description\":\"Get current working directory\"},\"tool_use_id\":\"toolu_01JNKY5K6ksuW3iXg8p6NfZh\"}"}
+{"ts":"2026-09-20T02:22:13.016Z","raw":"{\"session_id\":\"41eacf8a-bc27-4ed5-a66a-7589a9a9928a\",\"transcript_path\":\"C:\\\\Users\\\\you\\\\.claude\\\\projects\\\\C--Claude-Projects-wt-3263-cwd-dispatch-spike\\\\41eacf8a-bc27-4ed5-a66a-7589a9a9928a.jsonl\",\"cwd\":\"C:\\\\Claude\\\\Projects\\\\wt-3263-cwd-dispatch-spike\",\"prompt_id\":\"18f67767-6aa7-448f-a45c-1c886ab4b33f\",\"permission_mode\":\"bypassPermissions\",\"agent_id\":\"ad03a5dd3c30789d0\",\"agent_type\":\"fix-agent\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"PowerShell\",\"tool_input\":{\"command\":\"Get-Location\",\"description\":\"Get current working directory\"},\"tool_use_id\":\"toolu_011zab7QRA75vPeWSWzatVaG\"}"}
 ```
 
 Both report `cwd` = `C:\Claude\Projects\wt-3263-cwd-dispatch-spike` — the

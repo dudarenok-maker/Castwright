@@ -37,10 +37,10 @@ LocalPort OwningProcess
      9000         42352
 
 > Get-CimInstance Win32_Process -Filter 'ProcessId=42352' | Select CommandLine
-"C:\Users\dudar\AppData\Local\Programs\Python\Python312\python.exe" -m uvicorn main:app --host 127.0.0.1 --port 9000
+"C:\Users\you\AppData\Local\Programs\Python\Python312\python.exe" -m uvicorn main:app --host 127.0.0.1 --port 9000
 
 > Get-CimInstance Win32_Process -Filter 'ProcessId=52308' | Select CommandLine   # parent
-"C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-2506-20260820-034711\a41-venv\Scripts\python.exe" -m uvicorn main:app --host 127.0.0.1 --port 9000
+"C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-2506-20260820-034711\a41-venv\Scripts\python.exe" -m uvicorn main:app --host 127.0.0.1 --port 9000
 ```
 
 Something is already live on :9000, spawned from a **different run's** scratch

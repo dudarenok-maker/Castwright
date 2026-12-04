@@ -1,0 +1,9 @@
+--- GET /api/books/:bookId/state "analysis" block, before the first Resume
+{"failedChapterIds":[],"failedChapterErrors":{},"stage1Ready":false,"resumeRequired":false,"unattributedChapterIds":[]}
+--- GET /api/books/:bookId/analysis/state, while paused
+{"manuscriptId":"mns_-8zHQk0f3q","phaseId":1,"phaseLabel":"Parsing and attribution","phaseProgress":0.48500000000000004,"state":"paused","engine":"local","kind":"main","lastTickAt":1795926926966,"writtenAt":1795926926966}
+
+--- book state while paused
+castConfirmed=True cast=18 analysis={"failedChapterIds":[],"failedChapterErrors":{},"stage1Ready":true,"resumeRequired":false,"unattributedChapterIds":[]}
+--- book state after the second Resume
+castConfirmed=True cast=16 analysis={"failedChapterIds":[],"failedChapterErrors":{},"stage1Ready":true,"resumeRequired":false,"unattributedChapterIds":[]}

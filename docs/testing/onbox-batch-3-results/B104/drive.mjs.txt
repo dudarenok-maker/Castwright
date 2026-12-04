@@ -1,0 +1,75 @@
+// B104 driver: POST the real non-fresh analysis route (a Resume), record the SSE stream,
+// and optionally Pause part-way through the real /analysis/pause route.
+// usage: node drive.mjs <label> <pause|complete> <outDir> <worktree>
+import { appendFileSync, readFileSync, copyFileSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+const [label, mode, outDir, wt] = process.argv.slice(2);
+const ID = 'mns_-8zHQk0f3q';
+const base = `http://127.0.0.1:8210/api/manuscripts/${ID}/analysis`;
+const cachePath = join(wt, 'server', 'handoff', 'cache', `${ID}.json`);
+const castPath = join(wt, 'castwright-workspace', 'books', 'Castwright', 'Standalones', 'The Coalfall Commission', '.audiobook', 'cast.json');
+const events = join(outDir, `${label}-events.jsonl`);
+const driver = join(outDir, `${label}-driver.log`);
+writeFileSync(events, '');
+writeFileSync(driver, '');
+const say = (m) => { const l = `${new Date().toISOString()} ${m}`; console.log(l); appendFileSync(driver, l + '\n'); };
+const cacheState = () => {
+  if (!existsSync(cachePath)) return null;
+  try {
+    const c = JSON.parse(readFileSync(cachePath, 'utf8'));
+    return {
+      version: c.version, stage1: !!c.stage1, chapterCast: Object.keys(c.chapterCast ?? {}),
+      chapters: Object.fromEntries(Object.entries(c.chapters ?? {}).map(([k, v]) => [k, v.length])),
+      pending: c.pendingAttributionChapterIds ?? [], takesPersisted: c.takesPersisted, confirmReached: c.confirmReached,
+    };
+  } catch (e) { return { unreadable: e.message }; }
+};
+
+say(`cache before POST: ${JSON.stringify(cacheState())}`);
+say(`POST ${base} body={}`);
+const res = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+say(`response ${res.status} ${res.headers.get('content-type')}`);
+if (!res.ok) { say(await res.text()); process.exit(1); }
+
+let sawCh4Live = false;
+let pauseSent = false;
+let ended = false;
+const timer = mode === 'pause' ? setInterval(async () => {
+  if (pauseSent || !sawCh4Live) return;
+  const s = cacheState();
+  if (!s?.chapters?.['3'] || s.chapters['4']) return;
+  pauseSent = true;
+  say(`trigger: chapter 3 take cached, chapter 4 attribution in flight; cache=${JSON.stringify(s)}; waiting 5 s`);
+  await new Promise((r) => setTimeout(r, 5000));
+  copyFileSync(castPath, join(outDir, `${label}-cast.at-pause-request.json`));
+  say(`cache at pause request: ${JSON.stringify(cacheState())}`);
+  say('POST /analysis/pause');
+  const p = await fetch(`${base}/pause`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  say(`pause response ${p.status} ${await p.text()}`);
+}, 500) : null;
+
+const dec = new TextDecoder();
+let buf = '';
+for await (const chunk of res.body) {
+  buf += dec.decode(chunk, { stream: true });
+  let i;
+  while ((i = buf.indexOf('\n\n')) >= 0) {
+    const frame = buf.slice(0, i); buf = buf.slice(i + 2);
+    if (!frame.startsWith('data: ')) continue;
+    const ev = JSON.parse(frame.slice(6));
+    const slim = ev.kind === 'cast-update' ? { kind: ev.kind, count: ev.characters.length }
+      : ev.kind === 'result' ? { kind: ev.kind, keys: Object.keys(ev) } : ev;
+    appendFileSync(events, JSON.stringify({ at: new Date().toISOString(), ...slim }) + '\n');
+    if (ev.kind === 'log') say(`sse log p${ev.phaseId}: ${ev.message}`);
+    if (['result', 'error', 'chapter-failed', 'rejoin-miss'].includes(ev.kind)) say(`sse ${ev.kind}: ${JSON.stringify(slim).slice(0, 600)}`);
+    if (ev.kind === 'result' || ev.kind === 'error') ended = true;
+    if (ev.kind === 'phase' && ev.phaseId === 1 && ev.live?.chapters?.some((c) => c.chapterIndex === 4)) sawCh4Live = true;
+  }
+}
+if (timer) clearInterval(timer);
+await new Promise((r) => setTimeout(r, 3000));
+copyFileSync(castPath, join(outDir, `${label}-cast.at-stream-end.json`));
+say(`stream closed; terminal frame seen=${ended}; pauseSent=${pauseSent}`);
+say(`cache at stream end: ${JSON.stringify(cacheState())}`);
+process.exit(0);

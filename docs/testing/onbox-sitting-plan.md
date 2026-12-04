@@ -48,10 +48,10 @@ sitting; A1 is several sittings inside one pack.
 |---|---|---|
 | [`onbox-sitting-two-card-boot.md`](onbox-sitting-two-card-boot.md) | A3, A12 (A2 discharged 2026-09-08; old A8 discharged 2026-08-27) | 110 |
 | `onbox-sitting-vram-contention.md` | A13, A19, A24 (A5 discharged 2026-09-06, A25 2026-09-20, A17 2026-09-25; old A16, old A19, old A31 discharged 2026-08-26) | 155 |
-| `onbox-sitting-voice-design.md` | A4, A6, A7, A11, A20 (old A14, old A17 discharged 2026-08-26) | 155 |
-| `onbox-sitting-qa-gate.md` | A8, A9, A10, A14, A15, A26 (old A12, old A13 discharged 2026-08-26) | 145 |
+| `onbox-sitting-voice-design.md` | A4, A6 (discharged 2026-12-04 (#4926), removed from the register), A7, A11, A20 (old A14, old A17 discharged 2026-08-26) | 155 |
+| `onbox-sitting-qa-gate.md` | A8 (discharged 2026-12-04 (#4926), removed from the register), A9, A10, A14 (discharged 2026-12-04 (#4926), removed from the register), A15, A26 (old A12, old A13 discharged 2026-08-26) | 145 |
 | `onbox-sitting-cloning-identity.md` | A16, A18, A21, A22, A23, A31 (A32 discharged 2026-09-25; old A34 discharged 2026-08-27; the #1969 audition-centroid row discharged 2026-09-06 as A36) | 185 |
-| `onbox-sitting-multilanguage.md` | D2, A27 (E4 discharged 2026-09-06, D1 2026-09-07) | 165 |
+| `onbox-sitting-multilanguage.md` | D2, A27 (discharged 2026-12-04 (#4926), removed from the register) (E4 discharged 2026-09-06, D1 2026-09-07) | 165 |
 | `onbox-sitting-device-browser.md` | E1, E2, E3, plus E5 — still owed, binned to wave-3 in §2.2 (E6, E8 discharged 2026-09-06, E7 2026-09-08) | 135 |
 | `onbox-sitting-fs38-wave3.md` | A1 | multi-hour, several sittings |
 

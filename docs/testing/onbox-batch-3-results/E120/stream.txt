@@ -1,0 +1,9 @@
+== forced stream: 2026-12-04T16:08:04.7202708+11:00
+settings.json: {"streamOverLan":true}
+chapter 3 dir on the phone: total 0
+state=PlaybackState {state=PLAYING(3), position=20095, buffered position=0, speed=1.0, updated=1419498, actions=3670015, custom actions=[], active item id=-1, error=null}
+state=PlaybackState {state=PLAYING(3), position=30291, buffered position=0, speed=1.0, updated=1429694, actions=3670015, custom actions=[], active item id=-1, error=null}
+== forced stream after re-pair: 2026-12-04T16:22:39.7642459+11:00
+chapter 3 dir on the phone: total 0
+state=PlaybackState {state=PLAYING(3), position=11678, buffered position=0, speed=1.0, updated=2295598, actions=3670015, custom actions=[], active item id=-1, error=null}
+state=PlaybackState {state=PLAYING(3), position=19436, buffered position=0, speed=1.0, updated=2303833, actions=3670015, custom actions=[], active item id=-1, error=null}

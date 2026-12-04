@@ -1,0 +1,32 @@
+// Pull, per chapter, the QA true-peak figure and the Listen badge's dBTP source, by API.
+// usage: node collect.mjs <out.json>
+import { writeFileSync } from 'node:fs';
+
+const base = 'http://localhost:8210/api/books/castwright__coalfall-saga__the-coalfall-commission';
+const state = await (await fetch(`${base}/state`)).json();
+const qaRes = await fetch(`${base}/qa-report`);
+const qaReport = await qaRes.json();
+const chapters = state.state.chapters.filter((c) => !c.excluded);
+const lufsOf = (c) => state.chapterLufs?.[c.id] ?? state.chapterLufs?.[c.slug] ?? null;
+const rows = chapters.map((c) => {
+  const lufs = lufsOf(c);
+  const reason = c.audioQa?.reasons?.find((r) => r.includes('true peak')) ?? null;
+  const reasonFigure = reason?.match(/true peak (-?[\d.]+|-?Infinity) dBTP/)?.[1] ?? null;
+  return {
+    id: c.id,
+    title: c.title,
+    audioModelKey: c.audioModelKey,
+    audioEngines: c.audioEngines,
+    audioRenderedAt: c.audioRenderedAt,
+    qaStatus: c.audioQa?.status,
+    qaReasons: c.audioQa?.reasons,
+    qaTruePeakDb: c.audioQa?.truePeakDb,
+    reasonFigure,
+    chapterLufs: lufs,
+    badgeFigure: lufs ? lufs.tp.toFixed(1) : null,
+    rawEqual: lufs ? lufs.tp === c.audioQa?.truePeakDb : null,
+  };
+});
+writeFileSync(process.argv[2], JSON.stringify({ capturedAt: new Date().toISOString(), rows, chapterLufsKeys: Object.keys(state.chapterLufs ?? {}), qaReportStatus: qaRes.status, qaReport }, null, 2));
+console.log(JSON.stringify(rows, null, 1));
+console.log('qa-report', qaRes.status, JSON.stringify(qaReport).slice(0, 1500));

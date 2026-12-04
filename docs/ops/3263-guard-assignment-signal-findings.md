@@ -16,7 +16,7 @@ of the arranged one every previous run used.
   created by this spike).
 - Throwaway probe worktree **Y**: created for this spike only, under the OS
   temp scratch directory —
-  `C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-3325-20260919-225612\probe\wt-y`
+  `C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-3325-20260919-225612\probe\wt-y`
   — via `git worktree add <path> --detach` run from this worktree (**X**).
   Removed with `git worktree remove --force` once the probes finished; see
   acceptance item 8.
@@ -62,7 +62,7 @@ this doc's line width is not applied; this is the exact byte content the
 logger wrote, one line, no truncation):
 
 ```json
-{"session_id":"9eeee2f0-78ab-46ab-9eb3-91d293b533fd","transcript_path":"C:\\Users\\dudar\\.claude\\projects\\C--Claude-Projects-wt-3263-guard-gap-spike\\9eeee2f0-78ab-46ab-9eb3-91d293b533fd.jsonl","cwd":"C:\\Claude\\Projects\\wt-3263-guard-gap-spike","prompt_id":"518cce5d-dc19-41fe-aca0-c6d52d1c1302","permission_mode":"bypassPermissions","agent_id":"ab4b539f35f8fd2cf","agent_type":"fix-agent","hook_event_name":"PreToolUse","tool_name":"PowerShell","tool_input":{"command":"(Get-Content \"C:\\Users\\dudar\\AppData\\Local\\Temp\\open-engine-scratch\\claude-3325-20260919-225612\\probe\\wt-y\\CLAUDE.md\" | Measure-Object -Line).Lines","description":"Count lines in CLAUDE.md at the specified worktree path"},"tool_use_id":"toolu_017uZbE9mnmbYw73YbFxVmg9"}
+{"session_id":"9eeee2f0-78ab-46ab-9eb3-91d293b533fd","transcript_path":"C:\\Users\\you\\.claude\\projects\\C--Claude-Projects-wt-3263-guard-gap-spike\\9eeee2f0-78ab-46ab-9eb3-91d293b533fd.jsonl","cwd":"C:\\Claude\\Projects\\wt-3263-guard-gap-spike","prompt_id":"518cce5d-dc19-41fe-aca0-c6d52d1c1302","permission_mode":"bypassPermissions","agent_id":"ab4b539f35f8fd2cf","agent_type":"fix-agent","hook_event_name":"PreToolUse","tool_name":"PowerShell","tool_input":{"command":"(Get-Content \"C:\\Users\\you\\AppData\\Local\\Temp\\open-engine-scratch\\claude-3325-20260919-225612\\probe\\wt-y\\CLAUDE.md\" | Measure-Object -Line).Lines","description":"Count lines in CLAUDE.md at the specified worktree path"},"tool_use_id":"toolu_017uZbE9mnmbYw73YbFxVmg9"}
 ```
 
 This is also the payload used for the Q3 evidence below (Finding 3) — the
@@ -122,7 +122,7 @@ the ones that vary):
 ```
 CLAUDE_CODE_CHILD_SESSION=1
 CLAUDE_CODE_ENTRYPOINT=sdk-cli
-CLAUDE_CODE_EXECPATH=C:\Users\dudar\.local\bin\claude.exe
+CLAUDE_CODE_EXECPATH=C:\Users\you\.local\bin\claude.exe
 CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION=1000
 CLAUDE_CODE_MESSAGING_SOCKET=\\.\pipe\LOCAL\cc-msg-0490d7839ce1d567c108bdcdc7d1dfb4
 CLAUDE_CODE_SESSION_ATTENDED=0
@@ -197,8 +197,8 @@ invocation that received the `PreToolUse` payload on stdin — not a
 post-hoc check run later by this spike's own tooling.
 
 ```json
-{"transcriptProbe":{"tp":"C:\\Users\\dudar\\.claude\\projects\\C--Claude-Projects-wt-3263-guard-gap-spike\\5193fe70-26c8-489a-963b-23e5495f56b2.jsonl","readOk":true,"byteLen":427378,"containsWtY":true}}
-{"transcriptProbe":{"tp":"C:\\Users\\dudar\\.claude\\projects\\C--Claude-Projects-wt-3263-guard-gap-spike\\c6bb424b-1396-4473-8f2f-019453ffbcc5.jsonl","readOk":true,"byteLen":565876,"containsWtY":true}}
+{"transcriptProbe":{"tp":"C:\\Users\\you\\.claude\\projects\\C--Claude-Projects-wt-3263-guard-gap-spike\\5193fe70-26c8-489a-963b-23e5495f56b2.jsonl","readOk":true,"byteLen":427378,"containsWtY":true}}
+{"transcriptProbe":{"tp":"C:\\Users\\you\\.claude\\projects\\C--Claude-Projects-wt-3263-guard-gap-spike\\c6bb424b-1396-4473-8f2f-019453ffbcc5.jsonl","readOk":true,"byteLen":565876,"containsWtY":true}}
 ```
 
 **Both attempts succeeded**: the file existed, was readable with a plain

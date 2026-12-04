@@ -1,0 +1,53 @@
+2026-12-04 08:24:10.750 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-batch-3\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-batch-3\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-batch-3\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-batch-3\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-batch-3\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-batch-3\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-04 08:24:13.436 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-04 08:24:23.081 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-04 08:24:23.089 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cuda', 'qwen': 'cuda'} (state=ready).
+2026-12-04 08:25:23.208 [sidecar] sidecar memory: rss=1214MB committed=2940MB (peak 2940MB) vram_reserved=0/8585MB (peak 0MB)
+2026-12-04 08:25:32.905 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-04 08:25:32.905 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-04 08:25:32.905 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-04 08:25:32.905 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+2026-12-04 08:26:23.251 [sidecar] sidecar memory: rss=1374MB committed=3090MB (peak 3090MB) vram_reserved=0/8585MB (peak 0MB)
+2026-12-04 08:27:18.600 [sidecar] Qwen model=Qwen/Qwen3-TTS-12Hz-0.6B-Base attn_implementation=sdpa device=cuda:0
+2026-12-04 08:27:18.601 [sidecar] Qwen Base loaded.
+2026-12-04 08:27:23.251 [sidecar] sidecar memory: rss=3295MB committed=7062MB (peak 7062MB) vram_reserved=1869/8585MB (peak 1869MB)
+2026-12-04 08:27:42.879 [sidecar] qwen synth: voice=qwen-8434989a52184d08be265 text_len=23 cache=miss load_ms=347.7 gen_ms=24277 audio_ms=4080 rtf=5.95
+2026-12-04 08:28:23.309 [sidecar] sidecar memory: rss=10488MB committed=15853MB (peak 15853MB) vram_reserved=3192/8585MB (peak 3192MB)
+2026-12-04 08:28:42.053 [sidecar] qwen batch synth: model=0.6b items=32 voices=5 text_len=852 load_ms=129.5 gen_ms=59018 audio_ms=68720 rtf=0.86
+2026-12-04 08:29:23.908 [sidecar] sidecar memory: rss=13892MB committed=19776MB (peak 19776MB) vram_reserved=1929/8585MB (peak 3192MB)
+2026-12-04 08:29:45.743 [sidecar] qwen synth: voice=qwen-zqBeRyfhFyfS5CUHhZ_6u text_len=287 cache=hit load_ms=0.1 gen_ms=63652 audio_ms=17360 rtf=3.67
+2026-12-04 08:30:24.266 [sidecar] sidecar memory: rss=14562MB committed=20508MB (peak 20508MB) vram_reserved=2408/8585MB (peak 2408MB)
+2026-12-04 08:31:24.777 [sidecar] sidecar memory: rss=13754MB committed=20815MB (peak 20815MB) vram_reserved=2695/8585MB (peak 2695MB)
+2026-12-04 08:31:38.651 [sidecar] qwen batch synth: model=0.6b items=14 voices=5 text_len=1586 load_ms=21.0 gen_ms=112876 audio_ms=99920 rtf=1.13
+2026-12-04 08:31:43.626 [sidecar] Loading Whisper ASR model=small device=cuda:0 compute=int8_float16 revision=(unpinned) ...
+2026-12-04 08:32:10.470 [sidecar] Whisper ASR loaded (model=small device=cuda:0).
+2026-12-04 08:32:25.766 [sidecar] sidecar memory: rss=13871MB committed=21302MB (peak 21302MB) vram_reserved=1885/8585MB (peak 2695MB)
+2026-12-04 08:33:07.606 [sidecar] qwen synth: voice=qwen-8434989a52184d08be265 text_len=22 cache=hit load_ms=0.2 gen_ms=11638 audio_ms=2480 rtf=4.69
+2026-12-04 08:33:26.133 [sidecar] sidecar memory: rss=10777MB committed=21588MB (peak 21588MB) vram_reserved=2382/8585MB (peak 2382MB)
+2026-12-04 08:34:26.711 [sidecar] sidecar memory: rss=10740MB committed=22123MB (peak 22123MB) vram_reserved=2915/8585MB (peak 2915MB)
+2026-12-04 08:34:53.788 [sidecar] Whisper ASR model unloaded.
+2026-12-04 08:34:53.788 [sidecar] Whisper ASR freed after >120s idle (watchdog).
+2026-12-04 08:35:27.297 [sidecar] sidecar memory: rss=11818MB committed=22145MB (peak 22145MB) vram_reserved=1896/8585MB (peak 2932MB)
+2026-12-04 08:35:46.969 [sidecar] qwen batch synth: model=0.6b items=17 voices=4 text_len=2881 load_ms=58.6 gen_ms=159283 audio_ms=168400 rtf=0.95
+2026-12-04 08:36:27.772 [sidecar] sidecar memory: rss=14425MB committed=22270MB (peak 22270MB) vram_reserved=2032/8585MB (peak 2032MB)
+2026-12-04 08:37:28.392 [sidecar] sidecar memory: rss=14425MB committed=22427MB (peak 22427MB) vram_reserved=2187/8585MB (peak 2187MB)
+2026-12-04 08:37:49.555 [sidecar] qwen batch synth: model=0.6b items=3 voices=1 text_len=775 load_ms=0.4 gen_ms=122487 audio_ms=44160 rtf=2.77
+2026-12-04 08:38:28.785 [sidecar] sidecar memory: rss=14407MB committed=23473MB (peak 23473MB) vram_reserved=3177/8585MB (peak 3177MB)
+2026-12-04 08:39:29.619 [sidecar] sidecar memory: rss=13698MB committed=23850MB (peak 23850MB) vram_reserved=3597/8585MB (peak 3597MB)
+2026-12-04 08:39:52.843 [sidecar] qwen batch synth: model=0.6b items=26 voices=6 text_len=2889 load_ms=464.4 gen_ms=122795 audio_ms=186880 rtf=0.66
+2026-12-04 08:40:30.293 [sidecar] sidecar memory: rss=15330MB committed=24491MB (peak 24491MB) vram_reserved=3506/8585MB (peak 3597MB)
+2026-12-04 08:41:17.534 [sidecar] qwen batch synth: model=0.6b items=32 voices=10 text_len=2285 load_ms=62.7 gen_ms=84553 audio_ms=155680 rtf=0.54
+2026-12-04 08:41:30.723 [sidecar] sidecar memory: rss=15298MB committed=24224MB (peak 24491MB) vram_reserved=3200/8585MB (peak 3506MB)
+2026-12-04 08:42:00.010 [sidecar] qwen batch synth: model=0.6b items=32 voices=9 text_len=422 load_ms=2.6 gen_ms=42436 audio_ms=44880 rtf=0.95
+2026-12-04 08:42:31.112 [sidecar] sidecar memory: rss=15297MB committed=24609MB (peak 24609MB) vram_reserved=3538/8585MB (peak 3538MB)
+2026-12-04 08:43:04.876 [sidecar] qwen batch synth: model=0.6b items=32 voices=7 text_len=1456 load_ms=2.5 gen_ms=64848 audio_ms=110560 rtf=0.59
+2026-12-04 08:43:31.613 [sidecar] sidecar memory: rss=14970MB committed=24269MB (peak 24609MB) vram_reserved=3217/8585MB (peak 3538MB)
+2026-12-04 08:43:51.906 [sidecar] qwen batch synth: model=0.6b items=32 voices=9 text_len=927 load_ms=2.4 gen_ms=46971 audio_ms=72720 rtf=0.65
+2026-12-04 08:44:19.766 [sidecar] qwen synth: voice=qwen-ckkkmPIa-mYRayAkrFF__ text_len=115 cache=hit load_ms=0.1 gen_ms=27718 audio_ms=7200 rtf=3.85
+2026-12-04 08:44:19.827 [sidecar] Loading Whisper ASR model=small device=cuda:0 compute=int8_float16 revision=(unpinned) ...
+2026-12-04 08:44:26.811 [sidecar] Whisper ASR loaded (model=small device=cuda:0).
+2026-12-04 08:44:32.002 [sidecar] sidecar memory: rss=15176MB committed=23757MB (peak 24269MB) vram_reserved=1971/8585MB (peak 3217MB)
+2026-12-04 08:45:32.341 [sidecar] sidecar memory: rss=13230MB committed=23700MB (peak 23757MB) vram_reserved=1915/8585MB (peak 1971MB)
+2026-12-04 08:46:14.445 [sidecar] qwen synth: voice=qwen-8434989a52184d08be265 text_len=14 cache=hit load_ms=0.2 gen_ms=13565 audio_ms=1440 rtf=9.42
+2026-12-04 08:46:32.857 [sidecar] sidecar memory: rss=12451MB committed=23472MB (peak 23707MB) vram_reserved=1942/8585MB (peak 1942MB)
+2026-12-04 08:47:33.686 [sidecar] sidecar memory: rss=7430MB committed=23443MB (peak 23472MB) vram_reserved=1915/8585MB (peak 1942MB)

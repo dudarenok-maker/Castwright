@@ -6,7 +6,7 @@ Real hardware throughout — this worktree's own already-live sidecar (port
 9170) and real `nvidia-smi`/`ollama` output on a genuine two-GPU box (GPU 0 =
 RTX 4070 Laptop, 8 GB; GPU 1 = RTX 5070 Ti, 16 GB). No mocks.
 
-## Row A27 — Sidecar auto-scaled RAM/VRAM recycle thresholds (#2179, PR #2210)
+## Row A27 (discharged 2026-12-04 (#4926), removed from the register) — Sidecar auto-scaled RAM/VRAM recycle thresholds (#2179, PR #2210)
 
 **Step 1 — fresh-install env confirmed.** `server/.env` in this worktree has
 none of `SIDECAR_RESTART_MB` / `SIDECAR_VRAM_RECYCLE_SOFT_MB` /

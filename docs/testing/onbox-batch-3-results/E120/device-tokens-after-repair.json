@@ -1,0 +1,40 @@
+{
+  "schema": 3,
+  "devices": [
+    {
+      "id": "dd9fdcf425cfc1e2",
+      "label": "E120 emulator legacy",
+      "tokenHash":"<redacted>",
+      "createdAt": "2026-12-04T05:10:10.993Z",
+      "expiresAt": "2027-12-04T05:10:10.993Z",
+      "lastSeenAt": "2026-12-04T05:10:14.55Z"
+    },
+    {
+      "id": "e120c0ntr0l00001",
+      "label": "E120 401 control (hand-written, no scope)",
+      "tokenHash":"<redacted>",
+      "createdAt": "2026-12-04T05:00:00.000Z",
+      "expiresAt": "2027-12-04T05:00:00.000Z",
+      "revoked": true
+    },
+    {
+      "id": "e120c0ntr0l00002",
+      "label": "E120 401 control (same shape plus scope)",
+      "tokenHash":"<redacted>",
+      "createdAt": "2026-12-04T05:00:00.000Z",
+      "expiresAt": "2027-12-04T05:00:00.000Z",
+      "scope": "companion",
+      "lastSeenAt": "2026-12-04T05:15:24.808Z",
+      "revoked": true
+    },
+    {
+      "id": "e72a782ab3551623",
+      "label": "E120 emulator re-pair",
+      "tokenHash":"<redacted>",
+      "createdAt": "2026-12-04T05:16:37.365Z",
+      "expiresAt": "2027-12-04T05:16:37.365Z",
+      "scope": "companion",
+      "lastSeenAt": "2026-12-04T05:16:39.500Z"
+    }
+  ]
+}

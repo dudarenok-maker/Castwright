@@ -1,0 +1,20 @@
+12-04 15:53:58.076  3529  3529 E flutter : [ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: ApiException(200): Expected a JSON object from /api/books/castwright__coalfall-saga__the-coalfall-commission/listen-progress.
+12-04 15:53:58.076  3529  3529 E flutter : #2      ResumeSyncService.syncBook (package:castwright/src/data/resume_sync_service.dart:57:20)
+12-04 15:53:58.076  3529  3529 E flutter : #3      ResumeSyncService.syncAll (package:castwright/src/data/resume_sync_service.dart:97:7)
+12-04 15:53:58.076  3529  3529 E flutter : #4      CompanionRuntime.forConnection.<anonymous closure> (package:castwright/src/data/companion_runtime.dart:259:9)
+12-04 15:53:58.076  3529  3529 E flutter : #5      AutoSyncService.maybeSync (package:castwright/src/data/auto_sync_service.dart:56:5)
+12-04 15:56:17.049  3529  3529 E flutter : [ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: ApiException(200): Expected a JSON object from /api/books/castwright__coalfall-saga__the-coalfall-commission/listen-progress.
+12-04 15:56:17.049  3529  3529 E flutter : #2      ResumeSyncService.syncBook (package:castwright/src/data/resume_sync_service.dart:57:20)
+12-04 15:56:17.049  3529  3529 E flutter : #3      ResumeSyncService.syncAll (package:castwright/src/data/resume_sync_service.dart:97:7)
+12-04 15:56:17.049  3529  3529 E flutter : #4      CompanionRuntime.forConnection.<anonymous closure> (package:castwright/src/data/companion_runtime.dart:259:9)
+12-04 15:56:17.049  3529  3529 E flutter : #5      AutoSyncService.maybeSync (package:castwright/src/data/auto_sync_service.dart:56:5)
+12-04 15:57:11.708  3529  3529 E flutter : [ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: ApiException(200): Expected a JSON object from /api/books/castwright__coalfall-saga__the-coalfall-commission-ii/listen-progress.
+12-04 15:57:11.708  3529  3529 E flutter : #2      ResumeSyncService.syncBook (package:castwright/src/data/resume_sync_service.dart:57:20)
+12-04 15:57:11.708  3529  3529 E flutter : #3      ResumeSyncService.syncAll (package:castwright/src/data/resume_sync_service.dart:97:7)
+12-04 15:57:11.708  3529  3529 E flutter : #4      CompanionRuntime.forConnection.<anonymous closure> (package:castwright/src/data/companion_runtime.dart:259:9)
+12-04 15:57:11.708  3529  3529 E flutter : #5      AutoSyncService.maybeSync (package:castwright/src/data/auto_sync_service.dart:56:5)
+12-04 15:58:17.195  3529  3529 E flutter : [ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: ApiException(200): Expected a JSON object from /api/books/castwright__coalfall-saga__the-coalfall-commission-ii/listen-progress.
+12-04 15:58:17.195  3529  3529 E flutter : #2      ResumeSyncService.syncBook (package:castwright/src/data/resume_sync_service.dart:57:20)
+12-04 15:58:17.195  3529  3529 E flutter : #3      ResumeSyncService.syncAll (package:castwright/src/data/resume_sync_service.dart:97:7)
+12-04 15:58:17.195  3529  3529 E flutter : #4      CompanionRuntime.forConnection.<anonymous closure> (package:castwright/src/data/companion_runtime.dart:259:9)
+12-04 15:58:17.195  3529  3529 E flutter : #5      AutoSyncService.maybeSync (package:castwright/src/data/auto_sync_service.dart:56:5)

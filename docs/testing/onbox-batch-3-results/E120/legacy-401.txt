@@ -1,0 +1,3 @@
+== direct check of the legacy record's answer (host, LAN IP) 2026-12-04T16:15:24.5796668+11:00
+hand-written record WITHOUT scope -> {"error":"Missing or invalid LAN access token. Start pairing from https://localhost:8443 or https://castwright.local on the computer running Castwright."} [HTTP 401]
+control: same shape WITH scope companion -> HTTP 200

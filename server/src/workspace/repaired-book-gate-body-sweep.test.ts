@@ -179,7 +179,7 @@ describe('POST and DELETE /books/:id/cast/:characterId/not-linked-to with a repa
     await repaired();
     const res = await request(app).post(url).set('X-Repair-Epoch', gate.currentRepairEpoch()!).send(body);
     expect(res.status).toBe(200);
-    expect(JSON.parse(read(kept)).characters[0].notLinkedTo).toEqual([{ bookId: SRC, characterId: 'c0' }]);
+    expect(JSON.parse(read(kept)).characters[0].notLinkedTo).toEqual([{ bookId: SRC, characterId: 'c0', origin: 'user' }]);
   });
 
   it('DELETE, no epoch: 409 and the edge the kept twin carries stays', async () => {

@@ -1,0 +1,2 @@
+peak1 samples 239 rate_hz 9.2 max_gap_s 0.123 baseline 0 peak 2371 at 2026/12/04 11:45:07.562 delta 2371 settled 2083
+peak2 samples 232 rate_hz 9.3 max_gap_s 0.117 baseline 0 peak 2339 at 2026/12/04 11:46:34.192 delta 2339 settled 2083

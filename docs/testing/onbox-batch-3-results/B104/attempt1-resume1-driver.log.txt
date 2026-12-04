@@ -1,0 +1,33 @@
+2026-11-29T04:22:34.325Z cache before POST: null
+2026-11-29T04:22:34.329Z POST http://127.0.0.1:8210/api/manuscripts/mns_-8zHQk0f3q/analysis body={}
+2026-11-29T04:22:34.476Z response 200 text/event-stream
+2026-11-29T04:22:34.586Z sse rejoin-miss: {"kind":"rejoin-miss","reason":"no tracked job found for this manuscript — starting fresh"}
+2026-11-29T04:22:34.657Z sse log p0: Manuscript: 2,897 words, 15,565 characters, 4 chapters
+2026-11-29T04:22:34.659Z sse log p0: Estimated total time: ~1m 33s (refined after stage 1)
+2026-11-29T04:22:34.677Z sse log p0: Detecting cast chapter-by-chapter across 4 chapters via Ollama (qwen3.5:4b)…
+2026-11-29T04:22:34.680Z sse log p0: Skipping 2 excluded chapters (front/back-matter you opted out of narrating).
+2026-11-29T04:22:34.682Z sse log p0: Running 2 chapter cast-detections with up to 2 in parallel.
+2026-11-29T04:22:34.684Z sse log p0: Chapter 3/4 cast — Chapter One — The Knock (3,447 chars) via Ollama (qwen3.5:4b)…
+2026-11-29T04:22:34.686Z sse log p0: Chapter 4/4 cast — Chapter Two — The Pour (12,062 chars) via Ollama (qwen3.5:4b)…
+2026-11-29T04:22:34.689Z sse log p1: Attributing 4 chapters with Ollama (qwen3.5:4b)…
+2026-11-29T04:22:34.691Z sse log p1: Estimated stage time: ~1m 18s (pre-flight estimate, refined after stage 1)
+2026-11-29T04:22:34.692Z sse log p1: Skipping 2 excluded chapters (no audio will be generated).
+2026-11-29T04:22:34.694Z sse log p1: Running 2 chapters with up to 2 in parallel.
+2026-11-29T04:23:02.299Z sse log p0: Chapter 3/4 cast done — 5 characters in 28s
+2026-11-29T04:23:54.992Z sse log p0: Chapter 4/4 cast done — 13 characters in 1m 20s
+2026-11-29T04:23:54.996Z sse log p0: Cast detection: peaked at 2 concurrent analyzer calls (K=2). — app dispatched K=2-wide; if wall-clock didn't improve, Ollama is serving <K slots (raise OLLAMA_NUM_PARALLEL and/or lower num_ctx so K slots fit VRAM).
+2026-11-29T04:23:55.081Z sse log p0: Detected 16 characters: Narrator, Master Oduvan, Maerin the reeve, Wren, The dragon, Oduvan, Tam Hollis, Maerin, Widow Casper, Brann Weir, Berrin Weir, Father Lessom, Ivo, Sela, Hart, Coalfall
+2026-11-29T04:23:55.082Z sse log p0: 4 chapters identified in 1m 20s
+2026-11-29T04:23:55.083Z sse log p1: Chapter 3/4 — held back 1m 20s to preserve 10-chapter roster lag.
+2026-11-29T04:23:55.085Z sse log p1: Chapter 4/4 — held back 1m 20s to preserve 10-chapter roster lag.
+2026-11-29T04:23:55.086Z sse log p1: Chapter 3/4 — Chapter One — The Knock (3,447 chars, ~1m 29s) via Ollama (qwen3.5:4b)…
+2026-11-29T04:23:55.087Z sse log p1: Chapter 4/4 — Chapter Two — The Pour (12,062 chars, ~5m 12s) via Ollama (qwen3.5:4b)…
+2026-11-29T04:27:03.410Z sse log p1: Chapter 3/4 done — 48 sentences in 3m 8s
+2026-11-29T04:27:03.414Z sse log p1: Refined pace — 54.6s per 1,000 chars · ~11m 1s remaining over 3 chapters.
+2026-11-29T04:27:03.739Z trigger: chapter 3 take cached, chapter 4 attribution in flight; cache={"version":2,"stage1":true,"chapterCast":["3","4"],"chapters":{"3":48},"pending":[],"takesPersisted":false}; waiting 5 s
+2026-11-29T04:27:08.748Z cache at pause request: {"version":2,"stage1":true,"chapterCast":["3","4"],"chapters":{"3":48},"pending":[],"takesPersisted":false}
+2026-11-29T04:27:08.749Z POST /analysis/pause
+2026-11-29T04:27:08.772Z pause response 200 {"ok":true,"paused":true}
+2026-11-29T04:27:08.780Z sse error: {"kind":"error","code":"aborted","message":"Analysis aborted (paused or displaced by a new run)."}
+2026-11-29T04:27:11.804Z stream closed; terminal frame seen=true; pauseSent=true
+2026-11-29T04:27:11.817Z cache at stream end: {"version":2,"stage1":true,"chapterCast":["3","4"],"chapters":{"3":48},"pending":[],"takesPersisted":false}

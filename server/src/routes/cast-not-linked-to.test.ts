@@ -257,8 +257,8 @@ describe('POST /api/books/:bookId/cast/:characterId/not-linked-to', () => {
     const wrenExile = readCast(workspaceRoot, AUTHOR, SERIES, EXILE_BOOK).characters.find(
       (c) => c.id === 'wren',
     );
-    expect(wrenKeeper?.notLinkedTo).toEqual([{ bookId: exileBookId, characterId: 'wren' }]);
-    expect(wrenExile?.notLinkedTo).toEqual([{ bookId: keeperBookId, characterId: 'wren' }]);
+    expect(wrenKeeper?.notLinkedTo).toEqual([{ bookId: exileBookId, characterId: 'wren', origin: 'user' }]);
+    expect(wrenExile?.notLinkedTo).toEqual([{ bookId: keeperBookId, characterId: 'wren', origin: 'user' }]);
   });
 
   it('is idempotent: a repeat call does not duplicate the array entries', async () => {
@@ -280,6 +280,91 @@ describe('POST /api/books/:bookId/cast/:characterId/not-linked-to', () => {
     };
     expect(res2.status).toBe(200);
     expect(after).toEqual(before);
+  });
+
+  it('#4988: marking a pair the plan overlay inherited makes it the user\'s own, and a dismissal keeps it', async () => {
+    const inherited = { bookId: exileBookId, characterId: 'wren', origin: 'inherited' };
+    const mirrored = { bookId: keeperBookId, characterId: 'wren', origin: 'inherited' };
+    const wren = initialKeeperCast[1];
+    const keeperDir = writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      { ...wren, notLinkedTo: [inherited] },
+      { ...wren, id: 'wren-2', notLinkedTo: [inherited] },
+    ]);
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, EXILE_BOOK, exileBookId, [
+      { ...initialExileCast[1], notLinkedTo: [mirrored] },
+    ]);
+
+    const res = await callNotLinked(keeperBookId, 'wren-2', {
+      otherBookId: exileBookId,
+      otherCharacterId: 'wren',
+    });
+    expect(res.status).toBe(200);
+
+    const userEdge = { bookId: exileBookId, characterId: 'wren', origin: 'user' };
+    const marked = readCast(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK).characters[1];
+    expect(marked.notLinkedTo).toEqual([userEdge]);
+    const other = readCast(workspaceRoot, AUTHOR, SERIES, EXILE_BOOK).characters[0];
+    expect(other.notLinkedTo).toEqual([
+      mirrored,
+      { bookId: keeperBookId, characterId: 'wren-2', origin: 'user' },
+    ]);
+
+    const { dismissSuggestionDurably } = await import('../store/cast-merge-suggestions.js');
+    const { castMergeSuggestionsJsonPath } = await import('../workspace/paths.js');
+    writeFileSync(
+      castMergeSuggestionsJsonPath(keeperDir),
+      JSON.stringify({
+        suggestions: [
+          { sourceId: 'wren-2', targetId: 'wren', reason: 'r', origin: 'plan', newRow: 'wren-2', candidate: 'wren' },
+        ],
+      }),
+    );
+    await dismissSuggestionDurably(keeperDir, keeperBookId, 'wren-2', 'wren', () => {});
+
+    const after = readCast(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK).characters[1];
+    expect(after.notLinkedTo).toEqual([userEdge, { bookId: keeperBookId, characterId: 'wren' }]);
+  });
+
+  it('#4988: re-asserting a pair recorded with no origin sets it to user on both sides', async () => {
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      { ...initialKeeperCast[1], notLinkedTo: [{ bookId: exileBookId, characterId: 'wren' }] },
+    ]);
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, EXILE_BOOK, exileBookId, [
+      { ...initialExileCast[1], notLinkedTo: [{ bookId: keeperBookId, characterId: 'wren' }] },
+    ]);
+
+    const res = await callNotLinked(keeperBookId, 'wren', {
+      otherBookId: exileBookId,
+      otherCharacterId: 'wren',
+    });
+    expect(res.status).toBe(200);
+
+    expect(readCast(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK).characters[0].notLinkedTo).toEqual([
+      { bookId: exileBookId, characterId: 'wren', origin: 'user' },
+    ]);
+    expect(readCast(workspaceRoot, AUTHOR, SERIES, EXILE_BOOK).characters[0].notLinkedTo).toEqual([
+      { bookId: keeperBookId, characterId: 'wren', origin: 'user' },
+    ]);
+  });
+
+  it('#4988: a repeat call on a user-marked pair writes neither cast.json', async () => {
+    /* Compact JSON: any rewrite by the route would reformat the file. */
+    const keeperDir = writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [
+      { ...initialKeeperCast[1], notLinkedTo: [{ bookId: exileBookId, characterId: 'wren', origin: 'user' }] },
+    ]);
+    const exileDir = writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, EXILE_BOOK, exileBookId, [
+      { ...initialExileCast[1], notLinkedTo: [{ bookId: keeperBookId, characterId: 'wren', origin: 'user' }] },
+    ]);
+    const paths = [keeperDir, exileDir].map((d) => join(d, '.audiobook', 'cast.json'));
+    const before = paths.map((p) => readFileSync(p, 'utf8'));
+
+    const res = await callNotLinked(keeperBookId, 'wren', {
+      otherBookId: exileBookId,
+      otherCharacterId: 'wren',
+    });
+    expect(res.status).toBe(200);
+
+    expect(paths.map((p) => readFileSync(p, 'utf8'))).toEqual(before);
   });
 
   /* #1981 (Task 8) — this route now holds withCastLocks([source, other])
@@ -385,8 +470,8 @@ describe('POST /api/books/:bookId/cast/:characterId/not-linked-to', () => {
     const wrenExile = readCast(workspaceRoot, AUTHOR, SERIES, EXILE_BOOK).characters.find(
       (c) => c.id === 'wren',
     );
-    expect(wrenKeeper?.notLinkedTo).toEqual([{ bookId: exileBookId, characterId: 'wren' }]);
-    expect(wrenExile?.notLinkedTo).toEqual([{ bookId: keeperBookId, characterId: 'wren' }]);
+    expect(wrenKeeper?.notLinkedTo).toEqual([{ bookId: exileBookId, characterId: 'wren', origin: 'user' }]);
+    expect(wrenExile?.notLinkedTo).toEqual([{ bookId: keeperBookId, characterId: 'wren', origin: 'user' }]);
   });
 });
 
@@ -671,7 +756,7 @@ describe('#2123 — cast.json lock is real, and its read stays inside it', () =>
         const wrenKeeper = readCast(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK).characters.find(
           (c) => c.id === 'wren',
         );
-        expect(wrenKeeper?.notLinkedTo).toEqual([{ bookId: exileBookId, characterId: 'wren' }]);
+        expect(wrenKeeper?.notLinkedTo).toEqual([{ bookId: exileBookId, characterId: 'wren', origin: 'user' }]);
       },
     );
   });
