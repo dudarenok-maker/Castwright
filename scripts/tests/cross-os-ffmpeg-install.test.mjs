@@ -734,8 +734,8 @@ for (const path of new Set([...COMPOSITE_CALLERS, ...WINDOWS_FFMPEG_WORKFLOWS]))
 // #3696: the macOS + Windows cross-os-verify matrix runs the full
 // verify:quick (test:all) + build (cross-os.yml also audits). Windows' Verify
 // step grew from 10.8 to 17.8 min (job 12.8 -> ~20.3 min); run 38498989695 was
-// cancelled at 20m07s by the old 20-min cap. 30 is verify.yml's windows-tests
-// cap, which these legs are kept level with -- it is not a measurement.
+// cancelled at 20m07s by the old 20-min cap. 30 was verify.yml's windows-tests
+// cap (now 45, #5225); these legs keep the old 30 as their floor -- it is not a measurement.
 const CROSS_OS_VERIFY_MIN_TIMEOUT = 30;
 
 // Parsed (not text-sliced) so a comment or reordering near a job key can never
