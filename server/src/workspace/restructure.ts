@@ -56,6 +56,9 @@ export interface RestructureResult {
   sentences: RestructureSentence[];
   remap: SentenceRemap[];
   audioOps: AudioOp[];
+  /** A merge only: the old chapter ids folded into the chapter that kept `survivorUuid`.
+      `restructureIdMapByUuid` maps every one of them to it (#3507). */
+  mergedSources?: { survivorUuid: string; oldIds: number[] };
   /** Non-fatal advisories surfaced to the caller: orphan-sentence
       recovery counts, empty-chapter prune counts, generic-title
       renumber counts. Empty when the operation was clean. */
@@ -694,6 +697,7 @@ function pruneEmptyChaptersInResult(result: RestructureResult): {
       // Stale after the renumber — postProcessRestructure re-derives the audio
       // ops from the final slugs using `idRemap`.
       audioOps: result.audioOps,
+      ...(result.mergedSources ? { mergedSources: result.mergedSources } : {}),
       warnings: [...result.warnings, msg],
     },
     idRemap,
@@ -779,6 +783,7 @@ function postProcessRestructure(result: RestructureResult): RestructureResult {
     sentences: pruned.sentences,
     remap: pruned.remap,
     audioOps: adjustedAudioOps,
+    ...(pruned.mergedSources ? { mergedSources: pruned.mergedSources } : {}),
     warnings: [...pruned.warnings, msg],
   };
 }
@@ -966,6 +971,10 @@ export function applyMerge(
     sentences: newSentences,
     remap,
     audioOps,
+    mergedSources: {
+      survivorUuid: newStateChapters.find((c) => c.id === mergedNewId)!.uuid!,
+      oldIds: mergedOldIds,
+    },
     warnings,
   });
 }
@@ -1600,4 +1609,27 @@ export function applyReorder(
     audioOps,
     warnings,
   });
+}
+
+/** A restructure's old chapter id -> new chapter id, by chapter uuid. A chapter with no uuid, or
+    whose uuid is gone from the new list, has no entry. The analysis cache is keyed by chapter id,
+    so this is what re-keys a no-text chapter's `[]` take (#3507). A merge's other members, whose
+    uuids are gone, map to the survivor too (`mergedSources`), so the carry can tell a survivor that
+    absorbed another chapter from one that is still only itself. */
+export function restructureIdMapByUuid(
+  oldChapters: BookStateJson['chapters'],
+  newChapters: BookStateJson['chapters'],
+  mergedSources?: RestructureResult['mergedSources'],
+): Record<number, number> {
+  const newIdByUuid = new Map(newChapters.map((c) => [c.uuid, c.id]));
+  const map: Record<number, number> = {};
+  for (const c of oldChapters) {
+    const newId = c.uuid ? newIdByUuid.get(c.uuid) : undefined;
+    if (newId !== undefined) map[c.id] = newId;
+  }
+  const survivorId = mergedSources ? newIdByUuid.get(mergedSources.survivorUuid) : undefined;
+  if (mergedSources && survivorId !== undefined) {
+    for (const oldId of mergedSources.oldIds) map[oldId] = survivorId;
+  }
+  return map;
 }
