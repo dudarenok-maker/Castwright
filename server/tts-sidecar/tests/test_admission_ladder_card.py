@@ -193,6 +193,22 @@ def test_pinned_refusal_with_the_other_card_also_too_small(other_free):
     assert "roomDeviceKey" not in nc
 
 
+def test_pinned_refusal_skips_a_card_the_driver_figure_says_is_full():
+    # cuda:1 has per-process room but other programs hold it (driver 500);
+    # cuda:2 fits on both figures, so it is the one named. Absent driver
+    # figure (cuda:0 here is the pin) falls back to freeMb alone.
+    cards = _cards(900, 9000, 7000)
+    cards[1]["driverFreeMb"] = 500
+    cards[2]["driverFreeMb"] = 7000
+    nc = _refusal(cards, pinned="cuda:0")
+    assert nc.get("pinBlocked") is True and nc.get("roomDeviceKey") == "cuda:2"
+    cards[2]["driverFreeMb"] = 500
+    nc = _refusal(cards, pinned="cuda:0")
+    assert not nc.get("pinBlocked") and "roomDeviceKey" not in nc
+    cards[1].pop("driverFreeMb")
+    assert _refusal(cards, pinned="cuda:0").get("roomDeviceKey") == "cuda:1"
+
+
 def test_unpinned_refusal_sets_neither_field():
     nc = _refusal(_cards(900, 2000))
     assert "pinBlocked" not in nc and "roomDeviceKey" not in nc

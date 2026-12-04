@@ -121,9 +121,11 @@ class Box:
 
 
 def _strip(adm):
-    """An admission with the two #4995 refusal fields removed."""
+    """An admission with the #4995 refusal fields and the #4997 room hint
+    removed (the hint is report-only and deliberately reads `driverFreeMb`)."""
     if "noCapacity" in adm:
-        nc = {k: v for k, v in adm["noCapacity"].items() if k not in ("foreignOnly", "foreignMb")}
+        drop = ("foreignOnly", "foreignMb", "pinBlocked", "roomDeviceKey")
+        nc = {k: v for k, v in adm["noCapacity"].items() if k not in drop}
         return {"noCapacity": nc}
     return adm
 
@@ -319,14 +321,21 @@ def test_pinned_engine_k_is_restricted_to_the_pinned_card():
     devs = [dev(0, free=3000, driver=3000), dev(1, free=7800, driver=500)]
     box = Box(devs)
     adm, _ = box.run(pinned="cuda:0", foreign=REFUSE)
-    # #4997: cuda:1 fits on the per-process figure, so the pin is reported.
-    assert adm == {
-        "noCapacity": {"neededMb": PEAK, "deviceKey": "cuda:0", "pinBlocked": True, "roomDeviceKey": "cuda:1"}
-    }
+    # #4997: cuda:1 fits on the per-process figure but its driver figure (500)
+    # says other programs filled it, so it is not offered as "has room".
+    assert adm == {"noCapacity": {"neededMb": PEAK, "deviceKey": "cuda:0"}}
     assert box.steps_called == ["cuda:0"]
     # pinned to the outside-filled card: refused, naming it
     adm, _ = Box(devs).run(pinned="cuda:1", foreign=REFUSE)
     assert adm["noCapacity"]["deviceKey"] == "cuda:1" and adm["noCapacity"]["foreignOnly"] is True
+
+
+def test_pinned_engine_room_hint_names_a_card_whose_driver_figure_also_fits():
+    devs = [dev(0, free=3000, driver=3000), dev(1, free=7800, driver=7800)]
+    adm, _ = Box(devs).run(pinned="cuda:0", foreign=REFUSE)
+    assert adm == {
+        "noCapacity": {"neededMb": PEAK, "deviceKey": "cuda:0", "pinBlocked": True, "roomDeviceKey": "cuda:1"}
+    }
 
 
 def test_resident_engine_k_is_restricted_to_its_resident_card():

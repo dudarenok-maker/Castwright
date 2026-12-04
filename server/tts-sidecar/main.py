@@ -5947,8 +5947,19 @@ class PlacementController:
             # the pin is what blocks it. Report only; the pin still wins.
             # `best_fit` is the admission's own headroom reading (reserve and
             # held reservations included) and picks the roomiest card that fits.
+            # A card whose driver-wide figure (#4995) is smaller must fit on
+            # that one too, else the hint names a card other programs filled.
             if credit_card is None and resident is None and pinned is not None:
-                others = [c for c in self._gpu_candidates(devices, None) if c[0] != pinned]
+                driver = {
+                    self._device_key(d): d["driverFreeMb"]
+                    for d in devices
+                    if d["kind"] != "cpu" and isinstance(d.get("driverFreeMb"), int)
+                }
+                others = [
+                    (k, min(free, driver.get(k, free)), total)
+                    for k, free, total in self._gpu_candidates(devices, None)
+                    if k != pinned
+                ]
                 room = self.ledger.best_fit(others, peak, reserve_cap)
                 if room is not None:
                     admission["noCapacity"].update(pinBlocked=True, roomDeviceKey=room)
