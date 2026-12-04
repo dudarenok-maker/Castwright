@@ -225,6 +225,11 @@ export interface CapacityRetryOpts {
       refusal (an old sidecar ignoring the header would be doing a REAL load) is returned as it
       came, with no lever and no wait. */
   probeOnly?: boolean;
+  /** #4995 — told when the call starts and stops spending time in the outside-usage phase (the levers and
+      the wait for the card, or a wait on another call's phase for the same card; at most about 28 s). Every
+      `'start'` is followed by an `'end'`, whatever the phase did. A caller with its own hard ceiling uses it
+      to leave that time out of the ceiling (`/api/sidecar/load`). */
+  onOutsidePhase?: (state: 'start' | 'end') => void;
   /** #4995 — injected clock (ms) for the outside-usage cool-down and lever budget; defaults to `Date.now`. */
   now?: () => number;
   /** #4995 — injected "is an analysis JOB running" check (whole-job state, NOT the per-call
@@ -676,7 +681,14 @@ export async function withCapacityRetry(
          processes. Not an own-short refusal, so none of the loop below applies: unload what we own,
          else load anyway. `attempt--` so none of this counts against maxAttempts. */
       if (noCap.foreignOnly === true && optedIn) {
-        if (await outsidePhase(noCap)) {
+        opts.onOutsidePhase?.('start');
+        let freed: boolean;
+        try {
+          freed = await outsidePhase(noCap);
+        } finally {
+          opts.onOutsidePhase?.('end');
+        }
+        if (freed) {
           reverifyK = noCap.deviceKey;
           attempt--;
           continue; // re-post, still opted in

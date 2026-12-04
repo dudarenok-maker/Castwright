@@ -1103,3 +1103,51 @@ describe('escalating per-card back-off (#4995 review S1)', () => {
     });
   });
 });
+
+describe('onOutsidePhase — the caller is told when time is spent in the outside-usage phase (#4995 review M5)', () => {
+  it('start/end bracket every phase the call waits on, and nothing else', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const events: string[] = [];
+    const { doPost } = scripted([() => foreign(), ok]);
+    await withCapacityRetry(
+      doPost,
+      opts({
+        onOutsidePhase: (s) => events.push(s),
+        evictEndpointsForeign: vi.fn(async () => {
+          events.push('lever');
+          return { attempted: 0, unloaded: 0 };
+        }),
+      }),
+    );
+    expect(events).toEqual(['start', 'lever', 'end']);
+  });
+
+  it('a call with no advisory refusal never fires it', async () => {
+    const onOutsidePhase = vi.fn();
+    await withCapacityRetry(scripted([ok]).doPost, opts({ onOutsidePhase }));
+    await withCapacityRetry(scripted([() => refusal(), ok]).doPost, opts({ onOutsidePhase }));
+    expect(onOutsidePhase).not.toHaveBeenCalled();
+  });
+
+  it('a follower waiting on a shared phase is bracketed too, and an abort still ends it', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const leaderEvents: string[] = [];
+    const followerEvents: string[] = [];
+    const ctrl = new AbortController();
+    const slow = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      return { attempted: 0, unloaded: 0 };
+    });
+    const leader = withCapacityRetry(scripted([() => foreign(), ok]).doPost, opts({ evictEndpointsForeign: slow, onOutsidePhase: (s) => leaderEvents.push(s) }));
+    const follower = withCapacityRetry(scripted([() => foreign(), ok]).doPost, opts({ signal: ctrl.signal, evictEndpointsForeign: slow, onOutsidePhase: (s) => followerEvents.push(s) }));
+    const followerRejects = expect(follower).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.advanceTimersByTimeAsync(10);
+    ctrl.abort();
+    await followerRejects;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await leader;
+    expect(leaderEvents).toEqual(['start', 'end']);
+    expect(followerEvents).toEqual(['start', 'end']);
+  });
+});
