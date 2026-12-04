@@ -1,0 +1,98 @@
+"""E110: split this run's server logs into runs and stages, then compute the row's figures.
+
+usage: python -I stats.py <server.log> <server.err.log> <outDir>
+Stage rule: a POST ("request received") starts in stage 1; the line
+"phase=1 Chapter 1/1 — Chapter One (...) via ..." (printed when attribution is
+released) moves it to stage 2. Phases ran one after the other in every run here.
+"""
+import re
+import statistics
+import sys
+from pathlib import Path
+
+log, errlog, out = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+RUNS = {
+    ('mns_GXf6UrkMEk', 1): 'A flash-lite measured',
+    ('mns_1O_1tsaB47', 1): 'X flash-lite extra (mis-selected, paused)',
+    ('mns_sFra3v7B4h', 1): 'B1 gemma attempt 1',
+    ('mns_qRgQjzBZXc', 1): 'C 3.6-flash measured',
+    ('mns_2maoK96178', 1): 'B2 gemma attempt 2 (fresh)',
+    ('mns_2maoK96178', 2): 'B3 gemma resume 1',
+    ('mns_2maoK96178', 3): 'B4 gemma resume 2',
+    ('mns_2maoK96178', 4): 'B5 gemma resume 3',
+}
+TIMING = re.compile(r'\[gemini\] stream-timing model=(\S+) firstChunkMs=(\S+) firstAnswerMs=(\S+) thoughtPartsBeforeAnswer=(\d+)')
+seen, run, stage = {}, None, None
+rows, kept = [], []
+for line in log.read_text(encoding='utf-8', errors='replace').splitlines():
+    m = re.search(r'\[analysis\] request received manuscript="(\S+?)"', line)
+    if m:
+        seen[m[1]] = seen.get(m[1], 0) + 1
+        run, stage = RUNS[(m[1], seen[m[1]])], 1
+    elif 'phase=1 Chapter 1/1 — Chapter One (' in line:
+        stage = 2
+    t = TIMING.search(line)
+    if t:
+        rows.append((run, stage, t[1], t[2], t[3], int(t[4]), line))
+        kept.append(f'[{run} | stage {stage}] {line}')
+    elif re.search(r'\[analysis(:structure)?\]|\[gemini\]', line):
+        kept.append(f'[{run} | stage {stage}] {line[:400]}')
+(out / 'server-excerpt.log.txt').write_text('\n'.join(kept) + '\n', encoding='utf-8')
+(out / 'stream-timing-lines.txt').write_text(
+    '\n'.join(f'[{r[0]} | stage {r[1]}] {r[6]}' for r in rows) + '\n', encoding='utf-8')
+
+# stderr: warnings and the structured failure dumps, minus the request text
+errs, keep = [], False
+for line in errlog.read_text(encoding='utf-8', errors='replace').splitlines():
+    if re.match(r'^\d{4}-\d\d-\d\d ', line):
+        keep = bool(re.search(r'\[gemini\]|\[analysis\] (failed|chapter)|stage2 coverage|429|quota|timeout', line, re.I))
+    if keep and not re.match(r"^\s*(userTurnHead|')", line):
+        errs.append(line[:600])
+(out / 'server-err-excerpt.log.txt').write_text('\n'.join(errs) + '\n', encoding='utf-8')
+
+
+def fig(values):
+    nums = [int(v) for v in values if v != 'none']
+    if not nums:
+        return 'n=0'
+    return f'n={len(nums)} largest={max(nums)} median={statistics.median(nums):g}'
+
+
+def block(title, subset):
+    print(f'{title}: request attempts={len(subset)}')
+    if not subset:
+        return
+    print(f'   firstChunkMs   {fig(r[3] for r in subset)}   none={sum(r[3] == "none" for r in subset)}')
+    print(f'   firstAnswerMs  {fig(r[4] for r in subset)}   none={sum(r[4] == "none" for r in subset)}')
+    print(f'   thoughtPartsBeforeAnswer largest={max(r[5] for r in subset)}')
+
+
+print('== per run and stage ==')
+for name in RUNS.values():
+    for st in (1, 2):
+        block(f'{name} | stage {st}', [r for r in rows if r[0] == name and r[1] == st])
+print('\n== per model and stage, measured runs only (extra run X left out) ==')
+for model in ('gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemma-4-31b-it'):
+    for st in (1, 2):
+        block(f'{model} | stage {st}', [r for r in rows if r[2] == model and r[1] == st and not r[0].startswith('X ')])
+print('\n== every request, per model, extra run X included ==')
+for model in ('gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemma-4-31b-it'):
+    block(model, [r for r in rows if r[2] == model])
+print(f'\ntotal stream-timing lines: {len(rows)}')
+print('\n== every firstAnswerMs=none line ==')
+for r in rows:
+    if r[4] == 'none':
+        print(f'[{r[0]} | stage {r[1]}] {r[6]}')
+print('\n== every "stream idle" / analyzer-timeout / thinking-window line in both logs ==')
+for p in (log, errlog):
+    hits = [l for l in p.read_text(encoding='utf-8', errors='replace').splitlines()
+            if re.search(r'stream idle|analyzer-timeout|AnalyzerTimeout|thinking[- ]?(window|idle)|GeminiStreamIdle|went idle', l, re.I)]
+    print(f'{p.name}: {len(hits)} line(s)')
+    for l in hits:
+        print('   ' + l.strip()[:300])
+print('\n== upstream failures by status in server.err.log ("generate failed" dumps) ==')
+text = errlog.read_text(encoding='utf-8', errors='replace')
+dumps = re.findall(r"\[gemini\] generate failed \{\s+model: '(\S+?)',\s+status: (\S+?),", text)
+for key in sorted(set(dumps)):
+    print(f'{key[0]} status={key[1]}: {dumps.count(key)}')
+print('429 / quota mentions:', len(re.findall(r'status: 429|RESOURCE_EXHAUSTED|daily quota', text)))

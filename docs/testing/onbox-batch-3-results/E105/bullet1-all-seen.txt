@@ -1,0 +1,21 @@
+every process ever seen in the tree (20)
+pid=67480  ppid=17352  start=13:13:14.934 cmd.exe     :: "C:\WINDOWS\system32\cmd.exe" /d /s /c "npm run verify -- --steps test:server --no-cache > "C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-4928-20261129-020757\out-b1\console.log" 2>&1"
+pid=55608  ppid=67480  start=13:13:14.955 conhost.exe :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=7988   ppid=67480  start=13:13:15.357 node.exe    :: "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\npm\bin\npm-cli.js" run verify -- --steps test:server --no-cache
+pid=43756  ppid=7988   start=13:13:15.981 cmd.exe     :: C:\WINDOWS\system32\cmd.exe /d /s /c node scripts/verify-cache.mjs --steps test:server --no-cache
+pid=67076  ppid=43756  start=13:13:16.035 node.exe    :: node  scripts/verify-cache.mjs --steps test:server --no-cache
+pid=23120  ppid=67076  start=13:13:20.219 cmd.exe     :: C:\WINDOWS\system32\cmd.exe /d /s /c "npm run test:server"
+pid=65924  ppid=23120  start=13:13:20.570 node.exe    :: "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\npm\bin\npm-cli.js" run test:server
+pid=24460  ppid=65924  start=13:13:21.129 cmd.exe     :: C:\WINDOWS\system32\cmd.exe /d /s /c npm --prefix server run test
+pid=63816  ppid=24460  start=13:13:21.477 node.exe    :: "C:\Program Files\nodejs\\node.exe"  "C:\Program Files\nodejs\\node_modules\npm\bin\npm-cli.js" --prefix server run test
+pid=54640  ppid=63816  start=13:13:22.480 cmd.exe     :: C:\WINDOWS\system32\cmd.exe /d /s /c vitest run
+pid=22172  ppid=54640  start=13:13:22.567 node.exe    :: "node"   "C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\.bin\\..\vitest\vitest.mjs" run
+pid=39092  ppid=22172  start=13:13:24.253 node.exe    :: "C:\Program Files\nodejs\node.exe" --experimental-import-meta-resolve --require C:/Claude/Projects/wt-onbox-batch-3/server/node_modules/vitest/suppres ... \Projects\wt-onbox-batch-3\server\node_modules\vitest\dist\workers\forks.js
+pid=21168  ppid=22172  start=13:13:24.282 node.exe    :: "C:\Program Files\nodejs\node.exe" C:\Claude\Projects\wt-onbox-batch-3\server\node_modules\vitest\dist\workers\watchdog.js
+pid=49588  ppid=22172  start=13:13:24.308 node.exe    :: "C:\Program Files\nodejs\node.exe" --experimental-import-meta-resolve --require C:/Claude/Projects/wt-onbox-batch-3/server/node_modules/vitest/suppres ... \Projects\wt-onbox-batch-3\server\node_modules\vitest\dist\workers\forks.js
+pid=27888  ppid=67076  start=13:13:32.227 powershell.exe :: powershell -NoProfile -Command "$WarningPreference='SilentlyContinue'; $InformationPreference='SilentlyContinue'; $ProgressPreference='SilentlyContinu ... UserModeTime + [double]$_.KernelModeTime)/1e7}} | ConvertTo-Json -Compress"
+pid=33328  ppid=27888  start=13:13:32.266 conhost.exe :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=67004  ppid=67076  start=13:13:34.161 taskkill.exe :: taskkill /PID 23120 /T /F
+pid=63480  ppid=67004  start=13:13:34.173 conhost.exe :: \??\C:\WINDOWS\system32\conhost.exe 0x4
+pid=58260  ppid=67076  start=13:13:34.818 powershell.exe :: powershell -NoProfile -Command "$WarningPreference='SilentlyContinue'; $InformationPreference='SilentlyContinue'; $ProgressPreference='SilentlyContinu ... UserModeTime + [double]$_.KernelModeTime)/1e7}} | ConvertTo-Json -Compress"
+pid=67348  ppid=58260  start=13:13:34.825 conhost.exe :: \??\C:\WINDOWS\system32\conhost.exe 0x4

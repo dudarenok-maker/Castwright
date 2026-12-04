@@ -1,0 +1,21 @@
+import os, subprocess, sys, time
+import torch
+S = os.path.dirname(os.path.abspath(__file__))
+target = int(sys.argv[1])
+def smi_free():
+    return int(subprocess.check_output(['nvidia-smi', '--query-gpu=memory.free', '--format=csv,noheader,nounits']).split()[0])
+torch.cuda.init(); torch.zeros(1, device='cuda')
+held = []
+while True:
+    gap = smi_free() - target
+    if gap < 24: break
+    n = min(gap, 256 if gap > 400 else max(16, gap // 2))
+    t = torch.empty(n * 1048576, dtype=torch.uint8, device='cuda'); t.fill_(1); held.append(t)
+    torch.cuda.synchronize(); time.sleep(0.15)
+    if smi_free() < 520: break
+print(f'ballast pid={os.getpid()} held_mib={sum(t.numel() for t in held)//1048576} smi_free_mib={smi_free()}', flush=True)
+open(f'{S}/ballast.ready', 'w').write(str(os.getpid()))
+end = time.time() + 600
+while time.time() < end and not os.path.exists(f'{S}/ballast.stop'):
+    time.sleep(0.5)
+print('ballast exit', flush=True)

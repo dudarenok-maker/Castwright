@@ -37,7 +37,7 @@ function Get-CastReconciliationSummary {
 
     if (Test-Path $statePath) {
         try {
-            $state = Get-Content $statePath -Raw | ConvertFrom-Json
+            $state = Get-Content $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
             $result.BookId       = $state.bookId
             $result.ManuscriptId = $state.manuscriptId
             $result.Title        = $state.title
@@ -49,7 +49,7 @@ function Get-CastReconciliationSummary {
 
     if (Test-Path $castPath) {
         try {
-            $cast = Get-Content $castPath -Raw | ConvertFrom-Json
+            $cast = Get-Content $castPath -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($cast.characters) {
                 $result.CastCharacterCount = @($cast.characters).Count
                 $result.CastCharacterIds   = @($cast.characters | ForEach-Object { $_.id })
@@ -59,7 +59,7 @@ function Get-CastReconciliationSummary {
 
     if (Test-Path $editsPath) {
         try {
-            $edits = Get-Content $editsPath -Raw | ConvertFrom-Json
+            $edits = Get-Content $editsPath -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($edits.sentences) {
                 $sentences = @($edits.sentences)
                 $result.EditsSentenceCount = $sentences.Count
@@ -134,4 +134,48 @@ function Invoke-CastReconciliation {
     }
 }
 
-Export-ModuleMember -Function Get-CastReconciliationSummary, Invoke-CastReconciliation
+# Workspace resolution (#2347, #5159) is ONE implementation, scripts/lib/resolve-workspace.mjs,
+# so this script cannot drift from the Node scripts or the server. An explicit
+# -Override, or a WORKSPACE_DIR set in the shell for this run, wins. Otherwise the
+# server's order: the saved `workspaceDirOverride` (USER_SETTINGS_FILE -- which
+# server\.env may set -- else ~/.castwright/user-settings.json, else, only with no
+# USER_SETTINGS_FILE, the pre-plan-122 server\user-settings.json) > WORKSPACE_DIR in
+# server\.env > <repo>\castwright-workspace. server\.env is read by Node's own
+# dotenv parser (quotes, inline comments). The parameters default to the shell and
+# exist so tests can pin each input; an empty one means "unset".
+function Resolve-WorkspaceDir {
+    param(
+        [string] $Override,
+        [Parameter(Mandatory)] [string] $RepoRoot,
+        [string] $UserSettingsFile = $env:USER_SETTINGS_FILE,
+        [string] $HomeDir = $HOME,
+        [string] $EnvWorkspaceDir = $env:WORKSPACE_DIR
+    )
+    $resolver = Join-Path $PSScriptRoot 'resolve-workspace.mjs'
+    $nodeArgs = @($resolver, '--server-root', (Join-Path $RepoRoot 'server'), '--home', $HomeDir)
+    # Windows PowerShell 5.1 quotes an argument with a space and a trailing backslash as
+    # "...\" -- the \" escapes the closing quote. Doubling the trailing backslash survives
+    # the quoting and resolves to the same folder. The whole trailing run is doubled so
+    # its length stays even (an odd run escapes the quote, an even one does not).
+    if ($Override) { $nodeArgs += @('--workspace', ($Override -replace '(\\+)$', '$1$1')) }
+
+    $savedUser = $env:USER_SETTINGS_FILE
+    $savedWorkspace = $env:WORKSPACE_DIR
+    $prevEncoding = [Console]::OutputEncoding
+    try {
+        if ($UserSettingsFile) { $env:USER_SETTINGS_FILE = $UserSettingsFile } else { Remove-Item Env:\USER_SETTINGS_FILE -ErrorAction SilentlyContinue }
+        if ($EnvWorkspaceDir) { $env:WORKSPACE_DIR = $EnvWorkspaceDir } else { Remove-Item Env:\WORKSPACE_DIR -ErrorAction SilentlyContinue }
+        # Node writes UTF-8; Windows PowerShell 5.1 would decode it as the OEM code page.
+        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+        $root = & node @nodeArgs
+        if ($LASTEXITCODE -ne 0 -or -not $root) { throw "Could not resolve the workspace folder (node exited $LASTEXITCODE)." }
+        $root = "$root".Trim()
+    } finally {
+        [Console]::OutputEncoding = $prevEncoding
+        if ($null -ne $savedUser) { $env:USER_SETTINGS_FILE = $savedUser } else { Remove-Item Env:\USER_SETTINGS_FILE -ErrorAction SilentlyContinue }
+        if ($null -ne $savedWorkspace) { $env:WORKSPACE_DIR = $savedWorkspace } else { Remove-Item Env:\WORKSPACE_DIR -ErrorAction SilentlyContinue }
+    }
+    return (Resolve-Path -LiteralPath $root).Path
+}
+
+Export-ModuleMember -Function Get-CastReconciliationSummary, Invoke-CastReconciliation, Resolve-WorkspaceDir

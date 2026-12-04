@@ -1,0 +1,88 @@
+{
+  "readiness": {
+    "ready": true,
+    "completedAt": "2026-11-29T03:56:48.189Z",
+    "blockers": {
+      "sidecar": {
+        "status": "pass",
+        "cause": "pass",
+        "message": "Voice engine ready.",
+        "remediation": ""
+      },
+      "ffmpeg": {
+        "status": "warn",
+        "cause": "ffmpeg-too-old",
+        "message": "ffmpeg 4.4 is older than Castwright supports (6.0+).",
+        "remediation": "Castwright is tested against ffmpeg 6.0 and newer — the audio pipeline parses ffmpeg's loudness output, which changes between versions. Upgrade ffmpeg, then click Recheck."
+      },
+      "tts": {
+        "status": "pass",
+        "cause": "pass",
+        "message": "A voice engine is ready.",
+        "remediation": ""
+      },
+      "analyzer": {
+        "status": "warn",
+        "cause": "pass",
+        "message": "Analyzer ready — no backup analyzer configured.",
+        "remediation": ""
+      }
+    },
+    "info": {
+      "gpu": "cuda · 0.0 / 8.4 GB reserved",
+      "vramTotalMb": 8188
+    }
+  },
+  "diagnostics": {
+    "ts": "2026-11-29T04:03:08.495Z",
+    "overall": "warn",
+    "checks": [
+      {
+        "id": "gpu",
+        "label": "GPU / VRAM",
+        "status": "ok",
+        "detail": "cuda · 0.0 / 8.4 GB reserved",
+        "value": "0.0/8.4 GB"
+      },
+      {
+        "id": "sidecar",
+        "label": "Voice engine",
+        "status": "ok",
+        "detail": "reachable · no model resident",
+        "value": null
+      },
+      {
+        "id": "asr",
+        "label": "ASR (Whisper)",
+        "status": "ok",
+        "detail": "off — content-QA disabled"
+      },
+      {
+        "id": "analyzer",
+        "label": "Analyzer (Ollama)",
+        "status": "ok",
+        "detail": "reachable · qwen3.5:4b pulled",
+        "value": "qwen3.5:4b"
+      },
+      {
+        "id": "gemini",
+        "label": "Analyzer (Gemini)",
+        "status": "ok",
+        "detail": "not in use"
+      },
+      {
+        "id": "ffmpeg",
+        "label": "ffmpeg / ffprobe",
+        "status": "warn",
+        "detail": "both present · ffmpeg 4.4 — older than the supported 6.0+"
+      },
+      {
+        "id": "disk",
+        "label": "Free disk",
+        "status": "ok",
+        "detail": "117.6 GB free",
+        "value": 117.6
+      }
+    ]
+  }
+}

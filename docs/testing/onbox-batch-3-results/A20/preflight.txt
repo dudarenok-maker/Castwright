@@ -1,0 +1,18 @@
+Pre-run (2026-12-04 09:38-09:39 +11:00)
+git status --porcelain: empty    HEAD: 4336017e
+nvidia-smi: RTX 4070 Laptop GPU, driver 621.01, 0 MiB / 8188 MiB, 0 % util, 47 C, 11 W (only C+G entry: steam.exe)
+ollama ps: no models loaded
+AC power (Win32_Battery status 2, 95 %), power scheme "AI Multi-Cards", processor state min 80 % / max 100 %
+CPU: AMD Ryzen 7 8845HS, LoadPercentage 45 then 30 (this session's own tooling processes were running)
+RAM free: about 40 GB of 63 GB
+Junctions: server/tts-sidecar/.venv and voices -> primary checkout
+Packages: torch 2.11.0+cu128, transformers 4.57.3, qwen-tts 0.1.1, accelerate 1.12.0 (installed 2026-07-03), onnxruntime-gpu 1.26.0, faster-whisper 1.2.1, ctranslate2 4.8.0
+
+SHA-256 of server/tts-sidecar/tests/golden/*.json, identical before the run and after `git checkout --` restore:
+8b7d7533163b2979db38160f7b26b79593f055494ec86d819d27293d1cdcc6b6  expressive_passage.json
+dbd5c34b70f664dfeac0f863959ed0d4b0c7a94ac23576e07a60953655971286  fixture.json
+711355a56bd1288358427b3a1151603b31f37991f31960ceb1bdab800ef351a0  instruct-baseline.json
+99c36a693eb1496d52ed19d8ae173bd59d85b8754230e735a7a6596b69f3384e  kokoro-baseline.json
+51580e192164419ed21d7561b5988153cb6b57546963384d7a27e328b9fd8ad2  qwen-duration-baseline.json
+eff0adde809bd90f34085282925c922f6a0c87b38a12bddd338e6a370291908c  qwen-duration-fixture.json
+9c0b9a11b12c7778c47801a9edf1579f51a6b49abb49216fefb2f5462173d1dc  spread-report.json

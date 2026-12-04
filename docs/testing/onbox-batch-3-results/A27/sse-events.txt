@@ -1,0 +1,12 @@
+# sse-run1.txt (run 1, control)
+data: {"type":"chapter_complete","chapterId":3,"characterId":null,"progress":1,"currentLine":47,"totalLines":47,"audioModelKey":"qwen3-tts-1.7b","audioEngines":{"qwen":5},"durationSec":188.60004166666667,"audioQa":{"status":"ok","reasons":[],"measuredLufs":-16.2,"truePeakDb":-1.2,"durationSec":188.60004166666667,"expectedSec":19
+data: {"type":"chapter_complete","chapterId":4,"characterId":null,"progress":1,"currentLine":174,"totalLines":174,"audioModelKey":"qwen3-tts-1.7b","audioEngines":{"qwen":11},"durationSec":773.1600833333333,"audioQa":{"status":"ok","reasons":[],"measuredLufs":-16.3,"truePeakDb":-1.1,"durationSec":773.1600833333333,"expectedSec":8
+data: {"type":"idle"}
+(chapter_recovering events in this stream: 0)
+
+# sse.txt (run 2, soft recycle then hard exit)
+data: {"type":"chapter_complete","chapterId":3,"characterId":null,"progress":1,"currentLine":47,"totalLines":47,"audioModelKey":"qwen3-tts-1.7b","audioEngines":{"qwen":5},"durationSec":189.72004166666667,"audioQa":{"status":"ok","reasons":[],"measuredLufs":-16.3,"truePeakDb":-1.2,"durationSec":189.72004166666667,"expectedSec":19
+data: {"type":"chapter_recovering","chapterId":4,"characterId":null,"progress":0.28160919540229884,"currentLine":49,"totalLines":174,"runDone":1,"runTotal":2,"runInProgress":1}
+data: {"type":"chapter_recovering","chapterId":4,"characterId":null,"progress":0.28160919540229884,"currentLine":49,"totalLines":174,"runDone":1,"runTotal":2,"runInProgress":1}
+(chapter_recovering events in this stream: 8)
+

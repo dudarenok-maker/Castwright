@@ -652,7 +652,7 @@ describe('#3965 same-book join gates, through the real analysis jobs', () => {
         const speaker = rows.find((r) => r.lines === 3);
         expect(speaker?.matchedFrom).toBeUndefined();
         expect(speaker?.voiceUuid).toBeUndefined();
-        expect(speaker?.notLinkedTo).toEqual([{ bookId: 'book-1', characterId: 'old-tom' }]);
+        expect(speaker?.notLinkedTo).toEqual([{ bookId: 'book-1', characterId: 'old-tom', origin: 'inherited' }]);
         expect(rows.find((r) => r.id === 'thomas')?.matchedFrom).toBeDefined();
       } finally {
         await cleanup(manuscriptId, bookDir);

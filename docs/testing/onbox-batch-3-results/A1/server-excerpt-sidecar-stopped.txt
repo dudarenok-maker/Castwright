@@ -1,0 +1,2 @@
+2026-12-04 15:28:31.162 [server] listening on http://localhost:8210
+2026-12-04 15:28:31.194 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)

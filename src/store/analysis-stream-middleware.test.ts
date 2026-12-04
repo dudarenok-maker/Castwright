@@ -1269,6 +1269,23 @@ describe('analysisStreamMiddleware — #3435 refusal codes on a subscribe POST',
     expect(pauseAnalysisSpy).not.toHaveBeenCalled();
   });
 
+  it('#5001 a design_in_progress refusal is not quiet: it halts with the server sentence and toasts it', async () => {
+    const sentence =
+      'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before re-analysing.';
+    const store = buildStore();
+    store.dispatch(analysisActions.setActiveStream(baseSnapshot));
+    store.dispatch(analysisActions.applyAnalysisSnapshotTick({ manuscriptId: 'm1', phaseId: 0, phaseProgress: 0.1 }));
+    lastCall().reject(new AnalysisError(sentence, 'design_in_progress'));
+    await settle();
+    expect(store.getState().analysis.activeStream).toMatchObject({
+      state: 'halted',
+      haltCode: 'design_in_progress',
+      haltReason: sentence,
+    });
+    expect(store.getState().notifications.toasts).toMatchObject([{ kind: 'error', message: sentence }]);
+    expect(getAnalysisStateMock).not.toHaveBeenCalled();
+  });
+
   it('a snapshot dispatched while the refusal re-read is pending is not overwritten by the server one', async () => {
     const store = buildStore();
     store.dispatch(analysisActions.setActiveStream(baseSnapshot));

@@ -76,7 +76,9 @@ export function _designChainsSizeForTests(): number {
 
 const analysisBusy = new Map<string, number>(); // bookDir → ref count (main + subset)
 const reviewBusy = new Map<string, number>(); // bookDir → ref count (script-review runs)
-const designBusy = new Set<string>(); // bookDir of an active bulk-design job
+/** Which design holds the flag: the bulk "Design full cast" job or a single voice design (#5001). */
+export type DesignKind = 'bulk' | 'single';
+const designBusy = new Map<string, DesignKind>(); // bookDir of an active design job -> its kind
 
 export function markAnalysisBusy(bookDir: string): void {
   analysisBusy.set(bookDir, (analysisBusy.get(bookDir) ?? 0) + 1);
@@ -90,11 +92,15 @@ export function isAnalysisBusy(bookDir: string): boolean {
   return (analysisBusy.get(bookDir) ?? 0) > 0;
 }
 
-export function markDesignBusy(bookDir: string): void {
-  designBusy.add(bookDir);
+export function markDesignBusy(bookDir: string, kind: DesignKind = 'bulk'): void {
+  designBusy.set(bookDir, kind);
 }
 export function clearDesignBusy(bookDir: string): void {
   designBusy.delete(bookDir);
+}
+/** The kind of design live for this book, or undefined when none is. */
+export function designBusyKind(bookDir: string): DesignKind | undefined {
+  return designBusy.get(bookDir);
 }
 export function isDesignBusy(bookDir: string): boolean {
   return designBusy.has(bookDir);
@@ -110,7 +116,7 @@ export function isAnyDesignBusy(): boolean {
     persona pre-pass marks ITS book busy before probing, so the self-exclusion
     matters — `isAnyDesignBusy()` would always be true for the running job. */
 export function isOtherBookDesignBusy(bookDir: string): boolean {
-  for (const d of designBusy) if (d !== bookDir) return true;
+  for (const d of designBusy.keys()) if (d !== bookDir) return true;
   return false;
 }
 

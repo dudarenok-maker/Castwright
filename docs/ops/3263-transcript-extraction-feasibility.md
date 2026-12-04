@@ -50,7 +50,7 @@ not itself read).
 - Parser: `parse-transcripts-fixed.mjs` — #3339's `parse-transcripts.mjs` with
   the one-predicate fix described under `## Re-verification after #3340` — kept
   **outside every repo checkout** under the OS temp scratch directory
-  (`C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\cline-3340-20260920-225641\parse-transcripts-fixed.mjs`),
+  (`C:\Users\you\AppData\Local\Temp\open-engine-scratch\cline-3340-20260920-225641\parse-transcripts-fixed.mjs`),
   never committed — same idiom as #3325's `hook-logger.mjs` and #3333's probe
   scripts. It is reproduced in full at the bottom of this doc; that paste is
   this doc's only reproducibility guarantee, which is why acceptance item 4
@@ -87,7 +87,7 @@ not itself read).
 | `380c8b4c-cf38-4f90-b78a-84c3a50e6227` | same | no worktree named | earlier run of #3333's 4-step probe (**inferred** from its own brief text) |
 | `913df6a5-9b5f-4c1e-8e34-0c1157e3fcf0` | same | no worktree named | earliest run of the same probe (**inferred** from its own brief text) |
 
-  **Y** = `C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\claude-3325-20260919-225612\probe\wt-y`,
+  **Y** = `C:\Users\you\AppData\Local\Temp\open-engine-scratch\claude-3325-20260919-225612\probe\wt-y`,
   the throwaway probe worktree #3325 created, briefed and then removed.
 - Known checkout roots are resolved **the way the guard does it**, not by
   directory-name convention (Q3's own instruction). Observed: the guard's
@@ -200,7 +200,7 @@ brief:
 ```
 <task-notification> <task-id>ac0a05b49edbd8d64</task-id>
 <tool-use-id>toolu_01XvLx8goNUYFAVXnaDDJRyy</tool-use-id>
-<output-file>C:\Users\dudar\AppData\Local\Temp\claude\C--Claude-Projects-wt-3263-g…
+<output-file>C:\Users\you\AppData\Local\Temp\claude\C--Claude-Projects-wt-3263-g…
 ```
 
 The only absolute path in that later turn is the notification's own scratch
@@ -417,8 +417,8 @@ followed by a non-name character is separator + escape (`g:\n\n`, `s:\n\n-`).
 | `s:\n\n-` (from `instructions:\n\n- Codex:`) | JSON-escape debris | rejects | rejects |
 | `…\claude\x\tasks\ac0a05b49edbd8d64.output` | real path, real `\tasks` dir | **rejects** | accepts |
 | `C:\Claude\Projects\Axiom\node_modules\pkg\i.js` | real path, real `\node_modules` dir | **rejects** | accepts |
-| `C:\Users\a\temp\f.txt` | real path, real `\temp` dir | **rejects** | accepts |
-| `C:\Users\dudar\AppData\Local\Temp\x\t` | boundary: path *ends* in a one-character name | rejects | rejects |
+| `C:\Users\you\temp\f.txt` | real path, real `\temp` dir | **rejects** | accepts |
+| `C:\Users\you\AppData\Local\Temp\x\t` | boundary: path *ends* in a one-character name | rejects | rejects |
 
 The last row is a **residual, not a pass**: admitting `…\x\t` would require
 knowing that `x\t` is a real directory name rather than an escape, and nothing in
@@ -554,14 +554,16 @@ own Output instruction.**
 
 Pasted in full, exactly as run to produce every number above (acceptance
 item 4). The **corrected** revision is kept outside every repo checkout at
-`C:\Users\dudar\AppData\Local\Temp\open-engine-scratch\cline-3340-20260920-225641\parse-transcripts-fixed.mjs`
+`C:\Users\you\AppData\Local\Temp\open-engine-scratch\cline-3340-20260920-225641\parse-transcripts-fixed.mjs`
 (`sha256 48B392E3B3140580A5315B889E47CC136A405D7BDE50E1F2AF42FD109165502C`);
 reproduced here verbatim. #3339's own revision of the same file — the one whose
 `escapedWs` predicate this pastes over — is at
 `…\open-engine-scratch\cline-3339-20260920-105131\parse-transcripts.mjs`, and it
 is the revision that printed the four counts corrected under
 **Re-verification after #3340**. The paste below was re-extracted from this doc
-and run on its own, and it reproduces every number in this doc.
+and run on its own, and it reproduces every number in this doc. The home-path
+segment of the paths here and in the paste was replaced with `you` per #4915, so
+the sha256 above is of the original file, not of this paste.
 
 ```javascript
 // Castwright#3340 - same throwaway spike tooling as #3339, with the path-shape
@@ -585,11 +587,11 @@ import { win32 } from 'node:path';
 const { resolve, sep } = win32;
 
 const PRIMARY_CHECKOUT_ROOT = 'C:\\Claude\\Projects\\Audiobook-Generator';
-const GAP_DIR = 'C:\\Users\\dudar\\.claude\\projects\\C--Claude-Projects-wt-3263-guard-gap-spike';
-const CWDDIR = 'C:\\Users\\dudar\\.claude\\projects\\C--Claude-Projects-wt-3263-cwd-dispatch-spike';
+const GAP_DIR = 'C:\\Users\\you\\.claude\\projects\\C--Claude-Projects-wt-3263-guard-gap-spike';
+const CWDDIR = 'C:\\Users\\you\\.claude\\projects\\C--Claude-Projects-wt-3263-cwd-dispatch-spike';
 
 // Throwaway probe tree Y from #3325 (created for that spike, removed after it).
-const Y = 'C:\\Users\\dudar\\AppData\\Local\\Temp\\open-engine-scratch\\claude-3325-20260919-225612\\probe\\wt-y';
+const Y = 'C:\\Users\\you\\AppData\\Local\\Temp\\open-engine-scratch\\claude-3325-20260919-225612\\probe\\wt-y';
 
 // Ground truth from the predecessor docs:
 // #3325 Setting/Finding 3 - all three dispatches were briefed at Y (cwd = X).

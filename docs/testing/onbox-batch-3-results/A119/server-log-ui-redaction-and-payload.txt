@@ -1,0 +1,51 @@
+2026-12-04 14:49:45.672 [analysis] request received manuscript="mns_VIRbXaq5Qd" model="openai:probe-llamaswap::qwen35-4b-reject" fresh=false
+2026-12-04 14:49:45.705 [analysis] start manuscript="mns_VIRbXaq5Qd" engine=openai model="openai:probe-llamaswap::qwen35-4b-reject"
+2026-12-04 14:49:45.751 [analysis] mns=mns_VIRbXaq5Qd phase=0 Manuscript: 657 words, 3,485 characters, 2 chapters
+2026-12-04 14:49:45.752 [analysis] mns=mns_VIRbXaq5Qd phase=0 Estimated total time: ~21s (refined after stage 1)
+2026-12-04 14:49:45.797 [analysis] mns=mns_VIRbXaq5Qd phase=0 Detecting cast chapter-by-chapter across 2 chapters via Probe llama-swap (qwen35-4b-reject)…
+2026-12-04 14:49:45.797 [analysis] mns=mns_VIRbXaq5Qd phase=0 Skipping 1 excluded chapter (front/back-matter you opted out of narrating).
+2026-12-04 14:49:45.798 [analysis] mns=mns_VIRbXaq5Qd phase=0 Running 1 chapter cast-detection with up to 2 in parallel.
+2026-12-04 14:49:45.799 [analysis] mns=mns_VIRbXaq5Qd phase=0 Chapter 2/2 cast — Chapter One — The Knock (3,445 chars) via Probe llama-swap (qwen35-4b-reject)…
+2026-12-04 14:49:45.802 [analysis] mns=mns_VIRbXaq5Qd phase=1 Attributing 2 chapters with Probe llama-swap (qwen35-4b-reject)…
+2026-12-04 14:49:45.802 [analysis] mns=mns_VIRbXaq5Qd phase=1 Estimated stage time: ~17s (pre-flight estimate, refined after stage 1)
+2026-12-04 14:49:45.802 [analysis] mns=mns_VIRbXaq5Qd phase=1 Skipping 1 excluded chapter (no audio will be generated).
+2026-12-04 14:49:45.802 [analysis] mns=mns_VIRbXaq5Qd phase=1 Running 1 chapter with up to 2 in parallel.
+2026-12-04 14:49:45.840 [analysis] request received manuscript="mns_VIRbXaq5Qd" model="(saved/default)" fresh=false
+2026-12-04 14:49:45.849 [analysis] subscribe manuscript="mns_VIRbXaq5Qd"
+2026-12-04 14:49:52.139 [analysis] mns=mns_VIRbXaq5Qd phase=0 ❌ Chapter 2/2 cast FAILED — Chapter One — The Knock: Probe llama-swap (qwen35-4b-reject) returned HTTP 500: {"code":500,"message":"\n------------\nWhile executing CallExpression at line 1, column 56 in source:\n...ht_note is defined %}{{- raise_exception('castwright_note: unsupported value ' ~...\n                                           ^\nError: Jinja Exception: castwright_note: unsupported value [redacted]","type":"server_error"}
+2026-12-04 14:49:52.139 [analysis] mns=mns_VIRbXaq5Qd phase=0 Continuing without chapter 2 in the cast roster (6s spent). Re-run analysis to retry.
+2026-12-04 14:49:52.152 [analysis] mns=mns_VIRbXaq5Qd phase=0 Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+2026-12-04 14:49:52.152 [analysis] mns=mns_VIRbXaq5Qd phase=0 Phase 0 paused — 1 chapter still needs cast detection (see ❌ lines above). Phase 1 won't start until every chapter has a roster — retry below or re-run analysis.
+2026-12-04 14:49:52.152 [analysis] mns=mns_VIRbXaq5Qd phase=1 Attribution: peaked at 0 concurrent analyzer calls (K=2).
+2026-12-04 14:49:52.156 [analysis] main run drained manuscript=mns_VIRbXaq5Qd
+2026-12-04 14:50:45.154 [analysis] request received manuscript="mns_VIRbXaq5Qd" model="openai:probe-llamaswap::qwen35-4b" fresh=false
+2026-12-04 14:50:45.165 [analysis] start manuscript="mns_VIRbXaq5Qd" engine=openai model="openai:probe-llamaswap::qwen35-4b"
+2026-12-04 14:50:45.186 [analysis] mns=mns_VIRbXaq5Qd phase=0 Manuscript: 657 words, 3,485 characters, 2 chapters
+2026-12-04 14:50:45.186 [analysis] mns=mns_VIRbXaq5Qd phase=0 Estimated total time: ~21s (refined after stage 1)
+2026-12-04 14:50:45.216 [analysis] mns=mns_VIRbXaq5Qd phase=0 Detecting cast chapter-by-chapter across 2 chapters via Probe llama-swap (qwen35-4b)…
+2026-12-04 14:50:45.216 [analysis] mns=mns_VIRbXaq5Qd phase=0 Skipping 1 excluded chapter (front/back-matter you opted out of narrating).
+2026-12-04 14:50:45.219 [analysis] mns=mns_VIRbXaq5Qd phase=0 Running 1 chapter cast-detection (including 1 previously-failed) with up to 2 in parallel.
+2026-12-04 14:50:45.219 [analysis] mns=mns_VIRbXaq5Qd phase=0 Chapter 2/2 cast — Chapter One — The Knock (3,445 chars) via Probe llama-swap (qwen35-4b)…
+2026-12-04 14:50:45.219 [analysis] mns=mns_VIRbXaq5Qd phase=1 Attributing 2 chapters with Probe llama-swap (qwen35-4b)…
+2026-12-04 14:50:45.219 [analysis] mns=mns_VIRbXaq5Qd phase=1 Estimated stage time: ~17s (pre-flight estimate, refined after stage 1)
+2026-12-04 14:50:45.219 [analysis] mns=mns_VIRbXaq5Qd phase=1 Skipping 1 excluded chapter (no audio will be generated).
+2026-12-04 14:50:45.219 [analysis] mns=mns_VIRbXaq5Qd phase=1 Running 1 chapter with up to 2 in parallel.
+2026-12-04 14:50:45.254 [analysis] request received manuscript="mns_VIRbXaq5Qd" model="(saved/default)" fresh=false
+2026-12-04 14:50:45.261 [analysis] subscribe manuscript="mns_VIRbXaq5Qd"
+2026-12-04 14:51:15.675 [analysis] mns=mns_VIRbXaq5Qd phase=0 Chapter 2/2 cast done — 5 characters in 30s
+2026-12-04 14:51:15.679 [analysis] mns=mns_VIRbXaq5Qd phase=0 Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+2026-12-04 14:51:15.750 [analysis] mns=mns_VIRbXaq5Qd phase=0 Detected 5 characters: Narrator, Master Oduvan, Maerin the reeve, Wren — Sparrow only to him, and only when he had forgotten to be stern, The dragon
+2026-12-04 14:51:15.750 [analysis] mns=mns_VIRbXaq5Qd phase=0 2 chapters identified in 31s
+2026-12-04 14:51:15.750 [analysis] mns=mns_VIRbXaq5Qd phase=1 Chapter 2/2 — held back 31s to preserve 10-chapter roster lag.
+2026-12-04 14:51:15.751 [analysis] mns=mns_VIRbXaq5Qd phase=1 Chapter 2/2 — Chapter One — The Knock (3,445 chars, ~2m 31s) via Probe llama-swap (qwen35-4b)…
+2026-12-04 14:53:39.015 [analysis] mns=mns_VIRbXaq5Qd phase=1 Chapter 2/2 done — 43 sentences in 2m 23s
+2026-12-04 14:53:39.016 [analysis] mns=mns_VIRbXaq5Qd phase=1 Refined pace — 41.6s per 1,000 chars · ~2s remaining over 1 chapter.
+2026-12-04 14:53:39.016 [analysis] mns=mns_VIRbXaq5Qd phase=1 Attribution: peaked at 0 concurrent analyzer calls (K=2).
+2026-12-04 14:53:39.016 [analysis] mns=mns_VIRbXaq5Qd phase=1 Attributed 43 sentences across 2 chapters
+2026-12-04 14:53:39.017 [analysis] mns=mns_VIRbXaq5Qd phase=1 Master Oduvan: 14 lines
+2026-12-04 14:53:39.017 [analysis] mns=mns_VIRbXaq5Qd phase=1 Narrator: 12 lines
+2026-12-04 14:53:39.017 [analysis] mns=mns_VIRbXaq5Qd phase=1 The dragon: 9 lines
+2026-12-04 14:53:39.017 [analysis] mns=mns_VIRbXaq5Qd phase=1 Maerin the reeve: 4 lines
+2026-12-04 14:53:39.017 [analysis] mns=mns_VIRbXaq5Qd phase=2 No library matches yet (voice library matching is not wired up for this slice).
+2026-12-04 14:53:39.510 [analysis] mns=mns_VIRbXaq5Qd phase=1 Folded 1 background character (1 → Unknown male) — names rolled into aliases.
+2026-12-04 14:53:39.668 [analysis] main run drained manuscript=mns_VIRbXaq5Qd

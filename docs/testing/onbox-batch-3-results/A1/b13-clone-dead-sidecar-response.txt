@@ -1,0 +1,14 @@
+HTTP/1.1 502 Bad Gateway
+X-Powered-By: Express
+RateLimit-Policy: 1000;w=60
+RateLimit-Limit: 1000
+RateLimit-Remaining: 932
+RateLimit-Reset: 36
+Content-Type: application/json; charset=utf-8
+Content-Length: 80
+ETag: W/"50-9MRKTHkVrJvIK2I93HhNCHz2Eeo"
+Date: Fri, 04 Dec 2026 04:28:57 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"TTS sidecar (http://127.0.0.1:9130) is unreachable — fetch failed."}

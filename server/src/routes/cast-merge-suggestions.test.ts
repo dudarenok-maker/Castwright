@@ -349,7 +349,7 @@ describe('POST merge-suggestions/dismiss — durable (#4031)', () => {
     expect(readSuggestionsFile().suggestions.map((s) => s.sourceId)).toEqual(['marlo']);
   });
 
-  it('dismissing a plan suggestion drops the cross-book declines newRow shares with the candidate (#4101)', async () => {
+  it('dismissing a plan suggestion drops the inherited cross-book declines newRow shares with the candidate (#4101, #4988: origin decides)', async () => {
     reseed({
       suggestions: [
         {
@@ -362,7 +362,7 @@ describe('POST merge-suggestions/dismiss — durable (#4031)', () => {
         },
       ],
     });
-    const shared = { bookId: 'other-book', characterId: 'wren' };
+    const shared = { bookId: 'other-book', characterId: 'wren', origin: 'inherited' as const };
     const own = { bookId: 'other-book', characterId: 'sparrow' };
     writeFileSync(
       join(bookDir, '.audiobook', 'cast.json'),
@@ -391,6 +391,49 @@ describe('POST merge-suggestions/dismiss — durable (#4031)', () => {
     ]);
     expect(readHistory()?.notSamePerson).toEqual([
       expect.objectContaining({ a: 'olga', b: 'olya' }),
+    ]);
+    expect(readSuggestionsFile().suggestions).toEqual([]);
+  });
+
+  it('dismissing a plan suggestion keeps a user-made cross-book decline newRow shares with the candidate (#4988 repro)', async () => {
+    reseed({
+      suggestions: [
+        {
+          sourceId: 'olya',
+          targetId: 'olga',
+          reason: 'same person?',
+          origin: 'plan',
+          newRow: 'olya',
+          candidate: 'olga',
+        },
+      ],
+    });
+    // an origin-less entry (legacy, or another writer's), treated as user-made
+    const userEdge = { bookId: 'other-book', characterId: 'wren' };
+    writeFileSync(
+      join(bookDir, '.audiobook', 'cast.json'),
+      JSON.stringify({
+        characters: [
+          { ...olgaChar, notLinkedTo: [userEdge] },
+          { ...olyaChar, notLinkedTo: [userEdge] },
+          marloChar,
+        ],
+      }),
+    );
+
+    const res = await request(app)
+      .post(`/api/books/${bookId}/cast/merge-suggestions/dismiss`)
+      .send({ sourceId: 'olya', targetId: 'olga' });
+    expect(res.status).toBe(200);
+
+    const rows = readCastRows();
+    expect(rows.find((r) => r.id === 'olya')?.notLinkedTo).toEqual([
+      userEdge,
+      { bookId, characterId: 'olga' },
+    ]);
+    expect(rows.find((r) => r.id === 'olga')?.notLinkedTo).toEqual([
+      userEdge,
+      { bookId, characterId: 'olya' },
     ]);
     expect(readSuggestionsFile().suggestions).toEqual([]);
   });

@@ -1,0 +1,5 @@
+data: {"type":"chapter_complete","chapterId":3,"characterId":null,"progress":1,"currentLine":47,"totalLines":47,"audioModelKey":"qwen3-tts-0.6b","audioEngines":{"qwen":5},"durationSec":193.08,"audioQa":{"status":"ok","reasons":[],"measuredLufs":-16.3,"truePeakDb":-1.2,"durationSec":193.08,"expectedSec":195,"checkedAt":"2026-12-03T21:32:41.263Z"},"reviewOutcome":"none","runDone":1,"runTotal":2,"runInProgress":0}
+data: {"type":"idle"}
+data: {"type":"chapter_complete","chapterId":3,"characterId":null,"progress":1,"currentLine":47,"totalLines":47,"audioModelKey":"qwen3-tts-0.6b"}
+data: {"type":"chapter_complete","chapterId":4,"characterId":null,"progress":1,"currentLine":174,"totalLines":174,"audioModelKey":"qwen3-tts-0.6b","audioEngines":{"qwen":11},"durationSec":786.0400833333333,"audioQa":{"status":"ok","reasons":[],"measuredLufs":-16.3,"truePeakDb":-0.7,"durationSec":786.0400833333333,"expectedSec":832.0714285714286,"checkedAt":"2026-12-03T21:46:51.611Z"},"reviewOutcome":"none","runDone":2,"runTotal":2,"runInProgress":0}
+data: {"type":"idle"}

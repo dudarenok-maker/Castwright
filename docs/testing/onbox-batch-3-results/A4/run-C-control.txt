@@ -1,0 +1,6 @@
+18:02:04.117 [C control, before] coqui_loaded=True qwen_loaded=False kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=5069 torch_reserved_mb=2185 | nvidia-smi used,free=2347 MiB, 5602 MiB | pytest_procs=2
+18:02:04.193 [C control (same library route, ballast released, Coqui still resident)] POST /api/voice-library/xcDKrT1O1GYHG9W7Ixo0Z/sample
+request body: {"modelKey":"qwen3-tts-0.6b"}
+18:03:47.824 [C control (same library route, ballast released, Coqui still resident)] status=200 secs=103.6
+response body: {"url":"/audio/voices/qwen-xcDKrT1O1GYHG9W7Ixo0Z-qwen3-tts-0.6b-f5s6o0.mp3","cached":false}
+18:03:48.600 [C control, after] coqui_loaded=True qwen_loaded=True kokoro_loaded=False design_resident=False inflight_synth=0 sidecar_free_mb=3305 torch_reserved_mb=3949 | nvidia-smi used,free=4029 MiB, 3920 MiB | pytest_procs=0

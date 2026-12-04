@@ -1,0 +1,7 @@
+param([string]$Name)
+. "$PSScriptRoot\a4-lib.ps1"
+$end = (Get-Date).AddMinutes(8)
+while (-not (Test-Path "$S\$Name.stop") -and (Get-Date) -lt $end) {
+    try { Get-State $Name | Add-Content "$S\$Name.log" } catch { "$(Get-Date -Format 'HH:mm:ss.fff') [$Name] sample error: $($_.Exception.Message)" | Add-Content "$S\$Name.log" }
+    Start-Sleep 4
+}
