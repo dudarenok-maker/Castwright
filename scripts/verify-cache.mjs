@@ -133,6 +133,9 @@ export const STEPS = [
            on exactly the diff that introduced it). .js/.ts currently match
            no file under scripts/, so this costs nothing today. */
         'scripts/**/*.{mjs,cjs,js,mts,cts,ts}',
+        /* Root *.config.{ts,mts}: clear-stale-vite-lock.test.mjs (#5004)
+           discovers and reads every one at RUNTIME (see extraFiles). */
+        '*.config.{ts,mts}',
         /* **\/*.{ps1,psm1} is an input because scripts/tests/ps-ascii-scan.test.mjs
            enumerates EVERY tracked PowerShell file with `git ls-files` and
            readFileSync's each at RUNTIME — no module-graph edge, and the set
@@ -411,6 +414,10 @@ export const STEPS = [
         // config-only diff (e.g. reintroducing process.cwd()) printed
         // test:hooks [cached] and skipped its CI leg. Same #1847 trap.
         'playwright.config.ts',
+        // clear-stale-vite-lock.test.mjs (#5004) reads EVERY root
+        // *.config.{ts,mts} webServer.command at RUNTIME (the marketing
+        // config's clear prefix, a new config's vite launch) — same trap, so
+        // it is a root glob rather than a literal.
       ],
       includeLockfiles: ['root'],
     },

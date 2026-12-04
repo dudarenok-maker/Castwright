@@ -841,6 +841,18 @@ test('stepTouchedByDiff: the vite lock clear and its helper are in scope for bui
     assert.equal(stepTouchedByDiff(stepByName['test:e2e:visual'], diff), true, diff[0]);
   }
 });
+// clear-stale-vite-lock.test.mjs (#5004) reads every root *.config.{ts,mts}
+// webServer.command at runtime, so a config-only diff must run test:hooks.
+test('stepTouchedByDiff: any root *.config.{ts,mts} is in scope for test:hooks', () => {
+  for (const f of [
+    'playwright.marketing.config.ts',
+    'playwright.foo.config.ts',
+    'playwright.foo.config.mts',
+  ]) {
+    assert.equal(stepTouchedByDiff(stepByName['test:hooks'], [f]), true, f);
+  }
+  assert.equal(stepTouchedByDiff(stepByName['test:hooks'], ['server/vitest.config.ts']), false);
+});
 test('stepTouchedByDiff: the server lockfile is in scope for server legs only', () => {
   const diff = ['server/package-lock.json'];
   assert.equal(stepTouchedByDiff(stepByName['test:server'], diff), true);
