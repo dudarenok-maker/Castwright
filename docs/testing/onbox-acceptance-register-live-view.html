@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="193" data-publish-id="522d257fa9e2"></div>
+  <div hidden data-published-as="194" data-publish-id="e1b8bfe13cac"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -582,7 +582,7 @@
       <summary><span class="num">A112</span><span class="iname">The qa-repair repair pass stops judging a new take against a reassigned character's stale audition centroid</span><span class="risk">a real sidecar with a real speaker-embedding (ECAPA) model, a Qwen or Coqui character (scoreBook skips Kokoro), Render-integrity QA (voice match) and Auto-fix voice mismatches both switched on, a book with at least two already-rendered chapters</span><span class="chev">›</span></summary>
       <div class="body">
         <p><code>chapter-qa-repair.ts</code> now derives the comparison voice from the cast&#39;s live voice instead of the last render snapshot, so a reassigned character&#39;s old audition centroid is dropped. The regression tests (#3449 stale-drop, #3460 kept-and-gates) use a mocked embedder. Only a real sidecar and a real ECAPA model show that the real <code>pickVoiceForEngine</code> output equals the real stamped <code>auditionVoice.voiceName</code>.</p>
-        <p><strong>Owed</strong> (read every observation from the repair stream&#39;s <code>data:</code> frames; preconditions and the trigger follow below):</p>
+        <p><strong>Owed</strong> (read every observation from the repair stream&#39;s <code>data:</code> frames; preconditions and the trigger are under Setup):</p>
         <ul>
           <li>Pick the line: in the <code>qa_scan</code> frame its entry in <code>flagged</code> must show <code>acousticOnly: true</code>. A line also flagged by signal QA or ASR (a union candidate, <code>acoustic: true</code> without <code>acousticOnly</code>) is re-rendered and can be accepted on signal QA alone, so it proves nothing about the centroid filter in either step (X or Y).</li>
           <li>Control, chapter X, voice unchanged: pass is at least one <code>progress</code> frame with that line&#39;s <code>segmentIndex</code> (re-rendered and voice-checked), whether <code>qa_repair_complete</code> lists it in <code>repaired</code> or <code>stillSuspect</code>. Fail is no <code>progress</code> frame and the line in <code>stillSuspect</code>.</li>
@@ -1005,7 +1005,7 @@
       <summary><span class="num">B1</span><span class="iname">Analysing view honesty for local analyzers (plan 216)</span><span class="risk low">6 steps</span><span class="chev">›</span></summary>
       <div class="body">
         <p>The analysing view&#39;s chip, ticker, ETA and log must tell the truth for local analyzers on a real run. None of the six steps has been run; judge each by the stated behaviour, not by any number in older register text.</p>
-        <p><strong>Owed:</strong></p>
+        <p><strong>Owed</strong> (none of these has ever been run; judge each by the stated behaviour, not by any number in older register text):</p>
         <ul>
           <li>Both phases on Gemini, start analysis on a copyrighted chapter one so Gemini recitation-blocks. On the failed card pick Qwen3.5 4B (local) and press Try again. The chip, the swap and the ticker all read "Qwen3.5 4B", and the log says <code>via Ollama (qwen3.5:4b)</code>.</li>
           <li>A chapter of about 110,000 characters shows a realistic ETA (minutes, not about 1:43) that tightens within about 10 seconds of streaming starting, not at chapter end.</li>
@@ -1052,7 +1052,7 @@
       <summary><span class="num">B109</span><span class="iname">Re-analysis only adds to a real voiced cast, and the cast is read-only until it reloads</span><span class="risk">a real local Ollama analyzer and the Qwen TTS sidecar (VoiceDesign); a real voiced book with a merge, a dismissed suggestion and a locked name-joined character</span><span class="chev">›</span></summary>
       <div class="body">
         <p>Plan 291 replaced four fresh-to-prior matchers with one (<code>matchFreshToPrior</code>) and made the cast read-only while a re-analysis runs. Tests use synthetic rosters and a mock analyzer; only a real analyzer on a real voiced book shows the names it returns, the banner and the reload timing. Record each observation for both passes: pass 1 sequential, pass 2 with per-phase models set (the pipelined path).</p>
-        <p><strong>Owed:</strong></p>
+        <p><strong>Owed</strong> (record each for both passes: pass 1 sequential, pass 2 with per-phase models set, the pipelined path):</p>
         <ul>
         <li>Cast, Voices and Confirm views show "Re-analysis running — cast edits are paused"; rename, drawer Save and voice assign are disabled, while designing a voice mid-run for another character through the voice route (profile drawer, Design voice) still works (merging characters and accepting a suggested merge are refused while the run is going, plan 291 R55); the banner clears and the controls return only after the cast reloads.</li>
         <li>The drawer's merge and downgrade are disabled mid-run (paused tooltip). A merge tried from a second device or a tab opened before the run is refused with the "Re-analysis running — that change wasn't saved" toast and changes nothing on disk.</li>

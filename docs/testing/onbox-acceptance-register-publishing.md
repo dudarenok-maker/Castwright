@@ -93,11 +93,18 @@ in its body section. Both fail CI when rows are added, removed, or miscounted, s
 Know its edges, because three of them are wide:
 
 - **A wording-only edit outside the compared parts does not fail.** Since #3398
-  `check:onbox-register` compares each row with its live-view row: the Owed
-  items must match item by item, and every date and every issue/PR number in
-  the register row must appear in the live-view row. Rewording anything else
-  (the opening prose, Proven so far, Setup, Criteria text, a title) changes
-  nothing that comparison reads. The live view mirrors that prose in its own row
+  `check:onbox-register` compares each row with its live-view row. The whole
+  Owed section must match: the label line (including any text after the label
+  on the same line), every list item one by one, and every non-list paragraph
+  that a bold label (Proven so far, Setup, Criteria) follows. Every date and
+  every issue/PR number in the register row must also appear in the live-view
+  row. Rewording anything else (the opening prose, Proven so far, Setup,
+  Criteria text, a title) changes nothing that comparison reads. So does
+  prose that follows the Owed list with no bold label after it (the older rows
+  run their Proven or Setup text on that way). Eight rows have no Owed label
+  at all (A115, A117, A118, A137, B102, B108, BLK101, BLK103), so for them the
+  comparison reads only the dates and issue/PR numbers, not their owed
+  bullets. The live view mirrors that prose in its own row
   bodies and will silently fall behind (the generator does not rewrite a
   row's title if you changed only the body; it preserves hand-authored
   titles). Mirror the edit into the live view yourself.
