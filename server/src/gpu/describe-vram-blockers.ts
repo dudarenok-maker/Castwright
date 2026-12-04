@@ -113,8 +113,8 @@ export interface VramBlockerHealth {
   /** #4066 — the blocked op is that render's own synth call, so the render is
       the one asking for capacity and is never named as what holds the Qwen
       model. Kokoro still gets the wait remedy during a render, except when
-      `repairOnly` is also set (#5162: the repair's own synth has failed, so
-      there is nothing to wait for). Coqui gets the wait remedy unless the op is
+      `repairOnly` is also set and `repairCount === 1` (#5162: the repair's own
+      synth has failed, so there is nothing to wait for). Coqui gets the wait remedy unless the op is
       itself a Coqui one (see `blockedEngine`). */
   blockedOpIsRender?: boolean;
   /** #5000 — the engine of the refused op. When it is 'coqui', Stop Coqui is
