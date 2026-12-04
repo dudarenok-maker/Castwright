@@ -168,6 +168,16 @@ function emotionSuffix(variantId) {
 // ---------------------------------------------------------------------------
 
 /**
+ * The qwen voices dir: a test override, else a set-and-non-blank QWEN_VOICES_DIR
+ * (resolved), else <BASE>/voices/qwen.
+ */
+export function resolveQwenDir(override, envValue, base) {
+  if (override) return override;
+  if (envValue && envValue.trim()) return path.resolve(envValue);
+  return path.join(base, 'voices', 'qwen');
+}
+
+/**
  * @param {string[]} argv               — flags (pass [] for dry-run defaults)
  * @param {string}   [qwenVoicesDirOverride] — override the qwen voices dir (tests)
  * @param {string}   [sidecarUrlOverride]    — override the sidecar base URL (tests)
@@ -177,10 +187,7 @@ export async function main(argv = process.argv.slice(2), qwenVoicesDirOverride, 
 
   const BASE = resolveWorkspaceRoot({ explicitEnvKeys: ['BASE', 'AUDIOBOOK_WORKSPACE'] });
 
-  const QWEN_DIR =
-    qwenVoicesDirOverride ??
-    (process.env.QWEN_VOICES_DIR && path.resolve(process.env.QWEN_VOICES_DIR)) ??
-    path.join(BASE, 'voices', 'qwen');
+  const QWEN_DIR = resolveQwenDir(qwenVoicesDirOverride, process.env.QWEN_VOICES_DIR, BASE);
 
   const SIDECAR_URL = (
     sidecarUrlOverride ??
