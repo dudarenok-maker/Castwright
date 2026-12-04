@@ -19,11 +19,12 @@ jobs:
   cla:
     name: Check / record CLA signature
     runs-on: ubuntu-latest
+    # Gate the job, not the step, so no runner starts for other comments.
+    if: github.event.issue.pull_request && (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA')
     # Tiny check; cap explicitly so a hung run can't bill the 360-min default.
     timeout-minutes: 5
     steps:
       - name: CLA Assistant
-        if: github.event.issue.pull_request && (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA')
         uses: contributor-assistant/github-action@v2.6.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
