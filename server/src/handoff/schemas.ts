@@ -149,13 +149,17 @@ export const sentenceSchema = z
        post-stage-2 step DEMOTED it (never written by the model). Written by
        every known demotion site: reconcileSentenceCharacterIds,
        applyNarratorDefault, the dialogue-structure engine's correction pass
-       (cross-examine.ts), and stripThirdPartyFrontMatter. Cleared by steps
+       (cross-examine.ts), stripThirdPartyFrontMatter, and
+       rerouteDeletedTargets (the plan persist's reroute of a deleted
+       target's lines to narrator). Cleared by steps
        that re-assign rather than demote (escalation, tagged-line
        recovery). The field is scoped to demotions to narrator (decided
        2026-12-04, #2331). The steps that re-assign a sentence to another
        character's id - dedupAndPrepare, foldMinorCast, remapCjkHonorificIds,
-       the plan overlay (applyMatchPlan), performCastMerge - do not write it, by
-       that decision, for the same reason escalation and tagged-line recovery
+       the plan overlay's id re-assignments (applyMatchPlan), performCastMerge -
+       do not write it, by that decision (the same persist's deleted-target
+       reroute does, as a demotion to narrator), for the same reason
+       escalation and tagged-line recovery
        clear it: a re-assignment is not a demotion. So on a narrator sentence
        its presence means "this sentence was demoted to narrator", and it never
        records that one of those steps renamed an id. One qualification: the
