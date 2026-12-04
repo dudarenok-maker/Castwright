@@ -118,10 +118,12 @@ function inAny(spans: Span[], index: number): boolean {
 
 /* `(?<!function\s)` skips a declaration; whitespace-tolerant between the paren
    and the argument so a Prettier-wrapped call is still seen. */
-const BOOK_OP_RE = /(?<!function\s)\bwithBookOp\(/g;
+/* `withBookOpRetry` (#4320) is `withBookOp` behind a pre-entry retry: it counts
+   wherever the single-book lock counts. */
+const BOOK_OP_RE = /(?<!function\s)\bwithBookOp(?:Retry)?\(/g;
 const BOOK_OPS_RE = /(?<!function\s)\bwithBookOps\(/g;
-const BOOK_OP_ANY_RE = /(?<!function\s)\bwithBookOps?\(/g;
-const BOOK_OP_OR_JOB_RE = /(?<!function\s)\b(?:withBookOps?|runBookJob)\(/g;
+const BOOK_OP_ANY_RE = /(?<!function\s)\bwithBookOp(?:s|Retry)?\(/g;
+const BOOK_OP_OR_JOB_RE = /(?<!function\s)\b(?:withBookOp(?:s|Retry)?|runBookJob)\(/g;
 const FORBIDDEN_IN_BOOK_OP_RE = /\b(?:runBookJob|withDesignLock|withLibraryVoiceLock)\(/g;
 const FIND_BOOK_RE = /\bfindBookBy(?:BookId|ManuscriptId)\(/g;
 const FIND_BY_ID_RE = /\bfindBookByBookId\(/g;
@@ -684,6 +686,15 @@ describe('book-op lock — static guard (#3711)', () => {
     expect(scanHandlers('x.ts', prose).forbidden).toHaveLength(0);
     const declaration = 'export function withBookOp<T>(id: string) {}';
     expect(scanHandlers('x.ts', declaration).forbidden).toHaveLength(0);
+  });
+
+  it('G2 negative control: withBookOpRetry covers a handler and obeys the same nesting rules', () => {
+    const covered = "bookRouter.put('/:bookId/x', async (req, res) => { await withBookOpRetry(id, async () => {}); });";
+    expect(scanHandlers('routes/x.ts', covered).uncovered).toHaveLength(0);
+    const nested = 'await withBookOp(a, async () => { await withBookOpRetry(a, async () => {}); });';
+    expect(scanHandlers('x.ts', nested).forbidden).toHaveLength(1);
+    const inRetry = "await withBookOpRetry(a, async () => { await runBookJob(a, 'render', f); });";
+    expect(scanHandlers('x.ts', inRetry).forbidden).toHaveLength(1);
   });
 
   it('G3a negative control: a resolve before the lock is reported; one inside a callback or via peekBook is not', () => {

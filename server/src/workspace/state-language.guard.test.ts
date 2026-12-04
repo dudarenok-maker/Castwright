@@ -162,13 +162,6 @@ const G1_ALLOWED = new Map<string, { writes: number; why: string }>([
     },
   ],
   [
-    'audio/finalize-chapter-write.ts',
-    {
-      writes: 1,
-      why: 'writes the chapter segments file (segPath) — not state.json.',
-    },
-  ],
-  [
     'workspace/restructure-edits-journal.ts',
     {
       writes: 2,
@@ -273,7 +266,6 @@ function countRawStateWrites(
    was removed within the same PR, so it carries no entry). Asserted BOTH
    ways; aliasing one file's import reddens that exact file (M5). */
 const G3_STATE_SITES: Record<string, number> = {
-  'audio/finalize-chapter-write.ts': 1,
   'audio/render-integrity/aggregate.ts': 1,
   'import/scan-import-folder.ts': 4,
   'routes/analysis.ts': 2,
@@ -286,7 +278,10 @@ const G3_STATE_SITES: Record<string, number> = {
   'routes/voices.ts': 4,
   'store/attribution-health-io.ts': 2,
   'workspace/active-analyses.ts': 1,
-  'workspace/auto-backup.ts': 5,
+  /* 6th (#4320): replayBeforeRestore reads the current state through
+     readStateJsonWithRecovery (the state-migrate.ts seam) to name the chapters
+     whose take journals it replays -- a read, not a write site. */
+  'workspace/auto-backup.ts': 6,
   'workspace/book-state-update.ts': 1,
   'workspace/book-dir-guard.ts': 1,
   'workspace/book-op-lock.ts': 10,

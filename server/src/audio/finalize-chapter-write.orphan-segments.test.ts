@@ -1,6 +1,7 @@
-/* #4319 review pass 3, H6 — a re-render whose preserve AND install renames both
-   fail leaves the NEW `segments.json` beside the OLD live audio, with state.json
-   still describing the old take. The boot reconcile must not read that as a
+/* #4319 review pass 3, H6 — NEW `segments.json` beside the OLD live audio, with
+   state.json still describing the old take (the pre-#4320 finalize could leave
+   it; the commit protocol rolls a failed re-render back, so the shape is now
+   written by hand below). The boot reconcile must not read that as a
    legacy reject: before step 5 stamps state.json, or step 4 mints and mirrors
    an id, it full-decodes the live audio and compares it with the segments'
    `durationSec` (±0.5 s, the multi-live rule's tolerance). A mismatch means the
@@ -9,7 +10,7 @@
    Real `finalizeChapterAudioWrite`, real ffmpeg; the rename failure is injected
    (`EXDEV`, non-retryable) so it runs on every OS. */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -152,7 +153,7 @@ async function seedBook() {
   seq += 1;
   const title = `H6 Story ${seq}`;
   const { makeBookId } = await import('../workspace/paths.js');
-  const { finalizeChapterAudioWrite } = await import('./finalize-chapter-write.js');
+  const { finalizeChapterAudioWrite } = await import('../test-utils/finalize-chapter-audio-write.js');
   const bookId = makeBookId(AUTHOR, SERIES, title);
   const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, title);
   const audioRoot = join(bookDir, 'audio');
@@ -201,25 +202,26 @@ async function seedBook() {
 }
 
 describe('H6: the boot reconcile with orphan segments beside the old live audio', () => {
-  it('a failed re-render (preserve and install renames both fail) leaves state.json at the live take, and mints no id from the orphan segments', async () => {
+  it('a failed re-render (the live-audio move fails) rolls back: the live pair and state.json stay at A', async () => {
     const fsck = await import('../workspace/fsck-orphan-audio.js');
     const b = await seedBook();
 
     await b.render(1.0);
     const afterA = b.chapter();
+    const segA = b.segments();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     failRenames.on = true;
     await expect(b.render(2.0)).rejects.toThrow(/EXDEV/);
     failRenames.on = false;
-    expect(b.segments().durationSec).toBe(2); // the orphan B segments are live beside A's audio
-    expect(b.chapter()).toEqual(afterA); // finalize died before its state write
-    const orphanBefore = b.segments();
+    expect(b.segments()).toEqual(segA); // no orphan segments of B beside A's audio
+    expect(b.chapter()).toEqual(afterA);
+    expect(readdirSync(b.audioRoot).filter((f) => /\.(next|discard)-|take-journal/.test(f))).toEqual([]);
 
     await fsck.fsckAllBooks();
     warn.mockRestore();
 
-    expect(b.chapter()).toEqual(afterA); // neither a stamp nor a mirrored id read B into state.json
-    expect(b.segments()).toEqual(orphanBefore); // and no id was minted into the orphan segments
+    expect(b.chapter()).toEqual(afterA);
+    expect(b.segments()).toEqual(segA);
   }, 30_000);
 
   it('the static shape: live A audio, live segments of a different length, state at A: one boot leaves state.json and the segments untouched', async () => {

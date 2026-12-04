@@ -17,7 +17,7 @@ vi.mock('./audition-centroid.js', async (importOriginal) => ({
   auditionCentroid: auditionSpy,
 }));
 
-import { finalizeChapterAudioWrite } from '../finalize-chapter-write.js';
+import { finalizeChapterAudioWrite } from '../../test-utils/finalize-chapter-audio-write.js';
 import { scoreBook } from './aggregate.js';
 import { readCentroids, auditionCentroidUsableForCurrent, IN_BOOK_MIXED_TIER } from './centroids-io.js';
 import { castJsonPath, makeBookId } from '../../workspace/paths.js';

@@ -590,7 +590,11 @@ Design rationale:
   deadlock. The per-book `revisions` lock (`workspace/revisions-store.ts`,
   plan 285) is a **leaf** outside that chain: nothing but revisions.json is
   written under it and no other lock is taken while it is held (never nested
-  with `state-json`). The per-book `book` lock (`workspace/book-lock.ts`,
+  with `state-json`). A chapter-take write (`workspace/chapter-take.ts`, #4320)
+  adds no lock class: it runs under the caller's `book-op` and takes only
+  **`book-op` → `book` → `state-json`** (the take's `state.json` stamp, through
+  `updateStateAtDir`) and **`book-op` → `revisions`** (the A/B review record or
+  drop), one after the other, never nested in each other. The per-book `book` lock (`workspace/book-lock.ts`,
   #3400) is NOT the same lock as `book-op` (below): `book-op` is the
   operation-and-move lock, `book` the narrower state.json /
   manuscript-edits.json consistency lock — keyed by bookId, re-entrant within
@@ -609,8 +613,8 @@ Design rationale:
   `workspace/file-lock.ts`, #3700) is the innermost **leaf**: taken INSIDE
   `book` (or alone, by the paths that hold no `book`: `DELETE`, the
   bundle-import overwrite (`scan-import-folder.ts`), import / samples
-  creation, reparse's presence gate, the render finalize and the generation
-  failure persist), only around the fresh re-read + write
+  creation, reparse's presence gate and the generation failure persist), only
+  around the fresh re-read + write
   (`updateStateJsonLocked`, `state-migrate.ts`); nothing else is taken while
   it is held — the one nesting is the folder move, which also keys the
   destination path's `state-json`. The read goes inside
@@ -631,7 +635,14 @@ Design rationale:
   a whole-book encode/archive) holds none and registers only through
   `runBookJob` (`workspace/book-jobs.ts`) — the sole registration function, so
   every exit path releases — and a rename/delete of that book is then refused
-  with a 409 `book_busy`. A quick operation that must do slow, write-free prep
+  with a 409 `book_busy`. **A long job takes book-op only at its commit site**
+  (around `commitTake`), never across preparation (#4320); the other book-op
+  spans it opens for its take are short ones (the chapter-start or base-read span
+  before the work, and, after it, removing a take it will not commit, asking
+  `takeCommitted` and replaying a committed take's journal). A waiter that cannot
+  wait behind a slow commit (job registration, the listen-progress and
+  listen-stats autosaves) uses `withBookOpRetry`, which retries only a pre-entry
+  timeout and obeys the same nesting rules. A quick operation that must do slow, write-free prep
   first may `peekBook` (lock-free, never feeds a write), then re-resolve and
   re-validate inside `withBookOp` (the two-span pattern); otherwise nothing
   resolves a book before its lock. **Never nest `withBookOp`** — two or more
@@ -651,7 +662,7 @@ Design rationale:
   means "look at the holder first, then the rules". **WHICH WRITE the timeout
   came out of decides the outcome — never which handler caught it** (#2295:
   discriminating by handler is what produced that bug, since one handler can
-  cover an authoritative write and a best-effort one at once). NINE sites fail
+  cover an authoritative write and a best-effort one at once). THIRTEEN sites fail
   loud *by rethrowing into their job's or request's terminal outcome*: the four
   `catch` blocks around identity writes (three best-effort; `cast-merge.ts`'s
   parks every write error since plan 291; plan 291 folded the
@@ -660,18 +671,28 @@ Design rationale:
   AUTHORITATIVE `persistPlannedCast` call (`runPlannedPersist`, shared by both
   analysis persist blocks), wrapped at its own call rather than at the enclosing
   `catch (persistErr)` — that handler also covers the fold/dedup/suggestions
-  journals, which are lineage and must stay best-effort — plus four
-  `state.json` sites under the `state-json` leaf lock (#3625): finalize's duration/model/render stamp
-  (`server/src/audio/finalize-chapter-write.ts`), Start fresh's `castConfirmed`
+  journals, which are lineage and must stay best-effort — plus three
+  `state.json` sites under the `state-json` leaf lock (#3625): Start fresh's `castConfirmed`
   un-confirm (`analysis.ts`), and the two analysis persist `state.json` writes
   (parked in `persistLockTimeout` and rethrown after the remaining writes, like
   the `cast.json` ones). The analysis sites go through `updateStateAtDir`, taken
   after the cast work — the `book` lock does not bound its wait, but the
   `state-json` leaf lock inside it does, so that wrap is live and keeps the
-  write from ever being the silent kind. Swallowing at an
+  write from ever being the silent kind — plus five take-protocol sites
+  (`server/src/workspace/chapter-take.ts`, #4320), each parked and rethrown after
+  the remaining steps or chapters: `commitTake`'s step-7 take stamp (the render's
+  duration/model stamp, moved here from finalize; the review record waits for it
+  and the journal keeps both owed); journal replay's stamp at an entry point that
+  has a terminal outcome (except for a journal whose moves are all done, which a
+  commit's step 0 and a bundle overwrite, for a chapter it carries, log and
+  supersede, and a render's chapter-start span logs and leaves to its commit,
+  because the next commit's stamp covers it);
+  `reconcileBookTakes`'s per-chapter stamp after a backup restore;
+  `replaceTakesFromBundle`'s stamp; and the drop of the pending review entry in
+  `revisions.json` for a bundle's `replace` journal. Swallowing at an
   identity site would report success with `cast.json` written and the
   retirement lost; swallowing at an authoritative write reported success with
-  `cast.json` and `state.json` never written at all. TEN handlers swallow it
+  `cast.json` and `state.json` never written at all. THIRTEEN handlers swallow it
   deliberately: `reconcileRejectEdgesOnDisk`
   (`server/src/routes/analysis.ts`), which runs after every retirement has
   landed and writes only cosmetic `notLinkedTo` edges the next persist
@@ -679,7 +700,7 @@ Design rationale:
   both jobs; plan 291 retired the three interim cast.json write handlers it
   replaces), which the same run's persist re-applies, so a timeout there
   diverges nothing (#2292); `applyReview`
-  (`server/src/audio/finalize-chapter-write.ts`, plan 285), whose A/B
+  (`server/src/workspace/chapter-take.ts`, plan 285), whose A/B
   review record on the per-book revisions lock is best-effort with respect
   to a render that has already landed — it logs in full and surfaces only
   `reviewOutcome: 'failed'`, never the lock key; and the restructure pending
@@ -698,7 +719,13 @@ Design rationale:
   uuids still serve the response and re-mint next time; `scan.ts`'s two lazy
   migrations (uuid mint and segments backfill), which the next scan repeats;
   and the cover background-fetch hook (`cover/store.ts`), which must never fail
-  an import. A TENTH site fails loud in a
+  an import; and three take-protocol `state.json` stamps (#4320): journal replay
+  at the boot fsck (`workspace/fsck-orphan-audio.ts`), which has nothing to fail
+  into (its `revisions.json` drop is swallowed there too) and whose journal stays
+  for the next entry point; `ensureTakeIdentity`'s `audioTakeId` mirror, a derived
+  member the next reconcile writes again; and the lazy migration's legacy-reject
+  re-stamp in `reconcileSlug`, whose shape persists until a later reconcile
+  succeeds. A FOURTEENTH site fails loud in a
   different shape and is
   counted separately for that reason: `cast-reject-orphan`'s
   `forgetSupersededId` handler answers its OWN 500 rather than rethrowing,
@@ -739,14 +766,14 @@ Design rationale:
   (the apply failure's LAN reason, #4322), `setup-readiness` (`POST /setup/smoke`),
   `script-review`'s `chapter-failed`
   frames, `export`'s job `errorReason` (the raw error and the ffmpeg stderr go to
-  `runExportJob`'s log) and `voice-sample`'s 502 body, and, since #3702, `sidecar-health`, `ollama-health`, `analyzer-models` (with `analyzer/endpoint-detect`), `clip`, `worktrees`, `pairing` and `devices`; the batch routes' per-item
+  `runExportJob`'s log) and `voice-sample`'s 502 body, and, since #3702, `sidecar-health`, `ollama-health`, `analyzer-models` (with `analyzer/endpoint-detect`), `clip`, `worktrees`, `pairing` and `devices`, and, since #4320, the take protocol's terminal sentences (`take-commit`, `generation-chapter-start`, `workspace/chapter-take.ts` and the bundle overwrite's pre-claim refusal in `import/scan-import-folder.ts`); the batch routes' per-item
   reasons compose it inside `itemFailureReason` — `cast-series-patch`,
   `voice-override-linked`, `voice-style`, `cast-design`)
   whose fallback is the
   error's own message use (#3711) —
   `git grep -cE 'requestFailureMessage(Fs)?\(' -- server/src ':!*.test.ts'` (summed, minus the 2 definitions in
   `workspace/file-lock.ts`) matches both and enumerates all
-  one hundred and fifty-five call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×9,
+  one hundred and sixty-three call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×9,
   `chapters-restructure` ×6, `cast-design` ×7
   (both arms of its defensive outer plus the job's two terminal `error` events
   and its per-item failure reason, plus the persona fallback's per-item reason and the
@@ -768,6 +795,12 @@ Design rationale:
   `chapter-splice` and `chapter-qa-repair` (the catch-alls of their SSE jobs: the
   `chapter_failed` frame keeps its `Splice failed: ` / `Audio-QA repair failed: `
   prefix only for an ordinary error, #4233),
+  `take-commit` ×3 (the `take_details_pending` sentence choice, the base-read
+  span's end and the commit's exhausted record-step budget),
+  `generation-chapter-start` (the chapter-start span's end), `chapter-take` ×2
+  (`bookTakeFailure` and `runWithRecordStepBudget`), `scan-import-folder` (the
+  overwrite's pre-claim replay refusal), `take-entry-refusal` (Accept's,
+  Reject's and restore-unrecorded's take-journal record step) (#4320),
   `cast-decline-voice-link` ×2, `cast-merge-suggestions` ×2 (dismiss and accept),
   `cast-merge`, `voice-match`, `setup-readiness` (`POST /setup/smoke`'s synth-stage
   catch, whose mkdir / writeFile / encode readFile errors embed a path, #4233),

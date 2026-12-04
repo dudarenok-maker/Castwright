@@ -81,7 +81,18 @@ vi.mock('../workspace/book-jobs.js', async () => {
     runBookJob: vi.fn(async (bookId: string, _kind: string, fn: (lease: unknown) => Promise<unknown>) => {
       const bookDir = leaseDirs.get(bookId);
       if (!bookDir) return BOOK_GONE;
-      return { done: fn({ bookId, bookDir, state: {} }) };
+      return {
+        done: fn({
+          bookId,
+          bookDir,
+          state: {
+            chapters: [
+              { id: 1, slug: 'ch1' },
+              { id: 2, slug: 'ch2' },
+            ],
+          },
+        }),
+      };
     }),
   };
 });
@@ -148,10 +159,10 @@ describe('afterChapterFinalized', () => {
     expect(scoreBook).toHaveBeenCalledWith('/b1', [CH1], ['ch1'], expect.any(Object));
   });
 
-  it('writes the attempted sentinel for justFinalized unconditionally, even when a scoreBook run is already coalesced away (GH #1436)', async () => {
+  it('writes the attempted sentinel for justFinalized unconditionally, even when its scoreBook run is queued (GH #1436)', async () => {
     vi.spyOn(cfg, 'configValue').mockReturnValue(true);
     // Two concurrent completions for the SAME book, DIFFERENT chapters. The
-    // second call's scoreBook invocation is coalesced away by the single-flight
+    // second call's scoreBook invocation is queued by the single-flight
     // gate (see the next test) — but its OWN attempted-sentinel write must
     // still happen, since it's written before that gate is even checked.
     await Promise.all([
@@ -168,15 +179,25 @@ describe('afterChapterFinalized', () => {
     expect(writeAttempted).toHaveBeenCalledWith(expect.stringContaining('ch2.render-integrity-attempted.json'));
   });
 
-  it('coalesces two concurrent same-book invocations into ONE scoreBook run', async () => {
+  it('runs two concurrent same-book invocations one at a time: the second is queued (#4320)', async () => {
     vi.spyOn(cfg, 'configValue').mockReturnValue(true);
-    // Both calls run concurrently with the same bookId — single-flight should
-    // ensure scoreBook is only invoked once.
+    let releaseFirst!: () => void;
+    vi.mocked(scoreBook).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseFirst = () => resolve({ usedQwenTiers: NO_QWEN, mismatchCount: 0 });
+        }),
+    );
     await Promise.all([
       afterChapterFinalized({ bookId: 'b2', bookDir: '/b2', chapters: [CH1], justFinalized: CH1, keep: NO_QWEN }),
       afterChapterFinalized({ bookId: 'b2', bookDir: '/b2', chapters: [CH1], justFinalized: CH1, keep: NO_QWEN }),
     ]);
+    await vi.waitFor(() => expect(releaseFirst).toBeTypeOf('function'));
     expect(scoreBook).toHaveBeenCalledTimes(1);
+
+    releaseFirst();
+    await __awaitScoringSettled('b2');
+    expect(scoreBook).toHaveBeenCalledTimes(2);
   });
 
   it('does not block the caller when scoreBook hangs (no-progress watchdog regression — bug #1029)', async () => {
@@ -319,7 +340,7 @@ describe('afterChapterFinalized', () => {
       for (const setCounter of [setInFlightDesignCounter, setInFlightMintCounter]) {
         setCounter(() => 1);
         try {
-          await triggerScoring({ bookId: 'skip-f', bookDir: '/skip-f', chapters: [CH1], justFinalizedSlugs: [] });
+          await triggerScoring({ source: 'resume', bookId: 'skip-f', bookDir: '/skip-f', chapters: [CH1], justFinalizedSlugs: [] });
           await __awaitScoringSettled('skip-f');
           expect(reconcileResidentQwenTiers).not.toHaveBeenCalled();
         } finally {
@@ -377,14 +398,14 @@ describe('triggerScoring — registered scoring job (#3711)', () => {
   it("scores the lease's folder, not ctx.bookDir (the book may have moved since the ctx was built)", async () => {
     vi.spyOn(cfg, 'configValue').mockReturnValue(true);
     leaseDirs.set('b-moved', '/moved-here');
-    await triggerScoring({ bookId: 'b-moved', bookDir: '/stale', chapters: [CH1], justFinalizedSlugs: [] });
+    await triggerScoring({ source: 'resume', bookId: 'b-moved', bookDir: '/stale', chapters: [CH1], justFinalizedSlugs: [] });
     await vi.waitFor(() => expect(scoreBook).toHaveBeenCalledTimes(1));
     expect(vi.mocked(scoreBook).mock.calls[0][0]).toBe('/moved-here');
   });
 
   it('never scores a book that is gone (registration answered BOOK_GONE)', async () => {
     vi.spyOn(cfg, 'configValue').mockReturnValue(true);
-    await triggerScoring({ bookId: 'b-deleted', bookDir: '/x', chapters: [CH1], justFinalizedSlugs: [] });
+    await triggerScoring({ source: 'resume', bookId: 'b-deleted', bookDir: '/x', chapters: [CH1], justFinalizedSlugs: [] });
     await __awaitScoringSettled('b-deleted');
     expect(scoreBook).not.toHaveBeenCalled();
   });
@@ -411,7 +432,7 @@ describe('afterChapterFinalized — forwards the run model key to scoring (#3524
 
   it('Resume scoring (triggerScoring with no run key) passes none', async () => {
     vi.spyOn(cfg, 'configValue').mockReturnValue(true);
-    await triggerScoring({ bookId: 'b-resume', bookDir: '/b-resume', chapters: [CH1], justFinalizedSlugs: [] });
+    await triggerScoring({ source: 'resume', bookId: 'b-resume', bookDir: '/b-resume', chapters: [CH1], justFinalizedSlugs: [] });
     await vi.waitFor(() => expect(scoreBook).toHaveBeenCalledTimes(1));
     expect(vi.mocked(scoreBook).mock.calls[0][3]?.runModelKey).toBeUndefined();
   });

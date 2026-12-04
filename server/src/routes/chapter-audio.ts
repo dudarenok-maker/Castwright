@@ -43,7 +43,6 @@ import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import {
   findChapterAudio,
   findPreviousAudio,
-  reconcileSlug,
   clearTakeIdMirror,
   restorePreviousAudio,
   livePartPath,
@@ -52,6 +51,7 @@ import {
   type PreviousAudioFile,
 } from '../workspace/chapter-take.js';
 import { isGenerationActive } from './generation.js';
+import { TakeEntryRefusal, reconcileSlugForEntry } from './take-entry-refusal.js';
 import { withKeyLock, isLockAcquisitionTimeout, LOCK_CONTENTION_REQUEST_ERROR } from '../workspace/file-lock.js';
 import { revisionOpLockKey, hasPendingForChapter } from '../workspace/revisions-store.js';
 import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
@@ -201,18 +201,18 @@ async function locateChapterAudio(
   /** Sibling `<slug>.peaks.json` (current) or `<slug>.previous.peaks.json`
    *  (preserved) location. The file is optional — `readPeaksOrEmpty`
    *  treats absence as `peaks: []`. Plan 56's render path emits the
-   *  current variant; the preserved variant has no writer today (rollback
-   *  preservation in `preserveExistingAsPrevious` does not move peaks),
-   *  so the preserved endpoint reliably returns `[]` for now — a
-   *  deliberately graceful trade-off rather than a missing feature. */
+   *  current variant; `commitTake` moves every live sidecar aside to
+   *  `.previous.*` (#4320), so the preserved variant carries the previous
+   *  take's real peaks. Absence (a take rendered before peaks existed, or
+   *  one the commit never preserved) still degrades to `[]`. */
   peaksPath: string;
   /** Sibling `<slug>.lufs.json` (plan 71 loudnorm sidecar). Missing →
    *  `readLufsOrNull` returns `null` so the meta endpoint degrades to
    *  `lufs: null` and the LUFS report card UI (plan 77) renders a
-   *  neutral "no data" state. Only emitted on the current variant —
-   *  the preserved (.previous.*) variant has no loudnorm writer today
-   *  (parallel to `.previous.peaks.json`), so the path is non-null
-   *  but the file is reliably absent and we return null. */
+   *  neutral "no data" state. `commitTake` moves the live loudnorm sidecar
+   *  to `.previous.lufs.json` with the rest of the take (#4320), so the
+   *  preserved variant reports the previous take's real LUFS; only a take
+   *  with no sidecar returns null. */
   lufsPath: string;
   chapterId: number;
   chapterTitle: string;
@@ -448,9 +448,9 @@ chapterAudioRouter.post(
         }
         const root = audioDir(located.bookDir);
         return withKeyLock(revisionOpLockKey(located.bookDir, chapter.id), async () => {
-          /* §6.1 lazy migration before the restore; an error answers the fixed
-             `restore_failed` text below, never its own message. */
-          await reconcileSlug(located, chapter.slug, { restamp: false });
+          /* §6.1 lazy migration before the restore; a failure answers
+             `TakeEntryRefusal`'s fixed text, never its own message. */
+          await reconcileSlugForEntry(located, chapter.slug, { restamp: false });
           const restored = await restorePreviousAudio(root, chapter.slug);
           if (restored === 'restored') await clearTakeIdMirror(located, chapter.slug);
           return restored;
@@ -459,6 +459,12 @@ chapterAudioRouter.post(
       outcome = done === BOOK_GONE ? 'not-found' : done;
     } catch (e) {
       console.error('[chapter-audio] restore-unrecorded failed', e);
+      if (e instanceof TakeEntryRefusal) {
+        return res.status(e.status).json({
+          error: e.status === 409 ? 'take_repair_pending' : 'restore_failed',
+          message: e.sentence,
+        });
+      }
       if (isLockAcquisitionTimeout(e)) {
         return res.status(500).json({ error: 'lock_contention', message: LOCK_CONTENTION_REQUEST_ERROR });
       }

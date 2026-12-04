@@ -3339,7 +3339,7 @@ export async function synthesiseChapter(
      now-final per-group PCM). For each stochastic-engine group (qwen or coqui)
      that meets the duration floor, embeds the raw PCM via ECAPA and collects an
      EmbeddingRow; the caller persists these as a `<slug>.embeddings.json` sibling
-     via finalizeChapterAudioWrite. Gated on `qa.speaker.enabled` so it's inert
+     via `prepareChapterAudio` / `commitTake`. Gated on `qa.speaker.enabled` so it's inert
      by default (zero overhead when off). Non-fatal: a failed embed is logged and
      skipped so synthesis never breaks on a missing sidecar. */
   let spkEmbeddings: EmbeddingRow[] | undefined;
