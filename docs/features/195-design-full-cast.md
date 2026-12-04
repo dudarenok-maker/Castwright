@@ -68,6 +68,7 @@ book and dispatches `resubscribe` when a job is live.
 - `server/src/routes/cast-design.test.ts` — full SSE loop (real ffmpeg), series-scope persist,
   persona fallback, freshness-skip, failure-continues, mutual-exclusion 409s, status/pause/bare-idle.
 - `server/src/tts/design-lock.test.ts` — mutex serialization + busy ref-counting.
+- `server/src/routes/analysis.design-busy.test.ts` — analysis start (main + subset) while a bulk or single design is live → plain 409 `design_in_progress` naming the live kind; cast/state untouched; allowed after the run ends.
 - `e2e/design-full-cast.spec.ts` — confirm → ready cast (Qwen project) → click → pill "Designing"
   → rows flip to "Designed" → button clears.
 
