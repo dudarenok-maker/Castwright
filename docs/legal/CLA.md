@@ -86,7 +86,8 @@ GitHub Action.
 
 1. Open your pull request as normal.
 2. Comment `recheck` on the pull request. The CLA bot replies with the signing
-   prompt, or confirms that everyone has signed.
+   prompt. If it does not reply, everyone on the pull request has already
+   signed and there is nothing more to do.
 3. Reply with **exactly**:
 
    > I have read the CLA Document and I hereby sign the CLA

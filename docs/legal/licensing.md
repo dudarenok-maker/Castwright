@@ -92,7 +92,11 @@ release archive bundles nothing whose licence is unverified.
   because the action's first run on a PR only posts its prompt. The maintainer
   comments `recheck` on an outside contributor's PR before merging. That is now
   the only thing that re-checks commits pushed after signing, because the
-  workflow no longer runs on push. Merged PRs are no longer locked
+  workflow no longer runs on push. The result does not appear in the PR's
+  Checks. It shows as the CLA bot's comment on the PR, which the bot edits in
+  place to list who has and has not signed, and as the `CLA Assistant` run in
+  the Actions tab (failed means someone has not signed). No bot comment and a
+  successful run means everyone has signed. Merged PRs are no longer locked
   automatically. The old `closed` trigger did that, so signers could not delete
   their signature comment after merge. The signature record in `cla.json` is
   kept on its own branch, so a deleted comment does not lose it. Still partial:
