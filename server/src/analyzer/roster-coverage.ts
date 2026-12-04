@@ -208,9 +208,19 @@ function tagIsQuoteAdjacent(
   end: number,
   quoteChars: RegExp,
   hyphenDialogue: boolean,
+  tagIndex: number,
 ): boolean {
   if (quoteChars.test(body.slice(start, end))) return true;
-  return hyphenDialogue && hasLineOpeningHyphen(body, start, end);
+  return hyphenDialogue && (hasLineOpeningHyphen(body, start, end) || lineOpensWithHyphen(body, tagIndex));
+}
+
+/* #4982: a tag whose OWN line opens with a hyphen is dialogue however long the
+   speech before the tag runs (the ±window can miss the opener, while the
+   em-dash spelling is caught by its `, —` beside the tag). The mid-sentence
+   `, - сказал` hyphen is not the line's first character, so it never counts. */
+function lineOpensWithHyphen(body: string, tagIndex: number): boolean {
+  const lineStart = body.lastIndexOf('\n', tagIndex - 1) + 1;
+  return /^\s*-/.test(body.slice(lineStart, tagIndex + 1));
 }
 
 /** A grammar's language sentence-opener stopwords as a Set (es/ru/fr/de). Empty
@@ -269,6 +279,7 @@ export function validateRosterCoverage(
         end,
         quoteChars,
         quoteChars === QUOTE_CHARS_WIDE,
+        m.index,
       );
       const prev = candidates.get(key);
       if (prev) {
@@ -425,6 +436,7 @@ export function validateAttributionCoverage(
         end,
         quoteChars,
         quoteChars === QUOTE_CHARS_WIDE,
+        m.index,
       );
       const prev = candidates.get(id);
       if (prev) {

@@ -362,6 +362,20 @@ describe('roster guard — localized detection (es/ru/fr/de) #1051', () => {
     const res = validateRosterCoverage(body, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
     expect(res.missingSpeakers.map((s) => s.name)).toContain('Бруно');
   });
+  it('flags a long-speech hyphen-dialogue speaker whatever the distance to the tag (#4982)', () => {
+    // The line-opening `-` is 70+ chars before the tag, beyond the +/-60 window:
+    // the line still opens with a hyphen, exactly like its em-dash spelling.
+    const speech = '- Не так уж это и просто, как тебе кажется, и ты сам это прекрасно знаешь, - сказал Бруно.';
+    const hyphen = validateRosterCoverage(`Мара помолчала весь вечер.\n${speech}`, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
+    expect(hyphen.missingSpeakers.map((s) => s.name)).toContain('Бруно');
+    const dash = validateRosterCoverage(`Мара помолчала весь вечер.\n${speech.replace(/^- /, '— ').replace(', - ', ', — ')}`, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
+    expect(dash.missingSpeakers.map((s) => s.name)).toContain('Бруно');
+  });
+  it('keeps a collapsed paragraph whose only hyphen is mid-sentence suppressed (#4982)', () => {
+    const body = 'Мара помолчала весь вечер.\nМара вздохнула и отвернулась к окну надолго. - Нет, - сказал Бруно.';
+    const res = validateRosterCoverage(body, new Set<string>(['Мара']), DEFAULT_ROSTER_COVERAGE_THRESHOLDS, 'ru');
+    expect(res.missingSpeakers.map((s) => s.name)).not.toContain('Бруно');
+  });
   it('does NOT count an in-word or mid-sentence hyphen as quote-adjacent (#4982)', () => {
     // The same single-hit shape, but the only `-` sits inside a word
     // (северо-запад) or mid-sentence — neither is a dialogue mark, so the
