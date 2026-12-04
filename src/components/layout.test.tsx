@@ -7243,3 +7243,48 @@ describe('Layout shows the Coqui extras notice for a Gemini default with nothing
     expect(screen.queryByTestId('status-pill')).toBeNull(); // no engine pill: the gate alone would hide the banner
   });
 });
+
+/* #2131 — the Whisper load-failure row is state, not a TTS Load/Stop notice, so
+   it must show with ASR QA off and with no engine pill on screen. */
+describe('Layout mounts the banner for a Whisper model load failure (#2131)', () => {
+  const source = readFileSync(join(process.cwd(), 'src', 'components', 'layout.tsx'), 'utf8');
+
+  afterEach(() => {
+    vi.mocked(api.getSidecarHealth).mockResolvedValue({ status: 'unreachable', url: '(test)' });
+  });
+
+  it('gates the mount on the failure to show and wires both props', () => {
+    const mount = source.indexOf('<TtsNoticeBanner');
+    expect(mount, 'Layout must mount TtsNoticeBanner').toBeGreaterThan(-1);
+    const gate = source.slice(source.lastIndexOf('{(showTtsControls', mount), mount);
+    expect(gate).toContain('ttsLifecycle.asr.loadFailureToShow');
+    const props = source.slice(mount, source.indexOf('/>', mount));
+    expect(props).toContain('asrLoadFailedModel={ttsLifecycle.asr.loadFailureToShow ?? null}');
+    expect(props).toContain('onDismissAsrLoadFailure={ttsLifecycle.asr.dismissLoadFailure}');
+  });
+
+  it('renders the row on the books view with no engine pill, and dismisses it', async () => {
+    vi.mocked(api.getSidecarHealth).mockResolvedValue({
+      status: 'reachable',
+      url: '(test)',
+      asrLoadFailedModel: 'basee-layout-2131',
+    } as never);
+    const store = makeStore();
+    store.dispatch(accountSlice.actions.setDefaultTtsModelKey('gemini-2.5-flash'));
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/books']}>
+          <Routes>
+            <Route path="/books" element={<Layout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    expect(await screen.findByText(/basee-layout-2131/)).toBeInTheDocument();
+    expect(screen.queryByTestId('status-pill')).toBeNull(); // no engine pill: the new gate term is what mounts it
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss Whisper model notice' }));
+    expect(screen.queryByText(/basee-layout-2131/)).not.toBeInTheDocument();
+  });
+});

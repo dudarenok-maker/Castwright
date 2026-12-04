@@ -34,6 +34,14 @@ function clearInstalledDismissed(): void {
   }
 }
 
+/* #2131 — copy for a Whisper model the sidecar could not load. The sidecar cannot
+   say why (wrong name, weights not downloaded, no network), so the line must not
+   pick one; nor may it claim speech checks are off, because caption export and
+   voice-clone ingest hit the same failure with content QA disabled. */
+export function asrLoadFailureText(model: string): string {
+  return `The Whisper model "${model}" could not be loaded, so nothing can be transcribed with it. The name may be wrong, the model may not be downloaded yet, or the network may be down. Check "Content-QA (Whisper) model" (qa.asr.model) in Advanced Configuration; if you change it, restart the voice engine. Chapters still render, without the transcript check.`;
+}
+
 interface TtsNoticeBannerProps {
   /** "Analyzer unloaded to free VRAM for TTS." — emerald info line. */
   evictionNotice: string | null;
@@ -50,6 +58,11 @@ interface TtsNoticeBannerProps {
       SudachiPy): amber while it runs or if it failed, emerald when done. The
       done/failed lines dismiss locally (the server keeps reporting them); the done line's dismissal persists. */
   coquiExtras?: { status: 'installing' | 'installed' | 'failed'; message: string } | null;
+  /** #2131 — name of a Whisper model the sidecar could not load: amber alert line.
+      The banner holds no state for it; dismissal lives in useTtsLifecycle. */
+  asrLoadFailedModel?: string | null;
+  /** Dismisses the Whisper line only. */
+  onDismissAsrLoadFailure?: () => void;
   /** Clears all three notices (shared dismiss from useTtsLifecycle). */
   onDismiss: () => void;
   /** Kokoro's lifecycle. When resident (`state === 'ready'`), a Stop control
@@ -102,6 +115,8 @@ export function TtsNoticeBanner({
   loadErrorNotice,
   tripNotice,
   coquiExtras,
+  asrLoadFailedModel,
+  onDismissAsrLoadFailure,
   onDismiss,
   kokoro,
   coqui,
@@ -126,7 +141,14 @@ export function TtsNoticeBanner({
   if (kokoro?.state === 'ready') resident.push({ label: 'Kokoro', lifecycle: kokoro });
   if (coqui?.state === 'ready') resident.push({ label: 'Coqui XTTS', lifecycle: coqui });
 
-  if (!evictionNotice && !loadErrorNotice && !tripNotice && !extras && resident.length === 0) {
+  if (
+    !evictionNotice &&
+    !loadErrorNotice &&
+    !tripNotice &&
+    !extras &&
+    !asrLoadFailedModel &&
+    resident.length === 0
+  ) {
     return null;
   }
   return (
@@ -180,6 +202,24 @@ export function TtsNoticeBanner({
             type="button"
             onClick={onDismiss}
             aria-label="Dismiss GPU auto-revert notice"
+            className="ml-1 text-amber-600/70 hover:text-amber-800 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 inline-flex items-center justify-center"
+          >
+            <IconClose className="w-3 h-3" />
+          </button>
+        </p>
+      )}
+      {asrLoadFailedModel && (
+        <p
+          className="inline-flex items-start gap-2 text-[11px] text-amber-700 max-w-prose"
+          role="alert"
+        >
+          <span className="w-1.5 h-1.5 mt-1 rounded-full bg-amber-500 shrink-0" />
+          {/* The model name is free text: let a long one wrap. */}
+          <span className="min-w-0 break-words">{asrLoadFailureText(asrLoadFailedModel)}</span>
+          <button
+            type="button"
+            onClick={onDismissAsrLoadFailure}
+            aria-label="Dismiss Whisper model notice"
             className="ml-1 text-amber-600/70 hover:text-amber-800 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 inline-flex items-center justify-center"
           >
             <IconClose className="w-3 h-3" />
