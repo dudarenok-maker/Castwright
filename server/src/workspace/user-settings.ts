@@ -604,10 +604,6 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
 };
 
 let cached: UserSettings | null = null;
-/** Track which keys were explicitly in the persisted JSON file, vs. filled from defaults.
-    Used by getResolvedSidecarUrl() to distinguish "user explicitly set this to the default value"
-    from "this field was never in the file and is using the default" (#2632 N2). */
-let explicitlySetKeys: Set<string> = new Set();
 let writeChain: Promise<unknown> = Promise.resolve();
 
 /** How many prior `user-settings.json` snapshots to keep on disk, mirroring
@@ -1223,7 +1219,7 @@ export async function readUserSettings(): Promise<UserSettings> {
 
 /** Everything the read path derives from disk, committed to the module
     globals in ONE synchronous step (see commitRead) so no `await` can sit
-    between a partially-updated cache and its stamp/flag/key-set. */
+    between a partially-updated cache and its stamp/flag. */
 /** Bumped by every writer as it assigns `cached` (stampCacheAfterWrite), so a
     read can tell whether a write completed while it was on disk (I1). */
 let writeGeneration = 0;
@@ -1236,7 +1232,6 @@ let mainSeenAt: number | null = null;
 
 type ReadOutcome = {
   settings: UserSettings;
-  explicitKeys: Set<string>;
   corrupt: boolean;
   stamp: FileStamp | null;
 };
@@ -1247,7 +1242,6 @@ function commitRead(generation: number, outcome: ReadOutcome): UserSettings {
      the write's cache stands; its stamp makes the next read re-verify. */
   if (cached && generation !== writeGeneration) return cached;
   cached = outcome.settings;
-  explicitlySetKeys = outcome.explicitKeys;
   settingsFileCorrupt = outcome.corrupt;
   cachedFileStamp = outcome.stamp;
   readUnverified = false;
@@ -1262,20 +1256,19 @@ function anyBackupExists(): boolean {
 }
 
 /** The pure half of a settings read, shared by performUserSettingsRead and primeUserSettingsCacheReadOnly so
-    the two cannot drift: which keys the file set explicitly, the four read-time migrations, the invalid-endpoint
+    the two cannot drift: the four read-time migrations, the invalid-endpoint
     drop and the schema parse (a parse failure is the defaults). `migrated` is the migrated file content, `raw`
     itself when nothing migrated; `dropped` are the endpoint entries the drop removed. It writes nothing. */
 function deriveSettingsFromRaw(
   raw: unknown,
   now: Date,
-): { settings: UserSettings; explicitKeys: Set<string>; migrated: unknown; dropped: DroppedEndpointEntry[] } {
-  const explicitKeys = new Set(Object.keys(raw as Record<string, unknown>));
+): { settings: UserSettings; migrated: unknown; dropped: DroppedEndpointEntry[] } {
   const migrated = migrateSidecarUrlChoice(
     migrateLegacyRateLimitOverrides(migrateLegacyAnalyzerModelFields(migrateLegacyEagerLoadFields(raw))),
   );
   const { value: loaded, dropped } = dropInvalidEndpointEntries(migrated, now);
   const parsed = userSettingsSchema.safeParse({ ...DEFAULT_USER_SETTINGS, ...(loaded as object) });
-  return { settings: parsed.success ? parsed.data : { ...DEFAULT_USER_SETTINGS }, explicitKeys, migrated, dropped };
+  return { settings: parsed.success ? parsed.data : { ...DEFAULT_USER_SETTINGS }, migrated, dropped };
 }
 
 /** The disk read proper. Touches no module global until commitRead — every
@@ -1370,7 +1363,6 @@ async function performUserSettingsRead(): Promise<UserSettings> {
          (and the ANALYZER_ALLOW_CLOUD_FALLBACK=0 pre-cache under-ride) see
          factory defaults as if they were read from the file. A null cache
          already forces the next read to go to disk. */
-      explicitlySetKeys = new Set();
       settingsFileCorrupt = false;
       return { ...DEFAULT_USER_SETTINGS };
     }
@@ -1386,7 +1378,6 @@ async function performUserSettingsRead(): Promise<UserSettings> {
     );
     return commitRead(generation, {
       settings: { ...DEFAULT_USER_SETTINGS },
-      explicitKeys: new Set(),
       corrupt: true,
       stamp: readStamp,
     });
@@ -1406,7 +1397,6 @@ async function performUserSettingsRead(): Promise<UserSettings> {
     console.warn(`[user-settings] ${USER_SETTINGS_PATH} is absent and its backups are unreadable; using in-memory defaults.`);
     return commitRead(generation, {
       settings: { ...DEFAULT_USER_SETTINGS },
-      explicitKeys: new Set(),
       corrupt: true,
       stamp: null,
     });
@@ -1429,7 +1419,6 @@ async function performUserSettingsRead(): Promise<UserSettings> {
     }
     return commitRead(generation, {
       settings: { ...DEFAULT_USER_SETTINGS },
-      explicitKeys: new Set(),
       corrupt: false,
       stamp: null,
     });
@@ -1446,9 +1435,9 @@ async function performUserSettingsRead(): Promise<UserSettings> {
       /* See above. */
     }
   }
-  // The explicit keys (#2632 N2), the migrations, the endpoint drop and the schema parse: one derivation, shared
+  // The migrations, the endpoint drop and the schema parse: one derivation, shared
   // with primeUserSettingsCacheReadOnly. The write-back and the archive stay here, in the same order as before.
-  const { settings, explicitKeys, migrated, dropped } = deriveSettingsFromRaw(raw, new Date());
+  const { settings, migrated, dropped } = deriveSettingsFromRaw(raw, new Date());
   if (migrated !== raw) {
     await writeJsonAtomic(USER_SETTINGS_PATH, migrated, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } }).catch(
       (err) => {
@@ -1470,7 +1459,6 @@ async function performUserSettingsRead(): Promise<UserSettings> {
   // A successful read or backup recovery means the corruption episode, if any, is over.
   return commitRead(generation, {
     settings,
-    explicitKeys,
     corrupt: false,
     stamp: readStamp,
   });
@@ -1504,12 +1492,9 @@ export function primeUserSettingsCacheReadOnly(path: string = USER_SETTINGS_PATH
   }
   if (raw === null || typeof raw !== 'object') {
     cached = { ...DEFAULT_USER_SETTINGS };
-    explicitlySetKeys = new Set();
     return;
   }
-  const derived = deriveSettingsFromRaw(raw, new Date());
-  cached = derived.settings;
-  explicitlySetKeys = derived.explicitKeys;
+  cached = deriveSettingsFromRaw(raw, new Date()).settings;
 }
 
 /** Raw `cached?.defaultAnalysisModel` — `undefined` when the cache hasn't
@@ -1520,14 +1505,6 @@ export function primeUserSettingsCacheReadOnly(path: string = USER_SETTINGS_PATH
     OLLAMA_MODEL env var / resolver override isn't shadowed by that default. */
 export function getCachedDefaultAnalysisModelIfSet(): string | undefined {
   return cached?.defaultAnalysisModel;
-}
-
-/** Check whether a key was explicitly present in the persisted settings file.
-    Used by getResolvedSidecarUrl() to distinguish "user set this to the default value"
-    from "this field was never in the file" (#2632 N2). Returns false if readUserSettings()
-    hasn't been called yet. */
-export function wasKeyExplicitlySet(key: string): boolean {
-  return explicitlySetKeys.has(key);
 }
 
 const patchSchema = userSettingsSchema.partial();
@@ -1630,10 +1607,6 @@ export async function writeUserSettings(patch: unknown): Promise<UserSettings> {
     clearCorruptFlagAfterWrite();
     stampCacheAfterWrite(written);
     cached = merged;
-    // Track that sentKeys are now explicitly set in the file (#2632 N2)
-    for (const key of sentKeys) {
-      explicitlySetKeys.add(key);
-    }
     return merged;
   });
   writeChain = next.catch(() => undefined);
@@ -2009,7 +1982,6 @@ export async function mutateUserSettings(
     clearCorruptFlagAfterWrite();
     stampCacheAfterWrite(written);
     cached = merged;
-    for (const key of Object.keys(patch)) explicitlySetKeys.add(key);
     return merged;
   });
   writeChain = next.catch(() => undefined);
@@ -2192,7 +2164,6 @@ export function _resetUserSettingsCache(): void {
   cached = null;
   cachedFileStamp = null;
   inFlightRead = null;
-  explicitlySetKeys = new Set(); // Reset tracked keys alongside cached settings
   writeChain = Promise.resolve();
   lastKnownEngineInstallState.qwen = 'not-installed';
   lastKnownEngineInstallState.coqui = 'not-installed';
@@ -2218,10 +2189,4 @@ export function _resetUserSettingsCache(): void {
     getResolvedAnalysisEngine), tests drive the engine through this. */
 export function _setUserSettingsCacheForTest(partial: Partial<UserSettings>): void {
   cached = { ...DEFAULT_USER_SETTINGS, ...partial };
-  explicitlySetKeys = new Set(); // Clear tracked keys for test isolation
-}
-
-/** Test helper to set which keys are tracked as explicitly set. */
-export function _setExplicitlySetKeysForTest(keys: Set<string>): void {
-  explicitlySetKeys = keys;
 }

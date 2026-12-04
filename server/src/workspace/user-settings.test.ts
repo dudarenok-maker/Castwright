@@ -30,13 +30,11 @@ import {
   migrateLegacyUserSettings,
   _resetUserSettingsCache,
   _setUserSettingsCacheForTest,
-  _setExplicitlySetKeysForTest,
   modelCapabilityRecordSchema,
   readUserSettings,
   writeAnalyzerCapabilityRecord,
   primeUserSettingsCacheReadOnly,
   getCachedUserSettings,
-  wasKeyExplicitlySet,
   USER_SETTINGS_PATH,
   writeUserSettings,
   writeGeminiApiKey,
@@ -1095,8 +1093,6 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
   it('prioritizes explicit user sidecarUrl over LOCAL_TTS_PORT', () => {
     process.env.LOCAL_TTS_PORT = '9110';
     _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: 'http://localhost:9888' });
-    // Mark sidecarUrl as explicitly set (was in the file)
-    _setExplicitlySetKeysForTest(new Set(['sidecarUrl']));
 
     expect(getResolvedSidecarUrl()).toBe('http://localhost:9888');
   });
@@ -1115,8 +1111,6 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
     process.env.LOCAL_TTS_URL = 'http://localhost:9999';
     // User explicitly set a different URL via the UI
     _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: 'http://192.168.1.20:9000' });
-    // Mark sidecarUrl as explicitly set (was in the file)
-    _setExplicitlySetKeysForTest(new Set(['sidecarUrl']));
 
     // User's explicit URL wins over the env var (documented API contract)
     expect(getResolvedSidecarUrl()).toBe('http://192.168.1.20:9000');
@@ -1246,7 +1240,6 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
     process.env.LOCAL_TTS_PORT = '9110';
     process.env.LOCAL_TTS_URL = evilUrl;
     _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: evilUrl });
-    _setExplicitlySetKeysForTest(new Set(['sidecarUrl']));
 
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -1268,7 +1261,6 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
     process.env.LOCAL_TTS_PORT = '9110';
     process.env.LOCAL_TTS_URL = evilUrl;
     _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: evilUrl });
-    _setExplicitlySetKeysForTest(new Set(['sidecarUrl']));
 
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -1282,7 +1274,6 @@ describe('getResolvedSidecarUrl — port resolution (#2632)', () => {
       // A reset should behave as if nothing was ever latched.
       _resetUserSettingsCache();
       _setUserSettingsCacheForTest({ ...DEFAULT_USER_SETTINGS, sidecarUrl: evilUrl });
-      _setExplicitlySetKeysForTest(new Set(['sidecarUrl']));
 
       expect(getResolvedSidecarUrl()).toBe('http://127.0.0.1:9110');
       const messages = warnSpy.mock.calls.map((call) => String(call[0]));
@@ -2348,14 +2339,12 @@ describe('primeUserSettingsCacheReadOnly agrees with readUserSettings on what a 
   ];
 
   for (const fx of fixtures) {
-    it(`serves the same settings and explicit keys as a real read for ${fx.name}`, async () => {
+    it(`serves the same settings as a real read for ${fx.name}`, async () => {
       const text = JSON.stringify(fx.file);
-      const keys = [...new Set([...Object.keys(fx.file), ...Object.keys(DEFAULT_USER_SETTINGS)])];
       writeFileSync(USER_SETTINGS_PATH, text);
       _resetUserSettingsCache();
       primeUserSettingsCacheReadOnly(USER_SETTINGS_PATH);
       const primed = structuredClone(getCachedUserSettings());
-      const primedKeys = keys.filter((k) => wasKeyExplicitlySet(k));
       fx.shows(primed);
 
       // a real read of the same bytes (it may rewrite the file, so restore it first)
@@ -2365,7 +2354,6 @@ describe('primeUserSettingsCacheReadOnly agrees with readUserSettings on what a 
       try {
         const read = await readUserSettings();
         expect(primed).toEqual(read);
-        expect(primedKeys).toEqual(keys.filter((k) => wasKeyExplicitlySet(k)));
       } finally {
         warn.mockRestore();
       }
