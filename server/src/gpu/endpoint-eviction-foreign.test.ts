@@ -3,6 +3,7 @@ import {
   evictEndpointsOnDevice,
   endpointUnloadNotes,
   __resetEndpointUnloadPausesForTest,
+  type EndpointUnloadOutcome,
   ENDPOINT_UNLOAD_PAUSE_BASE_MS,
   ENDPOINT_UNLOAD_PAUSE_MAX_MS,
   ENDPOINT_UNLOAD_PAUSE_RESET_MS,
@@ -390,7 +391,7 @@ describe('endpointUnloadNotes — wording on the outside-usage path (#4995 revie
   });
 
   it('a busy endpoint reads as "was busy, so Castwright did not unload it", with no "whole wait" or "Let that finish"', () => {
-    const busy = new Map([['swap', { freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, busy: true }]]);
+    const busy = new Map([['swap', { freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, paused: 0, busy: true }]]);
     const outside = endpointUnloadNotes('cuda:0', swap, noRecord, busy, true).join(' ');
     expect(outside).toContain('was busy, so Castwright did not unload it');
     expect(outside).not.toContain('whole wait');
@@ -398,6 +399,74 @@ describe('endpointUnloadNotes — wording on the outside-usage path (#4995 revie
     const ordinary = endpointUnloadNotes('cuda:0', swap, noRecord, busy).join(' ');
     expect(ordinary).toContain('was busy for the whole wait');
     expect(ordinary).toContain('Let that finish');
+  });
+
+  /* #5026 — two admissions 5 s apart on the injected clock. In the first, every model without an entry in `second`
+     fails; the second admission therefore skips it, and the others answer as `second` says. Returns what the second
+     admission learned. */
+  async function secondAdmission(second: Record<string, 'ok' | 'notHeld'> = {}) {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    let clock = 1_000;
+    let admission = 1;
+    const fetch = vi.fn(async (_url: string, init?: unknown) => {
+      const { model } = JSON.parse((init as { body: string }).body) as { model: string };
+      if (admission === 1 || !second[model]) return new Response('boom', { status: 500 });
+      return second[model] === 'ok' ? new Response('OK') : new Response('{"error":"model is not running"}', { status: 400 });
+    });
+    const models = ['a', 'b'];
+    const run = async () => {
+      const outcomes = new Map<string, EndpointUnloadOutcome>();
+      await evictEndpointsOnDevice('cuda:0', {
+        fetch: fetch as never,
+        settings: () => swap,
+        // On the first admission only the models that are to be paused are on record.
+        servedModels: () => (admission === 1 ? models.filter((m) => !second[m]) : models),
+        isEndpointBusy: idle,
+        forgetServedModel: () => {},
+        endpointOutcomes: outcomes,
+        outsideUsage: { allowAny: false },
+        limits: { deadline: clock + 25_000, now: () => clock },
+      });
+      return outcomes;
+    };
+    await run();
+    clock += 5_000;
+    admission = 2;
+    const outcomes = await run();
+    vi.restoreAllMocks();
+    return { outcome: outcomes.get('swap'), notes: endpointUnloadNotes('cuda:0', swap, () => models, outcomes, true) };
+  }
+
+  it('an endpoint whose every model is paused says its unloads were not sent again and to check the URL (#5026)', async () => {
+    const { outcome, notes } = await secondAdmission();
+    expect(outcome?.paused).toBe(2);
+    expect(notes).toEqual([
+      'Analyzer endpoint "SWAP" shares this card, but its unload requests failed recently, so Castwright did not send them again this time — check its Unload URL and that the server is answering.',
+    ]);
+  });
+
+  it('one model paused and one freed: the freed sentence names the request not sent (#5026)', async () => {
+    const { outcome, notes } = await secondAdmission({ b: 'ok' });
+    expect(outcome).toMatchObject({ freed: 1, paused: 1 });
+    expect(notes).toEqual([
+      'Analyzer endpoint "SWAP" shares this card; Castwright unloaded 1 model(s) on it and the card was still short of memory, but 1 unload request(s) not sent because earlier ones failed.',
+    ]);
+  });
+
+  it('one model paused and one no longer held: the not-held sentence names the request not sent (#5026)', async () => {
+    const { outcome, notes } = await secondAdmission({ b: 'notHeld' });
+    expect(outcome).toMatchObject({ notHeld: 1, paused: 1 });
+    expect(notes).toEqual([
+      'Analyzer endpoint "SWAP" shares this card, but its server answered that it no longer holds 1 model(s) Castwright had on record; 1 unload request(s) not sent because earlier ones failed.',
+    ]);
+  });
+
+  it('an endpoint with nothing paused gets the note it got before (#5026)', () => {
+    const failed = new Map([['swap', { freed: 0, failed: 1, notHeld: 0, noModelFailed: 0, paused: 0, busy: false }]]);
+    expect(endpointUnloadNotes('cuda:0', swap, () => ['a'], failed, true)).toEqual([
+      'Analyzer endpoint "SWAP" shares this card, but every unload request Castwright sent it failed — check its Unload URL and that the server is answering.',
+    ]);
   });
 });
 

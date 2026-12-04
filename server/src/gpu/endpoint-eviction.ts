@@ -48,6 +48,9 @@ export interface EndpointUnloadOutcome {
   /** Model-less `{}` POSTs (nothing had served) that were refused: with no model name to send, a server
       that needs one cannot have been asked, so the URL is not known to be wrong. */
   noModelFailed: number;
+  /** Requests not sent on the outside-usage path because that (endpoint, model)'s earlier unload failed and its
+      pause has not ended (#5026). */
+  paused: number;
   /** Skipped as busy at least once in this admission. */
   busy: boolean;
 }
@@ -148,7 +151,7 @@ function outcomeFor(outcomes: Map<string, EndpointUnloadOutcome> | undefined, en
   if (!outcomes) return undefined;
   let outcome = outcomes.get(endpointId);
   if (!outcome) {
-    outcome = { freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, busy: false };
+    outcome = { freed: 0, failed: 0, notHeld: 0, noModelFailed: 0, paused: 0, busy: false };
     outcomes.set(endpointId, outcome);
   }
   return outcome;
@@ -249,7 +252,11 @@ export async function evictEndpointsOnDevice(
       const key = attemptKey(endpoint.id, model);
       if (attemptedEndpoints?.has(key)) continue;
       /* #5026: still paused after a failed unload: nothing is sent and no slot is spent. */
-      if (outside && isUnloadPaused(key, nowMs())) continue;
+      if (outside && isUnloadPaused(key, nowMs())) {
+        const outcome = outcomeFor(endpointOutcomes, endpoint.id);
+        if (outcome) outcome.paused += 1;
+        continue;
+      }
       const url = resolveUnloadUrl(endpoint, model);
       if (!url) continue;
       if (stored && !keyOriginMatches(stored, url)) continue;
@@ -401,6 +408,11 @@ export function endpointUnloadNotes(
         busyNote(e.name),
       ];
     }
+    if (outcome && outcome.paused > 0 && outcome.freed === 0 && outcome.failed === 0 && outcome.notHeld === 0) {
+      return [
+        `Analyzer endpoint "${e.name}" shares this card, but its unload requests failed recently, so Castwright did not send them again this time — check its Unload URL and that the server is answering.`,
+      ];
+    }
     if (outcome && outcome.failed > 0 && outcome.freed === 0 && outcome.notHeld === 0) {
       return [
         `Analyzer endpoint "${e.name}" shares this card, but every unload request Castwright sent it failed — check its Unload URL and that the server is answering.`,
@@ -411,6 +423,7 @@ export function endpointUnloadNotes(
     if (outcome && outcome.freed > 0) {
       const remainder = [
         ...(outcome.failed > 0 ? [`${outcome.failed} unload request(s) failed — check its Unload URL and that the server is answering`] : []),
+        ...(outcome.paused > 0 ? [`${outcome.paused} unload request(s) not sent because earlier ones failed`] : []),
         ...(stillOnRecord && outcome.busy ? ['it was also busy, so Castwright did not try every model'] : []),
       ];
       return [
@@ -424,6 +437,7 @@ export function endpointUnloadNotes(
          or a model skipped as busy may still be on the card. */
       const others = [
         ...(outcome.failed > 0 ? [`${outcome.failed} other unload request(s) failed — check its Unload URL and that the server is answering`] : []),
+        ...(outcome.paused > 0 ? [`${outcome.paused} unload request(s) not sent because earlier ones failed`] : []),
         ...(stillOnRecord && outcome.busy ? ['it was also busy, so Castwright did not try every model'] : []),
         ...(outcome.noModelFailed > 0 ? ['a request with no model name was refused'] : []),
       ];
