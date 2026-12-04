@@ -9588,7 +9588,13 @@ _ASR_MODEL_FAILURE_RE = re.compile(
     r"Invalid model size"  # faster-whisper: the name is not a known size or repo
     r"|Repository Not Found|Revision Not Found"  # huggingface_hub: no such repo
     r"|Unable to open file '[^']*' in model"  # ctranslate2: weights missing or unreadable
-    r"|Unsupported model binary version",  # ctranslate2: weights from a newer converter
+    r"|Unsupported model binary version"  # ctranslate2: weights from a newer converter
+    # huggingface_hub `validate_repo_id` (HFValidationError): a name with a `/` that is
+    # not a valid repo id (a URL, a path, a trailing slash, a space) is rejected locally,
+    # before any network call, so it fails the same way every time.
+    r"|Repo id must"  # not a string / not 'name' or 'ns/name' / bad characters or length
+    r"|Cannot have -- or \.\. in repo_id"
+    r"|Repo_id cannot end by '\.git'",
     re.IGNORECASE,
 )
 

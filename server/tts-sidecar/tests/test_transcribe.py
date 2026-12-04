@@ -722,6 +722,18 @@ def test_machine_load_failure_is_not_wrapped(asr_client, monkeypatch, message) -
         "version v6 or below, but the model has binary version v7",
         "404 Client Error. Repository Not Found for url: "
         "https://huggingface.co/api/models/Systran/faster-whisper-basee/revision/main",
+        # huggingface_hub's `validate_repo_id` — a malformed name (a URL, a path,
+        # a trailing slash, a space) is rejected locally and deterministically.
+        # One real text per raise in that function.
+        "Repo id must be a string, not <class 'pathlib.PosixPath'>: 'x'.",
+        "Repo id must be in the form 'repo_name' or 'namespace/repo_name': "
+        "'https://huggingface.co/Systran/faster-whisper-small'. Use `repo_type` "
+        "argument if needed.",
+        "Repo id must use alphanumeric chars, '-', '_' or '.'. The name cannot "
+        "start or end with '-' or '.' and the maximum length is 96: "
+        "'Systran/faster-whisper-small/'.",
+        "Cannot have -- or .. in repo_id: 'other..repo..id'.",
+        "Repo_id cannot end by '.git': 'foo.git'.",
     ],
 )
 def test_model_name_or_weights_failure_is_marked_permanent(
@@ -734,6 +746,25 @@ def test_model_name_or_weights_failure_is_marked_permanent(
     assert r.status_code == 500
     assert r.json() == {"detail": "Internal error.", "asrLoadFailed": True}
     assert client.get("/health").json()["asr_load_failed_model"] == "basee"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "https://huggingface.co/Systran/faster-whisper-small",
+        "Systran/faster-whisper-small/",
+        "Systran/faster whisper small",
+        "C:/models/faster-whisper-base",
+    ],
+)
+def test_real_download_model_rejection_of_a_malformed_name_is_permanent(name) -> None:
+    """The text comes from the installed faster-whisper / huggingface_hub, not
+    from a fixture: `download_model` validates a `/` name locally, before any
+    network call, so this needs no network."""
+    utils = pytest.importorskip("faster_whisper.utils")
+    with pytest.raises(Exception) as exc:
+        utils.download_model(name)
+    assert main._ASR_MODEL_FAILURE_RE.search(f"{exc.value}")
 
 
 def test_transcribe_route_inference_failure_keeps_the_plain_body(

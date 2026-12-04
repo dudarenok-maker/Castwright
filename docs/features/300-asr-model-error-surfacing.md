@@ -380,7 +380,7 @@ Mock mode shows the surfaces with the Task 7 seed set from the browser console b
 
 Resolved since the draft:
 
-1. **A bad name raises inside `WhisperModel(...)`.** Yes, read in `faster-whisper` 1.2.1 (problem point 3). `requirements/base.txt` only floors the package at 1.0, so an older installed version was not read.
+1. **A bad name raises inside `WhisperModel(...)`.** Yes, read in `faster-whisper` 1.2.1 (problem point 3). `requirements/base.txt` now floors the package at 1.2 (1.0.0-1.1.1 turn a missing repo into the same "Cannot find an appropriate cached snapshot folder" text as a network outage, which cannot be classified by message), so no older version is supported.
 2. **The failing load cannot be cut off by a timeout before it raises.** The ASR call timeout is 600 s (`server/src/tts/synth-call-timeout.ts:11-14`), the transcribe client's dispatcher has no header or body timeout (`server/src/tts/transcribe-client.ts:58-59`), and `onRecoverRecycle` waits for readiness without restarting the sidecar (`server/src/routes/generation.ts:2401`). What is left is latency, recorded by the on-box row.
 3. **`useOutletContext` outside a router** returns `null` (reported by the review from the library source; the Generate view relies on it, `src/views/generation.tsx:1615-1620`). Task 6 optional-chains every step and tests both the bare and the partial-context render.
 4. **The chapter completes on a load failure.** False today; measured (problem point 6). Task 1.
