@@ -5356,6 +5356,27 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       expect(readSuggestions(b.bookDir)).toEqual([]);
     });
 
+    it("#5214: a chapter re-analysis keeps a manuscript edit made to another chapter after the main run", async () => {
+      const b = seed(PRIORS());
+      const OLGA_FRESH = { id: 'olga', name: 'Olga', role: 'minor', color: '#444444', gender: 'female', evidence: [{ quote: 'Olga nodded' }] } as unknown as CharacterOutput;
+      const roster = [NARR, WREN_FRESH, OLGA_FRESH];
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', { roster, speakerId: (c: number) => (c === 1 ? 'olga' : PRIOR_ID) }))).toBe(true);
+      /* The analysis cache holds chapter 3's take as the main run made it; a manuscript PUT never updates it. */
+      const sentences = readEdits(b.bookDir).map((s) => (s.chapterId === 3 ? { ...s, text: 'EDITED BY THE USER' } : s));
+      const put = await request(app).put(`/api/books/${b.bookId}/state`).send({ slice: 'manuscript', patch: { sentences } });
+      expect(put.status).toBe(200);
+      /* A re-analysis of chapter 1 only, which now attributes it to the lead. */
+      expect(done(await runSubsetOn(b, { roster, speakerId: () => PRIOR_ID }, [1]))).toBe(true);
+      const after = readEdits(b.bookDir);
+      const ch3 = after.filter((s) => s.chapterId === 3);
+      expect(ch3.length).toBeGreaterThan(0);
+      expect(ch3.every((s) => s.text === 'EDITED BY THE USER')).toBe(true);
+      const ch1 = after.filter((s) => s.chapterId === 1);
+      expect(ch1.length).toBeGreaterThan(0);
+      expect(ch1.every((s) => s.characterId === PRIOR_ID)).toBe(true);
+      expect(after.filter((s) => s.chapterId === 2).length).toBeGreaterThan(0);
+    });
+
     it("M5: a mid-subset merge of a stopped main run's row leaves no addedRows entry for the source", async () => {
       const b = seed([{ ...NARR }, { ...LEAD_WREN }]);
       await stoppedMain(b, ONE_ROW as never);

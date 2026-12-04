@@ -105,6 +105,7 @@ import {
   type CachePatch,
   type ChapterErrorRecord,
 } from '../store/analysis-cache.js';
+import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import {
   deleteAnalysisState,
   deleteSubsetAnalysisState,
@@ -9832,6 +9833,25 @@ async function runSubsetAnalyzerJobBody(
     const loadState = loadDir ? await readStateJsonWithRecovery(stateJsonPath(loadDir)).catch(() => null) : null;
     const bookReachedConfirm = reachedConfirm(loadState?.manuscriptId === manuscriptId ? loadState : null, cache);
     const chapterCast: Record<number, CharacterOutput[]> = cache.chapterCast ?? {};
+    /* #5214 — the persist below writes every chapter's cached take to manuscript-edits.json,
+       and a manuscript PUT never updates the cache, so a chapter this run does not redo would
+       be reverted to its pre-edit text. The saved edits are copied into the cache first, as a
+       render, a splice, a QA repair and a restructure do. Only flow (a) persists (flow (b) has
+       no stage1 and ends `resume_required`), and only a state.json of this book can name the
+       excluded chapters whose takes the overlay keeps. The chapters being re-analysed are
+       replaced by this run's own takes below. The edits are one file read and the cache op
+       takes its own lock, so no book lock is needed (generation calls it the same way). */
+    if (cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
+      /* As generation: with no saved sentences the overlay would drop every cached take. */
+      const editsPath = manuscriptEditsJsonPath(loadDir);
+      const saved = await readJson<{ sentences?: unknown[] }>(editsPath).catch(() => null);
+      if (Array.isArray(saved?.sentences) && saved.sentences.length > 0) {
+        await refreshCacheFromEdits(loadState, editsPath, {
+          excludedChapterIds: loadState.chapters.filter((c) => c.excluded).map((c) => c.id),
+        }).catch((e) => console.error('[analysis-subset] refresh cache from edits failed', e));
+        cache.chapters = (await loadAnalysisCache(manuscriptId)).chapters;
+      }
+    }
     const cachedChapters = cache.chapters ?? {};
     /* The subset route serves two flows: (a) un-exclude an
        excluded chapter from a finished book (Phase 0a + Phase 1
