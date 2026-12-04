@@ -6,7 +6,7 @@ owner: null
 
 # Compact stage-2 output: anchored segments, text rebuilt from the source (#2366)
 
-> Status: active. The owner chose the shape and the rollout on 2026-12-04 (see "Decisions"). The adversarial review ran on 2026-12-04 and is folded in; it added an offline measurement (task 2) that gates the rest. No product code exists yet; this PR is the plan only.
+> Status: active. The owner chose the shape and the rollout on 2026-12-04 (see "Decisions"). The adversarial review ran on 2026-12-04 and is folded in; it added an offline measurement (task 2) that gates the rest. PR A (the rebuild function and the offline replay) is built and not wired into analysis; tasks 3 to 8 wait for the replay gate.
 > Key files: `server/src/routes/analysis.ts` (`attributeChapterStage2`), `server/src/analyzer/stage2-chunk.ts`, `server/src/analyzer/stage2-coverage.ts`, `server/src/analyzer/dialogue-structure/aligner.ts`, `server/src/handoff/schemas.ts`, `server/src/handoff/protocol.ts`, `server/src/handoff/emotion-from-tags.ts`, `server/src/parsers/audio-tags.ts`, `server/src/analyzer/runner/transport-analyzer.ts`, `skills/audiobook-sentence-attribution.md`
 > URL surface: none (analysis pipeline; one new row on the Advanced settings page, group "Analyzer chunking & truncation guards")
 > OpenAPI ops: none. `Sentence` in `openapi.yaml` is unchanged.
@@ -189,13 +189,13 @@ rehydrateCompactStage2(body, chapterId, compact) ->
 
 | Rule | Check | Reject reason |
 |---|---|---|
-| V1 | the normalised anchor is non-empty | `empty-anchor` |
+| V1 | the normalised anchor is non-empty, and so is the segment's speaker (`who`, after trimming). A blank speaker is reported under this same reason | `empty-anchor` |
 | V2 | the anchor is found at or after the cursor. Exact match only, no prefix or fuzzy fallback. The cursor then moves to the **end** of the matched anchor | `anchor-not-found` |
 | V3 | the match does not start in the middle of a word (same test as `isMidWordHit`, `aligner.ts:268-270`) | `anchor-mid-word` |
-| V4 | the anchor text does not occur a second time inside its own segment (between its match and the next anchor's match) | `anchor-ambiguous` |
+| V4 | the anchor text does not occur a second time inside its own segment (between its match and the next anchor's match); a repeat that starts in the middle of a word does not count | `anchor-ambiguous` |
 | V5 | no word precedes the first segment's boundary | `leading-gap` |
 | V6 | no segment carries words on two different lines. A line is the paragraph unit the structure parser and `sourceSpeechHalfCount` already use (`stage2-coverage.ts:248-250`) | `segment-spans-lines` |
-| V7 | the word tokens of `end` equal the body's last word tokens, compared with the coverage guard's `words()` the way `endingPresent` is (`stage2-coverage.ts:326-327`), and the last segment contains them | `end-missing` |
+| V7 | the word tokens of `end` equal the body's last word tokens, compared with the coverage guard's `words()` the way `endingPresent` is (`stage2-coverage.ts:326-327`). The last segment runs to the end of the body, so its words are a suffix of the body's and need no separate check; a correct reply whose last sentence is shorter than `end` is accepted | `end-missing` |
 | V8 | segment count is at least 0.6 of `countSentencesHeuristic(body)` (`sentence-progress.ts:10-14`). The 0.6 is a starting value, calibrated from the shadow records before the default changes | `too-few-segments` |
 
 "Word" everywhere above means a `words()` token (`stage2-coverage.ts:116`, exported for this), so tags and punctuation never count.
@@ -203,14 +203,14 @@ rehydrateCompactStage2(body, chapterId, compact) ->
 **Boundary rule.** Models drop the leading dash or opening quote from a sentence about as often as they keep it; the aligner documents this (`aligner.ts:175-208`). An anchor without its marker matches after the marker, and a boundary left there would hand the dash or quote to the previous segment. So each segment's boundary is its anchor's match position moved left:
 
 1. over any closed-vocabulary tag run and the whitespace around it;
-2. over contiguous non-space, non-word characters directly before that (a dash, an opening quote, a bracket);
+2. over contiguous opening marks directly before that: brackets and opening-only quotes always; a dash, or a glyph that closes a quote in some language, only when it is not attached to the text before it, so `"Go,"she` keeps its closing quote (`isOpeningMark`, `server/src/analyzer/stage2-compact.ts`; agreed by the operator on #5131). A dash or `«` that a space (not a line break) separates from the anchor, as in Russian `— ` and French `« `, is crossed too, so `Il dit : « Viens vite. »` with anchor `Viens vite.` keeps the `«` with the quote. A spaced dash is crossed only when punctuation or a line start precedes it, as in Russian `она. — Пора`; one that follows a letter (`She wondered if — No.`) is an interruption that ends the sentence before it, so it stays there. A closing `»` stays with the words before it, and the rule never crosses a word;
 3. repeating 1 and 2 until neither applies;
 4. to the start of the line, when only non-word characters lie between the boundary and the previous newline;
 5. never left of the previous anchor's end.
 
 A tag and an opening quote therefore belong to the segment they precede. Text before the first boundary that holds no word (a scene rule, a stray dash) is given to the first segment, not dropped; V5 rejects only when a word is there.
 
-**Segment text.** A segment's raw text is the body slice from its boundary to the next boundary; the last runs to the end of the body. The stored text is `extractInlineEmotion(slice, modelEmotion)` (`server/src/handoff/emotion-from-tags.ts:42-58`): every closed-vocabulary tag is removed and whitespace collapsed; when the model gave no `emotion`, the first mapping tag sets it, by the existing table (`:24-32`): `[shouting]`→`angry`, `[whispers]`→`whisper`, `[excited]`→`excited`; `[emphatic]`, `[laughs]`, `[sighs]` and `[hesitant]` are removed and set nothing. This is the mapping the skill gives the model (`skills/audiobook-sentence-attribution.md:120-123`), and the same function the analysis cache already runs on every persisted sentence (`server/src/store/analysis-cache.ts:50-60`). Two differences from today remain and are accepted: the model's reflection of a tag into `emotion` is optional today and certain here; and a tag sitting in a narrator segment sets that segment's emotion, as it would at persist today if the model had left the tag in.
+**Segment text.** A segment's raw text is the body slice from its boundary to the next boundary; the last runs to the end of the body. Per the operator's ruling A on #5131, the stored `emotion` comes from `extractInlineEmotion(slice, modelEmotion)` (`server/src/handoff/emotion-from-tags.ts`), and the stored text comes from `extractInlineEmotion` run on the slice after each closed-vocabulary tag and the whitespace after it has been cut out, so `"[excited] Run` reads `"Run`, not `" Run`. Every closed-vocabulary tag is removed and whitespace collapsed; when the model gave no `emotion`, the first mapping tag sets it, by the existing table (`:24-32`): `[shouting]`→`angry`, `[whispers]`→`whisper`, `[excited]`→`excited`; `[emphatic]`, `[laughs]`, `[sighs]` and `[hesitant]` are removed and set nothing. This is the mapping the skill gives the model (`skills/audiobook-sentence-attribution.md:120-123`), and the same function the analysis cache already runs on every persisted sentence (`server/src/store/analysis-cache.ts:50-60`). Three differences from today remain and are accepted: the whitespace after a tag is cut with it in the text; the model's reflection of a tag into `emotion` is optional today and certain here; and a tag sitting in a narrator segment sets that segment's emotion, as it would at persist today if the model had left the tag in.
 
 Segments tile the body by construction, so every word of the body appears in exactly one sentence.
 
@@ -340,7 +340,7 @@ All figures here are hand estimates. Key-name token counts differ by tokenizer. 
 2. With the knob at `full`, stage-2 prompts, requests and handoff filenames are byte-identical to before this plan (`analysis.ts:3745-3775`, `stage2-chunk.ts:521-532`, `protocol.ts:61-63`), and the fork check does not run.
 3. A compact reply is never partly used. It is accepted whole or discarded whole.
 4. Rebuilt segments tile the body: the `words()` tokens of the sentences, in order, equal the `words()` tokens of the body.
-5. Rebuilt sentence text carries no closed-vocabulary `[tag]`, and equals what `extractInlineEmotion` returns for its body slice.
+5. Rebuilt sentence text carries no closed-vocabulary `[tag]`, and equals what `extractInlineEmotion` returns for its body slice with the tags so cut (each tag and the whitespace after it; see "Segment text").
 6. A leading dialogue marker or opening quote is in the same sentence as the words it introduces.
 7. `validateStage2Coverage` still runs on every accepted result, compact or not (`stage2-coverage.ts:696`, `stage2-chunk.ts:476-481`).
 8. The model's reply carries no sentence index in the compact shape, and no code path trusts one.
@@ -591,7 +591,7 @@ Every `file:line` above was read against `main` at `a773c610` on 2026-12-04. The
 10. **V8's 0.6, the four-word anchor, the eight-character CJK anchor and the replay's 5% and 10% bars** are starting values with no calibration behind them.
 11. **`buildNormalizedMap` drops combining marks and folds `ё`.** An anchor that differs from the source only in those ways will bind. Intended, and matches alignment today, but an anchor is not a byte-exact proof.
 12. **How long handoff files survive on the box.** Each key holds only its latest call, and whether the operator's `server/handoff/outbox` currently holds 100 usable full-text replies was not checked (the directory is on the box, not in the repo). If it holds too few, the gate needs fresh `full` analyses first.
-13. **The boundary rule's step 2 on a closing quote.** A segment that follows a closing quote directly, with no space (`"Go," she said` has a space; `"Go,"she said` does not), would pull the closing quote into the next segment. Task 1 must add a case and, if it bites, restrict step 2 to opening marks.
+13. **The boundary rule's step 2 on a closing quote.** A segment that follows a closing quote directly, with no space (`"Go," she said` has a space; `"Go,"she said` does not), would pull the closing quote into the next segment. Task 1 added the cases and restricted step 2 to opening marks.
 14. **How the run sheet forces a stage-2 call on an already-analysed chapter.** The plan requires it and names the confirmation (a fresh inbox file) but did not trace which UI action guarantees it.
 
 ## Ship notes
