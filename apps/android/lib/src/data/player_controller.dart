@@ -187,9 +187,10 @@ class PlayerController {
 
   final StreamController<String> _downloadToPlay =
       StreamController<String>.broadcast();
-  /// Emits the chapter uuid the user tried to play that must be downloaded first
-  /// (or whose LAN stream failed for a non-auth reason). The UI shows the
-  /// one-line "download to play" message.
+  /// Emits the uuid of a chapter that must be downloaded first: one picked or
+  /// auto-advanced to that cannot load (see [_pickIndex]), or one whose LAN
+  /// stream failed for a non-auth reason. [PlayerPane] shows the one-line
+  /// "download to play" message.
   Stream<String> get needsDownloadStream => _downloadToPlay.stream;
 
   /// Skip-button behaviour + seek amounts (driven by `app-13`); mutable so
@@ -233,6 +234,15 @@ class PlayerController {
   /// and once per book; reset on every chapter load.
   String? _nearEndTickedUuid;
   bool _bookFinishEmitted = false;
+
+  /// Numbers each user pick, so a check that resolves late can tell whether a
+  /// newer pick has already gone on to load ([_acceptedPick]) (#4991).
+  int _pickSeq = 0;
+  int _acceptedPick = 0;
+
+  /// The target of the newest pick still being checked: [_index] has not moved
+  /// yet, and a second Next must step on from here (#4991).
+  int? _pendingPick;
 
   List<PlayableChapter> _playlist = const [];
   String? _bookId;
@@ -312,12 +322,45 @@ class PlayerController {
     }
   }
 
+  /// [_loadIndex] for a user pick or an auto-advance. Whether the target can
+  /// load is settled before [_index] moves: if it cannot, nothing changes, so
+  /// saves keep following the chapter the engine holds, and
+  /// [needsDownloadStream] emits the target (#4991). A pick made while paused
+  /// with nothing ever held has nothing to keep, so it moves as before.
+  Future<bool> _pickIndex(int index, {required bool userInitiated}) async {
+    final cfg = _streaming;
+    if (cfg == null) return _loadIndex(index, userInitiated: userInitiated);
+    final playlist = _playlist;
+    final book = _bookId;
+    final gen = _streamGen;
+    final seq = userInitiated ? ++_pickSeq : 0;
+    if (userInitiated) _pendingPick = index;
+    final c = playlist[index];
+    final PlaybackSource source;
+    try {
+      source = await _resolveSource(cfg, c);
+    } finally {
+      if (seq == _pickSeq) _pendingPick = null;
+    }
+    // The book was switched or reopened during the check.
+    if (_bookId != book || !identical(_playlist, playlist)) return false;
+    // A newer pick got there first; an auto-advance yields to any load.
+    if (userInitiated ? seq < _acceptedPick : gen != _streamGen) return false;
+    if (!_loadable(source, c) &&
+        (!userInitiated || _engine.playing || _heldGen != null)) {
+      _notifyDownloadToPlay(c.uuid);
+      return false;
+    }
+    if (userInitiated) _acceptedPick = seq;
+    return _loadIndex(index, userInitiated: userInitiated, source: source);
+  }
+
   /// Load a chapter and, if it loaded, play it. The play is part of the tracked
   /// load, so a pull waiting on it already finds the engine playing.
   Future<void> _loadAndPlay(int index, {bool userInitiated = false}) =>
       _trackLoad(() async {
         final loaded =
-            await _loadIndex(index, userInitiated: userInitiated);
+            await _pickIndex(index, userInitiated: userInitiated);
         if (loaded) await play();
       });
 
@@ -391,6 +434,7 @@ class PlayerController {
     // the `prev >= 0` guard — no spurious bookReplayedStream emit on switch.
     if (_bookId != bookId) {
       _index = -1;
+      _pendingPick = null;
       _playedSinceSave = false; // the outgoing book's playback isn't this book's
       _lastPlayingAt = null;
       _lastListenedAt = '';
@@ -425,7 +469,8 @@ class PlayerController {
   Future<bool> _loadIndex(int index,
       {int seekMs = 0,
       bool userInitiated = false,
-      bool signalReplay = true}) async {
+      bool signalReplay = true,
+      PlaybackSource? source}) async {
     if (index < 0 || index >= _playlist.length) return false;
     // Capture prior index BEFORE reassigning — used for the backward-nav replay signal.
     final prev = _index;
@@ -448,7 +493,7 @@ class PlayerController {
           : null,
     ));
     final (:loaded, :gen) = await _loadSource(c,
-        userInitiated: userInitiated, settling: seekMs > 0);
+        userInitiated: userInitiated, settling: seekMs > 0, source: source);
     // A newer load that started meanwhile owns the engine: none of this is
     // for its chapter (#4722).
     try {
@@ -483,8 +528,12 @@ class PlayerController {
   /// `needsDownload`, a null `audioUrl`, or a failed stream — callers skip
   /// `play()` on false. `gen` is this load's stream generation. [settling]: a
   /// restore seek follows, so the chapter is not held until it has run.
+  /// [source]: already resolved by the caller, so the check it passed is the
+  /// one the load acts on.
   Future<({bool loaded, int gen})> _loadSource(PlayableChapter c,
-      {required bool userInitiated, required bool settling}) async {
+      {required bool userInitiated,
+      required bool settling,
+      PlaybackSource? source}) async {
     // Every load opens a new stream generation and provisionally clears the
     // confirmed-stream marker: a LATE error from the OUTGOING stream (arriving
     // while this source loads) then reads a null/superseded gen and is ignored,
@@ -498,7 +547,7 @@ class PlayerController {
       _markHeld(gen, settling);
       return (loaded: true, gen: gen);
     }
-    switch (await _resolveSource(cfg, c)) {
+    switch (source ?? await _resolveSource(cfg, c)) {
       case PlaybackSource.localFile:
         await _engine.setFilePath(c.path);
         _markHeld(gen, settling);
@@ -506,7 +555,7 @@ class PlayerController {
       case PlaybackSource.lanStream:
         final audioUrl = c.audioUrl;
         if (audioUrl == null) {
-          if (userInitiated) _notifyDownloadToPlay();
+          if (userInitiated) _notifyDownloadToPlay(c.uuid);
           return (loaded: false, gen: gen);
         }
         await cfg.proxy.start(); // first bind, on demand
@@ -524,7 +573,7 @@ class PlayerController {
           return (loaded: false, gen: gen);
         }
       case PlaybackSource.needsDownload:
-        if (userInitiated) _notifyDownloadToPlay(); // else auto-advance: halt quietly
+        if (userInitiated) _notifyDownloadToPlay(c.uuid);
         return (loaded: false, gen: gen);
     }
   }
@@ -550,12 +599,14 @@ class PlayerController {
   Future<bool> _canLoad(PlayableChapter c) async {
     final cfg = _streaming;
     if (cfg == null) return true;
-    return switch (await _resolveSource(cfg, c)) {
-      PlaybackSource.localFile => true,
-      PlaybackSource.lanStream => c.audioUrl != null,
-      PlaybackSource.needsDownload => false,
-    };
+    return _loadable(await _resolveSource(cfg, c), c);
   }
+
+  bool _loadable(PlaybackSource source, PlayableChapter c) => switch (source) {
+        PlaybackSource.localFile => true,
+        PlaybackSource.lanStream => c.audioUrl != null,
+        PlaybackSource.needsDownload => false,
+      };
 
   /// The single §7 failure router, shared by the initial-load throw (which passes
   /// its own load [gen]) and the mid-stream errorStream event (which passes the
@@ -581,13 +632,13 @@ class PlayerController {
     if (status == 401) {
       cfg.onRepairNeeded();
     } else {
-      _notifyDownloadToPlay();
+      final uuid = currentChapterUuid;
+      if (uuid != null) _notifyDownloadToPlay(uuid);
     }
   }
 
-  void _notifyDownloadToPlay() {
-    final uuid = currentChapterUuid;
-    if (uuid != null && !_downloadToPlay.isClosed) _downloadToPlay.add(uuid);
+  void _notifyDownloadToPlay(String uuid) {
+    if (!_downloadToPlay.isClosed) _downloadToPlay.add(uuid);
   }
 
   Future<void> seekTo(Duration position) =>
@@ -810,9 +861,9 @@ class PlayerController {
         if (target < Duration.zero) target = Duration.zero;
         await _engine.seek(target);
       case ChapterStep(:final direction):
-        final next = _index + direction;
+        final next = (_pendingPick ?? _index) + direction;
         if (next >= 0 && next < _playlist.length) {
-          await _trackLoad(() => _loadIndex(next, userInitiated: true));
+          await _trackLoad(() => _pickIndex(next, userInitiated: true));
         }
     }
   }
