@@ -245,6 +245,8 @@ export function assertAnalyzerTargetUsable(
   when: 'before-start' | 'mid-run' = 'before-start',
 ): void {
   if (target.engine === 'openai') {
+    /* #5127 — preflightTargets hands over an empty id when nothing is chosen. */
+    if (target.modelId === '') throw new AnalyzerEndpointMissingError('', target.source, 'none-chosen');
     const parsed = parseEndpointModelId(target.modelId);
     const endpoint = parsed ? settings.analyzerEndpoints.find((e) => e.id === parsed.endpointId) : undefined;
     if (!parsed || !endpoint) throw new AnalyzerEndpointMissingError(parsed?.endpointId ?? target.modelId, target.source, parsed ? 'not-saved' : 'not-an-endpoint');

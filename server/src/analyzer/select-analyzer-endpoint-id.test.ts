@@ -85,6 +85,20 @@ describe('selectAnalyzer — endpoint-shaped model ids (#3084 PR 3a, P23)', () =
     }
   });
 
+  it('engine OpenAI-compatible with no model chosen is refused as none-chosen (#5127)', () => {
+    _setUserSettingsCacheForTest({ geminiApiKey: null, analysisEngine: 'openai', defaultAnalysisModel: null });
+    const err = thrown(() => selectAnalyzer({}));
+    expect(err).toBeInstanceOf(AnalyzerEndpointMissingError);
+    expect(err).toMatchObject({ source: 'settings', reason: 'none-chosen' });
+    expect((err as Error).message).toBe('The analyzer engine is OpenAI-compatible, but no endpoint model is chosen.');
+  });
+
+  it('engine OpenAI-compatible with no model chosen still runs a request model that names a saved endpoint (#5127)', () => {
+    const endpoint = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'any', contextTokens: 32768 });
+    _setUserSettingsCacheForTest({ geminiApiKey: null, analyzerEndpoints: [endpoint], analyzerEndpointKeys: {}, analysisEngine: 'openai', defaultAnalysisModel: null });
+    expect(selectAnalyzer({ model: 'openai:lab::m' }).model).toBe('openai:lab::m');
+  });
+
   it('still routes an Ollama tag that merely starts with "openai:" to Ollama', () => {
     const sel = selectAnalyzer({ model: 'openai:latest' });
     expect(sel.engine).toBe('local');

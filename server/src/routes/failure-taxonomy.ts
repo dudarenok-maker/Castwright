@@ -682,6 +682,10 @@ const ENDPOINT_NOT_AN_ENDPOINT_REMEDIATION =
   'Pick an endpoint model as the default analysis model (Model Manager, Analysis model), ' +
   'or change the analyzer engine to the one this model belongs to.';
 
+/* The remediation for a `none-chosen` analyzer-endpoint-missing (#5127): the engine is OpenAI-compatible and nothing is chosen. */
+const ENDPOINT_NONE_CHOSEN_REMEDIATION =
+  'Pick an endpoint model as the default analysis model (Model Manager, Analysis model), or change the analyzer engine.';
+
 function withCopy(code: FailureCode, userMessage: string, detail?: string, remediation?: string): AnalysisFailure {
   return { code, userMessage, remediation: remediation ?? FAILURE_REMEDIATIONS[code].remediation, detail };
 }
@@ -1391,6 +1395,9 @@ export function classifyAnalysisFailure(
     }
     if (err.reason === 'not-an-endpoint') {
       return withCopy('analyzer-endpoint-missing', err.message, undefined, ENDPOINT_NOT_AN_ENDPOINT_REMEDIATION);
+    }
+    if (err.reason === 'none-chosen') {
+      return withCopy('analyzer-endpoint-missing', err.message, undefined, ENDPOINT_NONE_CHOSEN_REMEDIATION);
     }
     return withCopy(
       'analyzer-endpoint-missing',

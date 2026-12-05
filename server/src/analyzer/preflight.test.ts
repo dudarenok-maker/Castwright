@@ -191,4 +191,14 @@ describe('the default target with nothing chosen (#5127, plan 301 Task 7)', () =
       expect(target.source).not.toBe('run-pick');
     }
   });
+
+  it('under engine OpenAI-compatible returns an empty target instead of throwing, and the preflight check on it throws none-chosen', () => {
+    _setUserSettingsCacheForTest({ analysisEngine: 'openai', defaultAnalysisModel: null });
+    const s = settings({ analysisEngine: 'openai', defaultAnalysisModel: null });
+    const targets = preflightTargets(['phase0'], undefined, s);
+    expect(targets).toEqual([{ modelId: '', source: 'settings', engine: 'openai' }]);
+    const err = thrown(() => runAnalyzerPreflight(targets, s));
+    expect(err).toBeInstanceOf(AnalyzerEndpointMissingError);
+    expect(err).toMatchObject({ source: 'settings', reason: 'none-chosen' });
+  });
 });

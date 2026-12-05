@@ -216,6 +216,19 @@ userSettingsRouter.put('/', async (req: Request, res: Response) => {
        server/src/index.ts is not awaited). A ZodError maps to 400 + issues in the
        catch below, and nothing is written. N7: Ollama keys are written normalised. */
     const stored = await readUserSettings();
+    /* #5127 — Automatic is not available for the OpenAI-compatible engine: refuse a save that touches
+       either field and would leave that engine with no model. Other saves pass. Skipped for an
+       unreadable file, like the check below: `stored` is not what is on disk then. */
+    if (body && typeof body === 'object' && !isUserSettingsFileUnreadable() && ('defaultAnalysisModel' in body || 'analysisEngine' in body)) {
+      const engine = 'analysisEngine' in body ? body.analysisEngine : stored.analysisEngine;
+      const model = 'defaultAnalysisModel' in body ? body.defaultAnalysisModel : stored.defaultAnalysisModel;
+      if (engine === 'openai' && model === null) {
+        return res.status(400).json({
+          error: 'Invalid user settings.',
+          issues: [{ path: ['defaultAnalysisModel'], message: 'Automatic is not available for the OpenAI-compatible engine. Pick an endpoint model.' }],
+        });
+      }
+    }
     /* #3625 — a locked/unreadable file no longer rejects the read: it returns cached or
        default settings and refuses the write. Do not judge against those; let
        writeUserSettings refuse (500) as it does for every other save. */

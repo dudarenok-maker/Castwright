@@ -127,7 +127,9 @@ export function selectAnalyzer(opts: SelectAnalyzerOptions = {}): AnalyzerSelect
 
   if (engine === 'openai') {
     const settings = getCachedUserSettings();
-    const modelId = opts.model ?? settings.defaultAnalysisModel ?? '';
+    const modelId = opts.model ?? settings.defaultAnalysisModel;
+    /* #5127 — there is no default endpoint, so "nothing chosen" is a refusal of its own. */
+    if (modelId === null) throw new AnalyzerEndpointMissingError('', 'settings', 'none-chosen');
     const parsed = parseEndpointModelId(modelId);
     const endpoint = parsed ? settings.analyzerEndpoints.find((e) => e.id === parsed.endpointId) : undefined;
     /* Refused only when the endpoint is not saved. `modelSource` (3a) keeps an env-named id saying env.

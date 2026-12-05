@@ -853,7 +853,8 @@ describe('user-settings router', () => {
   });
 
   it('accepts analysisEngine "openai" now that endpoints are selectable (#3084 PR 3d)', async () => {
-    const res = await request(app).put('/api/user/settings').send({ analysisEngine: 'openai' });
+    /* #5127 — the engine needs an endpoint model with it: Automatic is not available there. */
+    const res = await request(app).put('/api/user/settings').send({ analysisEngine: 'openai', defaultAnalysisModel: 'openai:lab::qwen3:30b' });
     expect(res.status).toBe(200);
     expect(res.body.analysisEngine).toBe('openai');
   });
@@ -1002,6 +1003,38 @@ describe('user-settings router — an analysis model that is not chosen (#5127)'
     const res = await put({ displayName: 'x', defaultAnalysisModel: 'qwen3.5:4b', analysisEngine: 'local' });
     expect(res.body.defaultAnalysisModel).toBe('qwen3.5:4b');
     expect(rawFile()).toMatchObject({ defaultAnalysisModel: 'qwen3.5:4b', defaultAnalysisModelChosen: true });
+  });
+
+  const noAutomaticUnderOpenAi = {
+    error: 'Invalid user settings.',
+    issues: [{ path: ['defaultAnalysisModel'], message: 'Automatic is not available for the OpenAI-compatible engine. Pick an endpoint model.' }],
+  };
+
+  it('PUT { defaultAnalysisModel: null } under engine openai with an endpoint model answers 400 and leaves the file unchanged', async () => {
+    expect((await put({ analysisEngine: 'openai', defaultAnalysisModel: 'openai:lab::qwen3:30b' })).status).toBe(200);
+    const before = readFileSync(userSettingsPath, 'utf8');
+    const res = await put({ defaultAnalysisModel: null });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual(noAutomaticUnderOpenAi);
+    expect(readFileSync(userSettingsPath, 'utf8')).toBe(before);
+  });
+
+  it("PUT { analysisEngine: 'openai' } with nothing chosen answers the same 400 and writes nothing", async () => {
+    await put({ displayName: 'Scratch' });
+    const before = readFileSync(userSettingsPath, 'utf8');
+    const res = await put({ analysisEngine: 'openai' });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual(noAutomaticUnderOpenAi);
+    expect(readFileSync(userSettingsPath, 'utf8')).toBe(before);
+  });
+
+  it('a save that touches neither key is accepted on a hand-written engine-openai file with no model', async () => {
+    writeFileSync(userSettingsPath, JSON.stringify({ analysisEngine: 'openai' }), 'utf8');
+    resetCache();
+    const res = await put({ displayName: 'x' });
+    expect(res.status).toBe(200);
+    expect(res.body.displayName).toBe('x');
+    expect(res.body.defaultAnalysisModel).toBeNull();
   });
 
   it('GET on a hand-written engine-gemini file keeps the unmarked factory model', async () => {
