@@ -16,6 +16,7 @@ import { configValue, resolveKnob } from './resolver.js';
 import { getKnob } from './registry.js';
 import { getCachedDefaultAnalysisModelIfSet } from '../workspace/user-settings.js';
 import { inferEngineFromModelId, type AnalysisEngine } from '../analyzer/model-id.js';
+import { canonicalOllamaModel } from '../analyzer/ollama-tag.js';
 
 /** Resolved through the config resolver (#3141 step 1): OLLAMA_URL env →
     saved Advanced Settings override (`analyzer.ollama.url`) → registry
@@ -48,7 +49,9 @@ export function getResolvedOllamaModel(): string {
 }
 
 /** The Ollama tag when no model is chosen: step 2 of getResolvedOllamaModel,
-    which never reads the saved `defaultAnalysisModel` (#5127). */
+    which never reads the saved `defaultAnalysisModel` (#5127). The one place the
+    `analyzer.ollama.model` knob is resolved for use, so a tagless value leaves
+    here as the name Ollama reports. */
 export function getAutomaticOllamaModel(): string {
   const knob = getKnob('analyzer.ollama.model');
   /* Guard the possibly-undefined return from getKnob() (rework #3464 Fix 2).
@@ -57,7 +60,7 @@ export function getAutomaticOllamaModel(): string {
   if (!knob) throw new Error('unknown config key analyzer.ollama.model');
   const resolved = String(resolveKnob(knob).effective);
   if (inferEngineFromModelId(resolved) === 'openai') return String(knob.default);
-  return resolved;
+  return canonicalOllamaModel(resolved);
 }
 
 /** What "no model chosen" resolves to for a saved engine (#5127). `null` for

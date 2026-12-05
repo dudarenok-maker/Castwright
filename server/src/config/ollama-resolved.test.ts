@@ -59,7 +59,7 @@ describe('getResolvedOllamaModel — endpoint ids never reach Ollama (#3084 PR 3
     _setUserSettingsCacheForTest({});
     expect(withEndpointOverride).toBe(getResolvedOllamaModel()); // same as the registry default, unset
     _setUserSettingsCacheForTest({ defaultAnalysisModel: '', configOverrides: { 'analyzer.ollama.model': 'llama2' } });
-    expect(getResolvedOllamaModel()).toBe('llama2'); // a real Ollama tag override still works
+    expect(getResolvedOllamaModel()).toBe('llama2:latest'); // a real Ollama tag override still works
   });
 });
 
@@ -106,5 +106,46 @@ describe('getAutomaticAnalysisModel — what an unchosen model resolves to (#512
   it("('openai') returns null: there is no automatic endpoint model", () => {
     _setUserSettingsCacheForTest({ defaultAnalysisModel: 'openai:lab::m' });
     expect(getAutomaticAnalysisModel('openai')).toBeNull();
+  });
+});
+
+describe('a tagless Ollama model resolves as the name Ollama reports (#5127, plan 301 Task 5)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    _resetUserSettingsCache();
+  });
+
+  it('N1: OLLAMA_MODEL=llama2 resolves as llama2:latest, a local model', () => {
+    vi.stubEnv('OLLAMA_MODEL', 'llama2');
+    _resetUserSettingsCache();
+    expect(getResolvedOllamaModel()).toBe('llama2:latest');
+    expect(inferEngineFromModelId(getResolvedOllamaModel())).toBe('local');
+  });
+
+  it('N2: a library/llama2 Advanced Settings override resolves as llama2:latest', () => {
+    vi.stubEnv('OLLAMA_MODEL', undefined);
+    _setUserSettingsCacheForTest({
+      defaultAnalysisModel: '',
+      configOverrides: { 'analyzer.ollama.model': 'library/llama2' },
+    });
+    expect(getResolvedOllamaModel()).toBe('llama2:latest');
+  });
+
+  it('N3: an endpoint id in OLLAMA_MODEL still gives the registry default', () => {
+    vi.stubEnv('OLLAMA_MODEL', 'openai:lab::m');
+    _resetUserSettingsCache();
+    expect(getResolvedOllamaModel()).toBe(getKnob('analyzer.ollama.model')!.default);
+  });
+
+  it("N4: getAutomaticAnalysisModel('local') reports llama2:latest for OLLAMA_MODEL=llama2", () => {
+    vi.stubEnv('OLLAMA_MODEL', 'llama2');
+    _resetUserSettingsCache();
+    expect(getAutomaticAnalysisModel('local')).toBe('llama2:latest');
+  });
+
+  it('N5: a chosen defaultAnalysisModel is untouched by the rule', () => {
+    vi.stubEnv('OLLAMA_MODEL', 'llama2');
+    _setUserSettingsCacheForTest({ defaultAnalysisModel: 'gemma3:12b' });
+    expect(getResolvedOllamaModel()).toBe('gemma3:12b');
   });
 });

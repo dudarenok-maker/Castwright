@@ -91,6 +91,11 @@ describe('run-model residency helpers (analysing-view warm targets)', () => {
     expect(isOllamaModelResident('gemma4-e4b-8gb', ['gemma4-e4b-8gb:latest'])).toBe(true);
     expect(isOllamaModelResident('qwen3.5:4b', ['gemma4-e4b-8gb:latest'])).toBe(false);
   });
+  /* #5127, plan 301 Task 5 — the form the server resolves a tagless Ollama name to. */
+  it('reads a :latest name as a local model that is resident under that name', () => {
+    expect(engineForModelId('llama2:latest')).toBe('local');
+    expect(isOllamaModelResident('llama2:latest', ['llama2:latest'])).toBe(true);
+  });
   it('runModelsAllResident keys off the RUN model, not the configured default', () => {
     /* Run executes on gemma; only gemma is resident (qwen default is NOT). The
        analysing view must read this as ready/warm — the #3/#4 fix. */

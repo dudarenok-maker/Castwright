@@ -52,7 +52,7 @@ describe('selectAnalyzer — the configured fallback target (#3084 P30)', () => 
 
   it('#3084 wave 3d review pass 4 (K) — the selection carries the real engine of the target, so a tagless Ollama model ("llama3") is local, not Gemini', () => {
     _setUserSettingsCacheForTest({ analyzerEndpoints: [lab], analyzerEndpointKeys: {}, defaultAnalysisModel: 'openai:lab::qwen3-30b', configOverrides: { 'analyzer.fallback.target': 'local', 'analyzer.ollama.model': 'llama3' } });
-    expect(selectAnalyzer({ model: 'openai:lab::qwen3-30b' })).toMatchObject({ fallbackModel: 'llama3', fallbackEngine: 'local' });
+    expect(selectAnalyzer({ model: 'openai:lab::qwen3-30b' })).toMatchObject({ fallbackModel: 'llama3:latest', fallbackEngine: 'local' });
     process.env.GEMINI_API_KEY = 'k';
     _setUserSettingsCacheForTest({ analyzerEndpoints: [lab], analyzerEndpointKeys: {} });
     expect(selectAnalyzer({ model: 'openai:lab::qwen3-30b' })).toMatchObject({ fallbackEngine: 'gemini' });

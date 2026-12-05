@@ -819,6 +819,13 @@ describe('user-settings router', () => {
       expect(res.body.automaticAnalysisModel).toBe('some:tag');
     });
 
+    it('GET reports a tagless OLLAMA_MODEL as the name Ollama reports', async () => {
+      vi.stubEnv('OLLAMA_MODEL', 'llama2');
+      const res = await request(app).get('/api/user/settings');
+      expect(res.status).toBe(200);
+      expect(res.body.automaticAnalysisModel).toBe('llama2:latest');
+    });
+
     it('reports the analyzer.gemini.model value after a switch to the gemini engine', async () => {
       vi.stubEnv('GEMINI_MODEL', 'gemma-4-31b-it');
       const res = await request(app).put('/api/user/settings').send({ analysisEngine: 'gemini' });
