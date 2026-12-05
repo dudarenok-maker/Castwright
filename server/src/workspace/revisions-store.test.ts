@@ -19,6 +19,7 @@ import {
   mintFileId,
   revisionsLockKey,
   toRevisionsState,
+  entryMatchesChapter,
   type ChapterRef,
   type StoredRevision,
 } from './revisions-store.js';
@@ -593,6 +594,65 @@ describe('identity stamps (#3400)', () => {
     expect((await beginRevisionOp(bookDir, ch(over), 'accept', 'r-s')).kind).toBe('not-found');
     await dismissDriftId(bookDir, ch(over), 'd1');
     expect((onDisk().pending as unknown[]).length).toBe(0);
+  });
+
+  describe("the previous take's time (E6)", () => {
+    const widened = () => stamped({ takeId: 'b', previousTakeId: 'a', previousRenderedAt: 't0' });
+
+    it.each([
+      ["the new take's time", 't1'],
+      ["the previous take's time (a restore stamped it)", 't0'],
+    ])('matches a chapter carrying %s', async (_n, audioRenderedAt) => {
+      seedRaw({ ...EMPTY, pending: [widened()] });
+      expect((await readRevisions(bookDir, ch({ audioRenderedAt }))).pending.map((p) => p.id)).toEqual(['r-s']);
+      expect((await beginRevisionOp(bookDir, ch({ audioRenderedAt }), 'reject', 'r-s')).kind).toBe('proceed');
+    });
+
+    it.each([
+      ['a later render', 't2'],
+      ['no render stamp', undefined],
+    ])('does not match a chapter carrying %s', (_n, audioRenderedAt) => {
+      expect(entryMatchesChapter(widened(), ch({ audioRenderedAt })[0])).toBe(false);
+    });
+
+    it.each([
+      ['absent', stamped()],
+      ['null', stamped({ previousRenderedAt: null })],
+    ])('an entry whose previousRenderedAt is %s matches on renderedAt alone', (_n, entry) => {
+      expect(entryMatchesChapter(entry, ch()[0])).toBe(true);
+      expect(entryMatchesChapter(entry, ch({ audioRenderedAt: 't0' })[0])).toBe(false);
+      /* Both sides absent is not a match. */
+      expect(entryMatchesChapter(entry, ch({ audioRenderedAt: undefined })[0])).toBe(false);
+      expect(entryMatchesChapter(entry, { ...ch()[0], audioRenderedAt: null as unknown as string })).toBe(false);
+    });
+
+    it("the previous take's time does not excuse a different chapter uuid", () => {
+      expect(entryMatchesChapter(widened(), ch({ uuid: 'other', audioRenderedAt: 't0' })[0])).toBe(false);
+    });
+  });
+
+  describe('normalisation of the take fields', () => {
+    it.each([
+      ['strings', { takeId: 'b', previousTakeId: 'a', previousRenderedAt: 't0' }],
+      ['null previous fields', { takeId: 'b', previousTakeId: null, previousRenderedAt: null }],
+    ])('round-trips %s through a store write', async (_n, fields) => {
+      await recordPending(bookDir, ch(), stamped(fields));
+      await dismissDriftId(bookDir, ch(), 'd1');
+      expect((onDisk().pending as unknown[])[0]).toMatchObject(fields);
+      expect((await readRevisions(bookDir, ch())).pending[0]).toMatchObject(fields);
+    });
+
+    it.each([
+      ['takeId', 7],
+      ['takeId', null],
+      ['previousTakeId', 7],
+      ['previousRenderedAt', { at: 't0' }],
+    ])('drops a malformed %s (%j) and keeps the entry', async (key, value) => {
+      seedRaw({ ...EMPTY, pending: [{ ...stamped(), [key]: value }] });
+      const [entry] = (await readRevisions(bookDir, ch())).pending;
+      expect(entry.id).toBe('r-s');
+      expect(entry).not.toHaveProperty(key);
+    });
   });
 
   describe('a stale caller snapshot never costs a sibling chapter its entry', () => {

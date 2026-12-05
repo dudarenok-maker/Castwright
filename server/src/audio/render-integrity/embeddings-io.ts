@@ -17,7 +17,7 @@ interface StoredRow {
 interface StoredFile {
   version: string;
   rows: StoredRow[];
-  /** Take identity (spec §4.1), optional beside version/rows. Nothing writes it yet. */
+  /** Take identity (spec §4.1), optional beside version/rows. Written by `prepareTake` and `ensureTakeIdentity`. */
   takeId?: string;
 }
 
