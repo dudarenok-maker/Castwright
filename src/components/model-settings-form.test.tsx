@@ -143,7 +143,7 @@ describe('ModelSettingsForm — fallback lives in Advanced Settings (#3084 P30)'
         ({ ...accountSlice.getInitialState(), ...(patch as object) }) as never,
     );
     renderForm();
-    fireEvent.change(await screen.findByPlaceholderText('http://localhost:9000'), {
+    fireEvent.change(await screen.findByTestId('account-sidecar-url'), {
       target: { value: 'http://localhost:9001' },
     });
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
@@ -247,23 +247,22 @@ describe('ModelSettingsForm — Voice engine URL sublabel (#2632 N22)', () => {
     vi.mocked(api.getSetupReadiness).mockResolvedValue(readinessWith(PASS));
   });
 
-  it('never instructs the user to leave the field blank — sidecarUrl is required by the schema and blank 400s the whole save', async () => {
+  it('tells the user to leave the field blank for the bundled voice engine (#2639)', async () => {
     renderForm();
     const input = await screen.findByTestId('account-sidecar-url');
     const fieldText = input.closest('label')?.textContent ?? '';
-    expect(fieldText.toLowerCase()).not.toMatch(/leave blank/);
+    expect(fieldText).toMatch(/Leave blank to use/);
   });
 
-  // #2632 N43 — the test above (and the one below) are negative-only and pass
-  // vacuously if the sublabel prop is deleted outright, which would ship the
-  // field with NO guidance at all, including the "don't leave it blank" line
-  // RELEASE_NOTES.md:186 advertises. Anchor the copy that must actually be
-  // present, not just the jargon that must be absent.
-  it('does instruct the user not to leave the field blank', async () => {
+  // #2632 N43 — a negative-only assertion passes vacuously if the sublabel prop
+  // is deleted outright, so the test above anchors the copy that must be present
+  // and this one pins that the pre-#2639 "blank breaks the save" warning is gone.
+  it('no longer tells the user not to leave the field blank (#2639)', async () => {
     renderForm();
     const input = await screen.findByTestId('account-sidecar-url');
     const fieldText = input.closest('label')?.textContent ?? '';
-    expect(fieldText).toMatch(/do not leave it blank/i);
+    expect(fieldText).toMatch(/Voice engine endpoint used to generate speech/);
+    expect(fieldText).not.toMatch(/do not leave it blank/i);
   });
 
   // #2632 N37 — the sublabel used to claim the value shown below (the
@@ -280,5 +279,96 @@ describe('ModelSettingsForm — Voice engine URL sublabel (#2632 N22)', () => {
     expect(fieldText).not.toMatch(/shown below/i);
     expect(fieldText).not.toMatch(/LOCAL_TTS_PORT/);
     expect(fieldText).not.toMatch(/this checkout/i);
+  });
+});
+
+describe('ModelSettingsForm — nullable sidecarUrl wire contract (#2639 task 2)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    /* The Settings section renders the analyzer-readiness badge the moment it
+       mounts, and the mount-time readiness poll must resolve. PASS comes from
+       readinessWith above. */
+    vi.mocked(api.getSetupReadiness).mockResolvedValue(readinessWith(PASS));
+    vi.mocked(api.putUserSettings).mockImplementation(
+      async (patch) => ({ ...accountSlice.getInitialState(), ...(patch as object) }) as never,
+    );
+  });
+
+  it('renders with sidecarUrl: null — the input value is the empty string', async () => {
+    renderForm({ sidecarUrl: null, hydrated: true });
+    const input = await screen.findByTestId('account-sidecar-url');
+    expect(input).toHaveValue('');
+  });
+
+  it('saving an unrelated change with sidecarUrl: null also sends sidecarUrl: null', async () => {
+    renderForm({ sidecarUrl: null, hydrated: true });
+    const workers = await screen.findByTestId('account-generation-workers');
+    fireEvent.change(workers, { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(vi.mocked(api.putUserSettings)).toHaveBeenCalledTimes(1));
+    const patch = vi.mocked(api.putUserSettings).mock.calls[0][0] as Record<string, unknown>;
+    expect(patch.generationWorkers).toBe(3);
+    expect(patch.sidecarUrl).toBeNull();
+  });
+
+  it('with sidecarUrl: null the field is blank and the hint names the resolved address', async () => {
+    renderForm({ sidecarUrl: null, resolvedSidecarUrl: 'http://127.0.0.1:9010', hydrated: true });
+    const input = await screen.findByTestId('account-sidecar-url');
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('placeholder', 'Automatic (http://127.0.0.1:9010)');
+  });
+
+  it('saving an unrelated change never sends the resolved address as a choice', async () => {
+    renderForm({ sidecarUrl: null, resolvedSidecarUrl: 'http://127.0.0.1:9010', hydrated: true });
+    const workers = await screen.findByTestId('account-generation-workers');
+    fireEvent.change(workers, { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(vi.mocked(api.putUserSettings)).toHaveBeenCalledTimes(1));
+    const patch = vi.mocked(api.putUserSettings).mock.calls[0][0] as Record<string, unknown>;
+    expect(patch.generationWorkers).toBe(3);
+    expect(patch.sidecarUrl).toBeNull();
+  });
+
+  it('with no resolvedSidecarUrl in the response the hint is empty', async () => {
+    renderForm({ sidecarUrl: null, resolvedSidecarUrl: undefined, hydrated: true });
+    const input = await screen.findByTestId('account-sidecar-url');
+    expect(input).toHaveAttribute('placeholder', '');
+  });
+
+  it('clearing a stored URL makes the form dirty and saving sends sidecarUrl: null', async () => {
+    renderForm({ sidecarUrl: 'http://localhost:9001', hydrated: true });
+    const save = await screen.findByRole('button', { name: 'Save changes' });
+    /* Clean render: not dirty — the PrimaryButton is the ghost variant. */
+    expect(save.className).toMatch(/bg-transparent/);
+    const input = screen.getByTestId('account-sidecar-url');
+    expect(input).toHaveValue('http://localhost:9001');
+    fireEvent.change(input, { target: { value: '' } });
+    /* Dirty: the button flips to the dark variant the moment the cleared
+       text no longer matches the stored choice. */
+    expect(save.className).toMatch(/text-canvas/);
+    fireEvent.click(save);
+    await waitFor(() => expect(vi.mocked(api.putUserSettings)).toHaveBeenCalledTimes(1));
+    const patch = vi.mocked(api.putUserSettings).mock.calls[0][0] as Record<string, unknown>;
+    expect(patch.sidecarUrl).toBeNull();
+  });
+
+  it('typing a URL sends that string', async () => {
+    renderForm({ sidecarUrl: null, hydrated: true });
+    const input = await screen.findByTestId('account-sidecar-url');
+    fireEvent.change(input, { target: { value: 'http://127.0.0.1:9101' } });
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(vi.mocked(api.putUserSettings)).toHaveBeenCalledTimes(1));
+    const patch = vi.mocked(api.putUserSettings).mock.calls[0][0] as Record<string, unknown>;
+    expect(patch.sidecarUrl).toBe('http://127.0.0.1:9101');
+  });
+
+  it('with sidecarUrl: null and no other change the form is not dirty', async () => {
+    renderForm({ sidecarUrl: null, hydrated: true });
+    const save = await screen.findByRole('button', { name: 'Save changes' });
+    /* The PrimaryButton's variant is dirty's only observable: dark (
+       text-canvas) when dirty, ghost (bg-transparent) when clean. The raw
+       text '' must compare equal to the stored null. */
+    expect(save.className).toMatch(/bg-transparent/);
+    expect(save.className).not.toMatch(/text-canvas/);
   });
 });

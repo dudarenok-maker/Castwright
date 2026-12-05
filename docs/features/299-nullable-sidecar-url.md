@@ -6,7 +6,7 @@ owner: null
 
 # Nullable `sidecarUrl`: "not chosen" becomes a value the setting can hold (#2639)
 
-> Status: active (design of record for #2639; both rounds of owner choices of 2026-12-04 and the adversarial review applied; no code yet)
+> Status: active (design of record for #2639; both rounds of owner choices of 2026-12-04 and the adversarial review applied; Tasks 1-7 committed on `fix/server-2639-nullable-sidecar-url`, not yet merged)
 > Key files: `server/src/workspace/user-settings.ts`, `server/src/routes/user-settings.ts`, `openapi.yaml`, `src/lib/api-types.ts` (generated), `src/components/model-settings-form.tsx`, `src/lib/account-defaults.ts`, `src/lib/api.ts` (mock), `server/.env.example`
 > URL surface: Admin → Model Manager → Server configuration → "Voice engine URL"
 > OpenAPI ops: `GET /api/user/settings`, `PUT /api/user/settings`
@@ -41,7 +41,7 @@ All `file:line` citations are against `origin/main` at `a773c610` (this branch a
 4. **Clearing a choice: blank the field and Save.** No extra button.
 5. **A chosen URL whose port differs from this checkout's own voice engine says nothing.** No log line, no note in the UI.
 6. **An empty-string `PUT` answers 400.** Only `null` clears.
-7. **The `defaultAnalysisModel` shadowing finding goes to its own issue.** Not filed yet; the text to file is Appendix A.
+7. **The `defaultAnalysisModel` shadowing finding goes to its own issue.** Filed as #5127; the issue text is Appendix A.
 
 ### Round 2 (after the adversarial review)
 
@@ -122,13 +122,13 @@ Why: the settings file is shared with servers running older code (sibling worktr
 
 **The three writes that do not go through a writer.** Rules 1-3 are about writer writes. These copy file content instead:
 
-- the stranded-backup write-back (`:1275`) writes recovered backup bytes unchanged;
+- the stranded-backup write-back (`:1275`) writes the migrated content of the recovered backup (the output of the read-time migrations, not the raw bytes);
 - the legacy-location copy (`migrateLegacyUserSettings`, `copyFile` at `:57`) copies an old file to the shared location unchanged;
 - the migration write-back (`:1389-1395`) writes `migrated`, the output of the read-time migrations.
 
 The first two can put an unstamped file, a factory string or a hand-edited `null` on disk. That is safe: the next read runs the migration. For the third, `migrateSidecarUrlChoice` (below) guarantees its own output never holds a non-string `sidecarUrl` or, in a stamped file, the factory string. Its output is unstamped only when the file was unstamped and this migration had nothing to change (another legacy migration fired alone); "Why an unstamped file with nothing to remove is not stamped" explains why that is safe.
 
-**Does the migration write-back need a guard?** It runs outside `writeChain` and has no generation check (`:1389-1395`), and with this change it fires once for almost every existing install. No new guard:
+**Does the migration write-back need a guard?** It runs outside `writeChain` and has no generation check (`:1389-1395`), and with this change it fires once for almost every existing install. One guard exists: the write-back is skipped for a stranded read (`migrated !== raw && !stranded`, `user-settings.ts:~1447`). Under a live sibling write marker the read stamps `STAMP_FORCE_REREAD`, so a later read migrates once the sibling is done and main is never written under a live marker; under a dead marker the strand write-back has already written `migrated`, so the file is written exactly once. Otherwise no new guard:
 
 - In one process a writer cannot interleave with it. Reads are single-flight (`:1141`, `:1154-1155`) and every writer reads inside `writeChain` before it writes (`:1543`), so a writer either joins the read that is doing the write-back or runs after it. `commitRead` already keeps a write's cache over a stale read (`:1184-1187`).
 - Across processes (two servers sharing the file) every settings write is already last-writer-wins on an atomic rename. The write-back adds one more such write per install; a write it overtakes is kept in the `.bak.N` rotation.
@@ -207,7 +207,7 @@ The set an unstamped file loses is the set the interim already ignores for being
 - The reserved spelling: without it an older build's write reads as a choice and every worktree talks to port 9000.
 - `writeUpgradeMeta` can no longer set `schemaVersion`: without that, a write could un-stamp a file, and the unstamped rule would then delete a deliberate `http://localhost:9000/`.
 
-A build older than fs-1 has no `schemaVersion` in its schema, so its writes un-stamp the file; the unstamped rule then applies, which also heals. Which releases that covers was not checked beyond the owner's `v1.6.0` to `v1.15.0` statement.
+A build older than fs-1 has no `schemaVersion` in its schema, so its writes un-stamp the file; the unstamped rule then applies, which also heals the factory fill. That rule folds every factory spelling, so it also deletes a deliberate `http://localhost:9000/` or `http://127.0.0.1:9000` choice: for builds that old, the intact-choice claim above does not hold. Which releases that covers was not checked beyond the owner's `v1.6.0` to `v1.15.0` statement.
 
 ## Server changes
 
@@ -471,7 +471,7 @@ The user-facing note does not ask anyone to re-enter an address. On a normal ins
 
 ## Findings made in passing
 
-- **`defaultAnalysisModel` / `OLLAMA_MODEL`:** owed as its own issue; text in Appendix A.
+- **`defaultAnalysisModel` / `OLLAMA_MODEL`:** filed as #5127; text in Appendix A.
 - `server/.env.example:409` says the derived URL is `http://localhost:<port>`; the code returns `http://127.0.0.1:<port>` (`user-settings.ts:1752`). Fixed in Task 7.
 - `user-settings.ts:1647` and the test title at `user-settings.test.ts:1092` cite `openapi.yaml:4539` for the `sidecarUrl` description; it is at `:6437`. Both lines are rewritten in Task 3.
 - `setSidecarUrl` (`src/store/account-slice.ts:195-197`) is unused. Removed in Task 2.
@@ -494,7 +494,7 @@ Re-checked against `a773c610` on 2026-12-04. Nothing in this plan was run by its
 11. Whether numbers 297 and 298 are claimed by open plan PRs. No `299-*.md` exists on `origin/main` at `a773c610`.
 12. Line numbers are from `a773c610`; `user-settings.ts` changes often. The implementer re-anchors by symbol name where a line has moved.
 
-## Appendix A. Issue to file: `defaultAnalysisModel` shadowing (not filed)
+## Appendix A. Issue to file: `defaultAnalysisModel` shadowing (filed as #5127)
 
 For the main thread to file. Labels: `bug`. Not part of #2639.
 
@@ -516,4 +516,6 @@ For the main thread to file. Labels: `bug`. Not part of #2639.
 
 ## Ship notes
 
-(Filled in when status flips to `stable`.)
+Not shipped yet; the shipped date and merge SHA are filled in when status flips to `stable`.
+
+Commits on `fix/server-2639-nullable-sidecar-url`: Task 1 `4c7ca89f`, Task 2 `c544732e`, Task 3 `e3a57934`, Task 4 `abda1ec4`, Task 5 `8d1b1f43`, Task 6 `e27968b1`, Task 7 the docs commit that follows them. Pass-1 review fixes: `5247eaa3` (strand and migration write-backs, invariants cases, disk-shape guard) and `c4c83541` (plan 299, `INDEX.md`, `openapi.yaml`, `api-types.ts`, `account-defaults.ts`).
