@@ -6,7 +6,7 @@ owner: null
 
 # Surfacing a Whisper model that cannot load (`qa.asr.model`)
 
-> Status: active (design settled by the owner on 2026-12-04; tasks 1 to 8 committed on `fix/sidecar-2131-asr-model-load-error`, not merged; on-box row A140 owed)
+> Status: active (design settled by the owner on 2026-12-04; tasks 1 to 8 committed on `fix/sidecar-2131-asr-model-load-error`, not merged; on-box row A141 owed)
 > Key files: `server/tts-sidecar/main.py`, `server/src/tts/transcribe-client.ts`, `server/src/routes/sidecar-health.ts`, `server/src/routes/diagnostics.ts`, `src/lib/api.ts`, `src/lib/use-tts-lifecycle.ts`, `src/components/AsrStatusBadge.tsx`, `src/components/tts-notice-banner.tsx`, `src/components/layout.tsx`, `src/components/settings/override-row.tsx`, `src/views/advanced.tsx`
 > URL surface: none new (a notice row under the top bar on every stage, and a warning line on one row of `#/advanced`)
 > OpenAPI ops: none. `GET /api/sidecar/health` is not an `openapi.yaml` path (it is only named in four descriptions, `openapi.yaml:4374`, `:4437`, `:6547`, `:9962`); its type is hand-written at `src/lib/api.ts:7329`.
@@ -331,7 +331,7 @@ Eight tasks, in this order. Each task is one commit: one change, its tests, and 
 
 Row text:
 
-> ### A140 · A Whisper model that cannot load is reported once, on the top bar and on its settings row, and the chapter still renders ([#2131](https://github.com/dudarenok-maker/Castwright/issues/2131), plan [300](../features/300-asr-model-error-surfacing.md)) · **a real sidecar with `faster-whisper` installed; CPU ASR is enough; one short book**
+> ### A141 · A Whisper model that cannot load is reported once, on the top bar and on its settings row, and the chapter still renders ([#2131](https://github.com/dudarenok-maker/Castwright/issues/2131), plan [300](../features/300-asr-model-error-surfacing.md)) · **a real sidecar with `faster-whisper` installed; CPU ASR is enough; one short book**
 >
 > The sidecar now records a Whisper model that fails to load, answers `/transcribe` with a body the server reads as "do not retry", and the app shows one line under the top bar and a warning on the setting's row. Before this change a bad name failed the chapter with a "sidecar recycled" error and paused the queue.
 >
