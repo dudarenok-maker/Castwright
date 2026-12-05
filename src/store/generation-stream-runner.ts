@@ -115,6 +115,9 @@ interface OpenHandle {
   /** #3436 -- the "generation started" log line is held until the server accepts the stream (its first
       tick), so a 409 `book_busy` refusal, which ran nothing, leaves no line. */
   startedPending: boolean;
+  /** #5034 -- this stream renders an A/B review entry (the preview chapter), so a
+      `take_details_pending` end counts as its review completion. */
+  review: boolean;
 }
 
 export interface StreamRunner {
@@ -344,6 +347,7 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
       chapterIds: ids,
       completedChapterIds: [],
       startedPending: true,
+      review: opts.review != null,
       queueEntryId: opts.queueEntryId ?? null,
     });
   };
@@ -438,6 +442,13 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
         handle.completedChapterIds.push(ev.chapterId);
       }
       void dispatch(refreshChapterAfterPendingTake(bookId, ev.chapterId));
+      /* The preview chapter's new take is live and replay records its A/B entry once the stamp lands,
+         so treat it as complete rather than letting the dispatcher read "no review render" and
+         cancel the preview. No `reviewOutcome`: openPreview refetches and opens the entry if replay
+         recorded it, else shows the normal no-entry state (OD29). */
+      if (handle.review) {
+        dispatch(previewChapterComplete({ bookId, chapterId: ev.chapterId, reviewOutcome: undefined }));
+      }
     } else if (ev.type === 'chapter_failed' && ev.chapterId != null) {
       /* Record the failure UNCONDITIONALLY (not gated on sliceMatchesHandle) —
          a cross-book chapter's queue entry must still be marked `failed` even
