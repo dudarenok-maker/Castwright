@@ -1050,8 +1050,13 @@ export const HOLLOW_TIDE_POSED = {
     manuscriptId: 'mns_hollow-tide-3',
     bookTitle: "The Tidewatcher's Oath",
     phaseId: 1,
-    phaseLabel: 'Detecting characters',
+    phaseLabel: 'Parsing and attribution',
     phaseProgress: 0.55,
+    /* The model the server would name on a phase event; api.ts emits it as
+       `model` and as `phaseModels` for phases 0 and 1, so the finished
+       Detecting-characters card, the live card and the sticky bar all read it
+       instead of "Starting…" (#5156, #5314). */
+    model: 'qwen3.5:4b',
     remainingMs: 42_000,
     live: {
       totalChapters: 8,

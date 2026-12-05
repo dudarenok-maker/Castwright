@@ -354,8 +354,8 @@ export function AnalysingView({
   const [resuming, setResuming] = useState(false);
 
   /* Marketing capture (VITE_DEMO_CAPTURE): auto-start so a deep-link to the
-     analysing screen poses a live run. The analyzer is Gemini in mock mode
-     (isAnalyzerReady === true), and the mock analyse stream emits one posed
+     analysing screen poses a live run. The analyzer is the local qwen3.5:4b in
+     mock mode (isAnalyzerReady === true), and the mock analyse stream emits one posed
      frame then hangs (src/lib/api.ts), so the screen freezes mid-analysis
      with phase progress + live cast instead of the idle Start state. */
   useEffect(() => {
