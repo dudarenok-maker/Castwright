@@ -1032,7 +1032,7 @@ export const HOLLOW_TIDE_POSED = {
     manuscriptId: 'mns_hollow-tide-3',
     bookTitle: "The Tidewatcher's Oath",
     phaseId: 1,
-    phaseLabel: 'Detecting characters',
+    phaseLabel: 'Parsing and attribution',
     phaseProgress: 0.55,
     /* The model the server would name on a phase event; api.ts emits it as
        `model` and as `phaseModels` for phases 0 and 1, so the finished

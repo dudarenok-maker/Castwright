@@ -134,9 +134,10 @@ Grid cards crop the square covers to 16:10; the fixtures set a top-biased
 
 ## Scenes (v1)
 
-`library-shelf`, `confirm-cast`, `cast-reuse`, `generating`, `listen`,
+`library-shelf`, `analysing`, `confirm-cast`, `cast-reuse`, `generating`, `listen`,
 `account`, `profile-drawer`, `voice-library`. Desktop for all; phone + tablet
-variants for the core six.
+variants for `library-shelf`, `analysing`, `confirm-cast`, `cast-reuse`,
+`generating` and `listen`; `account` adds a phone variant.
 
 v1.15 voice cloning (#4864): `clone-voice-consent`, `clone-voice-sample`,
 `voice-library-cloned`, `cast-cloned-voice`, desktop only. They read the
@@ -145,10 +146,3 @@ capture-only Hollow Tide "My voices" library (`HOLLOW_TIDE_VOICE_LIBRARY` in
 place of the generic `src/mocks/voice-library.ts` fixtures under
 `VITE_DEMO_CAPTURE`: the fictional author Marin Vale's own cloned voice beside
 the series' designed voices, cast on The Drowning Bell's Narrator.
-
-## Known follow-ups
-
-- **`analysing` scene** is live (see its row in `scenes.ts`): the AnalysingView
-  auto-starts under `VITE_DEMO_CAPTURE`, and the mock emits one posed phase event
-  (naming the model for each phase up to it) then hangs, so the capture freezes
-  mid-analysis.
