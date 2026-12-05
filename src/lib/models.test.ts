@@ -10,6 +10,7 @@ import {
   MODEL_OPTIONS,
   effectiveAnalysisModel,
   displayRunModel,
+  optionsIncludeModel,
 } from './models';
 import { FRONTEND_ACCOUNT_DEFAULTS, FALLBACK_ANALYSIS_MODEL } from './account-defaults';
 
@@ -147,5 +148,17 @@ describe('displayRunModel — the model a run will most likely use (#5127)', () 
     expect(displayRunModel(selected, account)).toBe('chosen:tag');
     expect(displayRunModel(selected, { ...account, defaultAnalysisModel: null })).toBe('auto:tag');
     expect(displayRunModel(selected, { defaultAnalysisModel: null })).toBe(FALLBACK_ANALYSIS_MODEL);
+  });
+});
+
+describe('optionsIncludeModel (#5127)', () => {
+  const groups = buildModelOptionGroups([{ id: 'live:tag', label: 'Live', hint: '', engine: 'local' }]);
+  it('is true when any group lists the id', () => {
+    expect(optionsIncludeModel(groups, 'live:tag')).toBe(true);
+    expect(optionsIncludeModel(groups, groups[0].models[0].id)).toBe(true);
+  });
+  it('is false for an id no group lists', () => {
+    expect(optionsIncludeModel(groups, 'other:tag')).toBe(false);
+    expect(optionsIncludeModel([], 'live:tag')).toBe(false);
   });
 });

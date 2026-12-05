@@ -44,7 +44,8 @@ import { THIS_BOOK_FALLBACK_TITLE, librarySyncBusyToast } from '../lib/library-s
 import { notificationsActions } from '../store/notifications-slice';
 import { stageEqual } from '../lib/router';
 import { resolveSegmentForSec } from '../lib/resolve-segment-for-sec';
-import { buildAnalyzerPickerGroups, displayRunModel } from '../lib/models';
+import { buildAnalyzerPickerGroups, displayRunModel, optionsIncludeModel } from '../lib/models';
+import { modelLabel } from '../lib/model-label';
 import { fetchAnalyzerModels } from '../store/account-slice';
 import { Layout, type LayoutContext } from '../components/layout';
 import { BOOK_READ_TIMEOUT_MS, readWithRetry, within } from '../lib/book-read';
@@ -1381,6 +1382,9 @@ function ReparseResultBody({
           onChange={(e) => dispatch(uiActions.setSelectedModel(e.target.value))}
           className="px-3 py-1.5 rounded-full border border-ink/15 bg-white text-xs font-medium text-ink focus:outline-hidden focus:ring-2 focus:ring-magenta/30"
         >
+          {!optionsIncludeModel(modelGroups, selectedModel) && (
+            <option value={selectedModel}>{modelLabel(selectedModel, analyzerCatalog)}</option>
+          )}
           {modelGroups.map((g) => (
             <optgroup key={`${g.kind}:${g.id}`} label={g.label}>
               {g.models.map((m) => (

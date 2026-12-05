@@ -20,11 +20,13 @@ import {
   displayRunModel,
   effectiveAnalysisModel,
   buildAnalyzerPickerGroups,
+  optionsIncludeModel,
   engineForModelId,
   localRunModelIds,
   runModelsAllResident,
 } from '../lib/models';
 import type { AnalysisEngine } from '../lib/model-id';
+import { modelLabel } from '../lib/model-label';
 import { snapshotGpuFor } from '../lib/analyzer-endpoints';
 import { ModelControlPill, type ModelControlState } from '../components/ModelControlPill';
 import { AnalyzerModelOverrideBadge } from '../components/analyzer-model-override-badge';
@@ -38,7 +40,11 @@ import { uiActions, selectPhaseModelPick } from '../store/ui-slice';
 import { castActions } from '../store/cast-slice';
 import { analysisActions, selectMainAnalysisLive } from '../store/analysis-slice';
 import { RESTRUCTURING_REASON, selectBookEditsLocked } from '../store/restructure-lock';
-import { selectAnalyzerSplitIsActive, fetchAnalyzerModels } from '../store/account-slice';
+import {
+  selectAnalyzerSplitIsActive,
+  fetchAnalyzerModels,
+  refreshAccountSettings,
+} from '../store/account-slice';
 import { bookMetaActions, selectProsodyEnabled } from '../store/book-meta-slice';
 import { notificationsActions } from '../store/notifications-slice';
 import { selectIsOpenBook, stageNamesBook } from '../store/open-book';
@@ -467,6 +473,12 @@ export function AnalysingView({
   /* fs-65 Task 12 — per-book prosody annotation toggle. Eager default: absent
      (undefined) or true → checked; only an explicit false → unchecked. */
   const prosodyStored = useAppSelector(selectProsodyEnabled(bookId ?? null));
+  /* #5127 (decision 13) — re-read the account settings when the view opens, so the
+     Start gate and the display use the current automatic model. Quiet: a failure
+     keeps the values already held and the view stays up. */
+  useEffect(() => {
+    void dispatch(refreshAccountSettings());
+  }, [dispatch]);
   /* Populate the local-tag list only after a failure surfaces the retry picker
      — never on a healthy (possibly cloud) run, so the Ollama probe stays off
      the cloud path. */
@@ -1924,6 +1936,11 @@ export function AnalysingView({
                     onChange={(e) => dispatch(uiActions.setSelectedModel(e.target.value))}
                     className="px-3 py-1.5 rounded-full border border-red-300/60 bg-white text-xs font-medium text-ink focus:outline-hidden focus:ring-2 focus:ring-red-400/40"
                   >
+                    {!optionsIncludeModel(analyzerModelGroups, displayModel) && (
+                      <option value={displayModel}>
+                        {modelLabel(displayModel, analyzerCatalog)}
+                      </option>
+                    )}
                     {analyzerModelGroups.map((g) => (
                       <optgroup key={`${g.kind}:${g.id}`} label={g.label}>
                         {g.models.map((m) => (

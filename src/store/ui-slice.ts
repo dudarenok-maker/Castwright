@@ -8,7 +8,7 @@ import type { Stage, View, TtsModelKey, Revision } from '../lib/types';
 import type { Chapter } from '../lib/types';
 import type { RegenScope } from '../modals/regenerate';
 import { DEFAULT_TTS_MODEL, TTS_MODEL_OPTIONS } from '../lib/tts-models';
-import { fetchAccountSettings, saveAccountSettings } from './account-slice';
+import { fetchAccountSettings, refreshAccountSettings, saveAccountSettings } from './account-slice';
 import type { RootState } from './index';
 import type { components as ApiComponents } from '../lib/api-types';
 
@@ -595,6 +595,13 @@ export const uiSlice = createSlice({
        the UI's model selectors from the account defaults. Once the user
        changes a picker, the `…Explicit` flag flips and these reducers
        leave the value alone for the rest of the session. */
+    /* #5127 — the chosen model or null, never the automatic one: whatever
+       lands here is sent on the run. */
+    const seedSelectedModel = (s: UiState, chosen: string | null) => {
+      if (!s.selectedModelExplicit) {
+        s.selectedModel = chosen || null;
+      }
+    };
     const applyAccountDefaults = (
       s: UiState,
       payload: {
@@ -603,11 +610,7 @@ export const uiSlice = createSlice({
         resolvedTtsModelKey?: TtsModelKey;
       },
     ) => {
-      /* #5127 — the chosen model or null, never the automatic one: whatever
-         lands here is sent on the run. */
-      if (!s.selectedModelExplicit) {
-        s.selectedModel = payload.defaultAnalysisModel || null;
-      }
+      seedSelectedModel(s, payload.defaultAnalysisModel);
       /* Seed the session engine from the RESOLVED key (Qwen-when-installed),
          not the stored default — so a box with Qwen installed defaults to
          bespoke voices. Fall back to the stored key for an older server that
@@ -624,6 +627,10 @@ export const uiSlice = createSlice({
       })
       .addCase(saveAccountSettings.fulfilled, (s, a) => {
         applyAccountDefaults(s, a.payload);
+      })
+      /* #5127 — the quiet re-read moves the analysis model only. */
+      .addCase(refreshAccountSettings.fulfilled, (s, a) => {
+        seedSelectedModel(s, a.payload.defaultAnalysisModel);
       });
   },
 });

@@ -701,3 +701,27 @@ describe('uiSlice — selectedModel is null until a model is chosen or picked (#
     expect(next.selectedModel).toBe('picked:tag');
   });
 });
+
+describe('uiSlice — the quiet settings refresh re-seeds only the analysis model (#5127)', () => {
+  const refreshed = (defaultAnalysisModel: string | null) => ({
+    type: 'account/refresh/fulfilled',
+    payload: {
+      defaultAnalysisModel,
+      defaultTtsModelKey: 'gemini-2.5-flash',
+      resolvedTtsModelKey: 'gemini-2.5-flash',
+    },
+  });
+
+  it('changes selectedModel and leaves ttsModelKey alone', () => {
+    const start = uiSlice.getInitialState();
+    expect(start.ttsModelKey).not.toBe('gemini-2.5-flash');
+    const next = uiSlice.reducer(start, refreshed('chosen:tag'));
+    expect(next.selectedModel).toBe('chosen:tag');
+    expect(next.ttsModelKey).toBe(start.ttsModelKey);
+  });
+
+  it('keeps an explicit pick', () => {
+    const start = uiSlice.reducer(uiSlice.getInitialState(), uiActions.setSelectedModel('picked:tag'));
+    expect(uiSlice.reducer(start, refreshed('chosen:tag')).selectedModel).toBe('picked:tag');
+  });
+});

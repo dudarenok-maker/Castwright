@@ -209,6 +209,12 @@ export const MODEL_OPTION_GROUPS = buildModelOptionGroups(
   MODEL_OPTIONS.filter((m) => m.engine === 'local'),
 );
 
+/** #5127 — true when any group lists `id`. A native select whose value matches no
+    option shows its first one, so the run-path selects add the missing model. */
+export function optionsIncludeModel(groups: readonly ModelOptionGroup[], id: string): boolean {
+  return groups.some((g) => g.models.some((m) => m.id === id));
+}
+
 export interface ModelOptionGroup {
   id: string;
   kind: AnalyzerCatalogGroup['kind'];
