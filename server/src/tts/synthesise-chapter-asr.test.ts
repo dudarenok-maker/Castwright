@@ -360,6 +360,57 @@ describe('synthesiseChapter ASR content-QA pass', () => {
     }
   });
 
+  /* #2131 — the real sidecar error shape, with the recycle handler the
+     generation route always supplies. `transient` decides the outcome. */
+  function renderWithLoadFailure(transient: boolean) {
+    const state = { transcribeCalls: 0 };
+    const transcribeFn = async (): Promise<TranscribeResult> => {
+      state.transcribeCalls += 1;
+      throw Object.assign(
+        new Error('TTS sidecar /transcribe returned 500: {"detail":"Internal error.","asrLoadFailed":true}'),
+        { transient, code: 'asr-model-load-failed' },
+      );
+    };
+    const onRecoverRecycle = vi.fn(async () => {});
+    const run = (count: number) =>
+      synthesiseChapter({
+        sentences: Array.from({ length: count }, (_, i) => sentence(i + 1)),
+        cast,
+        provider: makeProvider(),
+        modelKey: 'gemini-2.5-flash',
+        engine: 'gemini',
+        asr: { maxRerecords: 2, transcribeFn },
+        onRecoverRecycle,
+        maxRecycleRecoveries: 2,
+      });
+    return { run, state, onRecoverRecycle };
+  }
+
+  it('#2131: a load-failure rejection with a recycle handler completes the chapter', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const two = renderWithLoadFailure(false);
+      const res = await two.run(2);
+      const bodySegments = res.segments.filter((s) => s.kind !== 'title');
+      expect(bodySegments).toHaveLength(2);
+      for (const seg of bodySegments) expect(seg.asr).toBeUndefined();
+      expect(two.onRecoverRecycle).not.toHaveBeenCalled();
+
+      const four = renderWithLoadFailure(false);
+      await four.run(4);
+      expect(four.state.transcribeCalls).toBe(3);
+      expect(four.onRecoverRecycle).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('#2131: contrast — the same rejection marked transient ends in a recycle storm', async () => {
+    const { run, onRecoverRecycle } = renderWithLoadFailure(true);
+    await expect(run(2)).rejects.toMatchObject({ name: 'RecycleStormError' });
+    expect(onRecoverRecycle).toHaveBeenCalledTimes(2);
+  });
+
   it('R1: a sibling group verify failure cannot make a group ship a take that disagrees with its stamped verdict', async () => {
     // Independent review finding (R1, PR #2126): the round-based re-record
     // loop used to defer `results[group.index] = best.get(...)` to a single

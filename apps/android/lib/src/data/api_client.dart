@@ -85,6 +85,17 @@ class ApiClient {
   Uri _u(String path) => Uri.parse('${connection.server.url}$path');
 
   Future<Map<String, dynamic>> getJson(String path) async {
+    final (:status, :body) = await _getDecoded(path);
+    if (body is! Map<String, dynamic>) throw _notAnObject(status, path);
+    return body;
+  }
+
+  ApiException _notAnObject(int status, String path) =>
+      ApiException(status, 'Expected a JSON object from $path.');
+
+  /// Authenticated GET returning the status and the decoded JSON body, whatever
+  /// its shape. Throws [ApiException] on >= 400.
+  Future<({int status, Object? body})> _getDecoded(String path) async {
     final res = await _send('GET', _u(path), {
       HttpHeaders.authorizationHeader: 'Bearer ${connection.server.token}',
     }).timeout(requestTimeout);
@@ -99,11 +110,7 @@ class ApiClient {
     if (res.statusCode >= 400) {
       throw ApiException(res.statusCode, 'Request to $path failed (${res.statusCode}).');
     }
-    final decoded = jsonDecode(res.body);
-    if (decoded is! Map<String, dynamic>) {
-      throw ApiException(res.statusCode, 'Expected a JSON object from $path.');
-    }
-    return decoded;
+    return (status: res.statusCode, body: jsonDecode(res.body));
   }
 
   /// GET /api/library/sync-manifest — the srv-32 INDEX (one row per book + the
@@ -164,10 +171,14 @@ class ApiClient {
     return const [];
   }
 
-  /// GET the server resume bookmark; null when the server has none (404).
+  /// GET the server resume bookmark; null when the server has none (a 404 or a
+  /// 200 `null` body).
   Future<RemoteProgress?> getListenProgress(String bookId) async {
+    final path = '/api/books/$bookId/listen-progress';
     try {
-      final j = await getJson('/api/books/$bookId/listen-progress');
+      final (:status, body: j) = await _getDecoded(path);
+      if (j == null) return null;
+      if (j is! Map<String, dynamic>) throw _notAnObject(status, path);
       return RemoteProgress(
         chapterUuid: j['chapterUuid'] as String?,
         chapterId: (j['chapterId'] as num?)?.toInt() ?? 0,

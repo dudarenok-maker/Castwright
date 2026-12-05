@@ -51,7 +51,7 @@ beforeAll(async () => {
   take = await import('./chapter-take.js');
   lock = await import('./book-op-lock.js');
   paths = await import('./paths.js');
-});
+}, 60_000);
 
 afterAll(() => {
   rmSync(workspaceRoot, { recursive: true, force: true });

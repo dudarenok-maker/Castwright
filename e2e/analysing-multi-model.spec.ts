@@ -299,14 +299,16 @@ test.describe('plan 95 — analysing multi-model UI + sticky bar', () => {
     page,
   }) => {
     /* The mock analysis stream (mockAnalyseManuscript in src/lib/api.ts)
-       emits a live payload with sectionsDone:2 / sectionsTotal:5 on Phase 0
-       between 40–70% progress. Assert the section text renders in the ticker
-       before the phase completes. */
-    await bootFreshBookIntoAnalysing(page);
+       emits a live payload on Phase 0 that steps sectionsDone 0 -> 1 -> 2 with
+       sectionsTotal:5. Assert the section text renders in the ticker before
+       the phase completes. */
+    await bootAnalysingWithFrozenClock(page);
     await page.getByRole('button', { name: /Start analysis/i }).click();
-    /* Wait for the live ticker to appear with section info. The mock emits
-       the live payload during Phase 0 progress 40–70%, so it will appear
-       while Phase 0 is streaming. */
-    await expect(page.getByText(/section 2\/5/i)).toBeVisible({ timeout: 8_000 });
+    /* The mock shows "section 2/5" (sectionsDone 1; the card counts the section in flight) only for
+       progress 0.5-0.6 of phase 0 (150 ms of a 1.5 s phase), then replaces it; on a frozen clock it is
+       held until the next runFor, so it can be asserted without a race (#5165). */
+    const sectionText = page.getByText(/section 2\/5/i);
+    await runClockUntil(page, async () => (await sectionText.count()) > 0);
+    await expect(sectionText).toBeVisible();
   });
 });

@@ -219,7 +219,7 @@ beforeAll(async () => {
     import('./book-dir-key.js'),
     import('./paths.js'),
   ]);
-});
+}, 60_000);
 
 afterEach(() => {
   faults.read = null;

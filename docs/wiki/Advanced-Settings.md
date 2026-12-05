@@ -308,7 +308,7 @@ the table's risk column shows each correctly.
 | Render-integrity QA (voice match) | ECAPA speaker-embed match check per rendered line | `false` | boolean | live | low |
 | Voice-QA device | cpu (0 VRAM) vs cuda for the ECAPA embed | `cpu` | string | restart · sidecar | **medium** |
 | Content-QA (Whisper) device | cpu vs cuda for Whisper | `cpu` | string | restart · sidecar | **medium** |
-| Content-QA (Whisper) model | faster-whisper model size/name; cap at `base` on an 8 GB card | `base` | string | restart · sidecar | **medium** |
+| Content-QA (Whisper) model | faster-whisper model size/name; cap at `base` on an 8 GB card. The name is not checked at save or at sidecar start; a name that cannot be loaded is reported under the top bar and as a warning on this row in Advanced Configuration after the first use (within about 30 s), and the chapter still renders without the check | `base` | string | restart · sidecar | **medium** |
 | Content-QA (Whisper) compute type | CTranslate2 compute type; `sidecar-default` leaves it to the sidecar's own device-dependent fallback — `auto` is CT2's own distinct value | `sidecar-default` | enum | restart · sidecar | **medium** |
 | Auto-fix voice mismatches | Re-render+replace severe voice mismatches | `false` | boolean | live | **medium** |
 | ASR max deletion run | Longest deletion run → truncation/drop drift | 4 | integer | live | low |

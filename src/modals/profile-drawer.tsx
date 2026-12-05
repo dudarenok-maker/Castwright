@@ -437,16 +437,23 @@ export function ProfileDrawer({
   const qwenSlotEntry = qwenSlot?.libraryUuid
     ? myVoices.find((e) => e.voiceUuid === qwenSlot.libraryUuid)
     : undefined;
-  /* The Cast drawer never loads the library itself, so the entry may simply not
-     be in the store yet: fetch it, and treat Save as unavailable until it has
-     loaded (a failed load stays unavailable — we can't prove it isn't a clone). */
+  /* The drawer loads the library on mount when the slice is idle, or retries
+     once per mount after a failed load (`error` is otherwise terminal, hiding
+     the picker for the session). Save stays unavailable until a slot's entry
+     has loaded (a failed load stays unavailable — we can't prove it isn't a
+     clone). */
   const libraryStatus = useAppSelector(
     (s) => (s as { voiceLibrary?: { status: string } }).voiceLibrary?.status,
   );
   const qwenEntryPending = !!qwenSlot?.libraryUuid && !qwenSlotEntry && libraryStatus !== 'ready';
+  const libraryLoadTriedRef = useRef(false);
   useEffect(() => {
-    if (qwenEntryPending && libraryStatus === 'idle') void dispatch(fetchVoiceLibrary());
-  }, [qwenEntryPending, libraryStatus, dispatch]);
+    if (libraryLoadTriedRef.current) return;
+    if (libraryStatus === 'idle' || libraryStatus === 'error') {
+      libraryLoadTriedRef.current = true;
+      void dispatch(fetchVoiceLibrary());
+    }
+  }, [libraryStatus, dispatch]);
   const qwenVoiceIsClone =
     qwenEntryPending ||
     qwenSlot?.provenance === 'cloned' ||

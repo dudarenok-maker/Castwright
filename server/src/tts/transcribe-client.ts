@@ -130,10 +130,14 @@ export async function transcribeSegment(
   }
   if (!response.ok) {
     const text = await safeReadText(response);
-    throw Object.assign(
-      new Error(`TTS sidecar /transcribe returned ${response.status}: ${text.slice(0, 240)}`),
-      { transient: response.status >= 500 && response.status < 600 },
-    );
+    const error = new Error(`TTS sidecar /transcribe returned ${response.status}: ${text.slice(0, 240)}`);
+    /* #2131 — a Whisper model that cannot load fails the same way every time.
+       Marked transient it would burn the chapter's recycle budget and fail the
+       render; permanent, the ASR pass is skipped and the chapter completes. */
+    if (response.status === 500 && isModelLoadFailureBody(text)) {
+      throw Object.assign(error, { transient: false, code: 'asr-model-load-failed' as const });
+    }
+    throw Object.assign(error, { transient: response.status >= 500 && response.status < 600 });
   }
   const body = (await response.json()) as {
     text?: unknown;
@@ -181,6 +185,14 @@ function isWellFormedWord(w: unknown): w is { word: string; start: number; end: 
     typeof (w as { end?: unknown }).end === 'number' &&
     Number.isFinite((w as { end?: unknown }).end)
   );
+}
+
+function isModelLoadFailureBody(text: string): boolean {
+  try {
+    return (JSON.parse(text) as { asrLoadFailed?: unknown } | null)?.asrLoadFailed === true;
+  } catch {
+    return false;
+  }
 }
 
 async function safeReadText(response: Response): Promise<string> {

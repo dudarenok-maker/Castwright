@@ -95,6 +95,7 @@ const unassignLibraryVoice = vi.fn(
     Promise.resolve<{ cleared: ('qwen' | 'coqui')[] }>({ cleared: ['qwen', 'coqui'] }),
 );
 let listVoiceLibraryResult: unknown[] = [];
+const listVoiceLibrary = vi.fn(() => Promise.resolve({ voices: listVoiceLibraryResult }));
 const promoteToLibrary = vi.fn(
   (_args: { bookId: string; characterId: string; name: string }) =>
     Promise.resolve({ voiceUuid: 'lib-new', name: 'New' }),
@@ -107,7 +108,7 @@ vi.mock('../lib/api', () => ({
       unassignLibraryVoice(voiceUuid, args),
     promoteToLibrary: (args: { bookId: string; characterId: string; name: string }) =>
       promoteToLibrary(args),
-    listVoiceLibrary: () => Promise.resolve({ voices: listVoiceLibraryResult }),
+    listVoiceLibrary: () => listVoiceLibrary(),
     /* Forward exactly the args received — a 2-arg call stays 2-arg so the
        existing override-write assertions (toHaveBeenCalledWith(id, null))
        keep matching after the optional scope arg landed. */
@@ -132,9 +133,11 @@ interface StoreSetup {
   voices?: Voice[];
   libraryBook?: LibraryBook;
   myVoices?: VoiceLibraryEntry[];
+  /* A failed earlier load: `error` with no entries (#5053). */
+  libraryStatus?: 'error';
 }
 
-function makeStore({ baseVoices, voices, libraryBook, myVoices }: StoreSetup = {}) {
+function makeStore({ baseVoices, voices, libraryBook, myVoices, libraryStatus }: StoreSetup = {}) {
   const store = configureStore({
     reducer: {
       ui: uiSlice.reducer,
@@ -153,7 +156,12 @@ function makeStore({ baseVoices, voices, libraryBook, myVoices }: StoreSetup = {
       loadedBook: loadedPair({ bookId: 'book-1' }),
       voiceLibrary: {
         ...voiceLibrarySlice.getInitialState(),
-        ...(myVoices ? { entries: myVoices } : {}),
+        /* Preloaded entries mean the library has loaded: entries with an
+           `idle` status is a state production never has. */
+        ...(myVoices
+          ? { entries: myVoices, status: 'ready' as const, lastFetchedAt: Date.now() }
+          : {}),
+        ...(libraryStatus ? { status: libraryStatus } : {}),
       },
     },
   });
@@ -191,6 +199,7 @@ function renderDrawer(
     libraryBook?: LibraryBook;
     onReassignLines?: (characterId: string) => void;
     myVoices?: VoiceLibraryEntry[];
+    libraryStatus?: 'error';
     onSave?: (next: Character, meta: { hadConflict: boolean }) => void;
     onLock?: (character: Character) => void;
     /* Render the drawer from the store's live cast row (as layout.tsx does)
@@ -203,6 +212,7 @@ function renderDrawer(
     voices: extra.voices,
     libraryBook: extra.libraryBook,
     myVoices: extra.myVoices,
+    libraryStatus: extra.libraryStatus,
   });
   if (extra.live) store.dispatch(castActions.setCharacters([character]));
   function LiveCharacter({ children }: { children: (c: Character) => React.ReactElement }) {
@@ -2226,6 +2236,7 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
     assignLibraryVoice.mockClear();
     unassignLibraryVoice.mockClear();
     promoteToLibrary.mockClear();
+    listVoiceLibrary.mockClear();
   });
 
   it('lists "My voices" entries when Qwen is the effective engine', () => {
@@ -2447,6 +2458,60 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
     await waitFor(() => expect(listVoiceLibraryResult.length).toBe(1));
     await act(async () => {});
     expect(screen.queryByTestId('profile-drawer-save-to-my-voices')).toBeNull();
+    listVoiceLibraryResult = [];
+  });
+
+  it('loads My voices on mount from an idle store, offering the picker with no slot assignment (#5053)', async () => {
+    listVoiceLibraryResult = [{ ...myVoicesFixture[0], voiceUuid: 'fresh1' }];
+    renderDrawer({ ...baseChar, ttsEngine: 'qwen' }, { bookId: 'book-1' });
+    await waitFor(() =>
+      expect(screen.getByTestId('profile-drawer-my-voice-fresh1')).toBeInTheDocument(),
+    );
+    expect(listVoiceLibrary).toHaveBeenCalledTimes(1);
+    listVoiceLibraryResult = [];
+  });
+
+  it('retries the My voices load once on mount after an earlier failed load (#5053)', async () => {
+    listVoiceLibraryResult = [{ ...myVoicesFixture[0], voiceUuid: 'retry1' }];
+    renderDrawer({ ...baseChar, ttsEngine: 'qwen' }, { bookId: 'book-1', libraryStatus: 'error' });
+    await waitFor(() =>
+      expect(screen.getByTestId('profile-drawer-my-voice-retry1')).toBeInTheDocument(),
+    );
+    expect(listVoiceLibrary).toHaveBeenCalledTimes(1);
+    listVoiceLibraryResult = [];
+  });
+
+  it('does not loop when the retry on mount fails again (#5053)', async () => {
+    listVoiceLibrary.mockRejectedValueOnce(new Error('503'));
+    const { store } = renderDrawer(
+      { ...baseChar, ttsEngine: 'qwen' },
+      { bookId: 'book-1', libraryStatus: 'error' },
+    );
+    await waitFor(() => expect(listVoiceLibrary).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(store.getState().voiceLibrary.status).toBe('error'));
+    await act(async () => {});
+    expect(listVoiceLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not refetch My voices on mount when the library is already ready (#5053)', async () => {
+    renderDrawer(
+      { ...baseChar, ttsEngine: 'qwen' },
+      { bookId: 'book-1', myVoices: myVoicesFixture },
+    );
+    await act(async () => {});
+    expect(listVoiceLibrary).not.toHaveBeenCalled();
+  });
+
+  it('offers a fetched designed entry but not an imported one to a Coqui character (#5053)', async () => {
+    listVoiceLibraryResult = [
+      { ...myVoicesFixture[0], voiceUuid: 'freshC' },
+      { ...myVoicesFixture[0], voiceUuid: 'freshImp', provenance: 'imported' },
+    ];
+    renderDrawer({ ...baseChar, ttsEngine: 'coqui' }, { bookId: 'book-1' });
+    await waitFor(() =>
+      expect(screen.getByTestId('profile-drawer-my-voice-freshC')).toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId('profile-drawer-my-voice-freshImp')).toBeNull();
     listVoiceLibraryResult = [];
   });
 
