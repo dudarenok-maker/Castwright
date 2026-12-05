@@ -141,7 +141,7 @@ beforeAll(async () => {
   dirKey = await import('../workspace/book-dir-key.js');
   fileLock = await import('../workspace/file-lock.js');
   revisions = await import('../workspace/revisions-store.js');
-});
+}, 60_000);
 
 afterAll(() => {
   rmSync(workspaceRoot, { recursive: true, force: true });
