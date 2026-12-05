@@ -99,6 +99,7 @@ export const MODEL_OPTIONS: ModelOption[] = [
 ];
 
 import { FALLBACK_ANALYSIS_MODEL } from './account-defaults';
+import { modelLabel } from './model-label';
 import type { AnalyzerCatalog, AnalyzerCatalogGroup } from './types';
 
 /* Frontend's view of the "no settings hydrated yet" model. Single source
@@ -124,6 +125,19 @@ export function displayRunModel(
   account: AnalysisModelSettings | undefined,
 ): string {
   return selectedModel || effectiveAnalysisModel(account);
+}
+
+/** #5127 — the text of a picker's "not chosen" option, or null when the engine
+    offers none (a custom endpoint has no default). The automatic model is named
+    only for the saved engine: the server reported it for that one. */
+export function automaticOptionLabel(
+  engine: AnalysisEngine,
+  account: { analysisEngine: AnalysisEngine; automaticAnalysisModel?: string },
+  catalog: AnalyzerCatalog | null | undefined,
+): string | null {
+  if (engine === 'openai') return null;
+  if (!account.automaticAnalysisModel || engine !== account.analysisEngine) return 'Automatic';
+  return `Automatic (${modelLabel(account.automaticAnalysisModel, catalog)})`;
 }
 
 /** The local subset of a run's effective model ids — the ones that actually hit

@@ -11,6 +11,7 @@ import {
   effectiveAnalysisModel,
   displayRunModel,
   optionsIncludeModel,
+  automaticOptionLabel,
 } from './models';
 import { FRONTEND_ACCOUNT_DEFAULTS, FALLBACK_ANALYSIS_MODEL } from './account-defaults';
 
@@ -25,13 +26,11 @@ describe('engineForModelId', () => {
 });
 
 describe('Part 5 — fresh-user default coherence (Blocker-1 coupling)', () => {
-  it('the default analysis model is a local `:`-tagged id whose engine derives to local, matching the default engine', () => {
-    const model = FRONTEND_ACCOUNT_DEFAULTS.defaultAnalysisModel ?? FALLBACK_ANALYSIS_MODEL;
-    // A Gemini id here would let the Defaults step re-derive analysisEngine=gemini
-    // via engineForModelId on the first save and silently undo the local default.
-    expect(model).toContain(':');
-    expect(engineForModelId(model)).toBe('local');
+  it('a fresh user has no chosen model, the local engine, and a local fallback id', () => {
+    expect(FRONTEND_ACCOUNT_DEFAULTS.defaultAnalysisModel).toBeNull();
     expect(FRONTEND_ACCOUNT_DEFAULTS.analysisEngine).toBe('local');
+    expect(FALLBACK_ANALYSIS_MODEL).toContain(':');
+    expect(engineForModelId(FALLBACK_ANALYSIS_MODEL)).toBe('local');
   });
 });
 
@@ -160,5 +159,35 @@ describe('optionsIncludeModel (#5127)', () => {
   it('is false for an id no group lists', () => {
     expect(optionsIncludeModel(groups, 'other:tag')).toBe(false);
     expect(optionsIncludeModel([], 'live:tag')).toBe(false);
+  });
+});
+
+describe('automaticOptionLabel (#5127)', () => {
+  it('names the automatic model for local when the engine matches the saved one', () => {
+    const account = { analysisEngine: 'local' as const, automaticAnalysisModel: 'some:tag' };
+    expect(automaticOptionLabel('local', account, null)).toBe('Automatic (some:tag)');
+  });
+
+  it('uses the model label for gemini', () => {
+    const account = {
+      analysisEngine: 'gemini' as const,
+      automaticAnalysisModel: 'gemini-3.5-flash-lite',
+    };
+    const label = MODEL_OPTIONS.filter((m) => m.id === 'gemini-3.5-flash-lite')[0].label;
+    expect(automaticOptionLabel('gemini', account, null)).toBe(`Automatic (${label})`);
+  });
+
+  it('reads plain Automatic when the engine differs from the saved one', () => {
+    const account = { analysisEngine: 'local' as const, automaticAnalysisModel: 'some:tag' };
+    expect(automaticOptionLabel('gemini', account, null)).toBe('Automatic');
+  });
+
+  it('reads plain Automatic when the server reported no automatic model', () => {
+    expect(automaticOptionLabel('local', { analysisEngine: 'local' }, null)).toBe('Automatic');
+  });
+
+  it('offers nothing for the openai engine', () => {
+    const account = { analysisEngine: 'openai' as const, automaticAnalysisModel: 'some:tag' };
+    expect(automaticOptionLabel('openai', account, null)).toBeNull();
   });
 });

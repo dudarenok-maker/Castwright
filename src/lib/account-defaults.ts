@@ -40,14 +40,11 @@ export const FRONTEND_ACCOUNT_DEFAULTS: Pick<
   | 'backupRetention'
 > = {
   displayName: 'Castwright',
-  /* Local Qwen3.5 4B is the default analysis model — Castwright is
-     local-first, so analysis runs on-device by default. Must travel in
-     lockstep with analysisEngine ('local' below): a Gemini id here would
-     let the Defaults step re-derive analysisEngine:'gemini' and undo the
-     local default. Gemini models stay one click away in the picker. Flip
-     in lockstep with server/src/workspace/user-settings.ts
-     DEFAULT_USER_SETTINGS. */
-  defaultAnalysisModel: 'qwen3.5:4b',
+  /* #5127 — "not chosen" until the user picks one; the server resolves the
+     model at run time. Castwright stays local-first through analysisEngine
+     ('local' below) and FALLBACK_ANALYSIS_MODEL above, which must move
+     together: the fallback has to be a local Ollama tag. */
+  defaultAnalysisModel: null,
   defaultTtsEngine: 'local',
   /* Kokoro v1 is the new default — quality-tuned, ~1 GB VRAM (vs ~3 GB
      for XTTS), eagerly loaded by the sidecar. XTTS stays available as
@@ -60,7 +57,7 @@ export const FRONTEND_ACCOUNT_DEFAULTS: Pick<
      Flip in lockstep with server/src/workspace/user-settings.ts
      DEFAULT_USER_SETTINGS. */
   sidecarUrl: null,
-  /* Local-first: matches the analysis-model default above; Gemini is
+  /* Local-first: matches FALLBACK_ANALYSIS_MODEL above; Gemini is
      opt-in via the Defaults step. Flip in lockstep with
      server/src/workspace/user-settings.ts DEFAULT_USER_SETTINGS. */
   analysisEngine: 'local',
