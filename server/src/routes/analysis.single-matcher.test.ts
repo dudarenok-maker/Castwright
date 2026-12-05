@@ -5444,6 +5444,95 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       }
     });
 
+    /* ---- #5232: the whole-book resume, and the pre-Confirm rule ---- */
+
+    const EDITED = 'EDITED BY THE USER';
+    const OLGA_ROW = { id: 'olga', name: 'Olga', role: 'minor', color: '#444444', gender: 'female', evidence: [{ quote: 'Olga nodded' }] } as unknown as CharacterOutput;
+    const OLGA_ROSTER = { roster: [NARR, WREN_FRESH, OLGA_ROW], speakerId: 'olga' };
+    /** A manuscript PUT of `text` over the saved sentences of `chapterId`, through the real route. */
+    const editChapter = async (b: HarnessBook, chapterId: number, text: string): Promise<void> => {
+      const sentences = readEdits(b.bookDir).map((s) => (s.chapterId === chapterId ? { ...s, text } : s));
+      expect((await request(app).put(`/api/books/${b.bookId}/state`).send({ slice: 'manuscript', patch: { sentences } })).status).toBe(200);
+    };
+    const textsOf = (b: HarnessBook, chapterId: number): unknown[] => readEdits(b.bookDir).filter((s) => s.chapterId === chapterId).map((s) => s.text);
+    /** The chapters whose Phase-1 attribution the run called. */
+    const phase1Calls = (): number[] => {
+      const calls: number[] = [];
+      setPhase1Hook(async (chapterId) => { calls.push(chapterId); });
+      return calls;
+    };
+    const markUnconfirmed = (b: HarnessBook): void => {
+      const statePath = join(b.bookDir, '.audiobook', 'state.json');
+      const state = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>;
+      state.castConfirmed = false;
+      writeFileSync(statePath, JSON.stringify(state));
+    };
+    /** A book analysed by one main run, then un-confirmed (the cache loses `confirmReached` too). */
+    const analysedUnconfirmed = async (): Promise<HarnessBook> => {
+      const b = seed(PRIORS());
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      markUnconfirmed(b);
+      const cache = readCache(b.manuscriptId)!;
+      delete cache.confirmReached;
+      await saveAnalysisCache(b.manuscriptId, cache);
+      return b;
+    };
+
+    it('#5232: a non-fresh whole-book run keeps a manuscript edit made since the last run, and does not re-attribute the chapter', async () => {
+      const b = seed(PRIORS());
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      await editChapter(b, 3, EDITED);
+      const calls = phase1Calls();
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      expect(calls).toEqual([]);
+      const ch3 = textsOf(b, 3);
+      expect(ch3.length).toBeGreaterThan(0);
+      expect(ch3.every((t) => t === EDITED)).toBe(true);
+      expect(textsOf(b, 1)).not.toContain(EDITED);
+    });
+
+    it('#5232: Start fresh copies nothing: the old edit does not come back and every chapter is attributed', async () => {
+      const b = seed(PRIORS());
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      await editChapter(b, 3, EDITED);
+      const calls = phase1Calls();
+      const { job, events } = mkJob(b.manuscriptId, b.bookDir, 'main');
+      (globalThis as Record<string, unknown>)[PHASE1_GLOBAL] = sel(phase1(OLGA_ROSTER.speakerId), 'phase1-model');
+      await runMainAnalyzerJob(job, getManuscript(b.manuscriptId) as never, sel(phase0(OLGA_ROSTER.roster), 'phase0-model'), {
+        requestedFresh: true,
+        allowStage1Shrink: true,
+        requestedModel: undefined,
+      } as never);
+      expect(done(events)).toBe(true);
+      expect([...calls].sort()).toEqual([1, 2, 3]);
+      expect(textsOf(b, 3)).not.toContain(EDITED);
+    });
+
+    it('#5232: before Confirm, a subset run keeps an edit to a chapter the cache holds', async () => {
+      const b = await analysedUnconfirmed();
+      await editChapter(b, 3, EDITED);
+      expect(done(await runSubsetOn(b, { roster: OLGA_ROSTER.roster, speakerId: 'olga' }, [1]))).toBe(true);
+      const ch3 = textsOf(b, 3);
+      expect(ch3.length).toBeGreaterThan(0);
+      expect(ch3.every((t) => t === EDITED)).toBe(true);
+    });
+
+    it('#5232: before Confirm, a resumed whole-book run keeps an edit to a cached chapter and attributes a chapter the cache does not hold', async () => {
+      /* The cache holds takes for chapters 1-2 (stage1 kept); the saved edits outlived it and still carry chapter 3. */
+      const { b } = await bookWithEditsAheadOfCache((s) => { s.castConfirmed = false; }, false);
+      await editChapter(b, 1, EDITED);
+      const stale = readEdits(b.bookDir).map((s) => (s.chapterId === 3 ? { ...s, text: 'STALE CHAPTER THREE' } : s));
+      writeFileSync(join(b.bookDir, '.audiobook', 'manuscript-edits.json'), JSON.stringify({ sentences: stale }));
+      expect(chapterKeys(b)).toEqual(['1', '2']);
+      const calls = phase1Calls();
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      /* Chapter 3 was attributed by this run, not given a take by the stale edits; chapters 1-2 were replayed. */
+      expect(calls).toEqual([3]);
+      expect(textsOf(b, 3)).not.toContain('STALE CHAPTER THREE');
+      expect(textsOf(b, 3).length).toBeGreaterThan(0);
+      expect(textsOf(b, 1).every((t) => t === EDITED)).toBe(true);
+    });
+
     it("M5: a mid-subset merge of a stopped main run's row leaves no addedRows entry for the source", async () => {
       const b = seed([{ ...NARR }, { ...LEAD_WREN }]);
       await stoppedMain(b, ONE_ROW as never);

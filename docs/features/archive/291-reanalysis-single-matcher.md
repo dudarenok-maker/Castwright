@@ -1959,24 +1959,31 @@ this archive commit); the PR link is the durable pointer to the merge.
 - Docs chores done in Task 29: plan 278 invariant 9, `archive/281` backing line, `CLAUDE.md`
   recounts, reviewer-brief entry 89, release notes.
 - PR #4023 (`fix/server-3954-keep-prior-id-on-name-join`) was already closed, unmerged.
-- **Post-ship note (#5214, owner decision 2026-12-05): the subset job copies the saved edits into the cache first.**
-  The subset persist writes every chapter's cached take to `manuscript-edits.json`, and a manuscript PUT never
-  updates the cache, so re-analysing one chapter reverted the user's edits to every other chapter back to the
-  cached text. The job now calls `refreshCacheFromSavedEdits` (which runs `refreshCacheFromEdits` in overlay mode,
-  as a render, a splice and a QA repair do; a restructure calls `refreshCacheFromEdits` in `replace` mode) once at run start,
-  after the cache and state are read and before the chapter takes are read, only when ALL of these hold: the cache
-  has stage1 (flow (a)), `state.json` belongs to this manuscript, the saved edits carry sentences, and the book has
-  reached Confirm. The last is because, in normal navigation, nothing saves sentence edits before Confirm, so earlier
-  the saved edits are an analysis's own rolls, an earlier run's or this run's (a reinstall or bundle import keeps them
-  without the cache, which lives in the install), and copying them would give chapters this run never attributed a
-  take that the S14 result gate reads as current. "Normal navigation" is the qualifier: `ReadyRoute`
-  (`src/routes/index.tsx`) builds a ready stage from the URL without checking `castConfirmed`, and the manuscript PUT
-  refuses only while an analysis job is registered, so a user who reaches the manuscript view by URL or browser
-  history on a book that has not reached Confirm can save an edit that a later chapter Retry overwrites. That is
-  unchanged from `main` and belongs with #5232. The re-analysed chapters are replaced by the run's own takes;
-  a chapter with a `chapter_analysis_mismatch` that is not in the request keeps exactly its saved sentences. A main
-  run resumed non-fresh over a cache with current takes has the same revert; that is not fixed here (it needs its own
-  gate on a fresh start, and a state read the main job does not make).
+- **Post-ship note (#5214, #5232; owner decisions 2026-12-05): a job that replays the cache copies the saved edits into it first.**
+  The persist writes every chapter's cached take to `manuscript-edits.json`, and a manuscript PUT never
+  updates the cache, so re-analysing one chapter (#5214), or resuming a whole-book run (#5232), reverted the user's
+  edits to every chapter the run did not redo back to the cached text. Both jobs now call one wrapper,
+  `copySavedEditsIntoCache` (`routes/analysis.ts`), once at run start, after the cache is loaded and (for the main
+  job) after the legacy discard and the load rules, before the chapter takes are read. It reads `state.json` lock-free
+  (as the subset job's load always did) and calls `refreshCacheFromSavedEdits` (which runs `refreshCacheFromEdits` in
+  overlay mode, as a render, a splice and a QA repair do; a restructure calls `refreshCacheFromEdits` in `replace`
+  mode), only when ALL of these hold: the cache has stage1 (the subset's flow (a); a main run with none has nothing to
+  replay), `state.json` belongs to this manuscript, the saved edits carry sentences, and the run is not a Start fresh
+  (which has deleted the edits and cleared the cache, and passes `skip`; after a legacy discard the cache holds no
+  stage1). The wrapper also returns `bookReachedConfirm` (`castConfirmed`, or the cache's `confirmReached`), which the
+  subset job's S14 gate reads. Past Confirm the copy is the whole overlay. Before it, in normal navigation, nothing
+  saves sentence edits, so the saved edits are an analysis's own rolls, an earlier run's or this run's (a reinstall or
+  bundle import keeps them without the cache, which lives in the install), and a whole overlay would give chapters this
+  run never attributed a take that the S14 result gate reads as current (#5214 F). So before Confirm the copy runs with
+  `onlyChaptersWithTakes`, a mode of the same function: the saved edits replace only takes the cache already holds
+  (`hasCurrentTake`: a key that is not pending), and no chapter gains a take or loses one. That also keeps an edit saved
+  by a user who reached the manuscript view by URL or browser history on an unconfirmed book (`ReadyRoute`,
+  `src/routes/index.tsx`, builds a ready stage from the URL without checking `castConfirmed`, and the manuscript PUT
+  refuses only while an analysis job is registered). The chapters a run re-attributes are replaced by the run's own
+  takes, never merged; a cached chapter is replayed as the copy left it (an edited one is persisted with the edits and
+  not re-attributed). A chapter with a `chapter_analysis_mismatch` that is not in the request keeps exactly its saved
+  sentences. A confirmed book whose cache lost chapters the edits still carry now replays them from the edits on a
+  non-fresh main run instead of re-attributing them.
 
 ---
 
