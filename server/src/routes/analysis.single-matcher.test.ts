@@ -3843,6 +3843,57 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
     }
   });
 
+  /* #5232 pass 1: a non-fresh main run replays the saved edits, a user's bucket merge included, so the
+     resume gives the merged-away bucket no line. The persist must not add it back as an empty row, or
+     displace the merge's render-only record (R53 / R56). Main-only: the subset job always re-attributes. */
+  if (kind === 'main')
+    it('P2-1 / R53 (#5232): a non-fresh run after the bucket merge adds no empty bucket row and keeps the merge record', async () => {
+      const b = seed(
+        [{ ...NARR }, pr('anna', 'Anna'), pr('lord-vane', 'Lord Vane', { voiceState: 'locked' })],
+        undefined,
+        `${NEUTRAL}\n\nThe Jogger waved.`,
+      );
+      const jogger = fr('the-jogger', 'The Jogger', { role: 'minor', gender: 'male', evidence: [{ quote: 'The Jogger waved' }] });
+      const FRESH = { roster: [NARR, fr('anna', 'Anna'), jogger], speakerId: two('anna', 'the-jogger') };
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', FRESH))).toBe(true);
+      expect((await mergeRoute(b, 'unknown-male', 'lord-vane')).status).toBe(200);
+      const mergedAliases = row(b, 'lord-vane')!.aliases;
+      for (const pass of [1, 2]) {
+        const events = await go(b, FRESH, { seedCache: false });
+        expect(errCode(events), `pass ${pass}`).toBeUndefined();
+        expect(done(events), `pass ${pass}`).toBe(true);
+        expect(ids(readCast(b.bookDir)).sort(), `pass ${pass}`).toEqual(['anna', 'lord-vane', 'narrator']);
+        expect(editLines(b), `pass ${pass}`).toEqual({ anna: 5, 'lord-vane': 4 });
+        expect(row(b, 'lord-vane')!.aliases, `pass ${pass}`).toEqual(mergedAliases);
+        expect(history(b).supersededBy, `pass ${pass}`).toEqual({ 'unknown-male': 'lord-vane' });
+        expect((history(b) as { displaced?: Record<string, string> }).displaced?.['unknown-male'], `pass ${pass}`).toBeUndefined();
+        const resolver = buildCastResolver(readCast(b.bookDir) as Array<{ id: string }>, readHistory(b.bookDir) as never);
+        expect(resolver.resolve('unknown-male')?.character.id, `pass ${pass}`).toBe('lord-vane');
+        expect(readSuggestions(b.bookDir), `pass ${pass}`).toEqual([]);
+      }
+    });
+
+  /* #5232 pass 1: an ordinary (non-bucket) character merge replays cleanly on a non-fresh main run. */
+  if (kind === 'main')
+    it('#5232: an ordinary merge (boris into anna) survives a non-fresh run: no row comes back, the history stays', async () => {
+      const b = seed([{ ...NARR }, pr('anna', 'Anna')]);
+      const boris = fr('boris', 'Boris Vane', { role: 'minor', gender: 'male' });
+      const BORIS_TOO = { roster: [NARR, fr('anna', 'Anna'), boris], speakerId: two('anna', 'boris') };
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', BORIS_TOO))).toBe(true);
+      expect(editLines(b)).toEqual({ anna: 5, boris: 4 });
+      expect((await mergeRoute(b, 'boris', 'anna')).status).toBe(200);
+      for (const pass of [1, 2]) {
+        const events = await go(b, BORIS_TOO, { seedCache: false });
+        expect(errCode(events), `pass ${pass}`).toBeUndefined();
+        expect(done(events), `pass ${pass}`).toBe(true);
+        expect(ids(readCast(b.bookDir)).sort(), `pass ${pass}`).toEqual(['anna', 'narrator']);
+        expect(editLines(b), `pass ${pass}`).toEqual({ anna: 9 });
+        expect(linesById(b.bookDir), `pass ${pass}`).toMatchObject({ anna: 9, narrator: 0 });
+        expect(history(b).supersededBy, `pass ${pass}`).toEqual({ boris: 'anna' });
+        expect(readSuggestions(b.bookDir), `pass ${pass}`).toEqual([]);
+      }
+    });
+
   /* ---- PR #4103 pass 4, R53: a merge of a fold bucket is one-shot ---- */
 
   describe('R53 / R56: a bucket merge moves the lines once and leaves only a render-only record no later run or merge follows', () => {
@@ -3946,6 +3997,29 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
        Not a code defect: an earlier main/subset split came from a harness mock answering with a raw
        id absent from the prompt. Phase 1 speaks the plan-applied id (R29), and a raw stale id is
        demoted by the drift gate by design. */
+    /* #5232 pass 1: the same sequence as R58 below on a non-fresh main run, which replays the saved
+       edits (all of Anna's and the bucket's lines are now Lord Vane's): no empty bucket row, and both
+       render-only records stay. */
+    if (kind === 'main')
+      it('R58 (#5232): downgrade Anna, merge the bucket into Lord Vane, resume: no bucket row, both records kept', async () => {
+        const b = vaneBook();
+        expect(done(await run(b.manuscriptId, b.bookDir, 'main', FRESH))).toBe(true);
+        expect((await mergeRoute(b, 'anna', 'unknown-male')).status).toBe(200);
+        expect((await mergeRoute(b, 'unknown-male', 'lord-vane')).status).toBe(200);
+        for (const pass of [1, 2]) {
+          const events = await go(b, { roster: FRESH.roster, speakerId: two('lord-vane', 'the-jogger') }, { seedCache: false });
+          expect(errCode(events), `pass ${pass}`).toBeUndefined();
+          expect(done(events), `pass ${pass}`).toBe(true);
+          expect(ids(readCast(b.bookDir)).sort(), `pass ${pass}`).toEqual(['lord-vane', 'narrator']);
+          expect(editLines(b), `pass ${pass}`).toEqual({ 'lord-vane': 9 });
+          expect(history(b).supersededBy, `pass ${pass}`).toEqual({ anna: 'lord-vane', 'unknown-male': 'lord-vane' });
+          expect((history(b) as { displaced?: Record<string, string> }).displaced?.['unknown-male'], `pass ${pass}`).toBeUndefined();
+          const resolver = buildCastResolver(readCast(b.bookDir) as Array<{ id: string }>, readHistory(b.bookDir) as never);
+          expect(resolver.resolve('unknown-male')?.character.id, `pass ${pass}`).toBe('lord-vane');
+          expect(readSuggestions(b.bookDir), `pass ${pass}`).toEqual([]);
+        }
+      });
+
     it("R58: downgrade Anna, merge the bucket into Lord Vane, re-run: Anna's lines join Lord Vane", async () => {
       const b = vaneBook();
       expect(done(await run(b.manuscriptId, b.bookDir, 'main', FRESH))).toBe(true);
@@ -4117,8 +4191,10 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
 
       /* This run hears Anna and Greta only (Greta, one line in the first chapter, is the guard's
          candidate): Boris has no line and is dropped, so nothing re-adds the male bucket after
-         the merge removes it. The cached takes go first (plan and ledger kept, the F2 M6 lever)
-         so both jobs attribute afresh rather than replay the first run's bucket line. */
+         the merge removes it. For the main job the cached takes and the saved edits go first (plan
+         and ledger kept, the F2 M6 lever) so it attributes afresh rather than replay the first
+         run's bucket line; the subset job attributes every chapter anyway (`reattribute` is
+         main-only). */
       await reattribute(b);
       const m = mergeFromClassifier(b);
       const events = await go(b, FRESH, {
@@ -4241,8 +4317,9 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
     expect(linesById(b.bookDir)).toMatchObject({ anna: 5, boris: 4, narrator: 0 });
     /* M6: a further run whose roster still names boris but gives him no line - fold-drop
        pressure. He stays, added-once (his stale count is the ruled stale-count issue). The
-       cached takes go first (plan and ledger kept) - a test lever, since no user action empties
-       takes in production - so both jobs attribute afresh rather than replay: the silence is
+       main job's cached takes and saved edits go first (plan and ledger kept) - a test lever, since
+       no user action empties takes in production - so it attributes afresh rather than replays; the
+       subset job attributes every chapter anyway (`reattribute` is main-only): the silence is
        real. */
     await reattribute(b);
     const silent = await go(b, { roster: BORIS_TOO.roster, speakerId: 'anna' }, { seedCache: false });
@@ -5461,6 +5538,22 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       }
     });
 
+    /* The main job copies BEFORE its run-start identity check, so the copy's own manuscript-id guard is
+       the only thing between this book's edits and the other manuscript's cache (#5232 pass 1). */
+    it("#5232: a main run on a state.json of another manuscript copies nothing into that manuscript's cache", async () => {
+      const otherId = `${'other'}-${Date.now()}-${Math.random()}`;
+      const { b, fresh } = await bookWithEditsAheadOfCache((s) => { s.manuscriptId = otherId; }, true);
+      try {
+        await saveAnalysisCache(otherId, { version: ANALYSIS_CACHE_VERSION, chapters: {} } as never);
+        const evs = await run(b.manuscriptId, b.bookDir, 'main', fresh);
+        expect(errCode(evs)).toBe('STALE_BOOK_DIR');
+        expect(chapterKeys(b)).toEqual(['1', '2']);
+        expect(readCache(otherId)?.chapters).toEqual({});
+      } finally {
+        await clearAnalysisCache(otherId);
+      }
+    });
+
     /* ---- #5232: the whole-book resume, and the pre-Confirm rule ---- */
 
     const EDITED = 'EDITED BY THE USER';
@@ -5523,6 +5616,31 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       expect(done(events)).toBe(true);
       expect([...calls].sort()).toEqual([1, 2, 3]);
       expect(textsOf(b, 3)).not.toContain(EDITED);
+    });
+
+    /** A manuscript PUT that removes every sentence of `chapterId` (the user emptied it), through the real route. */
+    const emptyChapter = async (b: HarnessBook, chapterId: number): Promise<void> => {
+      const sentences = readEdits(b.bookDir).filter((s) => s.chapterId !== chapterId);
+      expect((await request(app).put(`/api/books/${b.bookId}/state`).send({ slice: 'manuscript', patch: { sentences } })).status).toBe(200);
+    };
+
+    /* Known limit (#5232 pass 1, owner decision owed): the overlay drops the cache key of a chapter the
+       user emptied (`rebuildCacheFromEdits`: "an intended removal"). The subset job never attributes a
+       chapter it was not asked for and its stitch skips the missing key, so the chapter stays empty; the
+       main job attributes every chapter without a current take, so it brings the chapter back. Keeping it
+       empty there needs a new "emptied by the user" mark (a `[]` take reads as a no-text chapter), which is
+       a behaviour choice, so this pins today's outcome. */
+    it('#5232: a chapter the user emptied stays empty for a subset run but is re-attributed by a non-fresh whole-book run', async () => {
+      const b = seed(PRIORS());
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      await emptyChapter(b, 3);
+      expect(textsOf(b, 3)).toEqual([]);
+      expect(done(await runSubsetOn(b, { roster: OLGA_ROSTER.roster, speakerId: 'olga' }, [1]))).toBe(true);
+      expect(textsOf(b, 3)).toEqual([]);
+      const calls = phase1Calls();
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      expect(calls).toEqual([3]);
+      expect(textsOf(b, 3).length).toBeGreaterThan(0);
     });
 
     it('#5232: before Confirm, a subset run keeps an edit to a chapter the cache holds', async () => {

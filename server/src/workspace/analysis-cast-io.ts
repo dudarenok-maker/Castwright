@@ -497,9 +497,26 @@ export async function persistPlannedCast(a: {
     const history = toMatchHistory(historyRead);
     const resolve = makeResolve(current, historyRead);
 
+    /* #5232: a fold bucket the user merged away (R53: the cast no longer holds it, and R56's render-only
+       `supersededBy` record names it) that this run's sentences give no line is not added. A non-fresh
+       run replays the saved edits, so the bucket comes back in the roster with no line; adding it would
+       write an empty row and displace the merge's record. A bucket the run gives lines (a re-attributed
+       chapter) is added as before, and so is a line-less one with no merge record (the fold's own, R4). */
+    const spoken = new Set(a.sentences.map((s) => s.characterId));
+    const mergedBuckets = new Set(
+      [MALE_BUCKET_ID, FEMALE_BUCKET_ID].filter(
+        (id) =>
+          historyRead.status !== 'degraded' &&
+          Object.hasOwn(historyRead.history.supersededBy, id) &&
+          !current.some((r) => r.id === id),
+      ),
+    );
+    const roster = mergedBuckets.size
+      ? a.roster.filter((c) => !mergedBuckets.has(c.id) || spoken.has(c.id))
+      : a.roster;
     const re = remintCollisions({
       plan: a.plan,
-      roster: a.roster,
+      roster,
       current,
       ledger: a.ledger,
       mainLedger: a.mainLedger,
