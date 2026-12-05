@@ -381,7 +381,7 @@ IDs are permanent. Priority = position. MVP block first, follow-ups after.
 - **What:** local per-chapter audio + metadata + cover persistence, storage accounting,
   delete/evict a book, **disk-full handling**, and **auto-eviction policies** driven by
   `app-13` settings — (a) **auto-delete finished chapters** (drop the file once listened,
-  keep metadata + progress pointer) and (b) **least-recently-listened book eviction** when
+  keep metadata + progress pointer; switch in the app's Settings screen, `AppSettingsScreen`, 'Sync & downloads') and (b) **least-recently-listened book eviction** when
   the storage cap is hit (keep the N most-recently-played books). Evicted audio re-syncs
   on demand. **Store each chapter's actual audio extension** (`mp3`/`m4a`/`ogg`) so
   `just_audio` initialises the right codec. **Cache a small cover thumbnail** (~250×250,
@@ -479,6 +479,9 @@ IDs are permanent. Priority = position. MVP block first, follow-ups after.
   least-recently-listened book eviction — drive `app-4`), **auto-sync network gating**
   (paired-network-only / configured home SSID(s) — drives `app-8`), auto-download policy for
   in-progress books, and a "copy diagnostic logs" affordance (self-service observability).
+  The live Settings screen is `AppSettingsScreen`; it carries both **Stream over LAN** and
+  **Auto-delete finished chapters** (#5110). The original presentational `SettingsScreen`
+  duplicate was never wired in and has been retired.
 - **Benefit (user):** the settings a real listening app is expected to have.
   **Depends on:** `app-5`, `app-4`.
 - **Nice-to-have (follow-up, not v1):** "shake-to-extend" sleep timer — in the last ~30 s,
@@ -509,7 +512,7 @@ IDs are permanent. Priority = position. MVP block first, follow-ups after.
   `app-2`, `app-5`.
 - **Status (2026-07-12): DELIVERED via loopback proxy (#553).** Scaffolding shipped inert in PR #589 — the pure pieces existed and were unit-tested (`resolvePlaybackSource`, `AppSettings.streamOverLan` default-off toggle, `AudioEngine.setStreamUrl`, the settings switch) but nothing consumed `lanStream` because of the app-pinned-CA-vs-platform-player TLS gap: the native player (`just_audio` → ExoPlayer/AVPlayer) streams over the OS trust store, which rejects the mkcert CA, so `https://<lan>:8443` audio fails TLS. **Unblock designed + delivered** via an in-app loopback proxy (Tasks 1-8) that re-serves CA-pinned HTTPS bytes as plaintext to the player over `127.0.0.1` — no OS cert install, token never leaves the app. Component set: `LoopbackProxy` (HTTP server), `pinnedRangeStream` (CA-pinned range fetcher), `network_security_config.xml` (permit localhost plaintext), `AudioEngine.errorStream` seam (stream failure callback), paired Dart tests. Spec [`2026-07-12-app-10-lan-loopback-proxy-design.md`](../superpowers/specs/2026-07-12-app-10-lan-loopback-proxy-design.md), plan [`2026-07-12-app-10-lan-loopback-proxy.md`](../superpowers/plans/2026-07-12-app-10-lan-loopback-proxy.md).
 - **Follow-ups (#1579, shipped):** (1) each stream load carries a generation id (`_streamGen`/`_streamingGen`) so a late teardown error from an OUTGOING stream arriving mid-switch is recognised as superseded and ignored, not misrouted as the incoming chapter's failure; (2) `ApiClient.dispose()` force-closes the three owned pinned `HttpClient`s (send/range/stream), called from `CompanionRuntime.dispose()` so a re-pair doesn't orphan the old connection pools. Regression: superseded-error case in `player_controller_test.dart` + new `api_client_dispose_test.dart`.
-- **Settings switch (#5110, shipped):** the 'Stream over LAN' switch (`Key('stream-over-lan')`, default off, copy 'Play an undownloaded chapter instantly at home') was only in `SettingsScreen`, which nothing instantiates; it is now in `AppSettingsScreen`'s 'Sync & downloads' section, the screen the app opens. Test: `apps/android/test/ui/app_settings_screen_test.dart`. Not covered: once the server's library list has loaded, a book with no downloaded chapter at all still cannot be opened (its tile is inert), so streaming works for an undownloaded chapter of a book that has at least one downloaded chapter.
+- **Settings switch (#5110, shipped):** the 'Stream over LAN' switch (`Key('stream-over-lan')`, default off, copy 'Play an undownloaded chapter instantly at home') and the 'Auto-delete finished chapters' switch (`Key('auto-delete-finished')`, default off, copy 'Keeps progress; frees space') were only in `SettingsScreen`, which nothing instantiated, so neither could be turned on. Both now live in `AppSettingsScreen`'s 'Sync & downloads' section, the screen the app opens, and the old `SettingsScreen` duplicate (and its test) is retired. Tests: `apps/android/test/ui/app_settings_screen_test.dart`. Not covered: once the server's library list has loaded, a book with no downloaded chapter at all still cannot be opened (its tile is inert), so streaming works for an undownloaded chapter of a book that has at least one downloaded chapter.
 - **On-device acceptance (owed post-merge):** real Android phone on home Wi-Fi, undownloaded
   chapter, "Stream over LAN" on → tap play → instant start; seek mid-chapter; lock-screen
   transport controls; background survival via the media foreground service; confirm NO OS
@@ -841,7 +844,7 @@ top for the running status):
 - `app-13` — settings (closed #549): pure `AppSettings` (sleep timer / speed / skip-silence /
   skip-button behaviour / unmetered-Wi-Fi-only / storage cap + auto-delete-finished +
   keep-recent-books / auto-sync — drives app-5/app-4/app-8) + `SettingsStore` (FileStore JSON,
-  defaults-on-corrupt) + testable `SleepTimer` (injectable scheduler) + `SettingsScreen`. 14
+  defaults-on-corrupt) + testable `SleepTimer` (injectable scheduler) + presentational `SettingsScreen` (never wired in; retired in #5110 in favour of `AppSettingsScreen`). 14
   paired Dart tests; clean + APK builds. **Live device acceptance owed.**
 - `app-8` — auto-sync on reconnect (closed #548): pure `shouldAutoSync` gate (never
   mobile/offline; unmetered Wi-Fi only unless opted in; only when the paired server is

@@ -10,6 +10,7 @@ const _server = PairedServer(
     url: 'https://demo.local', token: 't', caFingerprint: 'demo-fingerprint');
 
 const _streamSwitch = Key('stream-over-lan');
+const _autoDeleteSwitch = Key('auto-delete-finished');
 
 /// Enlarge the test surface so lazy-ListView tiles below the fold mount.
 void _bigSurface(WidgetTester tester) {
@@ -33,8 +34,8 @@ Future<CompanionRuntime> _pumpSettings(WidgetTester tester) async {
   return rt;
 }
 
-bool _switchValue(WidgetTester tester) =>
-    tester.widget<SwitchListTile>(find.byKey(_streamSwitch)).value;
+bool _switchValue(WidgetTester tester, [Key key = _streamSwitch]) =>
+    tester.widget<SwitchListTile>(find.byKey(key)).value;
 
 void main() {
   testWidgets('Sync & downloads shows the Stream over LAN switch, off by default',
@@ -87,5 +88,56 @@ void main() {
     expect(rt.settings.unmeteredWifiOnly, before.unmeteredWifiOnly);
     expect(rt.settings.autoSyncOnReconnect, before.autoSyncOnReconnect);
     expect(rt.settings.autoDownloadInProgress, before.autoDownloadInProgress);
+  });
+
+  testWidgets('Sync & downloads shows Auto-delete finished chapters, off by default',
+      (tester) async {
+    final rt = await _pumpSettings(tester);
+
+    expect(find.byKey(_autoDeleteSwitch), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(_autoDeleteSwitch),
+            matching: find.text('Auto-delete finished chapters')),
+        findsOneWidget);
+    expect(rt.settings.autoDeleteFinished, isFalse);
+    expect(_switchValue(tester, _autoDeleteSwitch), isFalse);
+
+    final y = tester.getTopLeft(find.byKey(_autoDeleteSwitch)).dy;
+    expect(y, greaterThan(tester.getTopLeft(find.text('Sync & downloads')).dy));
+    expect(y, lessThan(tester.getTopLeft(find.text('Paired since')).dy));
+  });
+
+  testWidgets('tapping auto-delete turns it on, persists it, and off again',
+      (tester) async {
+    final rt = await _pumpSettings(tester);
+
+    await tester.tap(find.byKey(_autoDeleteSwitch));
+    await tester.pumpAndSettle();
+
+    expect(rt.settings.autoDeleteFinished, isTrue);
+    expect(_switchValue(tester, _autoDeleteSwitch), isTrue);
+    expect((await rt.settingsStore.load()).autoDeleteFinished, isTrue);
+
+    await tester.tap(find.byKey(_autoDeleteSwitch));
+    await tester.pumpAndSettle();
+
+    expect(rt.settings.autoDeleteFinished, isFalse);
+    expect(_switchValue(tester, _autoDeleteSwitch), isFalse);
+    expect((await rt.settingsStore.load()).autoDeleteFinished, isFalse);
+  });
+
+  testWidgets('flipping auto-delete leaves the neighbouring settings untouched',
+      (tester) async {
+    final rt = await _pumpSettings(tester);
+    final before = rt.settings;
+
+    await tester.tap(find.byKey(_autoDeleteSwitch));
+    await tester.pumpAndSettle();
+
+    expect(rt.settings.unmeteredWifiOnly, before.unmeteredWifiOnly);
+    expect(rt.settings.autoSyncOnReconnect, before.autoSyncOnReconnect);
+    expect(rt.settings.autoDownloadInProgress, before.autoDownloadInProgress);
+    expect(rt.settings.streamOverLan, before.streamOverLan);
   });
 }

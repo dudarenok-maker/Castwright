@@ -212,6 +212,13 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             value: _s.streamOverLan,
             onChanged: (v) => _update(_s.copyWith(streamOverLan: v)),
           ),
+          SwitchListTile(
+            key: const Key('auto-delete-finished'),
+            title: const Text('Auto-delete finished chapters'),
+            subtitle: const Text('Keeps progress; frees space'),
+            value: _s.autoDeleteFinished,
+            onChanged: (v) => _update(_s.copyWith(autoDeleteFinished: v)),
+          ),
           const Divider(),
           if (!widget.demoMode) ...[
             _sectionLabel('Server'),
