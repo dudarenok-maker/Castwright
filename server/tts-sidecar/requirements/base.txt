@@ -42,7 +42,10 @@ psutil>=5.9
 # (~145 MB for `base`) are fetched by faster-whisper on first load from its own
 # cache, not on a plain `pip install -r`. Off by default at the server (SEG_ASR_
 # ENABLED=0), so this dep is dormant until the gate is switched on.
-faster-whisper>=1.0,<2.0
+# >=1.2: 1.0.0-1.1.1 swallow RepositoryNotFoundError and retry offline, so a missing
+# repo ends as "Cannot find an appropriate cached snapshot folder" — the same text as
+# a network outage, which cannot be told apart by message (#2131).
+faster-whisper>=1.2,<2.0
 
 # Shared transformers lockstep. Qwen + Kokoro resolve under <5.0; this pin also
 # keeps the OPT-IN Coqui (installed later via the Model Manager) on a compatible

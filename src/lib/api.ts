@@ -7448,6 +7448,9 @@ export interface SidecarHealth {
   asrEnabled?: boolean;
   asrLoaded?: boolean;
   asrDevice?: string | null;
+  /* #2131 — the Whisper model name the running sidecar last failed to load; null when
+     none failed or one is loaded. Absent on an older server or an unreachable probe. */
+  asrLoadFailedModel?: string | null;
   /* #3084 N5 — both are already on the wire (server/src/routes/sidecar-health.ts:540, :548);
      the frontend type simply stopped omitting them. `qwenDeviceKey` is the concrete "cuda:N" a
      resident QwenEngine sits on (null when none is resident, or on an older sidecar);
@@ -9366,6 +9369,9 @@ export async function mockGetSidecarHealth(): Promise<SidecarHealth> {
   /* Mocks pretend everything's healthy — generation is local and synchronous
      under VITE_USE_MOCKS=true, so there's no real sidecar to probe. */
   await wait(80);
+  /* e2e seed: fields set here override the healthy defaults below. */
+  const seeded = (globalThis as unknown as { __SEED_SIDECAR_HEALTH__?: Partial<SidecarHealth> })
+    .__SEED_SIDECAR_HEALTH__;
   return {
     status: 'reachable',
     url: '(mock)',
@@ -9392,6 +9398,7 @@ export async function mockGetSidecarHealth(): Promise<SidecarHealth> {
       MOCK_SIDECAR_MODEL_LOADED || MOCK_SIDECAR_KOKORO_LOADED || MOCK_SIDECAR_QWEN_LOADED
         ? 'cuda'
         : null,
+    ...seeded,
   };
 }
 

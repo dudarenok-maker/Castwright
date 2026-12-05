@@ -465,7 +465,25 @@ describe('#3711 task 5 -- revision-ops and chapter-audio previous routes', () =>
     mkdirSync(root, { recursive: true });
     writeFileSync(join(root, '01-x.mp3'), 'LIVE');
     writeFileSync(join(root, '01-x.previous.mp3'), 'PREV');
-    const r = await renameBehind(book, keyGate(revisionsStore.revisionOpLockKey(book.bookDir, 1)), () => request(app).post(api(book, 'chapters/1/audio/previous/restore-unrecorded')), 'Single AudioRestoreUnrecorded Renamed');
+    /* Parked on the restore's state.json stamp, inside the route's book-op span:
+       the rename must queue on book-op and land after the restore. */
+    const gate = stateJsonGate(book.bookDir);
+    const routeP = fire(request(app).post(api(book, 'chapters/1/audio/previous/restore-unrecorded')));
+    let renameP: Promise<request.Response>;
+    try {
+      await gate.parked();
+      renameP = fire(
+        request(app).put(`/api/books/${book.bookId}/state`).send({ slice: 'state', patch: { title: 'Single AudioRestoreUnrecorded Renamed' } }),
+      );
+      /* A bounded wait, then the assertion: a rename that got past book-op never
+         queues there, and the failure says so. */
+      await waitUntil(() => waiters(`book-op:${book.bookId}`) >= 1, 'the rename to queue on book-op').catch(() => {});
+      expect(waiters(`book-op:${book.bookId}`), 'the rename is queued on book-op behind the restore').toBe(1);
+    } finally {
+      gate.release();
+    }
+    const [routeRes, renameRes] = await Promise.all([routeP, renameP]);
+    const r = { routeRes, renameRes, newDir: paths.bookDirByDisplay(AUTHOR, book.series, 'Single AudioRestoreUnrecorded Renamed') };
     expectLandedInNewFolder(r, book, 204);
     expect(readFileSync(join(paths.audioDir(r.newDir), '01-x.mp3'), 'utf8')).toBe('PREV');
     expect(existsSync(join(paths.audioDir(r.newDir), '01-x.previous.mp3'))).toBe(false);

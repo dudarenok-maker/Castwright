@@ -328,7 +328,10 @@ describe('a render commits its take inside a book-op span (#4320)', () => {
     const body = await runChapter();
 
     expect(body).toContain('"type":"chapter_complete"');
-    expect(events.filter((e) => /^(commit:|span:|afterChapterFinalized)/.test(e))).toEqual([
+    /* The marker is written in a span of its own (#4321), which may still be queued
+       when the response ends; that span's own release follows it. */
+    await vi.waitFor(() => expect(events).toContain('afterChapterFinalized'), { timeout: 5_000 });
+    expect(events.filter((e) => /^(commit:|span:|afterChapterFinalized)/.test(e)).slice(0, 4)).toEqual([
       'commit:start',
       'commit:end',
       'span:released',

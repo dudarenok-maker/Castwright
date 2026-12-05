@@ -14,8 +14,8 @@
 
    RULES (CLAUDE.md "cast.json writes" bullet carries the full order):
      - Lock order: design -> library-voice -> book-op -> book-path-claim ->
-       cast -> book -> state-json, with cast -> cast-id-history. `revision-op ->
-       revisions`, `listen-stats` and `script-review-ledger` nest UNDER book-op.
+       cast -> book -> state-json, with cast -> cast-id-history. `revisions`,
+       `listen-stats` and `script-review-ledger` nest UNDER book-op.
        `book` is #3594's per-book state.json / manuscript-edits lock
        (book-lock.ts): always taken INSIDE book-op, and no `book` holder ever
        takes book-op.
