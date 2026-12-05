@@ -1494,6 +1494,30 @@ describe('withCapacityRetry — #4066 give-up message and the auto-free lever', 
     expect(msg).toContain('free graphics memory used by other programs');
   });
 
+  it('#5180: a refused Kokoro op is never told to stop Kokoro, only to free memory or attach a second GPU', async () => {
+    const msg = await giveUpMessage({
+      health: { kokoroLoaded: true, devices: { kokoro: 'cuda' } },
+      kokoroPreload: false,
+      generationActive: false,
+      engine: 'kokoro',
+    });
+    expect(msg).toContain('Kokoro is loaded');
+    expect(msg).not.toContain('Stop Kokoro');
+    expect(msg).toContain('free graphics memory used by other programs');
+    expect(msg).toContain('attach a second GPU');
+  });
+
+  it('#5180: a refused Kokoro op with Preload Kokoro on is not told to turn it off', async () => {
+    const msg = await giveUpMessage({
+      health: { kokoroLoaded: true, devices: { kokoro: 'cuda' } },
+      kokoroPreload: true,
+      generationActive: false,
+      engine: 'kokoro',
+    });
+    expect(msg).toContain('Kokoro is loaded');
+    expect(msg).not.toContain('Preload Kokoro');
+  });
+
   it('#5162: a splice/QA repair refused for memory with Kokoro on the GPU names Stop Kokoro, not a wait for itself', async () => {
     const msg = await giveUpMessage({
       health: { kokoroLoaded: true, devices: { kokoro: 'cuda' } },
