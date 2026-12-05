@@ -151,6 +151,10 @@ describe('spliceRunnerMiddleware', () => {
     expect(store.getState().revisions.pending).toEqual([]);
     expect(putBookStateSpy.mock.calls.some((c) => (c[1] as { slice: string }).slice === 'revisions')).toBe(false);
     expect(store.getState().chapters.chapters.find((c) => c.id === 1)!.duration).toBe('03:42');
+    /* #5034 — an ISO stamp, like state.json's, so relativeTime and the stale compare read it. */
+    expect(store.getState().chapters.chapters.find((c) => c.id === 1)!.audioRenderedAt).toEqual(
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+    );
     expect(store.getState().splice.batches.b1).toMatchObject({ total: 2, succeeded: 2, failed: 0, status: 'done' });
   });
 

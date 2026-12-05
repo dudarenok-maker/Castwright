@@ -87,7 +87,10 @@ describe('qaRepairRunnerMiddleware', () => {
     /* Listen row refreshed from the completion frame. */
     const ch = store.getState().chapters.chapters.find((c) => c.id === 1)!;
     expect(ch.duration).toBe('03:42'); // 222s
-    expect(ch.audioRenderedAt).toBeTruthy();
+    /* #5034 — an ISO stamp, like state.json's, so relativeTime and the stale compare read it. */
+    expect(ch.audioRenderedAt).toEqual(
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+    );
 
     /* Summary toast names what was actually repaired. */
     const done = store

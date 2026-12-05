@@ -18,7 +18,7 @@ export function refreshChapterAfterPendingTake(bookId: string, chapterId: number
         chaptersActions.markChapterAudioUpdated({
           chapterId,
           durationSec: audio.durationSec,
-          renderedAt: String(Date.now()),
+          renderedAt: new Date().toISOString(),
         }),
       );
     } catch {

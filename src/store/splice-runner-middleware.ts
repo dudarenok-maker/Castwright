@@ -138,7 +138,7 @@ async function runBatch(mw: MiddlewareAPI, req: SpliceBatchRequest): Promise<voi
                 chaptersActions.markChapterAudioUpdated({
                   chapterId,
                   durationSec: ev.durationSec,
-                  renderedAt: String(Date.now()),
+                  renderedAt: new Date().toISOString(),
                 }),
               );
             }

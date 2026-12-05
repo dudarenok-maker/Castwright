@@ -100,7 +100,7 @@ async function runRepair(mw: MiddlewareAPI, req: QaRepairRequest): Promise<void>
               chaptersActions.markChapterAudioUpdated({
                 chapterId,
                 durationSec: ev.durationSec,
-                renderedAt: String(Date.now()),
+                renderedAt: new Date().toISOString(),
               }),
             );
           }

@@ -12,7 +12,10 @@ import { loadedBookSlice } from './loaded-book-slice';
 import { holdChapterRows } from './loaded-book-slice.test-helpers';
 import { refreshChapterAfterPendingTake } from './chapter-take-refresh';
 import type { AppDispatch, RootState } from './index';
-import type { Chapter } from '../lib/types';
+import { isChapterStaleFromReassign } from '../lib/stale-chapters';
+import type { Chapter, ChangeLogEvent } from '../lib/types';
+
+const RENDERED_AT = '2026-12-01T10:00:00.000Z';
 
 const row = (id: number, title: string): Chapter =>
   ({
@@ -23,7 +26,7 @@ const row = (id: number, title: string): Chapter =>
     progress: 1,
     characters: { castor: 'done' },
     phase: null,
-    audioRenderedAt: '1000',
+    audioRenderedAt: RENDERED_AT,
   }) as Chapter;
 
 const dispatched: string[] = [];
@@ -73,10 +76,34 @@ describe('refreshChapterAfterPendingTake', () => {
     expect(dispatched).toEqual([chaptersActions.markChapterAudioUpdated.type]);
     const [one, two] = store.getState().chapters.chapters;
     expect(two.duration).toBe('03:05');
-    expect(two.audioRenderedAt).toBe(String(Date.now()));
-    expect(two.audioRenderedAt).not.toBe('1000');
+    expect(two.audioRenderedAt).toBe('2026-12-05T00:00:00.000Z');
+    expect(two.audioRenderedAt).not.toBe(RENDERED_AT);
     expect(one.duration).toBe('2:00');
-    expect(one.audioRenderedAt).toBe('1000');
+    expect(one.audioRenderedAt).toBe(RENDERED_AT);
+  });
+
+  it('a row not stale before a pending re-render is not stale after it', async () => {
+    getChapterAudioSpy.mockResolvedValue({ durationSec: 185 });
+    const store = makeStore();
+    const events = [
+      {
+        id: 1,
+        at: '2026-12-01T09:00:00.000Z',
+        ts: '',
+        date: 'earlier',
+        type: 'boundary_move',
+        title: '',
+        note: '',
+        chapterId: 2,
+      },
+    ] as ChangeLogEvent[];
+    expect(isChapterStaleFromReassign(store.getState().chapters.chapters[1], events)).toBe(false);
+
+    await run(store);
+
+    const two = store.getState().chapters.chapters[1];
+    expect(isChapterStaleFromReassign(two, events)).toBe(false);
+    expect(Number.isNaN(new Date(two.audioRenderedAt as string).getTime())).toBe(false);
   });
 
   it('dispatches nothing when the loaded book changed during the read', async () => {
@@ -97,7 +124,7 @@ describe('refreshChapterAfterPendingTake', () => {
     expect(dispatched).toEqual([]);
     const two = store.getState().chapters.chapters[1];
     expect(two.duration).toBe('2:00');
-    expect(two.audioRenderedAt).toBe('1000');
+    expect(two.audioRenderedAt).toBe(RENDERED_AT);
   });
 
   it('resolves and dispatches nothing when the read fails', async () => {
@@ -107,6 +134,6 @@ describe('refreshChapterAfterPendingTake', () => {
     await expect(run(store)).resolves.toBeUndefined();
 
     expect(dispatched).toEqual([]);
-    expect(store.getState().chapters.chapters[1].audioRenderedAt).toBe('1000');
+    expect(store.getState().chapters.chapters[1].audioRenderedAt).toBe(RENDERED_AT);
   });
 });
