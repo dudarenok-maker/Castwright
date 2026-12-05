@@ -2017,7 +2017,10 @@ describe('AnalysingView — failed-chapter retry', () => {
       expect(completed).not.toHaveBeenCalled();
     });
 
-    it('restores the paused snapshot when the Retry ends without a result (gate exit)', async () => {
+    /* Only a stream that drops reaches stream_no_result now: every server gate
+       exit ends with a final error frame (cast_incomplete, resume_required, the
+       failed target's own code), which the next test and the halted paths cover. */
+    it('restores the paused snapshot when the Retry stream drops without a result', async () => {
       const { store } = await clickRetry(paused);
       const err = await noResult();
       await act(async () => {
@@ -2027,9 +2030,13 @@ describe('AnalysingView — failed-chapter retry', () => {
       expectPausedScreen();
     });
 
+    /* The server's frames for a target that fails again with stage1 on disk: a
+       chapter-failed event, then a final error frame with the record's code
+       (analysis.ts, the failedTargetRecord exit). */
     it('restores the paused snapshot when the retried chapter fails again', async () => {
       const { store } = await clickRetry(paused);
-      const err = await noResult();
+      const { AnalysisError } = await vi.importActual<typeof import('../lib/api')>('../lib/api');
+      const err = new AnalysisError('Attribution broke.', 'analyzer-timeout');
       await act(async () => {
         capturedSubsetCall!.opts!.onChapterFailed!({ chapterId: 44, message: 'Attribution broke.', code: 'analyzer-timeout', phase: 'attribution' });
       });
