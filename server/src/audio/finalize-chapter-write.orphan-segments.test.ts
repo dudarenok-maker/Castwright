@@ -10,7 +10,7 @@
    Real `finalizeChapterAudioWrite`, real ffmpeg; the rename failure is injected
    (`EXDEV`, non-retryable) so it runs on every OS. */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -240,7 +240,6 @@ describe('H6: the boot reconcile with orphan segments beside the old live audio'
 
   it('a genuine legacy reject (the live audio matches the live segments) is still re-stamped from them', async () => {
     const fsck = await import('../workspace/fsck-orphan-audio.js');
-    const { restorePreviousAudio } = await import('../workspace/chapter-take.js');
     const b = await seedBook();
 
     await b.render(1.0);
@@ -249,8 +248,10 @@ describe('H6: the boot reconcile with orphan segments beside the old live audio'
     await b.render(2.0);
     const afterB = b.chapter();
     expect(afterB.audioRenderedAt).not.toBe(segA.synthesizedAt);
-    // A route-less Reject: A's audio and segments are live again, state.json still names B.
-    expect(await restorePreviousAudio(b.audioRoot, SLUG)).toBe('restored');
+    // What a pre-#4321 Reject left behind: A's audio and segments live again, state.json still naming B.
+    for (const part of ['mp3', 'segments.json']) {
+      renameSync(join(b.audioRoot, `${SLUG}.previous.${part}`), join(b.audioRoot, `${SLUG}.${part}`));
+    }
     expect(b.segments().synthesizedAt).toBe(segA.synthesizedAt);
 
     await fsck.fsckAllBooks();

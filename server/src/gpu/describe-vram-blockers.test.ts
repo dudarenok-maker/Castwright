@@ -183,6 +183,72 @@ describe('describeVramBlockers', () => {
     }
   });
 
+  const kokoroOpOnGpu = { kokoroLoaded: true, kokoroDevice: 'cuda', blockedEngine: 'kokoro' };
+  const freeMemory =
+    'If it is busy, wait for it to finish; otherwise free graphics memory used by other programs, or attach a second GPU.';
+
+  it('#5180: a refused Kokoro op with nothing in flight is told to free memory, never to Stop or turn off Kokoro', () => {
+    for (const kokoroPreload of [false, true, undefined]) {
+      expect(describeVramBlockers({ ...kokoroOpOnGpu, kokoroPreload })).toEqual([{ model: 'Kokoro', remedy: freeMemory }]);
+    }
+  });
+
+  it("#5180: a Kokoro op that is the render's own synth is not told to wait for itself", () => {
+    const out = describeVramBlockers({ ...kokoroOpOnGpu, generationActive: true, repairOnly: false, blockedOpIsRender: true });
+    expect(out).toEqual([{ model: 'Kokoro', remedy: freeMemory }]);
+    expect(out[0].remedy).not.toContain('in progress');
+  });
+
+  it("#5180: a Kokoro op that is a repair's own synth is not told to wait for itself, however many repairs are registered", () => {
+    for (const repairCount of [undefined, 1, 2]) {
+      const out = describeVramBlockers({
+        ...kokoroOpOnGpu,
+        generationActive: true,
+        repairOnly: true,
+        repairCount,
+        blockedOpIsRender: true,
+      });
+      expect(out).toEqual([{ model: 'Kokoro', remedy: freeMemory }]);
+      expect(out[0].remedy).not.toContain('in progress');
+    }
+  });
+
+  it('#5180: a Kokoro audition during a render still gets the render-wait wording', () => {
+    const out = describeVramBlockers({ ...kokoroOpOnGpu, generationActive: true, blockedOpIsRender: false });
+    expect(out).toHaveLength(1);
+    expect(out[0].remedy).toMatch(/wait for the render to finish, or pause it/);
+  });
+
+  it('#5180: a refused Kokoro op does not list a CPU-resident Kokoro', () => {
+    expect(describeVramBlockers({ ...kokoroOpOnGpu, kokoroDevice: 'cpu', kokoroPreload: false })).toEqual([]);
+  });
+
+  it('#5180: a Qwen or Coqui op is still told to Stop an on-GPU Kokoro', () => {
+    for (const blockedEngine of ['qwen', 'coqui']) {
+      expect(describeVramBlockers({ ...kokoroOpOnGpu, blockedEngine, kokoroPreload: false })).toEqual([
+        { model: 'Kokoro', remedy: 'Press "Stop Kokoro" in the "Voice engines loaded" row under the top bar.' },
+      ]);
+    }
+  });
+
+  it('#5180: a non-Kokoro repair op with a second repair in flight still gets the repair wait', () => {
+    for (const blockedEngine of ['qwen', 'coqui', undefined]) {
+      expect(
+        describeVramBlockers({
+          kokoroLoaded: true,
+          kokoroDevice: 'cuda',
+          blockedEngine,
+          generationActive: true,
+          repairOnly: true,
+          repairCount: 2,
+          blockedOpIsRender: true,
+        }),
+      ).toEqual([
+        { model: 'Kokoro', remedy: 'A chapter repair is in progress and may be using it — wait for it to finish, then try again.' },
+      ]);
+    }
+  });
+
   it('#5000: lists Coqui first, then Kokoro, when both are resident', () => {
     const out = describeVramBlockers({ coquiLoaded: true, kokoroLoaded: true });
     expect(out.map((b) => b.model)).toEqual(['Coqui XTTS', 'Kokoro']);

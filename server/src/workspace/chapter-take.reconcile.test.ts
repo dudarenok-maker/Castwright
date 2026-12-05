@@ -90,7 +90,7 @@ beforeAll(async () => {
     import('./fsck-orphan-audio.js'),
     import('./paths.js'),
   ]);
-});
+}, 60_000);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -190,7 +190,7 @@ describe('boot fsck runs reconcileSlug for every chapter slug', () => {
     expect(chapterOf(b)).toEqual({ ...before, audioTakeId: liveId });
   });
 
-  it('the orphan-promote shape: the live segments carry an id state.json lacks, and three boots mirror it (and only it)', async () => {
+  it('the orphan-promote shape: the live segments carry an id state.json lacks, and three boots mirror it', async () => {
     const b = seedBook({ chapter: { duration: '0:12', audioRenderedAt: 'T-A', audioModelKey: 'kokoro-v1' } });
     writeJson(join(b.audio, `${SLUG}.segments.json`), { durationSec: 20, synthesizedAt: 'T-B', modelKey: 'qwen3-0.6b' });
     writeFileSync(join(b.audio, `${SLUG}.previous.mp3`), MP3);
@@ -203,7 +203,8 @@ describe('boot fsck runs reconcileSlug for every chapter slug', () => {
 
     const liveId = readJson(join(b.audio, `${SLUG}.segments.json`)).takeId;
     expect(take.isTakeId(liveId)).toBe(true);
-    expect(chapterOf(b)).toEqual({ ...before, audioTakeId: liveId });
+    /* The boot promoted the previous take (R3-5), whose stamp formats `duration`. */
+    expect(chapterOf(b)).toEqual({ ...before, duration: '00:12', audioTakeId: liveId });
   });
 
   it('a state.json audioTakeId that disagrees with the live segments is overwritten by the next boot', async () => {
@@ -269,7 +270,7 @@ describe('boot fsck runs reconcileSlug for every chapter slug', () => {
     expect(chapterOf(b)).toEqual({ ...before, audioTakeId: live.takeId });
   });
 
-  it('I9: orphan live segments (finalize died at its audio rename): state.json stays at the take the fsck promotes, not the unrenamed segments', async () => {
+  it('I9: orphan live segments (finalize died at its audio rename): state.json is stamped from the take the fsck promotes, not the unrenamed segments', async () => {
     const b = seedBook({
       chapter: { audioRenderedAt: 'T-A', duration: '0:12', audioModelKey: 'm-a', audioQa: { score: 0.9 } },
     });
@@ -281,8 +282,12 @@ describe('boot fsck runs reconcileSlug for every chapter slug', () => {
 
     await fsck.fsckAllBooks();
 
-    expect(readJson(join(b.audio, `${SLUG}.segments.json`)).synthesizedAt).toBe('T-A');
-    expect(chapterOf(b)).toEqual(before);
+    const live = readJson(join(b.audio, `${SLUG}.segments.json`));
+    expect(live.synthesizedAt).toBe('T-A');
+    /* The promotion stamps every take member from A: `audioQa`, which A lacks, goes. */
+    const expected: Record<string, unknown> = { ...before, duration: '00:12', audioTakeId: live.takeId };
+    delete expected.audioQa;
+    expect(chapterOf(b)).toEqual(expected);
   });
 
   it('I7: logs the .orphaned/ file count and total bytes for a book that has the folder', async () => {

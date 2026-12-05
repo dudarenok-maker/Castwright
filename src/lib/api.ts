@@ -1731,7 +1731,18 @@ async function runMockAnalysis(
   const each = (fn: (o: AnalyseOpts) => void) => subs.forEach(fn);
   if (DEMO_CAPTURE) {
     const p = HOLLOW_TIDE_POSED.analysing;
-    each((o) => o.onPhase?.({ phaseId: p.phaseId, progress: p.phaseProgress, live: p.live }));
+    /* `phaseModels` is the catch-up replay shape (#5156): it names the model of
+       every phase up to `phaseId`, so the already-passed Detecting-characters
+       card reads its model instead of "Starting…" (#5314). */
+    each((o) =>
+      o.onPhase?.({
+        phaseId: p.phaseId,
+        progress: p.phaseProgress,
+        model: p.model,
+        phaseModels: { 0: p.model, 1: p.model },
+        live: p.live,
+      }),
+    );
     // Freeze on the analysing screen: never resolve, never advance.
     return new Promise<never>(() => {});
   }
@@ -5794,6 +5805,10 @@ export async function mockLoadSample(_slug: string): Promise<{ bookId: string }>
       lastWorkedOn: 'Just now',
       coverGradient: ['#3C194F', '#0F0E0D'],
       tags: [],
+      /* Derived from the sample's book state the way scan.ts does, so the card
+         shows the English badge rather than "Language unset" (#5315). */
+      language: bookState.state.language ?? 'en',
+      languageSet: Boolean(bookState.state.language?.trim()),
     };
     MOCK_BOOK_STATES.set(SAMPLE_BOOK_ID, bookState);
   }
@@ -7448,6 +7463,9 @@ export interface SidecarHealth {
   asrEnabled?: boolean;
   asrLoaded?: boolean;
   asrDevice?: string | null;
+  /* #2131 — the Whisper model name the running sidecar last failed to load; null when
+     none failed or one is loaded. Absent on an older server or an unreachable probe. */
+  asrLoadFailedModel?: string | null;
   /* #3084 N5 — both are already on the wire (server/src/routes/sidecar-health.ts:540, :548);
      the frontend type simply stopped omitting them. `qwenDeviceKey` is the concrete "cuda:N" a
      resident QwenEngine sits on (null when none is resident, or on an older sidecar);
@@ -9366,6 +9384,9 @@ export async function mockGetSidecarHealth(): Promise<SidecarHealth> {
   /* Mocks pretend everything's healthy — generation is local and synchronous
      under VITE_USE_MOCKS=true, so there's no real sidecar to probe. */
   await wait(80);
+  /* e2e seed: fields set here override the healthy defaults below. */
+  const seeded = (globalThis as unknown as { __SEED_SIDECAR_HEALTH__?: Partial<SidecarHealth> })
+    .__SEED_SIDECAR_HEALTH__;
   return {
     status: 'reachable',
     url: '(mock)',
@@ -9392,6 +9413,7 @@ export async function mockGetSidecarHealth(): Promise<SidecarHealth> {
       MOCK_SIDECAR_MODEL_LOADED || MOCK_SIDECAR_KOKORO_LOADED || MOCK_SIDECAR_QWEN_LOADED
         ? 'cuda'
         : null,
+    ...seeded,
   };
 }
 

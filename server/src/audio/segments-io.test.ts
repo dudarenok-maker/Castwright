@@ -7,6 +7,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  isAdmittedSegmentsFile,
   collectOrphanedCharacterFallbacks,
   collectRenderedFallbackEngines,
   collectRenderedInstructHashesByChapter,
@@ -936,5 +937,24 @@ describe('collectRenderedInstructHashesByChapter (fs-58)', () => {
   it('returns an empty map when no audio dir exists', async () => {
     rmSync(join(bookDir, 'audio'), { recursive: true, force: true });
     await expect(collectRenderedInstructHashesByChapter(bookDir, chapters)).resolves.toEqual({});
+  });
+});
+
+describe('isAdmittedSegmentsFile (#4321 B7) — the loadSegmentsFiles admission rule', () => {
+  const path = join('book', 'audio', 'one.segments.json');
+  const names = new Set(['one.segments.json']);
+
+  it('admits a listed file with a numeric chapterId', () => {
+    expect(isAdmittedSegmentsFile(path, names, { chapterId: 0 })).toBe(true);
+  });
+
+  it('rejects a name the listing spells only in another case', () => {
+    expect(isAdmittedSegmentsFile(path, new Set(['One.segments.json']), { chapterId: 1 })).toBe(false);
+  });
+
+  it('rejects a missing or non-numeric chapterId, and an unparsed file', () => {
+    expect(isAdmittedSegmentsFile(path, names, {})).toBe(false);
+    expect(isAdmittedSegmentsFile(path, names, { chapterId: '1' })).toBe(false);
+    expect(isAdmittedSegmentsFile(path, names, null)).toBe(false);
   });
 });

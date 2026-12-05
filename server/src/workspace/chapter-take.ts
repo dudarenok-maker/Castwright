@@ -35,7 +35,13 @@ import {
 } from '../audio/engine-breakdown.js';
 import { formatDuration } from '../audio/format-duration.js';
 import { readEmbeddings, type EmbeddingRow } from '../audio/render-integrity/embeddings-io.js';
-import { readVerdicts, type VerdictRow } from '../audio/render-integrity/verdicts-io.js';
+import {
+  attemptedPath,
+  mergeVerdictRows,
+  readVerdicts,
+  writeAttempted,
+  type VerdictRow,
+} from '../audio/render-integrity/verdicts-io.js';
 import type { TtsModelKey } from '../tts/model-keys.js';
 import { RENAME_RETRY_DELAYS_MS, jitteredDelayMs, renameWithRetry, RETRYABLE_CODES } from './atomic-rename.js';
 import { canonicalDirKey } from './book-dir-key.js';
@@ -51,7 +57,16 @@ import {
 import { updateStateAtDir } from './book-state-update.js';
 import { FS_FAILURE_REQUEST_ERROR, requestFailureMessageFs } from './file-lock.js';
 import { audioDir } from './paths.js';
-import { dropPendingForChapter, recordPending, type ChapterRef } from './revisions-store.js';
+import {
+  commitRevisionOp,
+  dropPendingForChapter,
+  readRevisions,
+  recordPending,
+  type ChapterRef,
+  type RevisionsFile,
+  type Selection,
+  type StoredRevision,
+} from './revisions-store.js';
 import type { BookStateJson } from './scan.js';
 import { readJson, writeJsonAtomic } from './state-io.js';
 import {
@@ -169,7 +184,9 @@ export async function stampStateFromLiveTake(
   assertHeld(handle, 'stampStateFromLiveTake');
   const root = audioDir(handle.bookDir);
   await updateHandleState(handle, async (state) => {
-    const segments = await readJson<TakeSegmentsView>(livePartPath(root, slug, 'segments'));
+    /* Tolerant: an unparseable segments file is an unindexed take, never a
+       throw a retry cannot clear (it would wedge the journal that stamps). */
+    const segments = await readJsonTolerant<TakeSegmentsView>(livePartPath(root, slug, 'segments'));
     const stamped = stampedState(state, slug, segments, opts.takeChanged, opts.unindexedDuration);
     return opts.clearGenerationState ? withoutGenerationState(state, stamped, slug) : stamped;
   });
@@ -287,30 +304,6 @@ async function mirrorTakeIdIntoState(
   });
 }
 
-/** Remove `audioTakeId` from the chapter's `state.json` entry, so state never
-    names a take that no longer exists. For a caller that has just replaced the
-    live take without stamping the new one (Reject, restore-unrecorded): the
-    restored take's id reaches `state.json` through the mirror's repair on the
-    next reconcile. Writes nothing when the member is already absent. A write
-    failure is logged and swallowed (spec State-write table): the restore has
-    landed, and the next reconcile's mirror repair overwrites a disagreeing id. */
-export async function clearTakeIdMirror(handle: AnyBookHandle, slug: string): Promise<void> {
-  assertHeld(handle, 'clearTakeIdMirror');
-  try {
-    await updateHandleState(handle, (state) => {
-      const idx = state.chapters.findIndex((c) => c.slug === slug);
-      if (idx < 0) return null;
-      if (!('audioTakeId' in (state.chapters[idx] as Record<string, unknown>))) return null;
-      const chapters = state.chapters.slice();
-      const { audioTakeId: _gone, ...rest } = chapters[idx] as Record<string, unknown>;
-      chapters[idx] = rest as unknown as (typeof chapters)[number];
-      return { ...state, chapters };
-    });
-  } catch (err) {
-    console.warn(`[take] state.json audioTakeId clear failed for ${slug}:`, err);
-  }
-}
-
 /** Lazily mint a take id for a take that lacks one. Idempotent: a take whose
     segments already carry a valid `takeId` is not rewritten.
 
@@ -373,13 +366,12 @@ export async function ensureTakeIdentity(
 }
 
 /* ------------------------------------------------------------------ *
- * The A/B take functions (Phase 1 forms)
+ * The A/B take functions
  *
- * Moved here from the old A/B audio steps (file deleted). A previous take keeps
- * its REAL extension (`.previous.m4a`, `.previous.ogg`), where it used to be
- * forced to `.mp3` (H12, H13). Each is the Phase 1 form that `restoreTake` /
- * `acceptTake` (Phase 3) replace. The preserve half of the A/B pair is
- * `commitTake` (below), which moves every live part aside to `.previous.*`.
+ * A previous take keeps its REAL extension (`.previous.m4a`, `.previous.ogg`),
+ * where it used to be forced to `.mp3` (H12, H13). Reject and Accept are
+ * `rejectTake` and `acceptTake` (below). The preserve half of the A/B pair is
+ * `commitTake`, which moves every live part aside to `.previous.*`.
  * ------------------------------------------------------------------ */
 
 /** `unlink` on the `renameWithRetry` backoff: the same transient Windows /
@@ -406,56 +398,12 @@ export function hasPreviousAudio(audioRoot: string, slug: string): boolean {
   return findPreviousAudio(audioRoot, slug) !== null;
 }
 
-/** ACCEPT — the new render wins. Phase 1 form (`acceptTake`, Phase 3,
-    replaces it). Deletes the previous audio, whatever its extension, and
-    `.previous.segments.json` (unlink errors swallowed, as today). 'none' when
-    nothing was preserved. */
-export async function acceptPreviousAudio(audioRoot: string, slug: string): Promise<'deleted' | 'none'> {
-  const previous = findPreviousAudio(audioRoot, slug);
-  if (!previous) return 'none';
-  /* Delete both files — segments.json absence on its own isn't a fault. */
-  await unlink(previous.path).catch(() => {});
-  await unlink(previousPartPath(audioRoot, slug, 'segments')).catch(() => {});
-  return 'deleted';
-}
-
-/** REJECT — the prior render wins. Phase 1 form (`restoreTake`, Phase 3,
-    replaces it). Promotes the previous take over the live names, with the
-    previous take's real extension. 'none' when nothing was preserved; throws
-    when the audio rename fails (callers answer today's fixed 500).
-
-    Residuals kept exactly as today (Phase 3's `restoreTake` fixes them, H1 and
-    H2): the live take is deleted BEFORE the rename, and a failed segments
-    rename is swallowed. */
-export async function restorePreviousAudio(audioRoot: string, slug: string): Promise<'restored' | 'none'> {
-  const previous = findPreviousAudio(audioRoot, slug);
-  if (!previous) return 'none';
-
-  /* Delete the live render first so the previous → live rename doesn't race a
-     still-present current file. */
-  const currentLive = findChapterAudio(audioRoot, slug);
-  if (currentLive) await unlink(currentLive.path).catch(() => {});
-  const liveSegments = livePartPath(audioRoot, slug, 'segments');
-  if (existsSync(liveSegments)) await unlink(liveSegments).catch(() => {});
-
-  try {
-    await renameWithRetry(previous.path, liveAudioPath(audioRoot, slug, previous.ext));
-  } catch (err) {
-    console.error(`[take] failed to restore previous audio for ${slug}: ${(err as Error).message}`);
-    throw err;
-  }
-  const previousSegments = previousPartPath(audioRoot, slug, 'segments');
-  if (existsSync(previousSegments)) {
-    await renameWithRetry(previousSegments, liveSegments).catch(() => {});
-  }
-  return 'restored';
-}
-
 /* ------------------------------------------------------------------ *
  * Lazy migration, steps 1-3 (§6.1) and the quarantine (OD8)
  *
  * `reconcileSlug` (below) calls `migrateSlugFiles`, then runs the identity
- * (step 4) and the re-stamp (step 5). Step 6 belongs to Phase 3.
+ * (step 4) and the re-stamp (step 5), or, with no live audio, step 6
+ * (`settleNoLiveTake`).
  *
  * NO DECODE UNDER `book` (§4.4, R8-3): `decodeDurationSec` runs under the
  * caller's book-op only, never inside `updateStateAtDir` or `withBookLock`.
@@ -689,9 +637,11 @@ export async function migrateSlugFiles(handle: AnyBookHandle, slug: string): Pro
  * The per-slug take journal: the file layer (§5.A "Commit" step 3,
  * "Journal rules")
  *
- * `<slug>.take-journal.<jid>.json` in `audio/`. Phase 2's two per-slug
- * journals are `commit` and `replace` (the bundle overwrite: the commit's
- * shape with both local takes discarded). Any other `op` fails the schema.
+ * `<slug>.take-journal.<jid>.json` in `audio/`. The per-slug journals are
+ * `commit`, `replace` (the bundle overwrite: the commit's shape with both
+ * local takes discarded), `restore` (Reject, restore-unrecorded and R3-5's
+ * promotion) and `accept`. Any other `op` fails the schema, as does a phase
+ * of another op.
  * ------------------------------------------------------------------ */
 
 const TAKE_JOURNAL_OPS = ['commit', 'replace'] as const;
@@ -705,7 +655,16 @@ const TAKE_JOURNAL_PHASES = [
   'cleanup',
 ] as const;
 
+/** A commit or `replace` journal's phases. */
 export type TakeJournalPhase = (typeof TAKE_JOURNAL_PHASES)[number];
+
+const RESTORE_JOURNAL_PHASES = ['discard-live', 'promote', 'stamp', 'cleanup'] as const;
+
+export type RestoreTakeJournalPhase = (typeof RESTORE_JOURNAL_PHASES)[number];
+
+const ACCEPT_JOURNAL_PHASES = ['discard-prev', 'installed', 'record', 'cleanup'] as const;
+
+export type AcceptTakeJournalPhase = (typeof ACCEPT_JOURNAL_PHASES)[number];
 
 const TAKE_JOURNAL_ROLES = ['live', 'previous', 'staged'] as const;
 
@@ -779,6 +738,67 @@ export interface TakeJournal {
   undoDone?: TakeJournalUndoStep[];
 }
 
+/** Reject's and restore-unrecorded's journal, and R3-5's promotion's (§5.A
+    "Reject"): the previous take becomes the live one. */
+export interface RestoreTakeJournal {
+  op: 'restore';
+  /** The id in the journal's file name. */
+  jid: JournalId;
+  phase: RestoreTakeJournalPhase;
+  /** R3-5: there is no live take to discard, so no `discard-live` phase, and the
+      chapter's pending entry drop is owed. */
+  promotion: boolean;
+  chapter: { id: number; slug: string; uuid?: string };
+  liveTakeId: TakeId | null;
+  prevTakeId: TakeId | null;
+  parts: Record<'live' | 'previous', TakeJournalPart[]>;
+  /** The restored take's `synthesizedAt`. */
+  previousRenderedAt: string | null;
+  /** The decoded length of an unindexed previous take, so a replay stamps from
+      it and never decodes again. */
+  restoredDurationSec: number | null;
+  /** The previous take had no parseable segments file when the journal was
+      written (absent or unparseable): its stamp takes `duration` from
+      `restoredDurationSec`, and clears it when that is `null`. */
+  previousUnindexed?: true;
+  lost: TakeJournalLostPart[];
+  undoDone?: TakeJournalUndoStep[];
+}
+
+/** Accept's journal (§5.A "Accept"; E18): the previous take is discarded. */
+export interface AcceptTakeJournal {
+  op: 'accept';
+  /** The id in the journal's file name. */
+  jid: JournalId;
+  phase: AcceptTakeJournalPhase;
+  chapter: { id: number; slug: string; uuid?: string };
+  liveTakeId: TakeId | null;
+  prevTakeId: TakeId | null;
+  parts: Record<'previous', TakeJournalPart[]>;
+  /** The review entry being accepted, and the user's per-segment choice. */
+  revisionId: string;
+  selection: Record<string, 'A' | 'B'>;
+  lost: TakeJournalLostPart[];
+  undoDone?: TakeJournalUndoStep[];
+}
+
+/** Every per-slug journal, discriminated on `op`. `TakeJournal` is the
+    `commit` and `replace` member. */
+export type AnyTakeJournal = TakeJournal | RestoreTakeJournal | AcceptTakeJournal;
+
+/* Whether `journal` has the commit's shape. Exhaustive: a new `op` does not
+   compile until it is placed here. */
+function isCommitShaped(journal: AnyTakeJournal): journal is TakeJournal {
+  switch (journal.op) {
+    case 'commit':
+    case 'replace':
+      return true;
+    case 'restore':
+    case 'accept':
+      return false;
+  }
+}
+
 type Check = (value: unknown) => boolean;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -819,7 +839,16 @@ const isLostPart: Check = (v) =>
     undecided: (u) => u === undefined || u === true,
   })(v);
 
-const TAKE_JOURNAL_SCHEMA: Record<keyof TakeJournal, Check> = {
+const isJournalChapter: Check = hasShape({
+  id: Number.isInteger,
+  slug: isFileName,
+  uuid: (v) => v === undefined || typeof v === 'string',
+});
+const isUndoDone: Check = (v) => v === undefined || isListOf(isOneOf(TAKE_JOURNAL_UNDO_STEPS))(v);
+const isDurationOrNull: Check = (v) => v === null || (Number.isFinite(v) && (v as number) >= 0);
+const isSelection: Check = (v) => isObject(v) && Object.values(v).every(isOneOf(['A', 'B']));
+
+const COMMIT_JOURNAL_SCHEMA: Record<keyof TakeJournal, Check> = {
   op: isOneOf(TAKE_JOURNAL_OPS),
   jid: isTakeId,
   phase: isOneOf(TAKE_JOURNAL_PHASES),
@@ -832,11 +861,7 @@ const TAKE_JOURNAL_SCHEMA: Record<keyof TakeJournal, Check> = {
     previous: isListOf(isJournalPart),
     staged: isListOf(isJournalPart),
   }),
-  chapter: hasShape({
-    id: Number.isInteger,
-    slug: isFileName,
-    uuid: (v) => v === undefined || typeof v === 'string',
-  }),
+  chapter: isJournalChapter,
   clearGenerationState: (v) => v === true,
   review: (v) =>
     v === undefined || v === null || hasShape({ characterId: isString, triggeredBy: isString })(v),
@@ -855,13 +880,53 @@ const TAKE_JOURNAL_SCHEMA: Record<keyof TakeJournal, Check> = {
     hasShape({ jid: isTakeId, discards: isListOf(isFileName), dropEntry: isBoolean }),
   ),
   lost: isListOf(isLostPart),
-  undoDone: (v) => v === undefined || isListOf(isOneOf(TAKE_JOURNAL_UNDO_STEPS))(v),
+  undoDone: isUndoDone,
+};
+
+const RESTORE_JOURNAL_SCHEMA: Record<keyof RestoreTakeJournal, Check> = {
+  op: isOneOf(['restore']),
+  jid: isTakeId,
+  phase: isOneOf(RESTORE_JOURNAL_PHASES),
+  promotion: isBoolean,
+  chapter: isJournalChapter,
+  liveTakeId: isStringOrNull,
+  prevTakeId: isStringOrNull,
+  parts: hasShape({ live: isListOf(isJournalPart), previous: isListOf(isJournalPart) }),
+  previousRenderedAt: isStringOrNull,
+  restoredDurationSec: isDurationOrNull,
+  previousUnindexed: (v) => v === undefined || v === true,
+  lost: isListOf(isLostPart),
+  undoDone: isUndoDone,
+};
+
+const ACCEPT_JOURNAL_SCHEMA: Record<keyof AcceptTakeJournal, Check> = {
+  op: isOneOf(['accept']),
+  jid: isTakeId,
+  phase: isOneOf(ACCEPT_JOURNAL_PHASES),
+  chapter: isJournalChapter,
+  liveTakeId: isStringOrNull,
+  prevTakeId: isStringOrNull,
+  parts: hasShape({ previous: isListOf(isJournalPart) }),
+  revisionId: isString,
+  selection: isSelection,
+  lost: isListOf(isLostPart),
+  undoDone: isUndoDone,
+};
+
+const TAKE_JOURNAL_SCHEMAS: Record<AnyTakeJournal['op'], Record<string, Check>> = {
+  commit: COMMIT_JOURNAL_SCHEMA,
+  replace: COMMIT_JOURNAL_SCHEMA,
+  restore: RESTORE_JOURNAL_SCHEMA,
+  accept: ACCEPT_JOURNAL_SCHEMA,
 };
 
 /* Why `value` is not a take journal, or `null` when it is one. */
 function takeJournalSchemaError(value: unknown): string | null {
   if (!isObject(value)) return 'not a JSON object';
-  const bad = Object.entries(TAKE_JOURNAL_SCHEMA).find(([key, check]) => !check(value[key]));
+  const { op } = value;
+  if (typeof op !== 'string' || !Object.hasOwn(TAKE_JOURNAL_SCHEMAS, op)) return 'invalid or missing "op"';
+  const schema = TAKE_JOURNAL_SCHEMAS[op as AnyTakeJournal['op']];
+  const bad = Object.entries(schema).find(([key, check]) => !check(value[key]));
   return bad ? `invalid or missing "${bad[0]}"` : null;
 }
 
@@ -872,7 +937,7 @@ function takeJournalSchemaError(value: unknown): string | null {
 export async function writeTakeJournal(
   handle: AnyBookHandle,
   slug: string,
-  journal: TakeJournal,
+  journal: AnyTakeJournal,
 ): Promise<string> {
   assertHeld(handle, 'writeTakeJournal');
   const invalid =
@@ -885,7 +950,7 @@ export async function writeTakeJournal(
 }
 
 export type TakeJournalRead =
-  | { kind: 'ok'; journal: TakeJournal }
+  | { kind: 'ok'; journal: AnyTakeJournal }
   | { kind: 'unparseable'; reason: string };
 
 /** Read one journal, keeping "unreadable" apart from "unparseable" (R6-3,
@@ -906,7 +971,7 @@ export async function readTakeJournal(path: string): Promise<TakeJournalRead> {
   }
   const invalid = takeJournalSchemaError(value);
   if (invalid) return { kind: 'unparseable', reason: invalid };
-  const journal = value as TakeJournal;
+  const journal = value as AnyTakeJournal;
   const named = parseTakeJournalName(basename(path));
   if (named && (named.jid !== journal.jid || named.slug !== journal.chapter.slug)) {
     return { kind: 'unparseable', reason: 'the file name disagrees with "jid" or "chapter.slug"' };
@@ -1240,8 +1305,11 @@ async function segmentsDescribeLiveAudio(
 
 /** Bring one chapter slug's take up to the current model, under the caller's
     book-op (the handle is asserted first): `replaySlugJournals` first, then
-    `sweepSlug`, `migrateSlugFiles` (steps 1-3), `ensureTakeIdentity` (step 4)
-    and the `state.json` re-stamp (step 5). The sweep runs before the migration,
+    `sweepSlug`, `migrateSlugFiles` (steps 1-3), `ensureTakeIdentity` (step 4),
+    then the `state.json` re-stamp (step 5) or, with no live audio, step 6
+    (`settleNoLiveTake`: R3-5's promotion). `promote: false` skips step 6 and
+    leaves that shape as it is; Phase 4's `dropAllTakes` passes it, every other
+    entry point takes the default. The sweep runs before the migration,
     so an orphan previous segments file is gone before a live file can be made
     previous beside it.
 
@@ -1263,18 +1331,24 @@ async function segmentsDescribeLiveAudio(
     re-stamp is skipped, so `state.json` keeps describing the take that is on
     disk (finalize can die between writing its segments and its audio rename).
     A caller about to REPLACE the live take (Reject, restore-unrecorded) passes
-    `restamp: false`: Phase 1 restores without stamping (Phase 3's
-    `restoreTake` stamps the restored take), and a stamp from the take that
-    request deletes would describe a take that is no longer there.
+    `restamp: false`: `restoreTake` stamps the restored take, and a stamp from
+    the take that request discards is wasted work. Step 6 is
+    not a re-stamp: its promotion stamps the take it restores either way.
 
     A failed step-5 `state.json` write is logged and swallowed (spec State-write
     table); every other error propagates: the route entry points curate them,
-    the fsck logs them. */
+    the fsck logs them.
+
+    Answers `{ promoted, restored }`. `promoted`: step 6's promotion restored the
+    previous take. `restored`: that, or the replay rolled a restore journal
+    forward (a Reject whose stamp parked, retried). An entry point that was about
+    to restore the previous take itself (Reject, restore-unrecorded) then has
+    nothing left to restore, and reports the restore that happened. */
 export async function reconcileSlug(
   handle: AnyBookHandle,
   slug: string,
-  opts: { restamp?: boolean; migrate?: boolean; listing?: TakeJournalListing } = {},
-): Promise<void> {
+  opts: { restamp?: boolean; migrate?: boolean; promote?: boolean; listing?: TakeJournalListing } = {},
+): Promise<{ promoted: boolean; restored: boolean }> {
   assertHeld(handle, 'reconcileSlug');
   let listing = opts.listing ?? (await listTakeJournals(handle));
   let replayed = await replaySlugJournals(handle, slug, listing);
@@ -1285,31 +1359,81 @@ export async function reconcileSlug(
     replayed = await replaySlugJournals(handle, slug, listing);
   }
   if (replayed.result === 'parked') throw replayed.error;
-  if (opts.migrate === false) return;
+  const replayedRestore = replayed.result === 'rolled-forward' && replayed.restored === true;
+  if (opts.migrate === false) return { promoted: false, restored: replayedRestore };
   await sweepSlug(handle, slug, listing);
-  await migrateAndRestamp(handle, slug, opts.restamp !== false, ensureTakeIdentity);
+  const promoted = await migrateAndRestamp(
+    handle,
+    slug,
+    opts.restamp !== false,
+    ensureTakeIdentity,
+    opts.promote !== false,
+  );
+  return { promoted, restored: promoted || replayedRestore };
 }
 
-/* `reconcileSlug` after its replay: §6.1 steps 1-5. `identity` is step 4,
-   which commit step 0 runs without letting it fail the commit. */
+/* §6.1 step 6, R3-5's promotion (§4.2), for a slug with no live audio and a
+   previous take: the orphan live sidecars are quarantined, never renamed onto,
+   and then the previous take, the only copy, is promoted by a journalled
+   `restoreTake`. An excluded chapter's previous take is quarantined instead
+   (OD6). A slug a journal names is left untouched. A slug `state.json` does not
+   list keeps its previous take: nothing says whether it is excluded. With no
+   previous take the orphan live sidecars are still quarantined (§4.2: the
+   chapter reads unrendered), and nothing else moves. `true` when the previous
+   take was promoted. */
+async function settleNoLiveTake(handle: AnyBookHandle, slug: string): Promise<boolean> {
+  const root = audioDir(handle.bookDir);
+  /* A book with no audio folder has no takes, and no journal, to settle. */
+  if (!existsSync(root)) return false;
+  /* On disk: commit step 0 gets here past a journal it is about to supersede. */
+  if ((await readdir(root)).some((name) => namesSlugJournal(name, slug))) return false;
+  const pathsOf = async (role: 'live' | 'previous') =>
+    (await probeSlugParts(root, slug, role)).map((ref) => slugPartPath(root, slug, role, ref));
+  if (findPreviousAudio(root, slug) === null) {
+    const stray = await pathsOf('live');
+    if (stray.length > 0) {
+      await quarantineToOrphaned(handle, stray, `step 6: ${slug} has live sidecars and no live audio`);
+    }
+    return false;
+  }
+  /* Read before anything moves: an unreadable state moves nothing. */
+  const state = await readBookStateOrThrow(handle.bookDir);
+  const chapter = state?.chapters.find((c) => c.slug === slug);
+  const orphans = await pathsOf('live');
+  if (orphans.length > 0) {
+    await quarantineToOrphaned(handle, orphans, `step 6: ${slug} has live sidecars and no live audio`);
+  }
+  if (!chapter) return false;
+  if (chapter.excluded) {
+    await quarantineToOrphaned(handle, await pathsOf('previous'), `step 6: ${slug} is excluded`);
+    return false;
+  }
+  return (await restoreTake(handle, slug, { promotion: true })) === 'restored';
+}
+
+/* `reconcileSlug` after its replay: §6.1 steps 1-6. `identity` is step 4,
+   which commit step 0 runs without letting it fail the commit. `true` when
+   step 6 promoted the previous take. */
 async function migrateAndRestamp(
   handle: AnyBookHandle,
   slug: string,
   restamp: boolean,
   identity: typeof ensureTakeIdentity,
-): Promise<void> {
+  promote = true,
+): Promise<boolean> {
   await migrateSlugFiles(handle, slug);
   const root = audioDir(handle.bookDir);
   let verified: { identity: string; legacy: boolean } | null = null;
   if (restamp && chapterAudioExists(root, slug)) {
     verified = await segmentsDescribeLiveAudio(handle, root, slug);
-    if (!verified) return;
+    if (!verified) return false;
   }
   await identity(handle, slug, {
     mirrorState: restamp,
     ...(verified ? { onlyIfIdentity: verified.identity } : {}),
   });
-  if (!restamp || !chapterAudioExists(root, slug)) return;
+  if (!chapterAudioExists(root, slug)) return promote ? settleNoLiveTake(handle, slug) : false;
+  if (!restamp) return false;
   try {
     await updateHandleState(handle, async (state) => {
       const idx = state.chapters.findIndex((c) => c.slug === slug);
@@ -1344,6 +1468,7 @@ async function migrateAndRestamp(
        failure above still throws. */
     console.warn(`[take] state.json re-stamp failed for ${slug}:`, err);
   }
+  return false;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1370,8 +1495,17 @@ export async function applyReview(input: {
   review: TakeReviewRequest;
   /** `null`: nothing became previous, so there is nothing to review.
       `renderedAt` is what state.json's `audioRenderedAt` carries for the new
-      take. */
-  entry: { id: string; oldDuration: string; newDuration: string; renderedAt: string } | null;
+      take; the take ids and the previous take's time are the commit journal's
+      (E6). */
+  entry: {
+    id: string;
+    oldDuration: string;
+    newDuration: string;
+    renderedAt: string;
+    takeId?: string;
+    previousTakeId?: string | null;
+    previousRenderedAt?: string | null;
+  } | null;
   /** The store's chapter list, read inside the swallow. */
   chapters: () => readonly ChapterRef[] | Promise<readonly ChapterRef[]>;
 }): Promise<ReviewOutcome | undefined> {
@@ -1397,6 +1531,9 @@ export async function applyReview(input: {
            entry act on whichever chapter later inherits the id. */
         ...(chapter.uuid ? { chapterUuid: chapter.uuid } : {}),
         renderedAt: entry.renderedAt,
+        takeId: entry.takeId,
+        previousTakeId: entry.previousTakeId,
+        previousRenderedAt: entry.previousRenderedAt,
       });
       return 'recorded';
     }
@@ -1669,7 +1806,9 @@ async function openCommit(
   if (opts.signal.aborted) throw new DOMException('commitTake aborted', 'AbortError');
   /* Step 2 (OD2). */
   const liveSegments = await readJsonTolerant<TakeSegmentsView>(livePartPath(root, slug, 'segments'));
-  if (opts.base !== undefined && takeIdOf(liveSegments) !== opts.base) return null;
+  /* Segments do not make a take live (§4.2): a base with no live audio has gone,
+     whatever segments a superseded journal kept step 0 from quarantining. */
+  if (opts.base !== undefined && (!chapterAudioExists(root, slug) || takeIdOf(liveSegments) !== opts.base)) return null;
   const resynthesized = partial ? resynthesizedSet(staged, stagedSegmentList(staged).length) : null;
 
   /* Step 3. `state.json` is read before the stamp: `oldDuration` is the take's
@@ -1687,16 +1826,18 @@ async function openCommit(
   const prevTakeId = hasPrevious ? takeIdOf(previousSegments) : null;
   /* R3-1, a full render only: another render committed meanwhile, and the
      previous take is the user's pre-render audio. */
-  const committedMeanwhile =
-    !partial &&
-    hasPrevious &&
-    isTakeId(opts.startTakeId) &&
-    liveTakeId !== opts.startTakeId &&
-    prevTakeId === opts.startTakeId;
-  /* Interim only-copy rule: with no live take the previous one is the only
-     copy. Phase 3 (#4321) removes this. */
+  /* The only copy (owner decision 2026-12-05, PR #5220): with no live audio, a
+     previous take is the chapter's only audio and is never discarded. Step 0's
+     promotion normally moves it live first; it does not while a superseded
+     journal still names the slug. The new take then lands beside it. */
   const onlyCopy = !hasLive && hasPrevious;
-  const keepPrevious = committedMeanwhile || onlyCopy;
+  const keepPrevious =
+    onlyCopy ||
+    (!partial &&
+      hasPrevious &&
+      isTakeId(opts.startTakeId) &&
+      liveTakeId !== opts.startTakeId &&
+      prevTakeId === opts.startTakeId);
   const preserved = hasLive && !keepPrevious;
   /* E6: the entry's stamps describe whichever take ends up previous. */
   const becomesPrevious = preserved
@@ -1750,6 +1891,16 @@ async function moveRefusing(from: string, to: string, done: Move[]): Promise<voi
   if (existsSync(to)) throw new Error(`[take] rename target already exists: ${basename(to)}`);
   await renameWithRetry(from, to);
   done.push({ from, to });
+}
+
+/* A forward rename of a restore or an accept: the OS refusing it is a move-step
+   failure (`take_repair_pending`), not a record step to retry. */
+async function moveStep(slug: string, from: string, to: string, done: Move[]): Promise<void> {
+  try {
+    await moveRefusing(from, to, done);
+  } catch (err) {
+    throw new TakeMoveStepError(slug, err);
+  }
 }
 
 interface CommitMoves {
@@ -1995,7 +2146,7 @@ async function recordInstalledTake(
           id: `revision:${chapter.id}:${journal.newTakeId}`,
           oldDuration: journal.oldDuration,
           newDuration: journal.newDuration,
-          renderedAt: entry.renderedAt,
+          ...entry,
         }
       : null,
     chapters,
@@ -2008,11 +2159,13 @@ async function pathsStartingWith(root: string, prefix: string): Promise<string[]
   return (await readdir(root)).filter((name) => name.startsWith(prefix)).map((name) => join(root, name));
 }
 
-/* Step 8. The journal goes LAST: only after step 7 recorded the take, with its own
-   discards and every superseded journal gone. `true` when it is gone. */
-async function cleanUpCommit(
+/* Step 8, and the `cleanup` phase of a restore or accept replay. The journal goes
+   LAST: only after the record step (step 7; a restore's stamp, and a promotion's
+   entry drop) succeeded, with its own discards and every superseded journal gone.
+   `true` when it is gone. */
+async function cleanUpJournal(
   handle: AnyBookHandle,
-  journal: TakeJournal,
+  journal: AnyTakeJournal,
   journalPath: string,
   recorded: boolean,
   park: (err: unknown) => void,
@@ -2038,7 +2191,7 @@ async function cleanUpCommit(
   /* Oldest first, stopping at the first failure (R10-3): no journal is unlinked
      while it names one that is still present. */
   let chainGone = true;
-  for (const old of journal.supersedes) {
+  for (const old of isCommitShaped(journal) ? journal.supersedes : []) {
     try {
       const [failure] = await unlinkEach(old.discards.map((name) => join(root, name)));
       if (failure) throw failure;
@@ -2074,7 +2227,7 @@ async function finishInstalledTake(
     parked.push(err);
   };
   const { recorded, reviewOutcome } = await recordInstalledTake(handle, journal, park);
-  const gone = await cleanUpCommit(handle, journal, journalPath, recorded, park);
+  const gone = await cleanUpJournal(handle, journal, journalPath, recorded, park);
   return { reviewOutcome, gone, parked };
 }
 
@@ -2230,11 +2383,442 @@ export async function takeCommitted(
   const { journals } = await listTakeJournals(handle);
   for (const { path } of journals.get(slug) ?? []) {
     const read = await readTakeJournal(path);
-    if (read.kind === 'ok' && read.journal.newTakeId === newTakeId && isCommittedPhase(read.journal.phase)) {
-      return true;
-    }
+    if (read.kind !== 'ok' || !isCommitShaped(read.journal)) continue;
+    if (read.journal.newTakeId === newTakeId && isCommittedPhase(read.journal.phase)) return true;
   }
   return false;
+}
+
+/* ------------------------------------------------------------------ *
+ * Scoring (§5.A "Scoring"; F23, R3-3, R4-6, R5-3): the score pass's reads of a
+ * take's identity and its writes. A scoring job holds no book-op; its caller
+ * opens one short span per call here.
+ * ------------------------------------------------------------------ */
+
+/** A chapter's live embeddings with the take id stored beside them, from ONE read:
+    a second read for the id could come from another take. Null when absent. */
+export async function readScoringEmbeddings(
+  path: string,
+): Promise<{ takeId: string | null; rows: EmbeddingRow[] } | null> {
+  let raw: string;
+  try {
+    raw = await readFile(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+    throw err;
+  }
+  const stored = JSON.parse(raw) as {
+    takeId?: unknown;
+    rows: Array<Omit<EmbeddingRow, 'vec'> & { vec: string }>;
+  };
+  return {
+    takeId: takeIdOf(stored),
+    rows: stored.rows.map((r) => {
+      const buf = Buffer.from(r.vec, 'base64');
+      return {
+        characterId: r.characterId,
+        sentenceIds: r.sentenceIds,
+        vec: new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4),
+      };
+    }),
+  };
+}
+
+/* The slugs a journal names in this span's listing (R5-3): scoring leaves them
+   alone, and logs each once per span. */
+async function journalledSlugs(handle: AnyBookHandle, slugs: readonly string[]): Promise<Set<string>> {
+  const { journals } = await listTakeJournals(handle);
+  const named = new Set(slugs.filter((slug) => journals.has(slug)));
+  for (const slug of named) console.warn(`[take] ${slug}: a take journal names it; scoring skips it`);
+  return named;
+}
+
+/** The score pass's pre-read step: mint the identity of every chapter's takes, so the
+    pass reads embeddings and segments that already carry ids. A slug a journal
+    names is skipped. A chapter whose mint fails is logged and left, like commit
+    step 0's (R8-2): the pass then scores it with null ids, and one chapter never
+    fails the whole book's pass. */
+export async function ensureScoringIdentity(
+  handle: AnyBookHandle,
+  slugs: readonly string[],
+): Promise<void> {
+  assertHeld(handle, 'ensureScoringIdentity');
+  const named = await journalledSlugs(handle, slugs);
+  for (const slug of slugs) {
+    if (named.has(slug)) continue;
+    try {
+      await ensureTakeIdentity(handle, slug);
+    } catch (err) {
+      console.warn(`[take] ${slug}: take id not minted before scoring:`, err);
+    }
+  }
+}
+
+export interface ScoringWrite {
+  slug: string;
+  /** The id of the take the write describes; null for segments that carried none. */
+  scoredTakeId: string | null;
+  /** One character's rows for the chapter, replacing that character's earlier ones. */
+  verdicts?: { characterId: string; rows: VerdictRow[] };
+  /** Stamp the chapter's "attempted" marker (#1436). */
+  attempted?: true;
+}
+
+export interface ScoringCommitResult {
+  written: string[];
+  /** The live take is no longer the scored one; nothing was written. */
+  mismatched: string[];
+  /** A journal names the slug; nothing was written, and no re-run is asked for. */
+  skippedJournal: string[];
+}
+
+/** The one writer of scoring's verdict rows and attempted markers. A chapter is
+    written only while its live segments still carry `scoredTakeId`. The verdict
+    file stays a bare array (R4-6). */
+export async function commitScoring(
+  handle: AnyBookHandle,
+  writes: readonly ScoringWrite[],
+): Promise<ScoringCommitResult> {
+  assertHeld(handle, 'commitScoring');
+  const named = await journalledSlugs(handle, writes.map((w) => w.slug));
+  const root = audioDir(handle.bookDir);
+  const result: ScoringCommitResult = { written: [], mismatched: [], skippedJournal: [] };
+  for (const { slug, scoredTakeId, verdicts, attempted } of writes) {
+    if (named.has(slug)) {
+      result.skippedJournal.push(slug);
+      continue;
+    }
+    const live = await readJsonTolerant<{ takeId?: unknown }>(livePartPath(root, slug, 'segments'));
+    if (takeIdOf(live) !== scoredTakeId) {
+      console.warn(`[take] ${slug}: the take changed while it was being scored; nothing written`);
+      result.mismatched.push(slug);
+      continue;
+    }
+    if (attempted) await writeAttempted(attemptedPath(root, slug));
+    if (verdicts) {
+      await mergeVerdictRows(livePartPath(root, slug, 'verdicts'), verdicts.characterId, verdicts.rows);
+    }
+    result.written.push(slug);
+  }
+  return result;
+}
+
+/* ------------------------------------------------------------------ *
+ * Reject (§5.A "Reject"): the previous take becomes the live one
+ * ------------------------------------------------------------------ */
+
+/* The decoded length of a previous take that has no segments file, for the
+   journal (R7-7): the stamp of such a take has nothing else to take `duration`
+   from. `null` for an indexed take, which is not decoded, and for a failed
+   decode, which clears `duration`. Never called while `book` is held (R8-3). */
+async function unindexedPreviousSec(
+  slug: string,
+  audioPath: string,
+  previousSegments: TakeSegmentsView | null,
+): Promise<number | null> {
+  /* An unparseable segments file leaves `previousSegments` null: unindexed too. */
+  if (previousSegments) return null;
+  const seconds = await decodeDurationSec(audioPath);
+  if (seconds === null) {
+    console.warn(`[take] ${slug}: the previous take could not be decoded; its duration will be cleared`);
+  }
+  return seconds;
+}
+
+/* A restore that failed before `promote` finished: undo this span's renames,
+   then unlink the journal. The promoted parts go back first, with the journal
+   still at `promote`, so one that cannot leaves the live take wholly discarded
+   and a replay finishes the restore. Only then is `discard-live` journalled
+   again, so a live part that cannot come back leaves a journal a replay rolls
+   back. */
+async function rollBackRestore(
+  handle: AnyBookHandle,
+  journal: RestoreTakeJournal,
+  journalPath: string,
+  discarded: readonly Move[],
+  promoted: readonly Move[],
+): Promise<void> {
+  for (const { from, to } of [...promoted].reverse()) await moveRefusing(to, from, []);
+  if (discarded.length > 0 && journal.phase !== 'discard-live') {
+    journal.phase = 'discard-live';
+    await writeTakeJournal(handle, journal.chapter.slug, journal);
+  }
+  for (const { from, to } of [...discarded].reverse()) await moveRefusing(to, from, []);
+  await unlinkTakeJournal(handle, journalPath);
+}
+
+/** REJECT — the previous take wins (§5.A "Reject"), inside the caller's
+    `withBookOp` span, over a slug the caller has settled (`reconcileSlug`).
+    Journalled: `discard-live` -> `promote` -> `stamp` -> `cleanup`. `state.json`
+    is stamped from the restored take. A previous take with no segments file is
+    full-decoded first, under no `book` lock.
+
+    `promotion: true` (R3-5): the chapter has no live audio, so there is no
+    `discard-live` phase and no live part is moved; live audio is refused. After
+    the stamp the chapter's pending A/B entry is dropped (`dropEntry`, R6-8).
+
+    'none' when there is no previous take. A failure before `promote` has
+    finished rolls back and throws; a rollback that cannot finish leaves the
+    journal for the next `reconcileSlug` and throws the original error. From
+    then on the take is restored (`onRestored` is called): a failed stamp, drop
+    or unlink is parked, the remaining steps run, and the first parked error is
+    thrown. A failed stamp or drop keeps the journal at `stamp`. */
+/* Lock order: book-op -> book -> state-json (the stamp), then book-op -> revisions (a promotion's dropEntry); never nested. */
+export async function restoreTake(
+  handle: AnyBookHandle,
+  slug: string,
+  { promotion, onRestored }: { promotion: boolean; onRestored?: () => void },
+): Promise<'restored' | 'none'> {
+  assertHeld(handle, 'restoreTake');
+  const root = audioDir(handle.bookDir);
+  const previous = findPreviousAudio(root, slug);
+  if (!previous) return 'none';
+  const hasLive = chapterAudioExists(root, slug);
+  if (promotion && hasLive) throw new Error(`[take] ${slug}: a promotion over live audio is refused`);
+
+  const state = await readBookStateOrThrow(handle.bookDir);
+  const chapter = state?.chapters.find((c) => c.slug === slug) as { id: number; uuid?: string } | undefined;
+  if (!chapter) throw new Error(`[take] state.json names no chapter for ${slug}`);
+  const liveSegments = await readJsonTolerant<TakeSegmentsView>(livePartPath(root, slug, 'segments'));
+  const previousSegments = await readJsonTolerant<TakeSegmentsView>(previousPartPath(root, slug, 'segments'));
+
+  const journal: RestoreTakeJournal = {
+    op: 'restore',
+    jid: mintJournalId(),
+    phase: promotion ? 'promote' : 'discard-live',
+    promotion,
+    chapter: { id: chapter.id, slug, ...(chapter.uuid ? { uuid: chapter.uuid } : {}) },
+    liveTakeId: hasLive ? takeIdOf(liveSegments) : null,
+    prevTakeId: takeIdOf(previousSegments),
+    parts: {
+      /* Every live audio file: a second one would stay live beside the restored take. */
+      live: promotion ? [] : await probeSlugParts(root, slug, 'live', { everyLiveAudio: true }),
+      previous: await probeSlugParts(root, slug, 'previous'),
+    },
+    previousRenderedAt: previousSegments?.synthesizedAt ?? null,
+    restoredDurationSec: await unindexedPreviousSec(slug, previous.path, previousSegments),
+    ...(previousSegments ? {} : { previousUnindexed: true as const }),
+    lost: [],
+  };
+  const journalPath = await writeTakeJournal(handle, slug, journal);
+
+  const discarded: Move[] = [];
+  const promoted: Move[] = [];
+  try {
+    /* `parts.live` and `parts.previous` list the audio first (E15). */
+    for (const ref of journal.parts.live) {
+      await moveStep(
+        slug,
+        slugPartPath(root, slug, 'live', ref),
+        discardPath(root, slug, journal.jid, 'live', partSuffix(ref)),
+        discarded,
+      );
+    }
+    if (!promotion) {
+      journal.phase = 'promote';
+      await writeTakeJournal(handle, slug, journal);
+    }
+    for (const ref of journal.parts.previous) {
+      await moveStep(
+        slug,
+        slugPartPath(root, slug, 'previous', ref),
+        slugPartPath(root, slug, 'live', ref),
+        promoted,
+      );
+    }
+    journal.phase = 'stamp';
+    await writeTakeJournal(handle, slug, journal);
+  } catch (err) {
+    /* The phase in memory may be ahead of the one on disk. */
+    if (journal.phase === 'stamp') journal.phase = 'promote';
+    try {
+      await rollBackRestore(handle, journal, journalPath, discarded, promoted);
+    } catch (rollbackErr) {
+      console.error(`[take] ${slug}: rollback failed; the journal is left for the next reconcile:`, rollbackErr);
+    }
+    throw err;
+  }
+
+  onRestored?.();
+  const { parked } = await finishRestoredTake(handle, journal, journalPath);
+  if (parked.length > 0) throw parked[0];
+  return 'restored';
+}
+
+/* ------------------------------------------------------------------ *
+ * Accept and Reject (§5.A): the live-token tables and the accept journal
+ * ------------------------------------------------------------------ */
+
+/* Which of the entry's two takes is live, by the LIVE SEGMENTS, never by
+   `state.json`'s `audioTakeId` mirror (E6). Owner decision 2026-12-04 (#4321):
+   an entry with no `takeId` is matched by time, and one with no stamps at all is
+   the B row. A time matches only when both sides are present (R9-4, R10-4). */
+function liveRowOf(entry: StoredRevision, live: TakeSegmentsView | null): 'B' | 'A' | 'other' {
+  const liveTakeId = takeIdOf(live);
+  const isLiveTime = (time: string | null | undefined): boolean =>
+    typeof time === 'string' && live?.synthesizedAt === time;
+  if (entry.takeId === undefined) {
+    if (entry.renderedAt === undefined || isLiveTime(entry.renderedAt)) return 'B';
+  } else if (liveTakeId === entry.takeId) {
+    return 'B';
+  }
+  const isA =
+    typeof entry.previousTakeId === 'string'
+      ? liveTakeId === entry.previousTakeId
+      : isLiveTime(entry.previousRenderedAt);
+  return isA ? 'A' : 'other';
+}
+
+/* The chapter `slug` names, and which of the entry's takes it has live. */
+async function liveTakeOfEntry(handle: AnyBookHandle, slug: string, entry: StoredRevision) {
+  const { bookDir } = handle;
+  const root = audioDir(bookDir);
+  const state = await readBookStateOrThrow(bookDir);
+  const found = state?.chapters.find((c) => c.slug === slug) as { id: number; uuid?: string } | undefined;
+  if (!found) throw new Error(`[take] state.json names no chapter for ${slug}`);
+  const chapter = { id: found.id, slug, ...(found.uuid ? { uuid: found.uuid } : {}) };
+  /* Segments do not make a take live (§4.2). */
+  const liveSegments = chapterAudioExists(root, slug)
+    ? await readJsonTolerant<TakeSegmentsView>(livePartPath(root, slug, 'segments'))
+    : null;
+  return {
+    chapter,
+    chapters: () => chapterRefs(bookDir, chapter),
+    liveSegments,
+    row: liveRowOf(entry, liveSegments),
+  };
+}
+
+/** `rejected`: recorded. `none`: there is no previous take to restore.
+    `gone`: the entry names neither the live take nor anything still pending.
+    `restore-failed`: the audio step threw before the previous take was live.
+    `file` is `revisions.json` after. */
+export type RejectTakeResult =
+  | { kind: 'rejected' | 'none' | 'gone'; file: RevisionsFile }
+  | { kind: 'restore-failed'; error: unknown };
+
+/** REJECT — the previous take wins (§5.A "Reject", "Retry recognition"), inside
+    the caller's `withBookOp` span, over a slug the caller has settled
+    (`reconcileSlug`). `entry` is the pending entry as read BEFORE that.
+    `restored`: that settling restored the previous take (step 6's promotion, or
+    a restore journal its replay rolled forward), so the B row has nothing left to
+    restore and records `rejected` for the restore that happened. The B
+    row runs `restoreTake` and then records `rejected`; the A row only records,
+    its audio step having run already (H17); any other live take moves and
+    records nothing. A restore that failed after the previous take became live
+    (a parked stamp error) and a failed record both throw with nothing recorded:
+    the retry takes the A row. */
+export async function rejectTake(
+  handle: AnyBookHandle,
+  slug: string,
+  entry: StoredRevision,
+  { restored: restoredAtEntry = false }: { restored?: boolean } = {},
+): Promise<RejectTakeResult> {
+  assertHeld(handle, 'rejectTake');
+  const { bookDir } = handle;
+  const { chapters, row } = await liveTakeOfEntry(handle, slug, entry);
+  const unrecorded = async (kind: 'none' | 'gone'): Promise<RejectTakeResult> => ({
+    kind,
+    file: await readRevisions(bookDir, await chapters()),
+  });
+  if (row === 'other') return unrecorded('gone');
+  if (row === 'B') {
+    let restored = false;
+    try {
+      const outcome = await restoreTake(handle, slug, { promotion: false, onRestored: () => (restored = true) });
+      if (outcome === 'none' && !restoredAtEntry) return unrecorded('none');
+    } catch (error) {
+      if (restored) throw error;
+      return { kind: 'restore-failed', error };
+    }
+  }
+  const commit = await commitRevisionOp(bookDir, await chapters(), 'reject', entry.id);
+  if (commit.kind === 'gone') {
+    console.warn(`[take] ${slug}: reject ${entry.id} was not recorded; the entry is gone`);
+  }
+  return { kind: commit.kind === 'gone' ? 'gone' : 'rejected', file: commit.file };
+}
+
+/** `accepted`: recorded. `converged`: a reject's audio step had already run, so
+    `rejected` is recorded instead. `gone`: the entry names neither the live take
+    (it is kept) nor anything still pending. `file` is `revisions.json` after. */
+export type AcceptTakeResult = { kind: 'accepted' | 'converged' | 'gone'; file: RevisionsFile };
+
+/** ACCEPT — the new take wins (§5.A "Accept"), inside the caller's `withBookOp`
+    span, over a slug the caller has settled (`reconcileSlug`). `entry` is the
+    pending entry as read BEFORE that: a promotion at entry hides a
+    client-written one, and it is still accepted (owner decision 2026-12-04).
+
+    The B row is journalled, also with no previous part to discard:
+    `discard-prev` -> `installed` -> the `accepted` record, which is the only
+    accept write -> `cleanup`. No take field changes (D1). A failure before
+    `installed` moves the parts back and throws; a rollback that cannot finish
+    leaves the journal for the next `reconcileSlug`. A failed record throws with
+    nothing unlinked, and the replay records it (E12). A failed cleanup is thrown
+    after the record, with the journal kept. */
+/* Lock order: book-op -> revisions (the record); no state.json write; revisions is never nested with book or state-json. */
+export async function acceptTake(
+  handle: AnyBookHandle,
+  slug: string,
+  entry: StoredRevision,
+  { revisionId, selection }: { revisionId: string; selection: Selection },
+): Promise<AcceptTakeResult> {
+  assertHeld(handle, 'acceptTake');
+  const { bookDir } = handle;
+  const root = audioDir(bookDir);
+  const { chapter, chapters, liveSegments, row } = await liveTakeOfEntry(handle, slug, entry);
+  if (row === 'other') return { kind: 'gone', file: await readRevisions(bookDir, await chapters()) };
+  if (row === 'A') {
+    const commit = await commitRevisionOp(bookDir, await chapters(), 'reject', revisionId);
+    return { kind: commit.kind === 'gone' ? 'gone' : 'converged', file: commit.file };
+  }
+
+  const previousSegments = await readJsonTolerant<TakeSegmentsView>(previousPartPath(root, slug, 'segments'));
+  const journal: AcceptTakeJournal = {
+    op: 'accept',
+    jid: mintJournalId(),
+    phase: 'discard-prev',
+    chapter,
+    liveTakeId: takeIdOf(liveSegments),
+    prevTakeId: takeIdOf(previousSegments),
+    /* Audio first (E18). */
+    parts: { previous: await probeSlugParts(root, slug, 'previous') },
+    revisionId,
+    selection,
+    lost: [],
+  };
+  const journalPath = await writeTakeJournal(handle, slug, journal);
+
+  const discarded: Move[] = [];
+  try {
+    for (const ref of journal.parts.previous) {
+      await moveStep(
+        slug,
+        slugPartPath(root, slug, 'previous', ref),
+        discardPath(root, slug, journal.jid, 'prev', partSuffix(ref)),
+        discarded,
+      );
+    }
+    journal.phase = 'installed';
+    await writeTakeJournal(handle, slug, journal);
+  } catch (err) {
+    try {
+      for (const { from, to } of [...discarded].reverse()) await moveRefusing(to, from, []);
+      await unlinkTakeJournal(handle, journalPath);
+    } catch (rollbackErr) {
+      console.error(`[take] ${slug}: rollback failed; the journal is left for the next reconcile:`, rollbackErr);
+    }
+    throw err;
+  }
+
+  const commit = await commitRevisionOp(bookDir, await chapters(), 'accept', revisionId, selection);
+  const parked: unknown[] = [];
+  await cleanUpJournal(handle, journal, journalPath, true, (err) => {
+    console.warn(`[take] ${slug}: the take is accepted; a later step failed:`, err);
+    parked.push(err);
+  });
+  if (parked.length > 0) throw parked[0];
+  return { kind: commit.kind === 'gone' ? 'gone' : 'accepted', file: commit.file };
 }
 
 /* ------------------------------------------------------------------ *
@@ -2294,17 +2878,17 @@ export type PartRow =
 /* R9-1: a name only this journal creates. Every other name is a slug name, which
    a sync client or Explorer can refill. Phase 4's drop journal adds its
    only-copy target under `.orphaned/`. */
-function isJournalUnique(path: string, journal: TakeJournal): boolean {
+function isJournalUnique(path: string, journal: AnyTakeJournal): boolean {
   const name = basename(path);
   const { slug } = journal.chapter;
   return (
-    name.startsWith(`${slug}.next-${journal.newTakeId}.`) ||
-    name.startsWith(discardPrefix(slug, journal.jid))
+    name.startsWith(discardPrefix(slug, journal.jid)) ||
+    (isCommitShaped(journal) && name.startsWith(`${slug}.next-${journal.newTakeId}.`))
   );
 }
 
 /** The row `probe` puts `move` in. Pure: reads no disk. */
-export function decidePartRow(probe: PartProbe, move: PartMove, journal: TakeJournal): PartRow {
+export function decidePartRow(probe: PartProbe, move: PartMove, journal: AnyTakeJournal): PartRow {
   if (!probe.source) return probe.target ? 'done' : 'absent';
   if (!probe.target) return 'rename';
   if (isJournalUnique(move.to, journal)) return 'foreign-source';
@@ -2371,7 +2955,7 @@ async function decideTwoSlugNames(move: PartMove): Promise<'source' | 'target' |
 
 interface PartRun {
   handle: AnyBookHandle;
-  journal: TakeJournal;
+  journal: AnyTakeJournal;
   sleep: (ms: number) => Promise<void>;
   /** `<iso-date>-<jid>`, one per step. */
   eventFolder: string;
@@ -2415,7 +2999,7 @@ function recordLost(run: PartRun, move: PartMove, why: string): void {
 }
 
 /* Whether the journal already holds the "neither copy" decision for this move. */
-function isUndecided(journal: TakeJournal, move: PartMove): boolean {
+function isUndecided(journal: AnyTakeJournal, move: PartMove): boolean {
   const names = lostPartOf(move).basenames.join('/');
   return journal.lost.some(
     (l) => l.undecided && l.take === move.take && l.basenames.join('/') === names,
@@ -2519,7 +3103,7 @@ async function renamePart(run: PartRun, move: PartMove): Promise<void> {
     a rename; a probe or a comparison read that fails throws its own error. */
 export async function applyPartMoves(
   handle: AnyBookHandle,
-  journal: TakeJournal,
+  journal: AnyTakeJournal,
   moves: PartMove[],
   opts: { sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<{ lost: LostPart[]; quarantined: string[] }> {
@@ -2546,16 +3130,20 @@ export async function applyPartMoves(
  * Ownership's unparseable rule, R6-3)
  *
  * A commit or `replace` journal before `installed` rolls back; from
- * `installed` on it rolls forward. No replay installs forward (R10-1).
+ * `installed` on it rolls forward. No replay installs forward (R10-1). A
+ * restore (and promotion) journal rolls back at `discard-live` and forward from
+ * `promote`; an accept journal rolls back at `discard-prev` and forward from
+ * `installed` (E18).
  * ------------------------------------------------------------------ */
 
 /** What one replay of a slug did. `gone`: no file of the journal that was in
     charge is left in `audio/`. A superseding journal that rolled back leaves the
     journals it named as leftovers: the next replay takes the one then in charge.
-    `parked`: the take is committed but a later step failed (`error`, the first);
-    the caller raises it. */
+    `restored`: a restore journal rolled forward, so the previous take it names is
+    live now. `parked`: the replay rolled forward but a later step failed (`error`, the
+    first); the caller raises it. */
 export type ReplayOutcome =
-  | { result: 'none' | 'rolled-back' | 'rolled-forward'; gone: true }
+  | { result: 'none' | 'rolled-back' | 'rolled-forward'; gone: true; restored?: true }
   | { result: 'parked'; gone: boolean; error: unknown };
 
 /** More than one journal claims a slug (E10), which book-op should make
@@ -2573,7 +3161,7 @@ export class TakeJournalConflictError extends Error {
 
 interface FoundJournal {
   path: string;
-  journal: TakeJournal;
+  journal: AnyTakeJournal;
 }
 
 /* Read EVERY journal of a slug before any is acted on (R9-3): which one is in
@@ -2594,7 +3182,9 @@ async function readSlugJournals(
 /* The journals no other one names. Journals that only name each other all claim
    the slug. */
 function journalsInCharge(found: readonly FoundJournal[]): readonly FoundJournal[] {
-  const named = new Set(found.flatMap(({ journal }) => journal.supersedes.map((s) => s.jid)));
+  const named = new Set(
+    found.flatMap(({ journal }) => (isCommitShaped(journal) ? journal.supersedes.map((s) => s.jid) : [])),
+  );
   const free = found.filter(({ journal }) => !named.has(journal.jid));
   return free.length > 0 ? free : found;
 }
@@ -2681,8 +3271,9 @@ async function staleAudioMoves(root: string, journal: TakeJournal): Promise<Part
   return moves;
 }
 
-/* One undo step, its lost parts recorded in the journal (R8-1), each once. */
-async function undoStep(handle: AnyBookHandle, journal: TakeJournal, moves: PartMove[]): Promise<void> {
+/* One step of renames (an undo step, or a restore's `promote`), its lost parts
+   recorded in the journal (R8-1), each once. */
+async function undoStep(handle: AnyBookHandle, journal: AnyTakeJournal, moves: PartMove[]): Promise<void> {
   const { lost } = await applyPartMoves(handle, journal, moves);
   const key = (l: LostPart) => `${l.take}:${partSuffix(l)}`;
   const known = new Set(journal.lost.map(key));
@@ -2772,15 +3363,184 @@ async function rollBackJournal(handle: AnyBookHandle, journalPath: string, journ
   }
 }
 
+const audioLast = (list: readonly TakeJournalPart[]): TakeJournalPart[] =>
+  [...list].sort((a, b) => Number(a.part === 'audio') - Number(b.part === 'audio'));
+
+const audioFirst = (list: readonly TakeJournalPart[]): TakeJournalPart[] =>
+  [...list].sort((a, b) => Number(b.part === 'audio') - Number(a.part === 'audio'));
+
+/* The rollback of a restore's `discard-live` or an accept's `discard-prev`: every
+   part moves from its discard name back to its slug name, the audio last, so the
+   take reads as present only once it is whole. Then the journal goes. */
+async function rollBackDiscard(
+  handle: AnyBookHandle,
+  journal: RestoreTakeJournal | AcceptTakeJournal,
+  journalPath: string,
+): Promise<ReplayOutcome> {
+  const root = audioDir(handle.bookDir);
+  const { slug } = journal.chapter;
+  const [take, takeId, role, list] =
+    journal.op === 'restore'
+      ? (['live', journal.liveTakeId, 'live', journal.parts.live] as const)
+      : (['previous', journal.prevTakeId, 'prev', journal.parts.previous] as const);
+  await undoStep(
+    handle,
+    journal,
+    audioLast(list).map(
+      (part): PartMove => ({
+        ...part,
+        take,
+        takeId,
+        from: discardPath(root, slug, journal.jid, role, partSuffix(part)),
+        to: slugPartPath(root, slug, take, part),
+      }),
+    ),
+  );
+  await unlinkTakeJournal(handle, journalPath);
+  return { result: 'rolled-back', gone: true };
+}
+
+const forwardOutcome = (gone: boolean, parked: readonly unknown[], restored = false): ReplayOutcome =>
+  parked.length > 0
+    ? { result: 'parked', gone, error: parked[0] }
+    : { result: 'rolled-forward', gone: true, ...(restored ? { restored: true as const } : {}) };
+
+const parker = (slug: string, parked: unknown[]) => (err: unknown): void => {
+  console.warn(`[take] ${slug}: the replay rolled forward; a later step failed:`, err);
+  parked.push(err);
+};
+
+/* A restore or promotion journal (§5.A "Reject"). Back at `discard-live`; from
+   `promote` on, forward: finish the promote renames (audio first; a part at both
+   slug names by E15), stamp the restored take, drop a promotion's pending entry,
+   then clean up. A failed stamp or drop is parked: the discard set still goes,
+   and the journal stays at `stamp`. */
+async function replayRestore(
+  handle: AnyBookHandle,
+  journal: RestoreTakeJournal,
+  journalPath: string,
+): Promise<ReplayOutcome> {
+  if (journal.phase === 'discard-live') return rollBackDiscard(handle, journal, journalPath);
+  const root = audioDir(handle.bookDir);
+  const { slug } = journal.chapter;
+  if (journal.phase === 'promote') {
+    await undoStep(
+      handle,
+      journal,
+      audioFirst(journal.parts.previous).map(
+        (part): PartMove => ({
+          ...part,
+          take: 'previous',
+          takeId: journal.prevTakeId,
+          from: slugPartPath(root, slug, 'previous', part),
+          to: slugPartPath(root, slug, 'live', part),
+        }),
+      ),
+    );
+    journal.phase = 'stamp';
+    await writeTakeJournal(handle, slug, journal);
+  }
+  const { gone, parked } = await finishRestoredTake(handle, journal, journalPath);
+  return forwardOutcome(gone, parked, true);
+}
+
+/* The `stamp` (for a promotion, with its `dropEntry`) and `cleanup` of a
+   restore whose previous take is live, for `restoreTake` and for its replay:
+   every step runs, and what failed is returned, first first, for the caller to
+   raise last. */
+async function finishRestoredTake(
+  handle: AnyBookHandle,
+  journal: RestoreTakeJournal,
+  journalPath: string,
+): Promise<{ gone: boolean; parked: unknown[] }> {
+  const { slug } = journal.chapter;
+  const parked: unknown[] = [];
+  const park = (err: unknown): void => {
+    console.warn(`[take] ${slug}: the previous take is restored; a later step failed:`, err);
+    parked.push(err);
+  };
+  let recorded = true;
+  if (journal.phase === 'stamp') {
+    /* Never a new decode (R7-7). A previous take with no segments takes the
+       journalled length, and a failed decode clears `duration`; one whose
+       segments have since been lost keeps `duration`. A segments file that
+       was unparseable when the journal was written is no index (an older
+       journal without the mark falls back to its listed parts). */
+    const indexed = !journal.previousUnindexed && journal.parts.previous.some((p) => p.part === 'segments');
+    const unindexedDuration =
+      journal.restoredDurationSec !== null
+        ? formatDuration(journal.restoredDurationSec)
+        : indexed
+          ? undefined
+          : '';
+    try {
+      await stampStateFromLiveTake(handle, slug, { takeChanged: true, unindexedDuration });
+    } catch (err) {
+      park(err);
+      recorded = false;
+    }
+    /* `dropEntry` (R6-8): a promotion changed which take is live, so the pending
+       entry no longer pairs the live and previous takes, except one with no stamps
+       at all (it pairs nothing; Accept records it, owner decision 2026-12-05). It
+       is dropped even when the stamp failed. A failed drop keeps the journal at `stamp`, so the next
+       replay drops it. Reject's own restore keeps the entry: its `rejected`
+       record removes it. */
+    if (journal.promotion) {
+      try {
+        const chapters = await chapterRefs(handle.bookDir, journal.chapter);
+        await dropPendingForChapter(handle.bookDir, chapters, journal.chapter.id, { keepUnstamped: true });
+      } catch (err) {
+        park(err);
+        recorded = false;
+      }
+    }
+  }
+  const gone = await cleanUpJournal(handle, journal, journalPath, recorded, park);
+  return { gone, parked };
+}
+
+/* An accept journal (§5.A "Accept"; E18, R11-1). Back at `discard-prev`; from
+   `installed` on, forward: record `accepted`, then clean up. A failed record
+   throws with nothing unlinked (E12: block and retry). */
+async function replayAccept(
+  handle: AnyBookHandle,
+  journal: AcceptTakeJournal,
+  journalPath: string,
+): Promise<ReplayOutcome> {
+  if (journal.phase === 'discard-prev') return rollBackDiscard(handle, journal, journalPath);
+  if (journal.phase !== 'cleanup') {
+    const { bookDir } = handle;
+    const chapters = await chapterRefs(bookDir, journal.chapter);
+    await commitRevisionOp(bookDir, chapters, 'accept', journal.revisionId, journal.selection);
+  }
+  const parked: unknown[] = [];
+  const gone = await cleanUpJournal(handle, journal, journalPath, true, parker(journal.chapter.slug, parked));
+  return forwardOutcome(gone, parked);
+}
+
+/* A commit or `replace` journal: back before `installed`, forward from it. */
+async function replayCommit(
+  handle: AnyBookHandle,
+  journal: TakeJournal,
+  journalPath: string,
+): Promise<ReplayOutcome> {
+  if (!isCommittedPhase(journal.phase)) {
+    await rollBackJournal(handle, journalPath, journal);
+    return { result: 'rolled-back', gone: true };
+  }
+  const { gone, parked } = await finishInstalledTake(handle, journal, journalPath);
+  return forwardOutcome(gone, parked);
+}
+
 /** Replay `slug`'s leftover journals from `listing`, under the caller's book-op.
     Every journal is read first; an unparseable one is quarantined with its
     discards and then counts as absent (R6-3). The one no other names is in
-    charge, and only it is replayed: rolled back before `installed`, forward
-    from it. Decodes nothing.
+    charge, and only it is replayed, in its `op`'s direction (the section note
+    above). Decodes nothing.
 
     Throws, with the journal in charge kept: a journal read's own error;
     `TakeJournalConflictError`; `TakeMoveStepError` for a rename the OS refused;
-    any other error of a rollback step. */
+    any other error of a rollback or promote step, or of an accept's record. */
 export async function replaySlugJournals(
   handle: AnyBookHandle,
   slug: string,
@@ -2804,13 +3564,15 @@ export async function replaySlugJournals(
   const claiming = journalsInCharge(found);
   if (claiming.length > 1) throw new TakeJournalConflictError(slug, claiming.length);
   const [{ path, journal }] = claiming;
-  if (!isCommittedPhase(journal.phase)) {
-    await rollBackJournal(handle, path, journal);
-    return { result: 'rolled-back', gone: true };
+  switch (journal.op) {
+    case 'commit':
+    case 'replace':
+      return replayCommit(handle, journal, path);
+    case 'restore':
+      return replayRestore(handle, journal, path);
+    case 'accept':
+      return replayAccept(handle, journal, path);
   }
-  const { gone, parked } = await finishInstalledTake(handle, journal, path);
-  if (parked.length > 0) return { result: 'parked', gone, error: parked[0] };
-  return { result: 'rolled-forward', gone: true };
 }
 
 /** The fsck's way out of a `TakeJournalConflictError`: move every journal that
@@ -2830,7 +3592,8 @@ export async function quarantineConflictingJournals(
   if (claiming.length < 2) return null;
   const files = new Set<string>();
   for (const { journal } of claiming) {
-    for (const prefix of [discardPrefix(slug, journal.jid), `${slug}.next-${journal.newTakeId}.`]) {
+    const staged = isCommitShaped(journal) ? [`${slug}.next-${journal.newTakeId}.`] : [];
+    for (const prefix of [discardPrefix(slug, journal.jid), ...staged]) {
       for (const path of await pathsStartingWith(root, prefix)) files.add(path);
     }
   }
@@ -3229,21 +3992,37 @@ export async function runWithRecordStepBudget<T, S, H extends AnyBookHandle = Bo
   }
 }
 
-/* E12's list as widened by E14, for Phase 2's per-slug journals: past every
-   move, so the next commit's own stamp, record and cleanup dominate what it
-   still owes. Any other `op` is off the list. */
-const isSupersedable = (journal: TakeJournal): boolean =>
-  (journal.op === 'commit' || journal.op === 'replace') && isCommittedPhase(journal.phase);
+/** E12's list as widened by E14: past every move, so the next commit's own
+    stamp, record and cleanup dominate what the journal still owes. A commit or
+    `replace` journal at `installed` or later, a restore or promotion journal at
+    `stamp` or later, and nothing else. */
+export function isSupersedable(journal: AnyTakeJournal): journal is TakeJournal | RestoreTakeJournal {
+  switch (journal.op) {
+    case 'commit':
+    case 'replace':
+      return isCommittedPhase(journal.phase);
+    case 'restore':
+      return journal.phase === 'stamp' || journal.phase === 'cleanup';
+    case 'accept':
+      return false;
+  }
+}
 
 /* What the superseding journal records for `journal`: the chain it had itself
    superseded, oldest first (R9-3), then `journal` with the discards it still
-   owes. One still at `installed` owes its entry drop. */
-async function absorbJournal(root: string, journal: TakeJournal): Promise<TakeJournalSuperseded[]> {
+   owes. A commit or `replace` journal still at `installed` owes its entry drop,
+   as does a promotion still at `stamp` (R6-8). */
+async function absorbJournal(
+  root: string,
+  journal: TakeJournal | RestoreTakeJournal,
+): Promise<TakeJournalSuperseded[]> {
   const owed = await pathsStartingWith(root, discardPrefix(journal.chapter.slug, journal.jid));
-  return [
-    ...journal.supersedes,
-    { jid: journal.jid, discards: owed.map((p) => basename(p)), dropEntry: journal.phase === 'installed' },
-  ];
+  const chain = isCommitShaped(journal) ? journal.supersedes : [];
+  const dropEntry =
+    journal.op === 'restore'
+      ? journal.promotion && journal.phase === 'stamp'
+      : journal.phase === 'installed';
+  return [...chain, { jid: journal.jid, discards: owed.map((p) => basename(p)), dropEntry }];
 }
 
 /* Replay `slug`'s leftover journals until the slug settles (R10-3): a rolled-back

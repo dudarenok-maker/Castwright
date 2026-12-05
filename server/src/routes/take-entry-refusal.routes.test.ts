@@ -8,7 +8,10 @@ import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
-const fault = vi.hoisted(() => ({ reconcile: null as null | (() => Error) }));
+const fault = vi.hoisted(() => ({
+  reconcile: null as null | (() => Error),
+  result: null as null | { promoted: boolean; restored: boolean },
+}));
 vi.mock('./generation.js', () => ({ isGenerationActive: () => false }));
 vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../workspace/chapter-take.js')>();
@@ -16,6 +19,7 @@ vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
     ...real,
     reconcileSlug: async (...args: Parameters<typeof real.reconcileSlug>) => {
       if (fault.reconcile) throw fault.reconcile();
+      if (fault.result) return fault.result;
       return real.reconcileSlug(...args);
     },
   };
@@ -68,7 +72,7 @@ beforeAll(async () => {
   app.use(express.json());
   app.use('/api/books', revisionOpsRouter);
   app.use('/api/books', chapterAudioRouter);
-});
+}, 120_000);
 
 const revisions = () => join(bookDir, '.audiobook', 'revisions.json');
 const entry = {
@@ -89,6 +93,7 @@ const seed = (pending: unknown[]) =>
 
 beforeEach(() => {
   fault.reconcile = null;
+  fault.result = null;
 });
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
@@ -130,5 +135,42 @@ describe.each(ENTRIES)('%s on a slug whose take journals cannot be settled (#432
     const res = await run(() => new take.TakeJournalConflictError('01-one', 2));
     expect(res.status).toBe(500);
     expect(Object.values(res.body)).toContain(take.TAKE_JOURNAL_CONFLICT_ERROR);
+  });
+});
+
+/* PR #5220 pass 2 (A): the settling at entry finished the restore a Reject or a
+   restore-unrecorded was about to make (its replay rolled a restore journal
+   forward), so there is no previous take left and the answer is that restore's
+   success. `reconcileSlug` is made to say so over a chapter with no audio at all. */
+describe('a restore the settling at entry finished', () => {
+  const restoredAtEntry = { promoted: false, restored: true };
+
+  it('Reject of an entry with no stamps records `rejected` instead of 409 no_previous_audio', async () => {
+    seed([entry]);
+    fault.result = restoredAtEntry;
+    const res = await post('revisions/r1/reject');
+    expect(res.status).toBe(200);
+    const file = JSON.parse(readFileSync(revisions(), 'utf8')) as { pending: unknown[] };
+    expect(file.pending).toEqual([]);
+  });
+
+  it('Reject answers no_previous_audio when nothing was restored', async () => {
+    seed([entry]);
+    fault.result = { promoted: false, restored: false };
+    const res = await post('revisions/r1/reject');
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ error: 'no_previous_audio' });
+  });
+
+  it('restore-unrecorded answers 204 instead of 404 no_previous_audio', async () => {
+    seed([]);
+    fault.result = restoredAtEntry;
+    expect((await post('chapters/1/audio/previous/restore-unrecorded')).status).toBe(204);
+  });
+
+  it('restore-unrecorded answers 404 when nothing was restored', async () => {
+    seed([]);
+    fault.result = { promoted: false, restored: false };
+    expect((await post('chapters/1/audio/previous/restore-unrecorded')).status).toBe(404);
   });
 });

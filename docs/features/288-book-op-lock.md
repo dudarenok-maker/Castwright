@@ -322,7 +322,7 @@ say so) and are not registered *(my call)*.
 below.)
 
 These nest under book-op:
-- `revision-op → revisions`;
+- `revisions` (a leaf; the per-chapter `revision-op` key is gone since #4321 Phase 3, book-op serialises accept, reject and restore-unrecorded);
 - `listen-stats`;
 - `script-review-ledger`;
 - `state-json`. It is a leaf, except in `moveBookFolder`, which nests `old → new` under the claim.
@@ -782,7 +782,7 @@ It uses the same opaque-range tokenizer as `state-json-lock.guard.test.ts`. The 
 kept both locks and removed the marker.
 
 **One combined order:** `design → library-voice → book-op → book-path-claim → cast → book → state-json`,
-with `cast → cast-id-history`, and `revision-op → revisions`, `listen-stats` and
+with `cast → cast-id-history`, and `revisions`, `listen-stats` and
 `script-review-ledger` under book-op.
 
 The two locks do different jobs:
@@ -806,7 +806,7 @@ Where each path sits:
   #3594's `withLocatedBook` locked step (book-op → book → state-json) and its backstop stay.
 - **Exclude / held toggles:** `withBookOp` → `withBookLock` → `updateStateJsonLocked`.
 - **`restore-unrecorded`:** `withBookOp` → #3594's `hasPendingForChapter` (409 `has_revision`) →
-  `revision-op` → restore. The legacy `DELETE …/audio/previous` keeps #3594's 410 `moved`.
+  `reconcileSlug` → `restoreTake` (book-op serialises it; no per-chapter key since #4321 Phase 3). The legacy `DELETE …/audio/previous` keeps #3594's 410 `moved`.
 
 **Owner decision (2026-10-19): a rename during a reparse or replace-manuscript waits, then
 succeeds.** book-op already covers the whole destructive commit, so #3594's refusal machinery is

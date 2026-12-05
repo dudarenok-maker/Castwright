@@ -11,7 +11,7 @@
 //      install layout), else .venv under the sidecar dir (Scripts/python.exe on
 //      Windows, bin/python elsewhere). Fail with a clear bootstrap hint if absent.
 //   2. `python -m pip install faster-whisper` (no -U: base.txt pins faster-whisper
-//      >=1.0,<2.0 and -U can walk it past that pin). On a bootstrapped box this
+//      >=1.2,<2.0 and -U can walk it past that pin). On a bootstrapped box this
 //      step is idempotent/no-op.
 //   3. Pre-fetch the model via `WhisperModel(<model>, device='cpu',
 //      compute_type='int8')` into the default Hugging Face cache, so the first
@@ -43,7 +43,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const SIDECAR_DIR = resolve(__dirname, '..');
 
 /** Pip args for the faster-whisper install. No -U: base.txt pins
- *  faster-whisper>=1.0,<2.0 and -U can walk it past that pin. */
+ *  faster-whisper>=1.2,<2.0 and -U can walk it past that pin. */
 export function whisperPipInstallArgs(constraintsPath) {
   return ['-m', 'pip', 'install', 'faster-whisper', '-c', constraintsPath];
 }

@@ -186,8 +186,36 @@ export function main(
   // in raw, unnormalised text.
   writeFileSync(htmlPath, nextHtml.replace(/\r\n/g, '\n'));
   console.log(`register:build: wrote ${liveViewPath}.`);
+  // A new row's block is hand-authored (the generator only reconciles figures
+  // and shells), so a placeholder it just emitted is owed content, not a
+  // finished build: say which rows, and fail, rather than report success.
+  const placeholderIds = [...nextHtml.matchAll(PLACEHOLDER_SHELL_ID_REGEX)].map((m) => m[1]);
+  if (placeholderIds.length > 0) {
+    const plural = placeholderIds.length > 1;
+    // Only a lettered-group row counts toward the "N owed" total; Blocked and
+    // Unconfirmed rows only have their own glance-table cell.
+    const lettered = placeholderIds.some((id) => /^[A-Z]\d+$/.test(id));
+    const titled = [
+      ...(placeholderIds.some((id) => id.startsWith('BLK')) ? ['Blocked'] : []),
+      ...(placeholderIds.some((id) => id.startsWith('UNC')) ? ['Unconfirmed'] : []),
+    ];
+    const counts = [
+      ...(lettered
+        ? [`The markdown's glance-table count and "N owed" total are also hand-maintained: update them for the new row${plural ? 's' : ''}.`]
+        : []),
+      ...(titled.length > 0
+        ? [`The markdown's ${titled.join(' and ')} glance-table count is hand-maintained too: update it for the new row${plural ? 's' : ''}; the owed total does not change for Blocked/Unconfirmed rows.`]
+        : []),
+    ].join(' ');
+    console.error(
+      `register:build: ${placeholderIds.join(', ')} ${plural ? 'have' : 'has'} no live-view block yet, so ${liveViewPath} carries a body-placeholder shell for ${plural ? 'each' : 'it'}. Hand-author the row's block to mirror ${registerPath} (the generator never renders row bodies), then re-run \`npm run register:build\`. ${counts}`,
+    );
+    return 1;
+  }
   return 0;
 }
+
+const PLACEHOLDER_SHELL_ID_REGEX = /<span class="num">([^<]+)<\/span>(?:(?!<\/details>)[\s\S])*?class="body-placeholder"/g;
 
 // buildLiveView itself is added incrementally across Tasks 4-7 — this
 // function's body is extended in place by each task. Never leave it calling
@@ -343,12 +371,103 @@ function reconcileTitledSection(html, sectionId, rows, idPrefix, nextId = null) 
   return html.replace(sectionRegex, () => `${headerAndOpen}${newBody}${closeTag}`);
 }
 
+// The live-view section id each markdown section reconciles into, with the
+// row IDs it lists. Shared by the misplacement check and (by shape) the
+// reconcile loop below.
+function reconciledSections(mdSections) {
+  const out = [];
+  for (const section of mdSections) {
+    const letterMatch = section.title.match(/^Group ([A-Z])\b/);
+    if (letterMatch) {
+      out.push({ htmlId: `g${letterMatch[1].toLowerCase()}`, ids: extractRowIdsInOrder(section.body).map((r) => r.id) });
+    } else if (/^Blocked\b/.test(section.title)) {
+      out.push({ htmlId: 'blocked', ids: [...section.body.matchAll(BLOCKED_HEADING_REGEX)].map((m) => parseTitledRow(m[1], 'BLK').id) });
+    } else if (/^Unconfirmed\b/.test(section.title)) {
+      out.push({ htmlId: 'unconfirmed', ids: [...section.body.matchAll(UNCONFIRMED_BULLET_REGEX)].map((m) => parseTitledRow(m[1], 'UNC').id) });
+    }
+  }
+  return out;
+}
+
+// Reconciling a section rebuilds it from that section's markdown rows only, so
+// a hand-authored block whose ID is a row of a DIFFERENT section would be
+// dropped from disk (a discharged row's block is dropped too, deliberately).
+// Refuse that before anything is written: the block is misplaced, not stale.
+function assertNoMisplacedShells(mdSections, html) {
+  const reconciled = reconciledSections(mdSections);
+  for (const { htmlId, ids } of reconciled) {
+    const m = html.match(new RegExp(`<section[^>]*\\bid="${htmlId}"[^>]*>[\\s\\S]*?<\\/header>\\s*\\n([\\s\\S]*?)\\s*<\\/section>`));
+    if (!m) continue;
+    // Counted from the matches, not the ID-keyed Map: two blocks sharing an ID
+    // collapse to one there (the last wins), silently deleting the other, so a
+    // duplicate is refused before anything is written.
+    const counts = new Map();
+    for (const shell of m[1].matchAll(SHELL_BY_ID_REGEX)) counts.set(shell[1], (counts.get(shell[1]) ?? 0) + 1);
+    for (const [shellId, n] of counts) {
+      if (n > 1) {
+        throw new Error(
+          `${shellId} has ${n} live-view blocks in section#${htmlId}: remove one (reconciling keeps only the last and would delete the rest)`,
+        );
+      }
+    }
+    // A block the shell regex does not recognise (`<details class="item" open>`,
+    // single-quoted class, ...) is invisible to the ID-keyed Map, so reconciling
+    // would delete it; refuse any section body that is not wholly made of
+    // recognised blocks (HTML comments between them are dropped by
+    // design), and any recognised block whose number is not a row ID.
+    if (m[1].replace(SHELL_BY_ID_REGEX, '').replace(/<!--[\s\S]*?-->/g, '').trim() !== '') {
+      throw new Error(
+        `section#${htmlId} holds markup that is not a recognised live-view block (e.g. <details class="item" open>, a single-quoted class, or an unexpected wrapper): rewrite it as <details class="item"> (reconciling would delete it)`,
+      );
+    }
+    for (const shellId of counts.keys()) {
+      // `—` is the number of a legacy id-less Blocked/Unconfirmed block, which
+      // reconcileTitledSection reports with its own, better message.
+      if (!splitRowId(shellId) && shellId !== '—') {
+        throw new Error(
+          `a live-view block in section#${htmlId} has the number "${shellId}", which is not a row ID (check for stray whitespace in <span class="num">): reconciling would delete it`,
+        );
+      }
+    }
+    for (const shellId of counts.keys()) {
+      if (ids.includes(shellId)) continue;
+      const owner = reconciled.find((s) => s.htmlId !== htmlId && s.ids.includes(shellId));
+      if (owner) {
+        const ownerHtml = html.match(new RegExp(`<section[^>]*\\bid="${owner.htmlId}"[^>]*>[\\s\\S]*?<\\/section>`));
+        const hint = ownerHtml?.[0].includes(`<span class="num">${shellId}</span>`)
+          ? `section#${owner.htmlId} already has a block for it: remove one of the two`
+          : `move the block into section#${owner.htmlId}`;
+        throw new Error(
+          `${shellId}'s live-view block is in section#${htmlId} but the register lists ${shellId} under section#${owner.htmlId}: ${hint} (reconciling would delete it)`,
+        );
+      }
+    }
+  }
+}
+
+// A lettered group's row heading the builder cannot parse (`### A141 - x`) is
+// invisible to it but still counted as a row by check-onbox-register, so the
+// row would get no block and every gate stay green. Mirrors the Blocked/
+// Unconfirmed separator-slip check in reconcileTitledSection (#3587).
+function assertLetteredHeadingsParse(letter, sectionMd) {
+  const candidate = new RegExp(`^### (${letter}\\d+)(?!\\d)(.*?)\\r?$`, 'gm');
+  for (const m of sectionMd.matchAll(candidate)) {
+    if (!/^ · .+/.test(m[2])) {
+      throw new Error(
+        `Group ${letter} row heading "### ${m[1]}${m[2]}" has the wrong separator or no title: write "${m[1]} · <title>" — the ID, a space, a middle dot (·), a space, then the title`,
+      );
+    }
+  }
+}
+
 export function reconcileRowShells(mdText, html) {
   const sections = splitMdSections(mdText);
+  assertNoMisplacedShells(sections, html);
   let result = html;
   for (const section of sections) {
     const letterMatch = section.title.match(/^Group ([A-Z])\b/);
     if (letterMatch) {
+      assertLetteredHeadingsParse(letterMatch[1], section.body);
       const rowIds = extractRowIdsInOrder(section.body);
       result = reconcileOneSection(result, `g${letterMatch[1].toLowerCase()}`, rowIds);
       continue;
