@@ -195,7 +195,9 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
         },
       );
       if (mounted) setState(() => _progress.remove(book.bookId));
-      await widget.runtime.enforceStorageCap(); // app-4: keep under the cap
+      // app-4: keep under the cap (not deleting the book that just landed)
+      await widget.runtime
+          .enforceStorageCap(justDownloadedBookId: book.bookId);
       await _refresh();
     } catch (e) {
       if (mounted) {

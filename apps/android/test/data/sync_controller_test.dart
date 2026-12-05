@@ -8,6 +8,8 @@ import 'package:castwright/src/data/file_store.dart';
 import 'package:castwright/src/data/library_database.dart';
 import 'package:castwright/src/data/sync_controller.dart';
 import 'package:castwright/src/data/sync_engine.dart';
+import 'package:castwright/src/domain/library_tree.dart';
+import 'package:castwright/src/domain/storage_policy.dart';
 import 'package:castwright/src/domain/sync_manifest.dart';
 
 class _FakeApi implements ManifestApi {
@@ -239,6 +241,40 @@ void main() {
     final local = await make(_ThrowingApi(), {}).loadLocalLibrary();
     expect(local.single.bookId, 'b1');
     expect(local.single.title, 'B');
+  });
+
+  test('loadLibrary reports a book whose audio was all auto-deleted as notDownloaded',
+      () async {
+    final api = _FakeApi(
+      SyncManifestIndex(schemaVersion: 1, books: [idx('b1', 'B')], activeBookIds: ['b1']),
+      {
+        'b1': SyncManifestBookDetail(
+          schemaVersion: 1, bookId: 'b1', updatedAt: 't',
+          chapters: [ch('b1', 'u1', 1, 'fp1|3'), ch('b1', 'u2', 2, 'fp2|2')],
+          activeChapterUuids: ['u1', 'u2'],
+        ),
+      },
+    );
+    final c = make(api, {
+      '/api/books/b1/chapters/1/audio.mp3': [1, 2, 3],
+      '/api/books/b1/chapters/2/audio.mp3': [4, 5],
+    });
+    await c.downloadBook('b1');
+    expect((await c.loadLibrary()).single.downloadState,
+        isNot(BookDownloadState.notDownloaded));
+
+    // Drop one chapter's audio: the rest is still on disk, still downloaded.
+    await lib.applyEviction(
+        const EvictionPlan(chapterFilesToDrop: [ChapterRef('b1', 'u1')], booksToEvict: []));
+    expect((await c.loadLibrary()).single.downloadState,
+        isNot(BookDownloadState.notDownloaded));
+
+    // Drop the last one: rows remain with empty fingerprints, no audio left.
+    await lib.applyEviction(
+        const EvictionPlan(chapterFilesToDrop: [ChapterRef('b1', 'u2')], booksToEvict: []));
+    expect(await lib.chapterFingerprints('b1'), {'u1': '', 'u2': ''});
+    expect((await c.loadLibrary()).single.downloadState,
+        BookDownloadState.notDownloaded);
   });
 
   // NOTE: this file's setUp builds `lib` at FS root '/d' (not '/data'), and
