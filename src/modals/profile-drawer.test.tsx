@@ -133,9 +133,11 @@ interface StoreSetup {
   voices?: Voice[];
   libraryBook?: LibraryBook;
   myVoices?: VoiceLibraryEntry[];
+  /* A failed earlier load: `error` with no entries (#5053). */
+  libraryStatus?: 'error';
 }
 
-function makeStore({ baseVoices, voices, libraryBook, myVoices }: StoreSetup = {}) {
+function makeStore({ baseVoices, voices, libraryBook, myVoices, libraryStatus }: StoreSetup = {}) {
   const store = configureStore({
     reducer: {
       ui: uiSlice.reducer,
@@ -159,6 +161,7 @@ function makeStore({ baseVoices, voices, libraryBook, myVoices }: StoreSetup = {
         ...(myVoices
           ? { entries: myVoices, status: 'ready' as const, lastFetchedAt: Date.now() }
           : {}),
+        ...(libraryStatus ? { status: libraryStatus } : {}),
       },
     },
   });
@@ -196,6 +199,7 @@ function renderDrawer(
     libraryBook?: LibraryBook;
     onReassignLines?: (characterId: string) => void;
     myVoices?: VoiceLibraryEntry[];
+    libraryStatus?: 'error';
     onSave?: (next: Character, meta: { hadConflict: boolean }) => void;
     onLock?: (character: Character) => void;
     /* Render the drawer from the store's live cast row (as layout.tsx does)
@@ -208,6 +212,7 @@ function renderDrawer(
     voices: extra.voices,
     libraryBook: extra.libraryBook,
     myVoices: extra.myVoices,
+    libraryStatus: extra.libraryStatus,
   });
   if (extra.live) store.dispatch(castActions.setCharacters([character]));
   function LiveCharacter({ children }: { children: (c: Character) => React.ReactElement }) {
@@ -2464,6 +2469,28 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
     );
     expect(listVoiceLibrary).toHaveBeenCalledTimes(1);
     listVoiceLibraryResult = [];
+  });
+
+  it('retries the My voices load once on mount after an earlier failed load (#5053)', async () => {
+    listVoiceLibraryResult = [{ ...myVoicesFixture[0], voiceUuid: 'retry1' }];
+    renderDrawer({ ...baseChar, ttsEngine: 'qwen' }, { bookId: 'book-1', libraryStatus: 'error' });
+    await waitFor(() =>
+      expect(screen.getByTestId('profile-drawer-my-voice-retry1')).toBeInTheDocument(),
+    );
+    expect(listVoiceLibrary).toHaveBeenCalledTimes(1);
+    listVoiceLibraryResult = [];
+  });
+
+  it('does not loop when the retry on mount fails again (#5053)', async () => {
+    listVoiceLibrary.mockRejectedValueOnce(new Error('503'));
+    const { store } = renderDrawer(
+      { ...baseChar, ttsEngine: 'qwen' },
+      { bookId: 'book-1', libraryStatus: 'error' },
+    );
+    await waitFor(() => expect(listVoiceLibrary).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(store.getState().voiceLibrary.status).toBe('error'));
+    await act(async () => {});
+    expect(listVoiceLibrary).toHaveBeenCalledTimes(1);
   });
 
   it('does not refetch My voices on mount when the library is already ready (#5053)', async () => {
