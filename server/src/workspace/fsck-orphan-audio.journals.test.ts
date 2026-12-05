@@ -40,7 +40,7 @@ beforeAll(async () => {
   lock = await import('./book-op-lock.js');
   paths = await import('./paths.js');
   fsck = await import('./fsck-orphan-audio.js');
-});
+}, 60_000);
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });

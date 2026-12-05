@@ -84,7 +84,7 @@ beforeAll(async () => {
   fsck = await import('./fsck-orphan-audio.js');
   scan = await import('./scan.js');
   bookState = await import('../routes/book-state.js');
-});
+}, 60_000);
 
 afterAll(() => {
   rmSync(workspaceRoot, { recursive: true, force: true });

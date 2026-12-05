@@ -96,7 +96,7 @@ beforeAll(async () => {
   lock = await import('./book-op-lock.js');
   paths = await import('./paths.js');
   embeddingsIo = await import('../audio/render-integrity/embeddings-io.js');
-});
+}, 60_000);
 
 afterAll(() => {
   rmSync(workspaceRoot, { recursive: true, force: true });

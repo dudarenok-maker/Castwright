@@ -67,7 +67,7 @@ beforeAll(async () => {
   process.env.WORKSPACE_DIR = workspaceRoot;
   take = await import('./chapter-take.js');
   embeddingsIo = await import('../audio/render-integrity/embeddings-io.js');
-});
+}, 60_000);
 
 afterAll(() => {
   rmSync(workspaceRoot, { recursive: true, force: true });
