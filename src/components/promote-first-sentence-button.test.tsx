@@ -6,6 +6,7 @@ import { manuscriptSlice } from '../store/manuscript-slice';
 import { chaptersSlice } from '../store/chapters-slice';
 import { notificationsSlice } from '../store/notifications-slice';
 import { PromoteFirstSentenceButton } from './promote-first-sentence-button';
+import { AnalysisError } from '../lib/api';
 import type { Sentence } from '../lib/types';
 import { heldBook } from '../store/loaded-book-slice.test-helpers';
 
@@ -158,6 +159,22 @@ describe('PromoteFirstSentenceButton', () => {
     );
     expect(store.getState().manuscript.sentences).toHaveLength(2);
     expect(store.getState().chapters.chapters[0].title).toBe('Chapter 3');
+  });
+
+  it('a chapter_analysis_mismatch refusal puts the gap note on the named chapter, beside the toast (#5145)', async () => {
+    const sentence = 'The saved analysis of chapter 3 ("Chapter 3") does not match its text. Re-analyse that chapter from the Generate screen to rebuild it.';
+    renameChapter.mockRejectedValue(Object.assign(new AnalysisError(sentence, 'chapter_analysis_mismatch'), { chapterId: 3 }));
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <PromoteFirstSentenceButton bookId="b1" chapterId={3} firstSentence={firstSentence} isOnlySentence={false} />
+      </Provider>,
+    );
+    fireEvent.click(screen.getByTestId('promote-first-sentence-button'));
+    fireEvent.click(screen.getByTestId('promote-first-sentence-confirm'));
+    await waitFor(() => expect(store.getState().notifications.toasts).toHaveLength(1));
+    expect(store.getState().chapters.analysisGapById).toEqual({ 3: { message: sentence } });
+    expect(store.getState().manuscript.sentences).toHaveLength(2);
   });
 
   it('disables Confirm (not just the trigger) if firstSentence becomes invalid while the popover is open (PR-gate round 3)', () => {

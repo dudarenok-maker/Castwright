@@ -18,15 +18,14 @@ import { notificationsSlice } from '../store/notifications-slice';
 import { uiSlice, uiActions } from '../store/ui-slice';
 import { RESTRUCTURING_REASON, RESTRUCTURING_TOAST_MESSAGE } from '../store/restructure-lock';
 import { EditChapterTitleModal } from './edit-chapter-title';
-import { api } from '../lib/api';
+import { api, AnalysisError } from '../lib/api';
 import type { Chapter } from '../lib/types';
 import { heldBook } from '../store/loaded-book-slice.test-helpers';
 
-vi.mock('../lib/api', () => ({
-  api: {
-    renameChapter: vi.fn(),
-  },
-}));
+vi.mock('../lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/api')>();
+  return { ...actual, api: { renameChapter: vi.fn() } };
+});
 
 const renameSpy = vi.mocked(api.renameChapter);
 
@@ -203,6 +202,32 @@ describe('EditChapterTitleModal — save', () => {
     expect(onClose).not.toHaveBeenCalled();
     // Slice not updated on failure — chapter still has original title.
     expect(store.getState().chapters.chapters[0].title).toBe('Chapter 3 — Awkward Heuristic');
+  });
+});
+
+describe('EditChapterTitleModal — mismatch refusal (#5145)', () => {
+  const SENTENCE = 'The saved analysis of chapter 3 ("Chapter 3") does not match its text. Re-analyse that chapter from the Generate screen to rebuild it.';
+
+  it('a chapter_analysis_mismatch refusal puts the gap note on the named chapter, beside the toast', async () => {
+    renameSpy.mockRejectedValue(Object.assign(new AnalysisError(SENTENCE, 'chapter_analysis_mismatch'), { chapterId: 3 }));
+    const { store } = renderModal();
+    fireEvent.change(screen.getByTestId('edit-chapter-title-input'), { target: { value: 'A new title' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(store.getState().chapters.analysisGapById).toEqual({ 3: { message: SENTENCE } });
+    });
+    expect(store.getState().notifications.toasts.some((t) => t.message === SENTENCE)).toBe(true);
+  });
+
+  it('any other rejection leaves the gap notes alone', async () => {
+    renameSpy.mockRejectedValue(new Error('Title must be 200 characters or fewer.'));
+    const { store } = renderModal();
+    fireEvent.change(screen.getByTestId('edit-chapter-title-input'), { target: { value: 'A new title' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(store.getState().notifications.toasts.length).toBeGreaterThan(0);
+    });
+    expect(store.getState().chapters.analysisGapById).toBeUndefined();
   });
 });
 

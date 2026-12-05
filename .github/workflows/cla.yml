@@ -1,14 +1,13 @@
 name: CLA Assistant
 
-# Collect a Contributor License Agreement signature on every pull request.
-# Lightweight and conditionally gated, so it stays compatible with the opt-in
-# CI posture (plan 215): it runs only the tiny CLA check, not the verify
-# battery. Internal contributors are allow-listed and auto-pass.
+# Collect a Contributor License Agreement signature by pull request comment.
+# The check is comment-driven: it runs only when someone comments `recheck` or
+# the sign sentence on a PR. GitHub blocks the `pull_request_target` trigger on
+# public repos by default (enforced 2026-12-02), so the check no longer runs
+# when a PR opens (#5233). Internal contributors are allow-listed and auto-pass.
 on:
   issue_comment:
     types: [created]
-  pull_request_target:
-    types: [opened, closed, synchronize]
 
 permissions:
   actions: write
@@ -20,17 +19,18 @@ jobs:
   cla:
     name: Check / record CLA signature
     runs-on: ubuntu-latest
+    # Gate the job, not the step, so no runner starts for other comments.
+    if: github.event.issue.pull_request && (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA')
     # Tiny check; cap explicitly so a hung run can't bill the 360-min default.
     timeout-minutes: 5
     steps:
       - name: CLA Assistant
-        if: (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA') || github.event_name == 'pull_request_target'
         uses: contributor-assistant/github-action@v2.6.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # A PAT (repo scope) is required so the action can commit signatures
-          # to the cla-signatures branch. Add it as the CLA_SIGNATURES_TOKEN
-          # repository secret.
+          # to the cla-signatures branch. It is stored as the
+          # CLA_SIGNATURES_TOKEN repository secret.
           PERSONAL_ACCESS_TOKEN: ${{ secrets.CLA_SIGNATURES_TOKEN }}
         with:
           path-to-signatures: signatures/version1/cla.json

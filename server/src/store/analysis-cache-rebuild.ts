@@ -42,6 +42,7 @@
 import type { SentenceOutput } from '../handoff/schemas.js';
 import type { BookStateJson } from '../workspace/scan.js';
 import { readJson } from '../workspace/state-io.js';
+import { manuscriptEditsJsonPath } from '../workspace/paths.js';
 import {
   ANALYSIS_CACHE_VERSION,
   clearAnalysisCache,
@@ -198,4 +199,17 @@ export async function refreshCacheFromEdits(
   }
   await rebuildCacheFromEdits(state.manuscriptId, editsPath, opts);
   return 'rebuilt';
+}
+
+/** `refreshCacheFromEdits` over a book's saved edits, but only when they carry sentences: with none
+    the overlay would drop every cached take (generation and the subset job both guard this way). */
+export async function refreshCacheFromSavedEdits(
+  state: Pick<BookStateJson, 'manuscriptId' | 'sentencesPredateChapters'>,
+  bookDir: string,
+  opts: RebuildCacheOptions,
+): Promise<'rebuilt' | 'cleared' | 'skipped' | 'no-edits'> {
+  const editsPath = manuscriptEditsJsonPath(bookDir);
+  const saved = await readJson<EditsFile>(editsPath).catch(() => null);
+  if (!Array.isArray(saved?.sentences) || saved.sentences.length === 0) return 'no-edits';
+  return refreshCacheFromEdits(state, editsPath, opts);
 }

@@ -44,7 +44,12 @@ import { api, AnalysisError, type AnalysisFailureFix } from '../lib/api';
 import { BOOK_READ_TIMEOUT_MS, within } from '../lib/book-read';
 import { ANALYSIS_STREAM_FAILED, ANALYSIS_STREAM_NO_RESULT } from '../lib/analysis-stream-codes';
 import type { AnalysisEngine } from '../lib/model-id';
-import { analysisActions, ANALYSIS_STREAM_LIVE_QUERY, type AnalysisStreamSnapshot } from './analysis-slice';
+import {
+  analysisActions,
+  ANALYSIS_STREAM_LIVE_QUERY,
+  restoredModelPair,
+  type AnalysisStreamSnapshot,
+} from './analysis-slice';
 import { notificationsActions } from './notifications-slice';
 import { ANALYSIS_PHASES } from '../data/analysis-phases';
 import { emitLanguageGuard } from '../lib/language-guard-bus';
@@ -196,6 +201,8 @@ export const analysisStreamMiddleware: Middleware = (store) => {
           /* #3774 — the server's record of what started the run; without it the
              Generate view's include job-start block is lost on this restore. */
           subsetOrigin: server.subsetOrigin,
+          /* #5156 — lets a not-live analysing view name the reported model. */
+          ...restoredModelPair(server),
           /* #3774 — rebuilt from the server's own answer: the run is registered. */
           serverConfirmed: true,
         }),

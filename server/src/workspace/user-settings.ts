@@ -230,6 +230,57 @@ function migrateLegacyAnalyzerModelFields(raw: unknown): unknown {
   return next;
 }
 
+/** The factory sidecar address. Two jobs:
+    - as LOCAL_TTS_URL (its default in server/.env) it is indistinguishable from
+      unset, so port derivation wins (#2632 N1);
+    - as a stored `sidecarUrl` in a file stamped 2 or higher, this exact string
+      is reserved for "an older build filled this in" (#2639): it is never stored
+      by this build and is deleted on read. A deliberate choice of the address is
+      stored with a trailing slash. */
+const DEFAULT_LOCAL_TTS_URL = 'http://localhost:9000';
+
+/** Normalises a sidecar URL for factory-address comparisons only (#2632 N21,
+    extended by #2887/#2888 for the 127.0.0.1 spelling): strips trailing
+    slash(es), lowercases, and folds the `127.0.0.1` host spelling to
+    `localhost`, so "http://localhost:9000/", "http://LOCALHOST:9000" and
+    "http://127.0.0.1:9000" all compare equal to the factory address. Used only
+    by the unstamped-file rule of migrateSidecarUrlChoice and by the
+    LOCAL_TTS_URL step of getResolvedSidecarUrl; a stored choice is never
+    compared with the factory address when it is resolved. */
+function normalizeSidecarUrlForCompare(raw: string): string {
+  return raw
+    .replace(/\/+$/, '')
+    .toLowerCase()
+    .replace(/^(https?:\/\/)127\.0\.0\.1(:|\/|$)/, '$1localhost$2');
+}
+
+/** The stamp every settings writer puts on the file. Version 2 means: a stored
+    `sidecarUrl` is a choice, "not chosen" is an absent key, and the exact
+    factory string is something an older build put back (#2639). */
+export const USER_SETTINGS_SCHEMA_VERSION = 2;
+
+/* #2639 — turns a factory-filled `sidecarUrl` back into "not chosen" (the key
+   absent). A non-string value is always dropped. In an unstamped file every
+   spelling of the factory address was written by a default, not by a choice; in
+   a stamped file only the exact factory string was. Raw-in/raw-out like its
+   siblings above: never throws, returns `raw` itself when there is nothing to
+   do, and stamps an unstamped file only when it changes it. */
+function migrateSidecarUrlChoice(raw: unknown): unknown {
+  if (!isPlainObject(raw) || !Object.hasOwn(raw, 'sidecarUrl')) return raw;
+  const url = raw.sidecarUrl;
+  const stamped = typeof raw.schemaVersion === 'number' && raw.schemaVersion >= USER_SETTINGS_SCHEMA_VERSION;
+  if (typeof url === 'string') {
+    const factoryFilled = stamped
+      ? url === DEFAULT_LOCAL_TTS_URL
+      : normalizeSidecarUrlForCompare(url) === normalizeSidecarUrlForCompare(DEFAULT_LOCAL_TTS_URL);
+    if (!factoryFilled) return raw;
+  }
+  const next: Record<string, unknown> = { ...raw };
+  delete next.sidecarUrl;
+  if (!stamped) next.schemaVersion = USER_SETTINGS_SCHEMA_VERSION;
+  return next;
+}
+
 export const TTS_ENGINE_VALUES = ['local', 'gemini'] as const;
 export const ANALYSIS_ENGINE_VALUES = ['local', 'gemini', 'openai'] as const;
 export const TTS_MODEL_KEY_VALUES = [
@@ -300,7 +351,10 @@ export const userSettingsSchema = z.object({
      present defaults to bespoke voices — WITHOUT overriding anyone who
      explicitly picked an engine. Optional so legacy files load unchanged. */
   defaultTtsModelKeyExplicit: z.boolean().optional(),
-  sidecarUrl: z.string().min(1).max(2000),
+  /* The voice engine URL the user chose; null means nobody chose one and
+     getResolvedSidecarUrl() derives it (#2639). On disk "not chosen" is the key
+     being absent, never null (toDiskShape). */
+  sidecarUrl: z.string().min(1).max(2000).nullable(),
   /* Analyzer dispatch. `local` routes through OllamaAnalyzer (falling back,
      one hop, to analyzer.fallback.target when the daemon is unreachable —
      see selectAnalyzer). `gemini` always goes direct. Defaults local (defence-in-depth atop the always-
@@ -383,7 +437,9 @@ export const userSettingsSchema = z.object({
      and the /api/info dismiss endpoint (writeUpgradeMeta). All optional/absent
      on a fresh file. `lastSeenAppVersion` gates the once-per-upgrade migration;
      `showWhatsNew` drives the post-upgrade banner until the user dismisses it;
-     `schemaVersion` is this file's own stamp (v1 today). */
+     `schemaVersion` is this file's own stamp: every writer sets it to
+     USER_SETTINGS_SCHEMA_VERSION (2) through toDiskShape, and only
+     migrateSidecarUrlChoice reads it. */
   schemaVersion: z.number().int().optional(),
   lastSeenAppVersion: z.string().max(40).optional(),
   showWhatsNew: z.boolean().optional(),
@@ -487,7 +543,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
      free to prefer Qwen when it's installed. Becomes true the moment a PUT
      changes the model. */
   defaultTtsModelKeyExplicit: false,
-  sidecarUrl: 'http://localhost:9000',
+  sidecarUrl: null,
   /* Local-first: analysis runs on-device through the Ollama daemon by
      default (matches defaultAnalysisModel above). Picking 'gemini' in the
      Defaults step routes to the free Gemini API instead. Flip in lockstep
@@ -548,10 +604,6 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
 };
 
 let cached: UserSettings | null = null;
-/** Track which keys were explicitly in the persisted JSON file, vs. filled from defaults.
-    Used by getResolvedSidecarUrl() to distinguish "user explicitly set this to the default value"
-    from "this field was never in the file and is using the default" (#2632 N2). */
-let explicitlySetKeys: Set<string> = new Set();
 let writeChain: Promise<unknown> = Promise.resolve();
 
 /** How many prior `user-settings.json` snapshots to keep on disk, mirroring
@@ -640,7 +692,7 @@ export function isUserSettingsFileUnreadable(): boolean {
    an earlier id, is dropped from the loaded settings. Because every writer
    writes the whole merged object, the next write would delete it from disk, so
    readUserSettings appends it to the archive first, and while that append is
-   failing every writer puts it back (withUnarchivedEntries). */
+   failing every writer puts it back (toDiskShape). */
 interface DroppedEndpointEntry {
   droppedAt: string;
   field: 'analyzerEndpoints' | 'analyzerEndpointKeys';
@@ -1001,7 +1053,7 @@ async function archiveDroppedEndpointEntries(dropped: DroppedEndpointEntry[], ar
 }
 
 /* #3084 P25 — dropped entries whose append failed. The next read retries them. Until
-   that succeeds, every writer writes them back into the file raw (withUnarchivedEntries):
+   that succeeds, every writer writes them back into the file raw (toDiskShape):
    each writer writes the whole merged object, which no longer holds them, so without
    that a write would delete them from disk before they are saved anywhere. */
 let unarchivedDrops: DroppedEndpointEntry[] = [];
@@ -1034,7 +1086,10 @@ function retryUnarchivedDrops(): Promise<void> {
   return archiveRetry;
 }
 
-/** #3084 P25 — what every settings writer puts on disk. A write never refuses because an
+/** What every settings writer puts on disk, always as a new object: the merged settings
+    stamped `schemaVersion: 2`, with a `null` `sidecarUrl` left out (#2639: builds with a
+    non-nullable schema share the file and would fail to parse a null).
+    #3084 P25 — a write never refuses because an
     append failed: the merged settings are written with each still-unarchived dropped
     entry put back raw and unchanged, so the entry stays in the file until its append
     lands. The cache keeps `merged`, so the entry stays dropped from the loaded settings.
@@ -1043,8 +1098,10 @@ function retryUnarchivedDrops(): Promise<void> {
       that id: the new key replaces it, and the dropped entry stays pending for the archive.
     - A whole field that was not a list or map goes back only while the merged field is
       still empty. */
-function withUnarchivedEntries(merged: UserSettings): Record<string, unknown> {
-  if (unarchivedDrops.length === 0) return merged;
+function toDiskShape(merged: UserSettings): Record<string, unknown> {
+  const disk: Record<string, unknown> = { ...merged, schemaVersion: USER_SETTINGS_SCHEMA_VERSION };
+  if (disk.sidecarUrl === null) delete disk.sidecarUrl;
+  if (unarchivedDrops.length === 0) return disk;
   const endpoints: unknown[] = [...merged.analyzerEndpoints];
   const keys: Record<string, unknown> = { ...merged.analyzerEndpointKeys };
   let endpointsField: unknown = endpoints;
@@ -1059,7 +1116,7 @@ function withUnarchivedEntries(merged: UserSettings): Record<string, unknown> {
       keys[String(d.position)] = d.raw;
     }
   }
-  return { ...merged, analyzerEndpoints: endpointsField, analyzerEndpointKeys: keysField };
+  return { ...disk, analyzerEndpoints: endpointsField, analyzerEndpointKeys: keysField };
 }
 
 /* Names the entry's position and id, never its values (a key entry holds a key). */
@@ -1162,7 +1219,7 @@ export async function readUserSettings(): Promise<UserSettings> {
 
 /** Everything the read path derives from disk, committed to the module
     globals in ONE synchronous step (see commitRead) so no `await` can sit
-    between a partially-updated cache and its stamp/flag/key-set. */
+    between a partially-updated cache and its stamp/flag. */
 /** Bumped by every writer as it assigns `cached` (stampCacheAfterWrite), so a
     read can tell whether a write completed while it was on disk (I1). */
 let writeGeneration = 0;
@@ -1175,7 +1232,6 @@ let mainSeenAt: number | null = null;
 
 type ReadOutcome = {
   settings: UserSettings;
-  explicitKeys: Set<string>;
   corrupt: boolean;
   stamp: FileStamp | null;
 };
@@ -1186,7 +1242,6 @@ function commitRead(generation: number, outcome: ReadOutcome): UserSettings {
      the write's cache stands; its stamp makes the next read re-verify. */
   if (cached && generation !== writeGeneration) return cached;
   cached = outcome.settings;
-  explicitlySetKeys = outcome.explicitKeys;
   settingsFileCorrupt = outcome.corrupt;
   cachedFileStamp = outcome.stamp;
   readUnverified = false;
@@ -1201,18 +1256,19 @@ function anyBackupExists(): boolean {
 }
 
 /** The pure half of a settings read, shared by performUserSettingsRead and primeUserSettingsCacheReadOnly so
-    the two cannot drift: which keys the file set explicitly, the three legacy migrations, the invalid-endpoint
+    the two cannot drift: the four read-time migrations, the invalid-endpoint
     drop and the schema parse (a parse failure is the defaults). `migrated` is the migrated file content, `raw`
     itself when nothing migrated; `dropped` are the endpoint entries the drop removed. It writes nothing. */
 function deriveSettingsFromRaw(
   raw: unknown,
   now: Date,
-): { settings: UserSettings; explicitKeys: Set<string>; migrated: unknown; dropped: DroppedEndpointEntry[] } {
-  const explicitKeys = new Set(Object.keys(raw as Record<string, unknown>));
-  const migrated = migrateLegacyRateLimitOverrides(migrateLegacyAnalyzerModelFields(migrateLegacyEagerLoadFields(raw)));
+): { settings: UserSettings; migrated: unknown; dropped: DroppedEndpointEntry[] } {
+  const migrated = migrateSidecarUrlChoice(
+    migrateLegacyRateLimitOverrides(migrateLegacyAnalyzerModelFields(migrateLegacyEagerLoadFields(raw))),
+  );
   const { value: loaded, dropped } = dropInvalidEndpointEntries(migrated, now);
   const parsed = userSettingsSchema.safeParse({ ...DEFAULT_USER_SETTINGS, ...(loaded as object) });
-  return { settings: parsed.success ? parsed.data : { ...DEFAULT_USER_SETTINGS }, explicitKeys, migrated, dropped };
+  return { settings: parsed.success ? parsed.data : { ...DEFAULT_USER_SETTINGS }, migrated, dropped };
 }
 
 /** The disk read proper. Touches no module global until commitRead — every
@@ -1272,7 +1328,10 @@ async function performUserSettingsRead(): Promise<UserSettings> {
           !sweepDeadWriteMarkers(USER_SETTINGS_PATH, false)
         ) {
           try {
-            await writeJsonAtomic(USER_SETTINGS_PATH, raw, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
+            /* The migrated shape, not `raw`: the migration write-back below skips a
+               strand, so this is the one write (a second would rotate a backup away). */
+            const { migrated } = deriveSettingsFromRaw(raw, new Date());
+            await writeJsonAtomic(USER_SETTINGS_PATH, migrated, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
             readStamp = statFileStamp();
             mainSeenAt = Date.now();
           } catch (writeErr) {
@@ -1307,7 +1366,6 @@ async function performUserSettingsRead(): Promise<UserSettings> {
          (and the ANALYZER_ALLOW_CLOUD_FALLBACK=0 pre-cache under-ride) see
          factory defaults as if they were read from the file. A null cache
          already forces the next read to go to disk. */
-      explicitlySetKeys = new Set();
       settingsFileCorrupt = false;
       return { ...DEFAULT_USER_SETTINGS };
     }
@@ -1323,7 +1381,6 @@ async function performUserSettingsRead(): Promise<UserSettings> {
     );
     return commitRead(generation, {
       settings: { ...DEFAULT_USER_SETTINGS },
-      explicitKeys: new Set(),
       corrupt: true,
       stamp: readStamp,
     });
@@ -1343,7 +1400,6 @@ async function performUserSettingsRead(): Promise<UserSettings> {
     console.warn(`[user-settings] ${USER_SETTINGS_PATH} is absent and its backups are unreadable; using in-memory defaults.`);
     return commitRead(generation, {
       settings: { ...DEFAULT_USER_SETTINGS },
-      explicitKeys: new Set(),
       corrupt: true,
       stamp: null,
     });
@@ -1366,7 +1422,6 @@ async function performUserSettingsRead(): Promise<UserSettings> {
     }
     return commitRead(generation, {
       settings: { ...DEFAULT_USER_SETTINGS },
-      explicitKeys: new Set(),
       corrupt: false,
       stamp: null,
     });
@@ -1383,10 +1438,14 @@ async function performUserSettingsRead(): Promise<UserSettings> {
       /* See above. */
     }
   }
-  // The explicit keys (#2632 N2), the migrations, the endpoint drop and the schema parse: one derivation, shared
+  // The migrations, the endpoint drop and the schema parse: one derivation, shared
   // with primeUserSettingsCacheReadOnly. The write-back and the archive stay here, in the same order as before.
-  const { settings, explicitKeys, migrated, dropped } = deriveSettingsFromRaw(raw, new Date());
-  if (migrated !== raw) {
+  const { settings, migrated, dropped } = deriveSettingsFromRaw(raw, new Date());
+  /* Not for a strand (I3): on a stranded read main must not be written under a live
+     sibling marker (the stamp is STAMP_FORCE_REREAD, so a later read migrates once
+     the sibling is done). When the marker is dead, the strand write-back above
+     already wrote `migrated`, so a second write would be redundant. */
+  if (migrated !== raw && !stranded) {
     await writeJsonAtomic(USER_SETTINGS_PATH, migrated, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } }).catch(
       (err) => {
         console.warn('[user-settings] legacy-field migration write failed (non-fatal):', err);
@@ -1398,7 +1457,7 @@ async function performUserSettingsRead(): Promise<UserSettings> {
        resolves, so no writer (they all read first, inside writeChain) can persist the
        drop before the entry is saved. A failed append keeps the entries pending: the
        next read retries it, and until it lands every writer writes them back into the
-       file raw (withUnarchivedEntries) instead of refusing. The migration write above
+       file raw (toDiskShape) instead of refusing. The migration write above
        writes `migrated`, which still holds the entries. */
     await archiveOrKeepPending(dropped);
     const archive = invalidEndpointsArchivePath();
@@ -1407,7 +1466,6 @@ async function performUserSettingsRead(): Promise<UserSettings> {
   // A successful read or backup recovery means the corruption episode, if any, is over.
   return commitRead(generation, {
     settings,
-    explicitKeys,
     corrupt: false,
     stamp: readStamp,
   });
@@ -1441,12 +1499,9 @@ export function primeUserSettingsCacheReadOnly(path: string = USER_SETTINGS_PATH
   }
   if (raw === null || typeof raw !== 'object') {
     cached = { ...DEFAULT_USER_SETTINGS };
-    explicitlySetKeys = new Set();
     return;
   }
-  const derived = deriveSettingsFromRaw(raw, new Date());
-  cached = derived.settings;
-  explicitlySetKeys = derived.explicitKeys;
+  cached = deriveSettingsFromRaw(raw, new Date()).settings;
 }
 
 /** Raw `cached?.defaultAnalysisModel` — `undefined` when the cache hasn't
@@ -1457,14 +1512,6 @@ export function primeUserSettingsCacheReadOnly(path: string = USER_SETTINGS_PATH
     OLLAMA_MODEL env var / resolver override isn't shadowed by that default. */
 export function getCachedDefaultAnalysisModelIfSet(): string | undefined {
   return cached?.defaultAnalysisModel;
-}
-
-/** Check whether a key was explicitly present in the persisted settings file.
-    Used by getResolvedSidecarUrl() to distinguish "user set this to the default value"
-    from "this field was never in the file" (#2632 N2). Returns false if readUserSettings()
-    hasn't been called yet. */
-export function wasKeyExplicitlySet(key: string): boolean {
-  return explicitlySetKeys.has(key);
 }
 
 const patchSchema = userSettingsSchema.partial();
@@ -1556,16 +1603,17 @@ export async function writeUserSettings(patch: unknown): Promise<UserSettings> {
     ) {
       merged.defaultTtsModelKeyExplicit = true;
     }
-    const written = withUnarchivedEntries(merged);
+    /* #2639 — a deliberate choice of the factory address must not be stored as
+       the exact string an older build fills in, or the next read deletes it. */
+    if (sentKeys.includes('sidecarUrl') && merged.sidecarUrl === DEFAULT_LOCAL_TTS_URL) {
+      merged.sidecarUrl = `${DEFAULT_LOCAL_TTS_URL}/`;
+    }
+    const written = toDiskShape(merged);
     await snapshotCorruptBytesBeforeWrite();
     await writeJsonAtomic(USER_SETTINGS_PATH, written, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
     clearCorruptFlagAfterWrite();
     stampCacheAfterWrite(written);
     cached = merged;
-    // Track that sentKeys are now explicitly set in the file (#2632 N2)
-    for (const key of sentKeys) {
-      explicitlySetKeys.add(key);
-    }
     return merged;
   });
   writeChain = next.catch(() => undefined);
@@ -1643,64 +1691,22 @@ export function endpointModelIdRefusals(patch: unknown): Array<{ path: string[];
   return out;
 }
 
-/** Synchronous resolver: returns sidecarUrl with per-worktree port support (#2632).
-    Precedence (per openapi.yaml:4539 — sidecarUrl "Overrides the LOCAL_TTS_URL env
-    var ONLY when explicitly set by the user to a value other than the factory
-    default"; #2632 N23 — a factory-default value is no choice at all, whether
-    typed by the user or written incidentally by an unrelated settings write):
-    1. Cached sidecarUrl if user explicitly set it (not the factory default) — highest priority
-    2. LOCAL_TTS_URL env var, itself only if non-default (dynamic override, #2632 N1)
+/** Synchronous resolver: returns the effective sidecar URL, with per-worktree
+    port support (#2632). Precedence:
+    1. Cached sidecarUrl whenever it is a string, i.e. somebody chose it,
+       the factory address included (#2639)
+    2. LOCAL_TTS_URL env var, only if non-default (dynamic override, #2632 N1)
     3. Derived from LOCAL_TTS_PORT env var (per-worktree isolation)
     4. Derived from default 9000 fallback
 
     Strips trailing slashes for consistency with prior call-site behaviour. */
-/** Default value for LOCAL_TTS_URL in server/.env — indistinguishable from unset.
-    If LOCAL_TTS_URL equals this, treat it as a non-choice and let port derivation win (#2632 N1). */
-const DEFAULT_LOCAL_TTS_URL = 'http://localhost:9000';
-
-/** Normalises a sidecar URL for default-vs-explicit-choice comparisons only
-    (#2632 N21, extended by #2887/#2888 for the 127.0.0.1 spelling) — strips
-    the same trailing slash(es) the function's own return path already strips
-    (`raw.replace(/\/+$/, '')` below), lowercases, and folds the `127.0.0.1`
-    host spelling to `localhost`, so "http://localhost:9000/",
-    "http://LOCALHOST:9000", and "http://127.0.0.1:9000" (the literal string
-    getResolvedSidecarUrl() itself now returns and reports back to the user,
-    e.g. via SidecarHealthResult.url) all still compare equal to the canonical
-    default. Without this, a spelling that is the factory default in every
-    sense but one — including one the app's own UI hands back to the user to
-    paste into Settings — beats port derivation and reinstates the
-    spawn-here / talk-there split #2632/N1 exists to prevent. Comparison-only:
-    the returned URL itself keeps its original host/casing, only the trailing
-    slash is stripped. */
-function normalizeSidecarUrlForCompare(raw: string): string {
-  return raw
-    .replace(/\/+$/, '')
-    .toLowerCase()
-    .replace(/^(https?:\/\/)127\.0\.0\.1(:|\/|$)/, '$1localhost$2');
-}
-
 export function getResolvedSidecarUrl(): string {
   const c = cached;
 
-  // 1. Check cached sidecarUrl — if user explicitly set it, use it (highest priority).
-  //    Requires BOTH: (1) key is present on disk (wasKeyExplicitlySet), AND (2) value differs
-  //    from factory default. Key-presence alone is unreliable: all settings writers persist the
-  //    complete merged object, so unrelated writes (e.g., writeSetupCompletedAt) write sidecarUrl
-  //    at the default, making presence a false signal of user choice (#2632 N2 / B3).
-  //    Value-difference alone was the old sentinel that failed when user explicitly picked :9000,
-  //    and still does: that case (a user who deliberately picks the default-spelled URL — either
-  //    http://localhost:9000 or, since #2887/#2888's 127.0.0.1 fold above, http://127.0.0.1:9000
-  //    too) remains mis-served on this head, tracked at #2639. In every production state checked
-  //    so far,
-  //    value-difference already implies key-presence (readUserSettings derives both from the same
-  //    file, writeUserSettings sets sentKeys alongside the value), so today the key check is
-  //    belt-and-braces rather than load-bearing — kept as defence-in-depth in case a future writer
-  //    sets the value without the key, and cheap to keep either way.
-  if (
-    c?.sidecarUrl &&
-    wasKeyExplicitlySet('sidecarUrl') &&
-    normalizeSidecarUrlForCompare(c.sidecarUrl) !== normalizeSidecarUrlForCompare(DEFAULT_USER_SETTINGS.sidecarUrl)
-  ) {
+  // 1. A chosen sidecarUrl wins. null means "not chosen"; the read-time
+  //    migration and the reserved spelling keep factory-filled values out of the
+  //    cache, so there is no comparison with the factory address here (#2639).
+  if (typeof c?.sidecarUrl === 'string') {
     const raw = c.sidecarUrl;
     if (isPrivateHostUrl(raw)) {
       return raw.replace(/\/+$/, '');
@@ -1945,7 +1951,7 @@ export async function writeGeminiApiKey(key: string | null): Promise<UserSetting
   const next = writeChain.then(async () => {
     const current = await readUserSettings();
     const merged: UserSettings = { ...current, geminiApiKey: normalised };
-    const written = withUnarchivedEntries(merged);
+    const written = toDiskShape(merged);
     await snapshotCorruptBytesBeforeWrite();
     await writeJsonAtomic(USER_SETTINGS_PATH, written, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
     clearCorruptFlagAfterWrite();
@@ -1977,13 +1983,12 @@ export async function mutateUserSettings(
        snapshot so an endpoint write is recoverable like any other, preserve any corrupt
        bytes first, clear the flag on success, and stamp the cache from what was actually
        written so the next read doesn't mistake our own write for an out-of-band change. */
-    const written = withUnarchivedEntries(merged);
+    const written = toDiskShape(merged);
     await snapshotCorruptBytesBeforeWrite();
     await writeJsonAtomic(USER_SETTINGS_PATH, written, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
     clearCorruptFlagAfterWrite();
     stampCacheAfterWrite(written);
     cached = merged;
-    for (const key of Object.keys(patch)) explicitlySetKeys.add(key);
     return merged;
   });
   writeChain = next.catch(() => undefined);
@@ -2068,12 +2073,11 @@ registerAnalyzerEndpointsProvider({ list: () => getCachedUserSettings().analyzer
 export async function writeUpgradeMeta(patch: {
   lastSeenAppVersion?: string;
   showWhatsNew?: boolean;
-  schemaVersion?: number;
 }): Promise<UserSettings> {
   const next = writeChain.then(async () => {
     const current = await readUserSettings();
     const merged: UserSettings = { ...current, ...patch };
-    const written = withUnarchivedEntries(merged);
+    const written = toDiskShape(merged);
     await snapshotCorruptBytesBeforeWrite();
     await writeJsonAtomic(USER_SETTINGS_PATH, written, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
     clearCorruptFlagAfterWrite();
@@ -2100,7 +2104,7 @@ export async function writeSetupCompletedAt(ts: string | null): Promise<UserSett
   const next = writeChain.then(async () => {
     const current = await readUserSettings();
     const merged: UserSettings = { ...current, setupCompletedAt: ts };
-    const written = withUnarchivedEntries(merged);
+    const written = toDiskShape(merged);
     await snapshotCorruptBytesBeforeWrite();
     await writeJsonAtomic(USER_SETTINGS_PATH, written, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
     clearCorruptFlagAfterWrite();
@@ -2124,7 +2128,7 @@ export async function writeTourCompletedAt(ts: string | null): Promise<UserSetti
   const next = writeChain.then(async () => {
     const current = await readUserSettings();
     const merged: UserSettings = { ...current, tourCompletedAt: ts };
-    const written = withUnarchivedEntries(merged);
+    const written = toDiskShape(merged);
     await snapshotCorruptBytesBeforeWrite();
     await writeJsonAtomic(USER_SETTINGS_PATH, written, { rotate: { keep: USER_SETTINGS_BACKUP_KEEP } });
     clearCorruptFlagAfterWrite();
@@ -2167,7 +2171,6 @@ export function _resetUserSettingsCache(): void {
   cached = null;
   cachedFileStamp = null;
   inFlightRead = null;
-  explicitlySetKeys = new Set(); // Reset tracked keys alongside cached settings
   writeChain = Promise.resolve();
   lastKnownEngineInstallState.qwen = 'not-installed';
   lastKnownEngineInstallState.coqui = 'not-installed';
@@ -2193,10 +2196,4 @@ export function _resetUserSettingsCache(): void {
     getResolvedAnalysisEngine), tests drive the engine through this. */
 export function _setUserSettingsCacheForTest(partial: Partial<UserSettings>): void {
   cached = { ...DEFAULT_USER_SETTINGS, ...partial };
-  explicitlySetKeys = new Set(); // Clear tracked keys for test isolation
-}
-
-/** Test helper to set which keys are tracked as explicitly set. */
-export function _setExplicitlySetKeysForTest(keys: Set<string>): void {
-  explicitlySetKeys = keys;
 }

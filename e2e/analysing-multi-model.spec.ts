@@ -14,9 +14,14 @@
  *      (#3141 step 5 — it's a per-run pick for the NEXT run, not a
  *      settings write, so it has nothing to do mid-run).
  *
+ *   6. #5156 — a card with no reported model reads "Starting…" while live and
+ *      "Model not reported" once restored and not live; idle names the saved
+ *      selection.
+ *
  * The mock analysis stream (src/mocks/canned-data.ts) drives all four phases
  * in ~7.6 s before advancing the stage to confirm — assertions race that
- * window. Tests that need a longer hold pause the run first.
+ * window. Tests that need a longer hold pause the run first, or freeze
+ * Playwright's clock (`bootAnalysingWithFrozenClock`).
  */
 
 import { test, expect, type Page } from '@playwright/test';
@@ -48,6 +53,43 @@ async function expectChip0CopiesAgreeOnServerModel(page: Page) {
     )
     .toBe(true);
 }
+
+/* #5156 — boot with Playwright's clock installed, then freeze it on the idle
+   analysing view. From here the mock stream (a `setInterval` that reads
+   `Date.now()`) only advances inside `page.clock.runFor`, so a state that
+   lasts 1.5 s in real time (phase 0 streaming) can be held and asserted. */
+async function bootAnalysingWithFrozenClock(page: Page): Promise<void> {
+  await page.clock.install();
+  await bootFreshBookIntoAnalysing(page);
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+}
+
+/* Advance the frozen clock in small steps until `ready` holds. */
+async function runClockUntil(page: Page, ready: () => Promise<boolean>): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        if (await ready()) return true;
+        await page.clock.runFor(60);
+        return false;
+      },
+      { timeout: 10_000, intervals: [50] },
+    )
+    .toBe(true);
+}
+
+async function readSnapshotModel(page: Page) {
+  return await page.evaluate(() => {
+    const w = window as unknown as { __store__: { getState: () => unknown } };
+    const state = w.__store__.getState() as {
+      analysis: { activeStream: { state: string; model?: string; modelPhaseId?: number } | null };
+    };
+    return state.analysis.activeStream;
+  });
+}
+
+const chipText = async (page: Page, phaseId: 0 | 1) =>
+  (await page.getByTestId(`phase-model-chip-${phaseId}`).allTextContents()).join(' | ');
 
 /* Run this file's tests sequentially on a single worker. Each test does a cold
  * `bootFreshBookIntoAnalysing` (goto('/') + upload flow) that triggers a route-level
@@ -185,6 +227,72 @@ test.describe('plan 95 — analysing multi-model UI + sticky bar', () => {
       'title',
       'A run is in progress — pick a model for the next run started from this view.',
     );
+  });
+
+  test('live run: a card with no reported model reads "Starting…" until the server names it (#5156)', async ({
+    page,
+  }) => {
+    await bootAnalysingWithFrozenClock(page);
+    await page.getByRole('button', { name: /Start analysis/i }).click();
+    /* Phase 0 has reported (so the stream is live and ticking); phase 1 has not. */
+    await runClockUntil(page, async () => (await chipText(page, 0)).includes('Qwen3.5 9B (local)'));
+    const chip1 = page.getByTestId('phase-model-chip-1');
+    await expect(chip1).toHaveCount(1);
+    await expect(chip1).toContainText('Starting…');
+    await expect(chip1).not.toContainText('Qwen3.5 4B (local)');
+
+    await runClockUntil(page, async () => (await chipText(page, 1)).includes('Qwen3.5 9B (local)'));
+    await expect(chip1.first()).toContainText('Qwen3.5 9B (local)');
+    await expect(chip1.filter({ hasText: 'Starting…' })).toHaveCount(0);
+  });
+
+  test('restored and not live: only the snapshot\'s phase card names the model, the other reads "Model not reported" (#5156)', async ({
+    page,
+  }) => {
+    await bootAnalysingWithFrozenClock(page);
+    await page.getByRole('button', { name: /Start analysis/i }).click();
+    await runClockUntil(page, async () => (await chipText(page, 0)).includes('Qwen3.5 9B (local)'));
+    await page.getByTestId('sticky-pause-button').click();
+    await expect.poll(async () => (await readAnalysisStream(page))?.state).toBe('paused');
+
+    /* In-app navigation keeps the Redux snapshot and remounts the view, so the
+       view's own reported models are gone. A reload would not do: the mock's
+       `getAnalysisState` returns null. */
+    const analysingHash = await page.evaluate(() => location.hash);
+    const resumeButton = page.getByRole('button', { name: /Resume analysis/i });
+    await page.evaluate(() => {
+      location.hash = '#/';
+    });
+    await runClockUntil(page, async () => (await resumeButton.count()) === 0);
+    await expect(page.getByTestId('phase-model-chip-0')).toHaveCount(0);
+    await page.evaluate((hash) => {
+      location.hash = hash;
+    }, analysingHash);
+    await runClockUntil(page, async () => (await resumeButton.count()) === 1);
+
+    /* The mock ignores the abort signal, so clock time spent navigating may
+       have moved the snapshot on. Follow the store, not a fixed phase. */
+    const snapshot = await readSnapshotModel(page);
+    expect(snapshot?.state).toBe('paused');
+    expect([0, 1]).toContain(snapshot?.modelPhaseId);
+    const seeded = snapshot?.modelPhaseId as 0 | 1;
+    const other = seeded === 0 ? 1 : 0;
+    await expect(page.getByTestId(`phase-model-chip-${seeded}`)).toContainText('Qwen3.5 9B (local)');
+    await expect(page.getByTestId(`phase-model-chip-${other}`)).toContainText('Model not reported');
+  });
+
+  test('idle: before Start the chip names the saved selection, not "Starting…" (#5156)', async ({
+    page,
+  }) => {
+    await bootFreshBookIntoAnalysing(page);
+    const chip0 = page.getByTestId('phase-model-chip-0');
+    await expect(chip0).toHaveCount(1);
+    /* The mock account's saved default, which differs from the 9B model the mock
+       server reports once a run is live. */
+    await expect(chip0).toContainText('Qwen3.5 4B (local)');
+    await expect(chip0).not.toContainText('Qwen3.5 9B (local)');
+    await expect(chip0).not.toContainText('Starting…');
+    await expect(chip0).not.toContainText('Model not reported');
   });
 
   test('live ticker shows "section M/N" sub-bar when mock emits sectionsDone/sectionsTotal', async ({

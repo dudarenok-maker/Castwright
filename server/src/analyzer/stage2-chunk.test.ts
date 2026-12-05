@@ -930,3 +930,98 @@ describe('runStage2ChapterChunked — per-call handoff sequence (#2324)', () => 
     expect(new Set(numbered).size).toBe(numbered.length);
   });
 });
+
+/* #5145 — the grounding check on a CHUNKED chapter. Each section's take is judged
+   against the WHOLE chapter's title + body (not its own section's), so a section
+   that returns the preceding context (the chapter's own text from outside the
+   section) is grounded, while one that returns invented text is retried by the
+   coverage guard like any other failed take; the stitched check stays. */
+describe('runStage2ChapterChunked — grounding on a chunked chapter (#5145)', () => {
+  const INVENTED_SENTENCE = 'The merchant ships of the northern fleet departed under a pale and silent moon.';
+  /* The ratio gates are not what these tests are about (an invented take of one
+     paragraph is also a ratio outlier), so they are opened wide. */
+  const WIDE = { minCoverageRatio: 0, maxCoverageRatio: 1000, endingTailWords: 8, minDupRun: 4 };
+  const invented = (): { sentences: SentenceOutput[] } => ({
+    sentences: [{ id: 1, chapterId: 1, characterId: 'narrator', text: INVENTED_SENTENCE }],
+  });
+  const body = makeBody(10);
+
+  it('retries a section whose first take is invented, and the chapter ends grounded', async () => {
+    let invalid = 0;
+    const call = vi.fn(async (subBody: string, _p: string | null) => {
+      if (subBody.includes('Paragraph 5 ') && invalid === 0) {
+        invalid += 1;
+        return invented();
+      }
+      return fakeAttribute(subBody);
+    });
+    const out = await runStage2ChapterChunked({
+      body,
+      charBudget: 80,
+      coverageRetries: 1,
+      coverageThresholds: WIDE,
+      groundingTitle: 'Chapter One',
+      callForBody: call,
+    });
+    expect(out.chunkCount).toBeGreaterThan(1);
+    expect(call.mock.calls.length).toBe(out.chunkCount + 1); // the invented section was called twice
+    expect(out.sentences.some((s) => s.text === INVENTED_SENTENCE)).toBe(false);
+    expect(out.coverage.ungrounded).toBe(false);
+    expect(out.coverage.ok).toBe(true);
+  });
+
+  it('does not judge a section ungrounded for returning the preceding context', async () => {
+    const paras = body.split('\n\n');
+    const call = vi.fn(async (subBody: string, _p: string | null) => {
+      const own = fakeAttribute(subBody);
+      if (!subBody.includes('Paragraph 10 ')) return own;
+      // The last section also re-emits the two paragraphs before it: the chapter's own
+      // text, but two thirds of this take is not in the section's own body.
+      const context = [paras[7], paras[8]].map((text, i) => ({
+        id: i + 1,
+        chapterId: 1,
+        characterId: 'narrator',
+        text,
+      }));
+      return { sentences: [...context, ...own.sentences] };
+    });
+    const out = await runStage2ChapterChunked({
+      body,
+      charBudget: 40, // one paragraph per section
+      coverageRetries: 1,
+      coverageThresholds: WIDE,
+      groundingTitle: 'Chapter One',
+      callForBody: call,
+    });
+    expect(call.mock.calls.length).toBe(out.chunkCount); // no retry
+    expect(out.coverage.ungrounded).toBe(false);
+  });
+
+  it('ends ungrounded when every section stays invented (the stitched check stays)', async () => {
+    const call = vi.fn(async (_subBody: string, _p: string | null) => invented());
+    const out = await runStage2ChapterChunked({
+      body,
+      charBudget: 80,
+      coverageRetries: 1,
+      coverageThresholds: WIDE,
+      groundingTitle: 'Chapter One',
+      callForBody: call,
+    });
+    expect(out.chunkCount).toBeGreaterThan(1);
+    expect(out.coverage.ungrounded).toBe(true);
+    expect(out.coverage.ok).toBe(false);
+  });
+
+  it('judges nothing when no grounding title is given (existing callers unchanged)', async () => {
+    const call = vi.fn(async (_subBody: string, _p: string | null) => invented());
+    const out = await runStage2ChapterChunked({
+      body,
+      charBudget: 80,
+      coverageRetries: 1,
+      coverageThresholds: WIDE,
+      callForBody: call,
+    });
+    expect(out.coverage.ungrounded).toBe(false);
+    expect(call.mock.calls.length).toBe(out.chunkCount); // no section retried
+  });
+});

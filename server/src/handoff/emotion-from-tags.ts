@@ -7,10 +7,12 @@
    field. This module absorbs the heuristic signal: map the emotion-equivalent
    tags onto the emotion enum and strip ALL known tags from the stored text.
 
-   Used at two sites:
+   Used at three sites:
    - new books: applied as sentences are persisted to the analysis cache, so
      freshly-parsed `[tags]` become `emotion` + clean text (idempotent);
-   - existing books: the one-time migration (scripts/migrate-emotion-from-tags.mjs).
+   - existing books: the one-time migration (scripts/migrate-emotion-from-tags.mjs);
+   - the compact stage-2 rebuild (server/src/analyzer/stage2-compact.ts, #2366),
+     not yet wired into analysis.
 
    Non-emotion paralinguistic cues (emphatic/laughs/sighs/hesitant) have no
    emotion equivalent — they map to null and are simply stripped. */

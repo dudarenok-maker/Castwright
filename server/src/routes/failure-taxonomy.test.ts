@@ -447,6 +447,7 @@ describe('failure-remediations copy module (fe-29/fs-19 shared copy)', () => {
         'analyzer-unreachable',
         'attribution-incomplete',
         'attribution-collapse',
+        'attribution-ungrounded',
         'auth',
         'cast-unreadable',
         'cloned-voice-broken',

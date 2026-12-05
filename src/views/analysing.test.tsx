@@ -6,7 +6,12 @@ import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { uiSlice, uiActions } from '../store/ui-slice';
 import { castSlice } from '../store/cast-slice';
-import { analysisSlice, analysisActions } from '../store/analysis-slice';
+import {
+  analysisSlice,
+  analysisActions,
+  restoredModelPair,
+  type AnalysisStreamSnapshot,
+} from '../store/analysis-slice';
 import { accountSlice } from '../store/account-slice';
 import { bookMetaSlice } from '../store/book-meta-slice';
 import { notificationsSlice } from '../store/notifications-slice';
@@ -3581,12 +3586,136 @@ describe('AnalysingView — failed-chapter retry', () => {
       expect(within(bar).getByTestId('phase-model-chip-0').textContent).toContain('Qwen3.5 4B');
       expect(within(bar).getByTestId('phase-model-chip-0').textContent).not.toContain('Gemma');
     });
+
+    /* #5156: the Retry's model must not reach a main-run card the main run has not reported. */
+    it('after a Retry ends, a resumed main run never shows the Retry model on a card it has not reported', async () => {
+      await renderPausedAtPhase1();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /retry chapter/i }));
+      });
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 0, progress: 1, model: 'gemma-4-26b-a4b-it' });
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 1, progress: 0.1, model: 'gemma-4-26b-a4b-it' });
+      });
+      expect(cardChipText(1)).toContain('Gemma 4 26B');
+      await act(async () => {
+        resolveSubset!({ characters: [], phases: [] } as never);
+      });
+      const resumeBtn = await screen.findByRole('button', { name: /resume analysis|start analysis/i });
+      capturedOpts = undefined;
+      await act(async () => {
+        fireEvent.click(resumeBtn);
+      });
+      await waitFor(() => expect(capturedOpts).toBeDefined());
+      act(() => {
+        capturedOpts!.onPhase!({ phaseId: 0, progress: 0.2, model: 'qwen3.5:4b' });
+      });
+      expect(cardChipText(1)).not.toContain('Gemma');
+      expect(cardChipText(1)).toContain('Starting');
+    });
   });
 
-  /* View -> bar forwarding of manuscriptId: with a per-run pick and no
-     server-reported model, the chip resolves its label from the store by
-     manuscriptId, so both copies must agree. */
-  it('forwards manuscriptId to the sticky bar so its chip matches the card', async () => {
+  /* #5156 owner ruling (b) — while a per-chapter Retry is live, a FINISHED card
+     names the main run's model if this view holds it, else the Retry's own last
+     model for that phase (its events + a joined subset run's replayed
+     `phaseModels`), else "Model not reported" — never "Starting…". The preloaded
+     snapshot is what a reload / navigate-back leaves: the view holds no main-run
+     model for phase 0. */
+  describe('AnalysingView — a finished card during a Retry never reads "Starting…" (#5156)', () => {
+    async function renderPausedWithNoMainModel() {
+      getBookStateImpl = () => Promise.resolve(makeBookState([44]));
+      const store = configureStore({
+        reducer: {
+          ui: uiSlice.reducer,
+          cast: castSlice.reducer,
+          analysis: analysisSlice.reducer,
+          account: accountSlice.reducer,
+          bookMeta: bookMetaSlice.reducer,
+        },
+        preloadedState: {
+          analysis: {
+            activeStream: {
+              bookId: 'b1',
+              manuscriptId: 'm1',
+              bookTitle: 'the Coalfall Commission',
+              engine: 'gemini' as const,
+              phaseId: 1,
+              phaseLabel: 'Attributing speakers',
+              phaseProgress: 0.3,
+              remainingMs: null,
+              lastTickAt: Date.now() - 2_000,
+              state: 'paused' as const,
+              model: 'qwen3.5:4b',
+              modelPhaseId: 1,
+            },
+          },
+        },
+      });
+      render(
+        <Provider store={store}>
+          <AnalysingView manuscriptId="m1" bookId="b1" title="the Coalfall Commission" wordCount={2440} onComplete={() => {}} />
+        </Provider>,
+      );
+      const retryBtn = await screen.findByRole('button', { name: /retry chapter/i });
+      await act(async () => {
+        fireEvent.click(retryBtn);
+      });
+      expect(capturedSubsetCall).toBeDefined();
+    }
+    const cardChip = (phaseId: number) => getPhaseCardChip(phaseId);
+
+    it('R1: a fresh Retry that moves to phase 1 names its own phase-0 model on the finished card', async () => {
+      await renderPausedWithNoMainModel();
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 0, progress: 1, model: 'gemma-4-26b-a4b-it' });
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 1, progress: 0.1, model: 'gemma-4-26b-a4b-it' });
+      });
+      expect(cardChip(0)).toHaveAttribute('data-phase-state', 'done');
+      expect(cardChip(0).textContent).toContain('Gemma 4 26B');
+      expect(cardChip(0).textContent).not.toContain('Starting');
+    });
+
+    it('R1b: a finished card the Retry reported no model for reads "Model not reported"', async () => {
+      await renderPausedWithNoMainModel();
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 0, progress: 1 });
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 1, progress: 0.1, model: 'gemma-4-26b-a4b-it' });
+      });
+      expect(cardChip(0)).toHaveAttribute('data-phase-state', 'done');
+      expect(cardChip(0).textContent).toContain('Model not reported');
+      expect(cardChip(0).textContent).not.toContain('Starting');
+    });
+
+    it('R2: a Retry joining a running subset run names the replayed phase-0 model on the finished card', async () => {
+      await renderPausedWithNoMainModel();
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({
+          phaseId: 1,
+          progress: 0.4,
+          model: 'gemma-4-26b-a4b-it',
+          phaseModels: { 0: 'gemini-3.1-flash-lite', 1: 'gemma-4-26b-a4b-it' },
+        });
+      });
+      expect(cardChip(0)).toHaveAttribute('data-phase-state', 'done');
+      expect(cardChip(0).textContent).toContain('Gemini 3.1 Flash Lite');
+      expect(cardChip(0).textContent).not.toContain('Starting');
+    });
+
+    it('R3: during a Retry the live and pending cards with no model still read "Starting…"', async () => {
+      await renderPausedWithNoMainModel();
+      expect(cardChip(0).textContent).toContain('Starting');
+      expect(cardChip(1).textContent).toContain('Starting');
+      act(() => {
+        capturedSubsetCall!.opts!.onPhase!({ phaseId: 0, progress: 0.3 });
+      });
+      expect(cardChip(0).textContent).toContain('Starting');
+      expect(cardChip(1).textContent).toContain('Starting');
+    });
+  });
+
+  /* #5156 — with a per-run pick and no server-reported model, a live run
+     names neither the pick nor the default, and both copies agree. */
+  it('sticky bar and card chips both read "Starting…" while a live phase has no reported model', async () => {
     getBookStateImpl = () => Promise.resolve(makeBookState([44]));
     const store = configureStore({
       reducer: {
@@ -3621,8 +3750,55 @@ describe('AnalysingView — failed-chapter retry', () => {
     });
     const chips = screen.getAllByTestId('phase-model-chip-0');
     expect(chips).toHaveLength(2);
-    expect(chips[0].textContent).toContain('Gemma 4 26B');
+    expect(chips[0].textContent).toContain('Starting…');
+    expect(chips[0].textContent).not.toContain('Gemma 4 26B');
     expect(chips[0].textContent).toBe(chips[1].textContent);
+  });
+
+  it('a rejoined live run names the model of each phase it already passed, not "Starting…"', async () => {
+    getBookStateImpl = () => Promise.resolve(makeBookState([44]));
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        analysis: analysisSlice.reducer,
+        account: accountSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+      },
+    });
+    render(
+      <Provider store={store}>
+        <AnalysingView
+          manuscriptId="m1"
+          bookId="b1"
+          title="the Coalfall Commission"
+          wordCount={2440}
+          onComplete={() => {}}
+        />
+      </Provider>,
+    );
+    const startBtn = await screen.findByRole('button', { name: /start analysis/i });
+    await act(async () => {
+      fireEvent.click(startBtn);
+    });
+    await waitFor(() => expect(capturedOpts).toBeDefined());
+    /* The server's catch-up replay: the frontier phase event, carrying the earlier phases' models. */
+    act(() => {
+      capturedOpts!.onPhase!({
+        phaseId: 1,
+        progress: 0.4,
+        model: 'gemini-3.1-flash-lite',
+        phaseModels: { 0: 'qwen3.5:4b', 1: 'gemini-3.1-flash-lite' },
+      });
+    });
+    const done = screen.getAllByTestId('phase-model-chip-0')[0];
+    expect(done.textContent).not.toContain('Starting…');
+    expect(done.textContent).toContain('Qwen');
+    /* A model this view received itself is not overwritten by a later replayed map. */
+    act(() => {
+      capturedOpts!.onPhase!({ phaseId: 1, progress: 0.5, model: 'gemini-3.1-flash-lite', phaseModels: { 0: 'other-model' } });
+    });
+    expect(screen.getAllByTestId('phase-model-chip-0')[0].textContent).toContain('Qwen');
   });
 });
 
@@ -4968,6 +5144,163 @@ describe('AnalysingView — run-level "How to fix" block (#3084 F7)', () => {
    view-test store's un-hydrated default is qwen3.5:4b (ui.selectedModel
    is seeded from DEFAULT_MODEL), so the Gemma label can only appear once
    the event's model reaches BOTH chip copies as props. */
+describe('AnalysingView — model chip reads "Starting…" until the server names the model (#5156)', () => {
+  it('names the saved selection while idle, then "Starting…" until each phase reports its model', async () => {
+    renderView();
+    const startBtn = await screen.findByRole('button', { name: /start analysis/i });
+    /* Idle: the saved selection (qwen3.5:4b here) is the next-run pick. */
+    for (const phaseId of [0, 1]) {
+      expect(screen.getByTestId(`phase-model-chip-${phaseId}`).textContent).toContain('Qwen3.5 4B');
+    }
+    await act(async () => {
+      fireEvent.click(startBtn);
+    });
+    await waitFor(() => expect(capturedOpts).toBeDefined());
+
+    const before = screen.getAllByTestId('phase-model-chip-0');
+    expect(before).toHaveLength(2);
+    for (const chip of before) {
+      expect(chip.textContent).toContain('Starting…');
+      expect(chip.textContent).not.toContain('Qwen3.5 4B');
+    }
+    expect(screen.getByTestId('phase-model-chip-1').textContent).toContain('Starting…');
+
+    act(() => {
+      capturedOpts!.onPhase!({ phaseId: 0, progress: 0.05, model: 'gemma-4-26b-a4b-it' });
+    });
+    const after = screen.getAllByTestId('phase-model-chip-0');
+    expect(after).toHaveLength(2);
+    for (const chip of after) {
+      expect(chip.textContent).toContain('Gemma 4 26B');
+      expect(chip.textContent).not.toContain('Starting');
+    }
+    expect(screen.getByTestId('phase-model-chip-1').textContent).toContain('Starting…');
+  });
+});
+
+/* #5156 — a run that has started but is not live names only a model the run
+   reported: the snapshot's model on the card of the phase it was reported
+   for, "Model not reported" on every other unreported card. The store's saved
+   selection here is qwen3.5:4b. */
+describe('AnalysingView — a not-live started run names only a reported model (#5156)', () => {
+  function renderViewWithSnapshot(
+    over: Partial<AnalysisStreamSnapshot> = {},
+  ) {
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        analysis: analysisSlice.reducer,
+        account: accountSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+      },
+      preloadedState: {
+        analysis: {
+          activeStream: {
+            bookId: 'book-1',
+            manuscriptId: 'm1',
+            bookTitle: 'the Coalfall Commission',
+            engine: 'gemini' as const,
+            phaseId: 0,
+            phaseLabel: 'Detecting characters',
+            phaseProgress: 0.32,
+            remainingMs: null,
+            lastTickAt: Date.now() - 2_000,
+            state: 'paused' as const,
+            ...over,
+          },
+        },
+      },
+    });
+    render(
+      <Provider store={store}>
+        <AnalysingView manuscriptId="m1" title="the Coalfall Commission" wordCount={2440} onComplete={() => {}} />
+      </Provider>,
+    );
+    return store;
+  }
+  const chipText = (phaseId: number) => getPhaseCardChip(phaseId).textContent ?? '';
+  const expectSeededPhase0 = () => {
+    expect(chipText(0)).toContain('Gemma 4 26B');
+    expect(chipText(1)).toContain('Model not reported');
+    expect(chipText(1)).not.toContain('Qwen3.5 4B');
+  };
+
+  it('1: a paused snapshot seeds the card of modelPhaseId; the other card reads "Model not reported"', async () => {
+    renderViewWithSnapshot({ model: 'gemma-4-26b-a4b-it', modelPhaseId: 0 });
+    await screen.findByRole('button', { name: /resume analysis/i });
+    expectSeededPhase0();
+  });
+
+  it('2: the seed follows modelPhaseId, not the snapshot\'s frontier phaseId', async () => {
+    renderViewWithSnapshot({ phaseId: 1, model: 'gemma-4-26b-a4b-it', modelPhaseId: 0 });
+    await screen.findByRole('button', { name: /resume analysis/i });
+    expect(chipText(1)).not.toContain('Gemma 4 26B');
+    expectSeededPhase0();
+  });
+
+  it('3: a halted snapshot shows the same labels', async () => {
+    renderViewWithSnapshot({
+      state: 'halted',
+      haltCode: 'attribution_drift',
+      haltReason: 'drift',
+      model: 'gemma-4-26b-a4b-it',
+      modelPhaseId: 0,
+    });
+    await screen.findByRole('button', { name: /resume analysis/i });
+    expect(getPhaseCardChip(0)).toHaveAttribute('data-phase-state', 'halted');
+    expectSeededPhase0();
+  });
+
+  it('4: a never-started view keeps the saved selection on both cards', async () => {
+    renderView();
+    await screen.findByRole('button', { name: /start analysis/i });
+    for (const phaseId of [0, 1]) expect(chipText(phaseId)).toContain('Qwen3.5 4B');
+  });
+
+  it('5: a run started in view, then paused after only phase-0 events', async () => {
+    await renderViewWaitingForAnalysis();
+    act(() => {
+      capturedOpts!.onPhase!({ phaseId: 0, progress: 0.2, model: 'gemma-4-26b-a4b-it' });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: /pause analysis/i })[0]);
+    });
+    await screen.findByRole('button', { name: /resume analysis/i });
+    expectSeededPhase0();
+  });
+
+  it('the view\'s own frontier tick stores the model with its phase', async () => {
+    const { store } = await renderViewWaitingForAnalysis();
+    act(() => {
+      capturedOpts!.onPhase!({ phaseId: 1, progress: 0.2, model: 'gemma-4-26b-a4b-it' });
+    });
+    expect(store.getState().analysis.activeStream).toMatchObject({
+      phaseId: 1,
+      model: 'gemma-4-26b-a4b-it',
+      modelPhaseId: 1,
+    });
+  });
+
+  it('a paused snapshot with no pair reads "Model not reported" on both cards', async () => {
+    renderViewWithSnapshot();
+    await screen.findByRole('button', { name: /resume analysis/i });
+    for (const phaseId of [0, 1]) expect(chipText(phaseId)).toContain('Model not reported');
+  });
+
+  it('6: a snapshot restored from the server answer after a reload seeds the same way', async () => {
+    /* The shape both restore paths build (layout.tsx, analysis-stream-middleware.ts). */
+    renderViewWithSnapshot({
+      serverConfirmed: true,
+      kind: 'main',
+      ...restoredModelPair({ model: 'gemma-4-26b-a4b-it', modelPhaseId: 0 }),
+    });
+    await screen.findByRole('button', { name: /resume analysis/i });
+    expect(capturedOpts).toBeUndefined();
+    expectSeededPhase0();
+  });
+});
+
 describe('AnalysingView — sticky bar chip mirrors the server-reported model (#4916)', () => {
   it('both phase-model-chip-0 elements (card + sticky) show the same Gemma label after a phase event', async () => {
     await renderViewWaitingForAnalysis();

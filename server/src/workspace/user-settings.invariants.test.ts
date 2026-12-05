@@ -68,7 +68,13 @@ import { setMissingWaitMsForTests } from './state-io.js';
 
 const P = mod.USER_SETTINGS_PATH;
 const bak = (n: number) => `${P}.bak.${n}`;
-const settings = (over: Record<string, unknown>) => JSON.stringify({ ...mod.DEFAULT_USER_SETTINGS, ...over });
+/* A fixture file in the shape production writes (#2639): stamped, and with no
+   `sidecarUrl` key. A `null` or unstamped factory URL would be healed by the
+   read, which is a write these tests do not mean to provoke. */
+const settings = (over: Record<string, unknown>) => {
+  const { sidecarUrl: _notChosen, ...defaults } = mod.DEFAULT_USER_SETTINGS;
+  return JSON.stringify({ ...defaults, schemaVersion: 2, ...over });
+};
 const onDisk = () => JSON.parse(readFileSync(P, 'utf8')) as Record<string, unknown>;
 const markers = () => readdirSync(dirname(P)).filter((n) => n.startsWith(`${basename(P)}.writing-`));
 
@@ -408,6 +414,38 @@ describe('I3 — a crash mid-write is recovered from backup at most once, then m
     expect((await mod.readUserSettings()).displayName).toBe('Sibling');
     expect(existsSync(P)).toBe(false);
     expect(markers()).toHaveLength(1);
+  });
+
+  /* #2639 review 1: a backup an older build left carries a factory `sidecarUrl`,
+     which the read migrates - and that migration write-back must obey I3 too. */
+  it.each([
+    ['an unstamped factory-URL backup (pre-upgrade file)', { schemaVersion: undefined, sidecarUrl: 'http://localhost:9000/' }],
+    ['a stamped exact-factory backup (an older build wrote it)', { sidecarUrl: 'http://localhost:9000' }],
+  ])('a LIVE marker over %s: served migrated, main is not written under it', async (_label, over) => {
+    writeFileSync(bak(1), settings({ displayName: 'Sibling', ...over }));
+    foreignMarker(0);
+    const got = await mod.readUserSettings();
+    expect(got.displayName).toBe('Sibling');
+    expect(got.sidecarUrl).toBeNull();
+    expect(existsSync(P)).toBe(false);
+    expect(markers()).toHaveLength(1);
+  });
+
+  it('a DEAD marker over a migratable backup writes the migrated content once', async () => {
+    const realNow = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(realNow - 10_000);
+    writeFileSync(P, settings({ displayName: 'Mine' }));
+    await mod.readUserSettings(); // warm: this process saw main 10 s ago
+    clock.mockRestore();
+    rmSync(P); // a sibling's rename-away; it is killed before its rename-in
+    writeFileSync(bak(1), settings({ displayName: 'Sibling', sidecarUrl: 'http://localhost:9000' }));
+    foreignMarker(0);
+    vi.spyOn(Date, 'now').mockReturnValue(realNow + HOUR); // the marker is dead
+    expect((await mod.readUserSettings()).displayName).toBe('Sibling');
+    vi.restoreAllMocks();
+    expect(onDisk()).toMatchObject({ displayName: 'Sibling' });
+    expect(onDisk()).not.toHaveProperty('sidecarUrl');
+    expect(existsSync(bak(2))).toBe(false); // one write, so nothing was rotated a second time
   });
 
   /* Pass 7 🟠1, probe P-LIVE: a strand served under a live marker wrote nothing
