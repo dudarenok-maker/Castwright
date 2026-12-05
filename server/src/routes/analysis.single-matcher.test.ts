@@ -3845,7 +3845,9 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
 
   /* #5232 pass 1: a non-fresh main run replays the saved edits, a user's bucket merge included, so the
      resume gives the merged-away bucket no line. The persist must not add it back as an empty row, or
-     displace the merge's render-only record (R53 / R56). Main-only: the subset job always re-attributes. */
+     displace the merge's render-only record (R53 / R56). Main-only: this test's subset leg would
+     re-attribute every chapter (the harness's `go` targets them all); Generate's Re-analyse attributes
+     only its target chapter and replays the rest, which the "one-chapter" tests below cover. */
   if (kind === 'main')
     it('P2-1 / R53 (#5232): a non-fresh run after the bucket merge adds no empty bucket row and keeps the merge record', async () => {
       const b = seed(
@@ -3872,6 +3874,81 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
         expect(readSuggestions(b.bookDir), `pass ${pass}`).toEqual([]);
       }
     });
+
+  /* #5232 pass 2: a bucket the user merged away comes back line-less on a resume (a non-fresh main run) or a
+     Re-analyse of ONE chapter that is not the bucket's (the subset job, which replays the rest). It is not
+     added back, whether the fold made the bucket or stage 1 named it (the run's own Phase-0b snapshot then
+     writes it as a run-owned placeholder, so the cast "holds" it by the time of the persist). */
+  describe('#5232 pass 2: a merged-away catch-all bucket the run gives no line is not re-added', () => {
+    const body = `${NEUTRAL}\n\nThe Jogger waved.`;
+    const onlyAnna = phase1Script(() => ['anna', 'anna', 'anna']);
+    /** A main resume on the cache the first run left, or a subset Re-analyse of chapter 1 alone. */
+    const resume = async (b: HarnessBook, fresh: { roster: CharacterOutput[]; speakerId: string | string[] }) => {
+      if (kind === 'main') return go(b, fresh, { seedCache: false, phase1: onlyAnna });
+      const rec = getManuscript(b.manuscriptId)!;
+      const { job, events } = mkJob(b.manuscriptId, b.bookDir, 'subset');
+      await runSubsetAnalyzerJob(
+        job,
+        rec as never,
+        sel(phase0(fresh.roster), 'phase0-model'),
+        sel(onlyAnna, 'phase1-model'),
+        rec.chapterHints.filter((h) => h.id === 1),
+        true,
+      );
+      return events;
+    };
+    const expectMergeKept = (b: HarnessBook, bucket: string, into: string, label: string): void => {
+      const cast = readCast(b.bookDir);
+      expect(ids(cast).sort(), label).toEqual(['anna', into, 'narrator']);
+      expect(editLines(b)[bucket], label).toBeUndefined();
+      expect(history(b).supersededBy, label).toEqual({ [bucket]: into });
+      expect((history(b) as { displaced?: Record<string, string> }).displaced?.[bucket], label).toBeUndefined();
+      const resolver = buildCastResolver(cast as Array<{ id: string }>, readHistory(b.bookDir) as never);
+      expect(resolver.resolve(bucket)?.character.id, label).toBe(into);
+      expect(readSuggestions(b.bookDir), label).toEqual([]);
+    };
+
+    it('stage 1 names the male bucket itself: merged into Lord Vane, the resume leaves no empty bucket row', async () => {
+      const b = seed([{ ...NARR }, pr('anna', 'Anna'), pr('lord-vane', 'Lord Vane', { voiceState: 'locked' })], undefined, body);
+      const bucket = fr('unknown-male', 'Unknown male', { role: 'minor', gender: 'male' });
+      const S1 = { roster: [NARR, fr('anna', 'Anna'), bucket], speakerId: 'anna' };
+      const first = phase1Script((ch) => (ch === 3 ? ['unknown-male', 'unknown-male', 'unknown-male'] : ['anna', 'anna', 'anna']));
+      expect(done(await go(b, S1, { phase1: first }))).toBe(true);
+      expect(editLines(b)).toEqual({ anna: 6, 'unknown-male': 3 });
+      expect((await mergeRoute(b, 'unknown-male', 'lord-vane')).status).toBe(200);
+      expect(history(b).supersededBy).toEqual({ 'unknown-male': 'lord-vane' });
+      const events = await resume(b, S1);
+      expect(errCode(events)).toBeUndefined();
+      expect(done(events)).toBe(true);
+      expectMergeKept(b, 'unknown-male', 'lord-vane', kind);
+    });
+
+    it('the fold makes the bucket, merged into Lord Vane: a Re-analyse of one chapter that is not its leaves no empty row', async () => {
+      const b = seed([{ ...NARR }, pr('anna', 'Anna'), pr('lord-vane', 'Lord Vane', { voiceState: 'locked' })], undefined, body);
+      const jogger = fr('the-jogger', 'The Jogger', { role: 'minor', gender: 'male', evidence: [{ quote: 'The Jogger waved' }] });
+      const FRESH = { roster: [NARR, fr('anna', 'Anna'), jogger], speakerId: two('anna', 'the-jogger') };
+      expect(done(await go(b, FRESH))).toBe(true);
+      expect(editLines(b)).toEqual({ anna: 5, 'unknown-male': 4 });
+      expect((await mergeRoute(b, 'unknown-male', 'lord-vane')).status).toBe(200);
+      const events = await resume(b, FRESH);
+      expect(errCode(events)).toBeUndefined();
+      expect(done(events)).toBe(true);
+      expectMergeKept(b, 'unknown-male', 'lord-vane', kind);
+    });
+
+    it('the FEMALE bucket merged into Lady Vane is kept out the same way', async () => {
+      const b = seed([{ ...NARR }, pr('anna', 'Anna'), pr('lady-vane', 'Lady Vane', { voiceState: 'locked' })], undefined, body);
+      const jogger = fr('the-jogger', 'The Jogger', { role: 'minor', gender: 'female', evidence: [{ quote: 'The Jogger waved' }] });
+      const FRESH = { roster: [NARR, fr('anna', 'Anna'), jogger], speakerId: two('anna', 'the-jogger') };
+      expect(done(await go(b, FRESH))).toBe(true);
+      expect(editLines(b)).toEqual({ anna: 5, 'unknown-female': 4 });
+      expect((await mergeRoute(b, 'unknown-female', 'lady-vane')).status).toBe(200);
+      const events = await resume(b, FRESH);
+      expect(errCode(events)).toBeUndefined();
+      expect(done(events)).toBe(true);
+      expectMergeKept(b, 'unknown-female', 'lady-vane', kind);
+    });
+  });
 
   /* #5232 pass 1: an ordinary (non-bucket) character merge replays cleanly on a non-fresh main run. */
   if (kind === 'main')

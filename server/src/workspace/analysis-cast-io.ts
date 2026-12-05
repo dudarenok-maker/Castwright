@@ -501,14 +501,22 @@ export async function persistPlannedCast(a: {
        `supersededBy` record names it) that this run's sentences give no line is not added. A non-fresh
        run replays the saved edits, so the bucket comes back in the roster with no line; adding it would
        write an empty row and displace the merge's record. A bucket the run gives lines (a re-attributed
-       chapter) is added as before, and so is a line-less one with no merge record (the fold's own, R4). */
+       chapter) is added as before, and so is a line-less one with no merge record (the fold's own, R4).
+       "The cast no longer holds it" ignores this run's own untouched placeholder of the bucket: when
+       stage 1 names the bucket, Phase 0b writes it run-owned, and the overlay's run-owned drop (an
+       unchanged fingerprint) removes it at this persist. The `degraded` check is defensive: a degraded
+       read already carries an empty `supersededBy`. */
     const spoken = new Set(a.sentences.map((s) => s.characterId));
+    const ownPlaceholder = (row: (typeof current)[number]): boolean => {
+      const entry = a.ledger[row.id];
+      return entry?.state === 'run-owned' && userOwnedFingerprint(row) === entry.fp;
+    };
     const mergedBuckets = new Set(
       [MALE_BUCKET_ID, FEMALE_BUCKET_ID].filter(
         (id) =>
           historyRead.status !== 'degraded' &&
           Object.hasOwn(historyRead.history.supersededBy, id) &&
-          !current.some((r) => r.id === id),
+          !current.some((r) => r.id === id && !ownPlaceholder(r)),
       ),
     );
     const roster = mergedBuckets.size

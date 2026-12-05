@@ -1985,12 +1985,15 @@ this archive commit); the PR link is the durable pointer to the merge.
   sentences. A confirmed book whose cache lost chapters the edits still carry now replays them from the edits on a
   non-fresh main run instead of re-attributing them.
   Three limits (#5290 pass 1). (1) The replay speaks the saved edits' ids, so a fold bucket the user merged away
-  (R53) comes back in the roster with no line; `persistPlannedCast` does not add a catch-all bucket the cast does not
-  hold and the run's sentences give no line, so no empty row appears and R56's render-only record is not displaced (a
-  bucket the run does give lines is added as before). (2) A chapter the user emptied loses its cache key in the
+  (R53) comes back in the roster with no line; `persistPlannedCast` does not add a catch-all bucket the user merged
+  away (its `supersededBy` record names it) that the run's sentences give no line, so no empty row appears and R56's
+  render-only record is not displaced. That holds when stage 1 names the bucket too: the run's own untouched Phase-0b
+  placeholder of it does not count as the cast holding it, and the overlay's run-owned drop removes it. A bucket the run
+  does give lines is added as before, and so is a line-less first-run fold bucket (R4). (2) A chapter the user emptied
+  loses its cache key in the
   overlay, so a non-fresh main run re-attributes it (one model call, the sentences come back); the subset job keeps it
   empty because it attributes only its targets and its stitch skips the missing key. Keeping it empty in the main job
-  needs a new "emptied by the user" mark (a `[]` take reads as a no-text chapter), a behaviour choice not made here.
+  needs a new "emptied by the user" mark (a `[]` take reads as a no-text chapter), a behaviour choice not made here (#5319).
   (3) Edits OLDER than a cached take are not limited to the time before Confirm: past it, a re-attributed chapter whose
   best-effort roll fails, or a run that stops before its persist, leaves older edits that the overlay brings back on the
   next resume, replaying the chapter as done. Removing it needs a per-chapter roll stamp, a design choice.
