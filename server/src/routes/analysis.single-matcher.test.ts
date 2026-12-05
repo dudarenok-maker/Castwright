@@ -93,6 +93,15 @@ import type { MatchPlan } from '../store/reanalysis-types.js';
 import type { LibraryCharacterRecord } from '../workspace/library-cast-scan.js';
 import type { LinkSeriesReuseOptions } from '../workspace/series-reuse-link.js';
 
+/* #5219 - the budget for the tests that drive several whole analysis jobs against real files.
+   Under box load they are slow, not stuck: no single await stalls (traced lock waits peaked at
+   412 ms), the time is spread over many gaps of up to a few seconds, and a job run uses a few
+   hundred ms of CPU over seconds of wall time. Measured 2026-12-05 on a 16-thread box at ~100%
+   CPU (other suites plus three looping runs of this whole file), against the 15 s default that
+   failed them: slowest single test 35,918 ms over ten runs with the timeout raised out of the way,
+   and 47,819 ms (main `P2-1`) over twenty runs with this budget. 90 s is 1.9x the larger. */
+const LOADED_BOX_TIMEOUT_MS = 90_000;
+
 /* Passthrough by default; the harness installs one-shot failures on top. */
 vi.mock('../workspace/state-io.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/state-io.js')>();
@@ -2359,7 +2368,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: identity acceptance (T
     expect(history(b).supersededBy).toEqual({ [FRESH_ID]: PRIOR_ID });
     expect(history(b).supersededByKind).toEqual({ [FRESH_ID]: 'analyzer' });
     expect(readSuggestions(b.bookDir)).toEqual([]);
-  });
+  }, LOADED_BOX_TIMEOUT_MS);
 
   /* R53 (PR #4103 pass 4): a legacy `unknown-male -> lord-vane` entry, written by `main` (the
      bucket gone from the cast) or by this branch's earlier commits (the bucket back and live, so
@@ -2403,7 +2412,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: identity acceptance (T
     await clearAnalysisCache(b.manuscriptId);
     expect(done(await go(b, FRESH))).toBe(true);
     expectSettled('second run');
-  });
+  }, LOADED_BOX_TIMEOUT_MS);
 
   it('A1 (0-line variant): a joined row that gets no lines stays a joined row: this run\'s 0 counts and the analyzer alias', async () => {
     const voice = { qwen: { name: 'wren-voice' } };
@@ -3832,7 +3841,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
       expect((history(b) as { displaced?: Record<string, string> }).displaced?.['unknown-male']).toBe('lord-vane');
       expect(readSuggestions(b.bookDir)).toEqual([]);
     }
-  });
+  }, LOADED_BOX_TIMEOUT_MS);
 
   /* ---- PR #4103 pass 4, R53: a merge of a fold bucket is one-shot ---- */
 
@@ -3958,7 +3967,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
 
   /* ---- PR #4103 pass 3 P3-1: a merge of the live fold bucket WHILE a run is going ---- */
 
-  describe('P3-1: a mid-run merge of the live bucket never sends that run\'s lines, or a later run\'s, to the merge target', () => {
+  describe('P3-1: a mid-run merge of the live bucket never sends that run\'s lines, or a later run\'s, to the merge target', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
     const body = `${NEUTRAL}\n\nThe Jogger waved.`;
     const jogger = fr('the-jogger', 'The Jogger', { role: 'minor', gender: 'male', evidence: [{ quote: 'The Jogger waved' }] });
     const vaneBook = (): HarnessBook =>
