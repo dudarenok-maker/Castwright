@@ -371,7 +371,7 @@ describe('acceptTake: the accept journal', () => {
     expectKept(book, onDisk);
   });
 
-  it('classifies an OS-refused discard as a move step (take_repair_pending), not a record step', async () => {
+  it("throws a move step for an OS-refused discard, classified 'move' (the route wraps it as a 500: the move rolled back and no journal is left)", async () => {
     const book = seed(stamped(), { ...liveTake(B, B_AT), ...previousTake() }, { audioRenderedAt: B_AT });
     faults.rename = (from) =>
       from.endsWith('.previous.mp3')

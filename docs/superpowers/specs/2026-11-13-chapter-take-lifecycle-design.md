@@ -2300,7 +2300,7 @@ a bundle overwrite brings back a take with A's `synthesizedAt`, `audioRenderedAt
 `previousRenderedAt`, so the entry matches again (Matching, below). Accept or Reject on it would then
 record a `rejected` the user never chose (pass 5, C9). So every module op that changes which take is
 live, other than a commit, Accept and Reject, drops the chapter's pending entry. That is R3-5's
-promotion and `replaceTakesFromBundle`; `dropAllTakes` already drops it.
+promotion and `replaceTakesFromBundle`; `dropAllTakes` already drops it. Exception (owner decision, 2026-12-05, PR #5220): an entry with no stamps at all (no `takeId`, no `renderedAt`) pairs nothing, so the promotion keeps it and Accept records `accepted` on it.
 - The drop is a **journal step**, `dropEntry`, after the stamp and before cleanup. The journal is
   unlinked only after the drop lands, so a failed `revisions.json` write is retried by the next
   replay, not lost. It uses the existing `book-op` → `revisions` edge. It is a record step (R7-4),

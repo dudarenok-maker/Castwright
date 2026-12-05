@@ -653,7 +653,7 @@ describe('restoreTake over a previous take whose segments file is unparseable', 
   });
 });
 
-describe('restoreTake: an OS-refused rename is a move step (take_repair_pending), not a record step', () => {
+describe("restoreTake: an OS-refused rename is classified a move step, not a record step (the routes wrap the entry's own moves as a 500; only the settling at entry answers take_repair_pending)", () => {
   const classOf = async (run: () => Promise<unknown>): Promise<string> => {
     const err = await run().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
