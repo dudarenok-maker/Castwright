@@ -292,7 +292,7 @@ function endJob(job: DesignJob, finalEv?: unknown): void {
   }
   job.subscribers.clear();
   if (inFlightByBook.get(job.bookId) === job) inFlightByBook.delete(job.bookId);
-  clearDesignBusy(job.bookDir);
+  clearDesignBusy(job.bookDir, 'bulk');
 }
 
 /** Heartbeat cadence during the persona pre-pass — same value as the design
@@ -901,7 +901,7 @@ async function releasingDesignClaim<T>(
   try {
     return await fn(claim);
   } finally {
-    if (claim.bookDir !== null) clearDesignBusy(claim.bookDir);
+    if (claim.bookDir !== null) clearDesignBusy(claim.bookDir, 'bulk');
   }
 }
 

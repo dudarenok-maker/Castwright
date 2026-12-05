@@ -283,6 +283,28 @@ describe('#5154 -- a bulk start that begins no job releases its claim', () => {
   });
 });
 
+describe('#5154 -- a bulk release takes back only the bulk claim', () => {
+  it('leaves an independently marked single design counted when the start releases its claim', async () => {
+    const held = await startHeld();
+    designLock.markDesignBusy(bookDir, 'single'); // unreachable via the routes; set directly
+    held.fail(new Error('series scan exploded'));
+    expect((await held.response).status).toBe(500);
+    await jobSettled();
+    expect(designLock._singleDesignCountForTests(bookDir)).toBe(1);
+    expect(designLock.designBusyKind(bookDir)).toBe('single');
+  });
+
+  it('leaves an independently marked single design counted when the run ends', async () => {
+    const held = await startHeld();
+    designLock.markDesignBusy(bookDir, 'single');
+    held.open();
+    expect((await held.response).status).toBe(200);
+    await jobSettled();
+    expect(designLock._singleDesignCountForTests(bookDir)).toBe(1);
+    expect(designLock.designBusyKind(bookDir)).toBe('single');
+  });
+});
+
 describe('#5154 -- a bulk start that throws after its SSE headers are flushed', () => {
   it('ends the stream with a terminal error frame and clears the keep-alive timer', async () => {
     const g = globalThis as Record<string, unknown>;
