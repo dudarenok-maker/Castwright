@@ -205,6 +205,13 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             value: _s.autoDownloadInProgress,
             onChanged: (v) => _update(_s.copyWith(autoDownloadInProgress: v)),
           ),
+          SwitchListTile(
+            key: const Key('stream-over-lan'),
+            title: const Text('Stream over LAN'),
+            subtitle: const Text('Play an undownloaded chapter instantly at home'),
+            value: _s.streamOverLan,
+            onChanged: (v) => _update(_s.copyWith(streamOverLan: v)),
+          ),
           const Divider(),
           if (!widget.demoMode) ...[
             _sectionLabel('Server'),
