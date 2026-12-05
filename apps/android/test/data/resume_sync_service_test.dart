@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:castwright/src/data/api_client.dart';
 import 'package:castwright/src/data/pairing_service.dart';
@@ -296,6 +297,21 @@ void main() {
       await make(api, storeWith(ids)).syncAll(ids);
 
       expect(api.puts, [put('b1'), put('b3')]);
+    });
+
+    test('logs a per-book failure with the book id in debug builds', () async {
+      final api = FailingProgressApi(failGetFor: 'bad');
+      final logged = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logged.add(message);
+      };
+      addTearDown(() => debugPrint = original);
+
+      await make(api, storeWith(['bad'])).syncAll(['bad']);
+
+      expect(logged.single, contains('resume sync failed for bad'));
+      expect(logged.single, contains('get failed for bad'));
     });
 
     test('with no failure every book is synced once, in order', () async {

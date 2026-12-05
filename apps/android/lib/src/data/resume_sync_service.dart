@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../domain/resume_reconcile.dart';
 import 'playback_store.dart';
 
@@ -106,7 +108,10 @@ class ResumeSyncService {
     for (final id in bookIds) {
       try {
         await syncBook(id);
-      } catch (_) {} // #5109: one book's failure must not block the others or the stats flush.
+      } catch (e) {
+        // #5109: one book's failure must not block the others or the stats flush.
+        if (kDebugMode) debugPrint('resume sync failed for $id: $e');
+      }
     }
   }
 }
