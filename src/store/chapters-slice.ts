@@ -32,6 +32,7 @@ import type {
   BookStateJson,
   TtsModelKey,
 } from '../lib/types';
+import { isTakeDetailsPending } from '../lib/take-details-pending';
 
 /* When the SSE has produced no tick for this long while a chapter is
    in_progress, the Generate view flips that chapter to a "Stalled" amber
@@ -595,6 +596,24 @@ export const chaptersSlice = createSlice({
            chapter never reads as failed and carries no busy sentence. */
         if (ev.errorCode === 'book-busy') return;
         const ch = s.chapters.find((c) => c.id === ev.chapterId);
+        /* #5034 -- `take_details_pending`: the new take is live and only its details are still owed,
+           so the row is done, the same as a reload shows it. The runner re-reads the duration. */
+        if (isTakeDetailsPending(ev)) {
+          if (ch) {
+            ch.state = 'done';
+            ch.progress = 1;
+            ch.phase = null;
+            /* The new take has audio, so a stale no-text skip flag must not outlive it. */
+            ch.skippedNoText = undefined;
+            ch.errorReason = undefined;
+            ch.generationErrorCode = undefined;
+            ch.generationRemediation = undefined;
+            for (const k of Object.keys(ch.characters)) {
+              if (ch.characters[k] !== 'skipped') ch.characters[k] = 'done';
+            }
+          }
+          return;
+        }
         if (ch) {
           ch.state = 'failed';
           ch.phase = null;

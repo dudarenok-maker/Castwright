@@ -9,9 +9,9 @@
  * independently server-side), no double-claim, and the no-loop invariant. */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { configureStore } from '@reduxjs/toolkit';
+import { configureStore, type Middleware } from '@reduxjs/toolkit';
 import { queueSlice, type QueueEntry } from './queue-slice';
-import { chaptersSlice } from './chapters-slice';
+import { chaptersSlice, previewChapterComplete } from './chapters-slice';
 import { loadedBookSlice } from './loaded-book-slice';
 import { holdChapterRows } from './loaded-book-slice.test-helpers';
 import { revisionsSlice } from './revisions-slice';
@@ -116,7 +116,7 @@ function jsonResp(body: unknown, status = 200): Response {
   } as Response;
 }
 
-function makeStore(generationWorkers = 1) {
+function makeStore(generationWorkers = 1, extraMiddleware: Middleware[] = []) {
   let runner: StreamRunner | null = null;
   const getRunner = (): StreamRunner => runner!;
   const store = configureStore({
@@ -133,7 +133,7 @@ function makeStore(generationWorkers = 1) {
       account: { ...accountSlice.getInitialState(), generationWorkers },
     },
     middleware: (getDefault) =>
-      getDefault({ serializableCheck: false }).concat(queueDispatcherMiddleware(getRunner)),
+      getDefault({ serializableCheck: false }).concat(queueDispatcherMiddleware(getRunner), ...extraMiddleware),
   });
   runner = createStreamRunner(store);
   return store;
@@ -337,6 +337,77 @@ describe('queue-dispatcher-middleware (queue-sole concurrency)', () => {
     ]);
     /* A halt closes the stream the same way; the copy must not claim a finish. */
     expect(store.getState().notifications.toasts[0].message).not.toMatch(/finished/);
+  });
+
+  it('#5034 a preview chapter ending take_details_pending counts as complete: preview kept, no cancel toast', async () => {
+    /* The stream middleware is not in this store, so stand in for its OD28 step (arming `completed`
+       on a previewChapterComplete for the preview's own chapter) and record what the runner sent. */
+    const completions: { bookId: string; chapterId: number; reviewOutcome?: string }[] = [];
+    const armPreview: Middleware = (api) => (next) => (action) => {
+      if (previewChapterComplete.match(action)) {
+        completions.push(action.payload);
+        const pv = api.getState().ui.previewRegen;
+        if (pv) {
+          api.dispatch(
+            uiSlice.actions.setPreviewRegen({
+              ...pv,
+              completed: { reviewOutcome: action.payload.reviewOutcome, stubFallback: true },
+            }),
+          );
+        }
+      }
+      return next(action);
+    };
+    const store = makeStore(2, [armPreview]);
+    store.dispatch(
+      uiSlice.actions.setPreviewRegen({
+        bookId: 'book-A',
+        characterId: 'c1',
+        previewChapterId: 3,
+        remainingChapterIds: [4],
+        reason: 'voice',
+        note: '',
+      }),
+    );
+    seed(store, [
+      entry({ id: 'a3', bookId: 'book-A', chapterId: 3, review: { characterId: 'c1', triggeredBy: 'x' } }),
+    ]);
+    await flushMicro();
+    const onTick = findOnTick('book-A', 3);
+    onTick({
+      type: 'chapter_failed',
+      chapterId: 3,
+      code: 'take_details_pending',
+      errorReason: 'The new take was saved, but its details could not be recorded yet.',
+    } as unknown as GenerationTick);
+    onTick({ type: 'idle' } as GenerationTick);
+    await flushMicro();
+
+    expect(completions).toEqual([{ bookId: 'book-A', chapterId: 3, reviewOutcome: undefined }]);
+    const pv = store.getState().ui.previewRegen;
+    expect(pv).not.toBeNull();
+    expect(pv?.remainingChapterIds).toEqual([4]);
+    expect(pv?.completed).toBeDefined();
+    /* Only the runner's neutral notice; the "stopped before producing a new take" warn is gone. */
+    expect(store.getState().notifications.toasts).toEqual([
+      expect.objectContaining({ kind: 'info', dedupeKey: 'take-details-pending:book-A:3' }),
+    ]);
+  });
+
+  it('#5034 an ordinary (non-review) take_details_pending render does not complete the preview', async () => {
+    const completions: unknown[] = [];
+    const record: Middleware = () => (next) => (action) => {
+      if (previewChapterComplete.match(action)) completions.push(action.payload);
+      return next(action);
+    };
+    const store = makeStore(1, [record]);
+    seed(store, [entry({ id: 'plain', bookId: 'book-A', chapterId: 3 })]);
+    await flushMicro();
+    const onTick = findOnTick('book-A', 3);
+    onTick({ type: 'chapter_failed', chapterId: 3, code: 'take_details_pending' } as unknown as GenerationTick);
+    onTick({ type: 'idle' } as GenerationTick);
+    await flushMicro();
+    expect(completions).toEqual([]);
   });
 
   it('#3919 an ordinary entry for the preview’s chapter finishing does not cancel the preview', async () => {

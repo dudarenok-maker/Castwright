@@ -30,6 +30,8 @@ import { chaptersActions, previewChapterComplete } from './chapters-slice';
 import { changeLogActions } from './change-log-slice';
 import { notificationsActions } from './notifications-slice';
 import { retryQueueEntry } from './queue-thunks';
+import { refreshChapterAfterPendingTake } from './chapter-take-refresh';
+import { isTakeDetailsPending } from '../lib/take-details-pending';
 import type { ActiveStreamSnapshot, ChaptersState } from './chapters-slice';
 import { selectHoldsChapterRows, type LoadedBookState } from './loaded-book-slice';
 import type { GenerationTick, TtsModelKey } from '../lib/types';
@@ -113,6 +115,9 @@ interface OpenHandle {
   /** #3436 -- the "generation started" log line is held until the server accepts the stream (its first
       tick), so a 409 `book_busy` refusal, which ran nothing, leaves no line. */
   startedPending: boolean;
+  /** #5034 -- this stream renders an A/B review entry (the preview chapter), so a
+      `take_details_pending` end counts as its review completion. */
+  review: boolean;
 }
 
 export interface StreamRunner {
@@ -342,6 +347,7 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
       chapterIds: ids,
       completedChapterIds: [],
       startedPending: true,
+      review: opts.review != null,
       queueEntryId: opts.queueEntryId ?? null,
     });
   };
@@ -420,6 +426,28 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
          fires here. */
       if (ev.reviewChapter === true) {
         dispatch(previewChapterComplete({ bookId, chapterId: ev.chapterId, reviewOutcome: ev.reviewOutcome }));
+      }
+    } else if (ev.type === 'chapter_failed' && ev.chapterId != null && isTakeDetailsPending(ev)) {
+      /* #5034 -- the new take is live and only its details are still owed: not a failure. No
+         failure is recorded, so the dispatcher completes the entry as done and the streak breaker
+         never sees it. */
+      dispatch(
+        notificationsActions.pushToast({
+          kind: 'info',
+          message: ev.errorReason ?? 'The new take was saved; its details are still pending.',
+          dedupeKey: `take-details-pending:${bookId}:${ev.chapterId}`,
+        }),
+      );
+      if (sliceMatchesHandle && !handle.completedChapterIds.includes(ev.chapterId)) {
+        handle.completedChapterIds.push(ev.chapterId);
+      }
+      void dispatch(refreshChapterAfterPendingTake(bookId, ev.chapterId));
+      /* The preview chapter's new take is live and replay records its A/B entry once the stamp lands,
+         so treat it as complete rather than letting the dispatcher read "no review render" and
+         cancel the preview. No `reviewOutcome`: openPreview refetches and opens the entry if replay
+         recorded it, else shows the normal no-entry state (OD29). */
+      if (handle.review) {
+        dispatch(previewChapterComplete({ bookId, chapterId: ev.chapterId, reviewOutcome: undefined }));
       }
     } else if (ev.type === 'chapter_failed' && ev.chapterId != null) {
       /* Record the failure UNCONDITIONALLY (not gated on sliceMatchesHandle) —

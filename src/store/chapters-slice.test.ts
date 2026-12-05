@@ -13,6 +13,7 @@ import {
   type ChaptersState,
 } from './chapters-slice';
 import type { Chapter, GenerationTick } from '../lib/types';
+import { isSkippedNoTextChapter } from '../lib/skipped-chapter';
 
 const makeChapter = (id: number, overrides: Partial<Chapter> = {}): Chapter => ({
   id,
@@ -610,6 +611,66 @@ describe('chaptersSlice — applyGenerationTick', () => {
       );
       expect(next.lastError).toBe('cast missing');
       expect(next.chapters.every((c) => c.state === 'queued')).toBe(true);
+    });
+  });
+
+  describe('chapter_failed with take_details_pending (#5034)', () => {
+    const row = () =>
+      makeChapter(3, {
+        state: 'in_progress',
+        progress: 0.4,
+        phase: 'assembling',
+        errorReason: 'old reason',
+        generationErrorCode: 'unknown',
+        generationRemediation: 'old remediation',
+        characters: { narrator: 'in_progress', halloran: 'queued', eliza: 'skipped' },
+      });
+    const failed = (code?: string) =>
+      chaptersActions.applyGenerationTick(
+        tick({
+          type: 'chapter_failed',
+          chapterId: 3,
+          errorReason: 'The new take was saved.',
+          errorCode: 'unknown',
+          remediation: 'Retry the chapter.',
+          ...(code ? { code } : {}),
+        }),
+      );
+
+    it('shows the row as done, with no error state, keeping skipped characters', () => {
+      const next = chaptersSlice.reducer(baseState([row()]), failed('take_details_pending'));
+      const ch = next.chapters[0];
+      expect(ch.state).toBe('done');
+      expect(ch.progress).toBe(1);
+      expect(ch.phase).toBeNull();
+      expect(ch.errorReason).toBeUndefined();
+      expect(ch.generationErrorCode).toBeUndefined();
+      expect(ch.generationRemediation).toBeUndefined();
+      expect(ch.characters).toEqual({ narrator: 'done', halloran: 'done', eliza: 'skipped' });
+    });
+
+    it('clears a stale skippedNoText so the new take is not read as a no-text skip', () => {
+      const stale = makeChapter(3, { state: 'done', skippedNoText: true });
+      expect(isSkippedNoTextChapter(stale)).toBe(true);
+      let next = chaptersSlice.reducer(
+        baseState([stale]),
+        chaptersActions.applyGenerationTick(
+          tick({ type: 'progress', chapterId: 3, characterId: 'narrator', progress: 0.5 }),
+        ),
+      );
+      next = chaptersSlice.reducer(next, failed('take_details_pending'));
+      expect(next.chapters[0].state).toBe('done');
+      expect(next.chapters[0].skippedNoText).toBeUndefined();
+      expect(isSkippedNoTextChapter(next.chapters[0])).toBe(false);
+    });
+
+    it.each([undefined, 'take_repair_pending'])('still fails the row when the code is %s', (code) => {
+      const next = chaptersSlice.reducer(baseState([row()]), failed(code));
+      const ch = next.chapters[0];
+      expect(ch.state).toBe('failed');
+      expect(ch.errorReason).toBe('The new take was saved.');
+      expect(ch.generationErrorCode).toBe('unknown');
+      expect(ch.generationRemediation).toBe('Retry the chapter.');
     });
   });
 
