@@ -324,6 +324,11 @@ export class ModelTestControlFailedError extends Error {
   }
 }
 
+/** The inconclusive errors' closing line: a rerun is advised unless the cause repeats (a non-`stop` finish, a request-size refusal). */
+function inconclusiveClosing(opts: { rerunHelps?: boolean }): string {
+  return opts.rerunHelps === false ? 'This does not look transient, so running the test again is unlikely to change it.' : 'Run the test again.';
+}
+
 /** A step's outcome cannot be attributed to the field it changed. Nothing is saved. */
 export class ModelTestInconclusiveError extends Error {
   constructor(
@@ -332,11 +337,7 @@ export class ModelTestInconclusiveError extends Error {
     detail: string,
     opts: { rerunHelps?: boolean } = {},
   ) {
-    const closing =
-      opts.rerunHelps === false
-        ? 'This does not look transient, so running the test again is unlikely to change it.'
-        : 'Run the test again.';
-    super(`The ${step} check for ${modelId} was inconclusive (${detail}). Nothing was recorded; any earlier test result is kept. ${closing}`);
+    super(`The ${step} check for ${modelId} was inconclusive (${detail}). Nothing was recorded; any earlier test result is kept. ${inconclusiveClosing(opts)}`);
     this.name = 'ModelTestInconclusiveError';
   }
 }
@@ -350,8 +351,7 @@ export class ReasoningLevelTestInconclusiveError extends ModelTestInconclusiveEr
     opts: { rerunHelps?: boolean } = {},
   ) {
     super(modelId, 'off', detail, opts);
-    const closing = opts.rerunHelps === false ? 'This does not look transient, so running the test again is unlikely to change it.' : 'Run the test again.';
-    this.message = `The reasoning level "${level}" check for ${modelId} was inconclusive (${detail}). Nothing was recorded; any earlier test result is kept. ${closing}`;
+    this.message = `The reasoning level "${level}" check for ${modelId} was inconclusive (${detail}). Nothing was recorded; any earlier test result is kept. ${inconclusiveClosing(opts)}`;
     this.name = 'ReasoningLevelTestInconclusiveError';
   }
 }

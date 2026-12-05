@@ -119,6 +119,8 @@ describe('probeReasoningLevels — the level step (P7)', () => {
     const err = await probeReasoningLevels(['on'], { modelId: 'q:4b', controlLevel: 'off', send }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ReasoningLevelTestInconclusiveError);
     expect((err as Error).message).toContain('The reasoning level "on" check for q:4b was inconclusive (boom)');
+    /* A transient failure is worth a rerun: the level step closes like the mode step's. */
+    expect((err as Error).message.endsWith('Run the test again.')).toBe(true);
   });
   it('rethrows an abort', async () => {
     const send = vi.fn(async (): Promise<TransportResult> => {
