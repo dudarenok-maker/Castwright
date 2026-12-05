@@ -1,5 +1,10 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { getAutomaticAnalysisModel, getResolvedOllamaModel } from './ollama-resolved.js';
+import {
+  chosenLocalModelUnderGemini,
+  getAutomaticAnalysisModel,
+  getResolvedGeminiAnalysisModel,
+  getResolvedOllamaModel,
+} from './ollama-resolved.js';
 import { getKnob } from './registry.js';
 import { configValue } from './resolver.js';
 import { _resetUserSettingsCache, _setUserSettingsCacheForTest } from '../workspace/user-settings.js';
@@ -147,5 +152,41 @@ describe('a tagless Ollama model resolves as the name Ollama reports (#5127, pla
     vi.stubEnv('OLLAMA_MODEL', 'llama2');
     _setUserSettingsCacheForTest({ defaultAnalysisModel: 'gemma3:12b' });
     expect(getResolvedOllamaModel()).toBe('gemma3:12b');
+  });
+});
+
+describe('the Gemini engine reads the picked model (#5127, plan 301 Task 6)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    _resetUserSettingsCache();
+  });
+
+  it('G1: a picked Gemini model beats GEMINI_MODEL', () => {
+    vi.stubEnv('GEMINI_MODEL', 'gemma-4-31b-it');
+    _setUserSettingsCacheForTest({ defaultAnalysisModel: 'gemini-3.6-flash' });
+    expect(getResolvedGeminiAnalysisModel()).toBe('gemini-3.6-flash');
+  });
+
+  it('G2: a saved Ollama tag is not a Gemini model, so GEMINI_MODEL wins', () => {
+    vi.stubEnv('GEMINI_MODEL', 'gemma-4-31b-it');
+    _setUserSettingsCacheForTest({ defaultAnalysisModel: 'qwen3.5:4b' });
+    expect(getResolvedGeminiAnalysisModel()).toBe('gemma-4-31b-it');
+  });
+
+  it('G3: a saved endpoint id is not a Gemini model, so GEMINI_MODEL wins', () => {
+    vi.stubEnv('GEMINI_MODEL', 'gemma-4-31b-it');
+    _setUserSettingsCacheForTest({ defaultAnalysisModel: 'openai:lab::qwen3-30b' });
+    expect(getResolvedGeminiAnalysisModel()).toBe('gemma-4-31b-it');
+  });
+
+  it.each([
+    ['gemini', 'qwen3.5:4b', 'qwen3.5:4b'],
+    ['local', 'qwen3.5:4b', null],
+    ['gemini', 'gemini-3.6-flash', null],
+    ['gemini', 'openai:lab::qwen3-30b', null],
+    ['openai', 'qwen3.5:4b', null],
+  ] as const)('G7: chosenLocalModelUnderGemini() for engine %s with %s saved is %s', (analysisEngine, defaultAnalysisModel, expected) => {
+    _setUserSettingsCacheForTest({ analysisEngine, defaultAnalysisModel });
+    expect(chosenLocalModelUnderGemini()).toBe(expected);
   });
 });

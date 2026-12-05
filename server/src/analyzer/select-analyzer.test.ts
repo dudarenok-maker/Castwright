@@ -108,8 +108,10 @@ describe('selectAnalyzer dispatch', () => {
     expect(s.fallbackModel).toBe('gemini-3.5-flash-lite');
   });
 
+  /* #5127 — these save no model ('') so the engine's own model applies: the factory local tag
+     under engine gemini is a picked local model and runs locally (G8). */
   it('GEMINI_MODEL env overrides the registry default on the direct gemini engine too', () => {
-    _setUserSettingsCacheForTest({ analysisEngine: 'gemini' });
+    _setUserSettingsCacheForTest({ analysisEngine: 'gemini', defaultAnalysisModel: '' });
     process.env.GEMINI_API_KEY = 'test-key';
     process.env.GEMINI_MODEL = 'gemini-3.1-flash-lite';
     const s = selectAnalyzer();
@@ -118,7 +120,7 @@ describe('selectAnalyzer dispatch', () => {
   });
 
   it('direct gemini engine + no GEMINI_MODEL env → resolves to the registry default', () => {
-    _setUserSettingsCacheForTest({ analysisEngine: 'gemini' });
+    _setUserSettingsCacheForTest({ analysisEngine: 'gemini', defaultAnalysisModel: '' });
     process.env.GEMINI_API_KEY = 'test-key';
     delete process.env.GEMINI_MODEL;
     const s = selectAnalyzer();
@@ -165,7 +167,7 @@ describe('selectAnalyzer dispatch', () => {
   });
 
   it('gemini + key → bare GeminiAnalyzer', () => {
-    _setUserSettingsCacheForTest({ analysisEngine: 'gemini' });
+    _setUserSettingsCacheForTest({ analysisEngine: 'gemini', defaultAnalysisModel: '' });
     process.env.GEMINI_API_KEY = 'test-key';
     const s = selectAnalyzer();
     expect(s.engine).toBe('gemini');
@@ -174,7 +176,7 @@ describe('selectAnalyzer dispatch', () => {
   });
 
   it('gemini + no key → throws (hard requirement, no silent fall-through)', () => {
-    _setUserSettingsCacheForTest({ analysisEngine: 'gemini' });
+    _setUserSettingsCacheForTest({ analysisEngine: 'gemini', defaultAnalysisModel: '' });
     expect(() => selectAnalyzer()).toThrow(/GEMINI_API_KEY is required/);
   });
 
@@ -182,7 +184,7 @@ describe('selectAnalyzer dispatch', () => {
     /* The allowCloudFallback gate only governs the LOCAL branch's Gemini
        fallback wrap; a user who explicitly picked Gemini as their engine still
        routes to Gemini even with the gate off. */
-    _setUserSettingsCacheForTest({ analysisEngine: 'gemini', allowCloudFallback: false });
+    _setUserSettingsCacheForTest({ analysisEngine: 'gemini', defaultAnalysisModel: '', allowCloudFallback: false });
     process.env.GEMINI_API_KEY = 'test-key';
     const s = selectAnalyzer();
     expect(s.engine).toBe('gemini');
@@ -250,7 +252,7 @@ describe('selectAnalyzerForPhase — plan 88 per-phase selector', () => {
        per-phase env vars should see today's single-model behaviour
        unchanged. Both phases get the same analyzer keyed by the saved
        engine (here: gemini via user-settings). */
-    _setUserSettingsCacheForTest({ analysisEngine: 'gemini' });
+    _setUserSettingsCacheForTest({ analysisEngine: 'gemini', defaultAnalysisModel: '' });
     process.env.GEMINI_API_KEY = 'test-key';
     const s0 = selectAnalyzerForPhase({ phase: 'phase0' });
     const s1 = selectAnalyzerForPhase({ phase: 'phase1' });
@@ -485,5 +487,30 @@ describe('resolvePhase1MinLagChapters (#3141 step 1)', () => {
        Math.floor safety net directly. */
     setConfigOverride('analyzer.phase1.minLagChapters', 7.9);
     expect(resolvePhase1MinLagChapters()).toBe(7);
+  });
+});
+
+describe('selectAnalyzer with no request model under the Gemini engine (#5127, plan 301 Task 6)', () => {
+  beforeEach(() => {
+    process.env.GEMINI_API_KEY = 'test-key';
+    process.env.GEMINI_MODEL = 'gemma-4-31b-it';
+  });
+
+  it('G4: the picked Gemini model beats GEMINI_MODEL, and a request model still beats both', () => {
+    _setUserSettingsCacheForTest({ analysisEngine: 'gemini', defaultAnalysisModel: 'gemini-3.6-flash' });
+    expect(selectAnalyzer({}).model).toBe('gemini-3.6-flash');
+    expect(selectAnalyzer({ model: 'gemini-3.5-flash-lite' }).model).toBe('gemini-3.5-flash-lite');
+  });
+
+  it('G8: a picked local model stays on local Ollama', () => {
+    _setUserSettingsCacheForTest({ analysisEngine: 'gemini', defaultAnalysisModel: 'qwen3.5:4b' });
+    const selection = selectAnalyzer({});
+    expect(selection.engine).toBe('local');
+    expect(selection.model).toBe('qwen3.5:4b');
+  });
+
+  it('G9: engine local with a picked Gemini id stays local with no request model', () => {
+    _setUserSettingsCacheForTest({ analysisEngine: 'local', defaultAnalysisModel: 'gemini-3.1-flash-lite' });
+    expect(selectAnalyzer({}).engine).toBe('local');
   });
 });

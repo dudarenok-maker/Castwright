@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { runAnalyzerPreflight, preflightTargets, resolvePreflightDigests } from './preflight.js';
 import { AnalyzerCapabilityRejectedError, AnalyzerEndpointMissingError, AnalyzerKeyOriginError } from './errors.js';
 import { DEFAULT_USER_SETTINGS, _resetUserSettingsCache, _setUserSettingsCacheForTest, type UserSettings } from '../workspace/user-settings.js';
@@ -152,5 +152,26 @@ describe('resolvePreflightDigests (#3084 A3)', () => {
     });
     expect(asked.sort()).toEqual(['mistral:7b', 'qwen3.5:4b']);
     expect(Object.fromEntries(out)).toEqual({ 'qwen3.5:4b': 'sha256:q', 'mistral:7b': undefined });
+  });
+});
+
+describe('the default target under the Gemini engine reads the picked model (#5127, plan 301 Task 6)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const targetsFor = (defaultAnalysisModel: string) => {
+    vi.stubEnv('GEMINI_MODEL', 'gemma-4-31b-it');
+    const saved = { analysisEngine: 'gemini' as const, defaultAnalysisModel };
+    _setUserSettingsCacheForTest(saved);
+    return preflightTargets(['phase0'], undefined, settings(saved));
+  };
+
+  it('G5: a picked Gemini model is the target, over GEMINI_MODEL', () => {
+    expect(targetsFor('gemini-3.6-flash')).toEqual([{ modelId: 'gemini-3.6-flash', source: 'settings', engine: 'gemini' }]);
+  });
+
+  it('G10: a picked local model is a local target that is not a run pick', () => {
+    expect(targetsFor('qwen3.5:4b')).toEqual([{ modelId: 'qwen3.5:4b', source: 'settings', engine: 'local' }]);
   });
 });

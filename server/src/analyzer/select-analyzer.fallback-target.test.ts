@@ -224,3 +224,16 @@ describe('selectAnalyzer — the configured fallback target (#3084 P30)', () => 
     expect(fallbackNames(sel('local', 'qwen3.5:4b'), sel('gemini', 'gemini-3.5-flash-lite')).target).toBe('Gemini (gemini-3.5-flash-lite)');
   });
 });
+
+describe('selectAnalyzer — the Gemini fallback target keeps the knob model (#5127, plan 301 Task 6)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('G6: a picked Gemini model under engine local does not become the fallback model', () => {
+    process.env.GEMINI_API_KEY = 'k';
+    vi.stubEnv('GEMINI_MODEL', 'gemma-4-31b-it');
+    _setUserSettingsCacheForTest({ analysisEngine: 'local', defaultAnalysisModel: 'gemini-3.1-flash-lite', ...target('gemini') });
+    expect(selectAnalyzer({})).toMatchObject({ engine: 'local', fallbackEngine: 'gemini', fallbackModel: 'gemma-4-31b-it' });
+  });
+});

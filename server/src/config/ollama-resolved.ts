@@ -14,7 +14,7 @@
 
 import { configValue, resolveKnob } from './resolver.js';
 import { getKnob } from './registry.js';
-import { getCachedDefaultAnalysisModelIfSet } from '../workspace/user-settings.js';
+import { getCachedDefaultAnalysisModelIfSet, getResolvedAnalysisEngine } from '../workspace/user-settings.js';
 import { inferEngineFromModelId, type AnalysisEngine } from '../analyzer/model-id.js';
 import { canonicalOllamaModel } from '../analyzer/ollama-tag.js';
 
@@ -69,4 +69,20 @@ export function getAutomaticAnalysisModel(engine: AnalysisEngine): string | null
   if (engine === 'openai') return null;
   if (engine === 'gemini') return configValue<string>('analyzer.gemini.model');
   return getAutomaticOllamaModel();
+}
+
+/** The model of a run on the Gemini engine that names none (#5127): a picked Gemini model, else
+    the `analyzer.gemini.model` knob (GEMINI_MODEL -> saved override -> registry default). */
+export function getResolvedGeminiAnalysisModel(): string {
+  const fromSettings = getCachedDefaultAnalysisModelIfSet();
+  if (fromSettings && inferEngineFromModelId(fromSettings) === 'gemini') return fromSettings;
+  return configValue<string>('analyzer.gemini.model');
+}
+
+/** The local Ollama tag picked while the saved engine is Gemini, else null (#5127). A run that
+    names no model stays on local Ollama with it: nothing moves to a cloud engine unannounced. */
+export function chosenLocalModelUnderGemini(): string | null {
+  if (getResolvedAnalysisEngine() !== 'gemini') return null;
+  const fromSettings = getCachedDefaultAnalysisModelIfSet();
+  return fromSettings && inferEngineFromModelId(fromSettings) === 'local' ? fromSettings : null;
 }
