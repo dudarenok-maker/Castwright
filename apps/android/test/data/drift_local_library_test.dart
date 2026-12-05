@@ -44,7 +44,7 @@ void main() {
       await lib.close();
     });
 
-    test('recordChapterMeta preserves the finished flag on re-download', () async {
+    test('recordChapterMeta clears the finished flag on re-download', () async {
       final fs = InMemoryFileStore();
       final lib = makeLib(fs);
       await fs.writeBytes('/data/books/b1/u1/audio.mp3', [1]);
@@ -57,7 +57,20 @@ void main() {
           fingerprint: 'fp1b', urlSuffix: 'audio.mp3', durationSec: 11);
 
       final usage = await lib.bookUsages();
-      expect(usage.single.chapters.single.finished, isTrue);
+      expect(usage.single.chapters.single.finished, isFalse);
+      await lib.close();
+    });
+
+    test('clearBookFinished clears the chapters\' finished flags (replay)', () async {
+      final fs = InMemoryFileStore();
+      final lib = makeLib(fs);
+      await fs.writeBytes('/data/books/b1/u1/audio.mp3', [1]);
+      await lib.recordChapter('b1', 'u1', 'fp1', 'audio.mp3');
+      await lib.markBookFinished('b1');
+      expect((await lib.bookUsages()).single.chapters.single.finished, isTrue);
+
+      await lib.clearBookFinished('b1');
+      expect((await lib.bookUsages()).single.chapters.single.finished, isFalse);
       await lib.close();
     });
 

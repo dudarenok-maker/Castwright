@@ -482,7 +482,10 @@ IDs are permanent. Priority = position. MVP block first, follow-ups after.
   in-progress books, and a "copy diagnostic logs" affordance (self-service observability).
   The live Settings screen is `AppSettingsScreen`; it carries both **Stream over LAN** and
   **Auto-delete finished chapters** (#5110). The original presentational `SettingsScreen`
-  duplicate was never wired in and has been retired.
+  duplicate was never wired in and has been retired. A book you replay or re-download is
+  no longer finished: `clearBookFinished` and a re-recorded chapter clear the chapters'
+  `finished` flags, so Auto-delete only removes audio finished since (see
+  [app-14](app-14-continue-listening-finished.md)).
 - **Benefit (user):** the settings a real listening app is expected to have.
   **Depends on:** `app-5`, `app-4`.
 - **Nice-to-have (follow-up, not v1):** "shake-to-extend" sleep timer — in the last ~30 s,

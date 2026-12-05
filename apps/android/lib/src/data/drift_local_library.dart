@@ -134,8 +134,8 @@ class DriftLocalLibrary implements LocalLibrary, PlaybackStore, ThumbnailStore {
   }
 
   /// Like [recordChapter] but also persists chapter id/title/duration from the
-  /// manifest detail, so the player + library work OFFLINE. Preserves the
-  /// `finished` flag on re-download.
+  /// manifest detail, so the player + library work OFFLINE. Re-recording an
+  /// existing chapter (a re-download) clears its `finished` flag.
   Future<void> recordChapterMeta({
     required String bookId,
     required String uuid,
@@ -172,6 +172,9 @@ class DriftLocalLibrary implements LocalLibrary, PlaybackStore, ThumbnailStore {
           urlSuffix: Value(urlSuffix),
           bytes: Value(bytes),
           durationSec: Value(durationSec),
+          // A chapter pulled again is one the listener has come back to, so it
+          // is no longer finished (#5110: Auto-delete must not re-drop it).
+          finished: Value(false),
         ),
       );
     }
@@ -399,8 +402,11 @@ class DriftLocalLibrary implements LocalLibrary, PlaybackStore, ThumbnailStore {
   /// Clears both [finished] (the server-synced column) and [hidden] (the
   /// local-finish signal written by [markBookFinished]) so the book returns to
   /// the "Continue listening" shelf, which filters out [finished || hidden].
-  /// Does NOT touch chapter [finished] rows.
+  /// Also clears every chapter's [finished] flag: a book you come back to is no
+  /// longer finished, so Auto-delete only removes audio finished since (#5110).
   Future<void> clearBookFinished(String bookId) async {
+    await (_db.update(_db.chapters)..where((c) => c.bookId.equals(bookId)))
+        .write(const ChaptersCompanion(finished: Value(false)));
     await (_db.update(_db.books)..where((b) => b.bookId.equals(bookId)))
         .write(const BooksCompanion(
       finished: Value(false),
