@@ -7663,6 +7663,11 @@ components:
         phaseId: { type: integer, minimum: 0 }
         progress: { type: number, minimum: 0, maximum: 1 }
         label: { type: string }
+        model:
+          type: string
+          description: |
+            The model the phase is running on, as the server resolved it. Sent on main and subset phase
+            events once the run has one; absent until then. `phaseModels` is the history of this field.
         analysisEngine:
           type: string
           enum: [local, openai, gemini]
@@ -7675,6 +7680,13 @@ components:
           description: |
             Present only with `analysisEngine`, and only when an endpoint target took over: the card
             tag that target holds (`none` | `any` | `cuda:N`).
+        phaseModels:
+          type: object
+          additionalProperties: { type: string }
+          description: |
+            #5156 — present only on the catch-up replay a rejoining client receives, and only once a
+            phase has reported a model: the last model each phase reported, keyed by phase id. Lets
+            the client name the model of a phase the run has already passed.
 
     AnalysisState:
       type: object
@@ -7708,6 +7720,12 @@ components:
           type: string
           enum: [include, reanalyse]
           description: Live snapshot only (never persisted), only when `kind` is `subset` (#3774).
+        model:
+          type: string
+          description: 'The last model id a phase event of this run reported. Present only together with `modelPhaseId`; absent when no phase event carried a model, and on snapshots written before #5156.'
+        modelPhaseId:
+          type: integer
+          description: The phase `model` was reported for. Present only together with `model`.
         haltCode:
           type: string
           description: Persisted snapshot only, when `state` is `halted`.

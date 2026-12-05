@@ -5234,6 +5234,11 @@ export interface components {
             progress: number;
             label?: string;
             /**
+             * @description The model the phase is running on, as the server resolved it. Sent on main and subset phase
+             *     events once the run has one; absent until then. `phaseModels` is the history of this field.
+             */
+            model?: string;
+            /**
              * @description Present only once the run has switched to a fallback target. The run's combined engine:
              *     whoever holds a card across both phases (Ollama over an endpoint over Gemini) — the same
              *     value the cold-boot snapshot reports. Lets a live client follow the switch.
@@ -5245,6 +5250,14 @@ export interface components {
              *     tag that target holds (`none` | `any` | `cuda:N`).
              */
             analysisGpu?: string;
+            /**
+             * @description #5156 — present only on the catch-up replay a rejoining client receives, and only once a
+             *     phase has reported a model: the last model each phase reported, keyed by phase id. Lets
+             *     the client name the model of a phase the run has already passed.
+             */
+            phaseModels?: {
+                [key: string]: string;
+            };
         };
         /**
          * @description One shape for both answers of `GET /api/books/{bookId}/analysis/state` (#3787): the persisted
@@ -5278,6 +5291,10 @@ export interface components {
              * @enum {string}
              */
             subsetOrigin?: "include" | "reanalyse";
+            /** @description The last model id a phase event of this run reported. Present only together with `modelPhaseId`; absent when no phase event carried a model, and on snapshots written before #5156. */
+            model?: string;
+            /** @description The phase `model` was reported for. Present only together with `model`. */
+            modelPhaseId?: number;
             /** @description Persisted snapshot only, when `state` is `halted`. */
             haltCode?: string;
             /** @description Persisted snapshot only, when `state` is `halted`; trimmed to 256 characters. */

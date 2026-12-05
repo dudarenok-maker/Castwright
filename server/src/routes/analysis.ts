@@ -4160,6 +4160,14 @@ export interface AnalysisJobReplayState {
     label: string;
     live?: unknown;
   } | null;
+  /** #5156 — the model of the latest phase event that carried one, with that
+      event's phase. A phase event without a model leaves it unchanged.
+      Optional only because test harnesses build jobs by hand. */
+  lastModel?: { model: string; phaseId: number } | null;
+  /** #5156 — the last model each phase reported, by phase id. Replayed on the
+      catch-up phase event so a rejoining client names the model of a phase the
+      run has already passed. Optional only because test harnesses build jobs by hand. */
+  modelByPhase?: Record<number, string>;
   /** Latest ETA event (kind:'eta'). */
   lastEta: { kind: 'eta'; remainingMs: number } | null;
   /** Latest full cast-update snapshot. cast-update events are cumulative
@@ -4601,6 +4609,8 @@ export function snapshotInFlightAnalysis(manuscriptId: string): AnalysisStateFil
     kind: job.kind,
     subsetChapterIds: job.kind === 'subset' ? job.subsetChapterIds : undefined,
     subsetOrigin: job.kind === 'subset' ? (job.subsetOrigin ?? 'reanalyse') : undefined,
+    model: job.replay.lastModel?.model,
+    modelPhaseId: job.replay.lastModel?.phaseId,
     lastTickAt: job.lastDiskWriteAt || Date.now(),
     writtenAt: Date.now(),
   };
@@ -4715,6 +4725,8 @@ async function persistRunningSnapshot(job: AnalysisJob, force: boolean): Promise
             engine: job.engine,
             kind: job.kind,
             subsetChapterIds: job.kind === 'subset' ? job.subsetChapterIds : undefined,
+            model: job.replay.lastModel?.model,
+            modelPhaseId: job.replay.lastModel?.phaseId,
             lastTickAt: now,
           }, {
             /* #3435 (A6) — checked inside the queued op, after the dir resolved:
@@ -4772,6 +4784,8 @@ async function persistTerminalSnapshot(
             subsetChapterIds: job.kind === 'subset' ? job.subsetChapterIds : undefined,
             haltCode: state === 'halted' ? finalEv?.code : undefined,
             haltReason: state === 'halted' ? finalEv?.message : undefined,
+            model: job.replay.lastModel?.model,
+            modelPhaseId: job.replay.lastModel?.phaseId,
             lastTickAt: Date.now(),
           });
           job.lastDiskWriteAt = Date.now();
@@ -4828,13 +4842,19 @@ export function trackForReplay(job: AnalysisJob, payload: unknown): void {
     case 'log':
       job.replay.logs.push(ev as { kind: 'log'; phaseId: number; message: string });
       break;
-    case 'phase':
+    case 'phase': {
       job.replay.lastPhase = ev as AnalysisJobReplayState['lastPhase'];
+      const { model, phaseId } = ev as { model?: unknown; phaseId?: unknown };
+      if (typeof model === 'string' && model && typeof phaseId === 'number') {
+        job.replay.lastModel = { model, phaseId };
+        (job.replay.modelByPhase ??= {})[phaseId] = model;
+      }
       /* Fire-and-forget cold-boot snapshot write. Throttled in
          persistRunningSnapshot so dense Phase 0a sub-ticks don't
          hammer the filesystem. Non-fatal on error. */
       void persistRunningSnapshot(job, false);
       break;
+    }
     case 'eta':
       job.replay.lastEta = ev as AnalysisJobReplayState['lastEta'];
       break;
@@ -4895,7 +4915,11 @@ export function trackForReplay(job: AnalysisJob, payload: unknown): void {
 }
 
 export function replayCatchUp(job: AnalysisJob, send: (ev: unknown) => void): void {
-  if (job.replay.lastPhase) send(job.replay.lastPhase);
+  if (job.replay.lastPhase) {
+    /* #5156 — the phase event is cumulative, so the earlier phases' models ride on it. */
+    const phaseModels = job.replay.modelByPhase;
+    send(phaseModels && Object.keys(phaseModels).length > 0 ? { ...job.replay.lastPhase, phaseModels } : job.replay.lastPhase);
+  }
   for (const log of job.replay.logs) send(log);
   if (job.replay.lastEta) send(job.replay.lastEta);
   if (job.replay.lastCastUpdate) send(job.replay.lastCastUpdate);
@@ -5649,6 +5673,8 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
     replay: {
       logs: [],
       lastPhase: null,
+      lastModel: null,
+      modelByPhase: {},
       lastEta: null,
       lastCastUpdate: null,
       failedByChapterId: new Map(),
@@ -9496,6 +9522,8 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
     replay: {
       logs: [],
       lastPhase: null,
+      lastModel: null,
+      modelByPhase: {},
       lastEta: null,
       lastCastUpdate: null,
       failedByChapterId: new Map(),

@@ -12,6 +12,11 @@ export type PhaseChipState =
   | 'halted'
   | 'needs-action';
 
+/** What the chip shows while the server has not reported a model: the client's
+    saved selection, "Starting…" for a live run, or "Model not reported" for a
+    run that has started and is not live. */
+export type UnreportedModel = 'selection' | 'starting' | 'not-reported';
+
 interface PhaseModelChipProps {
   phaseId: 0 | 1 | 2;
   state: PhaseChipState;
@@ -21,8 +26,14 @@ interface PhaseModelChipProps {
   /** Server-resolved model id, carried from the `model` field on SSE phase
       events. When present, PREFERRED over the Redux-derived selection so the
       chip shows what the server actually ran on rather than the UI default.
-      Absent pre-stream (no SSE events yet) → existing Redux fallback applies. */
+      Absent until an event names it; `unreportedModel` decides what shows then. */
   serverModel?: string;
+  /** #5156 — what to show while `serverModel` is undefined. 'selection'
+      (default) is the Redux-derived saved selection, i.e. the next-run pick.
+      'starting' is for a live run, where the saved selection may differ from
+      the model the server then runs. 'not-reported' is for a paused, halted or
+      needs-action run, for the same reason. */
+  unreportedModel?: UnreportedModel;
   /** #3141 step 5 — the manuscript this run belongs to, used to read this
       phase's per-run pick (if any) from PhaseModelSwap. Both call sites (the
       phase card and the sticky bar) sit inside the analysing view and pass it;
@@ -47,6 +58,7 @@ export function PhaseModelChip({
   state,
   prefix,
   serverModel,
+  unreportedModel = 'selection',
   manuscriptId,
 }: PhaseModelChipProps) {
   const splitActive = useAppSelector((s) => selectAnalyzerSplitIsActive(s.account));
@@ -95,17 +107,27 @@ export function PhaseModelChip({
   const modelId = useSingle ? effectiveSingleModel : phaseModel;
   /* Prefer the server-reported model id when one has arrived over SSE —
      it reflects what the server ACTUALLY ran on, overriding the client's
-     Redux selection. Falls back to the existing Redux derivation pre-stream
-     (when serverModel is undefined). */
+     Redux selection. While serverModel is undefined, show the neutral label the
+     caller asked for, else the Redux derivation. */
+  const neutralLabel =
+    serverModel !== undefined || unreportedModel === 'selection'
+      ? undefined
+      : unreportedModel === 'starting'
+        ? 'Starting…'
+        : 'Model not reported';
   const label =
     serverModel !== undefined
       ? modelLabel(serverModel, analyzerCatalog)
-      : serverDefault
-        ? 'Server default'
-        : modelId != null
-          ? modelLabel(modelId, analyzerCatalog)
-          : 'Server default';
-  const suffixModel = serverModel ?? (serverDefault ? undefined : modelId ?? undefined);
+      : neutralLabel !== undefined
+        ? neutralLabel
+        : serverDefault
+          ? 'Server default'
+          : modelId != null
+            ? modelLabel(modelId, analyzerCatalog)
+            : 'Server default';
+  const suffixModel =
+    serverModel ??
+    (neutralLabel !== undefined || serverDefault ? undefined : (modelId ?? undefined));
   const suffixes = suffixModel ? runLabelSuffixes(catalogEntryFor(suffixModel, analyzerCatalog)) : [];
   const displayLabel = suffixes.length > 0 ? `${label} · ${suffixes.join(' · ')}` : label;
 

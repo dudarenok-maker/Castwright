@@ -49,6 +49,10 @@ export interface AnalysisStreamSnapshot {
       especially the local model id, which the user otherwise can't see.
       Undefined pre-stream (before the first phase tick). */
   model?: string;
+  /** #5156 — the phase whose tick last set `model`, which may differ from
+      `phaseId` (a lagging phase reports a model without being the frontier).
+      Undefined when that tick named no phase, or no model was reported. */
+  modelPhaseId?: number;
   /** Active phase id (0 = detecting characters, 1 = parsing+attribution,
       2 = matching library). */
   phaseId: number;
@@ -124,6 +128,19 @@ export interface AnalysisStreamSnapshot {
   serverConfirmed?: boolean;
 }
 
+/* #5156 — the model pair a snapshot rebuilt from the server's restore answer
+   copies: both fields or neither, so a model is never stored without the phase
+   it was reported for. */
+export function restoredModelPair(answer: {
+  model?: string;
+  modelPhaseId?: number;
+}): Pick<AnalysisStreamSnapshot, 'model' | 'modelPhaseId'> {
+  const { model, modelPhaseId } = answer;
+  return typeof model === 'string' && typeof modelPhaseId === 'number'
+    ? { model, modelPhaseId }
+    : {};
+}
+
 export interface AnalysisState {
   activeStream: AnalysisStreamSnapshot | null;
 }
@@ -186,7 +203,11 @@ export const analysisSlice = createSlice({
         snap.haltCode = undefined;
         snap.haltReason = undefined;
       }
-      if (typeof action.payload.model === 'string') snap.model = action.payload.model;
+      if (typeof action.payload.model === 'string') {
+        snap.model = action.payload.model;
+        snap.modelPhaseId =
+          typeof action.payload.phaseId === 'number' ? action.payload.phaseId : undefined;
+      }
       if (action.payload.engine !== undefined) {
         /* A switch may only WIDEN what a running analysis holds, never narrow it (fail closed): a mixed-split
            run stamps only the switched-to targets, while the other phase still holds its own card. So the

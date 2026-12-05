@@ -51,6 +51,18 @@ describe('StickyAnalysisBar', () => {
     expect(onPauseOrResume).toHaveBeenCalledOnce();
   });
 
+  it('reads "Starting…" on the model chip until the server names the model (#5156)', () => {
+    mount({
+      activePhaseId: 0,
+      conn: 'streaming',
+      isRunning: true,
+      hasStartedOnce: true,
+      isAnalyzerReady: true,
+      onPauseOrResume: vi.fn(),
+    });
+    expect(screen.getByTestId('phase-model-chip-0').textContent).toContain('Starting…');
+  });
+
   it('switches the chip + button when Phase 1 is active', () => {
     mount({
       activePhaseId: 1,
@@ -149,11 +161,10 @@ describe('StickyAnalysisBar', () => {
     expect(chip.textContent).not.toContain('Qwen3.5 4B');
   });
 
-  it('forwards manuscriptId so the chip reads the per-run phase pick like the card does (#4916)', () => {
+  it('does not name the per-run phase pick before the server reports a model (#5156)', () => {
     /* No serverModel yet (pre-first-event, or a Retry before its first
-       event): the chip falls back to the manuscript's per-run pick. Without
-       manuscriptId forwarded the bar would ignore the pick and name the
-       account default instead. */
+       event): the bar is live, so neither the manuscript's per-run pick nor
+       the account default may be presented as the running model. */
     const store = configureStore({
       reducer: { account: accountSlice.reducer, ui: uiSlice.reducer },
       preloadedState: {
@@ -177,7 +188,8 @@ describe('StickyAnalysisBar', () => {
       </Provider>,
     );
     const chip = screen.getByTestId('phase-model-chip-0');
-    expect(chip.textContent).toContain('Gemma 4 26B');
+    expect(chip.textContent).toContain('Starting…');
+    expect(chip.textContent).not.toContain('Gemma 4 26B');
     expect(chip.textContent).not.toContain('Qwen3.5 4B');
   });
 });

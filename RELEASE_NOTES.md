@@ -103,6 +103,7 @@
 - **Books whose dialogue uses a plain hyphen instead of a long dash now get the same check for speakers the analysis missed.** If a converted book opens its spoken lines with a plain hyphen, a character who clearly speaks can still be spotted as missing from the cast, however long the line is before the speaker tag; a hyphen inside a word or in the middle of a sentence never counts.
 - **With Gemma's reasoning turned off, a chapter reply that runs out of room is now split and retried** instead of stopping the analysis. Castwright no longer mistakes an empty placeholder from Google for reasoning.
 - **The model name at the top of the analysing page now follows the analysis itself.** It used to keep the model you last picked even when your book was analysed with a different model, so it could call the wrong one while the cards underneath already showed the true one. It now shows the model the analysis is really running on as soon as the first progress report arrives. Retrying a single chapter does too: while the retry runs, that bar shows the step and model the retry is on, then goes back to the main analysis afterwards. (#4916)
+- **The analysis page no longer guesses which model is running.** While an analysis is starting, the model label now says "Starting…" until Castwright knows which model is really running, so it never names the wrong one. After you come back to a paused analysis, it shows the model it used where Castwright knows it, and "Model not reported" where it does not. (#5156)
 
 # Castwright 1.15.0
 

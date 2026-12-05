@@ -20,7 +20,7 @@ import {
   STALL_THRESHOLD_MS,
 } from '../store/chapters-slice';
 import { manuscriptActions } from '../store/manuscript-slice';
-import { analysisActions, isStaleIncludeSnapshot } from '../store/analysis-slice';
+import { analysisActions, isStaleIncludeSnapshot, restoredModelPair } from '../store/analysis-slice';
 import { castDesignActions } from '../store/cast-design-slice';
 import {
   revisionsActions,
@@ -1279,6 +1279,9 @@ export function Layout() {
                      second tab); without it the Generate view's include
                      job-start block is lost. */
                   subsetOrigin: snap.subsetOrigin,
+                  /* #5156 — lets a not-live analysing view name the reported
+                     model after a reload. */
+                  ...restoredModelPair(snap),
                   /* #3774 — rebuilt from the server's own answer, so the run is
                      registered; its `lastTickAt` is the SERVER's clock. */
                   serverConfirmed: true,
