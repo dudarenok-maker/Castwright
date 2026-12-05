@@ -529,11 +529,12 @@ export async function persistPlannedCast(a: {
        run replays the saved edits, so the bucket comes back in the roster with no line; adding it would
        write an empty row and displace the merge's record. A bucket the run gives lines (a re-attributed
        chapter) is added as before, and so is a line-less one with no merge record (the fold's own, R4).
-       The plan snapshots (`writePlanSnapshot`: the main job's Phase 0b, the subset job's Phase-0a ones)
-       skip the same buckets through the same `mergedAwayBuckets`, so a run stopped after its snapshot
-       leaves no placeholder of one for the next job to carry. "The cast no longer holds it" still ignores
-       this run's own untouched placeholder of the bucket, which the overlay's run-owned drop removes here
-       (a merge that landed after the snapshot). */
+       The plan snapshots (`writePlanSnapshot`: the main job's Phase 0b and the subset job's snapshots, its
+       finalise and its Phase-0a ones) skip the same buckets through the same `mergedAwayBuckets`, so a run
+       stopped after its snapshot leaves no placeholder of one for the next job to carry. "The cast no
+       longer holds it" still ignores a run-owned placeholder of the bucket that an earlier snapshot left on
+       disk (its history read was degraded, or code from before #5232 wrote it): a later main job reads it
+       through the cache's `addedRows`, and the overlay's run-owned drop removes it here. */
     const spoken = new Set(a.sentences.map((s) => s.characterId));
     const mergedBuckets = mergedAwayBuckets(current, historyRead, a.ledger);
     const roster = mergedBuckets.size

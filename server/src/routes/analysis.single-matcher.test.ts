@@ -3878,8 +3878,8 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
   /* #5232 pass 2: a bucket the user merged away comes back line-less on a resume (a non-fresh main run) or a
      Re-analyse of ONE chapter that is not the bucket's (the subset job, which replays the rest). It is not
      added back, whether the fold made the bucket or stage 1 named it. No snapshot writes a placeholder of a
-     bucket merged away before it; a merge that lands after the snapshot leaves the run's own run-owned
-     placeholder, which the persist ignores and the overlay drops. */
+     bucket merged away before it; a run-owned placeholder an earlier snapshot left on disk (a degraded history
+     read, or code from before this fix) is ignored by the persist and dropped by the overlay. */
   describe('#5232 pass 2: a merged-away catch-all bucket the run gives no line is not re-added', () => {
     const body = `${NEUTRAL}\n\nThe Jogger waved.`;
     const onlyAnna = phase1Script(() => ['anna', 'anna', 'anna']);
@@ -3951,7 +3951,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
     });
 
     /* #5232 pass 3: a run stopped after its plan snapshot must not leave a merged-away bucket behind either.
-       The snapshot (the main job's Phase 0b, the subset job's Phase-0a snapshots) skips the bucket, so no run
+       The snapshot (the main job's Phase 0b, the subset job's finalise and Phase-0a snapshots) skips the bucket, so no run
        owns a placeholder of it for the next job to carry as another run's row (invariant 6 keeps that one).
        Both legs below are job-independent drivers, so they run once. */
     if (kind === 'main') {
@@ -4018,6 +4018,30 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
         expectMergeKept(b, 'unknown-male', 'lord-vane', 'subset Retry');
         await mainResume(b, S1);
         expectMergeKept(b, 'unknown-male', 'lord-vane', 'main resume');
+      });
+
+      /* The snapshot filter makes this shape unreachable today, so it is built directly: an earlier snapshot
+         (a degraded history read, or code from before this fix) left the run's own untouched placeholder of the
+         merged-away bucket on disk with a `run-owned` `by: 'subset'` ledger entry. The next main job reads it
+         through the cache's `addedRows`; `ownPlaceholder` keeps it from counting as the cast holding the
+         bucket, so the overlay's run-owned drop removes it and the persist adds nothing back. */
+      it('a stopped subset left its own placeholder of the merged-away bucket on disk: a main resume drops it and keeps the merge record', async () => {
+        const { b, S1 } = await mergedStage1Book();
+        await subsetOn(b, S1, [1], true);
+        expect(ids(readCast(b.bookDir)).sort(), 'after the stopped subset').toEqual(['anna', 'lord-vane', 'narrator']);
+        const placeholder = { ...row(b, 'anna')!, id: 'unknown-male', name: 'Unknown male' } as Row;
+        await withCastLock(b.bookDir, async () => {
+          const p = castJsonPath(b.bookDir);
+          const cast = JSON.parse(readFileSync(p, 'utf8')) as { characters: Row[] };
+          cast.characters.push(placeholder);
+          writeFileSync(p, JSON.stringify(cast));
+        });
+        await mutateAnalysisCache(b.manuscriptId, {
+          ledger: { 'unknown-male': { state: 'run-owned', by: 'subset', fp: userOwnedFingerprint(placeholder) } },
+        });
+        expect(ids(readCast(b.bookDir)), 'seeded').toContain('unknown-male');
+        await mainResume(b, S1);
+        expectMergeKept(b, 'unknown-male', 'lord-vane', 'main resume over a leftover placeholder');
       });
     }
   });
