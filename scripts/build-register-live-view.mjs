@@ -410,6 +410,25 @@ function assertNoMisplacedShells(mdSections, html) {
         );
       }
     }
+    // A block the shell regex does not recognise (`<details class="item" open>`,
+    // single-quoted class, ...) is invisible to the ID-keyed Map, so reconciling
+    // would delete it; refuse any section body that is not wholly made of
+    // recognised blocks (HTML comments between them are dropped by
+    // design), and any recognised block whose number is not a row ID.
+    if (m[1].replace(SHELL_BY_ID_REGEX, '').replace(/<!--[\s\S]*?-->/g, '').trim() !== '') {
+      throw new Error(
+        `section#${htmlId} holds markup that is not a recognised live-view block (e.g. <details class="item" open>, a single-quoted class, or an unexpected wrapper): rewrite it as <details class="item"> (reconciling would delete it)`,
+      );
+    }
+    for (const shellId of counts.keys()) {
+      // `—` is the number of a legacy id-less Blocked/Unconfirmed block, which
+      // reconcileTitledSection reports with its own, better message.
+      if (!splitRowId(shellId) && shellId !== '—') {
+        throw new Error(
+          `a live-view block in section#${htmlId} has the number "${shellId}", which is not a row ID (check for stray whitespace in <span class="num">): reconciling would delete it`,
+        );
+      }
+    }
     for (const shellId of counts.keys()) {
       if (ids.includes(shellId)) continue;
       const owner = reconciled.find((s) => s.htmlId !== htmlId && s.ids.includes(shellId));
