@@ -1006,3 +1006,106 @@ test('write mode names every row it left as a placeholder shell on stderr and ex
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function runWriteMode(dir) {
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => errors.push(args.join(' '));
+  let exit;
+  try {
+    exit = main('register.md', 'live-view.html', { repoRoot: dir });
+  } finally {
+    console.error = original;
+  }
+  return { exit, message: errors.join('\n') };
+}
+
+function placeholderRun(extraMd, replaceHtml = (h) => h) {
+  const dir = mkdtempSync(join(tmpdir(), 'register-build-'));
+  try {
+    writeFileSync(join(dir, 'register.md'), buildRegisterFixture() + extraMd);
+    writeFileSync(join(dir, 'live-view.html'), replaceHtml(buildLiveViewFixture()));
+    return runWriteMode(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const BLK_MD = `
+## Blocked — hardware not available
+<!-- next-id: BLK103 -->
+
+### BLK101 · fixture blocked item
+### BLK102 · A brand new blocked row
+`;
+test('a placeholder for a lettered-group row tells the author to bump the owed total as well as the glance count', () => {
+  const { exit, message } = placeholderRun('\n### A141 · New lettered row\n');
+  assert.equal(exit, 1);
+  assert.match(message, /A141 has no live-view block yet/);
+  assert.match(message, /glance-table count and "N owed" total/);
+});
+
+test('a placeholder for only a Blocked row names its glance cell and says the owed total does not change', () => {
+  const { exit, message } = placeholderRun(BLK_MD);
+  assert.equal(exit, 1);
+  assert.match(message, /BLK102 has no live-view block yet/);
+  assert.match(message, /Blocked glance-table count/);
+  assert.doesNotMatch(message, /"N owed" total are/);
+  assert.match(message, /owed total does not change/);
+});
+
+test('a placeholder for only an Unconfirmed row names the Unconfirmed cell and leaves the owed total alone', () => {
+  const md = `
+## Unconfirmed — not debts until substantiated
+<!-- next-id: UNC103 -->
+
+- **UNC101 · fixture unconfirmed item**
+- **UNC102 · A brand new unconfirmed row**
+`;
+  const { exit, message } = placeholderRun(md);
+  assert.equal(exit, 1);
+  assert.match(message, /UNC102 has no live-view block yet/);
+  assert.match(message, /Unconfirmed glance-table count/);
+  assert.match(message, /owed total does not change/);
+});
+
+test('a mixed set of placeholders uses plural wording and includes the owed-total clause', () => {
+  const { exit, message } = placeholderRun(`${BLK_MD}\n## Group B — setup b\n\n### B1 · B title\n### B141 · New lettered row\n`);
+  assert.equal(exit, 1);
+  assert.match(message, /B141, BLK102 have no live-view block yet/);
+  assert.match(message, /for the new rows/);
+  assert.match(message, /"N owed" total/);
+});
+
+test('a hand-authored block pasted into the wrong section is refused with nothing written, naming the ID and the section', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'register-build-'));
+  try {
+    const md = `${buildRegisterFixture()}\n### A141 · Probe new lettered row\n\n## Group B — setup b\n\n### B1 · B title\n`;
+    const misplaced = `    <details class="item">
+      <summary><span class="num">A141</span><span class="iname">Probe new lettered row</span><span class="chev">›</span></summary>
+      <div class="body"><p>HAND-AUTHORED-SENTINEL</p></div>
+    </details>
+`;
+    const html = buildLiveViewFixture().replace(
+      /(<section class="group" id="gb">\s*<header>[\s\S]*?<\/header>\n)/,
+      (m) => `${m}${misplaced}`,
+    );
+    writeFileSync(join(dir, 'register.md'), md);
+    writeFileSync(join(dir, 'live-view.html'), html);
+    const { exit, message } = runWriteMode(dir);
+    assert.equal(exit, 1);
+    assert.match(message, /A141/);
+    assert.match(message, /section#gb/);
+    assert.doesNotMatch(message, /no live-view block yet/);
+    assert.equal(readFileSync(join(dir, 'live-view.html'), 'utf8'), html);
+    assert.match(readFileSync(join(dir, 'live-view.html'), 'utf8'), /HAND-AUTHORED-SENTINEL/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a block whose row was discharged from the markdown is still dropped silently, not mistaken for a misplacement', () => {
+  const md = `${buildRegisterFixture()}\n## Group B — setup b\n\n### B1 · B title\n`;
+  const html = buildLiveViewFixture();
+  assert.doesNotThrow(() => buildLiveView(md, html));
+});

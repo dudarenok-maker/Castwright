@@ -191,8 +191,24 @@ export function main(
   // finished build: say which rows, and fail, rather than report success.
   const placeholderIds = [...nextHtml.matchAll(PLACEHOLDER_SHELL_ID_REGEX)].map((m) => m[1]);
   if (placeholderIds.length > 0) {
+    const plural = placeholderIds.length > 1;
+    // Only a lettered-group row counts toward the "N owed" total; Blocked and
+    // Unconfirmed rows only have their own glance-table cell.
+    const lettered = placeholderIds.some((id) => /^[A-Z]\d+$/.test(id));
+    const titled = [
+      ...(placeholderIds.some((id) => id.startsWith('BLK')) ? ['Blocked'] : []),
+      ...(placeholderIds.some((id) => id.startsWith('UNC')) ? ['Unconfirmed'] : []),
+    ];
+    const counts = [
+      ...(lettered
+        ? [`The markdown's glance-table count and "N owed" total are also hand-maintained: update them for the new row${plural ? 's' : ''}.`]
+        : []),
+      ...(titled.length > 0
+        ? [`The markdown's ${titled.join(' and ')} glance-table count is hand-maintained too: update it for the new row${plural ? 's' : ''}; the owed total does not change for Blocked/Unconfirmed rows.`]
+        : []),
+    ].join(' ');
     console.error(
-      `register:build: ${placeholderIds.join(', ')} ${placeholderIds.length === 1 ? 'has' : 'have'} no live-view block yet, so ${liveViewPath} carries a body-placeholder shell for ${placeholderIds.length === 1 ? 'it' : 'each'}. Hand-author the row's block to mirror ${registerPath} (the generator never renders row bodies), then re-run \`npm run register:build\`. The markdown's glance-table count and "N owed" total are also hand-maintained: update them for the new row.`,
+      `register:build: ${placeholderIds.join(', ')} ${plural ? 'have' : 'has'} no live-view block yet, so ${liveViewPath} carries a body-placeholder shell for ${plural ? 'each' : 'it'}. Hand-author the row's block to mirror ${registerPath} (the generator never renders row bodies), then re-run \`npm run register:build\`. ${counts}`,
     );
     return 1;
   }
@@ -355,8 +371,48 @@ function reconcileTitledSection(html, sectionId, rows, idPrefix, nextId = null) 
   return html.replace(sectionRegex, () => `${headerAndOpen}${newBody}${closeTag}`);
 }
 
+// The live-view section id each markdown section reconciles into, with the
+// row IDs it lists. Shared by the misplacement check and (by shape) the
+// reconcile loop below.
+function reconciledSections(mdSections) {
+  const out = [];
+  for (const section of mdSections) {
+    const letterMatch = section.title.match(/^Group ([A-Z])\b/);
+    if (letterMatch) {
+      out.push({ htmlId: `g${letterMatch[1].toLowerCase()}`, ids: extractRowIdsInOrder(section.body).map((r) => r.id) });
+    } else if (/^Blocked\b/.test(section.title)) {
+      out.push({ htmlId: 'blocked', ids: [...section.body.matchAll(BLOCKED_HEADING_REGEX)].map((m) => parseTitledRow(m[1], 'BLK').id) });
+    } else if (/^Unconfirmed\b/.test(section.title)) {
+      out.push({ htmlId: 'unconfirmed', ids: [...section.body.matchAll(UNCONFIRMED_BULLET_REGEX)].map((m) => parseTitledRow(m[1], 'UNC').id) });
+    }
+  }
+  return out;
+}
+
+// Reconciling a section rebuilds it from that section's markdown rows only, so
+// a hand-authored block whose ID is a row of a DIFFERENT section would be
+// dropped from disk (a discharged row's block is dropped too, deliberately).
+// Refuse that before anything is written: the block is misplaced, not stale.
+function assertNoMisplacedShells(mdSections, html) {
+  const reconciled = reconciledSections(mdSections);
+  for (const { htmlId, ids } of reconciled) {
+    const m = html.match(new RegExp(`<section[^>]*\\bid="${htmlId}"[^>]*>[\\s\\S]*?<\\/header>\\s*\\n([\\s\\S]*?)\\s*<\\/section>`));
+    if (!m) continue;
+    for (const shellId of splitShellsById(m[1]).keys()) {
+      if (ids.includes(shellId)) continue;
+      const owner = reconciled.find((s) => s.htmlId !== htmlId && s.ids.includes(shellId));
+      if (owner) {
+        throw new Error(
+          `${shellId}'s live-view block is in section#${htmlId} but the register lists ${shellId} under section#${owner.htmlId}: move the block into section#${owner.htmlId} (reconciling would delete it)`,
+        );
+      }
+    }
+  }
+}
+
 export function reconcileRowShells(mdText, html) {
   const sections = splitMdSections(mdText);
+  assertNoMisplacedShells(sections, html);
   let result = html;
   for (const section of sections) {
     const letterMatch = section.title.match(/^Group ([A-Z])\b/);
