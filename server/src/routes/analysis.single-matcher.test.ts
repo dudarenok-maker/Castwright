@@ -3877,8 +3877,9 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
 
   /* #5232 pass 2: a bucket the user merged away comes back line-less on a resume (a non-fresh main run) or a
      Re-analyse of ONE chapter that is not the bucket's (the subset job, which replays the rest). It is not
-     added back, whether the fold made the bucket or stage 1 named it (the run's own Phase-0b snapshot then
-     writes it as a run-owned placeholder, so the cast "holds" it by the time of the persist). */
+     added back, whether the fold made the bucket or stage 1 named it. No snapshot writes a placeholder of a
+     bucket merged away before it; a merge that lands after the snapshot leaves the run's own run-owned
+     placeholder, which the persist ignores and the overlay drops. */
   describe('#5232 pass 2: a merged-away catch-all bucket the run gives no line is not re-added', () => {
     const body = `${NEUTRAL}\n\nThe Jogger waved.`;
     const onlyAnna = phase1Script(() => ['anna', 'anna', 'anna']);
