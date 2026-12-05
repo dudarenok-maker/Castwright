@@ -2572,6 +2572,7 @@ void main() {
           syncLeavingBook: syncLeavingBook,
           switchBook: (b, t, a) => pc.switchBook(b, bookTitle: t, artPath: a),
           openBook: (b, t, a) => pc.openBook(b, bookTitle: t, artPath: a),
+          releaseIfFinished: (_) async {},
           markPlayed: (_) async {},
         );
 

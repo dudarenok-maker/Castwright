@@ -325,6 +325,11 @@ class CompanionRuntime {
       syncLeavingBook: leaving.syncLeavingBook,
       switchBook: (b, t, a) => player.switchBook(b, bookTitle: t, artPath: a),
       openBook: (b, t, a) => player.openBook(b, bookTitle: t, artPath: a),
+      releaseIfFinished: (b) async {
+        if (!await library.isBookFinished(b)) return;
+        await library.clearBookFinished(b);
+        api.setShelfStatus(b, finished: false).catchError((_) {});
+      },
       markPlayed: (b) => library.markPlayed(b, DateTime.now().toIso8601String()),
     );
   }

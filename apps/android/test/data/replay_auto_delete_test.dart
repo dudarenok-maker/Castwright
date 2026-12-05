@@ -148,6 +148,23 @@ void main() {
         {'A-u1': 'fp-A-1', 'A-u2': 'fp-A-2'});
   });
 
+  // Review pass 4: a book finished offline only has `hidden` set (no pull ever
+  // stored books.finished), and opening it runs markPlayed which clears
+  // `hidden` BEFORE any backward-navigation replay signal can be gated on it.
+  // Opening a finished book must therefore clear its chapter flags itself.
+  test('opening a book finished offline (never pulled) keeps its audio on the next download, with no re-download',
+      () async {
+    await download('A');
+    await lib.markBookFinished('A'); // local finish only; no setBookSyncState
+
+    await runtime.activateBook('A', title: 'Book A'); // real openBook + markPlayed
+    await runtime.player.playChapter('A-u1'); // re-listening from chapter 1
+
+    await download('B'); // next download of any other book
+    expect(await hasAudio('A'), isTrue);
+    expect(await lib.finishedChapterUuids('A'), isEmpty);
+  });
+
   test('a re-downloaded finished book keeps its audio when another book is downloaded (no replay yet)',
       () async {
     await download('A');
