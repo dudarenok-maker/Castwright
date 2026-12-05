@@ -94,9 +94,10 @@ import type { LibraryCharacterRecord } from '../workspace/library-cast-scan.js';
 import type { LinkSeriesReuseOptions } from '../workspace/series-reuse-link.js';
 
 /* #5219 - the budget for the tests that drive whole analysis jobs against real files. It sits on
-   every `describe.each(['main', 'subset'])` block that runs jobs through the harness (A14a + F14,
-   A23, A24, the #4031 identity and mid-run acceptance blocks, I2, R47) and on the P3-1 block, plus
-   the individual tests that carry it as their own argument; a per-test timeout overrides it.
+   every top-level `describe` whose tests call `run(` / `runSubsetRetry(` / `runJob(` (the plain
+   #4031 blocks and the `describe.each(['main', 'subset'])` ones alike; nested describes inherit
+   it) and on the P3-1 block, plus the individual tests that carry it as their own argument; a
+   per-test timeout overrides it.
    Under box load they are slow, not stuck: no single await stalls (traced lock waits peaked at
    412 ms), the time is spread over many gaps of up to a few seconds, and a job run uses a few
    hundred ms of CPU over seconds of wall time. Measured 2026-12-05 on a 16-thread box at ~100%
@@ -241,7 +242,7 @@ vi.mock('../analyzer/select-analyzer.js', async () => {
   };
 });
 
-describe('#4031 analysis-job harness', () => {
+describe('#4031 analysis-job harness', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
   const orig = process.env.STAGE2_COVERAGE_RETRIES;
   const books: HarnessBook[] = [];
   const seed = (...a: Parameters<typeof mkBook>): HarnessBook => {
@@ -463,7 +464,7 @@ describe('#4031 analysis-job harness', () => {
 
 /* ---- Plan 291 Task 15 - the main job's run start ---------------------------- */
 
-describe('#4031 main job: run start and cache classification', () => {
+describe('#4031 main job: run start and cache classification', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
   const orig = {
     retries: process.env.STAGE2_COVERAGE_RETRIES,
     lag: process.env.ANALYZER_PHASE1_MIN_LAG_CHAPTERS,
@@ -768,7 +769,7 @@ describe('#4031 main job: run start and cache classification', () => {
 
 /* ---- Plan 291 Task 16 - the main job's Phase 0b plan and snapshots ----------- */
 
-describe('#4031 main job: Phase 0b plans cast identity once', () => {
+describe('#4031 main job: Phase 0b plans cast identity once', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
   const orig = process.env.STAGE2_COVERAGE_RETRIES;
   const books: HarnessBook[] = [];
   const seed = (...a: Parameters<typeof mkBook>): HarnessBook => {
@@ -1120,7 +1121,7 @@ describe('#4031 linkSeriesReuseOnNewRows (Phase 0b linker)', () => {
 
 /* ---- Plan 291 Task 18 - the main job's resume ------------------------------- */
 
-describe('#4031 main job: resume', () => {
+describe('#4031 main job: resume', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
   const orig = process.env.STAGE2_COVERAGE_RETRIES;
   const books: HarnessBook[] = [];
   const seed = (...a: Parameters<typeof mkBook>): HarnessBook => {
@@ -1472,7 +1473,7 @@ describe('#4031 main job: resume', () => {
   });
 });
 
-describe('#4031 main job: cache saves and rolls are additive (Task 19)', () => {
+describe('#4031 main job: cache saves and rolls are additive (Task 19)', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
   const orig = process.env.STAGE2_COVERAGE_RETRIES;
   const books: HarnessBook[] = [];
   const seed = (...a: Parameters<typeof mkBook>): HarnessBook => {
@@ -1890,7 +1891,7 @@ describe('#4031 main job: cache saves and rolls are additive (Task 19)', () => {
 
 /* ---- Plan 291 Task 20 - the main job persists through persistPlannedCast ---- */
 
-describe('#4031 main job: the planned persist (Task 20)', () => {
+describe('#4031 main job: the planned persist (Task 20)', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
   const orig = process.env.STAGE2_COVERAGE_RETRIES;
   const books: HarnessBook[] = [];
   const seed = (...a: Parameters<typeof mkBook>): HarnessBook => {
@@ -4708,7 +4709,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
   });
 });
 
-describe('#4031 subset job: classification, run start, Phase 0a and finalise (Task 24)', () => {
+describe('#4031 subset job: classification, run start, Phase 0a and finalise (Task 24)', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
   const orig = process.env.STAGE2_COVERAGE_RETRIES;
   const books: HarnessBook[] = [];
   const seed = (...a: Parameters<typeof mkBook>): HarnessBook => {
