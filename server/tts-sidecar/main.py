@@ -9610,6 +9610,35 @@ class QwenEngine(Engine):
         )
 
 
+# #2131 — the construction failures that are about the MODEL (its name or its
+# weights) and so fail the same way until `qa.asr.model` changes. An allow-list,
+# so anything unrecognised stays a plain, retried 500: out of memory, device and
+# compute-type failures are about the machine (often a model elsewhere holding
+# VRAM), and a network failure fetching the weights heals itself.
+_ASR_MODEL_FAILURE_RE = re.compile(
+    r"Invalid model size"  # faster-whisper: the name is not a known size or repo
+    r"|Repository Not Found|Revision Not Found"  # huggingface_hub: no such repo
+    r"|Unable to open file '[^']*' in model"  # ctranslate2: weights missing or unreadable
+    r"|Unsupported model binary version"  # ctranslate2: weights from a newer converter
+    # huggingface_hub `validate_repo_id` (HFValidationError): a name with a `/` that is
+    # not a valid repo id (a URL, a path, a trailing slash, a space) is rejected locally,
+    # before any network call, so it fails the same way every time.
+    r"|Repo id must"  # not a string / not 'name' or 'ns/name' / bad characters or length
+    r"|Cannot have -- or \.\. in repo_id"
+    r"|Repo_id cannot end by '\.git'",
+    re.IGNORECASE,
+)
+
+
+class AsrModelLoadError(RuntimeError):
+    """The `WhisperModel(...)` construction failed for a reason about the model
+    itself (#2131) — an unresolvable or corrupt `ASR_MODEL`; see
+    `_ASR_MODEL_FAILURE_RE` — as opposed to one transcribe failing, or the
+    machine being unable to hold it. `/transcribe` marks its answer so the
+    server treats it as permanent. The original exception text stays in the
+    message so the route's CUDA-poison pattern match still sees it."""
+
+
 class WhisperEngine:
     """ASR (speech-to-text) for the per-sentence content-QA gate (srv-31).
 
@@ -9656,6 +9685,9 @@ class WhisperEngine:
         self._device = (os.environ.get("ASR_DEVICE", "cpu").strip().lower() or "cpu")
         self._requested_device = self._device  # preserved for /health fell_back detection
         self._model_name = (os.environ.get("ASR_MODEL", "base").strip() or "base")
+        # #2131 — name of the model whose construction last failed, reported on
+        # /health. Only the name: the exception text stays in the log.
+        self._load_failed_model: Optional[str] = None
         # #2047 — optional HuggingFace revision pin for the resolved weights
         # repo (e.g. faster-whisper's "base" -> Systran/faster-whisper-base).
         # Unset by default: production ASR compares a fresh transcript against
@@ -9702,6 +9734,8 @@ class WhisperEngine:
 
     def _ensure_loaded(self, device: Optional[str] = None) -> None:
         if self._model is not None:
+            # Cold loads take no lock, so one can fail after another succeeded.
+            self._load_failed_model = None
             return
         # Capacity-aware placement (#1730 gap 2): the admitted card threads in as
         # a PARAMETER and drives THIS cold load — mirroring the /load path —
@@ -9739,20 +9773,34 @@ class WhisperEngine:
         # #2047/R8 — `revision` is passed CONDITIONALLY, not as
         # `revision=self._model_revision` unconditionally: `WhisperModel.__init__`
         # forwards **model_kwargs straight through to
-        # `ctranslate2.models.Whisper`, and `requirements/base.txt` only floors
-        # faster-whisper at >=1.0 — a 1.0.x release without the named `revision`
-        # parameter would raise `TypeError` on `revision=None` and break EVERY
-        # ASR load, pinned or not. Omitting the kwarg entirely when unset (the
+        # `ctranslate2.models.Whisper`, and `requirements/base.txt` floors
+        # faster-whisper at >=1.2 (not an exact pin) — a release without the named
+        # `revision` parameter would raise `TypeError` on `revision=None` and break
+        # EVERY ASR load, pinned or not. Omitting the kwarg entirely when unset (the
         # common case) is what actually makes this a byte-for-byte no-op for a
         # caller that doesn't set ASR_MODEL_REVISION, rather than just
         # "harmless on the faster-whisper version this was tested against."
-        self._model = WhisperModel(
-            self._model_name,
-            **({"revision": self._model_revision} if self._model_revision else {}),
-            **_ct2_kwargs(dev, self._compute_type(dev)),
-        )
+        # #2131 — only the construction is wrapped, and only its model-name /
+        # weights failures are converted: an import, inference, out-of-memory,
+        # device or compute-type failure must never be reported as a model that
+        # cannot load. Those re-raise unchanged and keep the retried 500.
+        try:
+            self._model = WhisperModel(
+                self._model_name,
+                **({"revision": self._model_revision} if self._model_revision else {}),
+                **_ct2_kwargs(dev, self._compute_type(dev)),
+            )
+        except Exception as e:
+            if not _ASR_MODEL_FAILURE_RE.search(f"{e}"):  # exc-text-safe: pattern match only
+                raise
+            if self._model is None:
+                self._load_failed_model = self._model_name
+            raise AsrModelLoadError(
+                f"Whisper model '{self._model_name}' failed to load: {e}"  # exc-text-safe: the route uses this only for CUDA-poison matching and logging; the response body is hardcoded
+            ) from e
         # Reflect the resolved card for /health fell_back detection once loaded.
         self._device = dev
+        self._load_failed_model = None
         log.info("Whisper ASR loaded (model=%s device=%s).", self._model_name, dev)
 
     @staticmethod
@@ -12214,6 +12262,8 @@ def health() -> dict[str, Any]:
         # engines, so the one-poll invariant holds. `asr_device` lets an
         # operator confirm whether transcription is on the GPU or CPU.
         "asr_loaded": ASR._model is not None,
+        # #2131 — the Whisper model that failed to load, else null.
+        "asr_load_failed_model": ASR._load_failed_model if ASR._model is None else None,
         "asr_device": ASR._device,
         "spk_loaded": SPK._model is not None,
         "spk_device": SPK.device,
@@ -13723,6 +13773,11 @@ async def transcribe(req: Request) -> Response:
         if _CUDA_POISON_RE.search(err_str):
             _mark_cuda_poisoned(err_str)
             return JSONResponse({"detail": "Internal error.", "poisoned": True}, status_code=503)
+        # #2131 — a model whose name or weights cannot load is permanent, not a
+        # mid-restart blip (out-of-memory and device failures never get here).
+        # Checked after the poison fence: a poisoned load still needs a recycle.
+        if isinstance(e, AsrModelLoadError):
+            return JSONResponse({"detail": "Internal error.", "asrLoadFailed": True}, status_code=500)
         return JSONResponse({"detail": "Internal error."}, status_code=500)
     finally:
         _inflight_synth -= 1  # srv-31: clears the recycle drain regardless of outcome

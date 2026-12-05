@@ -1,6 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:castwright/src/data/api_client.dart';
+import 'package:castwright/src/data/pairing_service.dart';
 import 'package:castwright/src/data/playback_store.dart';
 import 'package:castwright/src/data/resume_sync_service.dart';
+import 'package:castwright/src/domain/paired_server.dart';
 import 'package:castwright/src/domain/resume_reconcile.dart';
 
 class FakeProgressApi implements ListenProgressApi {
@@ -17,6 +21,42 @@ class FakeProgressApi implements ListenProgressApi {
       required double currentSec,
       required String listenedAt}) async {
     puts.add('$bookId|$chapterId|$currentSec|$listenedAt');
+  }
+}
+
+/// Reads through the real [ApiClient] over a canned transport; records PUTs
+/// (the real PUT needs a live pinned TLS client).
+class RealReadProgressApi extends FakeProgressApi {
+  RealReadProgressApi(this._client) : super(null);
+  final ApiClient _client;
+
+  @override
+  Future<RemoteProgress?> getListenProgress(String bookId) =>
+      _client.getListenProgress(bookId);
+}
+
+/// Throws on the GET or the PUT for a chosen book id (#5109).
+class FailingProgressApi extends FakeProgressApi {
+  FailingProgressApi({this.failGetFor, this.failPutFor}) : super(null);
+  final String? failGetFor;
+  final String? failPutFor;
+  final List<String> gets = [];
+
+  @override
+  Future<RemoteProgress?> getListenProgress(String bookId) async {
+    gets.add(bookId);
+    if (bookId == failGetFor) throw StateError('get failed for $bookId');
+    return null;
+  }
+
+  @override
+  Future<void> putListenProgress(String bookId,
+      {required int chapterId,
+      required double currentSec,
+      required String listenedAt}) async {
+    if (bookId == failPutFor) throw StateError('put failed for $bookId');
+    await super.putListenProgress(bookId,
+        chapterId: chapterId, currentSec: currentSec, listenedAt: listenedAt);
   }
 }
 
@@ -80,6 +120,25 @@ void main() {
             chapterUuid: 'u1', positionMs: 5000, listenedAt: '2026-06-06T12:00:00Z');
 
       final action = await make(api, store).syncBook('b1');
+      expect(action, ResumeAction.pushLocal);
+      expect(api.puts.single, 'b1|7|5.0|2026-06-06T12:00:00Z');
+    });
+
+    test('pushes when the real client reads a 200 null body (#5109)', () async {
+      final api = RealReadProgressApi(ApiClient(
+        const Connection(
+          server: PairedServer(
+              url: 'https://10.0.0.5:8443', token: 'tok', caFingerprint: 'f'),
+          caPem: 'PEM',
+        ),
+        send: (_, _, _) async => const HttpResult(200, 'null'),
+      ));
+      final store = MemPlaybackStore()
+        ..map['b1'] = const PlaybackPoint(
+            chapterUuid: 'u1', positionMs: 5000, listenedAt: '2026-06-06T12:00:00Z');
+
+      final action = await make(api, store).syncBook('b1');
+
       expect(action, ResumeAction.pushLocal);
       expect(api.puts.single, 'b1|7|5.0|2026-06-06T12:00:00Z');
     });
@@ -205,6 +264,64 @@ void main() {
       expect(action, ResumeAction.pullRemote);
       expect(calls, 1, reason: 'the callback really ran and threw');
       expect(store.saves.single, 'b1|u2|12000|2026-06-06T13:00:00Z');
+    });
+  });
+
+  group('ResumeSyncService.syncAll (#5109)', () {
+    MemPlaybackStore storeWith(List<String> bookIds) {
+      final store = MemPlaybackStore();
+      for (final id in bookIds) {
+        store.map[id] = const PlaybackPoint(
+            chapterUuid: 'u1',
+            positionMs: 5000,
+            listenedAt: '2026-06-06T12:00:00Z');
+      }
+      return store;
+    }
+
+    String put(String bookId) => '$bookId|7|5.0|2026-06-06T12:00:00Z';
+
+    test('a failing first book does not stop the later books', () async {
+      final api = FailingProgressApi(failGetFor: 'bad');
+      const ids = ['bad', 'b1', 'b2'];
+
+      await make(api, storeWith(ids)).syncAll(ids);
+
+      expect(api.puts, [put('b1'), put('b2')]);
+    });
+
+    test('a failing put mid-list does not stop the last book', () async {
+      final api = FailingProgressApi(failPutFor: 'b2');
+      const ids = ['b1', 'b2', 'b3'];
+
+      await make(api, storeWith(ids)).syncAll(ids);
+
+      expect(api.puts, [put('b1'), put('b3')]);
+    });
+
+    test('logs a per-book failure with the book id in debug builds', () async {
+      final api = FailingProgressApi(failGetFor: 'bad');
+      final logged = <String>[];
+      final original = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) logged.add(message);
+      };
+      addTearDown(() => debugPrint = original);
+
+      await make(api, storeWith(['bad'])).syncAll(['bad']);
+
+      expect(logged.single, contains('resume sync failed for bad'));
+      expect(logged.single, contains('get failed for bad'));
+    });
+
+    test('with no failure every book is synced once, in order', () async {
+      final api = FailingProgressApi();
+      const ids = ['b1', 'b2', 'b3'];
+
+      await make(api, storeWith(ids)).syncAll(ids);
+
+      expect(api.gets, ids);
+      expect(api.puts, [put('b1'), put('b2'), put('b3')]);
     });
   });
 }

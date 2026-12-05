@@ -616,6 +616,7 @@ describe('a take that committed is not reported as a failed render (#4320, D2)',
     await seedQueueEntry();
     await enableSpeakerQa();
     faults.stamp = new Error('stamp exploded');
+    const warn = vi.spyOn(console, 'warn');
 
     const body = await runChapter({ review, queueEntryId: ENTRY_ID });
 
@@ -634,8 +635,13 @@ describe('a take that committed is not reported as a failed render (#4320, D2)',
       audioTakeId: first,
     });
     expect(persistedChapter()).not.toHaveProperty('generationErrorCode');
-    /* afterChapterFinalized and the queue-entry mark ran. */
-    expect(attempted).toHaveLength(1);
+    /* afterChapterFinalized and the queue-entry mark ran. The commit's journal is still
+       stuck, so scoring leaves the slug unmarked (#4321, R5-3). */
+    await vi.waitFor(
+      () => expect(warn).toHaveBeenCalledWith(expect.stringContaining('a take journal names it')),
+      { timeout: 5_000 },
+    );
+    expect(attempted).toEqual([]);
     expect((await queue.readQueueFile(queuePath)).entries).toEqual([]);
     /* One replay in the failing job's own path; the take was committed once. */
     expect(reconcileCalls).toEqual([SLUG]);

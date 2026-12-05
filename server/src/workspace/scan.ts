@@ -119,7 +119,7 @@ export interface BookStateJson {
         `synthesizedAt`. Used as a tie-breaker for cast-drift detection
         (was the cast confirmed before or after the audio was made?). */
     audioRenderedAt?: string;
-    /** Take identity of the live take (spec §4.1). Nothing writes it yet. */
+    /** Take identity of the live take (spec §4.1). Written by `prepareTake` and `ensureTakeIdentity`. */
     audioTakeId?: string;
     /** Sticky flag set by `renameChapter` (and by merge/split when an
         explicit title override is supplied). Locks the title against

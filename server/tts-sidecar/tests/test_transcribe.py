@@ -269,8 +269,8 @@ def test_load_survives_a_whisper_model_that_rejects_an_explicit_none_revision(
     strict_fake_whisper_module, monkeypatch
 ) -> None:
     """R8 — the actual regression this exists to close: `requirements/base.txt`
-    only floors faster-whisper at `>=1.0`, and `WhisperModel.__init__` forwards
-    `**model_kwargs` straight to `ctranslate2.models.Whisper` — on a release
+    floors faster-whisper at `>=1.2` (not an exact pin), and
+    `WhisperModel.__init__` forwards `**model_kwargs` straight to `ctranslate2.models.Whisper` — on a release
     without the named `revision` parameter, `revision=None` passed
     UNCONDITIONALLY (the pre-fix shape) raises `TypeError` and breaks EVERY
     ASR load, pinned or not. `_ensure_loaded()` must not raise here, and the
@@ -652,6 +652,165 @@ def test_transcribe_route_omits_word_timestamps_by_default(asr_client) -> None:
     assert resp.json()["words"] is None
 
 
+# ── /transcribe: model-load failure (#2131) ──────────────────────────────
+
+
+def _make_constructor_raise(monkeypatch, message: str) -> None:
+    """Replace the stubbed `faster_whisper.WhisperModel` with one whose
+    constructor raises — the shape of an unresolvable ASR_MODEL."""
+
+    class _UnloadableWhisperModel:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            raise ValueError(message)
+
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _UnloadableWhisperModel)
+
+
+def _post_transcribe(client: TestClient):
+    return client.post("/transcribe", content=_pcm(), headers={"X-Sample-Rate": "24000"})
+
+
+def test_transcribe_route_marks_a_model_load_failure(asr_client, monkeypatch) -> None:
+    client, _engine = asr_client
+    _make_constructor_raise(monkeypatch, "Invalid model size 'basee'")
+    r = _post_transcribe(client)
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Internal error.", "asrLoadFailed": True}
+
+
+# Only a failure about the model name or its weights is permanent (#2131). The
+# rest of the construction failures (out of memory, compute type, device) are
+# about the machine, not the setting, so they keep the plain, retried 500.
+_TRANSIENT_LOAD_MESSAGES = [
+    "CUDA failed with error out of memory",
+    "Requested int8_float16 compute type, but the target device or backend do not "
+    "support efficient int8_float16 computation.",
+    "CUDA driver version is insufficient for CUDA runtime version",
+    "something nobody has seen before",
+]
+
+
+@pytest.mark.parametrize("message", _TRANSIENT_LOAD_MESSAGES)
+def test_transcribe_route_machine_load_failure_keeps_the_plain_body(
+    asr_client, monkeypatch, message
+) -> None:
+    client, engine = asr_client
+    engine._model_name = "base"
+    _make_constructor_raise(monkeypatch, message)
+    r = _post_transcribe(client)
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Internal error."}
+    assert engine._load_failed_model is None
+    assert client.get("/health").json()["asr_load_failed_model"] is None
+
+
+@pytest.mark.parametrize("message", _TRANSIENT_LOAD_MESSAGES)
+def test_machine_load_failure_is_not_wrapped(asr_client, monkeypatch, message) -> None:
+    _client, engine = asr_client
+    _make_constructor_raise(monkeypatch, message)
+    with pytest.raises(ValueError) as exc:
+        engine._ensure_loaded()
+    assert not isinstance(exc.value, main.AsrModelLoadError)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Invalid model size 'basee', expected one of: tiny, base, small",
+        "Unable to open file 'model.bin' in model '/models/whisper-base'",
+        "Unsupported model binary version. This executable supports models with binary "
+        "version v6 or below, but the model has binary version v7",
+        "404 Client Error. Repository Not Found for url: "
+        "https://huggingface.co/api/models/Systran/faster-whisper-basee/revision/main",
+        # huggingface_hub/utils/_http.py: the 404 for a missing revision (the
+        # `Revision Not Found` alternative of the allow-list).
+        "404 Client Error.\n\nRevision Not Found for url: "
+        "https://huggingface.co/api/models/Systran/faster-whisper-base/revision/nope.",
+        # huggingface_hub's `validate_repo_id` — a malformed name (a URL, a path,
+        # a trailing slash, a space) is rejected locally and deterministically.
+        # One real text per raise in that function.
+        "Repo id must be a string, not <class 'pathlib.PosixPath'>: 'x'.",
+        "Repo id must be in the form 'repo_name' or 'namespace/repo_name': "
+        "'https://huggingface.co/Systran/faster-whisper-small'. Use `repo_type` "
+        "argument if needed.",
+        "Repo id must use alphanumeric chars, '-', '_' or '.'. The name cannot "
+        "start or end with '-' or '.' and the maximum length is 96: "
+        "'Systran/faster-whisper-small/'.",
+        "Cannot have -- or .. in repo_id: 'other..repo..id'.",
+        "Repo_id cannot end by '.git': 'foo.git'.",
+    ],
+)
+def test_model_name_or_weights_failure_is_marked_permanent(
+    asr_client, monkeypatch, message
+) -> None:
+    client, engine = asr_client
+    engine._model_name = "basee"
+    _make_constructor_raise(monkeypatch, message)
+    r = _post_transcribe(client)
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Internal error.", "asrLoadFailed": True}
+    assert client.get("/health").json()["asr_load_failed_model"] == "basee"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "https://huggingface.co/Systran/faster-whisper-small",
+        "Systran/faster-whisper-small/",
+        "Systran/faster whisper small",
+        "C:/models/faster-whisper-base",
+    ],
+)
+def test_real_download_model_rejection_of_a_malformed_name_is_permanent(name) -> None:
+    """The text comes from the installed faster-whisper / huggingface_hub, not
+    from a fixture: `download_model` validates a `/` name locally, before any
+    network call, so this needs no network."""
+    utils = pytest.importorskip("faster_whisper.utils")
+    with pytest.raises(Exception) as exc:
+        utils.download_model(name)
+    assert main._ASR_MODEL_FAILURE_RE.search(f"{exc.value}")
+
+
+def test_transcribe_route_inference_failure_keeps_the_plain_body(
+    asr_client, fake_whisper_module, monkeypatch
+) -> None:
+    client, _engine = asr_client
+
+    def _failing_transcribe(self: Any, audio: Any, **kw: Any):
+        raise RuntimeError("inference blew up")
+
+    monkeypatch.setattr(fake_whisper_module, "transcribe", _failing_transcribe)
+    r = _post_transcribe(client)
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Internal error."}
+
+
+def test_transcribe_route_load_failure_body_carries_no_exception_text(
+    asr_client, monkeypatch
+) -> None:
+    client, _engine = asr_client
+    _make_constructor_raise(
+        monkeypatch, "Invalid model size 'SECRET-MARKER-2131 /home/someone/models'"
+    )
+    r = _post_transcribe(client)
+    assert r.status_code == 500
+    assert "SECRET-MARKER-2131" not in r.text
+
+
+def test_load_failure_with_poison_text_still_marks_poisoned(asr_client, monkeypatch) -> None:
+    client, _engine = asr_client
+    # Never arm the real os._exit timer; poison state is a module global.
+    monkeypatch.setattr(main, "_schedule_poison_exit", lambda: None)
+    main._reset_poison_for_test()
+    try:
+        _make_constructor_raise(monkeypatch, "CUDA error: device-side assert triggered")
+        r = _post_transcribe(client)
+        assert r.status_code == 503
+        assert r.json()["poisoned"] is True
+    finally:
+        main._reset_poison_for_test()
+
+
 # ── /health surfaces ASR state ───────────────────────────────────────────
 
 
@@ -663,3 +822,101 @@ def test_health_reports_asr_state(asr_client) -> None:
     # Load via a transcribe, then it flips true.
     client.post("/transcribe", content=_pcm(), headers={"X-Sample-Rate": "24000"})
     assert client.get("/health").json()["asr_loaded"] is True
+
+
+# ── the recorded load failure (#2131) ────────────────────────────────────
+
+
+def test_load_failure_records_the_model_name(asr_client, monkeypatch) -> None:
+    _client, engine = asr_client
+    engine._model_name = "basee"
+    _make_constructor_raise(monkeypatch, "Invalid model size 'basee'")
+    with pytest.raises(main.AsrModelLoadError):
+        engine._ensure_loaded()
+    assert engine._load_failed_model == "basee"
+
+
+def test_health_reports_asr_load_failed_model(asr_client, monkeypatch) -> None:
+    client, engine = asr_client
+    engine._model_name = "basee"
+    _make_constructor_raise(monkeypatch, "Invalid model size 'basee'")
+    assert client.get("/health").json()["asr_load_failed_model"] is None
+    assert _post_transcribe(client).status_code == 500
+    assert client.get("/health").json()["asr_load_failed_model"] == "basee"
+    for _ in range(5):
+        assert _post_transcribe(client).status_code == 500
+    assert client.get("/health").json()["asr_load_failed_model"] == "basee"
+
+
+def test_successful_load_clears_the_load_failure(
+    asr_client, fake_whisper_module, monkeypatch
+) -> None:
+    _client, engine = asr_client
+    engine._model_name = "basee"
+    attempts: list[int] = []
+
+    class _FailsOnceWhisperModel(fake_whisper_module):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise ValueError("Invalid model size 'basee'")
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", _FailsOnceWhisperModel)
+    with pytest.raises(main.AsrModelLoadError):
+        engine._ensure_loaded()
+    assert engine._load_failed_model == "basee"
+    engine._ensure_loaded()
+    assert engine._load_failed_model is None
+
+
+def test_inference_failure_does_not_record_a_load_failure(
+    asr_client, fake_whisper_module, monkeypatch
+) -> None:
+    client, engine = asr_client
+
+    def _failing_transcribe(self: Any, audio: Any, **kw: Any):
+        raise RuntimeError("inference blew up")
+
+    monkeypatch.setattr(fake_whisper_module, "transcribe", _failing_transcribe)
+    assert _post_transcribe(client).status_code == 500
+    assert engine._load_failed_model is None
+
+
+def test_missing_faster_whisper_does_not_record_a_load_failure(monkeypatch) -> None:
+    # A None entry in sys.modules makes the import raise ImportError.
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
+    monkeypatch.setattr(main, "_WHISPER_IMPORT_OK", None)
+    engine = main.WhisperEngine()
+    with pytest.raises(RuntimeError, match="faster-whisper"):
+        engine._ensure_loaded()
+    assert engine._load_failed_model is None
+    assert main._WHISPER_IMPORT_OK is False
+
+
+def test_health_reports_null_while_a_model_is_loaded(asr_client) -> None:
+    client, engine = asr_client
+    engine._ensure_loaded()
+    # The leftover of an overlapping cold load that failed after another succeeded.
+    engine._load_failed_model = "basee"
+    assert client.get("/health").json()["asr_load_failed_model"] is None
+
+
+def test_loaded_early_return_clears_a_stale_load_failure(asr_client) -> None:
+    _client, engine = asr_client
+    engine._ensure_loaded()
+    engine._load_failed_model = "basee"
+    engine.transcribe(_pcm(), 24000)
+    assert engine._load_failed_model is None
+
+
+def test_health_load_failure_carries_no_exception_text(asr_client, monkeypatch) -> None:
+    client, engine = asr_client
+    engine._model_name = "basee"
+    _make_constructor_raise(
+        monkeypatch, "Invalid model size 'SECRET-MARKER-2131 /home/someone/models'"
+    )
+    assert _post_transcribe(client).status_code == 500
+    r = client.get("/health")
+    assert "SECRET-MARKER-2131" not in r.text
+    assert r.json()["asr_load_failed_model"] == "basee"
