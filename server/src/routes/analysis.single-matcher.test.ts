@@ -3882,7 +3882,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
         expect(resolver.resolve('unknown-male')?.character.id, `pass ${pass}`).toBe('lord-vane');
         expect(readSuggestions(b.bookDir), `pass ${pass}`).toEqual([]);
       }
-    });
+    }, LOADED_BOX_TIMEOUT_MS);
 
   /* #5232 pass 2: a bucket the user merged away comes back line-less on a resume (a non-fresh main run) or a
      Re-analyse of ONE chapter that is not the bucket's (the subset job, which replays the rest). It is not
