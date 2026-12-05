@@ -161,6 +161,10 @@ afterEach(() => {
   delete g.__design_claim_race_join_gate;
   delete g.__design_claim_race_selection;
   delete g.__design_claim_race_selection_error;
+  delete g.__claim_race_engine;
+  /* Cases above hold unrelated run marks as setup; drain them so a leftover run mark cannot read as a
+     running analyzer in the global-predicate cases. */
+  for (const dir of seededDirs.splice(0)) for (let i = 0; i < 4; i++) designLock.clearAnalysisBusy(dir);
 });
 
 function stubSelection(): AnalyzerSelection {
@@ -177,8 +181,10 @@ function stubSelection(): AnalyzerSelection {
     runStage3Chapter: () => Promise.reject(new Error('not used')),
     runAttributionEscalation: () => Promise.resolve(null),
   };
-  return { analyzer, engine: 'gemini', model: 'phase1-model', fallbackModel: null, fallbackEngine: null };
+  return { analyzer, engine: ((globalThis as Record<string, unknown>).__claim_race_engine as 'local' | undefined) ?? 'gemini', model: 'phase1-model', fallbackModel: null, fallbackEngine: null };
 }
+
+const seededDirs: string[] = [];
 
 /* An analysed one-chapter book with a cast (cached stage1, so a subset start takes its
    already-analysed branch). */
@@ -220,6 +226,7 @@ async function seedBook(tag: string) {
     stage1: { characters: [NOVA], chapters: [{ id: 1, title: 'Alpha' }] },
     chapters: {},
   } as never);
+  seededDirs.push(bookDir);
   return { manuscriptId, bookId, bookDir };
 }
 
@@ -404,5 +411,76 @@ describe('#5154 -- a POST that joined a live run holds the claim until the run i
     expect(res.status).toBe(200);
     expect(res.text).not.toContain('design_in_progress');
     await settlesAt(bookDir, 0);
+  });
+});
+
+/* A pending start claim is not a running analyzer: the global run predicates (keep-alive pin, GPU
+   busy) must not read it, and a run that ends beside a claim must still evict its pinned model. */
+describe('#5154 -- a pending start claim is not a running analyzer', () => {
+  async function unloadSpy() {
+    const { unloadResidentOllama } = await import('./ollama-health.js');
+    const spy = unloadResidentOllama as unknown as ReturnType<typeof vi.fn>;
+    spy.mockClear();
+    return spy;
+  }
+
+  it('a held start counts for its own book but not for the global run predicates', async () => {
+    const { manuscriptId, bookDir } = await seedBook('pred');
+    const held = await startHeld(manuscriptId, 'main');
+    expect(designLock.isAnalysisBusy(bookDir)).toBe(true);
+    expect(designLock.isAnyAnalyzerRunBusy()).toBe(false);
+    expect(designLock.isAnyAnalysisBusy()).toBe(false);
+    held.open();
+    await held.response;
+    await settlesAt(bookDir, 0);
+  });
+
+  it.each([false, true])('evicts the pinned model when a local run ends (other book holds a claim: %s)', async (hold) => {
+    (globalThis as Record<string, unknown>).__claim_race_engine = 'local';
+    const unload = await unloadSpy();
+    const x = await seedBook(`evict-x-${hold}`);
+    const y = await seedBook(`evict-y-${hold}`);
+    const held = hold ? await startHeld(y.manuscriptId, 'main') : null;
+    (globalThis as Record<string, unknown>).__design_claim_race_selection = stubSelection();
+    const a = await request(app).post(`/api/manuscripts/${x.manuscriptId}/analysis`).send({ fresh: false });
+    expect(a.status).toBe(200);
+    await settlesAt(x.bookDir, 0);
+    if (held) {
+      /* P's claim is still pending when A ends; P then begins no job, so nothing else could evict. */
+      const releaseRender = opLock.__addBookJobToken(y.bookId, 'render');
+      try {
+        held.open();
+        expect((await held.response).text).toContain('"code":"book_busy"');
+      } finally {
+        releaseRender();
+      }
+      await settlesAt(y.bookDir, 0);
+    }
+    expect(designLock.isAnyAnalyzerRunBusy()).toBe(false);
+    await vi.waitFor(() => expect(unload).toHaveBeenCalled(), { timeout: 10_000 });
+  });
+
+  it('a start that takes and releases its claim while a local run is live leaves the evict to the run', async () => {
+    (globalThis as Record<string, unknown>).__claim_race_engine = 'local';
+    const unload = await unloadSpy();
+    const x = await seedBook('order-x');
+    const y = await seedBook('order-y');
+    designLock.markAnalysisBusy(x.bookDir); // a live run elsewhere
+    try {
+      const held = await startHeld(y.manuscriptId, 'main');
+      expect(designLock.isAnyAnalyzerRunBusy()).toBe(true);
+      const releaseRender = opLock.__addBookJobToken(y.bookId, 'render');
+      try {
+        held.open();
+        expect((await held.response).text).toContain('"code":"book_busy"');
+      } finally {
+        releaseRender();
+      }
+      await settlesAt(y.bookDir, 0);
+      expect(designLock.isAnyAnalyzerRunBusy()).toBe(true); // the run, not the claim
+      expect(unload).not.toHaveBeenCalled();
+    } finally {
+      designLock.clearAnalysisBusy(x.bookDir);
+    }
   });
 });

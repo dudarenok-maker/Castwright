@@ -76,6 +76,12 @@ export function _designChainsSizeForTests(): number {
 /* ── Cross-operation busy registry (mutual exclusion) ───────────────────── */
 
 const analysisBusy = new Map<string, number>(); // bookDir → ref count (main + subset)
+/* #5154 -- an analysis START's claim on its book, before any job exists. Kept apart from
+   `analysisBusy` so a pending start counts for the per-book design exclusion (`isAnalysisBusy`) but
+   NOT as a running analyzer: the global readers (`isAnyAnalyzerRunBusy`, `isAnyAnalysisBusy`) answer
+   keep-alive, the end-of-run Ollama evict and GPU-busy, and a claim that starts no job would
+   otherwise strand a pinned model that no job's end will evict. */
+const analysisClaims = new Map<string, number>(); // bookDir -> pending start claims
 const reviewBusy = new Map<string, number>(); // bookDir → ref count (script-review runs)
 /** Which design holds the flag: the bulk "Design full cast" job or a single voice design (#5001). */
 export type DesignKind = 'bulk' | 'single';
@@ -91,13 +97,22 @@ export function clearAnalysisBusy(bookDir: string): void {
   if (n <= 0) analysisBusy.delete(bookDir);
   else analysisBusy.set(bookDir, n);
 }
-export function isAnalysisBusy(bookDir: string): boolean {
-  return (analysisBusy.get(bookDir) ?? 0) > 0;
+export function markAnalysisClaim(bookDir: string): void {
+  analysisClaims.set(bookDir, (analysisClaims.get(bookDir) ?? 0) + 1);
 }
-/** #5154 — test-only: the analysing ref count, so a test can tell a leaked or doubly-released
-    claim from the boolean `isAnalysisBusy`. */
+export function clearAnalysisClaim(bookDir: string): void {
+  const n = (analysisClaims.get(bookDir) ?? 0) - 1;
+  if (n <= 0) analysisClaims.delete(bookDir);
+  else analysisClaims.set(bookDir, n);
+}
+/** True while a job or a pending start claim holds the book (the design exclusion). */
+export function isAnalysisBusy(bookDir: string): boolean {
+  return (analysisBusy.get(bookDir) ?? 0) > 0 || (analysisClaims.get(bookDir) ?? 0) > 0;
+}
+/** #5154 — test-only: the analysing ref count (jobs plus pending start claims), so a test can tell
+    a leaked or doubly-released claim from the boolean `isAnalysisBusy`. */
 export function _analysisBusyCountForTests(bookDir: string): number {
-  return analysisBusy.get(bookDir) ?? 0;
+  return (analysisBusy.get(bookDir) ?? 0) + (analysisClaims.get(bookDir) ?? 0);
 }
 
 /** `'bulk'` sets the book's bulk flag; `'single'` adds one to its count of single designs. */

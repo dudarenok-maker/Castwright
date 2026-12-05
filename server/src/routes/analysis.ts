@@ -200,7 +200,7 @@ import { checkParseHintsPairing } from '../workspace/hints-proof.js';
 import { readEditsForHintsCheck, sentencesOf } from '../workspace/hints-proof-io.js';
 import { assertHintsPairWithState, HintsOutOfSyncError } from '../workspace/restructure.js';
 import { runBookJob, type BookJobLease } from '../workspace/book-jobs.js';
-import { markAnalysisBusy, clearAnalysisBusy, isDesignBusy, designBusyKind, isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
+import { markAnalysisBusy, clearAnalysisBusy, markAnalysisClaim, clearAnalysisClaim, isDesignBusy, designBusyKind, isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
 import { scanSeriesCharactersForBookId } from '../workspace/series-cast-scan.js';
 import { dedupSeriesPrior } from '../workspace/series-prior-dedup.js';
 import {
@@ -5332,12 +5332,12 @@ function withAnalysisStartClaim(
     let handedOver = false;
     const claim: AnalysisStartClaim = {
       take(bookDir) {
-        markAnalysisBusy(bookDir);
+        markAnalysisClaim(bookDir);
         claimedDir = bookDir;
       },
       release() {
         if (claimedDir === null) return;
-        clearAnalysisBusy(claimedDir);
+        clearAnalysisClaim(claimedDir);
         claimedDir = null;
       },
       handOver: (start) => (arg) => {
