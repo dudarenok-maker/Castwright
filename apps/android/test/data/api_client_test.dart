@@ -160,5 +160,58 @@ void main() {
       expect(body['finished'], isTrue);
       expect(body['hidden'], isFalse);
     });
+
+    ApiClient answering(int status, String body) =>
+        ApiClient(conn(), send: (_, _, _) async => HttpResult(status, body));
+
+    // #5109: the server answers 200 with the body `null` for a book that has
+    // no listen-progress record.
+    test('getListenProgress returns null for a 200 null body', () async {
+      expect(await answering(200, 'null').getListenProgress('b1'), isNull);
+    });
+
+    test('getListenProgress returns null on a 404', () async {
+      expect(await answering(404, '').getListenProgress('b1'), isNull);
+    });
+
+    test('getListenProgress parses a 200 object body', () async {
+      final progress = await answering(
+        200,
+        '{"chapterUuid":"u1","chapterId":7,"currentSec":12.5,'
+        '"updatedAt":"2026-06-06T12:00:00Z"}',
+      ).getListenProgress('b1');
+      expect(progress!.chapterUuid, 'u1');
+      expect(progress.chapterId, 7);
+      expect(progress.currentSec, 12.5);
+      expect(progress.updatedAt, '2026-06-06T12:00:00Z');
+    });
+
+    test('getListenProgress still throws for a 200 body that is neither null '
+        'nor an object', () async {
+      for (final body in ['[]', '"x"']) {
+        await expectLater(
+          answering(200, body).getListenProgress('b1'),
+          throwsA(isA<ApiException>()
+              .having((e) => e.statusCode, 'status', 200)
+              .having((e) => e.message, 'message',
+                  'Expected a JSON object from /api/books/b1/listen-progress.')),
+          reason: body,
+        );
+      }
+    });
+
+    test('getListenProgress still throws on a 500', () async {
+      await expectLater(
+        answering(500, '').getListenProgress('b1'),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 500)),
+      );
+    });
+
+    test('getJson still throws for a 200 null body', () async {
+      await expectLater(
+        answering(200, 'null').getJson('/api/info'),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 200)),
+      );
+    });
   });
 }

@@ -15,16 +15,22 @@ const TONE: Record<'idle' | 'ready' | 'unreachable', { pill: string; dot: string
 export function AsrStatusBadge({
   state,
   device,
+  loadFailed,
 }: {
   state: ModelControlState;
   device: string | null;
+  /** The sidecar reports a Whisper model it could not load (#2131). */
+  loadFailed?: boolean;
 }) {
   /* ASR never reports 'loading' / 'streaming'; collapse anything unexpected to
      idle so the tone lookup is total. */
   const key = state === 'ready' || state === 'unreachable' ? state : 'idle';
-  const tone = TONE[key];
-  const label =
-    key === 'ready'
+  /* Only replaces "idle": a resident model or a stopped engine says more. */
+  const failed = key === 'idle' && loadFailed === true;
+  const tone = failed ? TONE.unreachable : TONE[key];
+  const label = failed
+    ? 'Whisper ASR failed to load'
+    : key === 'ready'
       ? device
         ? `Whisper ASR ready · ${device}`
         : 'Whisper ASR ready'
@@ -35,7 +41,7 @@ export function AsrStatusBadge({
     <span
       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold tabular-nums ${tone.pill}`}
       role="status"
-      aria-label={`Whisper ASR ${key}`}
+      aria-label={failed ? label : `Whisper ASR ${key}`}
     >
       <span className={`w-1.5 h-1.5 rounded-full ${tone.dot}`} aria-hidden="true" />
       <span>{label}</span>

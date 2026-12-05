@@ -187,6 +187,46 @@ describe('GET /api/sidecar/health', () => {
     }
   });
 
+  it('forwards asr_load_failed_model as asrLoadFailedModel (#2131)', async () => {
+    /* The sidecar reports the sticky model name of a failed Whisper load on
+       the same /health body; drift between the wire key and the API key
+       would silently hide the diagnostics warning and (later in this
+       chain) the banner the plan builds on it (plan 300, Task 3). */
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          engines: ['kokoro'],
+          asr_loaded: false,
+          asr_device: 'cpu',
+          asr_load_failed_model: 'basee',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body.asrLoadFailedModel).toBe('basee');
+  });
+
+  it('normalises absent / non-string / empty asr_load_failed_model to null (#2131)', async () => {
+    /* "No failure" must read as null, never a falsy leak: an older sidecar
+       omits the key entirely, and the wire can carry any type. A naive
+       `?? null` forward would pass 42 and '' straight through, and every
+       consumer treats a non-null value as a name worth displaying. */
+    const bodies = [
+      JSON.stringify({ ok: true, engines: ['kokoro'] }),
+      JSON.stringify({ ok: true, engines: ['kokoro'], asr_load_failed_model: 42 }),
+      JSON.stringify({ ok: true, engines: ['kokoro'], asr_load_failed_model: '' }),
+    ];
+    for (const raw of bodies) {
+      fetchMock.mockResolvedValue(
+        new Response(raw, { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      );
+      const res = await request(makeApp()).get('/api/sidecar/health');
+      expect(res.body.asrLoadFailedModel).toBeNull();
+    }
+  });
+
   it('defaults asr fields when the sidecar omits them and ASR is off', async () => {
     const prev = process.env.SEG_ASR_ENABLED;
     delete process.env.SEG_ASR_ENABLED;

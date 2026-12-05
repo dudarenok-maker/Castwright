@@ -131,6 +131,108 @@ describe('useTtsLifecycle', () => {
     expect(result.current.asr.device).toBeNull();
   });
 
+  /* #2131 — the sidecar names a Whisper model it could not load. */
+  const asrHealth = (asrLoadFailedModel?: string | null) => ({
+    status: 'reachable',
+    url: '',
+    loading: false,
+    modelLoaded: false,
+    kokoroLoaded: false,
+    kokoroLoading: false,
+    ...(asrLoadFailedModel === undefined ? {} : { asrLoadFailedModel }),
+  });
+  const nextPoll = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+  const mountOnFakeTimers = async () => {
+    vi.useFakeTimers();
+    const hook = renderHook(() => useTtsLifecycle());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    return hook;
+  };
+
+  it('exposes asr.loadFailedModel from health', async () => {
+    mocks.getSidecarHealth.mockResolvedValue(asrHealth('basee'));
+    const { result } = renderHook(() => useTtsLifecycle());
+    await waitFor(() => expect(result.current.asr.loadFailedModel).toBe('basee'));
+    expect(result.current.asr.loadFailureToShow).toBe('basee');
+  });
+
+  it('reports asr.loadFailedModel as null when health omits it', async () => {
+    const { result } = renderHook(() => useTtsLifecycle());
+    await waitFor(() => expect(result.current.sidecarHealth).toBeTruthy());
+    expect(result.current.asr.loadFailedModel).toBeNull();
+    expect(result.current.asr.loadFailureToShow).toBeNull();
+  });
+
+  it.each([
+    ['null', () => Promise.resolve(asrHealth(null))],
+    ['unreachable', () => Promise.reject(new Error('down'))],
+  ])(
+    'keeps a dismissed ASR load failure hidden after a %s poll and the same name again',
+    async (_label, gapPoll) => {
+      mocks.getSidecarHealth.mockResolvedValue(asrHealth('basee'));
+      try {
+        const { result } = await mountOnFakeTimers();
+        act(() => result.current.asr.dismissLoadFailure?.());
+        mocks.getSidecarHealth.mockImplementationOnce(gapPoll);
+        await nextPoll();
+        expect(result.current.asr.loadFailedModel).toBeNull();
+        await nextPoll();
+        expect(result.current.asr.loadFailedModel).toBe('basee');
+        expect(result.current.asr.loadFailureToShow).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('keeps a dismissed ASR load failure hidden over ten polls while still reporting it', async () => {
+    mocks.getSidecarHealth.mockResolvedValue(asrHealth('basee'));
+    try {
+      const { result } = await mountOnFakeTimers();
+      expect(result.current.asr.loadFailureToShow).toBe('basee');
+      act(() => result.current.asr.dismissLoadFailure?.());
+      for (let i = 0; i < 10; i += 1) {
+        await nextPoll();
+        expect(result.current.asr.loadFailureToShow).toBeNull();
+      }
+      expect(mocks.getSidecarHealth).toHaveBeenCalledTimes(11);
+      expect(result.current.asr.loadFailedModel).toBe('basee');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows a different failed ASR model after a dismissal', async () => {
+    mocks.getSidecarHealth.mockResolvedValue(asrHealth('basee'));
+    try {
+      const { result } = await mountOnFakeTimers();
+      act(() => result.current.asr.dismissLoadFailure?.());
+      expect(result.current.asr.loadFailureToShow).toBeNull();
+      mocks.getSidecarHealth.mockResolvedValue(asrHealth('basse'));
+      await nextPoll();
+      expect(result.current.asr.loadFailureToShow).toBe('basse');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows a previously dismissed ASR load failure again on a fresh mount', async () => {
+    mocks.getSidecarHealth.mockResolvedValue(asrHealth('basee'));
+    const first = renderHook(() => useTtsLifecycle());
+    await waitFor(() => expect(first.result.current.asr.loadFailureToShow).toBe('basee'));
+    act(() => first.result.current.asr.dismissLoadFailure?.());
+    expect(first.result.current.asr.loadFailureToShow).toBeNull();
+    first.unmount();
+
+    const second = renderHook(() => useTtsLifecycle());
+    await waitFor(() => expect(second.result.current.asr.loadFailureToShow).toBe('basee'));
+  });
+
   it('drives both pills from a SINGLE /health probe per tick (one-poll invariant)', async () => {
     /* The architectural rule plan 30 G1 enforced and BACKLOG #15 protects:
        per-engine fan-out must not introduce a second poll. After one mount

@@ -6,7 +6,7 @@ owner: null
 
 # Surfacing a Whisper model that cannot load (`qa.asr.model`)
 
-> Status: active (design settled by the owner on 2026-12-04; no code yet)
+> Status: active (design settled by the owner on 2026-12-04; tasks 1 to 8 committed on `fix/sidecar-2131-asr-model-load-error`, not merged; on-box row A141 owed)
 > Key files: `server/tts-sidecar/main.py`, `server/src/tts/transcribe-client.ts`, `server/src/routes/sidecar-health.ts`, `server/src/routes/diagnostics.ts`, `src/lib/api.ts`, `src/lib/use-tts-lifecycle.ts`, `src/components/AsrStatusBadge.tsx`, `src/components/tts-notice-banner.tsx`, `src/components/layout.tsx`, `src/components/settings/override-row.tsx`, `src/views/advanced.tsx`
 > URL surface: none new (a notice row under the top bar on every stage, and a warning line on one row of `#/advanced`)
 > OpenAPI ops: none. `GET /api/sidecar/health` is not an `openapi.yaml` path (it is only named in four descriptions, `openapi.yaml:4374`, `:4437`, `:6547`, `:9962`); its type is hand-written at `src/lib/api.ts:7329`.
@@ -46,7 +46,7 @@ Points 5 and 6 fix where the state must be recorded and classified: **in the sid
 3. **Settings row: yes.** The "Content-QA (Whisper) model" row in Advanced Configuration also shows a small inline warning when its effective value is the name that failed.
 4. **When ASR QA is off: always shown.** The banner row and the settings-row warning show whenever the sidecar reports the failure, whatever `qa.asr.enabled` is. Caption export and clone ingest also call `/transcribe` (`server/src/export/caption-cues.ts:166`, `server/src/tts/clone-ingest.ts:62`).
 
-5. **Chapter-failure fix: the sidecar marks a load failure and the server treats it as permanent.** The issue's decision says "the chapter render still completes" and treats that as already true. It is not (problem point 6), so the plan makes it true before it surfaces anything. `/transcribe` answers `{"detail": "Internal error.", "asrLoadFailed": true}` (still 500, still no exception text) when the failure came from the model construction. `transcribe-client.ts` marks that one body `transient: false`. `withRecycleRecovery` then re-throws at once (`synthesise-chapter.ts:2271`), #2011's catch returns `null`, and F3's guard skips the check after three failures in a row (`synthesise-chapter.ts:3249`); the chapter completes. Every other 500, including one from a sidecar that is really mid-restart, is still retried. This is Task 1. It replaces two lines of the first draft: "no file on the render path is edited" and "the `/transcribe` 500 body is unchanged". The alternative, taking the ASR verify call out of recycle recovery for every 5xx answer, was rejected because a real mid-restart 500 would then be skipped instead of retried.
+5. **Chapter-failure fix: the sidecar marks a load failure and the server treats it as permanent.** The issue's decision says "the chapter render still completes" and treats that as already true. It is not (problem point 6), so the plan makes it true before it surfaces anything. `/transcribe` answers `{"detail": "Internal error.", "asrLoadFailed": true}` (still 500, still no exception text) when the model construction failed for a reason about the model's name or weights (an allow-list of failure shapes in `_ASR_MODEL_FAILURE_RE`: invalid model size, repository or revision not found, a malformed repo id, unreadable or unsupported `model.bin`). Out-of-memory, device and compute-type failures, and any shape the list does not name, keep the plain 500 and the retry, because they are about the machine, not `qa.asr.model`. `transcribe-client.ts` marks that one body `transient: false`. `withRecycleRecovery` then re-throws at once (`synthesise-chapter.ts:2271`), #2011's catch returns `null`, and F3's guard skips the check after three failures in a row (`synthesise-chapter.ts:3249`); the chapter completes. Every other 500, including one from a sidecar that is really mid-restart, is still retried. This is Task 1. It replaces two lines of the first draft: "no file on the render path is edited" and "the `/transcribe` 500 body is unchanged". The alternative, taking the ASR verify call out of recycle recovery for every 5xx answer, was rejected because a real mid-restart 500 would then be skipped instead of retried.
 
 Nothing is left open with the owner.
 
@@ -66,19 +66,19 @@ An unloadable `qa.asr.model` is **engine state**, not an event. It is recorded w
 
 - A new exception class beside `WhisperEngine`: `AsrModelLoadError(RuntimeError)`. Its message is `Whisper model '<name>' failed to load: <original text>`, so the route's existing CUDA-poison pattern match on the text (`:13687-13693`) still works.
 - New attribute on `WhisperEngine`, set in `__init__` (`:9611-9643`): `self._load_failed_model: Optional[str] = None`.
-- In `_ensure_loaded`, the `WhisperModel(...)` construction (`:9718-9722`) is wrapped: on any `Exception`, set `self._load_failed_model = self._model_name` if no model is loaded, then `raise AsrModelLoadError(...) from e`. On success, set `self._load_failed_model = None` next to the existing `self._device = dev` (`:9724`).
+- In `_ensure_loaded`, the `WhisperModel(...)` construction (`:9718-9722`) is wrapped: on an `Exception` whose text matches `_ASR_MODEL_FAILURE_RE` (a positive allow-list, so an unknown shape fails transient), set `self._load_failed_model = self._model_name` if no model is loaded, then `raise AsrModelLoadError(...) from e`. Any other `Exception` re-raises unchanged and records nothing. On success, set `self._load_failed_model = None` next to the existing `self._device = dev` (`:9724`).
 - Only the model construction is wrapped. **Not** the `faster_whisper` import (`:9685-9703`; a broken package is already reported by `whisper_import_ok`), and **not** `model.transcribe` (`:9803`). A failure during inference never sets the field and never produces the load-failure body.
 - **Overlapping cold loads.** `_ensure_loaded` takes no lock (`:9672-9725`) and the route runs it on worker threads (`:13677-13684`), so two first calls can both construct a model; one can fail after the other succeeded. Two guards: the early return at `:9673-9674` clears the field when a model is loaded, and `/health` reports `null` whenever a model is loaded.
 - `_drop_model_locked` (`:9836-9854`), `unload` and idle-evict do not touch the field. They return early when no model is loaded (`:9846-9847`, `:9897`), which is the only state in which the field can be set.
 - `/health` gains one key beside `asr_loaded` (`:12185`): `"asr_load_failed_model"`, the recorded name or `null` (and `null` when `ASR._model is not None`). **No exception text is added to `/health`**, matching the rule at `main.py:12201-12204`.
-- `/transcribe` (`:13685-13694`): after the poison branch, an `AsrModelLoadError` answers `{"detail": "Internal error.", "asrLoadFailed": true}` with status 500. Every other exception keeps `{"detail": "Internal error."}`.
+- `/transcribe` (`:13685-13694`): after the poison branch, an `AsrModelLoadError` answers `{"detail": "Internal error.", "asrLoadFailed": true}` with status 500. Every other exception, a CUDA out-of-memory or compute-type construction failure included, keeps `{"detail": "Internal error."}`.
 
 | Event | `_load_failed_model` |
 |---|---|
 | Process start | `None` |
 | `WhisperModel(...)` raises, no model loaded | the model name |
 | `WhisperModel(...)` raises again (every later call) | unchanged, same name |
-| `WhisperModel(...)` succeeds later (e.g. the network came back) | `None` |
+| `WhisperModel(...)` succeeds later (e.g. a damaged model file was replaced on disk) | `None` |
 | `WhisperModel(...)` raises while another thread's load has already succeeded | not set; `/health` reports `null`; the next call clears any stale value |
 | `faster_whisper` import fails | unchanged |
 | GPU admission answers `noCapacity` before the load (`main.py:13672-13673`) | unchanged |
@@ -109,13 +109,13 @@ An unloadable `qa.asr.model` is **engine state**, not an event. It is recorded w
 **Copy contract.** The wording is settled at implementation through the `castwright-voice` skill. It must:
 
 - name the offending value, and the setting by label and by key;
-- not say or imply the name is misspelt; it must name "not downloaded yet, or the network is down" as a possible cause beside a wrong name;
+- not say or imply the name is misspelt; it must name both causes that can reach this surface, a wrong name and damaged or unsupported model files, and must not name the network or a download (those failures are retried and never show it, decision 5);
 - not say "speech checks are off": the failure can come from caption export or clone ingest with ASR QA disabled;
 - say chapters still render only because Task 1 makes that true; if Task 1 is dropped or changed, that sentence goes.
 
 Draft:
 
-> The Whisper model "basee" could not be loaded, so anything that needs a transcript is skipped. If the name is right, it may not have downloaded yet: check the network. Otherwise fix "Content-QA (Whisper) model" (`qa.asr.model`) in Advanced Configuration and restart the voice engine. Chapters still render, without the transcript check.
+> The Whisper model "basee" could not be loaded, so nothing can be transcribed with it. The name may be wrong, or the model's files may be damaged or unsupported. Check "Content-QA (Whisper) model" (`qa.asr.model`) in Advanced Configuration; if you change it, restart the voice engine. Chapters still render, without the transcript check.
 
 ### Frontend: inline warning on the settings row (decision 3)
 
@@ -140,7 +140,7 @@ Draft copy (same copy contract):
 1. **Once per model name, not per segment.** The surface is a state row, not an emitted event. A dismissed name stays dismissed across polls and across the banner unmounting.
 2. **Resets when `qa.asr.model` changes.** Per decision 1: the field names the model the *running* sidecar is using, and the new process starts with the field empty. The settings-row warning clears earlier, as soon as the saved value differs from the failed name.
 3. **The chapter render completes.** Not true today (problem point 6). Task 1 makes it true for a load failure and pins it with a test that uses the real error shape. #2011's catch and its two tests are not edited.
-4. **Unresolvable vs. one failed transcribe.** Decided by *where* the exception is raised (model construction vs. inference), not by parsing its text. It is deliberately conservative inside the load case: a typo, a valid model that cannot be downloaded because the box is offline, and an out-of-memory load all count. All three recur for every segment until fixed.
+4. **Unresolvable vs. one failed transcribe.** Decided by *where* the exception is raised (model construction vs. inference) AND by an allow-list of the construction failures that are genuinely about the model name or weights (`_ASR_MODEL_FAILURE_RE` in `main.py`: invalid model size, repository or revision not found, a malformed repo id, unreadable or unsupported model files). The operator ruled (2026-12-05) that only those become the permanent failure. A typo or bad weights recurs for every segment until fixed, so it is permanent. A device, compute-type or CUDA out-of-memory load failure, and a weights download that cannot reach the Hub (`LocalEntryNotFoundError`: the box is offline, or a valid model is not yet downloaded), are about the machine or the network, not the setting. They stay transient: retried through the recycle budget, no failed name recorded, no banner, no row warning.
 5. **Names the value and the setting.** In the banner copy.
 
 ### Accepted costs
@@ -265,7 +265,7 @@ Eight tasks, in this order. Each task is one commit: one change, its tests, and 
 | Test | Asserts | Mutation |
 |---|---|---|
 | renders one alert row naming the model and the setting | exactly one `role="alert"` element with the text; it contains `basee`, `qa.asr.model` and "Content-QA (Whisper) model" | remove the model from the copy |
-| the copy meets the contract | the text contains neither "misspel" nor "typo" nor "Speech checks are off", and does mention the network | reintroduce "Speech checks are off" |
+| the copy meets the contract | the text contains neither "misspel" nor "typo" nor "Speech checks are off" nor "network" nor "download", and does say the name may be wrong or the files damaged or unsupported | reintroduce "Speech checks are off" |
 | renders nothing when the prop is `null` and nothing else is set | container empty | render the row unconditionally |
 | the close button calls `onDismissAsrLoadFailure` once and does not call `onDismiss` | two spies | wire the button to the shared `onDismiss` |
 | the dismiss button has the touch-target classes and an accessible name | `min-h-[44px] min-w-[44px]` and `aria-label` | n/a (style pin) |
@@ -331,7 +331,7 @@ Eight tasks, in this order. Each task is one commit: one change, its tests, and 
 
 Row text:
 
-> ### A*NNN* · A Whisper model that cannot load is reported once, on the top bar and on its settings row, and the chapter still renders ([#2131](https://github.com/dudarenok-maker/Castwright/issues/2131), plan [300](../features/300-asr-model-error-surfacing.md)) · **a real sidecar with `faster-whisper` installed; CPU ASR is enough; one short book**
+> ### A141 · A Whisper model that cannot load is reported once, on the top bar and on its settings row, and the chapter still renders ([#2131](https://github.com/dudarenok-maker/Castwright/issues/2131), plan [300](../features/300-asr-model-error-surfacing.md)) · **a real sidecar with `faster-whisper` installed; CPU ASR is enough; one short book**
 >
 > The sidecar now records a Whisper model that fails to load, answers `/transcribe` with a body the server reads as "do not retry", and the app shows one line under the top bar and a warning on the setting's row. Before this change a bad name failed the chapter with a "sidecar recycled" error and paused the queue.
 >
@@ -342,7 +342,7 @@ Row text:
 > - Set it back to `basee` and render a second chapter: still one line, not one per sentence. Dismiss it: it does not come back during that chapter, including after stopping and starting the sidecar's health (pause the sidecar for one poll if practical). Reload the page: it is back.
 > - Turn "ASR QA enabled" off without restarting the sidecar: the line and the row warning still show.
 > - Set the model to `base`, restart the sidecar: the line and the warning are gone, and the next rendered chapter has ASR verdicts in its segments.
-> - Repeat the first step with a repo-style name that does not exist (`nobody/not-a-real-whisper-model`), once with the network up and once with it down. Record how long each failing `/transcribe` takes and the chapter's total added time (three failures before the pass gives up).
+> - Repeat the first step with a repo-style name that does not exist (`nobody/not-a-real-whisper-model`) with the network up. Record how long each failing `/transcribe` takes and the chapter's total added time (three failures before the pass gives up). Then repeat it with the network down (an unreachable `HF_ENDPOINT` and an empty `HF_HOME`): that is a transient failure, not a bad name, so expect NO amber line, NO row warning and no failed name on `/health`; the load is retried through the recycle budget, which two recoveries can exhaust, so by reading `withRecycleRecovery` (`synthesise-chapter.ts`) expect `RECYCLE STORM` lines, a failed chapter and a paused queue; that is the code's reading, not yet observed. Record what happens and how long it takes; do not record it as a failure of this row.
 >
 > **Proven so far:** nothing on real hardware. By automated test with a faked Whisper library: the sidecar's record-and-report rules, the server's non-transient reading of the load-failure body, the chapter completing with a recycle handler present, the banner, the dismissal and the settings-row warning. By reading `faster-whisper` 1.2.1: a bare unknown name raises at once inside the constructor.
 >
@@ -370,7 +370,7 @@ Mock mode shows the surfaces with the Task 7 seed set from the browser console b
 - Any change to #2011's catch, its abandon threshold, the recycle budget or their log lines.
 - A Node-side hold of the failed name across sidecar restarts (decision 1).
 - Persisted dismissal (decision 2).
-- Classifying the load failure (typo vs. offline vs. out of memory) or showing the exception text in the UI.
+- A finer split inside the allow-list (a wrong name vs. damaged weights) or showing the exception text in the UI.
 - A lock around the Whisper cold load.
 - Surfacing `model.transcribe` failures, `whisper_import_ok: false`, or the same treatment for the speaker-embedding engine.
 - A toast or a generation-stream event.
@@ -380,7 +380,7 @@ Mock mode shows the surfaces with the Task 7 seed set from the browser console b
 
 Resolved since the draft:
 
-1. **A bad name raises inside `WhisperModel(...)`.** Yes, read in `faster-whisper` 1.2.1 (problem point 3). `requirements/base.txt` only floors the package at 1.0, so an older installed version was not read.
+1. **A bad name raises inside `WhisperModel(...)`.** Yes, read in `faster-whisper` 1.2.1 (problem point 3). `requirements/base.txt` now floors the package at 1.2 (1.0.0-1.1.1 turn a missing repo into the same "Cannot find an appropriate cached snapshot folder" text as a network outage, which cannot be classified by message), so no older version is supported.
 2. **The failing load cannot be cut off by a timeout before it raises.** The ASR call timeout is 600 s (`server/src/tts/synth-call-timeout.ts:11-14`), the transcribe client's dispatcher has no header or body timeout (`server/src/tts/transcribe-client.ts:58-59`), and `onRecoverRecycle` waits for readiness without restarting the sidecar (`server/src/routes/generation.ts:2401`). What is left is latency, recorded by the on-box row.
 3. **`useOutletContext` outside a router** returns `null` (reported by the review from the library source; the Generate view relies on it, `src/views/generation.tsx:1615-1620`). Task 6 optional-chains every step and tests both the bare and the partial-context render.
 4. **The chapter completes on a load failure.** False today; measured (problem point 6). Task 1.
@@ -388,7 +388,7 @@ Resolved since the draft:
 
 Still not verified:
 
-6. **What the library raises for an offline box with a valid, uncached name**, and how long it takes. Assumed to raise at construction like a typo. The design does not depend on telling them apart; the on-box row records the timing.
+6. **What the library raises for an offline box with a valid, uncached name**: `LocalEntryNotFoundError` (read in `huggingface_hub/_snapshot_download.py`), which the allow-list does not match, so it takes the transient path. How long it takes to raise is still unmeasured; the on-box row records it.
 7. **What `caption-cues.ts` and `clone-ingest.ts` do with a `transient: false` transcribe error.** Not read in full. Task 1's acceptance (c) makes the implementer check and report it.
 8. **Recycle frequency.** The size of the "gap after a restart" cost depends on how often the sidecar recycles mid-book, which was not measured.
 

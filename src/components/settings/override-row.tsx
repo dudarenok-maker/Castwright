@@ -634,9 +634,13 @@ export interface OverrideRowProps {
       (rather than a wrapper div around it) so the root's
       `last:border-b-0` keeps matching the right child. */
   rowRef?: RefObject<HTMLDivElement | null>;
+  /** #2131 — a standing problem with this row's current value, known to the
+      view from runtime state. Unlike a save error it does not mark the control
+      invalid. */
+  warning?: string | null;
 }
 
-export function OverrideRow({ descriptor, value, onChange, onRevert, gpuDevices, focused, rowRef, analyzerEndpointModels, ollamaModels }: OverrideRowProps) {
+export function OverrideRow({ descriptor, value, onChange, onRevert, gpuDevices, focused, rowRef, analyzerEndpointModels, ollamaModels, warning }: OverrideRowProps) {
   const locked = value.locked;
   const inputRef = useRef<HTMLInputElement | null>(null);
   // #2209 — per-ROW error state: this is a fresh useState per rendered
@@ -645,6 +649,8 @@ export function OverrideRow({ descriptor, value, onChange, onRevert, gpuDevices,
   // each other's message the way a single shared slice field would.
   const [saveError, setSaveError] = useState<ConfigSaveError | null>(null);
   const errorId = `knob-save-error-${descriptor.key}`;
+  const warningId = `knob-warning-${descriptor.key}`;
+  const describedBy = [warning && warningId, saveError && errorId].filter(Boolean).join(' ');
 
   // #2209 review B2 — ONE staleness clock shared by every write this row
   // can make: KnobControl's own commitEdit/commitSimple (passed down as a
@@ -728,7 +734,7 @@ export function OverrideRow({ descriptor, value, onChange, onRevert, gpuDevices,
           inputRef={inputRef}
           onSaveErrorChange={setSaveError}
           generationRef={generationRef}
-          describedBy={saveError ? errorId : undefined}
+          describedBy={describedBy || undefined}
           invalid={Boolean(saveError)}
           analyzerEndpointModels={analyzerEndpointModels}
           ollamaModels={ollamaModels}
@@ -766,6 +772,12 @@ export function OverrideRow({ descriptor, value, onChange, onRevert, gpuDevices,
           </div>
         )}
       </div>
+
+      {warning && (
+        <p id={warningId} role="status" data-testid={warningId} className="mt-1.5 text-xs text-amber-800">
+          {warning}
+        </p>
+      )}
 
       {/* Save-error region — full width so a long #2180 pair-rule message
           wraps cleanly rather than getting squeezed against the Revert
