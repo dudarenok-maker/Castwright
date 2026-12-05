@@ -186,8 +186,20 @@ export function main(
   // in raw, unnormalised text.
   writeFileSync(htmlPath, nextHtml.replace(/\r\n/g, '\n'));
   console.log(`register:build: wrote ${liveViewPath}.`);
+  // A new row's block is hand-authored (the generator only reconciles figures
+  // and shells), so a placeholder it just emitted is owed content, not a
+  // finished build: say which rows, and fail, rather than report success.
+  const placeholderIds = [...nextHtml.matchAll(PLACEHOLDER_SHELL_ID_REGEX)].map((m) => m[1]);
+  if (placeholderIds.length > 0) {
+    console.error(
+      `register:build: ${placeholderIds.join(', ')} ${placeholderIds.length === 1 ? 'has' : 'have'} no live-view block yet, so ${liveViewPath} carries a body-placeholder shell for ${placeholderIds.length === 1 ? 'it' : 'each'}. Hand-author the row's block to mirror ${registerPath} (the generator never renders row bodies), then re-run \`npm run register:build\`. The markdown's glance-table count and "N owed" total are also hand-maintained: update them for the new row.`,
+    );
+    return 1;
+  }
   return 0;
 }
+
+const PLACEHOLDER_SHELL_ID_REGEX = /<span class="num">([^<]+)<\/span>(?:(?!<\/details>)[\s\S])*?class="body-placeholder"/g;
 
 // buildLiveView itself is added incrementally across Tasks 4-7 — this
 // function's body is extended in place by each task. Never leave it calling

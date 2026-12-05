@@ -972,3 +972,37 @@ test('building twice is idempotent for ID-bearing Blocked and Unconfirmed sectio
   assert.match(first, /<span class="num">UNC101<\/span>/);
   assert.equal(buildLiveView(md, first), first);
 });
+
+test('write mode names every row it left as a placeholder shell on stderr and exits 1, still writing the file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'register-build-'));
+  try {
+    const md = buildRegisterFixture() + `
+## Blocked — hardware not available
+<!-- next-id: BLK103 -->
+
+### BLK101 · fixture blocked item
+### BLK102 · A brand new blocked row
+`;
+    const html = buildLiveViewFixture().replace(
+      '<span class="num">—</span><span class="iname">fixture blocked item',
+      '<span class="num">BLK101</span><span class="iname">fixture blocked item',
+    );
+    writeFileSync(join(dir, 'register.md'), md);
+    writeFileSync(join(dir, 'live-view.html'), html);
+    const errors = [];
+    const original = console.error;
+    console.error = (...args) => errors.push(args.join(' '));
+    let exit;
+    try {
+      exit = main('register.md', 'live-view.html', { repoRoot: dir });
+    } finally {
+      console.error = original;
+    }
+    assert.equal(exit, 1);
+    assert.match(errors.join('\n'), /BLK102/);
+    assert.doesNotMatch(errors.join('\n'), /BLK101/);
+    assert.match(readFileSync(join(dir, 'live-view.html'), 'utf8'), /class="body-placeholder"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
