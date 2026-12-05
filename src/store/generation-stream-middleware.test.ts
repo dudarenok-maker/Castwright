@@ -671,6 +671,52 @@ describe('plan 286 — previewChapterComplete', () => {
     expect(getChapterAudioPreviousMock).not.toHaveBeenCalled();
     expect(toasts(store).filter((m) => m === 'This preview was resolved elsewhere')).toHaveLength(1);
   });
+  /* #5034 — the real runner ends the preview chapter on a take_details_pending frame. The server
+     sends it after the record step failed three times, so an empty refetch is the expected case:
+     the entry was never written, which is not OD29's "recorded, then resolved elsewhere". */
+  describe('#5034 — the preview chapter ends take_details_pending', () => {
+    function endPending(store: ReturnType<typeof makeStore>['store'], getRunner: () => StreamRunner) {
+      getRunner().open('b1', 'kokoro-v1', { chapterIds: [3], force: true }, { chapterId: 3, review: { characterId: 'marlow' } as never });
+      const onTick = (streamGenerationMock.mock.calls.at(-1)![0] as { onTick: (ev: unknown) => void }).onTick;
+      onTick({ type: 'chapter_failed', chapterId: 3, errorReason: 'saved; details pending', errorCode: 'unknown', code: 'take_details_pending' });
+      void store;
+    }
+    it('an empty refetch keeps the preview: no drop, no "resolved elsewhere" toast, no player', async () => {
+      const { store, getRunner } = makeStore(); seedPreview(store);
+      pollRevisionsMock.mockResolvedValue(empty());
+      getChapterAudioPreviousMock.mockResolvedValue(null);
+      endPending(store, getRunner);
+      await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(1));
+      await tick();
+      expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
+      expect(store.getState().ui.previewRegen?.completed).toBeDefined();
+      expect(store.getState().ui.openRevision).toBeNull();
+      expect(toasts(store)).not.toContain('This preview was resolved elsewhere');
+    });
+    it('a later arrival finds the entry once replay recorded it, and opens it', async () => {
+      const { store, getRunner } = makeStore(); seedPreview(store);
+      pollRevisionsMock.mockResolvedValueOnce(empty());
+      endPending(store, getRunner);
+      await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(1));
+      await tick();
+      store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
+      pollRevisionsMock.mockResolvedValueOnce(recorded());
+      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+      await vi.waitFor(() => expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'revision:3:1700', chapterId: 3 }));
+    });
+    it('OD29 still applies once the entry was seen and is then gone', async () => {
+      const { store, getRunner } = makeStore(); seedPreview(store);
+      pollRevisionsMock.mockResolvedValueOnce(recorded());
+      endPending(store, getRunner);
+      await vi.waitFor(() => expect(store.getState().ui.openRevision).not.toBeNull());
+      store.dispatch(uiSlice.actions.setOpenRevision(null));
+      store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
+      pollRevisionsMock.mockResolvedValueOnce(empty());
+      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+      await vi.waitFor(() => expect(store.getState().ui.previewRegen).toBeNull());
+      expect(toasts(store)).toContain('This preview was resolved elsewhere');
+    });
+  });
   it('OD28/OD29 — leaving the book while the arrival refetch is in flight leaves the preview re-openable', async () => {
     const { store } = makeStore(); seedPreview(store);
     store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));

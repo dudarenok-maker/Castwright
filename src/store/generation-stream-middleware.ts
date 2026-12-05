@@ -108,9 +108,18 @@ async function openPreview(
            opened meanwhile. `completed` stays set; the next arrival re-opens
            it. (The active book was re-checked just above.) */
         if (getState().ui.openRevision !== null) return;
+        /* #5034 -- the entry now exists: from here on its absence means resolved elsewhere. */
+        const cur = getState().ui.previewRegen;
+        if (cur?.completed?.detailsPending && isThisPreview(getState())) {
+          dispatch(uiActions.setPreviewRegen({ ...cur, completed: { ...cur.completed, detailsPending: undefined } }));
+        }
         dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: entry.id, chapterId: entry.chapterId }));
         return;
       }
+      /* #5034 -- a take_details_pending end never wrote the entry (the record step failed and the
+         one replay is best-effort), so no entry is the expected case, not "resolved elsewhere":
+         keep the preview and `completed` set; the next arrival looks again. */
+      if (p.completed?.detailsPending) return;
       if (isThisPreview(getState())) {
         /* OD29 — the server recorded an entry and no longer has it: resolved
            elsewhere (another tab, or a newer render dropped it). Never a stub:
@@ -280,7 +289,7 @@ export function generationStreamMiddleware(getRunner: () => StreamRunner): Middl
          completed, for ANY book. `mine` is "this is the preview's own
          chapter"; `onBook` is "the user is currently on that book". */
       if (previewChapterComplete.match(action)) {
-        const { bookId, chapterId, reviewOutcome } = action.payload;
+        const { bookId, chapterId, reviewOutcome, detailsPending } = action.payload;
         const afterTick = store.getState() as StreamableRootState;
         const onBook = activeBookId(afterTick) === bookId;
         const preview = afterTick.ui.previewRegen;
@@ -295,7 +304,7 @@ export function generationStreamMiddleware(getRunner: () => StreamRunner): Middl
              book or elsewhere. `stubFallback` matters only for a 'recorded'
              completion whose refetch fails twice: true only when seen on its
              own book (OD23). */
-          dispatch(uiActions.setPreviewRegen({ ...preview!, completed: { reviewOutcome, stubFallback: onBook } }));
+          dispatch(uiActions.setPreviewRegen({ ...preview!, completed: { reviewOutcome, stubFallback: onBook, ...(detailsPending ? { detailsPending: true } : {}) } }));
         }
         if (!onBook) {
           const title = afterTick.library.books.find((b) => b.bookId === bookId)?.title ?? bookId;

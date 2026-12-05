@@ -1037,6 +1037,8 @@ export const previewChapterComplete = createAction<{
   bookId: string;
   chapterId: number;
   reviewOutcome?: ReviewOutcome;
+  /** #5034 -- the chapter ended `take_details_pending`: the A/B entry may not be recorded yet. */
+  detailsPending?: boolean;
 }>('chapters/previewChapterComplete');
 
 /** The set of chapters a 'forward' regen ("this and all subsequent") affects:

@@ -383,7 +383,7 @@ describe('queue-dispatcher-middleware (queue-sole concurrency)', () => {
     onTick({ type: 'idle' } as GenerationTick);
     await flushMicro();
 
-    expect(completions).toEqual([{ bookId: 'book-A', chapterId: 3, reviewOutcome: undefined }]);
+    expect(completions).toEqual([{ bookId: 'book-A', chapterId: 3, reviewOutcome: undefined, detailsPending: true }]);
     const pv = store.getState().ui.previewRegen;
     expect(pv).not.toBeNull();
     expect(pv?.remainingChapterIds).toEqual([4]);
