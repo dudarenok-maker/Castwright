@@ -603,6 +603,8 @@ export const chaptersSlice = createSlice({
             ch.state = 'done';
             ch.progress = 1;
             ch.phase = null;
+            /* The new take has audio, so a stale no-text skip flag must not outlive it. */
+            ch.skippedNoText = undefined;
             ch.errorReason = undefined;
             ch.generationErrorCode = undefined;
             ch.generationRemediation = undefined;
