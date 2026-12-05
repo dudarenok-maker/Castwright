@@ -5149,22 +5149,40 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
         expect(failed?.code).toBe('attribution-ungrounded');
         expect(failed?.phase).toBe('attribution');
         expect(r.cacheChapter1).toEqual(kind === 'subset' ? [PRIOR_TEXT] : undefined);
-        expect(r.edits).toBe(r.priorEdits);
+        if (kind === 'subset') {
+          expect(r.edits).toBe(r.priorEdits);
+        } else {
+          /* #5197 — the main run now finishes and rewrites the edits file from
+             what it has, which is nothing of the invented take. */
+          for (const invented of INVENTED_TAKE) expect(r.edits).not.toContain(invented);
+        }
       },
       60_000,
     );
 
-    it(
-      `${kind} job: the terminal error names the chapter instead of "not in a chapter"`,
-      async () => {
-        const r = await run(kind, INVENTED_TAKE);
-        const terminal = r.events.find((e) => e.kind === 'error');
-        expect(terminal?.code).toBe('attribution-ungrounded');
-        expect(terminal?.message).toContain('chapter "Chapter One"');
-        expect(terminal?.message).not.toMatch(/not in a chapter/i);
-      },
-      60_000,
-    );
+    if (kind === 'subset') {
+      it(
+        `${kind} job: the terminal error names the chapter instead of "not in a chapter"`,
+        async () => {
+          const r = await run(kind, INVENTED_TAKE);
+          const terminal = r.events.find((e) => e.kind === 'error');
+          expect(terminal?.code).toBe('attribution-ungrounded');
+          expect(terminal?.message).toContain('chapter "Chapter One"');
+          expect(terminal?.message).not.toMatch(/not in a chapter/i);
+        },
+        60_000,
+      );
+    } else {
+      it(
+        `${kind} job: the run ends with a result, not an error (#5197)`,
+        async () => {
+          const r = await run(kind, INVENTED_TAKE);
+          expect(r.events.some((e) => e.kind === 'result')).toBe(true);
+          expect(r.events.some((e) => e.kind === 'error')).toBe(false);
+        },
+        60_000,
+      );
+    }
 
     it(
       `${kind} job (control): a take that is the chapter's own text is saved`,
@@ -10015,6 +10033,51 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
     expect(endings(r.events)).toEqual(['result']);
   }, 60_000);
 
+  describe('#5197 — an ungrounded chapter is skipped, the main run continues', () => {
+    const INVENTED =
+      'The merchant ships of the northern fleet departed under a pale and silent moon.';
+    const threeChapters = () => [1, 2, 3].map((id) => ({ id, body: WORDED[id] }));
+
+    it('(a) records the chapter as failed, stores nothing for it, attributes the next one and sends result', async () => {
+      const book = makeBook('ungrounded-skip', threeChapters());
+      const r = await run(book, {
+        stage2: async (id) => ({ sentences: takeOf(id, id === 2 ? INVENTED : WORDED[id]) }),
+      });
+      expect(r.stage2Calls).toEqual([1, 2, 3]);
+      expect(endings(r.events)).toEqual(['result']);
+      const failed = r.events.filter((e) => e.kind === 'chapter-failed');
+      expect(failed).toHaveLength(1);
+      expect(failed[0]).toMatchObject({ chapterId: 2, code: 'attribution-ungrounded', phase: 'attribution' });
+      expect(r.events.indexOf(failed[0])).toBeLessThan(r.events.findIndex((e) => e.kind === 'result'));
+      expect(hasCurrentTake(r.after, 2)).toBe(false);
+      expect(Object.hasOwn(r.after.chapters, 2)).toBe(false);
+      expect(r.after.failedChapterErrors?.['2']?.code).toBe('attribution-ungrounded');
+      expect(r.after.confirmReached).toBe(true);
+      const result = r.events.find((e) => e.kind === 'result') as unknown as {
+        response: { sentences: SentenceOutput[] };
+      };
+      expect([...new Set(result.response.sentences.map((s) => s.chapterId))]).toEqual([1, 3]);
+      const edits = readFileSync(manuscriptEditsJsonPath(book.bookDir), 'utf8');
+      expect(edits).toContain(WORDED[3]);
+      expect(edits).not.toContain(INVENTED);
+      expect(r.job.failingPhase).toBeUndefined();
+    });
+
+    it('(b) control: any other Phase-1 failure still halts the run', async () => {
+      const book = makeBook('ungrounded-control', threeChapters());
+      const r = await run(book, {
+        stage2: async (id) => {
+          if (id === 2) throw new Error('Phase 1 fails for chapter 2');
+          return { sentences: takeOf(id, WORDED[id]) };
+        },
+      });
+      const ends = endings(r.events);
+      expect(ends).toHaveLength(1);
+      expect(ends[0]).toMatch(/^error:/);
+      expect(r.after.confirmReached).not.toBe(true);
+      expect(r.stage2Calls).not.toContain(3);
+    });
+  });
   describe('takesPersisted / confirmReached', () => {
     const one: BookChapter[] = [{ id: 1, body: WORDED[1] }];
 

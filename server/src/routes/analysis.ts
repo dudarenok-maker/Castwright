@@ -8345,8 +8345,16 @@ async function runMainAnalyzerJobBody(
       sendLiveTick();
     }
 
-    /* #3435 M10 — a chapter body threw (the caller has already set
-       `job.halting`, synchronously). Shared by the pool and the M8d pass. */
+    function logUngroundedSkip(i: number): void {
+      log(
+        1,
+        `Chapter ${i + 1}/${totalChapters} — ⚠ the analysis returned text that is not in this chapter; nothing was saved and the chapter was flagged for retry.`,
+      );
+    }
+
+    /* #3435 M10 — a chapter body threw (for anything but an ungrounded take,
+       #5197, the caller has already set `job.halting`, synchronously). Shared by
+       the pool and the M8d pass. */
     async function recordChapterBodyFailure(i: number, e: unknown): Promise<void> {
       const failedId = recordRef.chapterHints[i].id;
       /* #3084 P20/F7 — the chapters still running in the other workers
@@ -8367,7 +8375,9 @@ async function runMainAnalyzerJobBody(
          dropped) and the view hears about it. An abort is the user pausing,
          not a failure of the chapter. */
       if (!(e instanceof AnalysisAbortedError)) {
-        job.failingPhase ??= 1;
+        /* #5197 — a skipped ungrounded chapter is not what the run ends on, so
+           it must not choose the model a later terminal failure names. */
+        if (!(e instanceof UngroundedAttributionError)) job.failingPhase ??= 1;
         const classified = classifyAnalysisFailure(e, phase1AnalyzerLabel, {
           chapter: { id: failedId, title: recordRef.chapterHints[i].title },
         });
@@ -8421,6 +8431,16 @@ async function runMainAnalyzerJobBody(
           try {
             await runChapterBody(i);
           } catch (e) {
+            /* #5197 (owner decision: skip and continue) — an ungrounded take was
+               thrown before anything of it was stored: record the chapter as
+               failed and take the next one. */
+            if (e instanceof UngroundedAttributionError) {
+              inFlight.delete(i);
+              await recordChapterBodyFailure(i, e);
+              completedSet.add(i);
+              logUngroundedSkip(i);
+              continue;
+            }
             /* #3435 — the halt decision, synchronously and before any await (the
                guarded save below is one), so no chapter in either pool starts
                between here and endJob. The controller is NOT aborted here: a
@@ -8499,6 +8519,17 @@ async function runMainAnalyzerJobBody(
       try {
         await runChapterBody(i);
       } catch (e) {
+        /* #5197 (owner decision: skip and continue) — as in the pool. The first
+           take is still pending and a pending take is never stitched, so drop it
+           from this run's result; the cache take and P stay as they are. */
+        if (e instanceof UngroundedAttributionError) {
+          inFlight.delete(i);
+          sentencesByChapter.delete(ch.id);
+          await recordChapterBodyFailure(i, e);
+          completedSet.add(i);
+          logUngroundedSkip(i);
+          continue;
+        }
         job.halting = true;
         inFlight.delete(i);
         await recordChapterBodyFailure(i, e);
