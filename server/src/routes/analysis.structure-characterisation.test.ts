@@ -72,7 +72,7 @@ function mockSentences(): SentenceOutput[] {
 /* Mock whose text (4 of 14 lines) does not occur in the body -> alignment ~71%, below the 80% floor but above 70%. */
 function misalignedSentences(): SentenceOutput[] {
   return mockSentences().map((x, i) =>
-    i < 10 ? x : { ...x, text: `Совершенно посторонняя реплика номер ${x.id}` },
+    i < 10 ? x : { ...x, text: `Посторонняя реплика ${x.id}` },
   );
 }
 

@@ -54,6 +54,16 @@ describe('normaliseFailureRecords (via loadAnalysisCache) — untagged legacy re
     expect(loaded.failedChapterErrors?.['1']?.phase).toBe('attribution');
   });
 
+  it('normalise: attribution-ungrounded with stage1 and an empty cast → attribution (#5145)', async () => {
+    const loaded = await roundTrip({
+      stage1,
+      chapterCast: { 1: [] },
+      failedChapterIds: [1],
+      failedChapterErrors: { '1': rec('attribution-ungrounded') },
+    });
+    expect(loaded.failedChapterErrors?.['1']?.phase).toBe('attribution');
+  });
+
   it('normalise: 06-05 shape (id, no record, non-empty cast) → attribution with synthesised unknown record', async () => {
     const loaded = await roundTrip({
       stage1,

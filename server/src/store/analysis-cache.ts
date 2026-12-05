@@ -83,7 +83,7 @@ const MISSING_RECORD_MESSAGE = 'Analysis failed on a previous attempt. Retry to 
       coverage flags over any record, and pipelined Phase 1 can attribute a
       chapter whose cast failed, so `{attribution-*, [], take, no stage1}`
       exists on disk);
-   3. attribution-collapse / attribution-incomplete: 'attribution';
+   3. attribution-collapse / attribution-incomplete / attribution-ungrounded: 'attribution';
    4. a non-empty cast: 'attribution' (cast failures write `[]`; covers the
       2026-06-05..06-12 records that have no record object);
    5. otherwise 'cast'.
@@ -99,7 +99,11 @@ export function normaliseFailureRecords(cache: AnalysisCache): void {
     const castEmpty = !castRows || castRows.length === 0;
     let phase: 'cast' | 'attribution';
     if (!cache.stage1 && castEmpty) phase = 'cast';
-    else if (existing?.code === 'attribution-collapse' || existing?.code === 'attribution-incomplete')
+    else if (
+      existing?.code === 'attribution-collapse' ||
+      existing?.code === 'attribution-incomplete' ||
+      existing?.code === 'attribution-ungrounded'
+    )
       phase = 'attribution';
     else if (!castEmpty) phase = 'attribution';
     else phase = 'cast';

@@ -62,7 +62,8 @@ asked**.
   companion-apk-build]`:
   - `verify` — full `npm run verify` on Ubuntu (typecheck + lint + all tests +
     e2e + a11y + build); upgraded from the old `verify:quick` and given a 30-min
-    cap + a Playwright-chromium install for the e2e leg.
+    cap (since raised: 45 by #3696, 60 by #5225) + a Playwright-chromium install
+    for the e2e leg.
   - `cross-os-verify` — `verify:quick` + build on **macOS** and **Windows**
     (matrix; mirrors `cross-os.yml`). Restores the cross-OS gate plan 103 had
     moved off the release path — releases are public-beta, so the macOS 10×

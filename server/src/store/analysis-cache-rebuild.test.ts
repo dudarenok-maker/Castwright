@@ -8,11 +8,11 @@
    manuscriptId per test and clean up after. */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { rebuildCacheFromEdits, refreshCacheFromEdits } from './analysis-cache-rebuild.js';
+import { rebuildCacheFromEdits, refreshCacheFromEdits, refreshCacheFromSavedEdits } from './analysis-cache-rebuild.js';
 import {
   cachePath,
   clearAnalysisCache,
@@ -417,4 +417,19 @@ describe('refreshCacheFromEdits', () => {
       expect(got.chapters[1].map((x) => x.text)).toEqual(['new-a', 'new-a2']);
     },
   );
+});
+
+/* #5214 — the copy of a book's saved edits into the cache is skipped when they hold no sentences. */
+describe('refreshCacheFromSavedEdits', () => {
+  const s = (id: number, chapterId: number, text: string) => ({ id, chapterId, characterId: 'narr', text });
+
+  it('saved edits with no sentences leave the cached takes byte-identical', async () => {
+    const bookDir = join(tmp, 'book');
+    mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
+    await saveAnalysisCache(manuscriptId, { chapters: { 1: [s(1, 1, 'kept')], 2: [s(1, 2, 'kept-too')] } });
+    writeFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), JSON.stringify({ sentences: [] }));
+    const before = readFileSync(cachePath(manuscriptId));
+    expect(await refreshCacheFromSavedEdits({ manuscriptId }, bookDir, {})).toBe('no-edits');
+    expect(readFileSync(cachePath(manuscriptId)).equals(before)).toBe(true);
+  });
 });

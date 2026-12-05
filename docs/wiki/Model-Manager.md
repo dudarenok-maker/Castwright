@@ -104,7 +104,7 @@ opt in.
 
 | Knob | What it does | Default | Range |
 |---|---|---|---|
-| Voice engine URL | Base URL of the TTS sidecar | `http://localhost:9000` | string, private/loopback host only |
+| Voice engine URL | Base URL of the TTS sidecar. Leave blank to use the voice engine bundled with the app | (blank; the field shows the automatic address) | string, private/loopback host only |
 | Analyzer engine | Routes analysis through Gemini direct vs. local Ollama for THIS account | `local` | local / gemini |
 | Ollama URL | Base URL of the local Ollama daemon | `http://localhost:11434` | string |
 | Gemini API key | API key for Gemini analyzer/persona calls | (unset) | string |

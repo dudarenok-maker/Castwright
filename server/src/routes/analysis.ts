@@ -105,6 +105,7 @@ import {
   type CachePatch,
   type ChapterErrorRecord,
 } from '../store/analysis-cache.js';
+import { refreshCacheFromSavedEdits } from '../store/analysis-cache-rebuild.js';
 import {
   deleteAnalysisState,
   deleteSubsetAnalysisState,
@@ -196,9 +197,14 @@ import type { BookStateJson, AnalysisProvenanceReport } from '../workspace/scan.
 import { findBookByManuscriptId, requireBookStateLanguage, BookLanguageUnsetError } from '../workspace/scan.js';
 import { BOOK_GONE, BookStateUnreadableError, bookJobKinds, peekBook } from '../workspace/book-op-lock.js';
 import { busySentence } from '../workspace/busy-sentence.js';
-import { checkParseHintsPairing } from '../workspace/hints-proof.js';
+import { judgeParsePairing } from '../workspace/hints-mismatch.js';
 import { readEditsForHintsCheck, sentencesOf } from '../workspace/hints-proof-io.js';
-import { assertHintsPairWithState, HintsOutOfSyncError } from '../workspace/restructure.js';
+import {
+  assertHintsPairWithState,
+  ChapterAnalysisMismatchError,
+  HintsOutOfSyncError,
+  hintsRefusalBody as hintsErrorBody,
+} from '../workspace/restructure.js';
 import { runBookJob, type BookJobLease } from '../workspace/book-jobs.js';
 import { markAnalysisBusy, clearAnalysisBusy, isDesignBusy, designBusyKind, isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
 import { scanSeriesCharactersForBookId } from '../workspace/series-cast-scan.js';
@@ -225,6 +231,7 @@ import { configValue } from '../config/resolver.js';
 import { PriorCastUnreadableError } from '../workspace/prior-cast-error.js';
 import {
   AnalysisPersistError,
+  UngroundedAttributionError,
   classifyAnalysisFailure,
   tryParseApiError,
   FAILURE_REMEDIATIONS,
@@ -2489,6 +2496,7 @@ export function wordFreeStage2Result(): Stage2ChunkRunResult {
       truncated: false,
       excess: false,
       markersLost: false,
+      ungrounded: false,
       issues: [],
     },
     chunkCount: 0,
@@ -3785,6 +3793,7 @@ export async function attributeChapterStage2(opts: {
        engine is turned off. undefined for a language with no marker (English),
        leaving the guard byte-identical to before. */
     dialogueOpen: fpConventions?.dialogueOpen ?? undefined,
+    groundingTitle: opts.chapter.title,
     callForBody,
     onRetry: opts.onCoverageRetry,
     onExhausted: opts.onCoverageExhausted,
@@ -3792,6 +3801,18 @@ export async function attributeChapterStage2(opts: {
     onChunk: opts.onChunk,
     onSectionDone: opts.onSectionDone,
   });
+  /* #5145 — a best take whose text is not the chapter's own is not saved. Thrown
+     here, before the structure engine and before either job writes anything of
+     the take, so both jobs reach it through their existing chapter-failure catch
+     (`recordFailedChapter` + `chapter-failed`) and the chapter keeps the
+     sentences it already had. The low/excess-coverage outcome (keep the best
+     take, flag the chapter) is deliberately different and unchanged. */
+  if (result.coverage.ungrounded) {
+    console.warn(
+      `[analysis] chapter ${opts.chapter.id} stage2 take is ungrounded after retries: ${result.coverage.issues.join(' ')}`,
+    );
+    throw new UngroundedAttributionError({ id: opts.chapter.id, title: opts.chapter.title });
+  }
   const rawSnapshot = opts.onStages ? structuredClone(result.sentences) : null;
   let detSnapshot: SentenceOutput[] | null = null;
   let detReasons: Array<{ index: number; reason: string; bucket: DecisionBucket }> = [];
@@ -3936,6 +3957,14 @@ export function noteReasoningOverflow(
   job.reasoningOverflowPhase ??= phase;
   structureBudget.remainingWindows = 0;
   return true;
+}
+
+/** The chapter the terminal failure names: for an ungrounded take (#5145), the one the error
+    carries (it wins over a swallowed overflow noted for another chapter); otherwise the
+    reasoning overflow's (kept on the job). */
+export function terminalFailureChapter(job: AnalysisJob, err: unknown): { id: number; title?: string } | undefined {
+  if (err instanceof UngroundedAttributionError) return err.chapter;
+  return job.reasoningOverflowChapter;
 }
 
 /** #3084 P20 — the chapter pools' dispatch check. A job marked by a reasoning
@@ -4160,6 +4189,14 @@ export interface AnalysisJobReplayState {
     label: string;
     live?: unknown;
   } | null;
+  /** #5156 — the model of the latest phase event that carried one, with that
+      event's phase. A phase event without a model leaves it unchanged.
+      Optional only because test harnesses build jobs by hand. */
+  lastModel?: { model: string; phaseId: number } | null;
+  /** #5156 — the last model each phase reported, by phase id. Replayed on the
+      catch-up phase event so a rejoining client names the model of a phase the
+      run has already passed. Optional only because test harnesses build jobs by hand. */
+  modelByPhase?: Record<number, string>;
   /** Latest ETA event (kind:'eta'). */
   lastEta: { kind: 'eta'; remainingMs: number } | null;
   /** Latest full cast-update snapshot. cast-update events are cumulative
@@ -4601,6 +4638,8 @@ export function snapshotInFlightAnalysis(manuscriptId: string): AnalysisStateFil
     kind: job.kind,
     subsetChapterIds: job.kind === 'subset' ? job.subsetChapterIds : undefined,
     subsetOrigin: job.kind === 'subset' ? (job.subsetOrigin ?? 'reanalyse') : undefined,
+    model: job.replay.lastModel?.model,
+    modelPhaseId: job.replay.lastModel?.phaseId,
     lastTickAt: job.lastDiskWriteAt || Date.now(),
     writtenAt: Date.now(),
   };
@@ -4715,6 +4754,8 @@ async function persistRunningSnapshot(job: AnalysisJob, force: boolean): Promise
             engine: job.engine,
             kind: job.kind,
             subsetChapterIds: job.kind === 'subset' ? job.subsetChapterIds : undefined,
+            model: job.replay.lastModel?.model,
+            modelPhaseId: job.replay.lastModel?.phaseId,
             lastTickAt: now,
           }, {
             /* #3435 (A6) — checked inside the queued op, after the dir resolved:
@@ -4772,6 +4813,8 @@ async function persistTerminalSnapshot(
             subsetChapterIds: job.kind === 'subset' ? job.subsetChapterIds : undefined,
             haltCode: state === 'halted' ? finalEv?.code : undefined,
             haltReason: state === 'halted' ? finalEv?.message : undefined,
+            model: job.replay.lastModel?.model,
+            modelPhaseId: job.replay.lastModel?.phaseId,
             lastTickAt: Date.now(),
           });
           job.lastDiskWriteAt = Date.now();
@@ -4828,13 +4871,19 @@ export function trackForReplay(job: AnalysisJob, payload: unknown): void {
     case 'log':
       job.replay.logs.push(ev as { kind: 'log'; phaseId: number; message: string });
       break;
-    case 'phase':
+    case 'phase': {
       job.replay.lastPhase = ev as AnalysisJobReplayState['lastPhase'];
+      const { model, phaseId } = ev as { model?: unknown; phaseId?: unknown };
+      if (typeof model === 'string' && model && typeof phaseId === 'number') {
+        job.replay.lastModel = { model, phaseId };
+        (job.replay.modelByPhase ??= {})[phaseId] = model;
+      }
       /* Fire-and-forget cold-boot snapshot write. Throttled in
          persistRunningSnapshot so dense Phase 0a sub-ticks don't
          hammer the filesystem. Non-fatal on error. */
       void persistRunningSnapshot(job, false);
       break;
+    }
     case 'eta':
       job.replay.lastEta = ev as AnalysisJobReplayState['lastEta'];
       break;
@@ -4895,7 +4944,11 @@ export function trackForReplay(job: AnalysisJob, payload: unknown): void {
 }
 
 export function replayCatchUp(job: AnalysisJob, send: (ev: unknown) => void): void {
-  if (job.replay.lastPhase) send(job.replay.lastPhase);
+  if (job.replay.lastPhase) {
+    /* #5156 — the phase event is cumulative, so the earlier phases' models ride on it. */
+    const phaseModels = job.replay.modelByPhase;
+    send(phaseModels && Object.keys(phaseModels).length > 0 ? { ...job.replay.lastPhase, phaseModels } : job.replay.lastPhase);
+  }
   for (const log of job.replay.logs) send(log);
   if (job.replay.lastEta) send(job.replay.lastEta);
   if (job.replay.lastCastUpdate) send(job.replay.lastCastUpdate);
@@ -5217,9 +5270,35 @@ function releaseBusyAndPin(job: AnalysisJob): void {
 type StartHintsVerdict =
   | {
       kind: 'proceed';
-      why: 'not-parse' | 'not-on-disk' | 'book-gone' | 'state-unreadable' | 'foreign-state' | 'fresh' | 'main-rule' | 'checked';
+      why:
+        | 'not-parse'
+        | 'not-on-disk'
+        | 'book-gone'
+        | 'state-unreadable'
+        | 'foreign-state'
+        | 'fresh'
+        | 'main-rule'
+        | 'checked'
+        /* #5145 -- a chapter-subset start that re-analyses a chapter whose saved sentences are in no chapter. */
+        | 'reanalysing-mismatch';
     }
-  | { kind: 'refuse'; why: 'count-id' | 'score' | 'displaced-block' };
+  | { kind: 'refuse'; why: 'count-id' | 'score' | 'displaced-block' }
+  /* #5145 -- `score` with `alt === 0`: the chapter's saved sentences are in no chapter of the book. */
+  | { kind: 'refuse'; why: 'chapter-mismatch'; chapterId: number; chapterTitle: string };
+
+/** The 409 body for a refused start: the chapter-mismatch refusal carries its own code and text
+    (#5145); every other refusal is today's `hints_out_of_sync`. */
+function hintsRefusalBody(verdict: Extract<StartHintsVerdict, { kind: 'refuse' }>): {
+  error: string;
+  code: string;
+  chapterId?: number;
+} {
+  return hintsErrorBody(
+    verdict.why === 'chapter-mismatch'
+      ? new ChapterAnalysisMismatchError(verdict.chapterId, verdict.chapterTitle)
+      : new HintsOutOfSyncError(),
+  );
+}
 
 /** #3829 / #3837 -- a START on a book whose hints came from a fresh parse that does not pair with
     state.json would rebuild `state.chapters` from the wrong bodies: chapters reappear, a uuid lands on
@@ -5232,18 +5311,24 @@ type StartHintsVerdict =
        affected book with no rendered audio needs a re-parse, which discards its cast.
     2. Start fresh stops there (plan 290 round 6): a book the sentence check wrongly refuses can still
        be re-analysed without a destructive re-parse.
-    3. Otherwise the saved sentences judge the pairing (`checkParseHintsPairing`, evidence-less
+    3. Otherwise the saved sentences judge the pairing (`judgeParsePairing`, evidence-less
        positions on count/id alone), which catches a same-count reorder made before #3703, the PR #3835
        swaps and a displaced block. It runs only when its pairing by index is the one analysis uses:
        a pure record (an impure one, hints a restructure transformed without persisting, is never
        re-hydrated -- A1), ids 1..n in order on both sides, readable edits, and no stale-evidence
        marker. Else main's count/id rule stands.
+    4. A chapter whose saved sentences are in no chapter (`mismatch`, #5145) is refused, except by a
+       chapter-subset start (`reanalyseChapterIds`) that includes ANY such chapter: that
+       re-analysis replaces that chapter's sentences (owner decision 2026-12-04), and the rest of
+       the book pairs (`judgeParsePairing` has shown it with all of them left out). Every screen
+       sends one chapter, so requiring all of them looped between two invented chapters. A request
+       that includes none is refused naming the first mismatched chapter.
     One lock-free, write-free span: the book is read through `peekBook`, like the `loadState` read in
     the runners, and an unreadable, foreign or vanished state.json fails open. */
 async function parseHintsStartCheck(
   manuscriptId: string,
   record: ManuscriptRecord,
-  opts: { fresh: boolean },
+  opts: { fresh: boolean; reanalyseChapterIds?: ReadonlySet<number> },
 ): Promise<StartHintsVerdict> {
   if (record.hintsSource !== 'parse') return { kind: 'proceed', why: 'not-parse' };
   if (!record.bookDir) return { kind: 'proceed', why: 'not-on-disk' };
@@ -5291,15 +5376,21 @@ async function parseHintsStartCheck(
     );
     return { kind: 'proceed', why: 'main-rule' };
   }
-  const result = checkParseHintsPairing({
+  const verdict = judgeParsePairing({
     stateChapters: state.chapters,
     sentences: edits.kind === 'ok' ? sentencesOf(edits.value) : [],
     parse: chapterHints.map((h, i) => ({ title: parseTitles![i] ?? null, body: h.body })),
     evidenceLess: 'count-id',
   });
-  if (result.paired) return { kind: 'proceed', why: 'checked' };
-  console.warn(`[analysis] ${JSON.stringify(manuscriptId)}: parse-fallback hints do not pair with state`, result);
-  return { kind: 'refuse', why: result.reason === 'displaced-block' ? 'displaced-block' : 'score' };
+  if (verdict.kind === 'paired') return { kind: 'proceed', why: 'checked' };
+  console.warn(`[analysis] ${JSON.stringify(manuscriptId)}: parse-fallback hints do not pair with state`, verdict);
+  if (verdict.kind === 'mismatch') {
+    if (verdict.chapterIds.some((id) => opts.reanalyseChapterIds?.has(id))) return { kind: 'proceed', why: 'reanalysing-mismatch' };
+    const chapterId = verdict.chapterIds[0]!;
+    const chapterTitle = state.chapters.find((c) => c.id === chapterId)?.title ?? '';
+    return { kind: 'refuse', why: 'chapter-mismatch', chapterId, chapterTitle };
+  }
+  return { kind: 'refuse', why: verdict.result.reason === 'displaced-block' ? 'displaced-block' : 'score' };
 }
 
 /* #5001 -- the `design_in_progress` 409 sentence, shared by both analysis start routes. */
@@ -5379,9 +5470,9 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
       const rec = await getOrHydrateManuscript(manuscriptId);
       const verdict = rec ? await parseHintsStartCheck(manuscriptId, rec, { fresh: requestedFresh }) : null;
       if (verdict?.kind === 'refuse') {
-        console.log(`[analysis] refused hints_out_of_sync manuscript=${JSON.stringify(manuscriptId)} why=${verdict.why}`);
-        const e = new HintsOutOfSyncError();
-        return res.status(409).json({ error: e.message, code: e.code });
+        const refusal = hintsRefusalBody(verdict);
+        console.log(`[analysis] refused ${refusal.code} manuscript=${JSON.stringify(manuscriptId)} why=${verdict.why}`);
+        return res.status(409).json(refusal);
       }
       /* #3436 -- render and analysis on one book are mutually exclusive: a START is refused while
          the book has a live render job. The late check (runBookJob's `refuseIfLive`, below) closes
@@ -5649,6 +5740,8 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
     replay: {
       logs: [],
       lastPhase: null,
+      lastModel: null,
+      modelByPhase: {},
       lastEta: null,
       lastCastUpdate: null,
       failedByChapterId: new Map(),
@@ -9070,7 +9163,7 @@ async function runMainAnalyzerJobBody(
       detail,
       fixes,
     } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
-      chapter: job.reasoningOverflowChapter,
+      chapter: terminalFailureChapter(job, e),
     });
     /* #3084 F7 — `fixes` travels on the SSE `error` event ONLY. `endJob`'s
        #3004 last-outcome record deliberately stays code+message (nothing on the
@@ -9192,11 +9285,14 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
     const live = inFlightSubsetByManuscript.get(manuscriptId);
     if (!(live && !live.controller.signal.aborted)) {
       const rec = await getOrHydrateManuscript(manuscriptId);
-      const verdict = rec ? await parseHintsStartCheck(manuscriptId, rec, { fresh: false }) : null;
+      const reanalyseChapterIds = new Set(
+        Array.isArray(body?.chapterIds) ? body.chapterIds.filter((n): n is number => Number.isInteger(n)) : [],
+      );
+      const verdict = rec ? await parseHintsStartCheck(manuscriptId, rec, { fresh: false, reanalyseChapterIds }) : null;
       if (verdict?.kind === 'refuse') {
-        console.log(`[analysis-subset] refused hints_out_of_sync manuscript=${JSON.stringify(manuscriptId)} why=${verdict.why}`);
-        const e = new HintsOutOfSyncError();
-        return res.status(409).json({ error: e.message, code: e.code });
+        const refusal = hintsRefusalBody(verdict);
+        console.log(`[analysis-subset] refused ${refusal.code} manuscript=${JSON.stringify(manuscriptId)} why=${verdict.why}`);
+        return res.status(409).json(refusal);
       }
       /* #3436 -- render and analysis on one book are mutually exclusive: a START is refused while
          the book has a live render job. The late check (runBookJob's `refuseIfLive`, below) closes
@@ -9496,6 +9592,8 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
     replay: {
       logs: [],
       lastPhase: null,
+      lastModel: null,
+      modelByPhase: {},
       lastEta: null,
       lastCastUpdate: null,
       failedByChapterId: new Map(),
@@ -9785,6 +9883,28 @@ async function runSubsetAnalyzerJobBody(
     const loadState = loadDir ? await readStateJsonWithRecovery(stateJsonPath(loadDir)).catch(() => null) : null;
     const bookReachedConfirm = reachedConfirm(loadState?.manuscriptId === manuscriptId ? loadState : null, cache);
     const chapterCast: Record<number, CharacterOutput[]> = cache.chapterCast ?? {};
+    /* #5214 — the persist below writes every chapter's cached take to manuscript-edits.json,
+       and a manuscript PUT never updates the cache, so a chapter this run does not redo would
+       be reverted to its pre-edit text. The saved edits are copied into the cache first, as a
+       render, a splice, a QA repair and a restructure do. Only flow (a) persists (flow (b) has
+       no stage1 and ends `resume_required`), and only a state.json of this book can name the
+       excluded chapters whose takes the overlay keeps. The chapters being re-analysed are
+       replaced by this run's own takes below. The edits are one file read and the cache op
+       takes its own lock, so no book lock is needed (generation calls it the same way).
+       Only a book past Confirm: in normal navigation nothing saves sentence edits before it
+       (the manuscript views open after Confirm), so earlier the saved edits are an analysis's
+       own rolls (an earlier run's, or this run's), and copying them would hand every chapter
+       they carry a take S14 reads as this run's. A manuscript reached by URL or history on an
+       unconfirmed book can save one anyway (#5232). */
+    if (bookReachedConfirm && cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
+      const outcome = await refreshCacheFromSavedEdits(loadState, loadDir, {
+        excludedChapterIds: loadState.chapters.filter((c) => c.excluded).map((c) => c.id),
+      }).catch((e) => {
+        console.error('[analysis-subset] refresh cache from edits failed', e);
+        return 'no-edits' as const;
+      });
+      if (outcome === 'rebuilt') cache.chapters = (await loadAnalysisCache(manuscriptId)).chapters;
+    }
     const cachedChapters = cache.chapters ?? {};
     /* The subset route serves two flows: (a) un-exclude an
        excluded chapter from a finished book (Phase 0a + Phase 1
@@ -11216,7 +11336,7 @@ async function runSubsetAnalyzerJobBody(
       detail,
       fixes,
     } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
-      chapter: job.reasoningOverflowChapter,
+      chapter: terminalFailureChapter(job, e),
     });
     console.error('[analysis-subset] failed', {
       manuscriptId,

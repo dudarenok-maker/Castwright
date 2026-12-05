@@ -76,28 +76,28 @@
       "chapterId": 1,
       "characterId": "mairin",
       "confidence": 0.74,
-      "text": "Совершенно посторонняя реплика номер 11"
+      "text": "Посторонняя реплика 11"
     },
     {
       "id": 12,
       "chapterId": 1,
       "characterId": "gerrik",
       "confidence": 0.74,
-      "text": "Совершенно посторонняя реплика номер 12"
+      "text": "Посторонняя реплика 12"
     },
     {
       "id": 13,
       "chapterId": 1,
       "characterId": "unknown-male",
       "confidence": 0.5,
-      "text": "Совершенно посторонняя реплика номер 13"
+      "text": "Посторонняя реплика 13"
     },
     {
       "id": 14,
       "chapterId": 1,
       "characterId": "unknown-female",
       "confidence": 0.5,
-      "text": "Совершенно посторонняя реплика номер 14"
+      "text": "Посторонняя реплика 14"
     }
   ],
   "structureReport": {
@@ -188,28 +188,28 @@
       "chapterId": 1,
       "characterId": "mairin",
       "confidence": 0.9,
-      "text": "Совершенно посторонняя реплика номер 11"
+      "text": "Посторонняя реплика 11"
     },
     {
       "id": 12,
       "chapterId": 1,
       "characterId": "gerrik",
       "confidence": 0.9,
-      "text": "Совершенно посторонняя реплика номер 12"
+      "text": "Посторонняя реплика 12"
     },
     {
       "id": 13,
       "chapterId": 1,
       "characterId": "unknown-male",
       "confidence": 0.5,
-      "text": "Совершенно посторонняя реплика номер 13"
+      "text": "Посторонняя реплика 13"
     },
     {
       "id": 14,
       "chapterId": 1,
       "characterId": "unknown-female",
       "confidence": 0.5,
-      "text": "Совершенно посторонняя реплика номер 14"
+      "text": "Посторонняя реплика 14"
     }
   ],
   "deterministic": [
@@ -288,28 +288,28 @@
       "chapterId": 1,
       "characterId": "mairin",
       "confidence": 0.74,
-      "text": "Совершенно посторонняя реплика номер 11"
+      "text": "Посторонняя реплика 11"
     },
     {
       "id": 12,
       "chapterId": 1,
       "characterId": "gerrik",
       "confidence": 0.74,
-      "text": "Совершенно посторонняя реплика номер 12"
+      "text": "Посторонняя реплика 12"
     },
     {
       "id": 13,
       "chapterId": 1,
       "characterId": "unknown-male",
       "confidence": 0.5,
-      "text": "Совершенно посторонняя реплика номер 13"
+      "text": "Посторонняя реплика 13"
     },
     {
       "id": 14,
       "chapterId": 1,
       "characterId": "unknown-female",
       "confidence": 0.5,
-      "text": "Совершенно посторонняя реплика номер 14"
+      "text": "Посторонняя реплика 14"
     }
   ],
   "reasons": [
