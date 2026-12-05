@@ -822,7 +822,7 @@ export interface paths {
          *     restructure pass. Sentence remap is identity; the pass also prunes
          *     a non-excluded chapter that has zero sentences AND an empty manuscript
          *     body (#3783) and renumbers the rest, so it can move audio files. A
-         *     zero-sentence chapter that still has text is kept. On a book whose manuscript hints came from a fresh parse that do not pair with state.json (a different chapter count or ids, a chapter whose saved analysis sentences do not match its position, or an evidence-less chapter whose title disagrees with its position), a pass that would prune is refused with `hints_out_of_sync` (#3837); a pure exclude/include toggle never is. Refused with `book_busy` in both directions while a long job
+         *     zero-sentence chapter that still has text is kept. On a book whose manuscript hints came from a fresh parse that do not pair with state.json (a different chapter count or ids, a chapter whose saved analysis sentences do not match its position (`chapter_analysis_mismatch` with `chapterId` when they are in no chapter of the book at all and the rest pairs, #5145), or an evidence-less chapter whose title disagrees with its position), a pass that would prune is refused with `hints_out_of_sync` (#3837) or `chapter_analysis_mismatch` (#5145); a pure exclude/include toggle never is. Refused with `book_busy` in both directions while a long job
          *     runs (#3774). For a single chapter the Generate-view toggle uses
          *     `setChapterExcluded` instead; only its hiding direction is refused.
          */
@@ -3830,11 +3830,13 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description 409 body of the chapter-restructure routes (merge, split, reorder, bulk exclude, rename, refresh-titles). `analysis_running`: an analysis job holds the book (or a restructure already claimed it). `book_busy` (#3774): ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book. `hints_out_of_sync` (#3791, #3837): the manuscript hints do not pair with state.json. Merge, split and reorder refuse a different chapter count or ids. For hints from a fresh parse, every restructure (merge, split, reorder, rename, refresh-titles) also refuses a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). Rename and refresh-titles do not check count or ids. Bulk exclude refuses only a prune (an empty chapter dropped, changing the count) on a parse-fallback book that does not pair, count and ids included; a pure toggle is never refused. Re-parse the book first. `error` is a curated sentence with no filesystem path. */
+        /** @description 409 body of the chapter-restructure routes (merge, split, reorder, bulk exclude, rename, refresh-titles). `analysis_running`: an analysis job holds the book (or a restructure already claimed it). `book_busy` (#3774): ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book. `hints_out_of_sync` (#3791, #3837): the manuscript hints do not pair with state.json. Merge, split and reorder refuse a different chapter count or ids. For hints from a fresh parse, every restructure (merge, split, reorder, rename, refresh-titles) also refuses a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). Rename and refresh-titles do not check count or ids. Bulk exclude refuses only a prune (an empty chapter dropped, changing the count) on a parse-fallback book that does not pair, count and ids included; a pure toggle is never refused. Re-parse the book first. `chapter_analysis_mismatch` (#5145): the same sentence check refused a chapter whose saved sentences are in no chapter of the book (not a shifted chapter list); the sentence names the chapter and says to re-analyse that chapter from the Generate screen instead of re-parsing (Start fresh also rebuilds it, but redoes every chapter's sentences) and `chapterId` is that chapter. `error` is a curated sentence with no filesystem path. */
         RestructureConflictError: {
             error: string;
             /** @enum {string} */
-            code: "analysis_running" | "book_busy" | "hints_out_of_sync";
+            code: "analysis_running" | "book_busy" | "hints_out_of_sync" | "chapter_analysis_mismatch";
+            /** @description Present only on `chapter_analysis_mismatch` (#5145): the id of the chapter named in `error`, the one to re-analyse. */
+            chapterId?: number;
         };
         /**
          * @description A suggested merge pair produced by the dedup pass (Tier-2b).
@@ -6791,7 +6793,7 @@ export interface components {
          *     catch-all for an unmapped error (the raw message is surfaced verbatim).
          * @enum {string}
          */
-        FailureCode: "vram-spill" | "sidecar-unreachable" | "analyzer-rate-limit" | "oom" | "disk-full" | "model-not-loaded" | "synth-timeout" | "xtts-speaker-desync" | "cuda-poisoned" | "auth" | "unknown" | "recycle-storm" | "analyzer-daily-quota" | "analyzer-truncated" | "analyzer-unreachable" | "analyzer-content-blocked" | "analyzer-timeout" | "analyzer-reasoning-overflow" | "attribution-incomplete" | "attribution-collapse" | "gpu-acceleration-unavailable" | "voice-not-designed" | "cloned-voice-broken" | "lock-contention" | "cast-unreadable" | "language-unset" | "analyzer-request-rejected" | "analyzer-invalid-output" | "analyzer-endpoint-missing";
+        FailureCode: "vram-spill" | "sidecar-unreachable" | "analyzer-rate-limit" | "oom" | "disk-full" | "model-not-loaded" | "synth-timeout" | "xtts-speaker-desync" | "cuda-poisoned" | "auth" | "unknown" | "recycle-storm" | "analyzer-daily-quota" | "analyzer-truncated" | "analyzer-unreachable" | "analyzer-content-blocked" | "analyzer-timeout" | "analyzer-reasoning-overflow" | "attribution-incomplete" | "attribution-collapse" | "attribution-ungrounded" | "gpu-acceleration-unavailable" | "voice-not-designed" | "cloned-voice-broken" | "lock-contention" | "cast-unreadable" | "language-unset" | "analyzer-request-rejected" | "analyzer-invalid-output" | "analyzer-endpoint-missing";
         /**
          * @description srv-27 — advisory post-synthesis audio QA verdict for a rendered
          *     chapter. ADVISORY only: a `suspect` status drives a badge but never
@@ -9104,6 +9106,16 @@ export interface operations {
              *     body `{ error: <curated sentence>, code:
              *     hints_out_of_sync }`, where `error` says to re-parse the book from
              *     its Library menu. Nothing was written and no job was registered.
+             *     `chapter_analysis_mismatch` (#5145): the sentence check found a chapter
+             *     whose saved sentences are in no chapter of the book at all (not a shifted
+             *     chapter list); same body shape plus `chapterId` (the named chapter, the
+             *     one to re-analyse), and `error` names the chapter and says to
+             *     re-analyse that chapter from the Generate screen to rebuild it instead of re-parsing (Start fresh
+             *     skips this check and also rebuilds it, but redoes every chapter's sentences
+             *     and sends the book back to Confirm). Refused on the main start and on a
+             *     subset start whose `chapterIds` include none of the mismatched chapters
+             *     (naming the first one); a subset start that includes ANY mismatched chapter
+             *     proceeds, and its re-analysis replaces that chapter's sentences.
              *     This code is a 409 only; it never arrives as an SSE event. The other
              *     refusal codes above can also arrive as a terminal SSE `error` event
              *     when the conflict appears after the stream opened.
@@ -9130,10 +9142,12 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /**
-                         * @description Present only on `hints_out_of_sync` (#3829), `book_busy` (#3436) and `design_in_progress` (#5001); then `error` holds the curated sentence rather than a code.
+                         * @description Present only on `hints_out_of_sync` (#3829), `chapter_analysis_mismatch` (#5145), `book_busy` (#3436) and `design_in_progress` (#5001); then `error` holds the curated sentence rather than a code.
                          * @enum {string}
                          */
-                        code?: "hints_out_of_sync" | "book_busy" | "design_in_progress";
+                        code?: "hints_out_of_sync" | "chapter_analysis_mismatch" | "book_busy" | "design_in_progress";
+                        /** @description Present only on `chapter_analysis_mismatch` (#5145): the id of the chapter named in `error`, the one to re-analyse. */
+                        chapterId?: number;
                         /** @description User-facing reason (both #3435 refusals). */
                         message?: string;
                         /** @description Present on `main_analysis_running`: always true here. */
@@ -9202,7 +9216,11 @@ export interface operations {
              *     change that splits its plain text into a different number of
              *     chapters), or, at the same count, a chapter whose saved analysis
              *     sentences do not match its position; body `{ error: <curated sentence>, code }`
-             *     and nothing was written. `book_busy` (#3436): the book has a RENDER job
+             *     and nothing was written. `chapter_analysis_mismatch` (#5145): the same
+             *     sentence check, when a chapter's saved sentences are in no chapter of the
+             *     book; the sentence names the chapter and says to re-analyse that chapter
+             *     rather than re-parse, from the Generate screen (a subset start whose chapter ids include any such chapter proceeds); the body
+             *     also carries `chapterId`, the chapter to re-analyse. `book_busy` (#3436): the book has a RENDER job
              *     registered (generation, a chapter re-record or a QA repair that writes; not a
              *     splice remix or a dry-run scan), so the run was not started (body `{ error: <curated sentence>,
              *     code: book_busy }`; arrives as a terminal SSE `error` event with
@@ -9226,7 +9244,9 @@ export interface operations {
                         /** @description Curated sentence for the refusal; for `hints_out_of_sync` it says to re-parse the book from its Library menu. */
                         error: string;
                         /** @enum {string} */
-                        code: "hints_out_of_sync" | "book_busy" | "design_in_progress";
+                        code: "hints_out_of_sync" | "chapter_analysis_mismatch" | "book_busy" | "design_in_progress";
+                        /** @description Present only on `chapter_analysis_mismatch` (#5145): the id of the chapter named in `error`, the one to re-analyse. */
+                        chapterId?: number;
                     };
                 };
             };
@@ -9333,7 +9353,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) on a book whose manuscript hints came from a fresh parse and either the saved analysis sentences of a chapter do not match its position, or a chapter with no analysed sentences has a title that disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A different chapter count or ids does not refuse this operation. The message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
+            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) on a book whose manuscript hints came from a fresh parse and either the saved analysis sentences of a chapter do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences has a title that disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A different chapter count or ids does not refuse this operation. For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9387,7 +9407,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) when the manuscript hints do not pair with state.json: a different chapter count or ids; or, for hints from a fresh parse, a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). The message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
+            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) when the manuscript hints do not pair with state.json: a different chapter count or ids; or, for hints from a fresh parse, a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9442,7 +9462,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) when the manuscript hints do not pair with state.json: a different chapter count or ids; or, for hints from a fresh parse, a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). The message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
+            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) when the manuscript hints do not pair with state.json: a different chapter count or ids; or, for hints from a fresh parse, a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9494,7 +9514,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) when the manuscript hints do not pair with state.json: a different chapter count or ids; or, for hints from a fresh parse, a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). The message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
+            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) when the manuscript hints do not pair with state.json: a different chapter count or ids; or, for hints from a fresh parse, a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9546,7 +9566,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3837) when the manuscript hints of the book came from a fresh parse and the pass would prune an empty chapter (changing the chapter count) while the hints do not pair with state.json: a different chapter count or ids; or a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A pure exclude/include toggle is never refused. The message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
+            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3837) when the manuscript hints of the book came from a fresh parse and the pass would prune an empty chapter (changing the chapter count) while the hints do not pair with state.json: a different chapter count or ids; or a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A pure exclude/include toggle is never refused. For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9591,7 +9611,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) on a book whose manuscript hints came from a fresh parse and either the saved analysis sentences of a chapter do not match its position, or a chapter with no analysed sentences has a title that disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A different chapter count or ids does not refuse this operation. The message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
+            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) on a book whose manuscript hints came from a fresh parse and either the saved analysis sentences of a chapter do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences has a title that disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A different chapter count or ids does not refuse this operation. For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -802,6 +802,38 @@ export class HintsOutOfSyncError extends Error {
   }
 }
 
+/** #5145 -- the sentence check refused a chapter whose saved sentences are in NO chapter of the
+    book (`alt === 0`): saved analysis text that is not from this book. The chapters did not shift,
+    so re-parsing is the wrong advice. Re-analysing that chapter replaces its sentences (the
+    chapter-subset start lets it through when the request includes any mismatched chapter; the
+    wording is the product's own: the Generate screen's "Re-analyse"); Start fresh also rebuilds it
+    but redoes every chapter's sentences and un-confirms the book (`castConfirmed: false`).
+    Answered with the same 409 status as HintsOutOfSyncError and `{ error, code, chapterId }`: the
+    client puts the sentence on that chapter's row, where the Re-analyse control is. */
+export class ChapterAnalysisMismatchError extends Error {
+  readonly code = 'chapter_analysis_mismatch';
+  constructor(
+    readonly chapterId: number,
+    chapterTitle: string,
+  ) {
+    super(
+      `The saved analysis of chapter ${chapterId} ("${chapterTitle}") does not match its text. Re-analyse that chapter from the Generate screen to rebuild it. Start fresh also rebuilds it, but it redoes every chapter's sentences and sends the book back to Confirm. There is no need to re-parse the book.`,
+    );
+    this.name = 'ChapterAnalysisMismatchError';
+  }
+}
+
+/** The 409 body for either hints refusal: `chapterId` only on `chapter_analysis_mismatch` (#5145). */
+export function hintsRefusalBody(e: HintsOutOfSyncError | ChapterAnalysisMismatchError): {
+  error: string;
+  code: string;
+  chapterId?: number;
+} {
+  return e instanceof ChapterAnalysisMismatchError
+    ? { error: e.message, code: e.code, chapterId: e.chapterId }
+    : { error: e.message, code: e.code };
+}
+
 /** Whether a fresh parse's titles agree with state.json's, position by position.
     Exact comparison, like `backfillTitleSynthesized`: state titles come from the
     parse verbatim (import, re-parse, title refresh). Two kinds of position are

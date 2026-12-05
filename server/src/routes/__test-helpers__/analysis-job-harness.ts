@@ -65,6 +65,13 @@ export const PIPELINED_GLOBAL = '__single_matcher_pipelined';
 export type Row = Record<string, unknown>;
 
 export const BODY = '“Are you sure this will work,” Wren asked.\n\nOlga nodded and looked away.';
+
+/** #5145 — a take must be the chapter's own text or it is not saved, so a canned take quotes
+    `BODY`'s line when the book has it. A book without it (the dialogue-free ones some suites
+    use, so the roster-coverage guard adds no row) gets a line under the grounding check's
+    24-character floor: not judged, and, as before, matching nothing in the prose. */
+export const canned = (call?: { inputBody?: string }): string =>
+  (call?.inputBody ?? '').includes('Are you sure this will work') ? 'Are you sure this will work' : 'Are you sure?';
 export const FRESH_ID = 'wren-ashby';
 export const PRIOR_ID = 'w2';
 
@@ -147,7 +154,7 @@ export function phase1(speakerId: string | string[] | ((chapterId: number) => st
     runStage1Chapter: () => Promise.reject(new Error('phase1')),
     /* One line per chapter for a single speaker; with several speakers, three
        lines per chapter handed out in turn, so each clears the minor-cast fold. */
-    runStage2Chapter: (async (_m: string, chapterId: number) => {
+    runStage2Chapter: (async (_m: string, chapterId: number, _p?: string, call?: { inputBody?: string }) => {
       await phase1Hook?.(chapterId);
       const speakers = speakersFor(chapterId);
       return {
@@ -156,7 +163,7 @@ export function phase1(speakerId: string | string[] | ((chapterId: number) => st
           chapterId,
           characterId: speakers[(k + (chapterId - 1) * perChapter) % speakers.length],
           confidence: 0.9,
-          text: 'Are you sure this will work',
+          text: canned(call),
         })),
       };
     }) as unknown as Analyzer['runStage2Chapter'],
@@ -173,7 +180,7 @@ export function phase1(speakerId: string | string[] | ((chapterId: number) => st
 export function phase1Script(script: (chapterId: number) => string[]): Analyzer {
   return {
     ...phase1([]),
-    runStage2Chapter: (async (_m: string, chapterId: number) => {
+    runStage2Chapter: (async (_m: string, chapterId: number, _p?: string, call?: { inputBody?: string }) => {
       await phase1Hook?.(chapterId);
       return {
         sentences: script(chapterId).map((characterId, k) => ({
@@ -181,7 +188,7 @@ export function phase1Script(script: (chapterId: number) => string[]): Analyzer 
           chapterId,
           characterId,
           confidence: 0.9,
-          text: 'Are you sure this will work',
+          text: canned(call),
         })),
       };
     }) as unknown as Analyzer['runStage2Chapter'],
