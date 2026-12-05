@@ -58,6 +58,7 @@ import {
 } from '../workspace/file-lock.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { withBookLock } from '../workspace/book-lock.js';
+import { carryEmptiedChapterIds, emptiedChapterIds } from '../workspace/emptied-chapters.js';
 import {
   assertRevisionsResettable,
   readRevisions,
@@ -1298,7 +1299,10 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
              file must propagate to the route's outer catch (500), not collapse
              to the same "no existing content" null the wipe-guard below relies
              on to decide whether it's safe to accept an empty sentence list. */
-          const existing = await readJson<{ sentences?: unknown[] }>(editsPath);
+          const existing = await readJson<{
+            sentences?: { chapterId: number }[];
+            emptiedChapterIds?: unknown;
+          }>(editsPath);
           const salt = await readRevisionSalt(bookDir, book.state);
           assertRevisionFresh(
             'manuscript',
@@ -1314,7 +1318,20 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
               body: { error: 'Refusing to overwrite an analysed manuscript with an empty sentence list.' },
             };
           }
-          await writeJsonAtomic(editsPath, parsed.data);
+          /* #5319 — server-owned mark of the chapters the user emptied: a chapter
+             that had sentences (or was already marked) and has none in this save.
+             Derived, so it stays out of the revision token. */
+          const emptied = carryEmptiedChapterIds(
+            [
+              ...(emptiedChapterIds(existing) ?? []),
+              ...(existing?.sentences ?? []).map((s) => s.chapterId),
+            ],
+            parsed.data.sentences,
+          );
+          await writeJsonAtomic(editsPath, {
+            ...parsed.data,
+            ...(emptied ? { emptiedChapterIds: emptied } : {}),
+          });
           revision = sliceRevision('manuscript', parsed.data, salt);
           return null;
         });
