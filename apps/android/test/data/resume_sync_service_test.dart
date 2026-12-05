@@ -1,6 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:castwright/src/data/api_client.dart';
+import 'package:castwright/src/data/pairing_service.dart';
 import 'package:castwright/src/data/playback_store.dart';
 import 'package:castwright/src/data/resume_sync_service.dart';
+import 'package:castwright/src/domain/paired_server.dart';
 import 'package:castwright/src/domain/resume_reconcile.dart';
 
 class FakeProgressApi implements ListenProgressApi {
@@ -18,6 +21,17 @@ class FakeProgressApi implements ListenProgressApi {
       required String listenedAt}) async {
     puts.add('$bookId|$chapterId|$currentSec|$listenedAt');
   }
+}
+
+/// Reads through the real [ApiClient] over a canned transport; records PUTs
+/// (the real PUT needs a live pinned TLS client).
+class RealReadProgressApi extends FakeProgressApi {
+  RealReadProgressApi(this._client) : super(null);
+  final ApiClient _client;
+
+  @override
+  Future<RemoteProgress?> getListenProgress(String bookId) =>
+      _client.getListenProgress(bookId);
 }
 
 class MemPlaybackStore implements PlaybackStore {
@@ -80,6 +94,25 @@ void main() {
             chapterUuid: 'u1', positionMs: 5000, listenedAt: '2026-06-06T12:00:00Z');
 
       final action = await make(api, store).syncBook('b1');
+      expect(action, ResumeAction.pushLocal);
+      expect(api.puts.single, 'b1|7|5.0|2026-06-06T12:00:00Z');
+    });
+
+    test('pushes when the real client reads a 200 null body (#5109)', () async {
+      final api = RealReadProgressApi(ApiClient(
+        const Connection(
+          server: PairedServer(
+              url: 'https://10.0.0.5:8443', token: 'tok', caFingerprint: 'f'),
+          caPem: 'PEM',
+        ),
+        send: (_, _, _) async => const HttpResult(200, 'null'),
+      ));
+      final store = MemPlaybackStore()
+        ..map['b1'] = const PlaybackPoint(
+            chapterUuid: 'u1', positionMs: 5000, listenedAt: '2026-06-06T12:00:00Z');
+
+      final action = await make(api, store).syncBook('b1');
+
       expect(action, ResumeAction.pushLocal);
       expect(api.puts.single, 'b1|7|5.0|2026-06-06T12:00:00Z');
     });

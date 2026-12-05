@@ -20,7 +20,7 @@ class RemoteProgress {
 /// The listen-progress endpoints the resume sync uses. Injectable so the
 /// service unit-tests without HTTP (the real impl is [ApiClient]).
 abstract class ListenProgressApi {
-  /// GET; null when the server has no record (404).
+  /// GET; null when the server has none (a 404 or a 200 `null` body).
   Future<RemoteProgress?> getListenProgress(String bookId);
 
   /// PUT with the client [listenedAt] (srv-34) so last-write-wins by listen time.
