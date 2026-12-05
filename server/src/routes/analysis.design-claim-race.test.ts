@@ -364,10 +364,14 @@ describe('#5154 -- a start that begins no job releases its claim', () => {
 
 describe('#5154 -- a POST that joined a live run holds the claim until the run it joined can no longer end under it', () => {
   /* The stream middleware's subscribe POST (every reload or rejoin) is a non-fresh POST: it sees a live
-     job, skips the start's design check, then awaits. If that run ends meanwhile, the POST falls through
-     to a start. Without its own claim the book is unclaimed in between and a bulk design lands. */
-  it.each(KINDS)('refuses a bulk design landing after the %s run it joined ended, and still starts', async (kind) => {
-    const { manuscriptId, bookId, bookDir } = await seedBook(`joinmiss-${kind}`);
+     job, skips the start's design check, then awaits. If that run ends meanwhile, the POST must not fall
+     through to a start (owner decision 2026-12-05, option b; it changes #3004's fall-through for this
+     case only): a start here would register beside a design that was live before the join, and the
+     headers are flushed, so it could not be refused with the plain 409 #5111 settled on. It ends the
+     stream with the rejoin-miss event and starts nothing; the client's next POST is a plain start and
+     meets the plain 409 if a design is live. */
+  async function joinThenEnd(kind: Kind, tag: string, opts: { singleDesignBeforeJoin?: boolean } = {}) {
+    const { manuscriptId, bookId, bookDir } = await seedBook(`${tag}-${kind}`);
     const g = globalThis as Record<string, unknown>;
     g.__design_claim_race_selection = stubSelection();
     const job = {
@@ -381,16 +385,18 @@ describe('#5154 -- a POST that joined a live run holds the claim until the run i
     } as unknown as Parameters<typeof analysis.__testRegisterJobForTest>[0];
     analysis.__testRegisterJobForTest(job);
     designLock.markAnalysisBusy(bookDir); // the live run's own mark
+    /* A drawer design started during the run: the drawer route allows it, so it is live before the join. */
+    if (opts.singleDesignBeforeJoin) designLock.markDesignBusy(bookDir, 'single');
     let reached!: () => void;
     const isReached = new Promise<void>((r) => (reached = r));
     let open!: () => void;
     const release = new Promise<void>((r) => (open = r));
     g.__design_claim_race_join_gate = { reached, release } satisfies HeldGate;
-    const post =
+    const post = () =>
       kind === 'main'
         ? request(app).post(`/api/manuscripts/${manuscriptId}/analysis`).send({ fresh: false })
         : request(app).post(`/api/manuscripts/${manuscriptId}/analysis/chapters`).send({ chapterIds: [1] });
-    const response = post.then((r) => r);
+    const response = post().then((r) => r);
     response.catch(() => undefined);
     await isReached; // parked on the join branch, past the early block
     expect(count(bookDir)).toBe(2); // the run's mark and the POST's own claim
@@ -398,6 +404,11 @@ describe('#5154 -- a POST that joined a live run holds the claim until the run i
     analysis.endJob(job);
     if (kind === 'main') analysis.releaseWork(job); // a subset's endJob releases its own mark
     expect(count(bookDir)).toBe(1); // only the POST's claim holds the book
+    return { manuscriptId, bookId, bookDir, open, response, post };
+  }
+
+  it.each(KINDS)('refuses a bulk design landing after the %s run it joined ended, then starts nothing', async (kind) => {
+    const { manuscriptId, bookId, bookDir, open, response } = await joinThenEnd(kind, 'joinmiss');
     try {
       const design = await request(app)
         .post(`/api/books/${bookId}/cast/design`)
@@ -409,8 +420,35 @@ describe('#5154 -- a POST that joined a live run holds the claim until the run i
     }
     const res = await response;
     expect(res.status).toBe(200);
+    expect(res.text).toContain('"kind":"rejoin-miss"');
+    expect(res.text).not.toMatch(/"kind":"(log|phase|result)"/); // the stream ends there: no run began
     expect(res.text).not.toContain('design_in_progress');
+    expect(analysis.__inFlightJobForTest(manuscriptId, kind)).toBeUndefined();
     await settlesAt(bookDir, 0);
+  });
+
+  it.each(KINDS)('a %s join whose run ended beside a single design live before the join registers no job; the next start gets the plain 409', async (kind) => {
+    const { manuscriptId, bookDir, open, response, post } = await joinThenEnd(kind, 'joinmiss-design', {
+      singleDesignBeforeJoin: true,
+    });
+    try {
+      open();
+      const res = await response;
+      expect(res.status).toBe(200);
+      expect(res.text).toContain('"kind":"rejoin-miss"');
+      expect(res.text).not.toMatch(/"kind":"(log|phase|result)"/); // the stream ends there: no run began
+      expect(res.text).not.toContain('design_in_progress');
+      expect(analysis.__inFlightJobForTest(manuscriptId, kind)).toBeUndefined();
+      expect(designLock.isDesignBusy(bookDir)).toBe(true);
+      await settlesAt(bookDir, 0); // nothing was registered, so nothing is left marked
+      // the client's next start meets the plain #5001 refusal
+      const next = await post();
+      expect(next.status).toBe(409);
+      expect(next.body.code).toBe('design_in_progress');
+      expect(analysis.__inFlightJobForTest(manuscriptId, kind)).toBeUndefined();
+    } finally {
+      designLock.clearDesignBusy(bookDir, 'single');
+    }
   });
 });
 

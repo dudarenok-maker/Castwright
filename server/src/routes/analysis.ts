@@ -4927,16 +4927,18 @@ export function shouldCheckForRejoinMiss(
     `priorOutcome` is omitted rather than fabricated. Exported for unit
     testing — the dispatch route only builds and sends this, it doesn't
     branch on its shape. */
-export function buildRejoinMissEvent(priorOutcome: AnalysisLastOutcome | null): {
+export function buildRejoinMissEvent(priorOutcome: AnalysisLastOutcome | null, started = true): {
   kind: 'rejoin-miss';
   reason: string;
   priorOutcome?: { kind: 'result' | 'error'; code?: string; message?: string; endedAt: number };
 } {
+  /* `started` is false for a join whose run ended (#5154): the stream ends and the next POST starts. */
+  const tail = started ? 'starting fresh' : 'not restarted';
   const reason = priorOutcome
     ? priorOutcome.kind === 'error'
       ? `previous job ended with error (${priorOutcome.code ?? 'unknown'})`
-      : 'previous job completed — starting fresh'
-    : 'no tracked job found for this manuscript — starting fresh';
+      : `previous job completed — ${tail}`
+    : `no tracked job found for this manuscript — ${tail}`;
   return {
     kind: 'rejoin-miss',
     reason,
@@ -5417,6 +5419,7 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
 
   /* #3829 -- a START (not a join of a live run) on a book with out-of-sync chapter hints is
      refused before the stream opens. Hydrating here is not new work: the later lookup is a hit. */
+  let joinedAtEntry = false;
   {
     const live = inFlightAnalysisByManuscript.get(manuscriptId);
     if (!(live && !live.controller.signal.aborted && !requestedFresh)) {
@@ -5443,11 +5446,12 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
       }
       /* #5154 -- no `await` between the check above and this claim. */
       if (rec?.bookDir) claim.take(rec.bookDir);
-    } else if (live.bookDir) {
-      /* #5154 -- a join is not exempt: if the run it joined ends during the awaits below, this POST
-         falls through to a start, and the book must not be unclaimed in between. The handler's
-         `finally` releases it on a join; a start hands it over. */
-      claim.take(live.bookDir);
+    } else {
+      /* #5154 -- a join is not exempt: while it awaits below, the book must not be unclaimed, or a
+         bulk design lands beside the run it joined. The handler's `finally` releases the claim: a
+         join that finds its run ended starts nothing (see `joinedAtEntry` below). */
+      joinedAtEntry = true;
+      if (live.bookDir) claim.take(live.bookDir);
     }
   }
 
@@ -5569,6 +5573,18 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
   if (existing && !existing.controller.signal.aborted && !requestedFresh) {
     joinLive(existing);
     return;
+  }
+  /* #5154 (owner decision 2026-12-05; changes #3004's fall-through for this case only) -- a POST that
+     joined a live run at entry and finds it ended during the awaits above does not start a new one.
+     A start here would register beside a single design that was live before the join (the drawer
+     allows one during a run), and the headers are flushed, so the #5001 refusal cannot be a plain
+     409. End the stream with the rejoin-miss event instead: the client's next POST is a plain start
+     and meets the 409 if a design is live. */
+  if (joinedAtEntry) {
+    console.log(`[analysis] join found its run ended, started nothing manuscript=${JSON.stringify(manuscriptId)}`);
+    send(buildRejoinMissEvent(priorOutcome && priorOutcome.manuscriptId === manuscriptId ? priorOutcome : null, false));
+    clearInterval(keepAlive);
+    return res.end();
   }
   /* 2. #3084 N7 + A3 — only a new job reads saved settings and the installed digests of its
      Ollama targets (bounded 2 s, fail-open). #3192 removed this POST's settings read; the checks
@@ -9229,6 +9245,7 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
 
   /* #3829 -- same refusal as the main POST, for a subset START (a join of a live subset run is
      not one). */
+  let joinedAtEntry = false;
   {
     const live = inFlightSubsetByManuscript.get(manuscriptId);
     if (!(live && !live.controller.signal.aborted)) {
@@ -9255,9 +9272,10 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
       }
       /* #5154 -- no `await` between the check above and this claim. */
       if (rec?.bookDir) claim.take(rec.bookDir);
-    } else if (live.bookDir) {
-      /* #5154 -- same as the main POST: a join claims too, for when the run it joined ends. */
-      claim.take(live.bookDir);
+    } else {
+      /* #5154 -- same as the main POST: a join claims too, and starts nothing if its run ended. */
+      joinedAtEntry = true;
+      if (live.bookDir) claim.take(live.bookDir);
     }
   }
 
@@ -9432,6 +9450,14 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
   if (existing && !existing.controller.signal.aborted) {
     joinLive(existing);
     return;
+  }
+  /* #5154 (owner decision 2026-12-05) -- same as the main POST: a join whose run ended during the
+     awaits above starts nothing; the stream ends with the rejoin-miss event. */
+  if (joinedAtEntry) {
+    console.log(`[analysis-subset] join found its run ended, started nothing manuscript=${JSON.stringify(manuscriptId)}`);
+    send(buildRejoinMissEvent(null, false));
+    clearInterval(keepAlive);
+    return res.end();
   }
 
   /* #3141 step 4 — optional per-run phase model picks for the subset retry
