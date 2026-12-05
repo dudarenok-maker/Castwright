@@ -29,6 +29,7 @@ type Win = {
     getState: () => {
       cast: { characters: Array<{ id: string; name: string }>; analysisEra?: Record<string, unknown> };
       notifications: { toasts: Array<{ dedupeKey?: string }> };
+      analysis: { activeStream: { phaseId: number } | null };
     };
     dispatch: (action: unknown) => void;
   };
@@ -91,6 +92,15 @@ test('while a re-analysis runs the cast is read-only and nothing is saved; when 
     },
     BOOK,
     { timeout: 10_000 },
+  );
+
+  /* The roster frames are view-only (analysis-stream-middleware.ts), and the slice starts full from
+     the first run, so leaving mid-phase-0 strands it on a partial roster. Phase 1 started means the
+     last frame has landed (#5161). */
+  await page.waitForFunction(
+    () => ((window as unknown as Win).__store__.getState().analysis.activeStream?.phaseId ?? 0) >= 1,
+    undefined,
+    { timeout: 15_000 },
   );
 
   /* Leave for the Cast view while the run is still going. */
