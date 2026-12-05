@@ -447,10 +447,11 @@ chapterAudioRouter.post(
         }
         /* §6.1 lazy migration before the restore; a failure answers
            `TakeEntryRefusal`'s fixed text, never its own message. */
-        const { promoted } = await reconcileSlugForEntry(located, chapter.slug, { restamp: false });
+        const settled = await reconcileSlugForEntry(located, chapter.slug, { restamp: false });
         const restored = await restoreTake(located, chapter.slug, { promotion: false });
-        /* The promotion at entry already restored it: nothing was left for this restore. */
-        return restored === 'none' && promoted ? ('restored' as const) : restored;
+        /* The settling at entry already restored it (a promotion, or a restore
+           journal it rolled forward): nothing was left for this restore. */
+        return restored === 'none' && settled.restored ? ('restored' as const) : restored;
       });
       outcome = done === BOOK_GONE ? 'not-found' : done;
     } catch (e) {

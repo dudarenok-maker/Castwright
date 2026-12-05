@@ -1334,14 +1334,16 @@ async function segmentsDescribeLiveAudio(
     table); every other error propagates: the route entry points curate them,
     the fsck logs them.
 
-    Answers `{ promoted }`: step 6's promotion restored the previous take. An
-    entry point that was about to restore it itself (Reject, restore-unrecorded)
-    then has nothing left to restore, and reports the restore that happened. */
+    Answers `{ promoted, restored }`. `promoted`: step 6's promotion restored the
+    previous take. `restored`: that, or the replay rolled a restore journal
+    forward (a Reject whose stamp parked, retried). An entry point that was about
+    to restore the previous take itself (Reject, restore-unrecorded) then has
+    nothing left to restore, and reports the restore that happened. */
 export async function reconcileSlug(
   handle: AnyBookHandle,
   slug: string,
   opts: { restamp?: boolean; migrate?: boolean; promote?: boolean; listing?: TakeJournalListing } = {},
-): Promise<{ promoted: boolean }> {
+): Promise<{ promoted: boolean; restored: boolean }> {
   assertHeld(handle, 'reconcileSlug');
   let listing = opts.listing ?? (await listTakeJournals(handle));
   let replayed = await replaySlugJournals(handle, slug, listing);
@@ -1352,11 +1354,17 @@ export async function reconcileSlug(
     replayed = await replaySlugJournals(handle, slug, listing);
   }
   if (replayed.result === 'parked') throw replayed.error;
-  if (opts.migrate === false) return { promoted: false };
+  const replayedRestore = replayed.result === 'rolled-forward' && replayed.restored === true;
+  if (opts.migrate === false) return { promoted: false, restored: replayedRestore };
   await sweepSlug(handle, slug, listing);
-  return {
-    promoted: await migrateAndRestamp(handle, slug, opts.restamp !== false, ensureTakeIdentity, opts.promote !== false),
-  };
+  const promoted = await migrateAndRestamp(
+    handle,
+    slug,
+    opts.restamp !== false,
+    ensureTakeIdentity,
+    opts.promote !== false,
+  );
+  return { promoted, restored: promoted || replayedRestore };
 }
 
 /* §6.1 step 6, R3-5's promotion (§4.2), for a slug with no live audio and a
@@ -2684,8 +2692,9 @@ export type RejectTakeResult =
 /** REJECT — the previous take wins (§5.A "Reject", "Retry recognition"), inside
     the caller's `withBookOp` span, over a slug the caller has settled
     (`reconcileSlug`). `entry` is the pending entry as read BEFORE that.
-    `promoted`: that settling promoted the previous take, so the B row has nothing
-    left to restore and records `rejected` for the restore that happened. The B
+    `restored`: that settling restored the previous take (step 6's promotion, or
+    a restore journal its replay rolled forward), so the B row has nothing left to
+    restore and records `rejected` for the restore that happened. The B
     row runs `restoreTake` and then records `rejected`; the A row only records,
     its audio step having run already (H17); any other live take moves and
     records nothing. A restore that failed after the previous take became live
@@ -2695,7 +2704,7 @@ export async function rejectTake(
   handle: AnyBookHandle,
   slug: string,
   entry: StoredRevision,
-  { promoted = false }: { promoted?: boolean } = {},
+  { restored: restoredAtEntry = false }: { restored?: boolean } = {},
 ): Promise<RejectTakeResult> {
   assertHeld(handle, 'rejectTake');
   const { bookDir } = handle;
@@ -2709,7 +2718,7 @@ export async function rejectTake(
     let restored = false;
     try {
       const outcome = await restoreTake(handle, slug, { promotion: false, onRestored: () => (restored = true) });
-      if (outcome === 'none' && !promoted) return unrecorded('none');
+      if (outcome === 'none' && !restoredAtEntry) return unrecorded('none');
     } catch (error) {
       if (restored) throw error;
       return { kind: 'restore-failed', error };
@@ -3122,10 +3131,11 @@ export async function applyPartMoves(
 /** What one replay of a slug did. `gone`: no file of the journal that was in
     charge is left in `audio/`. A superseding journal that rolled back leaves the
     journals it named as leftovers: the next replay takes the one then in charge.
-    `parked`: the replay rolled forward but a later step failed (`error`, the
+    `restored`: a restore journal rolled forward, so the previous take it names is
+    live now. `parked`: the replay rolled forward but a later step failed (`error`, the
     first); the caller raises it. */
 export type ReplayOutcome =
-  | { result: 'none' | 'rolled-back' | 'rolled-forward'; gone: true }
+  | { result: 'none' | 'rolled-back' | 'rolled-forward'; gone: true; restored?: true }
   | { result: 'parked'; gone: boolean; error: unknown };
 
 /** More than one journal claims a slug (E10), which book-op should make
@@ -3382,8 +3392,10 @@ async function rollBackDiscard(
   return { result: 'rolled-back', gone: true };
 }
 
-const forwardOutcome = (gone: boolean, parked: readonly unknown[]): ReplayOutcome =>
-  parked.length > 0 ? { result: 'parked', gone, error: parked[0] } : { result: 'rolled-forward', gone: true };
+const forwardOutcome = (gone: boolean, parked: readonly unknown[], restored = false): ReplayOutcome =>
+  parked.length > 0
+    ? { result: 'parked', gone, error: parked[0] }
+    : { result: 'rolled-forward', gone: true, ...(restored ? { restored: true as const } : {}) };
 
 const parker = (slug: string, parked: unknown[]) => (err: unknown): void => {
   console.warn(`[take] ${slug}: the replay rolled forward; a later step failed:`, err);
@@ -3421,7 +3433,7 @@ async function replayRestore(
     await writeTakeJournal(handle, slug, journal);
   }
   const { gone, parked } = await finishRestoredTake(handle, journal, journalPath);
-  return forwardOutcome(gone, parked);
+  return forwardOutcome(gone, parked, true);
 }
 
 /* The `stamp` (for a promotion, with its `dropEntry`) and `cleanup` of a

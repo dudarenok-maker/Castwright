@@ -621,7 +621,7 @@ describe('restoreTake over a previous take whose segments file is unparseable', 
     pend(book, pendingEntry());
     await expect(rejectWith(book, pendingEntry())).resolves.toMatchObject({ kind: 'rejected' });
     expectRejected(book);
-    await expect(reconcile(book)).resolves.toEqual({ promoted: false });
+    await expect(reconcile(book)).resolves.toEqual({ promoted: false, restored: false });
     expect(journalNames(book)).toEqual([]);
   });
 
@@ -631,7 +631,7 @@ describe('restoreTake over a previous take whose segments file is unparseable', 
     faults.stamp = error;
     await expect(restore(book)).rejects.toBe(error);
     faults.stamp = null;
-    await expect(reconcile(book)).resolves.toEqual({ promoted: false });
+    await expect(reconcile(book)).resolves.toEqual({ promoted: false, restored: true });
     expect(journalNames(book)).toEqual([]);
   });
 });
@@ -660,5 +660,51 @@ describe('restoreTake: an OS-refused rename is a move step (take_repair_pending)
     faults.rename = refused((from) => from === `${SLUG}.previous.mp3`);
     expect(await classOf(() => reconcile(book))).toBe('move');
     expect(journalNames(book)).toEqual([]);
+  });
+});
+
+/* ---- PR #5220 pass 2 (A): a restore journal the retry rolled forward ----------- */
+
+describe('rejectTake: an entry with no stamps whose first Reject parked its stamp', () => {
+  const noStamps = (): StoredRevision => {
+    const e = pendingEntry() as unknown as Record<string, unknown>;
+    for (const k of ['chapterUuid', 'renderedAt', 'takeId', 'previousTakeId', 'previousRenderedAt']) delete e[k];
+    return e as unknown as StoredRevision;
+  };
+
+  async function parkedFirstReject(): Promise<Seeded> {
+    const book = rejectable();
+    pend(book, noStamps());
+    const error = Object.assign(new Error('injected EACCES'), { code: 'EACCES' });
+    faults.stamp = error;
+    await expect(rejectWith(book, noStamps())).rejects.toBe(error);
+    faults.stamp = null;
+    /* A is live already. */
+    expect(audioFiles(book)[`${SLUG}.mp3`]).toBe(asLiveA('mp3')[`${SLUG}.mp3`]);
+    return book;
+  }
+
+  it('reports the restore journal its replay rolled forward, and records `rejected` on the retry', async () => {
+    const book = await parkedFirstReject();
+    /* The route's retry: reconcileSlugForEntry (restamp: false), then rejectTake. */
+    const settled = await inSpan(book, (h) => take.reconcileSlug(h, SLUG, { restamp: false }));
+    expect(settled).toEqual({ promoted: false, restored: true });
+    await expect(
+      inSpan(book, (h) => take.rejectTake(h, SLUG, noStamps(), { restored: settled.restored })),
+    ).resolves.toMatchObject({ kind: 'rejected' });
+    expectRejected(book);
+    expect(audioFiles(book)[`${SLUG}.mp3`]).toBe(asLiveA('mp3')[`${SLUG}.mp3`]);
+    expectStampedA(book);
+  });
+
+  it('a later Accept of the settled entry cannot record `accepted` over the take the user rejected', async () => {
+    const book = await parkedFirstReject();
+    const settled = await inSpan(book, (h) => take.reconcileSlug(h, SLUG, { restamp: false }));
+    await inSpan(book, (h) => take.rejectTake(h, SLUG, noStamps(), { restored: settled.restored }));
+    const accepted = await inSpan(book, (h) =>
+      take.acceptTake(h, SLUG, noStamps(), { revisionId: REVISION_ID, selection: {} }),
+    );
+    expect(accepted.kind).toBe('gone');
+    expectRejected(book);
   });
 });
