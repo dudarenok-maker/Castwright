@@ -5319,9 +5319,13 @@ function designInProgressSentence(bookDir: string): string {
 
    `release` is once-only. It runs right after the job takes its own mark, and otherwise when the
    start ends without a job: the handler's `finally`, or -- once `handOver` has passed the claim to
-   the start function, which outlives the handler -- that function's. */
+   the start function, which outlives the handler -- that function's.
+
+   `rekey` moves a held claim to another directory in one synchronous step: a folder rename can land
+   between `take` and the lease, so the start re-keys to the lease's folder as soon as it has one. */
 interface AnalysisStartClaim {
   take(bookDir: string): void;
+  rekey(bookDir: string): void;
   release(): void;
   handOver<A>(start: (arg: A) => Promise<unknown>): (arg: A) => Promise<unknown>;
 }
@@ -5335,6 +5339,12 @@ function withAnalysisStartClaim(
     const claim: AnalysisStartClaim = {
       take(bookDir) {
         markAnalysisClaim(bookDir);
+        claimedDir = bookDir;
+      },
+      rekey(bookDir) {
+        if (claimedDir === null || claimedDir === bookDir) return;
+        markAnalysisClaim(bookDir);
+        clearAnalysisClaim(claimedDir);
         claimedDir = bookDir;
       },
       release() {
@@ -5604,6 +5614,7 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
      token. A record with no `bookId` (an upload not yet on disk) has no folder to
      protect and runs unregistered. */
   const startMain = claim.handOver(async (lease: BookJobLease | null): Promise<unknown> => {
+  if (lease) claim.rekey(lease.bookDir); // #5154 -- a rename may have moved the book since `take`
   /* PR #3714 review pass 6 — run on the record the lease names, read BEFORE the
      re-check below so #3004's window stays `await`-free. */
   const leased = await recordForLease(manuscriptId, record, lease);
@@ -5631,6 +5642,21 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
     if (refusal) {
       console.log(`[analysis] refused ${refusal.error} manuscript=${JSON.stringify(manuscriptId)}`);
       send(refusalFrame(refusal));
+      clearInterval(keepAlive);
+      return res.end();
+    }
+  }
+  /* #5154 (owner decision 2026-12-05, option 1) -- the claim and the early design check are keyed on
+     the directory resolved before the awaits; a folder rename can land during them, so a design may be
+     live on the lease's folder. Check it here, in the same synchronous span as the registration. The
+     headers are flushed, so the refusal is an SSE terminal `error` frame coded `book_busy` (not a
+     rejoin-miss); nothing is registered, and the client's next start meets the plain 409
+     `design_in_progress`. */
+  {
+    const dir = lease?.bookDir ?? leased.bookDir;
+    if (dir && isDesignBusy(dir)) {
+      console.log(`[analysis] refused design_in_progress (late) manuscript=${JSON.stringify(manuscriptId)}`);
+      send({ kind: 'error', code: 'book_busy', message: designInProgressSentence(dir) });
       clearInterval(keepAlive);
       return res.end();
     }
@@ -9482,6 +9508,7 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
      `await` sits after the awaits above and before the synchronous re-check window in
      `startSubset`; the lease is released when the (sequential) subset run ends. */
   const startSubset = claim.handOver(async (lease: BookJobLease | null): Promise<unknown> => {
+  if (lease) claim.rekey(lease.bookDir); // #5154 -- a rename may have moved the book since `take`
   /* PR #3714 review pass 6 — same as `startMain`: run on the record the lease
      names, and re-derive the chapters from it, before the `await`-free re-check. */
   const leased = await recordForLease(manuscriptId, record, lease);
@@ -9502,6 +9529,18 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
   if (existing && !existing.controller.signal.aborted) {
     joinLive(existing);
     return;
+  }
+  /* #5154 (owner decision 2026-12-05, option 1) -- same as the main POST: a design live on the
+     lease's folder (a rename landed during the awaits) ends the stream with a `book_busy` error
+     frame and starts nothing, in the same synchronous span as the registration. */
+  {
+    const dir = lease?.bookDir ?? leased.bookDir;
+    if (dir && isDesignBusy(dir)) {
+      console.log(`[analysis-subset] refused design_in_progress (late) manuscript=${JSON.stringify(manuscriptId)}`);
+      send({ kind: 'error', code: 'book_busy', message: designInProgressSentence(dir) });
+      clearInterval(keepAlive);
+      return res.end();
+    }
   }
   /* Plan 118 / #3141 step 1 — resolve cast (Phase 0) and attribution
      (Phase 1) analyzers via the per-phase selector so a saved Advanced

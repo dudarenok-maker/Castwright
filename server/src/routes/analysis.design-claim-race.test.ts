@@ -138,8 +138,10 @@ beforeAll(async () => {
   designLock = await import('../tts/design-lock.js');
   opLock = await import('../workspace/book-op-lock.js');
   const { castDesignRouter } = await import('./cast-design.js');
+  const { bookStateRouter } = await import('./book-state.js');
   app = express();
   app.use(express.json());
+  app.use('/api/books', bookStateRouter);
   app.use('/api/manuscripts', analysis.analysisRouter);
   app.use('/api/books', castDesignRouter);
 }, 120_000);
@@ -449,6 +451,81 @@ describe('#5154 -- a POST that joined a live run holds the claim until the run i
     } finally {
       designLock.clearDesignBusy(bookDir, 'single');
     }
+  });
+});
+
+describe('#5154 -- a start whose book folder was renamed during its awaits', () => {
+  /* The claim is keyed on the directory resolved before the awaits. A rename lands meanwhile (a claim
+     is not a registered job, so `assertNotBusy` passes), so the lease names the NEW folder, on which
+     a design may already be live. Owner decision 2026-12-05, option (1): the start ends its stream
+     with an `error` frame coded `book_busy` and starts no run, so the client's next start gets the
+     plain 409 `design_in_progress`; and the claim is re-keyed to the lease folder, so a bulk design
+     cannot land beside the run. */
+  async function renameWhileHeld(kind: Kind, tag: string) {
+    const { manuscriptId, bookId, bookDir } = await seedBook(`${tag}-${kind}`);
+    const newTitle = `Design Claim Race Renamed ${tag} ${kind}`;
+    const newDir = join(workspaceRoot, 'books', AUTHOR, SERIES, newTitle);
+    seededDirs.push(newDir);
+    const held = await startHeld(manuscriptId, kind);
+    expect(count(bookDir)).toBe(1); // the claim, on the pre-rename folder
+    const renamed = await request(app)
+      .put(`/api/books/${bookId}/state`)
+      .send({ slice: 'state', patch: { title: newTitle } });
+    expect(renamed.status).toBe(200);
+    return { manuscriptId, bookId, bookDir, newDir, held };
+  }
+  const post = (manuscriptId: string, kind: Kind) =>
+    kind === 'main'
+      ? request(app).post(`/api/manuscripts/${manuscriptId}/analysis`).send({ fresh: false })
+      : request(app).post(`/api/manuscripts/${manuscriptId}/analysis/chapters`).send({ chapterIds: [1] });
+
+  it.each(KINDS)('a %s start beside a single design live on the renamed folder ends with book_busy and starts nothing', async (kind) => {
+    const { manuscriptId, bookDir, newDir, held } = await renameWhileHeld(kind, 'rename-design');
+    designLock.markDesignBusy(newDir, 'single');
+    try {
+      held.open();
+      const res = await held.response;
+      expect(res.status).toBe(200);
+      expect(res.text).toContain('"code":"book_busy"');
+      expect(res.text).not.toContain('rejoin-miss');
+      expect(res.text).not.toMatch(/"kind":"(log|phase|result)"/); // the stream ends there: no run began
+      expect(analysis.__inFlightJobForTest(manuscriptId, kind)).toBeUndefined();
+      expect(designLock.isDesignBusy(newDir)).toBe(true);
+      await settlesAt(bookDir, 0);
+      await settlesAt(newDir, 0); // nothing was registered, nothing is left marked
+      // the client's next start meets the plain #5001 refusal
+      const next = await post(manuscriptId, kind);
+      expect(next.status).toBe(409);
+      expect(next.body.code).toBe('design_in_progress');
+    } finally {
+      designLock.clearDesignBusy(newDir, 'single');
+    }
+  });
+
+  it.each(KINDS)('a %s start holds its claim on the renamed folder, so a bulk design cannot land beside the run', async (kind) => {
+    const { manuscriptId, bookId, bookDir, newDir, held } = await renameWhileHeld(kind, 'rename-claim');
+    /* Park again inside the start's own `recordForLease` hydrate: past the registration, on the lease. */
+    let reached!: () => void;
+    const isReached = new Promise<void>((r) => (reached = r));
+    let open!: () => void;
+    const release = new Promise<void>((r) => (open = r));
+    (globalThis as Record<string, unknown>).__design_claim_race_join_gate = { reached, release } satisfies HeldGate;
+    held.open();
+    await isReached;
+    try {
+      expect(designLock.isAnalysisBusy(newDir)).toBe(true);
+      const design = await request(app)
+        .post(`/api/books/${bookId}/cast/design`)
+        .send({ characterIds: ['nova'], modelKey: 'qwen3-tts-0.6b' });
+      expect(design.status).toBe(409);
+      expect(design.body.error).toBe(ANALYSIS_RUNNING);
+    } finally {
+      open();
+    }
+    expect((await held.response).status).toBe(200);
+    await settlesAt(bookDir, 0);
+    await settlesAt(newDir, 0);
+    expect(analysis.__inFlightJobForTest(manuscriptId, kind)).toBeUndefined();
   });
 });
 
