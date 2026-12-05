@@ -96,9 +96,9 @@ class _PlayerPaneState extends State<PlayerPane> {
       // DELTA 2 — self-activate (idempotent) so a directly-constructed pane
       // (compact host, or a widget test) still opens its book; activateBook
       // owns ensureDetail/pull-resume/markPlayed/openBook-or-switchBook.
-      if (rt.player.currentBookId != bookId) {
-        await rt.activateBook(bookId, title: widget.title);
-      }
+      // Also runs for the already-loaded book: runActivateBook then only
+      // releases a finished one (a replay of it), nothing else.
+      await rt.activateBook(bookId, title: widget.title);
       // ensureDetail is idempotent and the view load needs it regardless of
       // whether activateBook already ran it above.
       await rt.sync.ensureDetail(bookId);

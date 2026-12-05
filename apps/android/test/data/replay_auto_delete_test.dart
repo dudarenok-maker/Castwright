@@ -45,13 +45,14 @@ class _Manifest implements ManifestApi {
       details[bookId]!;
 }
 
-SyncManifestBookDetail _detail(String book) => SyncManifestBookDetail(
+SyncManifestBookDetail _detail(String book, {int chapters = 2}) =>
+    SyncManifestBookDetail(
       schemaVersion: 1,
       bookId: book,
       updatedAt: 't',
-      activeChapterUuids: ['$book-u1', '$book-u2'],
+      activeChapterUuids: [for (var n = 1; n <= chapters; n++) '$book-u$n'],
       chapters: [
-        for (final n in [1, 2])
+        for (var n = 1; n <= chapters; n++)
           SyncManifestChapter(
             uuid: '$book-u$n',
             id: n,
@@ -79,7 +80,10 @@ void main() {
     );
     final api = ApiClient(connection, send: demoHttpSend(offline: true));
     final sync = SyncController(
-      manifestApi: _Manifest({for (final b in ['A', 'B', 'C']) b: _detail(b)}),
+      manifestApi: _Manifest({
+        for (final b in ['A', 'B', 'C']) b: _detail(b),
+        'D': _detail('D', chapters: 1),
+      }),
       localLibrary: lib,
       chapterDownloader: ChapterDownloader(
         (url, headers) async =>
@@ -175,5 +179,76 @@ void main() {
     await download('A'); // re-download only
     await download('B');
     expect(await hasAudio('A'), isTrue);
+  });
+
+  // Owner decision 2026-12-06 (#5110): the release gate is a TRULY finished
+  // book. A book only removed from "Continue listening" mid-way keeps its ticks.
+  test('opening a book only hidden from the shelf keeps its chapter ticks',
+      () async {
+    await download('A');
+    await lib.setChapterFinished('A-u1', true);
+    await lib.setBookHidden('A', true); // long-press "Remove from Continue listening"
+
+    await runtime.activateBook('A', title: 'Book A');
+
+    expect(await lib.finishedChapterUuids('A'), {'A-u1'});
+    await download('B'); // Auto-delete still frees the chapter it finished
+    expect(await fs.exists('/d/books/A/A-u1/audio.mp3'), isFalse);
+    expect(await fs.exists('/d/books/A/A-u2/audio.mp3'), isTrue);
+  });
+
+  test('a backward skip in a book only hidden from the shelf keeps its ticks',
+      () async {
+    await download('A');
+    final subs = wireFinishedTracking(
+        runtime.player, lib, ApiClient(const Connection(
+          server: PairedServer(url: 'https://s', token: 't', caFingerprint: 'f'),
+          caPem: 'pem'), send: demoHttpSend(offline: true)));
+    await runtime.activateBook('A', title: 'Book A');
+    await runtime.player.playChapter('A-u2');
+    await lib.setChapterFinished('A-u1', true);
+    await lib.setBookHidden('A', true);
+
+    await runtime.player.playChapter('A-u1'); // backward: replay signal
+    await Future.delayed(const Duration(milliseconds: 20));
+
+    expect(await lib.finishedChapterUuids('A'), {'A-u1'});
+    for (final s in subs) {
+      await s.cancel();
+    }
+  });
+
+  // Review pass 5: a one-chapter book has no backward navigation, so the
+  // replay listener never fires; the entry points must release it themselves.
+  test('a finished one-chapter book tapped again while still loaded keeps its audio',
+      () async {
+    await download('D');
+    await runtime.activateBook('D', title: 'Book D'); // loaded, as after finishing
+    await lib.markBookFinished('D'); // it plays to the end
+
+    await runtime.activateBook('D', title: 'Book D'); // re-select while loaded
+    await runtime.player.playChapter('D-u1');
+
+    await download('B');
+    expect(await fs.exists('/d/books/D/D-u1/audio.mp3'), isTrue);
+    expect(await lib.finishedChapterUuids('D'), isEmpty);
+  });
+
+  test('a finished one-chapter book started from Android Auto keeps its audio',
+      () async {
+    await download('D');
+    await lib.markBookFinished('D');
+
+    final api = ApiClient(
+        const Connection(
+            server:
+                PairedServer(url: 'https://s', token: 't', caFingerprint: 'f'),
+            caPem: 'pem'),
+        send: demoHttpSend(offline: true));
+    await carPlay(runtime.player, lib, api)('D', 'D-u1'); // car `play`
+
+    await download('B');
+    expect(await fs.exists('/d/books/D/D-u1/audio.mp3'), isTrue);
+    expect(await lib.finishedChapterUuids('D'), isEmpty);
   });
 }

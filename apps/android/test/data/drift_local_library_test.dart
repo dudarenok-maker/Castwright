@@ -464,7 +464,7 @@ void main() {
       await lib.close();
     });
 
-    test('isBookFinished returns true after markBookFinished (local-finish path)',
+    test('isBookFinished returns true after markBookFinished (every chapter ticked)',
         () async {
       final lib = makeLib(InMemoryFileStore());
       await lib.upsertBookMeta(
@@ -476,6 +476,13 @@ void main() {
       // markBookFinished sets hidden=true but NOT finished (the local-finish
       // signal that precedes any server pull). isBookFinished must treat hidden
       // as a finished state.
+      await lib.recordChapterMeta(
+          bookId: 'b1',
+          uuid: 'u1',
+          chapterId: 1,
+          title: 'One',
+          fingerprint: 'fp',
+          urlSuffix: 'audio.mp3');
       await lib.markBookFinished('b1');
       final b = (await lib.listBooks()).single;
       expect(b.hidden, isTrue,
@@ -483,7 +490,32 @@ void main() {
       expect(b.finished, isFalse,
           reason: 'sanity: markBookFinished does NOT set finished');
       expect(await lib.isBookFinished('b1'), isTrue,
-          reason: 'isBookFinished must return true when hidden=true (local-finish)');
+          reason: 'every chapter ticked finished is a truly finished book');
+      await lib.close();
+    });
+
+    // Owner decision 2026-12-06 (#5110): a manual "Remove from Continue
+    // listening" sets hidden on a mid-book book; that is not finished.
+    test('isBookFinished is false for a book only hidden from the shelf',
+        () async {
+      final lib = makeLib(InMemoryFileStore());
+      await lib.recordChapterMeta(
+          bookId: 'b1',
+          uuid: 'u1',
+          chapterId: 1,
+          title: 'One',
+          fingerprint: 'fp',
+          urlSuffix: 'audio.mp3');
+      await lib.recordChapterMeta(
+          bookId: 'b1',
+          uuid: 'u2',
+          chapterId: 2,
+          title: 'Two',
+          fingerprint: 'fp2',
+          urlSuffix: 'audio.mp3');
+      await lib.setChapterFinished('u1', true);
+      await lib.setBookHidden('b1', true);
+      expect(await lib.isBookFinished('b1'), isFalse);
       await lib.close();
     });
 

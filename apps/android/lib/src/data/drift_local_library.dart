@@ -383,18 +383,24 @@ class DriftLocalLibrary implements LocalLibrary, PlaybackStore, ThumbnailStore {
     ];
   }
 
-  /// Whether the book is in a finished state on THIS device.
+  /// Whether the book is TRULY finished on THIS device.
   ///
-  /// Returns true when the server-synced [finished] column is set (a manifest
-  /// pull propagated a cross-device finish via [setBookSyncState]) OR when
-  /// [hidden] is set (the local-finish signal that [markBookFinished] writes
-  /// before any server pull). Both columns are reliable signals that "the user
-  /// has listened to the end on some device".
+  /// True when the server-synced [finished] column is set (a manifest pull
+  /// propagated a cross-device finish via [setBookSyncState]) OR when the book
+  /// has chapters and every one is ticked finished (the shape [markBookFinished]
+  /// writes before any server pull). Deliberately NOT [hidden]: a manual
+  /// "Remove from Continue listening" also sets it, on a book that may be
+  /// mid-way, and that must keep its chapter ticks (#5110, owner decision
+  /// 2026-12-06).
   Future<bool> isBookFinished(String bookId) async {
     final row = await (_db.select(_db.books)
           ..where((b) => b.bookId.equals(bookId)))
         .getSingleOrNull();
-    return (row?.finished ?? false) || (row?.hidden ?? false);
+    if (row?.finished ?? false) return true;
+    final chapters = await (_db.select(_db.chapters)
+          ..where((c) => c.bookId.equals(bookId)))
+        .get();
+    return chapters.isNotEmpty && chapters.every((c) => c.finished);
   }
 
   /// Clear the finished AND hidden flags on genuine replay.

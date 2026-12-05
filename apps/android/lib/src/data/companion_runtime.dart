@@ -27,6 +27,35 @@ import 'resume_sync_service.dart';
 import 'settings_store.dart';
 import 'sync_controller.dart';
 
+/// Un-finish [bookId] when the user comes back to a TRULY finished book (the
+/// gate is [DriftLocalLibrary.isBookFinished], never the shelf-hide flag): clear
+/// the local finished state and every chapter flag, then tell other devices.
+/// Shared by open, replay and the car `play` so no entry point can skip it.
+Future<void> releaseBookIfFinished(
+    DriftLocalLibrary library, ApiClient api, String bookId) async {
+  if (!await library.isBookFinished(bookId)) return;
+  await library.clearBookFinished(bookId);
+  api.setShelfStatus(bookId, finished: false).catchError((_) {});
+}
+
+/// The Android Auto `play` handler: opens [bookId] and plays [uuid], releasing
+/// a finished book first (the car never goes through [runActivateBook]).
+Future<void> Function(String bookId, String uuid) carPlay(
+  PlayerController player,
+  DriftLocalLibrary library,
+  ApiClient api,
+) =>
+    (bookId, uuid) async {
+      BookSummary? meta;
+      for (final b in await library.listBooks()) {
+        if (b.bookId == bookId) meta = b;
+      }
+      await releaseBookIfFinished(library, api, bookId);
+      await player.openBook(bookId,
+          bookTitle: meta?.title ?? '', artPath: meta?.coverThumbPath);
+      await player.playChapter(uuid);
+    };
+
 /// Wires the player's finished-tracking streams to the library.
 ///
 /// Returns the two [StreamSubscription]s so the caller can cancel them on
@@ -60,11 +89,8 @@ List<StreamSubscription<String>> wireFinishedTracking(
   // Accepted minor: no durable pending-unfinish set (YAGNI per review [I5]) —
   // the POST lands before the library pull on returning to the shelf, so any
   // momentary stale finished:true self-corrects on the next pull.
-  final replaySub = player.bookReplayedStream.listen((bookId) async {
-    if (!await library.isBookFinished(bookId)) return;
-    await library.clearBookFinished(bookId);
-    api.setShelfStatus(bookId, finished: false).catchError((_) {});
-  });
+  final replaySub = player.bookReplayedStream
+      .listen((bookId) => releaseBookIfFinished(library, api, bookId));
 
   return [completedSub, bookFinishedSub, replaySub];
 }
@@ -282,15 +308,7 @@ class CompanionRuntime {
             (await library.loadPlayback(bid))?.chapterUuid;
         return CarCurrent(bookId: bid, chapterUuid: uuid);
       },
-      play: (bookId, uuid) async {
-        BookSummary? meta;
-        for (final b in await library.listBooks()) {
-          if (b.bookId == bookId) meta = b;
-        }
-        await player.openBook(bookId,
-            bookTitle: meta?.title ?? '', artPath: meta?.coverThumbPath);
-        await player.playChapter(uuid);
-      },
+      play: carPlay(player, library, api),
     );
     handler?.attach(
       player,
@@ -325,11 +343,7 @@ class CompanionRuntime {
       syncLeavingBook: leaving.syncLeavingBook,
       switchBook: (b, t, a) => player.switchBook(b, bookTitle: t, artPath: a),
       openBook: (b, t, a) => player.openBook(b, bookTitle: t, artPath: a),
-      releaseIfFinished: (b) async {
-        if (!await library.isBookFinished(b)) return;
-        await library.clearBookFinished(b);
-        api.setShelfStatus(b, finished: false).catchError((_) {});
-      },
+      releaseIfFinished: (b) => releaseBookIfFinished(library, api, b),
       markPlayed: (b) => library.markPlayed(b, DateTime.now().toIso8601String()),
     );
   }
