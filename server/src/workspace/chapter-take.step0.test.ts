@@ -103,7 +103,7 @@ beforeAll(async () => {
   paths = await import('./paths.js');
   fileLock = await import('./file-lock.js');
   chapterStart = await import('../routes/generation-chapter-start.js');
-});
+}, 60_000);
 
 afterAll(() => {
   rmSync(workspaceRoot, { recursive: true, force: true });

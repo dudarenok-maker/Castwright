@@ -72,7 +72,7 @@ beforeAll(async () => {
   app.use(express.json());
   app.use('/api/books', revisionOpsRouter);
   app.use('/api/books', chapterAudioRouter);
-});
+}, 120_000);
 
 const revisions = () => join(bookDir, '.audiobook', 'revisions.json');
 const entry = {

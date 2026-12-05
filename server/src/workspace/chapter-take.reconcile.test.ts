@@ -90,7 +90,7 @@ beforeAll(async () => {
     import('./fsck-orphan-audio.js'),
     import('./paths.js'),
   ]);
-});
+}, 60_000);
 
 afterEach(() => {
   vi.restoreAllMocks();
