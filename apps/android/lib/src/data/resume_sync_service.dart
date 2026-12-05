@@ -104,7 +104,9 @@ class ResumeSyncService {
 
   Future<void> syncAll(List<String> bookIds) async {
     for (final id in bookIds) {
-      await syncBook(id);
+      try {
+        await syncBook(id);
+      } catch (_) {} // #5109: one book's failure must not block the others or the stats flush.
     }
   }
 }
