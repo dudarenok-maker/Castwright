@@ -487,13 +487,17 @@ describe('#3711 -- the startup sweeps run per book under book-op', () => {
   it('fsckAllBooks queued behind a rename promotes the preserved take in the MOVED folder', async () => {
     const created = await importBook('Fsck Book');
     const oldDir = paths.bookDirByDisplay(AUTHOR, paths.STANDALONES_SERIES, 'Fsck Book');
-    writeFileSync(join(paths.audioDir(oldDir), '01-x.previous.mp3'), 'prev');
+    /* A listed chapter: the fsck's `reconcileSlug` promotes only those (R3-5). */
+    const { chapters } = JSON.parse(readFileSync(paths.stateJsonPath(oldDir), 'utf8')) as { chapters: { slug: string }[] };
+    const { slug } = chapters[0];
+    mkdirSync(paths.audioDir(oldDir), { recursive: true });
+    writeFileSync(join(paths.audioDir(oldDir), `${slug}.previous.mp3`), 'prev');
     const { fsckAllBooks } = await import('../workspace/fsck-orphan-audio.js');
 
     const newDir = await sweepQueuedBehindRename(created.bookId, 'Fsck Book Renamed', fsckAllBooks);
 
     expect(existsSync(oldDir)).toBe(false);
-    expect(readFileSync(join(paths.audioDir(newDir), '01-x.mp3'), 'utf8')).toBe('prev');
+    expect(readFileSync(join(paths.audioDir(newDir), `${slug}.mp3`), 'utf8')).toBe('prev');
   });
 
   it('a book whose state.json has no bookId is swept unlocked, on its own folder', async () => {

@@ -48,7 +48,7 @@ owner: null
   - `selectActivePreviewStub` (ui slice). The preview stub is shown, and counted in the Status popover, only on its own book (OD28).
   - `Revision.recovered` (OD20: server-stamped on a recovered legacy stuck entry; the player labels it).
   - `src/mocks/mock-revisions.ts` + `window.__mockRevisions` + `window.__mockSpliceDelayMs`.
-- **Invariants preserved:** OpenAPI stays the type source (the hand-written `BookStateResponse.revisions` is realigned to it, Task 17); every field added to an existing schema stays optional; the cast-lock rules (the revisions lock stays a leaf; `revision-op` → `revisions`); RTK Immer reducers; the discriminated `ui.stage`.
+- **Invariants preserved:** OpenAPI stays the type source (the hand-written `BookStateResponse.revisions` is realigned to it, Task 17); every field added to an existing schema stays optional; the cast-lock rules (the revisions lock stays a leaf, under `book-op`; the per-chapter `revision-op` key it was once nested under is gone since #4321 Phase 3); RTK Immer reducers; the discriminated `ui.stage`.
 - **Migration:** none on disk. Legacy (origin-less) entries are normalised on read; they are shown to the user and accept/reject correctly (PR 1 commit `7d39752e`). A legacy `playable:false` entry whose `.previous.mp3` still exists is now surfaced as playable with `recovered: true` (read-only normalisation change, Task 6), so the #3397 "stuck" takes are recoverable and labelled as such (Task 16). The next unrelated store write persists the normalised entry (`playable: true, recovered: true`) — see Reversibility 9. **Update (#4319): the legacy previous-take probe now covers `.previous.m4a` and `.previous.ogg` as well as `.previous.mp3`.**
 - **Reversibility:** revert the PR. See "Reversibility / observable changes" at the end.
 
@@ -62,7 +62,7 @@ owner: null
 6. **The preview stub never lives in the revisions cache** — only in `ui.previewRegen.stub` — and is routed by `ui.openRevision.kind`, never by id or by a missing `origin`. It is shown (and counted in the Status popover) only while its book is the active one (`selectActivePreviewStub`, Task 13). Navigating away hides it and never clears it (OD28).
 7. **The A/B player releases both `<audio>` elements before any op is sent, and re-attaches them on the next play** (Windows file handles; a refused op leaves the player usable).
 8. **Server: no revisions-store error text reaches a client body, on the routes listed here.** Each answers a fixed sentence (or `UnsupportedSchemaError`'s own path-free "upgrade the server" sentence); the raw error goes to the log. Scope, exhaustively: `revision-ops.ts` ×3, `revisions.ts` ×2 (+ the bulk per-book `errors`), `qa-report.ts` ×2 (the GET, and `resume-scoring` — not a store path, curated by OD26), `restore-unrecorded`'s unreadable-file 500, `GET /state`'s `revisionsError`, the reparse / replace-manuscript revisions reset (Task 4 — only that arm; their other failures keep today's text), and the restructure drop (swallowed). Every path-freedom test drives a **mocked rejection whose message embeds an absolute path** (EPERM-style), never an `EISDIR` fixture: `EISDIR: illegal operation on a directory, read` carries no path, so asserting its absence proves nothing. The client's "unexpected" toast is a fixed sentence too; the OD2 toast shows the server's `revisionsError`, which this invariant makes path-free.
-9. **Server: `restore-unrecorded` never writes revisions.json**, and takes the per-chapter `revision-op` key around the audio step.
+9. **Server: `restore-unrecorded` never writes revisions.json**, and runs its audio step under `book-op` (it took a per-chapter `revision-op` key until #4321 Phase 3 removed it).
 10. **Server: normalisation never writes.** OD20's change only widens what the read view keeps (and stamps `recovered`). A later, unrelated store write does persist the normalised view — that is PR 1's existing `load → save` behaviour, not a write on read.
 
 ## Test plan
@@ -153,7 +153,7 @@ Every task's commit leaves `npm run typecheck` and that task's tests green, and 
 
 ### What PR 1 actually shipped (read before any task)
 
-- **Per-chapter serialisation.** Accept/reject run inside `withKeyLock(revisionOpLockKey(bookDir, chapterId))` (`revision-op:<resolved bookDir>:<chapterId>`), with the `revisions` leaf lock taken inside for steps 1 and 3. Lock order `revision-op` → `revisions`.
+- **Serialisation.** Accept/reject run inside `withBookOp`, with the `revisions` leaf lock taken inside for steps 1 and 3 (lock order `book-op` → `revisions`). They ran inside a per-chapter `revision-op` key until #4321 Phase 3 removed it.
 - **Legacy entries commit.** `commitRevisionOp` looks its entry up in the stored view first (`stored.pending.find(...) ?? file.pending.find(...)`, `revisions-store.ts:387-389`).
 - **Legacy-route lock curation.** The legacy `DELETE …/audio/previous` and `POST …/audio/previous/restore` answer `LOCK_CONTENTION_REQUEST_ERROR` on a lock timeout. Task 29 retires both routes (410), so those branches go.
 - **Error body shape.** Coded errors: `{ error: <code>, message, state? }` (`RevisionOpError`, `openapi.yaml:7168`). Unexpected 500s: `{ error: <message> }` with no `message` field. **Before Task 3** that message can be raw `(e as Error).message` — Task 3 fixes it.
