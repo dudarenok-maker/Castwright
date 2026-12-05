@@ -334,7 +334,7 @@ export class ModelTestInconclusiveError extends Error {
   ) {
     const closing =
       opts.rerunHelps === false
-        ? 'The Test sends the same request every time (temperature 0), so running it again is unlikely to change this.'
+        ? 'This does not look transient, so running the test again is unlikely to change it.'
         : 'Run the test again.';
     super(`The ${step} check for ${modelId} was inconclusive (${detail}). Nothing was recorded; any earlier test result is kept. ${closing}`);
     this.name = 'ModelTestInconclusiveError';
@@ -347,9 +347,11 @@ export class ReasoningLevelTestInconclusiveError extends ModelTestInconclusiveEr
     modelId: string,
     readonly level: ReasoningLevel,
     detail: string,
+    opts: { rerunHelps?: boolean } = {},
   ) {
-    super(modelId, 'off', detail);
-    this.message = `The reasoning level "${level}" check for ${modelId} was inconclusive (${detail}). Nothing was recorded; any earlier test result is kept. Run the test again.`;
+    super(modelId, 'off', detail, opts);
+    const closing = opts.rerunHelps === false ? 'This does not look transient, so running the test again is unlikely to change it.' : 'Run the test again.';
+    this.message = `The reasoning level "${level}" check for ${modelId} was inconclusive (${detail}). Nothing was recorded; any earlier test result is kept. ${closing}`;
     this.name = 'ReasoningLevelTestInconclusiveError';
   }
 }
@@ -488,7 +490,7 @@ export async function probeReasoningLevels(
           continue;
         }
         /* P7: a 400 naming a context, token or length limit is about the request size, not the level. */
-        throw new ReasoningLevelTestInconclusiveError(deps.modelId, level, 'the provider refused the request size, not the level');
+        throw new ReasoningLevelTestInconclusiveError(deps.modelId, level, 'the provider refused the request size, not the level', { rerunHelps: false });
       }
       /* P7: a 5xx after the transport's retries, a timeout or an unreachable server proves nothing about
          the level. Inconclusive: nothing is recorded and the route answers 502. */

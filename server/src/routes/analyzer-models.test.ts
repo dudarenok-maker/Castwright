@@ -188,7 +188,7 @@ describe('POST /api/analyzer/models/test', () => {
     h.runModelTest.mockRejectedValue(new ModelTestInconclusiveError('openai:lab::m', 'schema', 'finish=length', { rerunHelps: false }));
     const res = await request(makeApp()).post('/api/analyzer/models/test').send({ modelId: 'openai:lab::m', scope: 'configured' });
     expect(res.status).toBe(502);
-    expect(res.body.error).toContain('The Test sends the same request every time (temperature 0), so running it again is unlikely to change this.');
+    expect(res.body.error).toContain('This does not look transient, so running the test again is unlikely to change it.');
     expect(res.body.error).not.toContain('Run the test again');
     expect(res.body.outcome).toBe('inconclusive');
     expect(h.writeAnalyzerCapabilityRecord).not.toHaveBeenCalled();

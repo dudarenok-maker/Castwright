@@ -68,8 +68,8 @@ const obedient = (req: TransportRequest): TransportResult =>
 
 const http400 = (body: string) => new AnalyzerHttpError('openai', 400, body, 'HTTP 400');
 
-/* The closing sentence for an outcome a rerun of the same temperature-0 request is not expected to change (#5048). */
-const NO_RERUN = 'The Test sends the same request every time (temperature 0), so running it again is unlikely to change this.';
+/* The closing sentence for an outcome a rerun of the same request is not expected to change (#5048). */
+const NO_RERUN = 'This does not look transient, so running the test again is unlikely to change it.';
 
 /* Independent of the production walker: visits every object value, whatever keyword holds it. */
 function arrayNodes(value: unknown, path = '$'): Array<{ path: string; node: Record<string, unknown> }> {

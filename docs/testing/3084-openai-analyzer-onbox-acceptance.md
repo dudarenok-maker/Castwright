@@ -432,8 +432,9 @@ Run by / date / SHA:
 
 - At `none` (and `off`) no reasoning deltas stream; at `high` (and `on`) they do.
 - The run label shows "schema (not enforced)" only for a level whose probe was recorded `ignored`.
-- At `on` the Test records `enforced` or `ignored` (a verdict, not a 502) with `finish=stop` in the
-  server log.
+- At `on` the Test reports success with a recorded `enforced` or `ignored` verdict (not a 502). A
+  recorded verdict already proves the schema request ended `stop`, since the Test records nothing
+  else. To see the finish itself, read `finish_reason: stop` in the logging proxy's request log.
 
 `reasoning_effort` `none` / `high`: deltas 0, 0, 0 / 4892, 2626, 318, 245 Result: PASS
 
