@@ -5,6 +5,8 @@ import {
   draft07,
   largestStageSchema,
   withMarker,
+  boundProbeArrays,
+  PROBE_MAX_ITEMS,
   MARKER_KEY,
   classifyMarkerProbe,
   capabilityRecordFor,
@@ -24,6 +26,15 @@ const record = (over: Partial<ModelCapabilityRecord> = {}): ModelCapabilityRecor
   reasoning: {},
   ...over,
 });
+
+/* Independent of the production walker: visits every object value, whatever keyword holds it. */
+function arrayNodes(value: unknown, path = '$'): Array<{ path: string; node: Record<string, unknown> }> {
+  if (value === null || typeof value !== 'object') return [];
+  const node = value as Record<string, unknown>;
+  const isArrayNode = !Array.isArray(value) && [node.type].flat().includes('array');
+  const here = isArrayNode ? [{ path, node }] : [];
+  return [...here, ...Object.entries(node).flatMap(([k, v]) => arrayNodes(v, `${path}.${k}`))];
+}
 
 describe('probe schema', () => {
   it('largestStageSchema is the stage grammar with the longest serialised draft-07 JSON', () => {
@@ -50,13 +61,78 @@ describe('probe schema', () => {
     ]);
   });
 
-  it('withMarker adds one required single-value enum property and leaves the rest intact', () => {
-    const base = draft07(z.object({ a: z.string() }));
+  it('withMarker puts the required single-value enum marker first, keeps the rest in order, and is pure', () => {
+    const base = draft07(z.object({ b: z.string(), a: z.string() }));
+    const before = JSON.stringify(base);
     const out = withMarker(base, 'mk-abc');
     const props = out.properties as Record<string, unknown>;
     expect(props[MARKER_KEY]).toEqual({ type: 'string', enum: ['mk-abc'] });
-    expect(out.required).toEqual(['a', MARKER_KEY]);
+    expect(Object.keys(props)).toEqual([MARKER_KEY, 'b', 'a']);
+    expect(out.required).toEqual([MARKER_KEY, 'b', 'a']);
     expect(props.a).toEqual((base.properties as Record<string, unknown>).a);
+    expect(JSON.stringify(base)).toBe(before);
+  });
+
+  it('boundProbeArrays bounds every array at any depth, never below minItems, and is pure', () => {
+    const strings = { type: 'array', items: { type: 'string' } };
+    const input = {
+      type: 'object',
+      properties: {
+        nested: { type: 'array', items: { type: 'object', properties: { inner: strings } } },
+        empty: { ...strings, maxItems: 0 },
+        two: { ...strings, minItems: 2 },
+        one: { ...strings, minItems: 1 },
+        wide: { ...strings, maxItems: 50 },
+        either: { anyOf: [strings, { type: 'null' }] },
+        choice: { oneOf: [strings] },
+        both: { allOf: [strings] },
+        tuple: { type: 'array', items: [strings, { type: 'number' }] },
+        prefixed: { type: 'array', prefixItems: [strings] },
+        map: { type: 'object', additionalProperties: strings },
+        nullable: { type: ['array', 'null'], items: { type: 'string' } },
+        plain: { type: 'string', maxLength: 9 },
+      },
+      required: ['nested'],
+      additionalProperties: false,
+      $defs: { d: strings },
+      definitions: { e: strings },
+    };
+    const before = JSON.stringify(input);
+    const bounded = { type: 'array', items: { type: 'string' }, maxItems: 1 };
+    expect(PROBE_MAX_ITEMS).toBe(1);
+    expect(boundProbeArrays(input)).toEqual({
+      type: 'object',
+      properties: {
+        nested: { type: 'array', maxItems: 1, items: { type: 'object', properties: { inner: bounded } } },
+        empty: { ...bounded, maxItems: 0 },
+        two: { ...bounded, minItems: 2, maxItems: 2 },
+        one: { ...bounded, minItems: 1 },
+        wide: bounded,
+        either: { anyOf: [bounded, { type: 'null' }] },
+        choice: { oneOf: [bounded] },
+        both: { allOf: [bounded] },
+        tuple: { type: 'array', maxItems: 1, items: [bounded, { type: 'number' }] },
+        prefixed: { type: 'array', maxItems: 1, prefixItems: [bounded] },
+        map: { type: 'object', additionalProperties: bounded },
+        nullable: { type: ['array', 'null'], items: { type: 'string' }, maxItems: 1 },
+        plain: { type: 'string', maxLength: 9 },
+      },
+      required: ['nested'],
+      additionalProperties: false,
+      $defs: { d: bounded },
+      definitions: { e: bounded },
+    });
+    expect(JSON.stringify(input)).toBe(before);
+  });
+
+  it.each(STAGE_GRAMMAR_SCHEMAS)('boundProbeArrays leaves no unbounded or unsatisfiable array in $name', ({ schema }) => {
+    const nodes = arrayNodes(boundProbeArrays(draft07(schema)));
+    /* Some schemas (nonStoryClassificationSchema) hold no array; none may go missing. */
+    expect(nodes.length).toBe(arrayNodes(draft07(schema)).length);
+    expect(nodes.filter(({ node }) => typeof node.maxItems !== 'number').map((n) => n.path)).toEqual([]);
+    expect(
+      nodes.filter(({ node }) => (node.maxItems as number) < ((node.minItems as number | undefined) ?? 0)).map((n) => n.path),
+    ).toEqual([]);
   });
 });
 

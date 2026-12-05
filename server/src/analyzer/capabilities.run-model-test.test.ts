@@ -14,6 +14,7 @@ import {
 import { LIMIT_400_PATTERNS, namesContextOrTokenLimit } from './limit-400-patterns.js';
 import { AnalysisAbortedError, AnalyzerHttpError, AnalyzerTransportError, type TransportKind } from './errors.js';
 import type { ChatTransport, TransportRequest, TransportResult } from './runner/transport.js';
+import { adaptSchemaForGemini, adaptSchemaForOpenAI } from './runner/schema-adapters.js';
 
 const ok = (text: string, over: Partial<TransportResult> = {}): TransportResult => ({
   text,
@@ -66,6 +67,18 @@ const obedient = (req: TransportRequest): TransportResult =>
   ok(req.structuredOutput.mode === 'schema' ? `{"${MARKER_KEY}":"${markerOf(req)}"}` : '{"ok":true}');
 
 const http400 = (body: string) => new AnalyzerHttpError('openai', 400, body, 'HTTP 400');
+
+/* The closing sentence for an outcome a rerun of the same temperature-0 request is not expected to change (#5048). */
+const NO_RERUN = 'The Test sends the same request every time (temperature 0), so running it again is unlikely to change this.';
+
+/* Independent of the production walker: visits every object value, whatever keyword holds it. */
+function arrayNodes(value: unknown, path = '$'): Array<{ path: string; node: Record<string, unknown> }> {
+  if (value === null || typeof value !== 'object') return [];
+  const node = value as Record<string, unknown>;
+  const isArrayNode = !Array.isArray(value) && [node.type].flat().includes('array');
+  const here = isArrayNode ? [{ path, node }] : [];
+  return [...here, ...Object.entries(node).flatMap(([k, v]) => arrayNodes(v, `${path}.${k}`))];
+}
 
 describe('runModelTest — the P7 ladder (#3084)', () => {
   it('sends the control (off) then the configured mode, with the same prompt and the same cap on every step', async () => {
@@ -245,7 +258,10 @@ describe('runModelTest — the P7 ladder (#3084)', () => {
         if (n === 1) return ok('{"ok":true}');
         throw thrown;
       });
-      await expect(runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport))).rejects.toBeInstanceOf(ModelTestInconclusiveError);
+      const err = await runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport)).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ModelTestInconclusiveError);
+      expect((err as Error).message).toContain(NO_RERUN);
+      expect((err as Error).message).not.toContain('Run the test again');
     }
   });
 
@@ -298,18 +314,36 @@ describe('runModelTest — the P7 ladder (#3084)', () => {
     expect(record.structuredOutput).toEqual({ schema: { 'model-default': 'enforced' } });
   });
 
-  it('the schema step sends the largest stage schema plus a required marker the prompt never mentions', async () => {
+  it('the schema step sends the largest stage schema, arrays bounded, with a required marker FIRST that the prompt never mentions', async () => {
     const { transport, calls } = fakeTransport(obedient);
     await runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport));
     const probe = calls[1];
     expect(probe.structuredOutput.mode).toBe('schema');
     const sent = probe.structuredOutput.mode === 'schema' ? probe.structuredOutput.schema : {};
     const largest = largestStageSchema().schema;
-    expect(Object.keys(sent.properties as object)).toEqual([...Object.keys(largest.properties as object), MARKER_KEY]);
-    expect(sent.required).toContain(MARKER_KEY);
+    expect(Object.keys(sent.properties as object)).toEqual([MARKER_KEY, ...Object.keys(largest.properties as object)]);
+    expect((sent.required as string[])[0]).toBe(MARKER_KEY);
+    const arrays = arrayNodes(sent);
+    expect(arrays.length).toBeGreaterThan(0);
+    expect(arrays.filter(({ node }) => typeof node.maxItems !== 'number').map((n) => n.path)).toEqual([]);
     const promptText = probe.system + probe.messages.map((m) => m.content).join('');
     expect(promptText).not.toContain(MARKER_KEY);
     expect(promptText).not.toContain('mk-fixed');
+  });
+
+  it.each([
+    ['openai', adaptSchemaForOpenAI],
+    ['gemini', adaptSchemaForGemini],
+  ])('the %s adapter keeps the marker first and the array bounds on the sent schema', async (_name, adaptSchema) => {
+    const { transport, calls } = fakeTransport(obedient);
+    await runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport, { adaptSchema }));
+    const probe = calls[1];
+    const sent = probe.structuredOutput.mode === 'schema' ? probe.structuredOutput.schema : {};
+    expect(Object.keys(sent.properties as object)[0]).toBe(MARKER_KEY);
+    expect((sent.required as string[])[0]).toBe(MARKER_KEY);
+    const arrays = arrayNodes(sent);
+    expect(arrays.length).toBeGreaterThan(0);
+    expect(arrays.filter(({ node }) => typeof node.maxItems !== 'number').map((n) => n.path)).toEqual([]);
   });
 
   it('configured mode json → a json step recorded accepted', async () => {
@@ -342,9 +376,11 @@ describe('runModelTest — the P7 ladder (#3084)', () => {
         const { transport } = fakeTransport((_req, n) =>
           n === 1 ? ok('{"ok":true}') : { text: '{"char', reasoningSeen: true, finish, receivedBytes: 6 },
         );
-        await expect(runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport, { configuredMode }))).rejects.toBeInstanceOf(
-          ModelTestInconclusiveError,
-        );
+        const err = await runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport, { configuredMode })).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(ModelTestInconclusiveError);
+        expect((err as Error).message).toContain(`finish=${finish}`);
+        expect((err as Error).message).toContain(NO_RERUN);
+        expect((err as Error).message).not.toContain('Run the test again');
       }
     }
   });
@@ -354,7 +390,9 @@ describe('runModelTest — the P7 ladder (#3084)', () => {
       if (n === 1) return ok('{"ok":true}');
       throw new AnalyzerHttpError('openai', 503, 'loading model', 'HTTP 503');
     });
-    await expect(runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport))).rejects.toBeInstanceOf(ModelTestInconclusiveError);
+    const err = await runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ModelTestInconclusiveError);
+    expect((err as Error).message.endsWith('Run the test again.')).toBe(true);
   });
 
   it('an AnalyzerTransportError is a request failure, never an unreachable server: inconclusive on a mode step, a failed control on step 1, no retry (P22)', async () => {
@@ -373,6 +411,7 @@ describe('runModelTest — the P7 ladder (#3084)', () => {
     });
     const stepErr = await runModelTest({ modelId: 'openai:lab::qwen3-30b', scope: 'configured' }, deps(onStep.transport)).catch((e: unknown) => e);
     expect(stepErr).toBeInstanceOf(ModelTestInconclusiveError);
+    expect((stepErr as Error).message.endsWith('Run the test again.')).toBe(true);
     expect((stepErr as Error).message).toContain('Endpoint qwen3-30b request failed before a response (ECONNREFUSED) (APIConnectionError <- TypeError).');
     expect((stepErr as Error).message).not.toMatch(/unreachable|could not be reached/i);
     expect(onStep.calls).toHaveLength(2);
