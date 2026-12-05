@@ -2030,9 +2030,11 @@ describe('AnalysingView — failed-chapter retry', () => {
       expectPausedScreen();
     });
 
-    /* The server's frames for a target that fails again with stage1 on disk: a
-       chapter-failed event, then a final error frame with the record's code
-       (analysis.ts, the failedTargetRecord exit). */
+    /* The server's frames for a target that fails again in Phase 1 (the
+       fixture's phase: 'attribution'): a chapter-failed event, then the
+       rethrown error as a final error frame with the classified code
+       (analysis.ts, the Phase-1 catch that records the failed chapter). The
+       Phase-0 cast re-fail (the failedTargetRecord exit) ends the same way. */
     it('restores the paused snapshot when the retried chapter fails again', async () => {
       const { store } = await clickRetry(paused);
       const { AnalysisError } = await vi.importActual<typeof import('../lib/api')>('../lib/api');
