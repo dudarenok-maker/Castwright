@@ -32,7 +32,9 @@ import type { AnalysisEngine } from '../analyzer/model-id.js';
 
 /** Persistable shape — minimal subset of AnalysisStreamSnapshot.
     Anything ephemeral (heartbeats, log lines, in-flight ETA) is
-    intentionally not persisted because the live SSE re-derives it. */
+    intentionally not persisted because the live SSE re-derives it. The
+    reported model is carried (#5156) so a rebuilt client can name it before
+    the next phase event arrives. */
 export interface AnalysisStateFile {
   manuscriptId: string;
   phaseId: number;
@@ -51,6 +53,13 @@ export interface AnalysisStateFile {
       didn't capture it — guard defaults to "do not prompt" on
       undefined, which is conservative. */
   engine?: AnalysisEngine;
+  /** The last model id a phase event of this run reported (#5156). Written
+      together with `modelPhaseId`, from the last phase event that carried a
+      `model`; both absent when none did. */
+  model?: string;
+  /** The phase `model` was reported for (#5156). Written together with
+      `model`, from the last phase event that carried a `model`. */
+  modelPhaseId?: number;
   /** Discriminator for the in-flight job's shape (plan 32 D1). `'main'`
       is the full-book sticky analysis run (the existing path); `'subset'`
       is a per-chapter retry (POST /:id/analysis/chapters). Optional /

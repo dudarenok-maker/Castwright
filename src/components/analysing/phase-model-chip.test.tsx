@@ -336,3 +336,56 @@ describe('PhaseModelChip', () => {
     });
   });
 });
+
+/* #5156 — while a run is live and the server has not named the model, the
+   chip must not name the saved selection (the next-run pick). */
+describe('PhaseModelChip — unreportedModel (#5156)', () => {
+  const account = { analyzerPhase0Model: null, analyzerPhase1Model: null };
+  const ui = { selectedModel: 'gemini-2.5-flash' };
+
+  it('reads "Starting…" instead of the saved model with unreportedModel="starting"', () => {
+    renderChip(account, { phaseId: 0, state: 'streaming', unreportedModel: 'starting' }, ui);
+    const chip = screen.getByTestId('phase-model-chip-0');
+    expect(chip.textContent).toContain('Starting…');
+    expect(chip.textContent).not.toContain('Gemini 2.5 Flash');
+    /* Exactly the label: no run-label suffix, state suffix unchanged. */
+    expect(chip.textContent).toBe('Starting…· streaming');
+  });
+
+  it('names the server model when one has been reported, even with "starting"', () => {
+    renderChip(
+      account,
+      { phaseId: 0, state: 'streaming', unreportedModel: 'starting', serverModel: 'gemma-4-26b-a4b-it' },
+      ui,
+    );
+    const chip = screen.getByTestId('phase-model-chip-0');
+    expect(chip.textContent).toContain('Gemma 4 26B');
+    expect(chip.textContent).not.toContain('Starting');
+  });
+
+  it('keeps the saved-selection label when the prop is omitted', () => {
+    renderChip(account, { phaseId: 0, state: 'pending' }, ui);
+    const chip = screen.getByTestId('phase-model-chip-0');
+    expect(chip.textContent).toContain('Gemini 2.5 Flash');
+    expect(chip.textContent).not.toContain('Starting');
+  });
+
+  it('reads "Model not reported" instead of the saved model with unreportedModel="not-reported"', () => {
+    renderChip(account, { phaseId: 0, state: 'paused', unreportedModel: 'not-reported' }, ui);
+    const chip = screen.getByTestId('phase-model-chip-0');
+    expect(chip.textContent).not.toContain('Gemini 2.5 Flash');
+    /* Exactly the label: no run-label suffix, state suffix unchanged. */
+    expect(chip.textContent).toBe('Model not reported· paused');
+  });
+
+  it('names the server model when one has been reported, even with "not-reported"', () => {
+    renderChip(
+      account,
+      { phaseId: 0, state: 'paused', unreportedModel: 'not-reported', serverModel: 'gemma-4-26b-a4b-it' },
+      ui,
+    );
+    const chip = screen.getByTestId('phase-model-chip-0');
+    expect(chip.textContent).toContain('Gemma 4 26B');
+    expect(chip.textContent).not.toContain('Model not reported');
+  });
+});

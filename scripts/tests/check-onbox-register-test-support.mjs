@@ -99,7 +99,9 @@ ${body}
 // This compares the TRACKED local live view (`options.trackedLiveViewHtml`)
 // against the PUBLISHED snapshot (`checkLiveView`'s second argument) — NOT
 // the register. The register and its HTML twin are deliberately different
-// documents that only have to agree on structure, not row wording — hashing
+// documents that need not agree word for word (since #3398, though, each row's
+// Owed items, dates and issue/PR numbers must match, checked by
+// `compareRegisterToLiveView` in the default run) — hashing
 // the real committed register against the real committed live view produces
 // a mismatch for nearly every row even in a healthy state (this was checked
 // against this repo's own files while building this check, and is why the

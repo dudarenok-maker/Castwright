@@ -24,6 +24,7 @@ import {
   writeGeminiApiKey,
   getResolvedGeminiApiKey,
   getResolvedGenerationWorkers,
+  getResolvedSidecarUrl,
   getResolvedTtsModelKey,
   isUserSettingsFileCorrupt,
   isUserSettingsFileUnreadable,
@@ -77,6 +78,9 @@ interface UserSettingsResponse extends Omit<UserSettings, 'geminiApiKey' | 'anal
      session engine from this so a fresh box with Qwen installed defaults to
      Qwen, while the stored key stays Kokoro until the user explicitly picks. */
   resolvedTtsModelKey: UserSettings['defaultTtsModelKey'];
+  /* #2639 — the voice engine address in effect (getResolvedSidecarUrl), so the
+     UI can say what a blank `sidecarUrl` means. Read-only, never stored. */
+  resolvedSidecarUrl: string;
   /* Read-only, resolver-derived (#3141 step 2) — see RETIRED_ANALYZER_FIELDS. */
   ollamaUrl: string;
   analyzerPhase0Model: string | null;
@@ -96,6 +100,7 @@ export function envDerived(settings: UserSettings, req: Request): UserSettingsRe
   const rest = { ...settings } as Partial<UserSettings>;
   delete rest.geminiApiKey;
   delete rest.analyzerEndpointKeys; // #3084 — the keys are never returned, only their status
+  delete rest.schemaVersion; // #2639 — the file's own bookkeeping, not part of the API
   const phase0Model = configValue<string>('analyzer.phase0.model');
   const phase1Model = configValue<string>('analyzer.phase1.model');
   return {
@@ -114,6 +119,7 @@ export function envDerived(settings: UserSettings, req: Request): UserSettingsRe
        stored `defaultTtsModelKey` above is left untouched so the Model Manager
        picker shows what's saved and a no-op round-trip can't pollute it. */
     resolvedTtsModelKey: getResolvedTtsModelKey(),
+    resolvedSidecarUrl: getResolvedSidecarUrl(),
     /* #3141 step 2 — resolver-derived, read-only (env > Advanced Settings
        override > registry default). Empty phase-model strings surface as
        null to match the pre-step-2 response shape. */

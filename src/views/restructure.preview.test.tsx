@@ -1,6 +1,6 @@
 /* Plan 286 (OD31) — a restructure of the preview's book clears the preview. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore, Tuple } from '@reduxjs/toolkit';
 import { uiSlice, uiActions } from '../store/ui-slice';
@@ -29,6 +29,7 @@ vi.mock('../store', async () => {
 
 import { RestructureView } from './restructure';
 import { BOOK_READ_TIMEOUT_MS } from '../lib/book-read';
+import { AnalysisError } from '../lib/api';
 import { loadedBookSlice } from '../store/loaded-book-slice';
 import { loadedPair } from '../store/loaded-book-slice.test-helpers';
 
@@ -1041,5 +1042,58 @@ describe('RestructureView — #3967 the edit lock outlives a restructure the sli
     await waitFor(() => expect(apiMock.refreshChapterTitles).toHaveBeenCalled());
     await waitFor(() => expect(locked(store)).toBe(false));
     expect(mark(store)).toBe(0);
+  });
+});
+
+describe('RestructureView - #5145 mismatch refusal names a chapter', () => {
+  const mismatch = (chapterId: number) =>
+    Object.assign(
+      new AnalysisError(
+        `Chapter ${chapterId}'s saved analysis does not match its text. Re-analyse that chapter from the Generate screen to rebuild it.`,
+        'chapter_analysis_mismatch',
+      ),
+      { chapterId },
+    );
+  const refuse = async (err: Error) => {
+    const store = makeStore();
+    store.dispatch(
+      chaptersSlice.actions.hydrateFromBookState({
+        bookId: 'b1',
+        chapters: [
+          { id: 1, title: 'One' },
+          { id: 2, title: 'Two' },
+          { id: 3, title: 'Three', excluded: true },
+        ],
+        completedSlugs: [],
+        characters: [],
+      } as never),
+    );
+    apiMock.refreshChapterTitles.mockRejectedValue(err);
+    render(<Provider store={store}><RestructureView bookId="b1" /></Provider>);
+    fireEvent.click(screen.getByTestId('restructure-refresh-titles'));
+    fireEvent.click(await screen.findByTestId('restructure-confirm-apply'));
+    await waitFor(() => expect(apiMock.refreshChapterTitles).toHaveBeenCalled());
+    return store;
+  };
+
+  it('shows the banner AND puts the gap note on the named chapter', async () => {
+    const err = mismatch(2);
+    const store = await refuse(err);
+    expect((await screen.findAllByText(err.message)).length).toBeGreaterThan(0);
+    expect(store.getState().chapters.analysisGapById).toEqual({ 2: { message: err.message } });
+  });
+
+  it('sets no gap for an excluded chapter, an unknown chapter, or another refusal code', async () => {
+    for (const err of [
+      mismatch(3),
+      mismatch(99),
+      Object.assign(new AnalysisError('Hints are out of sync.', 'hints_out_of_sync'), { chapterId: 2 }),
+    ]) {
+      cleanup();
+      apiMock.refreshChapterTitles.mockReset();
+      const store = await refuse(err);
+      expect((await screen.findAllByText(err.message)).length).toBeGreaterThan(0);
+      expect(store.getState().chapters.analysisGapById ?? {}).toEqual({});
+    }
   });
 });

@@ -10,7 +10,7 @@ import { modelLabel } from '../../lib/model-label';
 import type { AnalysisPhase, DroppedQuotesResponse } from '../../lib/types';
 import { useAppSelector } from '../../store';
 import { selectAnalyzerSplitIsActive } from '../../store/account-slice';
-import { PhaseModelChip, type PhaseChipState } from './phase-model-chip';
+import { PhaseModelChip, type PhaseChipState, type UnreportedModel } from './phase-model-chip';
 import { PhaseModelSwap } from './phase-model-swap';
 
 export type ConnState = 'idle' | 'connecting' | 'streaming' | 'error' | 'done';
@@ -419,6 +419,8 @@ interface PhaseCardProps {
   throttle?: { until: number; model: string; reason: 'rpm' | 'tpm' | 'rpd' | 'retry-after' };
   /** Server-resolved model id per phase, populated from SSE phase events. */
   serverModelByPhase?: Record<number, string>;
+  /** #5156 — forwarded to PhaseModelChip; the view decides whether the run is live. */
+  unreportedModel?: UnreportedModel;
   isLocalAnalyzer: boolean;
   analysisStarted: boolean;
   conn: ConnState;
@@ -455,6 +457,7 @@ export function PhaseCard({
   heartbeat,
   throttle,
   serverModelByPhase,
+  unreportedModel,
   isLocalAnalyzer,
   analysisStarted,
   conn,
@@ -536,6 +539,7 @@ export function PhaseCard({
                 phaseId={p.id as 0 | 1}
                 state={chipState}
                 serverModel={serverModelByPhase?.[p.id]}
+                unreportedModel={unreportedModel}
                 manuscriptId={manuscriptId}
               />
               <PhaseModelSwap

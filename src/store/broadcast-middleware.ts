@@ -226,16 +226,23 @@ function hasBroadcastChannel(): boolean {
 /** Plan 89 C2 — compute the shallow diff between `prev` and `next` (one-level
  *  field comparison). Returns `null` when the two are field-wise equal. The
  *  diff includes every key present in `next` whose value differs by `===`
- *  from `prev`'s value (or that wasn't present in `prev`). Symmetric
- *  deletion (a key that disappeared) isn't modelled — the snapshots are
- *  fixed-shape structs from a typed interface, not freeform maps, so
- *  `undefined` legitimately survives a diff round-trip. */
+ *  from `prev`'s value (or that wasn't present in `prev`). A key present in
+ *  `prev` and absent from `next` (a wholesale replacement that no longer
+ *  carries an optional field, #5156) is sent as `undefined`, so a sibling tab
+ *  that spreads the diff over its copy drops it; `undefined` legitimately
+ *  survives a diff round-trip. */
 function shallowDiff<T extends Record<string, unknown>>(prev: T, next: T): Partial<T> | null {
   let changed = false;
   const out: Partial<T> = {};
   for (const k in next) {
     if (prev[k] !== next[k]) {
       out[k] = next[k];
+      changed = true;
+    }
+  }
+  for (const k in prev) {
+    if (!(k in next) && prev[k] !== undefined) {
+      out[k] = undefined;
       changed = true;
     }
   }

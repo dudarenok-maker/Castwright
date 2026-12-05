@@ -103,6 +103,9 @@ async function seedBook(
   chapters: Array<Record<string, unknown>>,
   /* Saved sentence text(s) for the chapter at state position `i`; defaults to lineFor(i + 1). */
   sentencesFor?: (stateIndex: number) => string | string[],
+  /* True: the cache also holds every chapter's Phase 0a cast, as after a finished run, so a
+     one-chapter subset runs through to its persist instead of stopping at "cast finalisation deferred". */
+  withChapterCast = false,
 ) {
   const title = `Title Flags ${tag}`;
   const manuscriptId = `m_title_flags_${tag}_${Date.now()}`;
@@ -143,7 +146,23 @@ async function seedBook(
       ],
       chapters: chapters.map((c, i) => ({ id: i + 1, title: String(c.title) })),
     },
-    chapters: {},
+    /* As after a finished run, the cached takes are the saved sentences (the subset persist stitches
+       every chapter's cached take, so a chapter without one would leave the file). */
+    chapters: withChapterCast
+      ? Object.fromEntries(
+          chapters.map((_, i) => [i + 1, sentences.filter((s) => s.chapterId === i + 1).map((s) => ({ ...s, confidence: 0.9 }))]),
+        )
+      : {},
+    ...(withChapterCast
+      ? {
+          chapterCast: Object.fromEntries(
+            chapters.map((_, i) => [
+              i + 1,
+              [{ id: 'nova', name: 'Nova', role: 'character', color: '#abc', evidence: [{ quote: 'The plan is set.' }] }],
+            ]),
+          ),
+        }
+      : {}),
   } as never);
   return { manuscriptId, bookId, bookDir };
 }
@@ -339,13 +358,18 @@ describe.each(['main', 'subset'] as const)(
   '#3829 — a %s analysis start is refused on a book whose chapter hints are out of sync with state.json',
   (kind) => {
   /* Both phases get the stub analyzer, so a start that is NOT refused never reaches Ollama. */
-  const start = (app: express.Express, manuscriptId: string, body: Record<string, unknown> = {}) => {
+  const start = (
+    app: express.Express,
+    manuscriptId: string,
+    body: Record<string, unknown> = {},
+    chapterIds: number[] = [1],
+  ) => {
     const g = globalThis as Record<string, unknown>;
     g.__analyzer_device_test_phase0_selection = phase1Selection();
     g.__analyzer_device_test_phase1_selection = phase1Selection();
     return kind === 'main'
       ? request(app).post(`/api/manuscripts/${manuscriptId}/analysis`).send(body)
-      : request(app).post(`/api/manuscripts/${manuscriptId}/analysis/chapters`).send({ chapterIds: [1] });
+      : request(app).post(`/api/manuscripts/${manuscriptId}/analysis/chapters`).send({ chapterIds });
   };
   const analysisApp = async () => {
     const { analysisRouter } = await import('./analysis.js');
@@ -418,6 +442,194 @@ describe.each(['main', 'subset'] as const)(
     expect(res.body.code).toBe('hints_out_of_sync');
     expect(readFileSync(statePath).equals(before)).toBe(true);
     expect(existsSync(join(bookDir, '.audiobook', 'manuscript-hints.json'))).toBe(false);
+  }, 60_000);
+
+  it('a reordered book (saved sentences found in ANOTHER chapter) still answers hints_out_of_sync with the re-parse advice', async () => {
+    const { manuscriptId } = await seedReordered(`reorder-text-${kind}`);
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(manuscriptId);
+    const res = await start(await analysisApp(), manuscriptId);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('hints_out_of_sync');
+    expect(res.body.error).toMatch(/Re-parse it from the book's menu/);
+    expect(res.body).not.toHaveProperty('chapterId');
+  }, 60_000);
+
+  /* #5145 -- chapter 2's saved sentences are in no chapter of the book (own 0, alt 0). */
+  it('a chapter whose saved sentences are in no chapter answers chapter_analysis_mismatch naming it', async () => {
+    const { manuscriptId, bookDir } = await seedBook(
+      `invented-${kind}`,
+      FLAGGED_MANUSCRIPT,
+      [{ title: 'Alpha' }, { title: 'Prologue' }, { title: 'Epilogue' }],
+      (i) => (i === 1 ? ['An invented sentence the model made up entirely.', 'Another invented sentence found in no chapter.'] : lineFor(i + 1)),
+    );
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(manuscriptId);
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const before = readFileSync(statePath);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    let res: Awaited<ReturnType<typeof start>>;
+    let refused: string[];
+    try {
+      res = await start(await analysisApp(), manuscriptId);
+      refused = log.mock.calls.map((c) => String(c[0])).filter((l) => /\] refused /.test(l));
+    } finally {
+      log.mockRestore();
+    }
+    // The refusal log names the code that was answered, not `hints_out_of_sync`.
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toContain('refused chapter_analysis_mismatch');
+    expect(refused[0]).not.toContain('hints_out_of_sync');
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('chapter_analysis_mismatch');
+    expect(res.body.error).toContain('chapter 2 ("Prologue")');
+    // The advice is to re-analyse the named chapter; Start fresh is the heavier alternative, not the only fix.
+    expect(res.body.error).toContain('Re-analyse that chapter from the Generate screen to rebuild it');
+    expect(res.body.error).toContain('Start fresh also rebuilds it');
+    expect(res.body.chapterId).toBe(2);
+    expect(res.body.error).not.toMatch(/Re-parse it/);
+    expect(readFileSync(statePath).equals(before)).toBe(true);
+  }, 60_000);
+
+  /* #5145 owner decision (2026-12-04): re-analysing the mismatched chapter itself replaces the
+     invented sentences, so a SUBSET start that covers every mismatched chapter proceeds. */
+  const seedInvented = (tag: string, invented: number[]) =>
+    seedBook(
+      tag,
+      FLAGGED_MANUSCRIPT,
+      [{ title: 'Alpha' }, { title: 'Prologue' }, { title: 'Epilogue' }],
+      (i) => (invented.includes(i + 1) ? [`Invented sentence number ${i + 1} the model made up entirely.`] : lineFor(i + 1)),
+      true,
+    );
+  const editsOf = (bookDir: string) =>
+    (JSON.parse(readFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), 'utf8')) as {
+      sentences: Array<{ chapterId: number; text: string }>;
+    }).sentences;
+
+  it.runIf(kind === 'subset')('re-analysing the invented chapter itself is accepted', async () => {
+    const { manuscriptId } = await seedInvented(`invented-own-${kind}`, [2]);
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(manuscriptId);
+    const res = await start(await analysisApp(), manuscriptId, {}, [2]);
+    expect(res.body?.code).not.toBe('chapter_analysis_mismatch');
+    expect(res.status).toBe(200);
+  }, 60_000);
+
+  it.runIf(kind === 'subset')('re-analysing a different chapter only is refused, naming the invented one', async () => {
+    const { manuscriptId } = await seedInvented(`invented-other-${kind}`, [2]);
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(manuscriptId);
+    for (const ids of [[1], [3], [1, 3]]) {
+      const res = await start(await analysisApp(), manuscriptId, {}, ids);
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('chapter_analysis_mismatch');
+      expect(res.body.error).toContain('chapter 2 ("Prologue")');
+    }
+  }, 60_000);
+
+  it.runIf(kind === 'subset')('two invented chapters: a request including either is accepted and each re-analysis repairs only its own chapter', async () => {
+    const { manuscriptId, bookDir } = await seedInvented(`invented-two-${kind}`, [2, 3]);
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(manuscriptId);
+    const app = await analysisApp();
+    const textsOf = (id: number) => editsOf(bookDir).filter((s) => s.chapterId === id).map((s) => s.text);
+    const invented = (n: number) => [`Invented sentence number ${n} the model made up entirely.`];
+    // A request including neither is refused, naming the first mismatched chapter.
+    const none = await start(app, manuscriptId, {}, [1]);
+    expect(none.status).toBe(409);
+    expect(none.body.code).toBe('chapter_analysis_mismatch');
+    expect(none.body.chapterId).toBe(2);
+    expect(none.body.error).toContain('chapter 2 ("Prologue")');
+    // One screen sends one chapter: [2] is accepted although chapter 3 is also invented ...
+    const first = await start(app, manuscriptId, {}, [2]);
+    expect(first.body?.code).not.toBe('chapter_analysis_mismatch');
+    expect(first.status).toBe(200);
+    // ... it replaced chapter 2's sentences and left chapter 3's exactly as they were.
+    expect(textsOf(2)).toEqual([lineFor(2)]);
+    expect(textsOf(3)).toEqual(invented(3));
+    removeManuscript(manuscriptId);
+    // Chapter 3 is still named to a request that includes neither it nor a mismatched chapter.
+    for (const ids of [[2], [1]]) {
+      const left = await start(app, manuscriptId, {}, ids);
+      expect(left.status).toBe(409);
+      expect(left.body.chapterId).toBe(3);
+      expect(left.body.error).toContain('chapter 3 ("Epilogue")');
+    }
+    const second = await start(app, manuscriptId, {}, [3]);
+    expect(second.body?.code).not.toBe('chapter_analysis_mismatch');
+    expect(second.status).toBe(200);
+    expect(textsOf(3)).toEqual([lineFor(3)]);
+    // The book pairs again.
+    removeManuscript(manuscriptId);
+    const paired = await start(app, manuscriptId, {}, [1]);
+    expect(paired.body?.code).not.toBe('chapter_analysis_mismatch');
+    expect(paired.status).toBe(200);
+  }, 120_000);
+
+  it.runIf(kind === 'subset')('an invented chapter plus a really shifted one is still hints_out_of_sync when the request covers the invented chapter', async () => {
+    const { manuscriptId } = await seedBook(
+      `invented-shifted-covered-${kind}`,
+      FLAGGED_MANUSCRIPT,
+      [{ title: 'Alpha' }, { title: 'Prologue' }, { title: 'Epilogue' }],
+      (i) => (i === 0 ? 'An invented sentence the model made up entirely.' : lineFor(i === 1 ? 3 : 2)),
+    );
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(manuscriptId);
+    const res = await start(await analysisApp(), manuscriptId, {}, [1, 2, 3]);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('hints_out_of_sync');
+  }, 60_000);
+
+  it.runIf(kind === 'subset')('after re-analysing the invented chapter its saved sentences are the new take only and the book pairs again', async () => {
+    const { manuscriptId, bookDir } = await seedInvented(`invented-e2e-${kind}`, [2]);
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(manuscriptId);
+    const app = await analysisApp();
+    expect(editsOf(bookDir).filter((s) => s.chapterId === 2).map((s) => s.text)).toEqual([
+      'Invented sentence number 2 the model made up entirely.',
+    ]);
+    const first = await start(app, manuscriptId, {}, [2]);
+    expect(first.status).toBe(200);
+    // The stub's grounded take for chapter 2 replaced the invented sentence; it was not merged with it.
+    expect(editsOf(bookDir).filter((s) => s.chapterId === 2).map((s) => s.text)).toEqual([lineFor(2)]);
+    expect(editsOf(bookDir).some((s) => s.text.startsWith('Invented'))).toBe(false);
+    // The verdict is `paired`: a start that was refused before (another chapter's subset) now runs.
+    removeManuscript(manuscriptId);
+    const next = await start(app, manuscriptId, {}, [1]);
+    expect(next.body?.code).not.toBe('chapter_analysis_mismatch');
+    expect(next.status).toBe(200);
+  }, 60_000);
+
+  it('an invented chapter before a really shifted one (chapters 2 and 3 swapped) answers hints_out_of_sync (#5145 review)', async () => {
+    const { manuscriptId, bookDir } = await seedBook(
+      `invented-then-swapped-${kind}`,
+      FLAGGED_MANUSCRIPT,
+      [{ title: 'Alpha' }, { title: 'Prologue' }, { title: 'Epilogue' }],
+      (i) => (i === 0 ? 'An invented sentence the model made up entirely.' : lineFor(i === 1 ? 3 : 2)),
+    );
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(manuscriptId);
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const before = readFileSync(statePath);
+    const res = await start(await analysisApp(), manuscriptId);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('hints_out_of_sync');
+    expect(res.body.error).toMatch(/Re-parse it from the book's menu/);
+    expect(readFileSync(statePath).equals(before)).toBe(true);
+  }, 60_000);
+
+  it.runIf(kind === 'main')('Start fresh on a book with invented saved sentences is not refused (the advice is reachable)', async () => {
+    const { manuscriptId } = await seedBook(
+      `invented-fresh-${kind}`,
+      FLAGGED_MANUSCRIPT,
+      [{ title: 'Alpha' }, { title: 'Prologue' }, { title: 'Epilogue' }],
+      (i) => (i === 1 ? ['An invented sentence the model made up entirely.'] : lineFor(i + 1)),
+    );
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(manuscriptId);
+    const res = await start(await analysisApp(), manuscriptId, { fresh: true });
+    expect(res.body?.code).not.toBe('chapter_analysis_mismatch');
+    expect(res.status).toBe(200);
   }, 60_000);
 
   it.runIf(kind === 'main')('Start fresh on the same reordered book is not refused (count/id only)', async () => {
