@@ -523,7 +523,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
         <ReadOnlyRow
           label="Ollama URL"
           sublabel={
-            'Local Ollama daemon endpoint. The Ollama model tag is whatever you pick above under "Analysis model" — pull it once with `ollama pull <tag>` before first run. Now edited in Advanced Settings.'
+            'Local Ollama daemon endpoint. The Ollama model is the one picked above under "Analysis model", or the server\'s default while that reads Automatic — pull it once with `ollama pull <tag>` before first run. Now edited in Advanced Settings.'
           }
         >
           <AdvancedSettingsValue testId="account-ollama-url" value={account.ollamaUrl} />

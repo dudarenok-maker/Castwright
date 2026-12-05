@@ -1,12 +1,12 @@
 ---
-status: draft
+status: active
 shipped: null
 owner: null
 ---
 
 # Analysis model precedence: "not chosen" becomes a value `defaultAnalysisModel` can hold (#5127)
 
-> Status: draft, revision 4 (design for #5127; four rounds of owner decisions of 2026-12-04 and two adversarial reviews applied; no code yet)
+> Status: active, revision 4 (design for #5127; four rounds of owner decisions of 2026-12-04 and two adversarial reviews applied; being implemented on `fix/server-5127-analysis-model-precedence`, not yet merged)
 > Key files: `server/src/config/ollama-resolved.ts`, `server/src/workspace/user-settings.ts`, `server/src/routes/user-settings.ts`, `server/src/analyzer/index.ts`, `server/src/analyzer/preflight.ts`, `server/src/analyzer/capabilities.ts`, `server/src/analyzer/ollama-tag.ts`, `server/src/config/registry.ts`, `openapi.yaml`, `src/lib/api-types.ts` (generated), `src/lib/models.ts`, `src/lib/account-defaults.ts`, `src/store/ui-slice.ts`, `src/store/account-slice.ts`, `src/store/config-slice.ts`, `src/views/analysing.tsx`, `src/components/model-settings-form.tsx`, `src/components/setup/step-defaults.tsx`, `src/lib/api.ts` (mock), `server/.env.example`
 > URL surface: Admin → Model Manager → Defaults for new books → "Analysis model"; the first-run Defaults step; the analysing view
 > OpenAPI ops: `GET /api/user/settings`, `PUT /api/user/settings`
