@@ -93,6 +93,18 @@ import type { MatchPlan } from '../store/reanalysis-types.js';
 import type { LibraryCharacterRecord } from '../workspace/library-cast-scan.js';
 import type { LinkSeriesReuseOptions } from '../workspace/series-reuse-link.js';
 
+/* #5219 - the budget for the tests that drive whole analysis jobs against real files. It sits on
+   every `describe.each(['main', 'subset'])` block that runs jobs through the harness (A14a + F14,
+   A23, A24, the #4031 identity and mid-run acceptance blocks, I2, R47) and on the P3-1 block, plus
+   the individual tests that carry it as their own argument; a per-test timeout overrides it.
+   Under box load they are slow, not stuck: no single await stalls (traced lock waits peaked at
+   412 ms), the time is spread over many gaps of up to a few seconds, and a job run uses a few
+   hundred ms of CPU over seconds of wall time. Measured 2026-12-05 on a 16-thread box at ~100%
+   CPU (other suites plus three looping runs of this whole file), against the 15 s default that
+   failed them: slowest single test 35,918 ms over ten runs with the timeout raised out of the way,
+   and 47,819 ms (main `P2-1`) over twenty runs with this budget. 90 s is 1.9x the larger. */
+const LOADED_BOX_TIMEOUT_MS = 90_000;
+
 /* Passthrough by default; the harness installs one-shot failures on top. */
 vi.mock('../workspace/state-io.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/state-io.js')>();
@@ -800,7 +812,7 @@ describe('#4031 main job: Phase 0b plans cast identity once', () => {
   });
 
   /* Plan 291 R14 (Task 26): A14 runs through both jobs; the subset's snapshot is its Phase 0a one. */
-  describe.each(['main', 'subset'] as const)('A14a + F14 (%s)', (kind) => {
+  describe.each(['main', 'subset'] as const)('A14a + F14 (%s)', { timeout: LOADED_BOX_TIMEOUT_MS }, (kind) => {
   it('A14a: stopped after the Phase-0b snapshot and never resumed, the cast is only extended', async () => {
     const b = seed([{ ...NARR }, { ...LEAD_WREN }, { ...OLGA }], undefined, BODY16);
     await stopAtPhase1(b, FRESH, undefined, kind);
@@ -1535,7 +1547,7 @@ describe('#4031 main job: cache saves and rolls are additive (Task 19)', () => {
 
   /* Task 27 (R18, carry 5): A23 runs through both jobs; the subset leg reaches the subset's own
      take patch and roll resolver. */
-  describe.each(['main', 'subset'] as const)('A23 (%s)', (kind) => {
+  describe.each(['main', 'subset'] as const)('A23 (%s)', { timeout: LOADED_BOX_TIMEOUT_MS }, (kind) => {
   const go = runJob(kind);
   /* The test bar (carry 8): cast.json, per-character line counts (narrator included), history
      and suggestions at the end of the run. */
@@ -2053,7 +2065,7 @@ describe('#4031 main job: the planned persist (Task 20)', () => {
   });
 
   /* Task 27 (R18): A24 runs through both jobs. */
-  describe.each(['main', 'subset'] as const)('A24 (%s)', (kind) => {
+  describe.each(['main', 'subset'] as const)('A24 (%s)', { timeout: LOADED_BOX_TIMEOUT_MS }, (kind) => {
   it('A24 (route): a drift-refused run writes no suggestions', async () => {
     /* Two fresh rows the dedup will not merge (a diminutive: a suggestion, not a merge),
        and a Phase 1 that attributes almost every line to an unknown id. */
@@ -2252,7 +2264,7 @@ async function runLots(
   return runJob(kind)(b, { roster: rosterRows, speakerId: speakers[0] }, { phase1: lots });
 }
 
-describe.each(['main', 'subset'] as const)('#4031 %s job: identity acceptance (Tasks 22, 26)', (kind) => {
+describe.each(['main', 'subset'] as const)('#4031 %s job: identity acceptance (Tasks 22, 26)', { timeout: LOADED_BOX_TIMEOUT_MS }, (kind) => {
   const go = runJob(kind);
   const orig = {
     retries: process.env.STAGE2_COVERAGE_RETRIES,
@@ -2359,7 +2371,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: identity acceptance (T
     expect(history(b).supersededBy).toEqual({ [FRESH_ID]: PRIOR_ID });
     expect(history(b).supersededByKind).toEqual({ [FRESH_ID]: 'analyzer' });
     expect(readSuggestions(b.bookDir)).toEqual([]);
-  });
+  }, LOADED_BOX_TIMEOUT_MS);
 
   /* R53 (PR #4103 pass 4): a legacy `unknown-male -> lord-vane` entry, written by `main` (the
      bucket gone from the cast) or by this branch's earlier commits (the bucket back and live, so
@@ -2403,7 +2415,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: identity acceptance (T
     await clearAnalysisCache(b.manuscriptId);
     expect(done(await go(b, FRESH))).toBe(true);
     expectSettled('second run');
-  });
+  }, LOADED_BOX_TIMEOUT_MS);
 
   it('A1 (0-line variant): a joined row that gets no lines stays a joined row: this run\'s 0 counts and the analyzer alias', async () => {
     const voice = { qwen: { name: 'wren-voice' } };
@@ -2862,7 +2874,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: identity acceptance (T
 /* ---- Plan 291 Task 23 - mid-run user writes survive a re-analysis (main job) ---- */
 
 /* Task 27: through both jobs (R18). A16 is main-only: see its exemption in the run-start block. */
-describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Tasks 23, 27)', (kind) => {
+describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Tasks 23, 27)', { timeout: LOADED_BOX_TIMEOUT_MS }, (kind) => {
   const go = runJob(kind);
   /* #5232 — a non-fresh main run now replays the saved edits, a user's merge included, so a test that
      means "this run attributes afresh" drops the cached takes and the saved edits first (the F2 M6
@@ -3841,7 +3853,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
       expect((history(b) as { displaced?: Record<string, string> }).displaced?.['unknown-male']).toBe('lord-vane');
       expect(readSuggestions(b.bookDir)).toEqual([]);
     }
-  });
+  }, LOADED_BOX_TIMEOUT_MS);
 
   /* #5232 pass 1: a non-fresh main run replays the saved edits, a user's bucket merge included, so the
      resume gives the merged-away bucket no line. The persist must not add it back as an empty row, or
@@ -3873,7 +3885,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
         expect(resolver.resolve('unknown-male')?.character.id, `pass ${pass}`).toBe('lord-vane');
         expect(readSuggestions(b.bookDir), `pass ${pass}`).toEqual([]);
       }
-    });
+    }, LOADED_BOX_TIMEOUT_MS);
 
   /* #5232 pass 2: a bucket the user merged away comes back line-less on a resume (a non-fresh main run) or a
      Re-analyse of ONE chapter that is not the bucket's (the subset job, which replays the rest). It is not
@@ -4218,7 +4230,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
 
   /* ---- PR #4103 pass 3 P3-1: a merge of the live fold bucket WHILE a run is going ---- */
 
-  describe('P3-1: a mid-run merge of the live bucket never sends that run\'s lines, or a later run\'s, to the merge target', () => {
+  describe('P3-1: a mid-run merge of the live bucket never sends that run\'s lines, or a later run\'s, to the merge target', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
     const body = `${NEUTRAL}\n\nThe Jogger waved.`;
     const jogger = fr('the-jogger', 'The Jogger', { role: 'minor', gender: 'male', evidence: [{ quote: 'The Jogger waved' }] });
     const vaneBook = (): HarnessBook =>
@@ -5253,7 +5265,7 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
      re-mints and ledger) can throw an fs error. It must not skip the retirements or
      state.json - the job would emit `result` over a stale state.json with the plan's
      joins never recorded. */
-  describe.each(['main', 'subset'] as const)('I2 (%s): a cache-patch fault at persist', (kind) => {
+  describe.each(['main', 'subset'] as const)('I2 (%s): a cache-patch fault at persist', { timeout: LOADED_BOX_TIMEOUT_MS }, (kind) => {
     const app = mkApp();
     afterEach(() => {
       castIoSpy.onPersisted = undefined;
@@ -5970,7 +5982,7 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
    analysis-owned. A book first analysed as English keeps "Narrator"; once its
    language is corrected to `ru`, re-analysis re-localises the joined narrator.
    A name the user chose stays. */
-describe.each(['main', 'subset'] as const)('R47: the narrator name on re-analysis (%s job)', (kind) => {
+describe.each(['main', 'subset'] as const)('R47: the narrator name on re-analysis (%s job)', { timeout: LOADED_BOX_TIMEOUT_MS }, (kind) => {
   const books: HarnessBook[] = [];
   const orig = process.env.STAGE2_COVERAGE_RETRIES;
   beforeEach(() => {
