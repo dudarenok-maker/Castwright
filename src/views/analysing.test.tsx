@@ -2054,8 +2054,11 @@ describe('AnalysingView — failed-chapter retry', () => {
       ["the paused prior snapshot was another manuscript's", { ...paused, bookId: 'b2', manuscriptId: 'm2' }],
     ])('clears the snapshot when %s', async (_label, prior) => {
       const { store } = await clickRetry(prior);
+      /* A dropped stream does not finish the book, so only the restore guards
+         (paused, same manuscript) decide between restoring and clearing. */
+      const err = await noResult();
       await act(async () => {
-        resolveSubset?.(result);
+        rejectSubset?.(err);
       });
       expect(store.getState().analysis.activeStream).toBeNull();
     });
