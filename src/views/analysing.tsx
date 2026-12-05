@@ -1396,12 +1396,23 @@ export function AnalysingView({
           return;
         }
         /* The Retry ran on its own (the main run is never running beside it,
-           #3435). Clear the snapshot so the pill drops out; the cast_incomplete
-           auto-resume effect handles its own next-step decisions. */
-        /* The snapshot may belong to another book now: clear it
+           #3435). On a run the user had paused, put that paused snapshot back
+           so the pill and the cards read paused again (#5167) - unless this
+           Retry's result finished the book. Otherwise clear the snapshot so the
+           pill drops out; the cast_incomplete auto-resume effect handles its
+           own next-step decisions. */
+        /* The snapshot may belong to another book now: restore or clear it
            only if it is still this Retry's. */
         if (ownsSnapshot()) {
-          dispatch(analysisActions.clearActiveStream());
+          if (
+            priorSnapshot?.state === 'paused' &&
+            priorSnapshot.manuscriptId === manuscriptId &&
+            !completedRef.current
+          ) {
+            dispatch(analysisActions.setActiveStream(priorSnapshot));
+          } else {
+            dispatch(analysisActions.clearActiveStream());
+          }
         }
       });
   };

@@ -1922,6 +1922,157 @@ describe('AnalysingView — failed-chapter retry', () => {
     },
   );
 
+  /* #5167 — a Retry that ends normally on a run the user had paused restores
+     that paused snapshot. Every other ending keeps the clear. */
+  describe('#5167 — the paused snapshot after a Retry ends', () => {
+    const paused: AnalysisStreamSnapshot = {
+      bookId: 'b1',
+      manuscriptId: 'm1',
+      phaseId: 0,
+      phaseLabel: 'Detecting characters',
+      phaseProgress: 0.5,
+      remainingMs: null,
+      lastTickAt: 1,
+      state: 'paused',
+      kind: 'main',
+    };
+    const result = {
+      bookId: 'b1',
+      manuscriptId: 'm1',
+      title: '',
+      phaseTimings: [],
+      characters: [],
+      chapters: [],
+      sentences: [],
+      libraryMatches: [],
+    } as AnalyseResponse;
+    const noResult = async () => {
+      const { AnalysisError } = await vi.importActual<typeof import('../lib/api')>('../lib/api');
+      return new AnalysisError('Analysis stream ended without a result event.', 'stream_no_result');
+    };
+
+    async function clickRetry(
+      prior: AnalysisStreamSnapshot | null,
+      {
+        onScreen = false,
+        onComplete = () => {},
+      }: { onScreen?: boolean; onComplete?: (dispatch: (a: { type: string }) => void) => void } = {},
+    ) {
+      getBookStateImpl = () => Promise.resolve(makeBookState([44]));
+      const store = configureStore({
+        reducer: { ui: uiSlice.reducer, cast: castSlice.reducer, account: accountSlice.reducer, bookMeta: bookMetaSlice.reducer, analysis: analysisSlice.reducer },
+      });
+      /* A `result` routes to Confirm only on this book's analysing stage. */
+      if (onScreen) store.dispatch(uiActions.openBook({ id: 'b1', status: 'analysing', manuscriptId: 'm1' }));
+      if (prior) store.dispatch(analysisActions.setActiveStream(prior));
+      const completed = vi.fn(() => onComplete(store.dispatch));
+      render(
+        <Provider store={store}>
+          <AnalysingView manuscriptId="m1" bookId="b1" title="the Coalfall Commission" wordCount={2440} onComplete={completed} />
+        </Provider>,
+      );
+      const retryBtn = await screen.findByRole('button', { name: /retry chapter/i });
+      await act(async () => {
+        fireEvent.click(retryBtn);
+      });
+      /* Precondition: the Retry replaced the prior snapshot with its own. */
+      expect(store.getState().analysis.activeStream).toMatchObject({ manuscriptId: 'm1', kind: 'subset', state: 'running' });
+      return { store, completed };
+    }
+
+    function expectPausedScreen() {
+      expect(screen.getByRole('button', { name: /resume analysis/i })).toBeInTheDocument();
+      expect(getPhaseCardChip(0)).toHaveAttribute('data-phase-state', 'paused');
+      for (const chip of screen.getAllByTestId(/^phase-model-chip-/)) {
+        expect(chip).not.toHaveTextContent('streaming');
+      }
+    }
+
+    it('restores the paused snapshot, and the view reads paused, when the subset call resolves', async () => {
+      const { store, completed } = await clickRetry(paused);
+      await act(async () => {
+        resolveSubset?.(result);
+      });
+      expect.soft(store.getState().analysis.activeStream).toEqual(paused);
+      expectPausedScreen();
+      expect(completed).not.toHaveBeenCalled();
+    });
+
+    it('restores the paused snapshot when the Retry ends without a result (gate exit)', async () => {
+      const { store } = await clickRetry(paused);
+      const err = await noResult();
+      await act(async () => {
+        rejectSubset?.(err);
+      });
+      expect.soft(store.getState().analysis.activeStream).toEqual(paused);
+      expectPausedScreen();
+    });
+
+    it('restores the paused snapshot when the retried chapter fails again', async () => {
+      const { store } = await clickRetry(paused);
+      const err = await noResult();
+      await act(async () => {
+        capturedSubsetCall!.opts!.onChapterFailed!({ chapterId: 44, message: 'Attribution broke.', code: 'analyzer-timeout', phase: 'attribution' });
+      });
+      await act(async () => {
+        rejectSubset?.(err);
+      });
+      expect(screen.getByText('Attribution broke.')).toBeInTheDocument();
+      expect.soft(store.getState().analysis.activeStream).toEqual(paused);
+      expectPausedScreen();
+    });
+
+    it.each<[string, AnalysisStreamSnapshot | null]>([
+      ['there was no prior snapshot', null],
+      ['the prior snapshot was halted', { ...paused, state: 'halted', haltCode: 'analyzer-timeout' }],
+      ["the paused prior snapshot was another manuscript's", { ...paused, bookId: 'b2', manuscriptId: 'm2' }],
+    ])('clears the snapshot when %s', async (_label, prior) => {
+      const { store } = await clickRetry(prior);
+      await act(async () => {
+        resolveSubset?.(result);
+      });
+      expect(store.getState().analysis.activeStream).toBeNull();
+    });
+
+    it("leaves another book's snapshot alone when it took the slot during the Retry", async () => {
+      const { store } = await clickRetry(paused);
+      const other: AnalysisStreamSnapshot = { ...paused, bookId: 'b2', manuscriptId: 'm2', state: 'running' };
+      act(() => {
+        store.dispatch(analysisActions.setActiveStream(other));
+      });
+      await act(async () => {
+        resolveSubset?.(result);
+      });
+      expect(store.getState().analysis.activeStream).toEqual(other);
+    });
+
+    it('does not restore when the subset result finished the book', async () => {
+      const { store, completed } = await clickRetry(paused, { onScreen: true });
+      await act(async () => {
+        resolveSubset?.(result);
+      });
+      expect(completed).toHaveBeenCalledTimes(1);
+      expect(store.getState().analysis.activeStream).toBeNull();
+    });
+
+    /* completeRun clears the snapshot before the finally runs, so the finally
+       normally owns nothing. This re-seeds the slot from onComplete, which is
+       what it takes to reach the completed-run guard. */
+    it('does not restore on a finished book even if the slot holds this book again', async () => {
+      const { store, completed } = await clickRetry(paused, {
+        onScreen: true,
+        onComplete: (dispatch) => {
+          dispatch(analysisActions.setActiveStream({ ...paused, state: 'running', kind: 'subset' }));
+        },
+      });
+      await act(async () => {
+        resolveSubset?.(result);
+      });
+      expect(completed).toHaveBeenCalledTimes(1);
+      expect(store.getState().analysis.activeStream).toBeNull();
+    });
+  });
+
   it("A7: a main POST refused with subset_analysis_running restores the pre-POST snapshot, so this device's Retry is not greyed out", async () => {
     const { AnalysisError } = await vi.importActual<typeof import('../lib/api')>('../lib/api');
     const message = 'A chapter retry is running on this book. Wait for it to finish, then resume the analysis.';
