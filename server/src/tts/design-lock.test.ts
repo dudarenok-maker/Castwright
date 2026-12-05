@@ -3,7 +3,8 @@
    The per-book design mutex serializes designs for one book (so two designs of
    the same stable voiceId can't corrupt the sidecar embedding / audition cache)
    while letting different books run in parallel. The busy registry ref-counts
-   analysis (main + subset can coexist) and tracks single design jobs. */
+   analysis (main + subset can coexist) and ref-counts
+   single designs alongside the one bulk flag. */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
@@ -15,7 +16,9 @@ import {
   clearDesignBusy,
   isDesignBusy,
   designBusyKind,
+  isAnyDesignBusy,
   isOtherBookDesignBusy,
+  _singleDesignCountForTests,
   _designChainsSizeForTests,
 } from './design-lock.js';
 
@@ -205,7 +208,49 @@ describe('busy registry', () => {
     markDesignBusy('b');
     expect(designBusyKind('b')).toBe('bulk');
     markDesignBusy('b', 'single');
+    expect(designBusyKind('b')).toBe('bulk');
+    clearDesignBusy('b');
+    expect(designBusyKind('b')).toBeUndefined();
+    expect(isDesignBusy('b')).toBe(false);
+  });
+
+  it('ref-counts single designs: the flag stays until every one has released (#5182)', () => {
+    markDesignBusy('b', 'single');
+    markDesignBusy('b', 'single');
     expect(designBusyKind('b')).toBe('single');
+    clearDesignBusy('b', 'single');
+    expect(designBusyKind('b')).toBe('single');
+    expect(isDesignBusy('b')).toBe(true);
+    clearDesignBusy('b', 'single');
+    expect(designBusyKind('b')).toBeUndefined();
+    expect(isDesignBusy('b')).toBe(false);
+    expect(isAnyDesignBusy()).toBe(false);
+  });
+
+  it('an extra single release at zero stays at zero', () => {
+    markDesignBusy('b', 'bulk'); // keeps the entry alive through the extra release
+    clearDesignBusy('b', 'single');
+    markDesignBusy('b', 'single');
+    expect(_singleDesignCountForTests('b')).toBe(1);
+    clearDesignBusy('b');
+    clearDesignBusy('b', 'single');
+    markDesignBusy('b', 'single');
+    expect(_singleDesignCountForTests('b')).toBe(1);
+  });
+
+  it('releasing one kind leaves the other', () => {
+    markDesignBusy('b', 'bulk');
+    markDesignBusy('b', 'single');
+    clearDesignBusy('b', 'single');
+    expect(designBusyKind('b')).toBe('bulk');
+    markDesignBusy('b', 'single');
+    clearDesignBusy('b', 'bulk');
+    expect(designBusyKind('b')).toBe('single');
+  });
+
+  it('a release with no kind removes every claim', () => {
+    markDesignBusy('b', 'single');
+    markDesignBusy('b', 'single');
     clearDesignBusy('b');
     expect(designBusyKind('b')).toBeUndefined();
     expect(isDesignBusy('b')).toBe(false);

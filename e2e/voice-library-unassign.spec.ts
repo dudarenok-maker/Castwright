@@ -42,13 +42,11 @@ import { waitForRouteReady } from './helpers';
  */
 test.describe.configure({ mode: 'serial' });
 
-/* The voice-library slice is hydrated by exactly one component —
-   `my-voices-section.tsx`'s mount effect on the `#/voices` "My voices" tab
-   (the only `fetchVoiceLibrary()` dispatch in `src/`). The cast view and the
-   profile drawer both READ `voiceLibrary.entries` and never fetch, so the
-   drawer's picker renders empty unless that tab has been visited in this
-   page session. `voice-library.spec.ts` gets this for free from its serial
-   step order; here it has to be explicit. */
+/* The profile drawer fetches the voice library on mount when the slice is
+   idle (#5053), so its picker no longer depends on the `#/voices` "My voices"
+   tab having been visited. `warmVoiceLibrary` is kept so these tests start
+   with the library already loaded: they assert on fixture state, not on the
+   fetch. */
 async function warmVoiceLibrary(page: import('@playwright/test').Page) {
   await page.goto('/#/voices');
   await waitForRouteReady(page);

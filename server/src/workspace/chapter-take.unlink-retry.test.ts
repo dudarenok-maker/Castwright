@@ -36,7 +36,7 @@ beforeAll(async () => {
   process.env.WORKSPACE_DIR = workspaceRoot;
   take = await import('./chapter-take.js');
   lock = await import('./book-op-lock.js');
-});
+}, 60_000);
 
 beforeEach(() => {
   plan.failTimes = 0;

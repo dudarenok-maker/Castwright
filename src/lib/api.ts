@@ -1731,7 +1731,18 @@ async function runMockAnalysis(
   const each = (fn: (o: AnalyseOpts) => void) => subs.forEach(fn);
   if (DEMO_CAPTURE) {
     const p = HOLLOW_TIDE_POSED.analysing;
-    each((o) => o.onPhase?.({ phaseId: p.phaseId, progress: p.phaseProgress, live: p.live }));
+    /* `phaseModels` is the catch-up replay shape (#5156): it names the model of
+       every phase up to `phaseId`, so the already-passed Detecting-characters
+       card reads its model instead of "Starting…" (#5314). */
+    each((o) =>
+      o.onPhase?.({
+        phaseId: p.phaseId,
+        progress: p.phaseProgress,
+        model: p.model,
+        phaseModels: { 0: p.model, 1: p.model },
+        live: p.live,
+      }),
+    );
     // Freeze on the analysing screen: never resolve, never advance.
     return new Promise<never>(() => {});
   }
@@ -5794,6 +5805,10 @@ export async function mockLoadSample(_slug: string): Promise<{ bookId: string }>
       lastWorkedOn: 'Just now',
       coverGradient: ['#3C194F', '#0F0E0D'],
       tags: [],
+      /* Derived from the sample's book state the way scan.ts does, so the card
+         shows the English badge rather than "Language unset" (#5315). */
+      language: bookState.state.language ?? 'en',
+      languageSet: Boolean(bookState.state.language?.trim()),
     };
     MOCK_BOOK_STATES.set(SAMPLE_BOOK_ID, bookState);
   }

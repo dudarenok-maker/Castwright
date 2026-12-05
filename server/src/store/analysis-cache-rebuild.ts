@@ -33,6 +33,9 @@
    pending set, the failure records, `takesPersisted` or `confirmReached`.
    `'replace'` is today's behaviour, for restructure, which renumbers ids.
 
+   #5232 — `onlyChaptersWithTakes` narrows the overlay to the takes the cache already
+   holds (see `RebuildCacheOptions`).
+
    Plan 290 (#3837) — `refreshCacheFromEdits` is the entry point the four
    callers use: while state.json carries the stale-evidence marker
    (`sentencesPredateChapters`), the edits are keyed to an older chapter list,
@@ -46,6 +49,7 @@ import { manuscriptEditsJsonPath } from '../workspace/paths.js';
 import {
   ANALYSIS_CACHE_VERSION,
   clearAnalysisCache,
+  hasCurrentTake,
   loadAnalysisCache,
   mutateAnalysisCache,
   noTextCarryTargets,
@@ -63,6 +67,11 @@ export interface RebuildCacheOptions {
   /** Overlay only: the chapters excluded in state.json, whose prior take is
       kept although the edits do not carry it. */
   excludedChapterIds?: readonly number[];
+  /** Overlay only (#5232): the edits replace only the takes the cache already holds (`hasCurrentTake`: a
+      key that is not pending) and nothing else changes: no chapter gains a take and none is removed. For
+      a book that has not reached Confirm, whose saved edits are an analysis's own rolls and may outlive
+      its cache. Chapters the edits carry that the cache does not hold are left to the run. */
+  onlyChaptersWithTakes?: boolean;
   /** Replace only: a restructure's old chapter id -> new chapter id map. A no-text chapter keeps
       its `[]` take under its new id (#3507); the edits never carry one. */
   carryNoText?: Record<number, number>;
@@ -158,14 +167,25 @@ export async function rebuildCacheFromEdits(
   /* With a remap, the takes are written inside the transform, so the nonce check
      can skip them along with the remap (#3506). */
   const takesInTransform = mode === 'replace' && remap !== undefined;
+  /* #5232 — which takes already exist is known only inside the op (the patch's `chapters` merge runs
+     before the transform), so this mode writes its takes there instead. */
+  const onlyHeld = mode === 'overlay' && opts.onlyChaptersWithTakes === true;
   await mutateAnalysisCache(manuscriptId, {
-    ...(takesInTransform ? {} : { chapters }),
+    ...(takesInTransform || onlyHeld ? {} : { chapters }),
     chaptersMode: mode === 'overlay' ? 'merge' : 'replace',
     ...(mode === 'replace' && opts.carryNoText ? { carryNoText: opts.carryNoText } : {}),
     createIfAbsent: true,
     versionIfCreated: ANALYSIS_CACHE_VERSION,
-    transform:
-      mode === 'overlay'
+    transform: onlyHeld
+      ? (cache) => {
+          const held: Record<number, SentenceOutput[]> = { ...cache.chapters };
+          for (const [key, list] of Object.entries(chapters)) {
+            const id = Number(key);
+            if (hasCurrentTake(cache, id)) held[id] = list;
+          }
+          return { ...cache, chapters: held };
+        }
+      : mode === 'overlay'
         ? (cache) => {
             /* A chapter the edits carry has replaced its prior entry wholesale, so
                a sentence the user deleted (tombstoned) cannot come back. A prior
