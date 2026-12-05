@@ -5149,40 +5149,23 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
         expect(failed?.code).toBe('attribution-ungrounded');
         expect(failed?.phase).toBe('attribution');
         expect(r.cacheChapter1).toEqual(kind === 'subset' ? [PRIOR_TEXT] : undefined);
-        if (kind === 'subset') {
-          expect(r.edits).toBe(r.priorEdits);
-        } else {
-          /* #5197 — the main run now finishes and rewrites the edits file from
-             what it has, which is nothing of the invented take. */
-          for (const invented of INVENTED_TAKE) expect(r.edits).not.toContain(invented);
-        }
+        /* #5197 — both runs now finish and rewrite the edits file from what they
+           have: the subset job's kept take, and nothing of the invented one. */
+        if (kind === 'subset') expect(r.edits).toContain(PRIOR_TEXT);
+        for (const invented of INVENTED_TAKE) expect(r.edits).not.toContain(invented);
       },
       60_000,
     );
 
-    if (kind === 'subset') {
-      it(
-        `${kind} job: the terminal error names the chapter instead of "not in a chapter"`,
-        async () => {
-          const r = await run(kind, INVENTED_TAKE);
-          const terminal = r.events.find((e) => e.kind === 'error');
-          expect(terminal?.code).toBe('attribution-ungrounded');
-          expect(terminal?.message).toContain('chapter "Chapter One"');
-          expect(terminal?.message).not.toMatch(/not in a chapter/i);
-        },
-        60_000,
-      );
-    } else {
-      it(
-        `${kind} job: the run ends with a result, not an error (#5197)`,
-        async () => {
-          const r = await run(kind, INVENTED_TAKE);
-          expect(r.events.some((e) => e.kind === 'result')).toBe(true);
-          expect(r.events.some((e) => e.kind === 'error')).toBe(false);
-        },
-        60_000,
-      );
-    }
+    it(
+      `${kind} job: the run ends with a result, not an error (#5197)`,
+      async () => {
+        const r = await run(kind, INVENTED_TAKE);
+        expect(r.events.some((e) => e.kind === 'result')).toBe(true);
+        expect(r.events.some((e) => e.kind === 'error')).toBe(false);
+      },
+      60_000,
+    );
 
     it(
       `${kind} job (control): a take that is the chapter's own text is saved`,
@@ -10638,6 +10621,72 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
         expect(r.state.analysisProvenance).toBeUndefined();
         expect(r.after.takesPersisted).toBe(false);
         expect(r.after.confirmReached).toBeUndefined();
+      }, 60_000);
+
+      /* #5197 — chapter 3 has no take, and the record says why. */
+      const gapCacheFailedWith = (code: string) => ({
+        ...gapCache(),
+        failedChapterIds: [3],
+        failedChapterErrors: { '3': { code, message: 'm', remediation: 'r', phase: 'attribution' as const } },
+      });
+
+      it('#5197: a Retry reaches Confirm when the only other take-less chapter is attribution-ungrounded', async () => {
+        const book = makeBook('gate-ungrounded', three);
+        await saveAnalysisCache(book.manuscriptId, gapCacheFailedWith('attribution-ungrounded'));
+        const r = await runSubset(book, [2]);
+        expect(endings(r.events)).toEqual(['result']);
+        expect(r.after.confirmReached).toBe(true);
+        expect(r.after.takesPersisted).toBe(true);
+        expect(hasCurrentTake(r.after, 3)).toBe(false);
+        expect(r.after.failedChapterErrors?.['3']?.code).toBe('attribution-ungrounded');
+      }, 60_000);
+
+      it('#5197 control: any other failure record on the take-less chapter still ends resume_required', async () => {
+        const book = makeBook('gate-other-failure', three);
+        await saveAnalysisCache(book.manuscriptId, gapCacheFailedWith('analyzer-timeout'));
+        const r = await runSubset(book, [2]);
+        expect(endings(r.events)).toEqual(['error:resume_required']);
+        expect(r.after.confirmReached).toBeUndefined();
+        expect(r.after.takesPersisted).toBe(false);
+      }, 60_000);
+
+      it('#5197: an ungrounded target is skipped, keeps its prior take, and the subset run carries on to result', async () => {
+        const book = makeBook('gate-skip-ungrounded', three);
+        await saveAnalysisCache(book.manuscriptId, finishedCache(three));
+        let seenJob: AnalysisJob | undefined;
+        const r = await runSubset(book, [1, 2], {
+          stage2: async (id) => ({
+            sentences:
+              id === 1
+                ? takeOf(1, 'The merchant ships of the northern fleet departed under a pale and silent moon.')
+                : takeOf(2, WORDED[2]),
+          }),
+          onEvent: (_ev, job) => {
+            seenJob = job;
+          },
+        });
+        expect(r.stage2Calls).toEqual([1, 2]);
+        expect(r.events.filter((e) => e.kind === 'chapter-failed' && e.chapterId === 1).map((e) => e.code)).toEqual([
+          'attribution-ungrounded',
+        ]);
+        expect(endings(r.events)).toEqual(['result']);
+        expect(r.after.chapters[1]).toEqual(takeOf(1, WORDED[1]));
+        expect(seenJob).toBeDefined();
+        expect(seenJob?.failingPhase).toBeUndefined();
+      }, 60_000);
+
+      it('#5197 control: any other Phase-1 failure still halts the subset run', async () => {
+        const book = makeBook('gate-other-throw', three);
+        await saveAnalysisCache(book.manuscriptId, finishedCache(three));
+        const r = await runSubset(book, [1, 2], {
+          stage2: async (id) => {
+            if (id === 1) throw new Error('boom');
+            return { sentences: takeOf(2, WORDED[2]) };
+          },
+        });
+        expect(endings(r.events)).toHaveLength(1);
+        expect(endings(r.events)[0]).toMatch(/^error:/);
+        expect(r.stage2Calls).toEqual([1]);
       }, 60_000);
 
       it('hint snapshot: a mid-run Exclude is ignored by S14', async () => {

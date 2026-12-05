@@ -3959,14 +3959,6 @@ export function noteReasoningOverflow(
   return true;
 }
 
-/** The chapter the terminal failure names: for an ungrounded take (#5145), the one the error
-    carries (it wins over a swallowed overflow noted for another chapter); otherwise the
-    reasoning overflow's (kept on the job). */
-export function terminalFailureChapter(job: AnalysisJob, err: unknown): { id: number; title?: string } | undefined {
-  if (err instanceof UngroundedAttributionError) return err.chapter;
-  return job.reasoningOverflowChapter;
-}
-
 /** #3084 P20 — the chapter pools' dispatch check. A job marked by a reasoning
     overflow starts no further chapter: this rethrows the recorded overflow, so
     the pool ends through the same terminal handler (classifyAnalysisFailure →
@@ -9329,7 +9321,7 @@ async function runMainAnalyzerJobBody(
       detail,
       fixes,
     } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
-      chapter: terminalFailureChapter(job, e),
+      chapter: job.reasoningOverflowChapter,
     });
     /* #3084 F7 — `fixes` travels on the SSE `error` event ONLY. `endJob`'s
        #3004 last-outcome record deliberately stays code+message (nothing on the
@@ -10600,6 +10592,14 @@ async function runSubsetAnalyzerJobBody(
          reaches this job's terminal catch, as a rethrown overflow does. */
       throwIfReasoningOverflowed(job);
       const ch = toRun[idx];
+      const sendChapterProgress = () =>
+        send({
+          kind: 'phase',
+          phaseId: 1,
+          progress: 0.02 + 0.93 * ((idx + 1) / toRun.length),
+          label: PHASES[1].label,
+          model: phase1ModelId,
+        });
       log(1, `Chapter ${ch.id} — ${ch.title}: attributing sentences via ${phase1AnalyzerLabel}…`);
       /* #528 — use the same resilient runner as the main route: coverage guard
          + large-chapter chunking. The subset (Re-analyse) path previously made
@@ -10686,7 +10686,8 @@ async function runSubsetAnalyzerJobBody(
         }));
       } catch (err) {
         /* #3084 P20/F7 — mark the job with the chapter that was calling the
-           model, then rethrow: the subset route has no other catch, so this
+           model, then rethrow (all but an ungrounded take, #5197, which is
+           skipped below): the subset route has no other catch, so this
            reaches the terminal classifyAnalysisFailure call the same way an
            un-marked throw always has. noteReasoningOverflow is a no-op (and
            the chapter is not recorded) for any other error. */
@@ -10697,7 +10698,9 @@ async function runSubsetAnalyzerJobBody(
            user pausing, not a failure of the chapter. The terminal failure names
            the model that made this call. */
         if (!(err instanceof AnalysisAbortedError)) {
-          job.failingPhase ??= 1;
+          /* #5197 — a skipped ungrounded chapter is not what the run ends on, so
+             it must not choose the model a later terminal failure names. */
+          if (!(err instanceof UngroundedAttributionError)) job.failingPhase ??= 1;
           const classified = classifyAnalysisFailure(err, phase1AnalyzerLabel, {
             chapter: { id: ch.id, title: ch.title },
           });
@@ -10712,6 +10715,16 @@ async function runSubsetAnalyzerJobBody(
             remediation: attributionRecord.remediation,
             phase: attributionRecord.phase,
           });
+        }
+        /* #5197 — skip and continue: no take is written, so the chapter keeps
+           whatever it had. */
+        if (err instanceof UngroundedAttributionError) {
+          log(
+            1,
+            `Chapter ${ch.id} — ⚠ the analysis returned text that is not in this chapter; nothing was saved and the chapter was flagged for retry.`,
+          );
+          sendChapterProgress();
+          continue;
         }
         throw err;
       }
@@ -10848,13 +10861,7 @@ async function runSubsetAnalyzerJobBody(
         }
       }
       log(1, `Chapter ${ch.id} done — ${chapterSentences.length.toLocaleString()} sentences.`);
-      send({
-        kind: 'phase',
-        phaseId: 1,
-        progress: 0.02 + 0.93 * ((idx + 1) / toRun.length),
-        label: PHASES[1].label,
-        model: phase1ModelId,
-      });
+      sendChapterProgress();
     }
 
     /* #3084 P20 — the per-chapter dispatch check only fires when a chapter is
@@ -10877,10 +10884,19 @@ async function runSubsetAnalyzerJobBody(
        stale roster. The targets' takes, the per-chapter roll and the interim
        cast.json overlay stay; the next authoritative persist supersedes them.
        A book past Confirm always passes (O2): decision F never demotes it, so
-       its unfinished chapters stay Generate-view rows with Re-analyse. */
+       its unfinished chapters stay Generate-view rows with Re-analyse.
+       #5197 (owner decision, skip and continue): an `attribution-ungrounded`
+       chapter does not hold the book back from Confirm; every other take-less
+       chapter still does. */
     if (!bookReachedConfirm) {
       const targetIds = new Set(toRun.map((c) => c.id));
-      const missing = hints.filter((h) => !h.excluded && !targetIds.has(h.id) && !hasCurrentTake(cache, h.id));
+      const missing = hints.filter(
+        (h) =>
+          !h.excluded &&
+          !targetIds.has(h.id) &&
+          !hasCurrentTake(cache, h.id) &&
+          cache.failedChapterErrors?.[String(h.id)]?.code !== 'attribution-ungrounded',
+      );
       if (missing.length > 0) {
         log(
           1,
@@ -11507,7 +11523,7 @@ async function runSubsetAnalyzerJobBody(
       detail,
       fixes,
     } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
-      chapter: terminalFailureChapter(job, e),
+      chapter: job.reasoningOverflowChapter,
     });
     console.error('[analysis-subset] failed', {
       manuscriptId,
