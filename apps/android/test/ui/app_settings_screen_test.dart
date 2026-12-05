@@ -2,6 +2,7 @@ import 'package:castwright/src/data/companion_runtime.dart';
 import 'package:castwright/src/data/file_store.dart';
 import 'package:castwright/src/demo/demo_runtime.dart';
 import 'package:castwright/src/domain/paired_server.dart';
+import 'package:castwright/src/domain/skip_behavior.dart';
 import 'package:castwright/src/ui/app_settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,11 @@ const _server = PairedServer(
 
 const _streamSwitch = Key('stream-over-lan');
 const _autoDeleteSwitch = Key('auto-delete-finished');
+const _skipChapterSwitch = Key('skip-chapter-mode');
+
+// The un-metered Wi-Fi switch carries no Key; locate it by its title.
+final _unmeteredSwitch =
+    find.widgetWithText(SwitchListTile, 'Only on un-metered Wi-Fi');
 
 /// Enlarge the test surface so lazy-ListView tiles below the fold mount.
 void _bigSurface(WidgetTester tester) {
@@ -36,6 +42,9 @@ Future<CompanionRuntime> _pumpSettings(WidgetTester tester) async {
 
 bool _switchValue(WidgetTester tester, [Key key = _streamSwitch]) =>
     tester.widget<SwitchListTile>(find.byKey(key)).value;
+
+bool _unmeteredValue(WidgetTester tester) =>
+    tester.widget<SwitchListTile>(_unmeteredSwitch).value;
 
 void main() {
   testWidgets('Sync & downloads shows the Stream over LAN switch, off by default',
@@ -139,5 +148,103 @@ void main() {
     expect(rt.settings.autoSyncOnReconnect, before.autoSyncOnReconnect);
     expect(rt.settings.autoDownloadInProgress, before.autoDownloadInProgress);
     expect(rt.settings.streamOverLan, before.streamOverLan);
+  });
+
+  testWidgets('Playback shows Skip buttons change chapter, off (seek) by default',
+      (tester) async {
+    final rt = await _pumpSettings(tester);
+
+    expect(find.byKey(_skipChapterSwitch), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(_skipChapterSwitch),
+            matching: find.text('Skip buttons change chapter')),
+        findsOneWidget);
+    expect(rt.settings.skipButtonBehavior, SkipButtonBehavior.seek);
+    expect(_switchValue(tester, _skipChapterSwitch), isFalse);
+  });
+
+  testWidgets('tapping skip-chapter switches to chapter, persists it, and back to seek',
+      (tester) async {
+    final rt = await _pumpSettings(tester);
+
+    await tester.tap(find.byKey(_skipChapterSwitch));
+    await tester.pumpAndSettle();
+
+    expect(rt.settings.skipButtonBehavior, SkipButtonBehavior.chapter);
+    expect(_switchValue(tester, _skipChapterSwitch), isTrue);
+    expect((await rt.settingsStore.load()).skipButtonBehavior,
+        SkipButtonBehavior.chapter);
+
+    await tester.tap(find.byKey(_skipChapterSwitch));
+    await tester.pumpAndSettle();
+
+    expect(rt.settings.skipButtonBehavior, SkipButtonBehavior.seek);
+    expect(_switchValue(tester, _skipChapterSwitch), isFalse);
+    expect((await rt.settingsStore.load()).skipButtonBehavior,
+        SkipButtonBehavior.seek);
+  });
+
+  testWidgets('flipping skip-chapter leaves the neighbouring settings untouched',
+      (tester) async {
+    final rt = await _pumpSettings(tester);
+    final before = rt.settings;
+
+    await tester.tap(find.byKey(_skipChapterSwitch));
+    await tester.pumpAndSettle();
+
+    expect(rt.settings.skipForwardSeconds, before.skipForwardSeconds);
+    expect(rt.settings.skipBackwardSeconds, before.skipBackwardSeconds);
+    expect(rt.settings.unmeteredWifiOnly, before.unmeteredWifiOnly);
+    expect(rt.settings.autoSyncOnReconnect, before.autoSyncOnReconnect);
+    expect(rt.settings.streamOverLan, before.streamOverLan);
+    expect(rt.settings.autoDeleteFinished, before.autoDeleteFinished);
+  });
+
+  testWidgets('Sync & downloads shows Only on un-metered Wi-Fi, on by default',
+      (tester) async {
+    final rt = await _pumpSettings(tester);
+
+    expect(_unmeteredSwitch, findsOneWidget);
+    expect(rt.settings.unmeteredWifiOnly, isTrue);
+    expect(_unmeteredValue(tester), isTrue);
+
+    final y = tester.getTopLeft(_unmeteredSwitch).dy;
+    expect(y, greaterThan(tester.getTopLeft(find.text('Sync & downloads')).dy));
+    expect(y, lessThan(tester.getTopLeft(find.text('Paired since')).dy));
+  });
+
+  testWidgets('tapping un-metered Wi-Fi turns it off, persists it, and on again',
+      (tester) async {
+    final rt = await _pumpSettings(tester);
+
+    await tester.tap(_unmeteredSwitch);
+    await tester.pumpAndSettle();
+
+    expect(rt.settings.unmeteredWifiOnly, isFalse);
+    expect(_unmeteredValue(tester), isFalse);
+    expect((await rt.settingsStore.load()).unmeteredWifiOnly, isFalse);
+
+    await tester.tap(_unmeteredSwitch);
+    await tester.pumpAndSettle();
+
+    expect(rt.settings.unmeteredWifiOnly, isTrue);
+    expect(_unmeteredValue(tester), isTrue);
+    expect((await rt.settingsStore.load()).unmeteredWifiOnly, isTrue);
+  });
+
+  testWidgets('flipping un-metered Wi-Fi leaves the neighbouring settings untouched',
+      (tester) async {
+    final rt = await _pumpSettings(tester);
+    final before = rt.settings;
+
+    await tester.tap(_unmeteredSwitch);
+    await tester.pumpAndSettle();
+
+    expect(rt.settings.skipButtonBehavior, before.skipButtonBehavior);
+    expect(rt.settings.autoSyncOnReconnect, before.autoSyncOnReconnect);
+    expect(rt.settings.autoDownloadInProgress, before.autoDownloadInProgress);
+    expect(rt.settings.streamOverLan, before.streamOverLan);
+    expect(rt.settings.autoDeleteFinished, before.autoDeleteFinished);
   });
 }
