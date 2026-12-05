@@ -1,0 +1,34 @@
+/* Voice-library thunks.
+ *
+ * #5269, owner decision (a): a hydrate never reverts a pin whose `PUT` is
+ * unacknowledged. Operator clarification of the same decision: the pin never
+ * flickers off, which includes a `GET` issued before the click and answered
+ * after the `PUT` settled. So a settle does not drop the pending entry: it is
+ * kept, stamped, until a hydrate whose `GET` was issued after that settle is
+ * applied (see `hydrate` in voices-slice.ts). */
+
+import type { AppDispatch, RootState } from './index';
+import { voicesActions } from './voices-slice';
+import { nextVoicesStamp } from './voices-stamp';
+import { api } from '../lib/api';
+
+/* `key` is the voice's `familyKey ?? id`. Never rejects. */
+export function setVoicePinned(key: string, next: boolean) {
+  return async (dispatch: AppDispatch, getState: () => RootState): Promise<void> => {
+    const seq = nextVoicesStamp();
+    dispatch(voicesActions.setPinned({ voiceId: key, pinned: next }));
+    dispatch(voicesActions.pinPending({ voiceId: key, pinned: next, seq }));
+    try {
+      await api.setVoicePin(key, next);
+      /* Stamped after the await, so it orders after every GET issued before
+         the PUT was acknowledged. */
+      dispatch(voicesActions.pinSettled({ voiceId: key, seq, stamp: nextVoicesStamp() }));
+    } catch (err) {
+      console.error('[voices] pin failed', err);
+      /* A failed older request must not undo a newer request's flip. */
+      const latest = getState().voices.pendingPins[key]?.seq === seq;
+      dispatch(voicesActions.pinDropped({ voiceId: key, seq }));
+      if (latest) dispatch(voicesActions.setPinned({ voiceId: key, pinned: !next }));
+    }
+  };
+}

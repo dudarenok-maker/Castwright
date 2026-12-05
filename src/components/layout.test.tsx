@@ -80,6 +80,7 @@ vi.mock('../lib/api', async (importOriginal) => {
       getLibrary: vi.fn(async () => ({ authors: [] })),
       getVoices: vi.fn(async () => ({ voices: [], dropped: [] })),
       getBaseVoices: vi.fn(async () => ({ voices: [] })),
+      setVoicePin: vi.fn(async () => {}),
       /* Account fetch (createAsyncThunk wraps this) — resolve to minimal
          UserSettings so the slice's hydrate doesn't reject. */
       getUserSettings: vi.fn(async () => ({})),
@@ -299,6 +300,7 @@ vi.mock('../store/prosody-thunk', () => ({
 
 import { Layout, _resetRevisionsErrorToastedForTests, _resetRevisionPollWarningsForTests, type LayoutContext } from './layout';
 import { api, ApiError } from '../lib/api';
+import { setVoicePinned } from '../store/voices-thunks';
 import { uiActions } from '../store/ui-slice';
 import { repairFetch, __resetRepairEpochForTest } from '../lib/repair-epoch';
 import { revisionsActions } from '../store/revisions-slice';
@@ -2306,6 +2308,92 @@ describe('Layout — voices re-hydrate as generation renders chapters', () => {
     await waitFor(() => {
       expect(getVoices.mock.calls.length).toBeGreaterThan(callsAfterFirstChapter);
     });
+  });
+
+  /* #5269 — the real seam for the pin overlay: the effect must stamp each GET
+     when it is ISSUED, so one issued before the click and answered after the
+     PUT settled cannot revert the pin. */
+  it('keeps a pin when a GET issued before the click is answered after the PUT settled', async () => {
+    getBookStateMock.mockResolvedValue(bookStateFor('b1', null));
+    const v1 = {
+      id: 'v1',
+      character: 'Eliza',
+      bookTitle: 'Book b1',
+      bookId: 'b1',
+      attributes: [],
+      gradient: ['#111111', '#222222'],
+      usedIn: 1,
+      source: 'library',
+      ttsVoice: { provider: 'coqui', name: 'v1', description: '' },
+    } as unknown as Voice;
+    const unpinned = (extra: Voice[] = []) =>
+      ({ voices: [{ ...v1 }, ...extra], dropped: [] }) as never;
+    const getVoices = vi.mocked(api.getVoices);
+    getVoices.mockImplementation(async () => unpinned());
+    try {
+      const store = makeStore();
+      store.dispatch(uiActions.openBook({ id: 'b1', status: 'cast_pending' }));
+      render(
+        <Provider store={store}>
+          <MemoryRouter initialEntries={['/books/b1/cast']}>
+            <Routes>
+              <Route path="/books/:bookId/cast" element={<Layout />} />
+            </Routes>
+          </MemoryRouter>
+        </Provider>,
+      );
+      const ids = () => store.getState().voices.voices.map((v) => v.id);
+      const pin = () => store.getState().voices.voices.find((v) => v.id === 'v1')?.pinned;
+      await waitFor(() => expect(ids()).toContain('v1'));
+
+      let answer!: () => void;
+      const held = new Promise<never>((resolve) => {
+        /* `late` marks the held response so its application is observable. */
+        answer = () => resolve(unpinned([{ ...v1, id: 'late' }]));
+      });
+      getVoices.mockImplementation(() => held);
+      const callsBefore = getVoices.mock.calls.length;
+      act(() => {
+        store.dispatch(
+          chaptersSlice.actions.setActiveStream({
+            streamKey: 'b1::1',
+            bookId: 'b1',
+            chapterId: 1,
+            modelKey: 'qwen3-tts-0.6b',
+            done: 1,
+            total: 5,
+            inProgress: 1,
+            lastTickAt: null,
+            halted: false,
+          }),
+        );
+      });
+      await waitFor(() => expect(getVoices.mock.calls.length).toBeGreaterThan(callsBefore));
+
+      await act(async () => {
+        await (store.dispatch as unknown as (a: unknown) => Promise<void>)(
+          setVoicePinned('v1', true),
+        );
+      });
+      expect(store.getState().voices.pendingPins.v1?.settledAt).toEqual(expect.any(Number));
+
+      await act(async () => answer());
+      await waitFor(() => expect(ids()).toContain('late'));
+      expect(pin()).toBe(true);
+
+      /* A GET issued after the settle is authoritative again. */
+      getVoices.mockImplementation(async () => unpinned());
+      act(() => {
+        store.dispatch(
+          chaptersSlice.actions.updateActiveStreamProgress({ streamKey: 'b1::1', done: 2 }),
+        );
+      });
+      await waitFor(() => expect(ids()).not.toContain('late'));
+      expect(pin()).toBeUndefined();
+      expect(store.getState().voices.pendingPins).toEqual({});
+    } finally {
+      getVoices.mockImplementation(async () => ({ voices: [], dropped: [] }) as never);
+    }
   });
 });
 

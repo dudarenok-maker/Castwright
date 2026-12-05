@@ -50,6 +50,7 @@ import { chapterHoldsAudio } from '../store/chapter-holds-audio';
 import { selectUndesignedQwenCharacters } from '../store/voice-readiness-selectors';
 import { libraryActions, findSeriesBookIds } from '../store/library-slice';
 import { voicesActions } from '../store/voices-slice';
+import { nextVoicesStamp } from '../store/voices-stamp';
 import { changeLogActions } from '../store/change-log-slice';
 import { bookMetaActions } from '../store/book-meta-slice';
 import { notificationsActions } from '../store/notifications-slice';
@@ -838,10 +839,11 @@ export function Layout() {
   );
   useEffect(() => {
     let cancelled = false;
+    const issuedAt = nextVoicesStamp();
     api
       .getVoices({ currentBookId: bookId ?? undefined, engine: ttsEngine })
       .then((res) => {
-        if (!cancelled) dispatch(voicesActions.hydrate(res));
+        if (!cancelled) dispatch(voicesActions.hydrate(res, issuedAt));
       })
       .catch((err) => {
         console.error('[voices] hydrate failed', err);
