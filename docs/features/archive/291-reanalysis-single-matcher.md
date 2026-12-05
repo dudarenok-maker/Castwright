@@ -1987,8 +1987,11 @@ this archive commit); the PR link is the durable pointer to the merge.
   Three limits (#5290 pass 1). (1) The replay speaks the saved edits' ids, so a fold bucket the user merged away
   (R53) comes back in the roster with no line; `persistPlannedCast` does not add a catch-all bucket the user merged
   away (its `supersededBy` record names it) that the run's sentences give no line, so no empty row appears and R56's
-  render-only record is not displaced. That holds when stage 1 names the bucket too: the run's own untouched Phase-0b
-  placeholder of it does not count as the cast holding it, and the overlay's run-owned drop removes it. A bucket the run
+  render-only record is not displaced. That holds when stage 1 names the bucket too: the plan snapshots (the main job's Phase 0b, the subset job's
+  Phase-0a ones) write no placeholder of such a bucket (`mergedAwayBuckets`, the same predicate the persist uses), so a run
+  stopped after its snapshot leaves none for the next job to carry as another run's row (invariant 6 stays as it is). A
+  merge that lands after the snapshot leaves the run's own untouched placeholder, which does not count as the cast
+  holding it, and the overlay's run-owned drop removes it. A bucket the run
   does give lines is added as before, and so is a line-less first-run fold bucket (R4). (2) A chapter the user emptied
   loses its cache key in the
   overlay, so a non-fresh main run re-attributes it (one model call, the sentences come back); the subset job keeps it

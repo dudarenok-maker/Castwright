@@ -3948,6 +3948,77 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
       expect(done(events)).toBe(true);
       expectMergeKept(b, 'unknown-female', 'lady-vane', kind);
     });
+
+    /* #5232 pass 3: a run stopped after its plan snapshot must not leave a merged-away bucket behind either.
+       The snapshot (the main job's Phase 0b, the subset job's Phase-0a snapshots) skips the bucket, so no run
+       owns a placeholder of it for the next job to carry as another run's row (invariant 6 keeps that one).
+       Both legs below are job-independent drivers, so they run once. */
+    if (kind === 'main') {
+      /** A subset run on `chapterIds` (with the cache the last run left), stopped at its first Phase-1 call or run to the end. */
+      const subsetOn = async (b: HarnessBook, fresh: { roster: CharacterOutput[]; speakerId: string }, chapterIds: number[], stop: boolean): Promise<void> => {
+        const rec = getManuscript(b.manuscriptId)!;
+        const { job, events } = mkJob(b.manuscriptId, b.bookDir, 'subset');
+        if (stop)
+          setPhase1Hook(async () => {
+            job.controller.abort();
+            throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+          });
+        await runSubsetAnalyzerJob(
+          job,
+          rec as never,
+          sel(phase0(fresh.roster), 'phase0-model'),
+          sel(onlyAnna, 'phase1-model'),
+          rec.chapterHints.filter((h) => chapterIds.includes(h.id)),
+          true,
+        );
+        setPhase1Hook(undefined);
+        expect(done(events), `subset ${chapterIds} stop=${stop}`).toBe(!stop);
+        if (!stop) expect(errCode(events)).toBeUndefined();
+      };
+      const emptyChapter = async (b: HarnessBook, chapterId: number): Promise<void> => {
+        const sentences = readEdits(b.bookDir).filter((s) => s.chapterId !== chapterId);
+        expect((await request(app).put(`/api/books/${b.bookId}/state`).send({ slice: 'manuscript', patch: { sentences } })).status).toBe(200);
+      };
+      const mergedStage1Book = async (): Promise<{ b: HarnessBook; S1: { roster: CharacterOutput[]; speakerId: string } }> => {
+        const b = seed([{ ...NARR }, pr('anna', 'Anna'), pr('lord-vane', 'Lord Vane', { voiceState: 'locked' })], undefined, body);
+        const S1 = { roster: [NARR, fr('anna', 'Anna'), fr('unknown-male', 'Unknown male', { role: 'minor', gender: 'male' })], speakerId: 'anna' };
+        const first = phase1Script((ch) => (ch === 3 ? ['unknown-male', 'unknown-male', 'unknown-male'] : ['anna', 'anna', 'anna']));
+        expect(done(await run(b.manuscriptId, b.bookDir, 'main', S1, { phase1: first }))).toBe(true);
+        expect((await mergeRoute(b, 'unknown-male', 'lord-vane')).status).toBe(200);
+        expect(history(b).supersededBy).toEqual({ 'unknown-male': 'lord-vane' });
+        return { b, S1 };
+      };
+      const mainResume = async (b: HarnessBook, S1: { roster: CharacterOutput[]; speakerId: string }): Promise<void> => {
+        const events = await run(b.manuscriptId, b.bookDir, 'main', S1, { seedCache: false, phase1: onlyAnna });
+        expect(errCode(events)).toBeUndefined();
+        expect(done(events)).toBe(true);
+      };
+
+      it('a Re-analyse of one chapter stopped after its snapshot, then run to the end, then a main resume: no bucket row, the merge record kept', async () => {
+        const { b, S1 } = await mergedStage1Book();
+        await subsetOn(b, S1, [1], true);
+        /* The snapshot itself wrote no bucket row. */
+        expect(ids(readCast(b.bookDir)).sort(), 'after the stopped subset').toEqual(['anna', 'lord-vane', 'narrator']);
+        await subsetOn(b, S1, [1], false);
+        expectMergeKept(b, 'unknown-male', 'lord-vane', 'subset completed');
+        await mainResume(b, S1);
+        expectMergeKept(b, 'unknown-male', 'lord-vane', 'main resume');
+      });
+
+      it("a main run stopped after its snapshot, a subset Retry of its chapter, then a main resume: no bucket row, the merge record kept", async () => {
+        const { b, S1 } = await mergedStage1Book();
+        await emptyChapter(b, 2);
+        setPhase1Hook(abortAtFirstPhase1());
+        const stopped = await run(b.manuscriptId, b.bookDir, 'main', S1, { seedCache: false, phase1: onlyAnna });
+        setPhase1Hook(undefined);
+        expect(done(stopped)).toBe(false);
+        expect(ids(readCast(b.bookDir)).sort(), 'after the stopped main run').toEqual(['anna', 'lord-vane', 'narrator']);
+        await subsetOn(b, S1, [2], false);
+        expectMergeKept(b, 'unknown-male', 'lord-vane', 'subset Retry');
+        await mainResume(b, S1);
+        expectMergeKept(b, 'unknown-male', 'lord-vane', 'main resume');
+      });
+    }
   });
 
   /* #5232 pass 1: an ordinary (non-bucket) character merge replays cleanly on a non-fresh main run. */

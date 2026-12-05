@@ -344,6 +344,31 @@ export async function materialisePriorAtRunStart(a: {
   });
 }
 
+/** The catch-all buckets (`unknown-male` / `unknown-female`) the user merged away: R56's render-only
+    `supersededBy` record names one, and the cast holds no row of it. A row of it that is this run's own
+    untouched placeholder (`run-owned`, fingerprint unchanged) does not count as held. The ONE predicate
+    behind both the plan snapshot (which writes no placeholder of such a bucket, so a stopped run leaves
+    none for the next job to carry) and the persist (which adds one only when the run's sentences give it a
+    line). The `degraded` check is defensive: a degraded read already carries an empty `supersededBy`. */
+function mergedAwayBuckets(
+  current: ReadonlyArray<{ id: string } & Record<string, unknown>>,
+  historyRead: Awaited<ReturnType<typeof loadCastIdHistoryWithStatus>>,
+  ledger: RunAddedLedger,
+): Set<string> {
+  const ownPlaceholder = (row: (typeof current)[number]): boolean => {
+    const entry = ledger[row.id];
+    return entry?.state === 'run-owned' && userOwnedFingerprint(row) === entry.fp;
+  };
+  return new Set(
+    [MALE_BUCKET_ID, FEMALE_BUCKET_ID].filter(
+      (id) =>
+        historyRead.status !== 'degraded' &&
+        Object.hasOwn(historyRead.history.supersededBy, id) &&
+        !current.some((r) => r.id === id && !ownPlaceholder(r)),
+    ),
+  );
+}
+
 /** An interim snapshot. Under the cast lock: re-read cast.json and the history
     -> re-reserve against that cast and re-mint any `new` id that went live on
     disk since the plan was made (item 12) -> overlay (`snapshot`) -> write
@@ -374,9 +399,11 @@ export async function writePlanSnapshot<C extends { id: string }>(a: {
     const current = await readCurrentCast(a.bookDir);
     const historyRead = await loadCastIdHistoryWithStatus(a.bookDir);
     const history = toMatchHistory(historyRead);
+    /* #5232: no placeholder of a bucket the user merged away (see `mergedAwayBuckets`). */
+    const mergedBuckets = mergedAwayBuckets(current, historyRead, a.ledger);
     const re = remintCollisions({
       plan: a.plan,
-      roster: a.roster,
+      roster: mergedBuckets.size ? a.roster.filter((c) => !mergedBuckets.has(c.id)) : a.roster,
       current,
       ledger: a.ledger,
       mainLedger: a.mainLedger,
@@ -502,23 +529,13 @@ export async function persistPlannedCast(a: {
        run replays the saved edits, so the bucket comes back in the roster with no line; adding it would
        write an empty row and displace the merge's record. A bucket the run gives lines (a re-attributed
        chapter) is added as before, and so is a line-less one with no merge record (the fold's own, R4).
-       "The cast no longer holds it" ignores this run's own untouched placeholder of the bucket: when
-       stage 1 names the bucket, Phase 0b writes it run-owned, and the overlay's run-owned drop (an
-       unchanged fingerprint) removes it at this persist. The `degraded` check is defensive: a degraded
-       read already carries an empty `supersededBy`. */
+       The plan snapshots (`writePlanSnapshot`: the main job's Phase 0b, the subset job's Phase-0a ones)
+       skip the same buckets through the same `mergedAwayBuckets`, so a run stopped after its snapshot
+       leaves no placeholder of one for the next job to carry. "The cast no longer holds it" still ignores
+       this run's own untouched placeholder of the bucket, which the overlay's run-owned drop removes here
+       (a merge that landed after the snapshot). */
     const spoken = new Set(a.sentences.map((s) => s.characterId));
-    const ownPlaceholder = (row: (typeof current)[number]): boolean => {
-      const entry = a.ledger[row.id];
-      return entry?.state === 'run-owned' && userOwnedFingerprint(row) === entry.fp;
-    };
-    const mergedBuckets = new Set(
-      [MALE_BUCKET_ID, FEMALE_BUCKET_ID].filter(
-        (id) =>
-          historyRead.status !== 'degraded' &&
-          Object.hasOwn(historyRead.history.supersededBy, id) &&
-          !current.some((r) => r.id === id && !ownPlaceholder(r)),
-      ),
-    );
+    const mergedBuckets = mergedAwayBuckets(current, historyRead, a.ledger);
     const roster = mergedBuckets.size
       ? a.roster.filter((c) => !mergedBuckets.has(c.id) || spoken.has(c.id))
       : a.roster;
