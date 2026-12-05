@@ -299,9 +299,9 @@ test.describe('plan 95 — analysing multi-model UI + sticky bar', () => {
     page,
   }) => {
     /* The mock analysis stream (mockAnalyseManuscript in src/lib/api.ts)
-       emits a live payload with sectionsDone:2 / sectionsTotal:5 on Phase 0.
-       Assert the section text renders in the ticker before the phase
-       completes. */
+       emits a live payload on Phase 0 that steps sectionsDone 0 -> 1 -> 2 with
+       sectionsTotal:5. Assert the section text renders in the ticker before
+       the phase completes. */
     await bootAnalysingWithFrozenClock(page);
     await page.getByRole('button', { name: /Start analysis/i }).click();
     /* The mock shows "section 2/5" (sectionsDone 1; the card counts the section in flight) only for
