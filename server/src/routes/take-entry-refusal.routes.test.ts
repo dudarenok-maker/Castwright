@@ -11,6 +11,8 @@ import request from 'supertest';
 const fault = vi.hoisted(() => ({
   reconcile: null as null | (() => Error),
   result: null as null | { promoted: boolean; restored: boolean },
+  /** A side effect the settling has, run before it answers (a replay recording an owed review entry). */
+  onReconcile: null as null | (() => void),
 }));
 vi.mock('./generation.js', () => ({ isGenerationActive: () => false }));
 vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
@@ -19,6 +21,7 @@ vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
     ...real,
     reconcileSlug: async (...args: Parameters<typeof real.reconcileSlug>) => {
       if (fault.reconcile) throw fault.reconcile();
+      fault.onReconcile?.();
       if (fault.result) return fault.result;
       return real.reconcileSlug(...args);
     },
@@ -94,6 +97,7 @@ const seed = (pending: unknown[]) =>
 beforeEach(() => {
   fault.reconcile = null;
   fault.result = null;
+  fault.onReconcile = null;
 });
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
@@ -172,5 +176,28 @@ describe('a restore the settling at entry finished', () => {
     seed([]);
     fault.result = { promoted: false, restored: false };
     expect((await post('chapters/1/audio/previous/restore-unrecorded')).status).toBe(404);
+  });
+});
+
+/* #5034 (found in passing): the settling at entry replays a take journal, which
+   can record the pending A/B review entry a `take_details_pending` render still
+   owed. restore-unrecorded must look for a pending entry AFTER that, or it
+   restores the earlier take under an entry only the recorded reject may resolve. */
+describe('restore-unrecorded when the settling at entry records the owed review entry (#5034)', () => {
+  const audio = (name: string) => join(bookDir, 'audio', name);
+  afterAll(() => {
+    for (const n of ['01-one.mp3', '01-one.previous.mp3']) rmSync(audio(n), { force: true });
+  });
+
+  it('answers 409 has_revision and does not restore the earlier take', async () => {
+    seed([]);
+    writeFileSync(audio('01-one.mp3'), Buffer.from('live-take'));
+    writeFileSync(audio('01-one.previous.mp3'), Buffer.from('earlier-take'));
+    fault.onReconcile = () => seed([entry]);
+    const res = await post('chapters/1/audio/previous/restore-unrecorded');
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ error: 'has_revision' });
+    expect(readFileSync(audio('01-one.mp3'), 'utf8')).toBe('live-take');
+    expect(readFileSync(audio('01-one.previous.mp3'), 'utf8')).toBe('earlier-take');
   });
 });

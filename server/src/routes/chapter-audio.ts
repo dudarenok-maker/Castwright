@@ -417,8 +417,11 @@ chapterAudioRouter.post(
 /* Plan 286 (#3400 PR 2) — restore `.previous` for a preview whose A/B review
    was never recorded (finalize answered reviewOutcome:'failed'). Keeps the
    restore route's order: busy 409 first, then the chapter parse and lookups.
-   Refuses with has_revision when a pending entry exists for the chapter (that
-   one must go through the recorded reject). Never writes revisions.json.
+   Under book-op the order is: settle the chapter's take journals, THEN check
+   for a pending entry, then restore — the replay can record an owed entry
+   (#5034). Refuses with has_revision when a pending entry exists for the
+   chapter (that one must go through the recorded reject). Never writes
+   revisions.json itself.
    Holds book-op across the check and the restore: it runs restoreTake, so it
    shares accept/reject's race (PR #3504 review pass 1). */
 chapterAudioRouter.post(
@@ -437,6 +440,11 @@ chapterAudioRouter.post(
       const done = await withBookOp(req.params.bookId, async (located) => {
         const chapter = located.state.chapters.find((c) => c.id === chapterId);
         if (!chapter) return 'not-found' as const;
+        /* §6.1 lazy migration before the pending check, which it can change:
+           the replay of a take journal may record the A/B review entry a
+           `take_details_pending` render still owed (#5034). A failure answers
+           `TakeEntryRefusal`'s fixed text, never its own message. */
+        const settled = await reconcileSlugForEntry(located, chapter.slug, { restamp: false });
         try {
           if (await hasPendingForChapter(located.bookDir, located.state.chapters, chapter.id)) {
             return 'has-revision' as const;
@@ -445,9 +453,6 @@ chapterAudioRouter.post(
           console.error('[chapter-audio] restore-unrecorded: revisions.json unreadable', e);
           return 'revisions-unreadable' as const;
         }
-        /* §6.1 lazy migration before the restore; a failure answers
-           `TakeEntryRefusal`'s fixed text, never its own message. */
-        const settled = await reconcileSlugForEntry(located, chapter.slug, { restamp: false });
         const restored = await restoreTake(located, chapter.slug, { promotion: false });
         /* The settling at entry already restored it (a promotion, or a restore
            journal it rolled forward): nothing was left for this restore. */
