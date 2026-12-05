@@ -18,6 +18,7 @@ import { chaptersActions } from '../store/chapters-slice';
 import { manuscriptActions } from '../store/manuscript-slice';
 import { notificationsActions } from '../store/notifications-slice';
 import { api } from '../lib/api';
+import { mismatchedChapterGap } from '../lib/mismatched-chapter-gap';
 import { MAX_TITLE_LEN } from '../lib/chapter-title';
 import type { Sentence } from '../lib/types';
 
@@ -67,6 +68,9 @@ export function PromoteFirstSentenceButton({
       }
       setPhase('idle');
     } catch (err) {
+      /* #5145 — a mismatch refusal names a chapter: its Generate row gets the gap note (and a Re-analyse), beside the toast. */
+      const gap = mismatchedChapterGap(err, store.getState().chapters.chapters);
+      if (gap && selectHoldsBook(store.getState(), bookId)) dispatch(chaptersActions.setAnalysisGap(gap));
       /* PR-gate review round 2 — a fired-off promise isn't cancelled by the
          `key`-driven remount (finding 1's fix): if the user switches chapters
          before this settles, the toast must still say WHICH chapter failed,

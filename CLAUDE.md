@@ -621,14 +621,10 @@ Design rationale:
   destination path's `state-json`. The read goes inside
   it, an absent `state.json` answers 404 and writes nothing, and
   `workspace/state-json-lock.guard.test.ts` fails the build on an unlocked
-  `writeStateJsonAtomic`. Accept/reject and `restore-unrecorded`
-  additionally serialise per chapter on a
-  `revision-op:<bookDir>:<chapterId>` key held across the whole audio step;
-  its order is **`revision-op` → `revisions`** — never take `revision-op`
-  while holding `revisions`. **The per-book operation lock `book-op:<bookId>`
+  `writeStateJsonAtomic`. **The per-book operation lock `book-op:<bookId>`
   (`withBookOp`/`withBookOps`, `workspace/book-op-lock.ts`, plan 288, #3711)
   is what stops a folder rename/delete splitting a book across two folders.**
-  `revisions`, `state-json`, `revision-op`, `listen-stats` and
+  `revisions`, `state-json`, `listen-stats` and
   `script-review-ledger` all nest under it (the first two as leaves). Every
   `/:bookId` write is **quick** or **long**: a quick operation (everything that
   writes the book folder, including bounded sidecar calls) holds book-op for its
@@ -663,7 +659,7 @@ Design rationale:
   means "look at the holder first, then the rules". **WHICH WRITE the timeout
   came out of decides the outcome — never which handler caught it** (#2295:
   discriminating by handler is what produced that bug, since one handler can
-  cover an authoritative write and a best-effort one at once). THIRTEEN sites fail
+  cover an authoritative write and a best-effort one at once). FIFTEEN sites fail
   loud *by rethrowing into their job's or request's terminal outcome*: the four
   `catch` blocks around identity writes (three best-effort; `cast-merge.ts`'s
   parks every write error since plan 291; plan 291 folded the
@@ -679,18 +675,23 @@ Design rationale:
   the `cast.json` ones). The analysis sites go through `updateStateAtDir`, taken
   after the cast work — the `book` lock does not bound its wait, but the
   `state-json` leaf lock inside it does, so that wrap is live and keeps the
-  write from ever being the silent kind — plus five take-protocol sites
-  (`server/src/workspace/chapter-take.ts`, #4320), each parked and rethrown after
-  the remaining steps or chapters: `commitTake`'s step-7 take stamp (the render's
-  duration/model stamp, moved here from finalize; the review record waits for it
-  and the journal keeps both owed); journal replay's stamp at an entry point that
-  has a terminal outcome (except for a journal whose moves are all done, which a
-  commit's step 0 and a bundle overwrite, for a chapter it carries, log and
-  supersede, and a render's chapter-start span logs and leaves to its commit,
-  because the next commit's stamp covers it);
+  write from ever being the silent kind — plus seven take-protocol sites
+  (`server/src/workspace/chapter-take.ts`, #4320 and #4321), each parked and
+  rethrown after the remaining steps or chapters: `commitTake`'s step-7 take stamp
+  (the render's duration/model stamp, moved here from finalize; the review record
+  waits for it and the journal keeps both owed); journal replay's stamp (a
+  restore or promotion journal's included) at an entry point that has a terminal
+  outcome (except for a journal whose moves are all done, which a commit's step 0
+  and a bundle overwrite, for a chapter it carries, log and supersede, and a
+  render's chapter-start span logs and leaves to its commit, because the next
+  commit's stamp covers it);
   `reconcileBookTakes`'s per-chapter stamp after a backup restore;
-  `replaceTakesFromBundle`'s stamp; and the drop of the pending review entry in
-  `revisions.json` for a bundle's `replace` journal. Swallowing at an
+  `replaceTakesFromBundle`'s stamp; the drop of the pending review entry in
+  `revisions.json` for a bundle's `replace` journal; `restoreTake`'s `stamp`
+  phase (Reject, `restore-unrecorded` and the lone-previous-take promotion;
+  #4321), rethrown after cleanup with the journal kept at `stamp`; and that
+  promotion's drop of the pending review entry in `revisions.json` (`dropEntry`,
+  #4321), parked the same way. Swallowing at an
   identity site would report success with `cast.json` written and the
   retirement lost; swallowing at an authoritative write reported success with
   `cast.json` and `state.json` never written at all. THIRTEEN handlers swallow it
@@ -722,11 +723,12 @@ Design rationale:
   and the cover background-fetch hook (`cover/store.ts`), which must never fail
   an import; and three take-protocol `state.json` stamps (#4320): journal replay
   at the boot fsck (`workspace/fsck-orphan-audio.ts`), which has nothing to fail
-  into (its `revisions.json` drop is swallowed there too) and whose journal stays
-  for the next entry point; `ensureTakeIdentity`'s `audioTakeId` mirror, a derived
+  into (its `revisions.json` drop is swallowed there too, as are the stamp and
+  `dropEntry` of a lone-previous-take promotion the fsck runs itself, #4321) and
+  whose journal stays for the next entry point; `ensureTakeIdentity`'s `audioTakeId` mirror, a derived
   member the next reconcile writes again; and the lazy migration's legacy-reject
   re-stamp in `reconcileSlug`, whose shape persists until a later reconcile
-  succeeds. A FOURTEENTH site fails loud in a
+  succeeds. A SIXTEENTH site fails loud in a
   different shape and is
   counted separately for that reason: `cast-reject-orphan`'s
   `forgetSupersededId` handler answers its OWN 500 rather than rethrowing,
@@ -774,13 +776,14 @@ Design rationale:
   error's own message use (#3711) —
   `git grep -cE 'requestFailureMessage(Fs)?\(' -- server/src ':!*.test.ts'` (summed, minus the 2 definitions in
   `workspace/file-lock.ts`) matches both and enumerates all
-  one hundred and sixty-three call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×9,
+  one hundred and sixty-five call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×9,
   `chapters-restructure` ×6, `cast-design` ×7
   (both arms of its defensive outer plus the job's two terminal `error` events
   and its per-item failure reason, plus the persona fallback's per-item reason and the
   shared-GPU pre-pass's per-item reason, #4236; its sidecar-down terminal message is
   curated too, and the sidecar-down scan reads that curated text, so neither an fs error nor a lock timeout can be taken for a sidecar restart),
-  `voices` ×4, `library` ×4, `revision-ops` ×3, `export` ×5 (the start / cancel
+  `voices` ×4, `library` ×4, `revision-ops` ×5 (its three whole-request
+  catches, plus Accept's and Reject's failed record step, #4321), `export` ×5 (the start / cancel
   handlers, plus the job's failure reason and its backstop, #4236), `qwen-voice` ×6,
   `voice-style` ×4 (its per-item reason, #4236), `single-design` ×3, `cast-series-patch` ×2,
   `voice-override-linked` ×2, `voice-sample` ×4, `sidecar-health` ×3, `clip` ×3, `worktrees`, `pairing` ×2, `ollama-health`, `analyzer-models`, `analyzer/endpoint-detect`, `devices`, `config` ×3 (the `/prompts/:id` endpoints; the `.env` sites answer fixed relative-name sentences directly, not through this seam, #4236), `script-review` ×5 (its three

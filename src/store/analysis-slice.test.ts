@@ -136,6 +136,19 @@ describe('analysisSlice — activeStream snapshot reducers', () => {
     expect(s3.activeStream?.model).toBe('qwen3.5:9b');
   });
 
+  it('applyAnalysisSnapshotTick records the phase a model was reported for, and only a tick with a model moves the pair (#5156)', () => {
+    const tick = (state: ReturnType<typeof analysisSlice.reducer>, over: { phaseId?: number; model?: string }) =>
+      analysisSlice.reducer(state, analysisActions.applyAnalysisSnapshotTick({ manuscriptId: 'm1', ...over }));
+    const s1 = analysisSlice.reducer(undefined, analysisActions.setActiveStream(baseSnapshot));
+    const s2 = tick(s1, { phaseId: 1, model: 'm1' });
+    expect(s2.activeStream).toMatchObject({ model: 'm1', modelPhaseId: 1 });
+    const s3 = tick(s2, { phaseId: 0 });
+    expect(s3.activeStream).toMatchObject({ phaseId: 0, model: 'm1', modelPhaseId: 1 });
+    const s4 = tick(s3, { model: 'm2' });
+    expect(s4.activeStream?.model).toBe('m2');
+    expect(s4.activeStream?.modelPhaseId).toBeUndefined();
+  });
+
   it('applyAnalysisSnapshotTick only updates fields supplied — undefined leaves prior values intact', () => {
     const s1 = analysisSlice.reducer(
       undefined,

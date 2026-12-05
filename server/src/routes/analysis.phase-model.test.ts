@@ -99,7 +99,7 @@ function buildSpyPhase1Analyzer(): Analyzer {
             id: chapterId * 100 + 1,
             chapterId,
             characterId: 'narrator',
-            text: 'lorem ipsum dolor sit amet.',
+            text: 'Lorem ipsum.',
           },
         ],
       };
@@ -1215,7 +1215,7 @@ describe('the main and subset jobs wire the sticky-fallback fixes (#3084 wave 3d
     ...buildSpyPhase1Analyzer(),
     async runStage2Chapter(_m: string, chapterId: number): Promise<Stage2ChapterOutput> {
       return {
-        sentences: [{ id: chapterId * 100 + 1, chapterId, characterId: chapterId === 1 ? 'ch1-char' : 'narrator', text: chapterId === 1 ? '"Lorem ipsum dolor sit amet," he said.' : 'lorem ipsum dolor sit amet.' }],
+        sentences: [{ id: chapterId * 100 + 1, chapterId, characterId: chapterId === 1 ? 'ch1-char' : 'narrator', text: chapterId === 1 ? '"Hello," he said.' : 'Lorem ipsum.' }],
       };
     },
   };
@@ -1415,7 +1415,7 @@ describe('a tagless Ollama fallback target is Ollama (#3084 wave 3d review pass 
     ...buildSpyPhase1Analyzer(),
     async runStage2Chapter(_m: string, chapterId: number): Promise<Stage2ChapterOutput> {
       return {
-        sentences: [{ id: chapterId * 100 + 1, chapterId, characterId: chapterId === 1 ? 'ch1-char' : 'narrator', text: chapterId === 1 ? '"Lorem ipsum dolor sit amet," he said.' : 'lorem ipsum dolor sit amet.' }],
+        sentences: [{ id: chapterId * 100 + 1, chapterId, characterId: chapterId === 1 ? 'ch1-char' : 'narrator', text: chapterId === 1 ? '"Hello," he said.' : 'Lorem ipsum.' }],
       };
     },
   };

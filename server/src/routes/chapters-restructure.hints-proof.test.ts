@@ -270,8 +270,48 @@ describe('a same-count reorder with remapped sentences is refused', () => {
     const res = await post(path, body);
     expect(res.status).toBe(409);
     expect(res.body).toEqual({ error: REFUSAL, code: 'hints_out_of_sync' });
+    expect(res.body).not.toHaveProperty('chapterId');
     expect(snapshotDisk()).toEqual(before);
     expect(proof.results.map((r) => r.paired)).toEqual([false]);
+  });
+});
+
+/* #5145 -- saved sentences that are in NO chapter of the book (`alt === 0`) are not a
+   shifted chapter list: the refusal keeps its 409 but names the chapter and says to re-analyse it. */
+describe('a chapter whose saved sentences are in no chapter is refused with its own code (#5145)', () => {
+  const INVENTED = [
+    'The invented sentence about a dragon over the harbour.',
+    'Another made up line that appears nowhere in the book.',
+    'A third fabricated sentence the model produced alone.',
+  ];
+  it.each(REFUSING_OPS)('%s answers 409 chapter_analysis_mismatch naming chapter 2, every file byte-identical', async (_name, path, body) => {
+    seedState(pairedTitles());
+    seedEdits([LINES.harbour, INVENTED, LINES.storm]);
+    const before = snapshotDisk();
+    const res = await post(path, body);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('chapter_analysis_mismatch');
+    expect(res.body.error).toContain('chapter 2 ("The Lighthouse")');
+    // The advice is to re-analyse that chapter; Start fresh is named only as the heavier alternative.
+    expect(res.body.error).toContain('Re-analyse that chapter from the Generate screen to rebuild it');
+    expect(res.body.chapterId).toBe(2);
+    expect(res.body.error).toContain('Start fresh also rebuilds it');
+    expect(res.body.error).not.toMatch(/re-parsing discards/i);
+    expect(snapshotDisk()).toEqual(before);
+    const verdict = proof.results[0] as { paired: boolean; reason?: string; alt?: number };
+    expect([verdict.paired, verdict.reason, verdict.alt]).toEqual([false, 'score', 0]);
+  });
+});
+
+describe('a chapter with invented sentences does not hide a shifted one after it (#5145 review)', () => {
+  it('merge answers hints_out_of_sync when chapters 2 and 3 are swapped after an invented chapter 1', async () => {
+    seedState(pairedTitles());
+    seedEdits([['An invented sentence about a dragon over the harbour.'], LINES.storm, LINES.lighthouse]);
+    const before = snapshotDisk();
+    const res = await post('chapters/merge', { chapterIds: [1, 2] });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: REFUSAL, code: 'hints_out_of_sync' });
+    expect(snapshotDisk()).toEqual(before);
   });
 });
 

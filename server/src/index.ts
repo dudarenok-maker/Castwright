@@ -664,14 +664,9 @@ async function main(): Promise<void> {
     .then((r) => {
       if (r.recovered.length > 0) {
         console.log(
-          `[fsck] reconciled ${r.recovered.length} rollback-pair half-state(s) on startup ` +
+          `[fsck] promoted ${r.recovered.length} previous take(s) to live on startup ` +
             `(see workspace/fsck-orphan-audio.ts).`,
         );
-      }
-      if (r.errors.length > 0) {
-        for (const e of r.errors) {
-          console.warn(`[fsck] ${e.action} failed for ${e.slug}: ${e.message}`);
-        }
       }
     })
     .catch((err) => console.warn('[fsck] sweep skipped:', err));

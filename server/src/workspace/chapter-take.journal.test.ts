@@ -7,7 +7,12 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import type { TakeJournal } from './chapter-take.js';
+import type {
+  AcceptTakeJournal,
+  AnyTakeJournal,
+  RestoreTakeJournal,
+  TakeJournal,
+} from './chapter-take.js';
 
 /* Read fault injection: pass-through unless a test arms it for one path. */
 const faults = vi.hoisted(() => ({ read: null as null | { path: string; error: Error } }));
@@ -115,6 +120,57 @@ function journal(over: Partial<TakeJournal> = {}): TakeJournal {
       },
       { take: 'live', part: 'audio', ext: 'mp3', basenames: [`${SLUG}.mp3`] },
     ],
+    ...over,
+  };
+}
+
+/** A Reject's restore journal with every field populated. */
+function restoreJournal(over: Partial<RestoreTakeJournal> = {}): RestoreTakeJournal {
+  return {
+    op: 'restore',
+    jid: JID,
+    phase: 'discard-live',
+    promotion: false,
+    chapter: { id: 1, slug: SLUG, uuid: 'uuid-1' },
+    liveTakeId: 'cccccccccccccccc',
+    prevTakeId: 'dddddddddddddddd',
+    parts: {
+      live: [
+        { part: 'audio', ext: 'mp3', size: 1234 },
+        { part: 'segments', size: 56 },
+      ],
+      previous: [
+        { part: 'audio', ext: 'm4a', size: 789 },
+        { part: 'peaks', size: 0 },
+      ],
+    },
+    previousRenderedAt: '2026-01-01T00:00:00.000Z',
+    restoredDurationSec: 61.25,
+    lost: [{ take: 'previous', part: 'embeddings', basenames: [`${SLUG}.previous.embeddings.json`] }],
+    undoDone: ['preserve'],
+    ...over,
+  };
+}
+
+/** An Accept journal with every field populated. */
+function acceptJournal(over: Partial<AcceptTakeJournal> = {}): AcceptTakeJournal {
+  return {
+    op: 'accept',
+    jid: JID,
+    phase: 'discard-prev',
+    chapter: { id: 1, slug: SLUG, uuid: 'uuid-1' },
+    liveTakeId: 'cccccccccccccccc',
+    prevTakeId: 'dddddddddddddddd',
+    parts: {
+      previous: [
+        { part: 'audio', ext: 'm4a', size: 789 },
+        { part: 'segments', size: 56 },
+      ],
+    },
+    revisionId: 'revision:1:cccccccccccccccc',
+    selection: { 'seg-1': 'A', 'seg-2': 'B' },
+    lost: [{ take: 'previous', part: 'peaks', basenames: [`${SLUG}.previous.peaks.json`] }],
+    undoDone: ['discard'],
     ...over,
   };
 }
@@ -247,7 +303,7 @@ describe('writeTakeJournal / readTakeJournal', () => {
 
   it.each([
     ['another slug', 'ch-02', journal()],
-    ['an invalid journal', SLUG, journal({ op: 'restore' as TakeJournal['op'] })],
+    ['an invalid journal', SLUG, journal({ op: 'relabel' as TakeJournal['op'] })],
   ])('refuses to write %s, leaving audio/ empty', async (_name, slug, bad) => {
     const book = seedBook();
     await expect(withHandle(book, (h) => take.writeTakeJournal(h, slug, bad))).rejects.toThrow(
@@ -289,7 +345,7 @@ describe('readTakeJournal: unparseable', () => {
   });
 
   it('a wrong op, naming the field', async () => {
-    expect(await expectUnparseable({ ...journal(), op: 'restore' })).toContain('"op"');
+    expect(await expectUnparseable({ ...journal(), op: 'relabel' })).toContain('"op"');
   });
 
   it('a missing phase, naming the field', async () => {
@@ -348,6 +404,105 @@ describe('readTakeJournal: unreadable is not unparseable (R6-3, R7-4)', () => {
       take.readTakeJournal(take.takeJournalPath(book.audio, SLUG, JID)),
     ).rejects.toMatchObject({ code: 'ENOENT' });
   });
+});
+
+describe('restore and accept journals (#4321 step 1)', () => {
+  it.each([
+    ['a restore journal', restoreJournal()],
+    ['a promotion journal', restoreJournal({ promotion: true, phase: 'promote' })],
+    [
+      'a restore journal with nothing known',
+      restoreJournal({
+        liveTakeId: null,
+        prevTakeId: null,
+        previousRenderedAt: null,
+        restoredDurationSec: null,
+        lost: [],
+        undoDone: undefined,
+      }),
+    ],
+    ['an accept journal', acceptJournal()],
+    ['an accept journal with id-less takes', acceptJournal({ liveTakeId: null, prevTakeId: null, selection: {} })],
+  ] as Array<[string, AnyTakeJournal]>)('round-trips every field of %s', async (_name, written) => {
+    const book = seedBook();
+    const path = await withHandle(book, (h) => take.writeTakeJournal(h, SLUG, written));
+    const onDisk = JSON.parse(JSON.stringify(written)) as AnyTakeJournal;
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toStrictEqual(onDisk);
+    expect(await take.readTakeJournal(path)).toStrictEqual({ kind: 'ok', journal: onDisk });
+  });
+
+  it.each([
+    ...(['discard-live', 'promote', 'stamp', 'cleanup'] as const).map((phase) => restoreJournal({ phase })),
+    ...(['discard-prev', 'installed', 'record', 'cleanup'] as const).map((phase) => acceptJournal({ phase })),
+  ] as AnyTakeJournal[])('reads the $op journal at $phase', async (written) => {
+    const book = seedBook();
+    expect((await take.readTakeJournal(plant(book, written))).kind).toBe('ok');
+  });
+
+  it.each([
+    ['an accept journal at a restore phase', { ...acceptJournal(), phase: 'promote' }],
+    ['a restore journal at an accept phase', { ...restoreJournal(), phase: 'record' }],
+    ['an accept journal at a commit phase', { ...acceptJournal(), phase: 'preserve' }],
+    ['a commit journal at a restore phase', { ...journal(), phase: 'stamp' }],
+  ])('reads %s as unparseable, and refuses to write it', async (_name, body) => {
+    const book = seedBook();
+    const read = await take.readTakeJournal(plant(book, body));
+    expect(read).toEqual({ kind: 'unparseable', reason: 'invalid or missing "phase"' });
+    rmSync(take.takeJournalPath(book.audio, SLUG, JID));
+    await expect(
+      withHandle(book, (h) => take.writeTakeJournal(h, SLUG, body as AnyTakeJournal)),
+    ).rejects.toThrow(/refusing to write a take journal/);
+    expect(readdirSync(book.audio)).toEqual([]);
+  });
+
+  /* `undoDone` is the one optional member. */
+  it.each([
+    ...Object.keys(restoreJournal()).map((field) => ['restore', field, restoreJournal()] as const),
+    ...Object.keys(acceptJournal()).map((field) => ['accept', field, acceptJournal()] as const),
+  ].filter(([, field]) => field !== 'undoDone'))('reads a %s journal with no %s as unparseable', async (_op, field, full) => {
+    const book = seedBook();
+    const copy: Record<string, unknown> = { ...full };
+    delete copy[field];
+    const read = await take.readTakeJournal(plant(book, copy));
+    expect(read).toEqual({ kind: 'unparseable', reason: `invalid or missing "${field}"` });
+  });
+
+  it.each([
+    ['restore parts missing a take', { ...restoreJournal(), parts: { live: [] } }, 'parts'],
+    ['a restore part with no size', { ...restoreJournal(), parts: { live: [{ part: 'segments' }], previous: [] } }, 'parts'],
+    ['a promotion that is not a boolean', { ...restoreJournal(), promotion: 'yes' }, 'promotion'],
+    ['a restored duration that is text', { ...restoreJournal(), restoredDurationSec: '61' }, 'restoredDurationSec'],
+    ['a negative restored duration', { ...restoreJournal(), restoredDurationSec: -1 }, 'restoredDurationSec'],
+    ['accept parts with no previous list', { ...acceptJournal(), parts: {} }, 'parts'],
+    ['a selection of an unknown take', { ...acceptJournal(), selection: { 'seg-1': 'C' } }, 'selection'],
+    ['a selection that is a list', { ...acceptJournal(), selection: ['A'] }, 'selection'],
+  ])('reads %s as unparseable, naming the field', async (_name, body, field) => {
+    const book = seedBook();
+    const read = await take.readTakeJournal(plant(book, body));
+    expect(read).toEqual({ kind: 'unparseable', reason: `invalid or missing "${field}"` });
+  });
+
+  it('lists a restore journal under its slug', async () => {
+    const book = seedBook();
+    const path = await withHandle(book, (h) => take.writeTakeJournal(h, SLUG, restoreJournal()));
+    const listing = await withHandle(book, (h) => take.listTakeJournals(h));
+    expect(listing.journals.get(SLUG)).toEqual([{ slug: SLUG, jid: JID, path }]);
+  });
+
+  it.each([restoreJournal(), acceptJournal()] as AnyTakeJournal[])(
+    'takes a discard name of the $op journal as journal-unique',
+    (written) => {
+      const move = {
+        part: 'segments' as const,
+        size: 1,
+        take: 'previous' as const,
+        takeId: null,
+        from: `${SLUG}.discard-${JID}.prev.segments.json`,
+        to: `${SLUG}.previous.segments.json`,
+      };
+      expect(take.decidePartRow({ source: true, target: true }, move, written)).toBe('foreign-target');
+    },
+  );
 });
 
 describe('listTakeJournals', () => {

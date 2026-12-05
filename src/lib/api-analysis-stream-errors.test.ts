@@ -269,6 +269,88 @@ describe('#3435 refusal codes map to AnalysisError(message, code)', () => {
     }
   });
 
+  /* #5145 - a chapter whose saved sentences are in no chapter is the same 409 shape under its own
+     code: the user must see the server's sentence (re-analyse the chapter, not re-parse). */
+  it('maps a 409 chapter_analysis_mismatch body to AnalysisError(error sentence, code) on both readers', async () => {
+    const { api, AnalysisError } = await import('./api');
+    const MISMATCH = {
+      error:
+        'The saved analysis of chapter 2 ("The Lighthouse") does not match its text. Re-analyse that chapter from the Generate screen to rebuild it.',
+      code: 'chapter_analysis_mismatch',
+      chapterId: 2,
+    };
+    for (const start of [
+      () => api.analyseManuscript('mns-1', {}),
+      () => api.runAnalysisForChapters('mns-1', [4], {}),
+    ]) {
+      fetchMock.mockResolvedValueOnce(refusedResponse(MISMATCH));
+      const err = await start().then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(AnalysisError);
+      expect((err as InstanceType<typeof AnalysisError>).code).toBe('chapter_analysis_mismatch');
+      expect((err as Error).message).toBe(MISMATCH.error);
+      // The named chapter rides on the error (#5145): the Generate view puts the sentence on its row.
+      expect((err as InstanceType<typeof AnalysisError>).chapterId).toBe(2);
+    }
+  });
+
+  /* #5145 - the restructure routes answer the same 409; the error keeps its sentence and carries the chapter. */
+  it('a restructure 409 chapter_analysis_mismatch becomes an AnalysisError carrying chapterId; hints_out_of_sync stays a plain Error', async () => {
+    const { api, AnalysisError } = await import('./api');
+    const jsonResponse = (body: Record<string, unknown>): Response =>
+      ({ ok: false, status: 409, json: () => Promise.resolve(body) }) as unknown as Response;
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ error: 'Mismatch sentence.', code: 'chapter_analysis_mismatch', chapterId: 3 }),
+    );
+    const mismatch = await api.mergeChapters('b1', [1, 2]).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(mismatch).toBeInstanceOf(AnalysisError);
+    expect((mismatch as Error).message).toBe('Mismatch sentence.');
+    expect((mismatch as InstanceType<typeof AnalysisError>).code).toBe('chapter_analysis_mismatch');
+    expect((mismatch as InstanceType<typeof AnalysisError>).chapterId).toBe(3);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'Re-parse it.', code: 'hints_out_of_sync' }));
+    const hints = await api.mergeChapters('b1', [1, 2]).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(hints).not.toBeInstanceOf(AnalysisError);
+    expect((hints as Error).message).toBe('Re-parse it.');
+  });
+
+  /* #5145 - rename answers the same 409 (finding D); the chapter must reach the caller. */
+  it('a rename 409 chapter_analysis_mismatch becomes an AnalysisError carrying chapterId; every other rename failure stays a plain Error', async () => {
+    const { api, AnalysisError } = await import('./api');
+    const failure = (status: number, body: Record<string, unknown>): Response =>
+      ({ ok: false, status, json: () => Promise.resolve(body) }) as unknown as Response;
+    fetchMock.mockResolvedValueOnce(
+      failure(409, { error: 'Mismatch sentence.', code: 'chapter_analysis_mismatch', chapterId: 2 }),
+    );
+    const mismatch = await api.renameChapter('b1', 1, 'New').then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(mismatch).toBeInstanceOf(AnalysisError);
+    expect((mismatch as Error).message).toBe('Mismatch sentence.');
+    expect((mismatch as InstanceType<typeof AnalysisError>).code).toBe('chapter_analysis_mismatch');
+    expect((mismatch as InstanceType<typeof AnalysisError>).chapterId).toBe(2);
+    for (const [status, body] of [
+      [409, { error: 'Re-parse it.', code: 'hints_out_of_sync' }],
+      [400, { error: 'Title must not be empty.' }],
+    ] as const) {
+      fetchMock.mockResolvedValueOnce(failure(status, body));
+      const other = await api.renameChapter('b1', 1, 'New').then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(other).not.toBeInstanceOf(AnalysisError);
+      expect((other as Error).message).toBe(body.error);
+    }
+  });
+
   /* #3436 - a start while the book is rendering is a 409 `{ error: <curated sentence>, code:
      'book_busy' }` before the stream opens, or a terminal SSE `error` frame (code `book_busy`,
      the sentence in `message`) when a render registered ahead of it. Either way the user must see

@@ -246,6 +246,8 @@ export interface AnalyseOpts {
         run's combined engine and the card an endpoint target holds. The live snapshot follows them. */
     analysisEngine?: AnalysisEngine;
     analysisGpu?: string;
+    /** #5156 — set only on the catch-up replay: each phase's last reported model, by phase id. */
+    phaseModels?: Record<number, string>;
   }) => void;
   /** Narrative log lines streamed from the server. Surface them in the
       active phase so the user sees real progress (e.g. detected characters,
@@ -3145,6 +3147,8 @@ interface AnalysisStreamEvent {
   /** `phase` — the run's combined engine and endpoint card after a fallback switch (J). */
   analysisEngine?: string;
   analysisGpu?: string;
+  /** `phase` — #5156: set only on the catch-up replay; each phase's last reported model, by phase id. */
+  phaseModels?: Record<string, unknown>;
   response?: AnalyseResponse;
   message?: string;
   code?: string;
@@ -3215,6 +3219,9 @@ export class AnalysisError extends Error {
   /** #3967 — on a `main_analysis_running` refusal: the writer it was refused against is
       only still stopping, not live. Absent on every other error. */
   draining?: boolean;
+  /** #5145 — on a `chapter_analysis_mismatch` refusal: the chapter whose saved analysis does not
+      match its text (the one to re-analyse). Absent on every other error. */
+  chapterId?: number;
   constructor(
     message: string,
     code: string,
@@ -3256,12 +3263,27 @@ function analysisRefusalFromBody(status: number, body: string, codes: readonly s
   } catch {
     return null;
   }
-  const { error, message, code } = (parsed ?? {}) as { error?: unknown; message?: unknown; code?: unknown };
+  const { error, message, code, chapterId } = (parsed ?? {}) as {
+    error?: unknown;
+    message?: unknown;
+    code?: unknown;
+    chapterId?: unknown;
+  };
   /* #3829 - the restructure routes' shape: the curated sentence is in `error`, the code in `code`. */
   /* #3436 - `book_busy` (the book is rendering) carries the same shape. */
+  /* #5145 - `chapter_analysis_mismatch` (a chapter's saved sentences are in no chapter) carries the same shape. */
   /* #5001 - so does `design_in_progress` (a "Design full cast" run is live for the book). */
-  if ((code === 'hints_out_of_sync' || code === 'book_busy' || code === 'design_in_progress') && typeof error === 'string' && error) {
-    return new AnalysisError(error, code);
+  if (
+    (code === 'hints_out_of_sync' ||
+      code === 'chapter_analysis_mismatch' ||
+      code === 'book_busy' ||
+      code === 'design_in_progress') &&
+    typeof error === 'string' &&
+    error
+  ) {
+    const refusal = new AnalysisError(error, code);
+    if (code === 'chapter_analysis_mismatch' && typeof chapterId === 'number') refusal.chapterId = chapterId;
+    return refusal;
   }
   if (typeof error !== 'string' || !codes.includes(error)) return null;
   const refusal = new AnalysisError(typeof message === 'string' && message ? message : 'Analysis refused.', error);
@@ -3276,6 +3298,17 @@ function runEngineOf(payload: AnalysisStreamEvent): { analysisEngine: AnalysisEn
   const e = payload.analysisEngine;
   const known = e === 'local' || e === 'openai' || e === 'gemini' ? e : undefined;
   return { analysisEngine: known, analysisGpu: known && typeof payload.analysisGpu === 'string' ? payload.analysisGpu : undefined };
+}
+
+/* #5156 — the per-phase model map a catch-up replay carries; entries that are not a string model
+   keyed by a phase number are dropped. */
+function phaseModelsOf(payload: AnalysisStreamEvent): Record<number, string> | undefined {
+  if (!payload.phaseModels || typeof payload.phaseModels !== 'object') return undefined;
+  const out: Record<number, string> = {};
+  for (const [k, v] of Object.entries(payload.phaseModels)) {
+    if (typeof v === 'string' && v && Number.isInteger(Number(k))) out[Number(k)] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 async function realAnalyseManuscript(
@@ -3359,6 +3392,7 @@ async function realAnalyseManuscript(
           progress: payload.progress,
           live: payload.live,
           model: typeof payload.model === 'string' ? payload.model : undefined,
+          phaseModels: phaseModelsOf(payload),
           ...runEngineOf(payload),
         });
       }
@@ -5916,10 +5950,22 @@ async function realRenameChapter(
   });
   if (!res.ok) {
     let detail = '';
+    let code: unknown;
+    let refusedChapterId: unknown;
     try {
-      detail = ((await res.json()) as { error?: string }).error ?? '';
+      ({ error: detail = '', code, chapterId: refusedChapterId } = (await res.json()) as {
+        error?: string;
+        code?: unknown;
+        chapterId?: unknown;
+      });
     } catch {
       /* not json */
+    }
+    /* #5145 - the mismatch refusal keeps its message but carries the chapter to re-analyse (as postRestructure). */
+    if (res.status === 409 && code === 'chapter_analysis_mismatch' && detail) {
+      const refusal = new AnalysisError(detail, code);
+      if (typeof refusedChapterId === 'number') refusal.chapterId = refusedChapterId;
+      throw refusal;
     }
     throw new Error(detail || `Chapter rename failed (${res.status}).`);
   }
@@ -5990,10 +6036,18 @@ async function postRestructure(
   });
   if (!res.ok) {
     let detail = '';
+    let code: unknown;
+    let chapterId: unknown;
     try {
-      detail = ((await res.json()) as { error?: string }).error ?? '';
+      ({ error: detail = '', code, chapterId } = (await res.json()) as { error?: string; code?: unknown; chapterId?: unknown });
     } catch {
       /* not json */
+    }
+    /* #5145 - the mismatch refusal keeps its message but carries the chapter to re-analyse. */
+    if (res.status === 409 && code === 'chapter_analysis_mismatch' && detail) {
+      const refusal = new AnalysisError(detail, code);
+      if (typeof chapterId === 'number') refusal.chapterId = chapterId;
+      throw refusal;
     }
     throw new Error(detail || `Chapter ${endpoint} failed (${res.status}).`);
   }
@@ -6218,6 +6272,7 @@ async function realRunAnalysisForChapters(
           progress: payload.progress,
           live: payload.live,
           model: typeof payload.model === 'string' ? payload.model : undefined,
+          phaseModels: phaseModelsOf(payload),
           ...runEngineOf(payload),
         });
       }

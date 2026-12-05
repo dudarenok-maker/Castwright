@@ -301,7 +301,7 @@ const committedNow = async (book: Seeded, takeId: string): Promise<boolean> => {
 function snapshot(audio: string): Record<string, string> {
   return Object.fromEntries(
     readdirSync(audio)
-      .filter((n) => !n.includes('.next-'))
+      .filter((n) => !n.includes('.next-') && n !== '.orphaned')
       .sort()
       .map((n) => [n, readFileSync(join(audio, n), 'base64')]),
   );
@@ -400,6 +400,9 @@ describe('commitTake - the committed take', () => {
           newDuration: '01:05',
           chapterUuid: 'uuid-3',
           renderedAt: NEW_AT,
+          takeId: staged.takeId,
+          previousTakeId: B,
+          previousRenderedAt: LIVE_AT,
           origin: 'server',
         }),
       ]);
@@ -418,14 +421,19 @@ describe('commitTake - the committed take', () => {
     expect(pending(book)).toEqual([]);
   });
 
-  it('a first render over orphan live sidecars discards them; they never become previous', async () => {
+  it('a first render over orphan live sidecars quarantines them (step 0); they never become previous', async () => {
     const book = await seedBook({ live: null, previous: null });
     writeFileSync(join(book.audio, `${SLUG}.peaks.json`), 'orphan');
     writeFileSync(join(book.audio, `${SLUG}.lufs.json`), 'orphan');
     await commit(book, await stage(book));
     expect(readdirSync(book.audio).sort()).toEqual(
-      ['lufs.json', 'mp3', 'peaks.json', 'segments.json'].map((s) => `${SLUG}.${s}`),
+      ['.orphaned', ...['lufs.json', 'mp3', 'peaks.json', 'segments.json'].map((s) => `${SLUG}.${s}`)].sort(),
     );
+    const quarantined = readdirSync(join(book.audio, '.orphaned'), { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => e.name)
+      .sort();
+    expect(quarantined).toEqual([`${SLUG}.lufs.json`, `${SLUG}.peaks.json`]);
     expect(json(book, `${SLUG}.peaks.json`)).toEqual({ peaks: ['new'] });
   });
 
@@ -494,7 +502,15 @@ describe('commitTake - what becomes previous', () => {
     expect(Object.values(after)).not.toContain(before[`${SLUG}.mp3`]);
     expect(json(book, `${SLUG}.segments.json`).takeId).toBe(staged.takeId);
     expect(names(book.audio, '.discard-')).toEqual([]);
-    expect(pending(book)).toEqual([expect.objectContaining({ id: `revision:${CHAPTER_ID}:${staged.takeId}` })]);
+    expect(pending(book)).toEqual([
+      expect.objectContaining({
+        id: `revision:${CHAPTER_ID}:${staged.takeId}`,
+        takeId: staged.takeId,
+        /* The take that stayed previous, not the discarded live one. */
+        previousTakeId: A,
+        previousRenderedAt: PREV_AT,
+      }),
+    ]);
   });
 
   it.each([
@@ -507,21 +523,67 @@ describe('commitTake - what becomes previous', () => {
     expect(json(book, `${SLUG}.previous.segments.json`).takeId).toBe(B);
   });
 
-  it('interim only-copy rule: no live audio and a previous take present keeps the previous take', async () => {
+  it('interim only-copy rule removed: no live audio and a previous take present is promoted at step 0, then preserved normally (R3-5)', async () => {
     const book = await seedBook({ live: null });
     const before = snapshot(book.audio);
     /* A live segments file with no audio is not a take; it must not displace the previous one. */
     writeFileSync(join(book.audio, `${SLUG}.segments.json`), JSON.stringify(segmentsFile(LIVE_AT, 20, B)));
     const staged = await stage(book);
+    let journal: Record<string, unknown> | undefined;
+    faults.rename = (from, to) => {
+      if (!journal && isStep5(from, to)) {
+        const [name] = names(book.audio, '.take-journal.').filter((n) => !n.includes('.tmp-'));
+        journal = json(book, name);
+      }
+      return undefined;
+    };
 
     await commit(book, staged);
 
+    expect(journal).toMatchObject({ liveTakeId: A, prevTakeId: null, keepPrevious: false, preserved: true });
     const after = snapshot(book.audio);
     for (const suffix of ['mp3', ...SIDECARS]) {
       expect(after[`${SLUG}.previous.${suffix}`], suffix).toBe(before[`${SLUG}.previous.${suffix}`]);
     }
     expect(json(book, `${SLUG}.segments.json`).takeId).toBe(staged.takeId);
     expect(names(book.audio, '.discard-')).toEqual([]);
+  });
+
+  /* The one way left to reach step 4 with no live audio beside a previous take:
+     a superseded journal stops step 0's promotion, and the live audio was removed
+     from outside. The previous take is then the only copy and step 4 keeps it
+     (owner decision 2026-12-05, PR #5220). */
+  it('step 4 keeps the previous take, the only copy, when a superseded journal stopped the promotion and there is no live audio', async () => {
+    const book = await seedBook();
+    const first = await stage(book);
+    faults.stamp = Object.assign(new Error('injected EACCES'), { code: 'EACCES' });
+    await expect(commit(book, first)).rejects.toMatchObject({ code: 'EACCES' });
+    rmSync(join(book.audio, `${SLUG}.mp3`));
+    const staged = await stage(book);
+    let journal: Record<string, unknown> | undefined;
+    faults.rename = (from, to) => {
+      if (!journal && from.includes('.next-') && !from.includes('.tmp-') && !to.includes('.next-')) {
+        journal = names(book.audio, '.take-journal.')
+          .filter((n) => !n.includes('.tmp-'))
+          .map((n) => json(book, n))
+          .find((j) => j.newTakeId === staged.takeId);
+      }
+      return undefined;
+    };
+
+    await expect(commit(book, staged)).rejects.toMatchObject({ code: 'EACCES' });
+
+    expect(journal).toMatchObject({
+      liveTakeId: null,
+      prevTakeId: B,
+      keepPrevious: true,
+      preserved: false,
+      entry: { takeId: staged.takeId, previousTakeId: B },
+    });
+    expect(json(book, `${SLUG}.previous.segments.json`).takeId).toBe(B);
+    expect(names(book.audio, '.previous.').length).toBeGreaterThan(0);
+    expect(names(book.audio, '.discard-')).toEqual([]);
+    expect(json(book, `${SLUG}.segments.json`).takeId).toBe(staged.takeId);
   });
 
   it('journals the review inputs, the entry stamps and every present part with its size before it moves anything', async () => {

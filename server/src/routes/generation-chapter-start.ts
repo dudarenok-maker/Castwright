@@ -14,6 +14,7 @@ import {
   chapterAudioExists,
   classifyReplayFailure,
   ensureTakeIdentity,
+  isSupersedable,
   isTakeId,
   listTakeJournals,
   livePartPath,
@@ -34,17 +35,13 @@ export type ChapterStart =
   /* The chapter fails before synthesis, with this curated, path-free sentence. */
   | { ready: false; errorReason: string; code?: 'take_repair_pending' };
 
-/* True when no journal naming `slug` has a move left: the next commit supersedes
-   such a journal, so nothing it still owes can cost the render. A journal that
-   cannot be read throws, and any `op` but these two is off the list. */
+/* True when the next commit supersedes every journal naming `slug`, so nothing
+   they still owe can cost the render. A journal that cannot be read throws. */
 async function nothingBlocksCommit(book: BookHandle, slug: string): Promise<boolean> {
   const refs = (await listTakeJournals(book)).journals.get(slug) ?? [];
   for (const { path } of refs) {
     const read = await readTakeJournal(path);
-    if (read.kind !== 'ok') return false;
-    const { op, phase } = read.journal;
-    if (op !== 'commit' && op !== 'replace') return false;
-    if (phase !== 'installed' && phase !== 'cleanup') return false;
+    if (read.kind !== 'ok' || !isSupersedable(read.journal)) return false;
   }
   return true;
 }

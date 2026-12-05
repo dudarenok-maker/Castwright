@@ -504,9 +504,9 @@ function expectCommitted(
 }
 
 /** Replay twice equals once: the whole book folder, `state.json` included. */
-async function expectSettled(book: Seeded): Promise<void> {
+async function expectSettled(book: Seeded, opts?: Parameters<typeof reconcile>[1]): Promise<void> {
   const once = wholeBook(book);
-  await reconcile(book);
+  await reconcile(book, opts);
   expect(wholeBook(book)).toEqual(once);
 }
 
@@ -959,7 +959,8 @@ describe('replay of a chain (R9-3, E10)', () => {
 
     expect(names(book.audio, '.take-journal.')).toEqual([]);
     expect(existsSync(join(book.audio, oneName))).toBe(false);
-    expect(faults.revisions.filter((v) => v.includes(first.takeId))).toEqual([]);
+    /* J1's own entry is never written; J2's entry names J1's take as its previous one. */
+    expect(faults.revisions.filter((v) => v.includes(entryId(first.takeId)))).toEqual([]);
     expect(pending(book).map((p) => p.id)).toEqual([entryId(next.takeId)]);
     expect(chapterState(book).audioTakeId).toBe(next.takeId);
     expect(orphaned(book)).toEqual({});
@@ -1153,6 +1154,9 @@ describe('a rollback replayed a second time converges (rework 2, #5005)', () => 
     };
   };
   const mp3Of = (tag: string): string => AUDIO_BYTES.mp3(tag).toString('base64');
+  /* These rollbacks end with no live audio beside a previous take, which step 6
+   *  (#4321) would then promote. `promote: false` pins what the replay left. */
+  const REPLAY_ONLY_SHAPE = { promote: false } as const;
 
   it('E15 neither-copy live audio: the old previous take survives the second replay', async () => {
     const book = await seedBook();
@@ -1172,10 +1176,10 @@ describe('a rollback replayed a second time converges (rework 2, #5005)', () => 
     expect(wholeBook(book)).toEqual(once);
 
     stop();
-    await reconcile(book);
+    await reconcile(book, REPLAY_ONLY_SHAPE);
     expect(names(book.audio, '.take-journal.')).toEqual([]);
     expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
-    await expectSettled(book);
+    await expectSettled(book, REPLAY_ONLY_SHAPE);
   });
 
   it('absent live audio: the old previous audio is never moved onto the live name', async () => {
@@ -1195,11 +1199,11 @@ describe('a rollback replayed a second time converges (rework 2, #5005)', () => 
     expect(wholeBook(book)).toEqual(once);
 
     stop();
-    await reconcile(book);
+    await reconcile(book, REPLAY_ONLY_SHAPE);
     expect(names(book.audio, '.take-journal.')).toEqual([]);
     expect(snapshot(book.audio)[`${SLUG}.mp3`]).not.toBe(mp3Of(A));
     expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
-    await expectSettled(book);
+    await expectSettled(book, REPLAY_ONLY_SHAPE);
   });
   it('a neither-copy decision whose second quarantine was refused completes, then converges', async () => {
     const book = await seedBook();
@@ -1231,10 +1235,10 @@ describe('a rollback replayed a second time converges (rework 2, #5005)', () => 
     expect(wholeBook(book)).toEqual(once);
 
     stop();
-    await reconcile(book);
+    await reconcile(book, REPLAY_ONLY_SHAPE);
     expect(names(book.audio, '.take-journal.')).toEqual([]);
     expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
-    await expectSettled(book);
+    await expectSettled(book, REPLAY_ONLY_SHAPE);
   });
 
   it('a takeBack interrupted part-way resumes its un-moved parts only', async () => {
@@ -1288,11 +1292,11 @@ describe('a rollback replayed a second time converges (rework 2, #5005)', () => 
     expect(wholeBook(book)).toEqual(once);
 
     stop();
-    await reconcile(book);
+    await reconcile(book, REPLAY_ONLY_SHAPE);
     expect(names(book.audio, '.take-journal.')).toEqual([]);
     expect(snapshot(book.audio)[`${SLUG}.mp3`]).not.toBe(mp3Of(A));
     expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
-    await expectSettled(book);
+    await expectSettled(book, REPLAY_ONLY_SHAPE);
   });
 
   it('a live m4a and a previous ogg: the lost live audio never touches the other extension', async () => {
@@ -1312,11 +1316,11 @@ describe('a rollback replayed a second time converges (rework 2, #5005)', () => 
     expect(wholeBook(book)).toEqual(once);
 
     stop();
-    await reconcile(book);
+    await reconcile(book, REPLAY_ONLY_SHAPE);
     expect(names(book.audio, '.take-journal.')).toEqual([]);
     expect(snapshot(book.audio)[`${SLUG}.previous.ogg`]).toBe(oggOf(A));
     expect(snapshot(book.audio)[`${SLUG}.m4a`]).toBeUndefined();
-    await expectSettled(book);
+    await expectSettled(book, REPLAY_ONLY_SHAPE);
   });
 
   it("the commit's own rollback records its undo steps before it puts the old previous take back", async () => {
@@ -1343,11 +1347,11 @@ describe('a rollback replayed a second time converges (rework 2, #5005)', () => 
     expect(wholeBook(book)).toEqual(once);
 
     stop();
-    await reconcile(book);
+    await reconcile(book, REPLAY_ONLY_SHAPE);
     expect(names(book.audio, '.take-journal.')).toEqual([]);
     expect(snapshot(book.audio)[`${SLUG}.mp3`]).toBeUndefined();
     expect(snapshot(book.audio)[`${SLUG}.previous.mp3`]).toBe(mp3Of(A));
     expect(marked).toEqual(['uninstall', 'preserve']);
-    await expectSettled(book);
+    await expectSettled(book, REPLAY_ONLY_SHAPE);
   });
 });

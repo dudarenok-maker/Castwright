@@ -243,9 +243,16 @@ export function AnalysingView({
      Retry's OWN current phase and model. The Retry never writes
      serverModelByPhase: a phase card shows the Retry's model only while the
      Retry is live on that phase and the card is active, then reverts to the
-     main run's model (the cards are not otherwise reset). Null whenever no
+     main run's model (the cards are not otherwise reset); a finished card
+     falls back to retryModelByPhase only when this view holds no main-run
+     model. Null whenever no
      Retry is streaming, so the bar reads the main run again. */
   const [retryBar, setRetryBar] = useState<{ phase: number; model?: string } | null>(null);
+  /* #5156 — the Retry's last model for EVERY phase it has reported (its own
+     events plus a joined subset run's replayed `phaseModels`), so a finished
+     card can name a model this view never received from the main run. Empty
+     whenever no Retry is streaming. */
+  const [retryModelByPhase, setRetryModelByPhase] = useState<Record<number, string>>({});
   /* Server-refined total-remaining-ms. Null until the first chapter
      completes — then the heading swaps from the static describeSize
      string (Gemini-calibrated 22ms/word) to a value that reflects the
@@ -659,10 +666,13 @@ export function AnalysingView({
               : phase1Pick ?? phase1Model ?? defaultAnalysisModel,
           fresh: retry.fresh || undefined,
           allowStage1Shrink: retry.allowStage1Shrink || undefined,
-          onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu }) => {
+          onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu, phaseModels }) => {
             if (cancelled) return;
             setConn('streaming');
             markEvent();
+            /* #5156 — a rejoin's catch-up names the phases it has already passed. A model this view
+               already holds for a phase wins over the replayed one. */
+            if (phaseModels) setServerModelByPhase((prev) => ({ ...phaseModels, ...prev }));
             if (serverModel) {
               setServerModelByPhase((prev) => ({ ...prev, [phaseId]: serverModel }));
             }
@@ -695,6 +705,9 @@ export function AnalysingView({
                       phaseLabel: ANALYSIS_PHASES[phaseId]?.label ?? 'Analysing',
                       phaseProgress: progress,
                       lastTickAt: Date.now(),
+                      /* #5156 — keeps model and modelPhaseId paired when the
+                         middleware has no handle open. */
+                      model: serverModel || undefined,
                       ...runEngine,
                     }
                   : { manuscriptId, lastTickAt: Date.now(), ...runEngine },
@@ -1048,6 +1061,7 @@ export function AnalysingView({
     if (retryingChapterId !== null) return;
     setRetryingChapterId(chapterId);
     setRetryBar({ phase: 0 });
+    setRetryModelByPhase({});
     /* #3435 — the refused-start line is about that start; a Retry supersedes it.
        So does the failed main run's red banner: whatever this Retry ends in is
        what the screen shows. */
@@ -1134,9 +1148,14 @@ export function AnalysingView({
         model: requestModel,
         /* #3435 — set only by the subset shrink banner's Accept. */
         allowStage1Shrink: opts.allowStage1Shrink || undefined,
-        onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu }) => {
+        onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu, phaseModels }) => {
           markEvent();
           setConn('streaming');
+          setRetryModelByPhase((prev) => ({
+            ...phaseModels,
+            ...prev,
+            ...(serverModel ? { [phaseId]: serverModel } : {}),
+          }));
           setRetryBar((prev) => ({
             phase: phaseId,
             model: serverModel ?? (prev?.phase === phaseId ? prev.model : undefined),
@@ -1354,6 +1373,7 @@ export function AnalysingView({
       .finally(() => {
         setRetryingChapterId(null);
         setRetryBar(null);
+        setRetryModelByPhase({});
         setDroppedQuotesRefreshKey((k) => k + 1);
         /* #3435 (C-8) — re-read the book-state facts after the subset ended. */
         setBookStateRefreshKey((k) => k + 1);
@@ -1604,6 +1624,49 @@ export function AnalysingView({
       : null;
   const needsActionMessage = startRefusal ?? haltNeedsActionMessage ?? resumeRequiredMessage;
   const failedPanel = failedPanelCopy(failedChapters, stage1Ready);
+
+  /* An idle page (never started, no rehydrated snapshot) must not render
+     phase 0 as active just because it's the pipeline frontier (#3169) —
+     analysisStarted covers the explicit-click/retry/demo-capture/cold-boot-
+     running paths, resuming covers the #865 reload bridge, and
+     hasStartedOnceRef covers a cold-boot rehydrate of a paused/halted snapshot
+     so those still render exactly as they do today. activeStreamSnapshot (the
+     same cross-navigation signal the rehydrate effect above acts on) is ALSO
+     checked directly rather than relying solely on hasStartedOnceRef: that ref
+     is written by the rehydrate effect with no setState, so on the very first
+     render it hasn't re-rendered yet and `started` would read false —
+     correcting only once some unrelated effect happens to re-render. Reading
+     the selector value instead is present on the first render, so a cold-boot
+     paused/halted snapshot never produces a pending flash. A lingering snapshot
+     for this manuscript is always running/paused/halted — a completed run's
+     snapshot is torn down via clearActiveStream, so this can't wrongly mark a
+     never-started view as started.
+     F3 (#3169 fix wave) — `!!manuscriptId &&` guards against both sides being
+     `undefined`: with no `manuscriptId` prop and no snapshot, the bare `===`
+     read `undefined === undefined` as true, rendering an idle view as active.
+     The rehydrate effect this comment says it mirrors already returns early on
+     `!manuscriptId` — this term needs the same guard to actually mirror it. */
+  const started =
+    analysisStarted ||
+    resuming ||
+    hasStartedOnceRef.current ||
+    (!!manuscriptId && activeStreamSnapshot?.manuscriptId === manuscriptId);
+  /* #5156 — what a card with no reported model reads. Only a never-started view
+     names the saved selection (the next-run pick). */
+  const isLive = isAnalysisRunning || resuming;
+  const unreportedModel = isLive ? 'starting' : started ? 'not-reported' : 'selection';
+  /* #5156 — a started run that is not live seeds one card from the snapshot's
+     model: the card of the phase it was reported for, never the frontier
+     `phaseId`. The view's own reported models win. */
+  const cardModelByPhase =
+    !isLive &&
+    started &&
+    manuscriptId &&
+    activeStreamSnapshot?.manuscriptId === manuscriptId &&
+    typeof activeStreamSnapshot.model === 'string' &&
+    typeof activeStreamSnapshot.modelPhaseId === 'number'
+      ? { [activeStreamSnapshot.modelPhaseId]: activeStreamSnapshot.model, ...serverModelByPhase }
+      : serverModelByPhase;
 
   return (
     <div className="relative min-h-[calc(100vh-64px)] flex flex-col items-center px-6 py-16">
@@ -1941,38 +2004,7 @@ export function AnalysingView({
               progressByPhase,
               liveByPhase,
               maxPhase: phase,
-              /* An idle page (never started, no rehydrated snapshot) must not
-                 render phase 0 as active just because it's the pipeline
-                 frontier (#3169) — analysisStarted covers the explicit-click/
-                 retry/demo-capture/cold-boot-running paths, resuming covers
-                 the #865 reload bridge, and hasStartedOnceRef covers a
-                 cold-boot rehydrate of a paused/halted snapshot so those
-                 still render exactly as they do today. activeStreamSnapshot
-                 (the same cross-navigation signal the rehydrate effect above
-                 acts on) is ALSO checked directly rather than relying solely
-                 on hasStartedOnceRef: that ref is written by the rehydrate
-                 effect with no setState, so on the very first render it
-                 hasn't re-rendered yet and `started` would read false —
-                 correcting only once some unrelated effect happens to
-                 re-render. Reading the selector value instead is present
-                 on the first render, so a cold-boot paused/halted snapshot
-                 never produces a pending flash. A lingering snapshot for
-                 this manuscript is always running/paused/halted — a
-                 completed run's snapshot is torn down via
-                 clearActiveStream, so this can't wrongly mark a
-                 never-started view as started.
-                 F3 (#3169 fix wave) — `!!manuscriptId &&` guards against
-                 both sides being `undefined`: with no `manuscriptId` prop
-                 and no snapshot, the bare `===` read `undefined ===
-                 undefined` as true, rendering an idle view as active. The
-                 rehydrate effect this comment says it mirrors already
-                 returns early on `!manuscriptId` — this term
-                 needs the same guard to actually mirror it. */
-              started:
-                analysisStarted ||
-                resuming ||
-                hasStartedOnceRef.current ||
-                (!!manuscriptId && activeStreamSnapshot?.manuscriptId === manuscriptId),
+              started,
               runState:
                 activeStreamSnapshot && activeStreamSnapshot.manuscriptId === manuscriptId
                   ? activeStreamSnapshot.state === 'halted' &&
@@ -1998,8 +2030,13 @@ export function AnalysingView({
                 throttle={throttleByPhase[p.id]}
                 serverModelByPhase={
                   retryBar?.model !== undefined && retryBar.phase === p.id && phaseState === 'active'
-                    ? { ...serverModelByPhase, [p.id]: retryBar.model }
-                    : serverModelByPhase
+                    ? { ...retryModelByPhase, ...cardModelByPhase, [p.id]: retryBar.model }
+                    : retryBar
+                      ? { ...retryModelByPhase, ...cardModelByPhase }
+                      : cardModelByPhase
+                }
+                unreportedModel={
+                  retryBar && phaseState === 'done' ? 'not-reported' : unreportedModel
                 }
                 isLocalAnalyzer={isLocalAnalyzer}
                 analysisStarted={analysisStarted}

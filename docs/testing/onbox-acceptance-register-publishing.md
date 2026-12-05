@@ -92,11 +92,23 @@ in its body section. Both fail CI when rows are added, removed, or miscounted, s
 **adding or removing a row here and missing the live view build fails CI**.
 Know its edges, because three of them are wide:
 
-- **A wording-only edit to ANY row does not fail.** Rewording a row (`A12`,
-  `E9`, `BLK101`, `UNC101`, …), recording a run result, changing a hardware
-  note or a criteria link — the most common edit this register gets — changes
-  nothing either check compares, since every row, Blocked and Unconfirmed
-  included, is matched by ID. The live view mirrors that prose in its own row
+- **A wording-only edit outside the compared parts does not fail.** Since #3398
+  `check:onbox-register` compares each row with its live-view row. The whole
+  Owed section must match: the label line (including any text after the label
+  on the same line), every list item one by one, and every non-list paragraph
+  that a bold label (Proven so far, Setup, Criteria) follows: where the
+  live-view row has no bold label after its list, its trailing paragraphs
+  beyond the register's count are not compared (a register paragraph the page
+  lacks still fails). Every date and
+  every issue/PR number in the register row must also appear in the live-view
+  row. Rewording anything else (the opening prose, Proven so far, Setup,
+  Criteria text, a title) changes nothing that comparison reads. So does
+  prose that follows the Owed list with no bold label after it (the older rows
+  run their Proven or Setup text on that way). Some rows have no Owed label
+  at all (`npm run check:onbox-register -- --mirror-report` lists them on its
+  second-last line), so for them the
+  comparison reads only the dates and issue/PR numbers, not their owed
+  bullets. The live view mirrors that prose in its own row
   bodies and will silently fall behind (the generator does not rewrite a
   row's title if you changed only the body; it preserves hand-authored
   titles). Mirror the edit into the live view yourself.
@@ -117,8 +129,8 @@ Know its edges, because three of them are wide:
   second, explicit mode (`--against-published`), but still can't verify by itself that someone ran it.
 
 **`npm run check:register-row-citations` (#2831) — a separate, narrower
-check.** `check:onbox-register` above only validates the register's own
-internal arithmetic; it says nothing about the `A\d+`/`E\d+` row IDs cited
+check.** `check:onbox-register` above only checks the register and its live
+view; it says nothing about the `A\d+`/`E\d+` row IDs cited
 *elsewhere* in the repo. `check:register-row-citations` closes that gap for
 one specific, bounded surface: it scans every `.md` file under
 `docs/testing/**` and `docs/features/**`, except the frozen dated-transcript
@@ -429,7 +441,7 @@ comparison, see the edge list above). The merge step that closes this, run
      uncommitted edits mid-publish) against the published snapshot, not the
      register — hashing the register's markdown against the published HTML
      would flag almost every row, since the two are deliberately different
-     documents that only have to agree on structure, not wording. When tracked
+     documents that need not agree word for word. When tracked
      and published content differ, the check disambiguates via the baseline
      (`origin/main`'s copy) to tell a genuine defect apart from an ordinary
      in-progress publish:

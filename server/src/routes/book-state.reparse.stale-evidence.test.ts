@@ -113,7 +113,8 @@ const driftStage2: Stage2 = (chapterId) => ({
     chapterId,
     characterId: 'ghost',
     confidence: 0.9,
-    text: `${lineFor(chapterId)} (${k})`,
+    /* The chapter's own line, repeated: a take that is not the chapter's text is not saved (#5145). */
+    text: lineFor(chapterId),
   })),
 });
 

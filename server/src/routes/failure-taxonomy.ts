@@ -97,6 +97,23 @@ export class AnalysisPersistError extends Error {
   }
 }
 
+/* #5145 — a chapter's best stage-2 take held text that is not the chapter's own
+   (`Stage2CoverageVerdict.ungrounded`), so it was not saved. Thrown by
+   `attributeChapterStage2` BEFORE anything of the take is written, so both
+   analysis jobs reach it through their existing chapter-failure catch and the
+   chapter keeps whatever it had saved. The message is fixed and carries no
+   model text. `chapter` is the chapter it was thrown for: the jobs' terminal
+   classification has no other way to name it (the reasoning-overflow precedent
+   keeps its chapter on the job; this error carries its own). */
+export class UngroundedAttributionError extends Error {
+  readonly chapter: { id: number; title?: string };
+  constructor(chapter: { id: number; title?: string }) {
+    super("The analysis returned text that is not in this chapter, so it was not saved.");
+    this.name = 'UngroundedAttributionError';
+    this.chapter = chapter;
+  }
+}
+
 export type FailureCode =
   | 'vram-spill'
   | 'recycle-storm'
@@ -113,6 +130,7 @@ export type FailureCode =
   | 'analyzer-endpoint-missing'
   | 'attribution-incomplete'
   | 'attribution-collapse'
+  | 'attribution-ungrounded'
   | 'oom'
   | 'disk-full'
   | 'model-not-loaded'
@@ -1165,6 +1183,15 @@ export function classifyAnalysisFailure(
       err.permanent
         ? 'Free up disk space or fix the workspace folder permissions, then run the analysis again.'
         : 'Wait a few seconds, then run the analysis again.',
+    );
+  }
+  /* #5145 — names the chapter; the copy's remediation is per-code. NO `detail`. */
+  if (err instanceof UngroundedAttributionError) {
+    const chapter = ctx?.chapter;
+    const chapterLabel = chapter ? (chapter.title ? `chapter "${chapter.title}"` : `chapter ${chapter.id}`) : 'a chapter';
+    return withCopy(
+      'attribution-ungrounded',
+      `The analysis returned text that is not in ${chapterLabel}, so it was not saved. Whatever that chapter had before is unchanged.`,
     );
   }
   if (err instanceof AnalyzerTruncatedError) {
