@@ -22,7 +22,8 @@
      → Plan 286 — restore `.previous` for a preview whose A/B review was
        never recorded (finalize answered reviewOutcome:'failed'). 409
        has_revision when revisions.json holds a pending entry for the
-       chapter. Never writes revisions.json.
+       chapter (checked after the entry settling, whose journal replay may
+       record an owed entry). The route itself never writes revisions.json.
 
    Express's `sendFile` sets Accept-Ranges + handles 206 partials natively,
    which is what <audio> seeking relies on.
