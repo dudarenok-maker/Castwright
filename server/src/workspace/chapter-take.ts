@@ -757,6 +757,10 @@ export interface RestoreTakeJournal {
   /** The decoded length of an unindexed previous take, so a replay stamps from
       it and never decodes again. */
   restoredDurationSec: number | null;
+  /** The previous take had no parseable segments file when the journal was
+      written (absent or unparseable): its stamp takes `duration` from
+      `restoredDurationSec`, and clears it when that is `null`. */
+  previousUnindexed?: true;
   lost: TakeJournalLostPart[];
   undoDone?: TakeJournalUndoStep[];
 }
@@ -890,6 +894,7 @@ const RESTORE_JOURNAL_SCHEMA: Record<keyof RestoreTakeJournal, Check> = {
   parts: hasShape({ live: isListOf(isJournalPart), previous: isListOf(isJournalPart) }),
   previousRenderedAt: isStringOrNull,
   restoredDurationSec: isDurationOrNull,
+  previousUnindexed: (v) => v === undefined || v === true,
   lost: isListOf(isLostPart),
   undoDone: isUndoDone,
 };
@@ -2592,6 +2597,7 @@ export async function restoreTake(
     },
     previousRenderedAt: previousSegments?.synthesizedAt ?? null,
     restoredDurationSec: await unindexedPreviousSec(slug, previous.path, previousSegments),
+    ...(previousSegments ? {} : { previousUnindexed: true as const }),
     lost: [],
   };
   const journalPath = await writeTakeJournal(handle, slug, journal);
@@ -3457,8 +3463,10 @@ async function finishRestoredTake(
   if (journal.phase === 'stamp') {
     /* Never a new decode (R7-7). A previous take with no segments takes the
        journalled length, and a failed decode clears `duration`; one whose
-       segments have since been lost keeps `duration`. */
-    const indexed = journal.parts.previous.some((p) => p.part === 'segments');
+       segments have since been lost keeps `duration`. A segments file that
+       was unparseable when the journal was written is no index (an older
+       journal without the mark falls back to its listed parts). */
+    const indexed = !journal.previousUnindexed && journal.parts.previous.some((p) => p.part === 'segments');
     const unindexedDuration =
       journal.restoredDurationSec !== null
         ? formatDuration(journal.restoredDurationSec)

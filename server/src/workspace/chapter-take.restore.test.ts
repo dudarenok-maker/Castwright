@@ -616,6 +616,23 @@ describe('restoreTake over a previous take whose segments file is unparseable', 
     expect(state).not.toHaveProperty('audioRenderedAt');
   });
 
+  it('clears `duration` rather than keeping the discarded one, when its audio cannot be decoded either (pass 2, D)', async () => {
+    const book = corrupt();
+    expect(chapterState(book).duration).toBe('00:20');
+    await expect(restore(book)).resolves.toBe('restored');
+    expect(chapterState(book)).not.toHaveProperty('duration');
+  });
+
+  it('a replay of the journal clears it too: the journal records that the take was unindexed', async () => {
+    const book = corrupt();
+    const error = Object.assign(new Error('injected EACCES'), { code: 'EACCES' });
+    faults.stamp = error;
+    await expect(restore(book)).rejects.toBe(error);
+    faults.stamp = null;
+    await reconcile(book);
+    expect(chapterState(book)).not.toHaveProperty('duration');
+  });
+
   it('a Reject of it records `rejected`, and a later reconcile finds nothing left to replay', async () => {
     const book = corrupt();
     pend(book, pendingEntry());
