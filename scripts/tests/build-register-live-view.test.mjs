@@ -1105,12 +1105,6 @@ test('a hand-authored block pasted into the wrong section is refused with nothin
   }
 });
 
-test('a block whose row was discharged from the markdown is still dropped silently, not mistaken for a misplacement', () => {
-  const md = `${buildRegisterFixture()}\n## Group B — setup b\n\n### B1 · B title\n`;
-  const html = buildLiveViewFixture();
-  assert.doesNotThrow(() => buildLiveView(md, html));
-});
-
 function shellFor(id, body, iname = 'Probe new lettered row') {
   return `    <details class="item">
       <summary><span class="num">${id}</span><span class="iname">${iname}</span><span class="chev">›</span></summary>
@@ -1214,3 +1208,34 @@ test('a discharged lettered row (block in the live view, heading gone from the m
   assert.doesNotMatch(onDisk, /DISCHARGED-BODY/);
   assert.doesNotMatch(onDisk, /<span class="num">A2<\/span>/);
 });
+
+for (const [name, mutate] of [
+  ['<details class="item" open>', (b) => b.replace('<details class="item">', '<details class="item" open>')],
+  ["single-quoted class", (b) => b.replace('<details class="item">', "<details class='item'>")],
+  ['trailing-space num', (b) => b.replace('<span class="num">A141</span>', '<span class="num">A141 </span>')],
+]) {
+  test(`a new row's hand-authored block spelled with ${name} is refused, naming the section, with nothing written`, () => {
+    const md = `${buildRegisterFixture()}\n### A141 · Probe new lettered row\n`;
+    const html = buildLiveViewFixture().replace(
+      /(<section class="group" id="ga">\s*<header>[\s\S]*?<\/header>\n)/,
+      (m) => `${m}${mutate(shellFor('A141', 'HAND-AUTHORED-SENTINEL'))}`,
+    );
+    const { exit, message, onDisk } = writeModeRun(md, html);
+    assert.equal(exit, 1);
+    assert.match(message, /section#ga/);
+    assert.equal(onDisk, html);
+    assert.match(onDisk, /HAND-AUTHORED-SENTINEL/);
+  });
+}
+
+for (const heading of ['### A141', '### A141 · ']) {
+  test(`a lettered row heading "${heading}" with no title is refused, naming the ID`, () => {
+    const md = `${buildRegisterFixture()}\n${heading}\n`;
+    const html = buildLiveViewFixture();
+    const { exit, message, onDisk } = writeModeRun(md, html);
+    assert.equal(exit, 1);
+    assert.match(message, /A141/);
+    assert.match(message, /separator/);
+    assert.equal(onDisk, html);
+  });
+}
