@@ -424,7 +424,7 @@ describe('replay of a restore journal', () => {
     const book = await plant(restoreJournal({ phase }), onDisk);
     /* `cleanup` is journalled only once the stamp has landed. */
     if (phase === 'cleanup') await inSpan(book, (h) => take.stampStateFromLiveTake(h, SLUG, { takeChanged: true }));
-    await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true });
+    await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true, restored: true });
     expectRestored(book);
     expect(orphaned(book)).toEqual({});
     await expectSettled(book);
@@ -435,7 +435,7 @@ describe('replay of a restore journal', () => {
       restoreJournal({ promotion: true, liveTakeId: null, parts: { live: [], previous: parts(A) } }),
       files(A, prevName),
     );
-    await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true });
+    await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true, restored: true });
     expectRestored(book);
     await expectSettled(book);
   });
@@ -474,7 +474,7 @@ describe('replay of a restore journal', () => {
         ...files(A, prevName, SUFFIXES.filter((s) => !done.includes(s))),
         [liveName(refilled)]: content(B, refilled),
       });
-      await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true });
+      await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true, restored: true });
       expectRestored(book);
       expect(orphaned(book)).toEqual({ [liveName(refilled)]: content(B, refilled) });
       await expectSettled(book);
@@ -494,7 +494,7 @@ describe('replay of a restore journal', () => {
       { part: 'peaks', take: 'previous', basenames: [prevName('peaks.json'), liveName('peaks.json')] },
     ]);
     faults.stamp = null;
-    await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true });
+    await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true, restored: true });
     expect(audioFiles(book)).toEqual(files(A, liveName, ['mp3', 'segments.json', 'lufs.json']));
     await expectSettled(book);
   });
@@ -519,7 +519,7 @@ describe('replay of a restore journal', () => {
     await expect(inSpan(book, (h) => take.reconcileSlug(h, SLUG))).rejects.toBe(error);
     expect(take.classifyReplayFailure(error)).toBe('record');
     faults.stamp = null;
-    await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true });
+    await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true, restored: true });
     expectRestored(book);
     await expectSettled(book);
   });
