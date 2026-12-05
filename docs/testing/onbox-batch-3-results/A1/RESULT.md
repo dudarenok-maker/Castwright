@@ -52,7 +52,7 @@ UI, headless Chromium against this worktree's Vite (`a13-ui-output.txt`):
 
 **Limit of this PASS (known, #4995):** memory held by **another process** does not trigger the refusal on this commit. With a separate ballast process holding 6348 MiB (`nvidia-smi` 6482 MiB used before the request), `/capacity` still read 7068 MB free. A direct `/qwen/clone-voice` was admitted and returned **200** after 96.0 s; late in it `nvidia-smi` read 7927 MiB used, 22 MiB free, while `/capacity` read 5096 MB free. That probe wrote `qwen-oe-a1-foreign-probe.pt`, which was deleted (`b12-foreign-ballast-samples.txt`, `b12-foreign-ballast-probe-headers.txt`). #4995 is closed as completed, but its fix (for example `55cf815f`) is not in this branch; it was not tested here.
 
-## B-13, sidecar failure status is preserved — **FAIL** (#5052)
+## B-13, sidecar failure status is preserved — FAIL against the original 503 criterion, PASS against the corrected 502 criterion (#5052)
 
 **Sidecar stopped:** the worktree's server and sidecar tree was killed by pid (not `npm run stop`) and the server restarted with `autoStartSidecar: false` (`[sidecar] auto-start disabled`). Nothing listened on `:9130`. The candidate had been ingested in the wizard beforehand.
 
@@ -68,6 +68,8 @@ UI, headless Chromium against this worktree's Vite (`a13-ui-output.txt`):
 
 The 502 for an unreachable sidecar is deliberate in the code and pinned by a unit test (`server/src/routes/sidecar-error-status.ts`; `voice-library.test.ts`, "clamps a sidecar status-0 (unreachable) to 502"). The earlier wave-12 run (#2927) saw the same and read the run sheet as stale. #5052 asks for the decision: change the code, or change the row.
 
+**Resolution (2026-12-05).** The owner decided to keep 502 and fix the criterion (#5052), so B-13 reads PASS against the corrected criterion. The observations above are unchanged.
+
 ## Where this differs from the brief or the register
 
 - The register's **Setup** names the dual-GPU box and `https://localhost:8443`; this run had one card and plain HTTP on `:8210`. None of the three bullets needs the second card.
@@ -79,4 +81,4 @@ The three throwaway library entries (two clones, one promoted voice) were delete
 
 Also noticed, not filed: at server boot with a candidate on disk, `autolinkCloneCopies` logs `skipping unparseable manifest in "_candidates"` (ENOENT for `_candidates\voice.json`).
 
-**Row verdict: KEEP — still owed: B-13 (a stopped sidecar answers 502 where the row requires 503; #5052)**
+**Row verdict: KEEP — still owed: B-03, B-05, B-11, C-05, C-13, C-15, D-02, E-06; also owed, not counted in those 8: C-20 (designed-voice half), and the post-32 checks (preparing-voice phase, cloned voice rendering on XTTS end to end, revoke-then-render on Coqui, VRAM partitioning on a mixed chapter, the `voice_language_mismatch` advisory on the real stream, preview on the ready engine)**

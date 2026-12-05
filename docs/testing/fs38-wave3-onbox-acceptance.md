@@ -1390,8 +1390,9 @@ sidecar rejected *our* request, not the client's).
 
 **Expected**
 - Step 2: the wizard shows a **failure**, not a fake success. HTTP from
-  `POST /api/voice-library/clone` is **503** (sidecar unreachable maps through
-  `httpStatusForSidecarError`), **not** a generic 500.
+  `POST /api/voice-library/clone` is **502**, the shared policy for an
+  unreachable sidecar (status 0 clamps to 502, as `/design`, `/redesign` and the
+  sample route do), **not** a generic 500.
 - **Nothing is persisted**: no entry dir, no `.pt`, and the `_candidates\` dir
   survives for a retry.
 - Step 3: the sidecar itself returns **400** for the missing header.
@@ -1399,7 +1400,7 @@ sidecar rejected *our* request, not the client's).
   reads as **502** to the browser (per the #1822 policy comment at
   `voice-library.ts:1024-1030`, moved from the pre-3c `:793-802`), not 4xx.
 
-**Result:** ☐ P ☑ F ☐ B ☐ N/A  **Notes:** FAIL 2026-12-04 (#4944). Stopped sidecar answers 502, not 503 (#5052); nothing persisted, candidate survived, direct 400 and route 502 for a sidecar 4xx held. Evidence: onbox-batch-3-results/A1/.
+**Result:** ☑ P ☐ F ☐ B ☐ N/A  **Notes:** PASS 2026-12-04 (#4944), against the corrected criterion. The first reading of this run, FAIL against a 503 criterion, is recorded in #5052; the owner's decision of 2026-12-05 (keep 502, fix the criterion) is why it is now a PASS. Observed: stopped sidecar answered 502 `{"error":"TTS sidecar (http://127.0.0.1:9130) is unreachable — fetch failed."}` from both the wizard and curl; nothing persisted; `_candidates\` survived; direct sidecar 400 and route 502 for a sidecar 4xx held. Evidence: onbox-batch-3-results/A1/.
 
 ---
 
@@ -3392,7 +3393,7 @@ Mark each: **P** pass · **F** fail · **B** blocked · **N/A** not applicable.
 | B-10 | Consistent across chapters | **P** (#2923) | Measured via cosine. Three genuine full-chapter generations, no splices: EN ch2 (206.7s), EN ch3 "The Pour" (770.9s, 163 segments, completed after retries from real cross-worktree GPU contention), RU ch2 (263.6s). Same book/language cross-chapter cosines **0.524–0.665** (comparable to within-chapter); floor **-0.080 to -0.018**. Different book/language (EN vs RU, same cloned voice): cross cosines **0.294–0.459** (positive, above floor, lower than same-language as expected); floor **-0.121 to -0.044** |
 | B-11 | Un-derived clone assign → 409 | | |
 | B-12 | Capacity-admission-**ON** branch of `/qwen/clone-voice` | **P** | PASS 2026-12-04 (#4944). Clone 200 on cuda:0; occupied card: 503 `noCapacity`, `neededMb` 3072, retryable, nothing partial. Memory held by another process was not refused on the tested commit (#4995). Evidence: onbox-batch-3-results/A1/. |
-| B-13 | Sidecar failure status preserved, nothing persisted | **F** | FAIL 2026-12-04 (#4944). Stopped sidecar answers 502, not 503 (#5052); nothing persisted, candidate survived, direct 400 and route 502 for a sidecar 4xx held. Evidence: onbox-batch-3-results/A1/. |
+| B-13 | Sidecar failure status preserved, nothing persisted | **P** | PASS 2026-12-04 (#4944), against the corrected 502 criterion (owner decision 2026-12-05, #5052): a stopped sidecar answered 502, nothing persisted, the candidate survived, and the direct 400 and route 502 for a sidecar 4xx held. Evidence: onbox-batch-3-results/A1/. |
 
 #### Section C — 3b2 (21)
 
@@ -3608,16 +3609,16 @@ steps, while populating an artifact set for C-10.
 
 #### Cumulative — after on-box batch 3 (2026-12-04) [current]
 
-A-13 and B-12 passed and B-13 failed (#5052). Only B-11 is not reached.
+A-13, B-12 and B-13 passed (B-13 against its corrected 502 criterion, #5052). Only B-11 is not reached.
 
 | Section | Total | P | F | B | N/A | not reached |
 |---|---|---|---|---|---|---|
 | A (3a) | 13 | 13 | 0 | 0 | 0 | 0 |
-| B (3b1) | 13 | 8 | 1 | 2 | 1 | 1 |
+| B (3b1) | 13 | 9 | 0 | 2 | 1 | 1 |
 | C (3b2) | 21 | 20 | 1 | 0 | 0 | 0 |
 | D (cross-cutting) | 4 | 3 | 0 | 1 | 0 | 0 |
 | E (3c) | 9 | 8 | 0 | 1 | 0 | 0 |
-| **All** | **60** | **52** | **2** | **4** | **1** | **1** |
+| **All** | **60** | **53** | **1** | **4** | **1** | **1** |
 
 ### 7.2 Defects found
 
