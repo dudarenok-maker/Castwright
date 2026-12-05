@@ -951,20 +951,32 @@ paths:
             This code is a 409 only; it never arrives as an SSE event. The other
             refusal codes above can also arrive as a terminal SSE `error` event
             when the conflict appears after the stream opened.
-            `book_busy` (#3436): the book has a RENDER job registered (generation,
+            `book_busy` (#3436, #5154): the analysis was not started because the book
+            has a RENDER job registered (generation,
             a chapter re-record, or an audio-QA repair that writes — the renders that
-            rebuild the analysis cache), so the analysis was not started — those renders
-            and analysis on one book are mutually exclusive. A splice `remix` (loudness
+            rebuild the analysis cache; those renders
+            and analysis on one book are mutually exclusive), or because a voice design is live on it (see
+            below). A splice `remix` (loudness
             fix) and a dry-run QA scan register as `audio-fix`, never refuse an analysis
             start, and are never refused by one.
             Body `{ error: <curated sentence>, code: book_busy }`. When a render
             registers after the stream opened, it arrives instead as a terminal SSE
-            `error` event with `code: book_busy` and the sentence in `message`. A
-            request that joins a running analysis is never refused. Wait for the
-            render to finish, then try again.
+            `error` event with `code: book_busy` and the sentence in `message`. So does a
+            live "Design full cast" run or single drawer voice design that appears
+            after the stream opened (#5154: a folder rename landing during the start's
+            awaits moves the book under a live design); there `message` is the
+            `design_in_progress` sentence, not a render sentence, so read `message`
+            rather than assuming a render. Nothing was registered; the next start meets the
+            plain 409 `design_in_progress`. A
+            request that joins a running analysis is never refused at entry. If that run
+            ended while the join was still awaiting, the join starts nothing (#5154;
+            this changes #3004's fall-through for this case only): the stream gets a
+            `rejoin-miss` event and ends, and the client's next POST is a plain start.
+            Wait for the render to finish, then try again.
             `design_in_progress` (#5001): a start is refused while a "Design full cast" run or a single
-            voice design from the drawer (`design-voice/stream`) is live for the book (body `{ error: <curated sentence>, code: design_in_progress }`; a 409 only, never
-            an SSE event).
+            voice design from the drawer (`design-voice/stream`) is live for the book (body `{ error: <curated sentence>, code: design_in_progress }`; as a 409 it is never
+            an SSE event: a live design that appears after the stream opened ends the stream
+            as a `book_busy` error event, above).
           content:
             application/json:
               schema:
@@ -1054,14 +1066,21 @@ paths:
             change that splits its plain text into a different number of
             chapters), or, at the same count, a chapter whose saved analysis
             sentences do not match its position; body `{ error: <curated sentence>, code }`
-            and nothing was written. `book_busy` (#3436): the book has a RENDER job
+            and nothing was written. `book_busy` (#3436, #5154): the book has a RENDER job
             registered (generation, a chapter re-record or a QA repair that writes; not a
-            splice remix or a dry-run scan), so the run was not started (body `{ error: <curated sentence>,
+            splice remix or a dry-run scan), or a voice design is live on it, so the run was not started (body `{ error: <curated sentence>,
             code: book_busy }`; arrives as a terminal SSE `error` event with
             `code: book_busy` and the sentence in `message` when the render registered
-            after the stream opened). Nothing was written. `design_in_progress` (#5001): a start is
+            after the stream opened, or when a "Design full cast" run or single drawer
+            voice design is live on the book after the stream opened (a folder rename
+            during the start's awaits; `message` is then the `design_in_progress`
+            sentence, so read `message` rather than assuming a render)). A request that
+            joined a running subset analysis whose run ended while it awaited starts
+            nothing (#5154; changes #3004's fall-through for this case only): the stream
+            gets a `rejoin-miss` event and ends, and the next POST is a plain start.
+            Nothing was written. `design_in_progress` (#5001): a start is
             refused while a "Design full cast" run or a single voice design from the drawer (`design-voice/stream`) is live for the book
-            (body `{ error: <curated sentence>, code: design_in_progress }`; a 409 only, never an SSE event).
+            (body `{ error: <curated sentence>, code: design_in_progress }`; as a 409 never an SSE event: a design that goes live after the stream opened ends it as a `book_busy` error event, above).
           content:
             application/json:
               schema:
