@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 47 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 48 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**73 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**74 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A141 -->
+<!-- next-id: A142 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -902,6 +902,25 @@ The automated tests prove the restore, accept and scoring writes over temp books
 **Setup:** The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled (`qa.speaker.enabled`), and a real book set to the AAC/M4A format with a cast of at least two characters.
 
 **Criteria:** [Plan 295](../features/295-chapter-take-lifecycle.md), "Phase 3 on-box acceptance". Clears when each bullet is recorded with the file listing or log line it produced. Issue [#4321](https://github.com/dudarenok-maker/Castwright/issues/4321).
+
+### A141 · A Whisper model that cannot load is reported once, on the top bar and on its settings row, and the chapter still renders ([#2131](https://github.com/dudarenok-maker/Castwright/issues/2131), plan [300](../features/300-asr-model-error-surfacing.md)) · **a real sidecar with `faster-whisper` installed; CPU ASR is enough; one short book**
+
+The sidecar now records a Whisper model that fails to load, answers `/transcribe` with a body the server reads as "do not retry", and the app shows one line under the top bar and a warning on the setting's row. Before this change a bad name failed the chapter with a "sidecar recycled" error and paused the queue.
+
+**Owed:**
+
+- Set "Content-QA (Whisper) model" to `basee`, turn "ASR QA enabled" on, restart the sidecar, render one chapter of *The Coalfall Commission* from the queue. The chapter must complete, the queue must not pause, and `logs/server.err.log` must show three `ASR verify failed for group` lines and the `abandoning the ASR content-QA pass` line, with no `RECYCLE STORM` line. Within about 30 s exactly one amber line appears naming `basee` and `qa.asr.model`; the pill reads "Whisper ASR failed to load"; `GET /api/diagnostics` shows the ASR row as a warning.
+- Open Advanced Configuration: the "Content-QA (Whisper) model" row shows the warning line and no other row does. Type `base` into the field and leave it: the row's warning goes, the line under the top bar stays.
+- Set it back to `basee` and render a second chapter: still one line, not one per sentence. Dismiss it: it does not come back during that chapter, including after stopping and starting the sidecar's health (pause the sidecar for one poll if practical). Reload the page: it is back.
+- Turn "ASR QA enabled" off without restarting the sidecar: the line and the row warning still show.
+- Set the model to `base`, restart the sidecar: the line and the warning are gone, and the next rendered chapter has ASR verdicts in its segments.
+- Repeat the first step with a repo-style name that does not exist (`nobody/not-a-real-whisper-model`) with the network up. Record how long each failing `/transcribe` takes and the chapter's total added time (three failures before the pass gives up). Then repeat it with the network down (an unreachable `HF_ENDPOINT` and an empty `HF_HOME`): that is a transient failure, not a bad name, so expect NO amber line, NO row warning and no failed name on `/health`; the load is retried through the recycle budget, which two recoveries can exhaust, so by reading `withRecycleRecovery` (`synthesise-chapter.ts`) expect `RECYCLE STORM` lines, a failed chapter and a paused queue; that is the code's reading, not yet observed. Record what happens and how long it takes; do not record it as a failure of this row.
+
+**Proven so far:** nothing on real hardware. By automated test with a faked Whisper library: the sidecar's record-and-report rules, the server's non-transient reading of the load-failure body, the chapter completing with a recycle handler present, the banner, the dismissal and the settings-row warning. By reading `faster-whisper` 1.2.1: a bare unknown name raises at once inside the constructor.
+
+**Setup:** the GPU box (or any box with the sidecar venv bootstrapped). No GPU use. Low effort, about 30 minutes.
+
+**Criteria:** this row. Clears when each bullet is recorded with the log lines and timings it produced. Plan [300](../features/300-asr-model-error-surfacing.md).
 
 ## Group B — local Ollama analyzer only
 

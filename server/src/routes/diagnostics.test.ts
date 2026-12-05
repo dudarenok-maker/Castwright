@@ -470,6 +470,41 @@ describe('GET /api/diagnostics', () => {
       expect(asr.detail).toBe('enabled · resident · cuda');
     });
 
+    it('warns when the Whisper model failed to load and content-QA ASR is on (#2131)', async () => {
+      probeSidecarHealth.mockResolvedValue({
+        status: 'reachable',
+        url: '',
+        proxy: 'sidecar',
+        qwenLoaded: true,
+        asrEnabled: true,
+        asrLoaded: false,
+        asrDevice: 'cpu',
+        asrLoadFailedModel: 'basee',
+      });
+      const res = await request(makeApp()).get('/api/diagnostics');
+      const asr = byId(res.body.checks, 'asr');
+      expect(asr.status).toBe('warn');
+      expect(asr.detail).toContain('basee');
+    });
+
+    it('warns when the Whisper model failed to load even with content-QA ASR off (#2131)', async () => {
+      /* Owner decision 4: the failure is engine state fixed for the running
+         sidecar, not gated on SEG_ASR_ENABLED — caption export and clone
+         ingest also call /transcribe and fail the same way. */
+      probeSidecarHealth.mockResolvedValue({
+        status: 'reachable',
+        url: '',
+        proxy: 'sidecar',
+        qwenLoaded: true,
+        asrEnabled: false,
+        asrLoadFailedModel: 'basee',
+      });
+      const res = await request(makeApp()).get('/api/diagnostics');
+      const asr = byId(res.body.checks, 'asr');
+      expect(asr.status).toBe('warn');
+      expect(asr.detail).toContain('basee');
+    });
+
     it('fails the ASR row when the voice engine is unreachable', async () => {
       probeSidecarHealth.mockResolvedValue({
         status: 'unreachable',

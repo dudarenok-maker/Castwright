@@ -117,6 +117,27 @@ describe('transcribeSegment', () => {
     expect((err as { transient?: boolean }).transient).toBe(true);
   });
 
+  it('#2131: a 500 marked asrLoadFailed is permanent, with its own code', async () => {
+    mockFetch.mockImplementation((async () =>
+      jsonResponse({ detail: 'Internal error.', asrLoadFailed: true }, 500)) as unknown as typeof undiciFetch);
+    const err = await transcribeSegment(PCM, 24000, { sidecarUrl: URL }).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as { transient?: boolean }).transient).toBe(false);
+    expect((err as { code?: string }).code).toBe('asr-model-load-failed');
+  });
+
+  it.each([
+    ['the plain body', '{"detail":"Internal error."}'],
+    ['a non-JSON body', 'boom'],
+    ['a JSON null body', 'null'],
+  ])('#2131: a 500 with %s is still transient', async (_label, raw) => {
+    mockFetch.mockImplementation((async () =>
+      new Response(raw, { status: 500 }) as unknown as Response) as unknown as typeof undiciFetch);
+    const err = await transcribeSegment(PCM, 24000, { sidecarUrl: URL }).catch((e) => e);
+    expect((err as { transient?: boolean }).transient).toBe(true);
+    expect((err as { code?: string }).code).toBeUndefined();
+  });
+
   it('throws on an empty PCM buffer', async () => {
     await expect(transcribeSegment(Buffer.alloc(0), 24000, { sidecarUrl: URL })).rejects.toThrow(
       /empty PCM/,
