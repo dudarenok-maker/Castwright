@@ -35,7 +35,7 @@ export function StepDefaults({ readiness: _readiness }: Props) {
   const effectiveTtsModelKey = account.resolvedTtsModelKey ?? account.defaultTtsModelKey;
   const [engine, setEngine] = useState<TtsEngineId>(account.defaultTtsEngine);
   const [ttsModel, setTtsModel] = useState<TtsModelKey>(effectiveTtsModelKey);
-  const [analysisModel, setAnalysisModel] = useState<string>(account.defaultAnalysisModel);
+  const [analysisModel, setAnalysisModel] = useState<string>(account.defaultAnalysisModel ?? '');
   const [theme, setTheme] = useState<ThemePreference>(account.defaultThemePreference ?? 'system');
 
   /* Dynamic curated ∪ live-Ollama-tag union for the analysis-model picker, so a
@@ -53,7 +53,7 @@ export function StepDefaults({ readiness: _readiness }: Props) {
   useEffect(() => {
     setEngine(account.defaultTtsEngine);
     setTtsModel(account.resolvedTtsModelKey ?? account.defaultTtsModelKey);
-    setAnalysisModel(account.defaultAnalysisModel);
+    setAnalysisModel(account.defaultAnalysisModel ?? '');
     setTheme(account.defaultThemePreference ?? 'system');
   }, [
     account.hydrated,

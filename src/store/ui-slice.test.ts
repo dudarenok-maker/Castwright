@@ -674,3 +674,30 @@ describe('uiSlice — #3400 restructure epochs', () => {
     expect(s.restructuringBooks).toEqual({});
   });
 });
+
+describe('uiSlice — selectedModel is null until a model is chosen or picked (#5127)', () => {
+  const fetched = (defaultAnalysisModel: string | null) => ({
+    type: 'account/fetch/fulfilled',
+    payload: { defaultAnalysisModel, automaticAnalysisModel: 'some:tag', defaultTtsModelKey: 'kokoro-v1' },
+  });
+
+  it('starts as null', () => {
+    expect(uiSlice.getInitialState().selectedModel).toBeNull();
+  });
+
+  it('leaves it null when the fetched settings have no chosen model', () => {
+    const next = uiSlice.reducer(uiSlice.getInitialState(), fetched(null));
+    expect(next.selectedModel).toBeNull();
+  });
+
+  it('becomes the chosen model', () => {
+    const next = uiSlice.reducer(uiSlice.getInitialState(), fetched('chosen:tag'));
+    expect(next.selectedModel).toBe('chosen:tag');
+  });
+
+  it.each([null, 'chosen:tag'])('keeps an explicit pick when the fetched model is %j', (chosen) => {
+    const start = uiSlice.reducer(uiSlice.getInitialState(), uiActions.setSelectedModel('picked:tag'));
+    const next = uiSlice.reducer(start, fetched(chosen));
+    expect(next.selectedModel).toBe('picked:tag');
+  });
+});

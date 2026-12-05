@@ -44,7 +44,7 @@ import { THIS_BOOK_FALLBACK_TITLE, librarySyncBusyToast } from '../lib/library-s
 import { notificationsActions } from '../store/notifications-slice';
 import { stageEqual } from '../lib/router';
 import { resolveSegmentForSec } from '../lib/resolve-segment-for-sec';
-import { buildAnalyzerPickerGroups } from '../lib/models';
+import { buildAnalyzerPickerGroups, displayRunModel } from '../lib/models';
 import { fetchAnalyzerModels } from '../store/account-slice';
 import { Layout, type LayoutContext } from '../components/layout';
 import { BOOK_READ_TIMEOUT_MS, readWithRetry, within } from '../lib/book-read';
@@ -696,7 +696,7 @@ export function AnalysingRoute() {
       bookId={bookId || null}
       title={(ownManuscript ? manuscript.title : null) || activeBook?.title || null}
       wordCount={ownManuscript ? manuscript.wordCount : undefined}
-      model={ui.selectedModel}
+      model={ui.selectedModel ?? undefined}
       onComplete={(payload) => {
         /* #3435 (PR #3505 review pass 4) — load the result only into slices
            that hold this book (store/open-book.ts). The stage names the book
@@ -1307,7 +1307,7 @@ function ReparseResultBody({
 }): ReactNode {
   const dispatch = useAppDispatch();
   const restructuring = useAppSelector((s) => selectBookEditsLocked(s, bookId));
-  const selectedModel = useAppSelector((s) => s.ui.selectedModel);
+  const selectedModel = useAppSelector((s) => displayRunModel(s.ui.selectedModel, s.account));
   /* Dynamic curated ∪ live-Ollama-tag union for the "Analyse with" picker, so
      a pulled-but-uncurated tag is selectable. Populated by fetchAnalyzerModels
      on mount; empty (offline) falls back to the curated catalog. */

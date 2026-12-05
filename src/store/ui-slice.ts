@@ -7,7 +7,6 @@ import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import type { Stage, View, TtsModelKey, Revision } from '../lib/types';
 import type { Chapter } from '../lib/types';
 import type { RegenScope } from '../modals/regenerate';
-import { DEFAULT_MODEL } from '../lib/models';
 import { DEFAULT_TTS_MODEL, TTS_MODEL_OPTIONS } from '../lib/tts-models';
 import { fetchAccountSettings, saveAccountSettings } from './account-slice';
 import type { RootState } from './index';
@@ -119,7 +118,9 @@ export interface UiState {
       series. Reset to 'book' whenever the modal closes so the next
       top-banner open doesn't silently start scoped to a stale series. */
   driftReportScope: 'book' | 'series';
-  selectedModel: string;
+  /** The per-run pick or the chosen account model; null when there is neither,
+      and then a run sends no model (#5127). Show it via `displayRunModel`. */
+  selectedModel: string | null;
   ttsModelKey: TtsModelKey;
   /** Whether the user has explicitly picked an analysis model this session.
       Until then, the slice tracks the account-level default and re-seeds
@@ -218,7 +219,7 @@ const initialState: UiState = {
   showDriftReport: false,
   driftReportCharacterFilter: null,
   driftReportScope: 'book',
-  selectedModel: DEFAULT_MODEL,
+  selectedModel: null,
   ttsModelKey: DEFAULT_TTS_MODEL,
   selectedModelExplicit: false,
   ttsModelKeyExplicit: false,
@@ -515,7 +516,7 @@ export const uiSlice = createSlice({
        qwen3.5:4b chosen to dodge a Gemini block) silently shadowed the
        saved `analysisEngine` on every later run. Powers the "Reset to
        default" affordance on the override badge. */
-    resetSelectedModelToDefault: (s, a: PayloadAction<string>) => {
+    resetSelectedModelToDefault: (s, a: PayloadAction<string | null>) => {
       s.selectedModel = a.payload;
       s.selectedModelExplicit = false;
     },
@@ -597,13 +598,15 @@ export const uiSlice = createSlice({
     const applyAccountDefaults = (
       s: UiState,
       payload: {
-        defaultAnalysisModel: string;
+        defaultAnalysisModel: string | null;
         defaultTtsModelKey: TtsModelKey;
         resolvedTtsModelKey?: TtsModelKey;
       },
     ) => {
-      if (!s.selectedModelExplicit && payload.defaultAnalysisModel) {
-        s.selectedModel = payload.defaultAnalysisModel;
+      /* #5127 — the chosen model or null, never the automatic one: whatever
+         lands here is sent on the run. */
+      if (!s.selectedModelExplicit) {
+        s.selectedModel = payload.defaultAnalysisModel || null;
       }
       /* Seed the session engine from the RESOLVED key (Qwen-when-installed),
          not the stored default — so a box with Qwen installed defaults to

@@ -12,6 +12,9 @@
 
 import type { UserSettings } from './types';
 
+/* #5127 — the analysis model shown before settings load; never sent on a request. */
+export const FALLBACK_ANALYSIS_MODEL = 'qwen3.5:4b';
+
 export const FRONTEND_ACCOUNT_DEFAULTS: Pick<
   UserSettings,
   | 'displayName'

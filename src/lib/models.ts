@@ -98,13 +98,33 @@ export const MODEL_OPTIONS: ModelOption[] = [
   },
 ];
 
-import { FRONTEND_ACCOUNT_DEFAULTS } from './account-defaults';
+import { FALLBACK_ANALYSIS_MODEL } from './account-defaults';
 import type { AnalyzerCatalog, AnalyzerCatalogGroup } from './types';
 
-/* Frontend's view of the "no settings hydrated yet" default. Single source
-   of truth lives in src/lib/account-defaults.ts — flip there once and the
-   slice, mock, and per-book pick fallback all follow. */
-export const DEFAULT_MODEL = FRONTEND_ACCOUNT_DEFAULTS.defaultAnalysisModel;
+/* Frontend's view of the "no settings hydrated yet" model. Single source
+   of truth lives in src/lib/account-defaults.ts. */
+export const DEFAULT_MODEL = FALLBACK_ANALYSIS_MODEL;
+
+type AnalysisModelSettings = {
+  defaultAnalysisModel?: string | null;
+  automaticAnalysisModel?: string;
+};
+
+/** #5127 — the saved default in effect: the chosen model, else what the server
+    says "not chosen" resolves to, else the fallback. For labels and warnings;
+    never sent on a request. `||`, so an empty string counts as absent. */
+export function effectiveAnalysisModel(account: AnalysisModelSettings | undefined): string {
+  return account?.defaultAnalysisModel || account?.automaticAnalysisModel || FALLBACK_ANALYSIS_MODEL;
+}
+
+/** #5127 — the model a run will most likely use. For chips, run-path pickers and
+    the residency gate; never sent on a request. */
+export function displayRunModel(
+  selectedModel: string | null | undefined,
+  account: AnalysisModelSettings | undefined,
+): string {
+  return selectedModel || effectiveAnalysisModel(account);
+}
 
 /** The local subset of a run's effective model ids — the ones that actually hit
     Ollama. The analysing view warms / checks residency on THESE, never on the

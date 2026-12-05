@@ -17,7 +17,8 @@ import { ANALYSIS_PHASES } from '../data/analysis-phases';
 import { computeOverallProgress } from '../lib/analysis-progress';
 import { derivePhaseState, isNotAFailureHaltCode } from '../lib/analysis-phase-state';
 import {
-  MODEL_OPTIONS,
+  displayRunModel,
+  effectiveAnalysisModel,
   buildAnalyzerPickerGroups,
   engineForModelId,
   localRunModelIds,
@@ -442,6 +443,9 @@ export function AnalysingView({
   const splitActive = useAppSelector((s) => selectAnalyzerSplitIsActive(s.account));
   const selectedModelExplicit = useAppSelector((s) => s.ui.selectedModelExplicit);
   const defaultAnalysisModel = useAppSelector((s) => s.account.defaultAnalysisModel);
+  /* #5127 — display and residency values only, never sent on a request. */
+  const savedModelInEffect = useAppSelector((s) => effectiveAnalysisModel(s.account));
+  const displayModel = useAppSelector((s) => displayRunModel(model, s.account));
   const phase0Model = useAppSelector((s) => s.account.analyzerPhase0Model);
   const phase1Model = useAppSelector((s) => s.account.analyzerPhase1Model);
   /* #3141 step 5 — per-run picks from the analysing view's PhaseModelSwap
@@ -478,17 +482,17 @@ export function AnalysingView({
      "stuck on Ollama" — probing the daemon, blocking Start on VRAM residency —
      for a Gemini run that never calls Ollama. Mirror requestModel exactly:
        - split engaged, no explicit pick → the saved per-phase models plus any
-         per-run picks (a blank phase without a pick falls back to the account
-         default, which the client now knows and sends);
-       - otherwise → the single per-run model (or the built-in default). */
+         per-run picks (a blank phase without a pick falls back to the saved
+         default in effect; it is only sent when a model was chosen, #5127);
+       - otherwise → the single per-run model (or the saved default in effect). */
   const effectiveModelIds = useMemo<string[]>(() => {
     if ((splitActive || hasPhasePick) && !selectedModelExplicit) {
       return [
-        phase0Pick ?? phase0Model ?? defaultAnalysisModel,
-        phase1Pick ?? phase1Model ?? defaultAnalysisModel,
+        phase0Pick ?? phase0Model ?? savedModelInEffect,
+        phase1Pick ?? phase1Model ?? savedModelInEffect,
       ].filter((id): id is string => Boolean(id));
     }
-    return [model ?? MODEL_OPTIONS[0].id];
+    return [displayModel];
   }, [
     splitActive,
     hasPhasePick,
@@ -497,8 +501,8 @@ export function AnalysingView({
     phase1Pick,
     phase0Model,
     phase1Model,
-    defaultAnalysisModel,
-    model,
+    savedModelInEffect,
+    displayModel,
   ]);
   const isLocalAnalyzer = effectiveModelIds.some((id) => engineForModelId(id) === 'local');
   /* #3084 — engine + card captured into the cross-navigation snapshot (read by the
@@ -659,11 +663,11 @@ export function AnalysingView({
           phase0Model:
             selectedModelExplicit || (!splitActive && !hasPhasePick)
               ? undefined
-              : phase0Pick ?? phase0Model ?? defaultAnalysisModel,
+              : phase0Pick ?? phase0Model ?? (defaultAnalysisModel || undefined),
           phase1Model:
             selectedModelExplicit || (!splitActive && !hasPhasePick)
               ? undefined
-              : phase1Pick ?? phase1Model ?? defaultAnalysisModel,
+              : phase1Pick ?? phase1Model ?? (defaultAnalysisModel || undefined),
           fresh: retry.fresh || undefined,
           allowStage1Shrink: retry.allowStage1Shrink || undefined,
           onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu, phaseModels }) => {
@@ -1916,7 +1920,7 @@ export function AnalysingView({
                 <label className="inline-flex items-center gap-2 text-xs text-red-900/80">
                   <span className="font-medium">Model</span>
                   <select
-                    value={model ?? MODEL_OPTIONS[0].id}
+                    value={displayModel}
                     onChange={(e) => dispatch(uiActions.setSelectedModel(e.target.value))}
                     className="px-3 py-1.5 rounded-full border border-red-300/60 bg-white text-xs font-medium text-ink focus:outline-hidden focus:ring-2 focus:ring-red-400/40"
                   >

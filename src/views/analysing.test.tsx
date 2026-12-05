@@ -5321,3 +5321,55 @@ describe('AnalysingView — sticky bar chip mirrors the server-reported model (#
   });
 });
 
+
+describe('AnalysingView — the Start gate with nothing chosen (#5127)', () => {
+  function renderWithAutomatic(resident: string[]) {
+    getOllamaHealthSpy.mockResolvedValue({
+      status: 'reachable',
+      url: '(test)',
+      models: resident,
+      expectedModel: 'some:tag',
+      modelPulled: true,
+      resident,
+      modelResident: true,
+    });
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        analysis: analysisSlice.reducer,
+        account: accountSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+      },
+      preloadedState: {
+        account: {
+          ...accountSlice.getInitialState(),
+          defaultAnalysisModel: null,
+          automaticAnalysisModel: 'some:tag',
+        } as ReturnType<typeof accountSlice.getInitialState>,
+      },
+    });
+    render(
+      <Provider store={store}>
+        <AnalysingView manuscriptId="m1" title="t" wordCount={100} onComplete={() => {}} />
+      </Provider>,
+    );
+  }
+
+  it('(c) enables Start when the automatic model is resident', async () => {
+    renderWithAutomatic(['some:tag']);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /start analysis/i })).toBeEnabled(),
+    );
+  });
+
+  it('(c) keeps Start closed when only another model is resident', async () => {
+    renderWithAutomatic(['qwen3.5:4b']);
+    await waitFor(() => expect(getOllamaHealthSpy).toHaveBeenCalled());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    const start = screen.queryByRole('button', { name: /start analysis/i });
+    expect(start === null || (start as HTMLButtonElement).disabled).toBe(true);
+  });
+});

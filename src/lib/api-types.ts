@@ -4209,12 +4209,22 @@ export interface components {
              */
             displayName: string;
             /**
-             * @description Analysis model id from src/lib/models.ts MODEL_OPTIONS. Used as
-             *     the initial value of ui.selectedModel when a book has no
-             *     persisted analysis-model choice (seed-only; per-book picks win
-             *     after).
+             * @description The analysis model chosen in the Analysis model picker, or null when
+             *     none was chosen. Null means the server resolves the model at run
+             *     time: for the local engine OLLAMA_MODEL, then the
+             *     analyzer.ollama.model Advanced Settings override, then the shipped
+             *     default; for the Gemini engine the analyzer.gemini.model knob. A
+             *     chosen model beats those. Never null while analysisEngine is openai.
+             *     See automaticAnalysisModel.
              */
-            defaultAnalysisModel: string;
+            defaultAnalysisModel: string | null;
+            /**
+             * @description READ-ONLY. The model used when defaultAnalysisModel is null, for the
+             *     saved analysisEngine. Reported whether or not a model is chosen;
+             *     absent when analysisEngine is openai. For display and the residency
+             *     check only: never sent on a request, never stored, ignored on PUT.
+             */
+            readonly automaticAnalysisModel?: string;
             /**
              * @description Frontend engine group from src/lib/tts-models.ts (TtsEngineId).
              *     Used to filter the model dropdown's initial state.
@@ -4294,9 +4304,9 @@ export interface components {
              *     `analyzer.ollama.url` > registry default
              *     `http://localhost:11434`). No longer a stored Account field;
              *     edit it via Advanced Settings, not this endpoint's PUT (which
-             *     now rejects this key with 400). The Ollama *model* tag is not
-             *     stored separately — `defaultAnalysisModel` doubles as the
-             *     Ollama tag when it has Ollama shape (contains ':').
+             *     now rejects this key with 400). The Ollama model tag is the chosen
+             *     `defaultAnalysisModel` when it has Ollama shape (contains ':'),
+             *     otherwise the analyzer.ollama.model knob.
              */
             readonly ollamaUrl: string;
             /**
@@ -4640,7 +4650,7 @@ export interface components {
          */
         UserSettingsPatch: {
             displayName?: string;
-            defaultAnalysisModel?: string;
+            defaultAnalysisModel?: string | null;
             /** @enum {string} */
             defaultTtsEngine?: "local" | "gemini";
             /** @enum {string} */

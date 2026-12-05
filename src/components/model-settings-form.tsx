@@ -143,7 +143,9 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
     void dispatch(fetchAnalyzerModels());
   }, [dispatch]);
 
-  const [defaultAnalysisModel, setDefaultAnalysisModel] = useState(account.defaultAnalysisModel);
+  const [defaultAnalysisModel, setDefaultAnalysisModel] = useState(
+    account.defaultAnalysisModel ?? '',
+  );
   const [defaultTtsEngine, setDefaultTtsEngine] = useState<TtsEngineId>(account.defaultTtsEngine);
   /* Picker shows the EFFECTIVE default (Qwen on a box with Qwen installed), not
      the stored key, so re-selecting a different engine is a real change. */
@@ -176,7 +178,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
   }, []);
 
   useEffect(() => {
-    setDefaultAnalysisModel(account.defaultAnalysisModel);
+    setDefaultAnalysisModel(account.defaultAnalysisModel ?? '');
     setDefaultTtsEngine(account.defaultTtsEngine);
     setDefaultTtsModelKey(account.resolvedTtsModelKey ?? account.defaultTtsModelKey);
     setSidecarUrl(account.sidecarUrl ?? '');
