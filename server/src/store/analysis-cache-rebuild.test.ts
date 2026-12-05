@@ -433,3 +433,43 @@ describe('refreshCacheFromSavedEdits', () => {
     expect(readFileSync(cachePath(manuscriptId)).equals(before)).toBe(true);
   });
 });
+
+/* #5232 — `onlyChaptersWithTakes`: before Confirm the saved edits only replace takes the cache already holds. */
+describe('rebuildCacheFromEdits onlyChaptersWithTakes', () => {
+  const s = (id: number, chapterId: number, text: string) => ({ id, chapterId, characterId: 'narr', text });
+  const edits = { sentences: [s(1, 1, 'edited-1'), s(1, 2, 'edited-2'), s(1, 4, 'edited-4')] };
+  const seed = {
+    chapters: { 1: [s(1, 1, 'cached-1')], 2: [s(1, 2, 'cached-2')], 3: [s(1, 3, 'cached-3')] },
+    pendingAttributionChapterIds: [2],
+  };
+
+  it('replaces a held take; leaves a pending take, an uncarried take and an absent chapter alone', async () => {
+    await saveAnalysisCache(manuscriptId, seed);
+    writeFileSync(editsPath, JSON.stringify(edits));
+    await rebuildCacheFromEdits(manuscriptId, editsPath, { onlyChaptersWithTakes: true });
+    const cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapters[1].map((x) => x.text)).toEqual(['edited-1']);
+    expect(cache.chapters[2].map((x) => x.text)).toEqual(['cached-2']);
+    expect(cache.chapters[3].map((x) => x.text)).toEqual(['cached-3']);
+    expect(Object.keys(cache.chapters).sort()).toEqual(['1', '2', '3']);
+    expect(cache.pendingAttributionChapterIds).toEqual([2]);
+  });
+
+  it('the default overlay gives every edited chapter a take, so the option is what restricts it', async () => {
+    await saveAnalysisCache(manuscriptId, seed);
+    writeFileSync(editsPath, JSON.stringify(edits));
+    await rebuildCacheFromEdits(manuscriptId, editsPath);
+    expect(Object.keys((await loadAnalysisCache(manuscriptId)).chapters).sort()).toEqual(['1', '2', '4']);
+  });
+
+  it('through refreshCacheFromSavedEdits, a chapter the cache does not hold gains no key', async () => {
+    const bookDir = join(tmp, 'book');
+    mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
+    await saveAnalysisCache(manuscriptId, { chapters: { 1: [s(1, 1, 'cached-1')] } });
+    writeFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), JSON.stringify(edits));
+    expect(await refreshCacheFromSavedEdits({ manuscriptId }, bookDir, { onlyChaptersWithTakes: true })).toBe('rebuilt');
+    const cache = await loadAnalysisCache(manuscriptId);
+    expect(Object.keys(cache.chapters)).toEqual(['1']);
+    expect(cache.chapters[1][0].text).toBe('edited-1');
+  });
+});
