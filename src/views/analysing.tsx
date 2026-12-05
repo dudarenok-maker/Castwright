@@ -1364,10 +1364,13 @@ export function AnalysingView({
           setConn('idle');
           return;
         }
-        /* The subset route ends without a `result` event on a gate exit.
-           api.ts throws "no result" in that case — not a real failure. The row
-           drops only if the server said this chapter resolved; otherwise its
-           record is still on the server and the row stays. */
+        /* Since #3435 every subset gate exit ends with a final error frame
+           (`cast_incomplete` / `resume_required` / the failed target's own
+           code), and the soft ones are handled above. What reaches here is a
+           stream that dropped (api.ts throws "no result"), a network error, or
+           a real error code. The row drops only if the server said this
+           chapter resolved; otherwise its record is still on the server and
+           the row stays. */
         if (retryResolved && !retryReFailed) {
           setFailedChapters((prev) => prev.filter((f) => f.chapterId !== chapterId));
         } else if (retryReFailed) {
