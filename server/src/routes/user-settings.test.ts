@@ -810,6 +810,41 @@ describe('user-settings router', () => {
     });
   });
 
+  /* #5127, plan 301 Task 4 — what an unchosen analysis model resolves to. */
+  describe('automaticAnalysisModel (#5127)', () => {
+    it('GET reports the OLLAMA_MODEL value under the local engine', async () => {
+      vi.stubEnv('OLLAMA_MODEL', 'some:tag');
+      const res = await request(app).get('/api/user/settings');
+      expect(res.status).toBe(200);
+      expect(res.body.automaticAnalysisModel).toBe('some:tag');
+    });
+
+    it('reports the analyzer.gemini.model value after a switch to the gemini engine', async () => {
+      vi.stubEnv('GEMINI_MODEL', 'gemma-4-31b-it');
+      const res = await request(app).put('/api/user/settings').send({ analysisEngine: 'gemini' });
+      expect(res.status).toBe(200);
+      expect(res.body.automaticAnalysisModel).toBe('gemma-4-31b-it');
+    });
+
+    it('omits the key under the openai engine with an endpoint model saved', async () => {
+      const res = await request(app)
+        .put('/api/user/settings')
+        .send({ analysisEngine: 'openai', defaultAnalysisModel: 'openai:lab::qwen3:30b' });
+      expect(res.status).toBe(200);
+      expect(res.body).not.toHaveProperty('automaticAnalysisModel');
+      const after = await request(app).get('/api/user/settings');
+      expect(after.body).not.toHaveProperty('automaticAnalysisModel');
+    });
+
+    it('ignores the read-only field on PUT', async () => {
+      const res = await request(app).put('/api/user/settings').send({ automaticAnalysisModel: 'x:y' });
+      expect(res.status).toBe(200);
+      const after = await request(app).get('/api/user/settings');
+      expect(after.body.automaticAnalysisModel).not.toBe('x:y');
+      expect(readFileSync(userSettingsPath, 'utf8')).not.toContain('x:y');
+    });
+  });
+
   it('accepts analysisEngine "openai" now that endpoints are selectable (#3084 PR 3d)', async () => {
     const res = await request(app).put('/api/user/settings').send({ analysisEngine: 'openai' });
     expect(res.status).toBe(200);

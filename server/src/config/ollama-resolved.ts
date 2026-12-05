@@ -15,7 +15,7 @@
 import { configValue, resolveKnob } from './resolver.js';
 import { getKnob } from './registry.js';
 import { getCachedDefaultAnalysisModelIfSet } from '../workspace/user-settings.js';
-import { inferEngineFromModelId } from '../analyzer/model-id.js';
+import { inferEngineFromModelId, type AnalysisEngine } from '../analyzer/model-id.js';
 
 /** Resolved through the config resolver (#3141 step 1): OLLAMA_URL env →
     saved Advanced Settings override (`analyzer.ollama.url`) → registry
@@ -44,6 +44,12 @@ export function getResolvedOllamaModel(): string {
   if (fromSettings && fromSettings.includes(':') && inferEngineFromModelId(fromSettings) !== 'openai') {
     return fromSettings;
   }
+  return getAutomaticOllamaModel();
+}
+
+/** The Ollama tag when no model is chosen: step 2 of getResolvedOllamaModel,
+    which never reads the saved `defaultAnalysisModel` (#5127). */
+export function getAutomaticOllamaModel(): string {
   const knob = getKnob('analyzer.ollama.model');
   /* Guard the possibly-undefined return from getKnob() (rework #3464 Fix 2).
      This knob is a registered default and should always resolve; matching the
@@ -52,4 +58,12 @@ export function getResolvedOllamaModel(): string {
   const resolved = String(resolveKnob(knob).effective);
   if (inferEngineFromModelId(resolved) === 'openai') return String(knob.default);
   return resolved;
+}
+
+/** What "no model chosen" resolves to for a saved engine (#5127). `null` for
+    the OpenAI-compatible engine, which has no default endpoint. */
+export function getAutomaticAnalysisModel(engine: AnalysisEngine): string | null {
+  if (engine === 'openai') return null;
+  if (engine === 'gemini') return configValue<string>('analyzer.gemini.model');
+  return getAutomaticOllamaModel();
 }

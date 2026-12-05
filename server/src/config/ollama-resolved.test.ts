@@ -1,5 +1,7 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { getResolvedOllamaModel } from './ollama-resolved.js';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { getAutomaticAnalysisModel, getResolvedOllamaModel } from './ollama-resolved.js';
+import { getKnob } from './registry.js';
+import { configValue } from './resolver.js';
 import { _resetUserSettingsCache, _setUserSettingsCacheForTest } from '../workspace/user-settings.js';
 import { inferEngineFromModelId } from '../analyzer/model-id.js';
 
@@ -58,5 +60,51 @@ describe('getResolvedOllamaModel — endpoint ids never reach Ollama (#3084 PR 3
     expect(withEndpointOverride).toBe(getResolvedOllamaModel()); // same as the registry default, unset
     _setUserSettingsCacheForTest({ defaultAnalysisModel: '', configOverrides: { 'analyzer.ollama.model': 'llama2' } });
     expect(getResolvedOllamaModel()).toBe('llama2'); // a real Ollama tag override still works
+  });
+});
+
+describe('getAutomaticAnalysisModel — what an unchosen model resolves to (#5127, plan 301 Task 4)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    _resetUserSettingsCache();
+  });
+
+  const chosen = 'chosen:tag';
+  const override = { 'analyzer.ollama.model': 'override:tag' };
+
+  it("('local') follows OLLAMA_MODEL over the override, ignoring a chosen defaultAnalysisModel", () => {
+    vi.stubEnv('OLLAMA_MODEL', 'some:tag');
+    _setUserSettingsCacheForTest({ defaultAnalysisModel: chosen, configOverrides: override });
+    expect(getAutomaticAnalysisModel('local')).toBe('some:tag');
+  });
+
+  it("('local') follows the Advanced Settings override when OLLAMA_MODEL is unset", () => {
+    vi.stubEnv('OLLAMA_MODEL', undefined);
+    _setUserSettingsCacheForTest({ defaultAnalysisModel: chosen, configOverrides: override });
+    expect(getAutomaticAnalysisModel('local')).toBe('override:tag');
+  });
+
+  it("('local') falls back to the registry default with neither set", () => {
+    vi.stubEnv('OLLAMA_MODEL', undefined);
+    _setUserSettingsCacheForTest({ defaultAnalysisModel: chosen });
+    expect(getAutomaticAnalysisModel('local')).toBe(getKnob('analyzer.ollama.model')!.default);
+  });
+
+  it("('local') gives the registry default for an endpoint id in OLLAMA_MODEL", () => {
+    vi.stubEnv('OLLAMA_MODEL', 'openai:lab::qwen3:30b');
+    _setUserSettingsCacheForTest({ defaultAnalysisModel: chosen });
+    expect(getAutomaticAnalysisModel('local')).toBe(getKnob('analyzer.ollama.model')!.default);
+  });
+
+  it("('gemini') returns the analyzer.gemini.model value", () => {
+    vi.stubEnv('GEMINI_MODEL', 'gemma-4-31b-it');
+    _setUserSettingsCacheForTest({ defaultAnalysisModel: chosen });
+    expect(getAutomaticAnalysisModel('gemini')).toBe(configValue<string>('analyzer.gemini.model'));
+    expect(getAutomaticAnalysisModel('gemini')).toBe('gemma-4-31b-it');
+  });
+
+  it("('openai') returns null: there is no automatic endpoint model", () => {
+    _setUserSettingsCacheForTest({ defaultAnalysisModel: 'openai:lab::m' });
+    expect(getAutomaticAnalysisModel('openai')).toBeNull();
   });
 });

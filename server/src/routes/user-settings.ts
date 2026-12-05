@@ -35,7 +35,7 @@ import {
   type UserSettings,
 } from '../workspace/user-settings.js';
 import { configValue } from '../config/resolver.js';
-import { getResolvedOllamaUrl } from '../config/ollama-resolved.js';
+import { getAutomaticAnalysisModel, getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 import { WORKSPACE_ROOT, WORKSPACE_SOURCE } from '../workspace/paths.js';
 import { endpointKeyStatus, type EndpointKeyStatus } from '../workspace/analyzer-endpoints.js';
 import { fallbackTargetSaveError } from '../analyzer/fallback-target.js';
@@ -81,6 +81,9 @@ interface UserSettingsResponse extends Omit<UserSettings, 'geminiApiKey' | 'anal
   /* #2639 — the voice engine address in effect (getResolvedSidecarUrl), so the
      UI can say what a blank `sidecarUrl` means. Read-only, never stored. */
   resolvedSidecarUrl: string;
+  /* #5127 — what an unchosen analysis model resolves to for the saved engine.
+     Read-only, never stored; absent under the OpenAI-compatible engine. */
+  automaticAnalysisModel?: string;
   /* Read-only, resolver-derived (#3141 step 2) — see RETIRED_ANALYZER_FIELDS. */
   ollamaUrl: string;
   analyzerPhase0Model: string | null;
@@ -103,6 +106,7 @@ export function envDerived(settings: UserSettings, req: Request): UserSettingsRe
   delete rest.schemaVersion; // #2639 — the file's own bookkeeping, not part of the API
   const phase0Model = configValue<string>('analyzer.phase0.model');
   const phase1Model = configValue<string>('analyzer.phase1.model');
+  const automatic = getAutomaticAnalysisModel(settings.analysisEngine);
   return {
     ...(rest as Omit<UserSettings, 'geminiApiKey' | 'analyzerEndpointKeys'>),
     apiKeyStatus: getResolvedGeminiApiKey() ? 'set' : 'unset',
@@ -120,6 +124,7 @@ export function envDerived(settings: UserSettings, req: Request): UserSettingsRe
        picker shows what's saved and a no-op round-trip can't pollute it. */
     resolvedTtsModelKey: getResolvedTtsModelKey(),
     resolvedSidecarUrl: getResolvedSidecarUrl(),
+    ...(automatic !== null ? { automaticAnalysisModel: automatic } : {}),
     /* #3141 step 2 — resolver-derived, read-only (env > Advanced Settings
        override > registry default). Empty phase-model strings surface as
        null to match the pre-step-2 response shape. */
