@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { voicesSlice, voicesActions } from './voices-slice';
+import { nextVoicesStamp } from './voices-stamp';
 import type { Voice } from '../lib/types';
 
 const voice = (id: string, overrides: Partial<Voice> = {}): Voice => ({
@@ -24,6 +25,7 @@ describe('voicesSlice — initial state', () => {
       voices: [],
       baseVoices: [],
       baseVoicesLoaded: false,
+      pendingPins: {},
     });
   });
 });
@@ -44,6 +46,163 @@ describe('voicesSlice — hydrate', () => {
     let s = voicesSlice.reducer(undefined, voicesActions.hydrate({ voices: [voice('old')] }));
     s = voicesSlice.reducer(s, voicesActions.hydrate({ voices: [voice('new')] }));
     expect(s.voices.map((v) => v.id)).toEqual(['new']);
+  });
+});
+
+describe('nextVoicesStamp (#5269)', () => {
+  it('returns a strictly increasing stamp on every call', () => {
+    const first = nextVoicesStamp();
+    expect(nextVoicesStamp()).toBeGreaterThan(first);
+  });
+});
+
+describe('voicesSlice — pending pins (#5269)', () => {
+  type State = ReturnType<typeof voicesSlice.getInitialState>;
+  type Action = Parameters<typeof voicesSlice.reducer>[1];
+  const run = (state: State, ...actions: Action[]): State =>
+    actions.reduce<State>((s, a) => voicesSlice.reducer(s, a), state);
+  const loaded = (...voices: Voice[]) =>
+    run(voicesSlice.getInitialState(), voicesActions.hydrate({ voices }));
+
+  /* v1 pinned by the user: request seq 2, PUT settled at stamp 3. */
+  const settledPin = () =>
+    run(
+      loaded(voice('v1')),
+      voicesActions.setPinned({ voiceId: 'v1', pinned: true }),
+      voicesActions.pinPending({ voiceId: 'v1', pinned: true, seq: 2 }),
+      voicesActions.pinSettled({ voiceId: 'v1', seq: 2, stamp: 3 }),
+    );
+
+  it('(a) keeps an unsettled pin over a stale hydrate', () => {
+    const s = run(
+      loaded(voice('v1')),
+      voicesActions.setPinned({ voiceId: 'v1', pinned: true }),
+      voicesActions.pinPending({ voiceId: 'v1', pinned: true, seq: 1 }),
+      voicesActions.hydrate({ voices: [voice('v1')] }, 5),
+    );
+    expect(s.voices[0].pinned).toBe(true);
+    expect(s.pendingPins.v1).toEqual({ pinned: true, seq: 1 });
+  });
+
+  it('(b) keeps an unsettled unpin, stored as undefined', () => {
+    const s = run(
+      loaded(voice('v1', { pinned: true })),
+      voicesActions.setPinned({ voiceId: 'v1', pinned: false }),
+      voicesActions.pinPending({ voiceId: 'v1', pinned: false, seq: 1 }),
+      voicesActions.hydrate({ voices: [voice('v1', { pinned: true })] }, 5),
+    );
+    expect(s.voices[0].pinned).toBeUndefined();
+  });
+
+  it('(c) keeps a settled pin over a hydrate whose GET was issued before the settle', () => {
+    const early = run(settledPin(), voicesActions.hydrate({ voices: [voice('v1')] }, 1));
+    expect(early.voices[0].pinned).toBe(true);
+    expect(early.pendingPins.v1).toEqual({ pinned: true, seq: 2, settledAt: 3 });
+
+    const equal = run(settledPin(), voicesActions.hydrate({ voices: [voice('v1')] }, 3));
+    expect(equal.voices[0].pinned).toBe(true);
+    expect(equal.pendingPins.v1).toEqual({ pinned: true, seq: 2, settledAt: 3 });
+  });
+
+  it('(d) lets a hydrate whose GET was issued after the settle win and clear the entry', () => {
+    const s = run(
+      settledPin(),
+      voicesActions.hydrate({ voices: [voice('v1')] }, 1),
+      voicesActions.hydrate({ voices: [voice('v1')] }, 4),
+    );
+    expect(s.voices[0].pinned).toBeUndefined();
+    expect(s.pendingPins).toEqual({});
+  });
+
+  it('(e) treats a hydrate with no stamp as issued after everything', () => {
+    const s = run(
+      settledPin(),
+      voicesActions.pinPending({ voiceId: 'v2', pinned: true, seq: 4 }),
+      voicesActions.hydrate({ voices: [voice('v1'), voice('v2')] }),
+    );
+    expect(s.voices[0].pinned).toBeUndefined();
+    expect(s.voices[1].pinned).toBe(true);
+    expect(s.pendingPins).toEqual({ v2: { pinned: true, seq: 4 } });
+  });
+
+  it('(f) ignores an older request settling after a newer one replaced it', () => {
+    const replaced = run(
+      loaded(voice('v1')),
+      voicesActions.pinPending({ voiceId: 'v1', pinned: true, seq: 1 }),
+      voicesActions.pinPending({ voiceId: 'v1', pinned: false, seq: 2 }),
+      voicesActions.pinSettled({ voiceId: 'v1', seq: 1, stamp: 3 }),
+    );
+    expect(replaced.pendingPins.v1).toStrictEqual({ pinned: false, seq: 2 });
+
+    const settled = run(replaced, voicesActions.pinSettled({ voiceId: 'v1', seq: 2, stamp: 4 }));
+    expect(settled.pendingPins.v1).toEqual({ pinned: false, seq: 2, settledAt: 4 });
+  });
+
+  it('(g) drops an entry only on a matching seq, after which the payload wins', () => {
+    const pending = run(
+      loaded(voice('v1')),
+      voicesActions.pinPending({ voiceId: 'v1', pinned: true, seq: 2 }),
+    );
+    const stale = run(pending, voicesActions.pinDropped({ voiceId: 'v1', seq: 1 }));
+    expect(stale.pendingPins.v1).toEqual({ pinned: true, seq: 2 });
+
+    const dropped = run(
+      pending,
+      voicesActions.pinDropped({ voiceId: 'v1', seq: 2 }),
+      voicesActions.hydrate({ voices: [voice('v1')] }, 5),
+    );
+    expect(dropped.pendingPins).toEqual({});
+    expect(dropped.voices[0].pinned).toBeUndefined();
+  });
+
+  it('(h) matches a voice by familyKey, falling back to id', () => {
+    const family = () => voice('v1', { familyKey: 'fam-1' });
+    const byFamily = run(
+      loaded(family()),
+      voicesActions.pinPending({ voiceId: 'fam-1', pinned: true, seq: 1 }),
+      voicesActions.hydrate({ voices: [family()] }, 5),
+    );
+    expect(byFamily.voices[0].pinned).toBe(true);
+
+    const byBareId = run(
+      loaded(family()),
+      voicesActions.pinPending({ voiceId: 'v1', pinned: true, seq: 1 }),
+      voicesActions.hydrate({ voices: [family()] }, 5),
+    );
+    expect(byBareId.voices[0].pinned).toBeUndefined();
+
+    const noFamily = run(
+      loaded(voice('v2')),
+      voicesActions.pinPending({ voiceId: 'v2', pinned: true, seq: 1 }),
+      voicesActions.hydrate({ voices: [voice('v2')] }, 5),
+    );
+    expect(noFamily.voices[0].pinned).toBe(true);
+  });
+
+  it('(i) keeps an entry for an absent voice until it returns, and still clears a confirmed one', () => {
+    const absent = run(
+      loaded(voice('v1')),
+      voicesActions.pinPending({ voiceId: 'v1', pinned: true, seq: 1 }),
+      voicesActions.hydrate({ voices: [voice('other')] }, 5),
+    );
+    expect(absent.voices[0].pinned).toBeUndefined();
+    expect(absent.pendingPins.v1).toEqual({ pinned: true, seq: 1 });
+
+    const returned = run(absent, voicesActions.hydrate({ voices: [voice('v1')] }, 6));
+    expect(returned.voices[0].pinned).toBe(true);
+
+    const cleared = run(settledPin(), voicesActions.hydrate({ voices: [voice('other')] }, 4));
+    expect(cleared.pendingPins).toEqual({});
+  });
+
+  it("(j) touches only the entry's voice", () => {
+    const s = run(
+      loaded(voice('v1'), voice('v2', { pinned: true })),
+      voicesActions.pinPending({ voiceId: 'v1', pinned: true, seq: 1 }),
+      voicesActions.hydrate({ voices: [voice('v1'), voice('v2', { pinned: true })] }, 5),
+    );
+    expect(s.voices[0].pinned).toBe(true);
+    expect(s.voices[1].pinned).toBe(true);
   });
 });
 
