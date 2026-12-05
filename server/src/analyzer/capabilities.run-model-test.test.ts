@@ -68,6 +68,9 @@ const obedient = (req: TransportRequest): TransportResult =>
 
 const http400 = (body: string) => new AnalyzerHttpError('openai', 400, body, 'HTTP 400');
 
+/* The closing sentence for an outcome a rerun of the same temperature-0 request is not expected to change (#5048). */
+const NO_RERUN = 'The Test sends the same request every time (temperature 0), so running it again is unlikely to change this.';
+
 /* Independent of the production walker: visits every object value, whatever keyword holds it. */
 function arrayNodes(value: unknown, path = '$'): Array<{ path: string; node: Record<string, unknown> }> {
   if (value === null || typeof value !== 'object') return [];
@@ -255,7 +258,10 @@ describe('runModelTest — the P7 ladder (#3084)', () => {
         if (n === 1) return ok('{"ok":true}');
         throw thrown;
       });
-      await expect(runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport))).rejects.toBeInstanceOf(ModelTestInconclusiveError);
+      const err = await runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport)).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ModelTestInconclusiveError);
+      expect((err as Error).message).toContain(NO_RERUN);
+      expect((err as Error).message).not.toContain('Run the test again');
     }
   });
 
@@ -370,9 +376,11 @@ describe('runModelTest — the P7 ladder (#3084)', () => {
         const { transport } = fakeTransport((_req, n) =>
           n === 1 ? ok('{"ok":true}') : { text: '{"char', reasoningSeen: true, finish, receivedBytes: 6 },
         );
-        await expect(runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport, { configuredMode }))).rejects.toBeInstanceOf(
-          ModelTestInconclusiveError,
-        );
+        const err = await runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport, { configuredMode })).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(ModelTestInconclusiveError);
+        expect((err as Error).message).toContain(`finish=${finish}`);
+        expect((err as Error).message).toContain(NO_RERUN);
+        expect((err as Error).message).not.toContain('Run the test again');
       }
     }
   });
@@ -382,7 +390,9 @@ describe('runModelTest — the P7 ladder (#3084)', () => {
       if (n === 1) return ok('{"ok":true}');
       throw new AnalyzerHttpError('openai', 503, 'loading model', 'HTTP 503');
     });
-    await expect(runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport))).rejects.toBeInstanceOf(ModelTestInconclusiveError);
+    const err = await runModelTest({ modelId: 'm', scope: 'configured' }, deps(transport)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ModelTestInconclusiveError);
+    expect((err as Error).message.endsWith('Run the test again.')).toBe(true);
   });
 
   it('an AnalyzerTransportError is a request failure, never an unreachable server: inconclusive on a mode step, a failed control on step 1, no retry (P22)', async () => {
@@ -401,6 +411,7 @@ describe('runModelTest — the P7 ladder (#3084)', () => {
     });
     const stepErr = await runModelTest({ modelId: 'openai:lab::qwen3-30b', scope: 'configured' }, deps(onStep.transport)).catch((e: unknown) => e);
     expect(stepErr).toBeInstanceOf(ModelTestInconclusiveError);
+    expect((stepErr as Error).message.endsWith('Run the test again.')).toBe(true);
     expect((stepErr as Error).message).toContain('Endpoint qwen3-30b request failed before a response (ECONNREFUSED) (APIConnectionError <- TypeError).');
     expect((stepErr as Error).message).not.toMatch(/unreachable|could not be reached/i);
     expect(onStep.calls).toHaveLength(2);

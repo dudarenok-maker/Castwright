@@ -330,8 +330,13 @@ export class ModelTestInconclusiveError extends Error {
     readonly modelId: string,
     readonly step: StructuredOutputMode,
     detail: string,
+    opts: { rerunHelps?: boolean } = {},
   ) {
-    super(`The ${step} check for ${modelId} was inconclusive (${detail}). Nothing was recorded; any earlier test result is kept. Run the test again.`);
+    const closing =
+      opts.rerunHelps === false
+        ? 'The Test sends the same request every time (temperature 0), so running it again is unlikely to change this.'
+        : 'Run the test again.';
+    super(`The ${step} check for ${modelId} was inconclusive (${detail}). Nothing was recorded; any earlier test result is kept. ${closing}`);
     this.name = 'ModelTestInconclusiveError';
   }
 }
@@ -430,12 +435,12 @@ async function modeStep(
     if (err instanceof AnalysisAbortedError) throw err;
     if (isProbeRejected(err)) {
       if (!namesContextOrTokenLimit(providerText(err))) return 'rejected';
-      throw new ModelTestInconclusiveError(modelId, mode, 'the provider refused the request size, not the mode');
+      throw new ModelTestInconclusiveError(modelId, mode, 'the provider refused the request size, not the mode', { rerunHelps: false });
     }
     throw new ModelTestInconclusiveError(modelId, mode, redact(err instanceof Error ? err.message : String(err)).slice(0, 300));
   }
   /* Only a `stop` finish is evidence: a `length` or `blocked` finish says nothing about the mode. */
-  if (result.finish !== 'stop') throw new ModelTestInconclusiveError(modelId, mode, `finish=${result.finish}`);
+  if (result.finish !== 'stop') throw new ModelTestInconclusiveError(modelId, mode, `finish=${result.finish}`, { rerunHelps: false });
   return mode === 'schema' ? classifyMarkerProbe(result.text, marker) : 'accepted';
 }
 
