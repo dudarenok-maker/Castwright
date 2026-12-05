@@ -45,6 +45,24 @@ vi.mock('../analyzer/preflight.js', async (importOriginal) => {
     },
   };
 });
+/* One-shot park inside a join's own `getOrHydrateManuscript` (the join branch skips the start's
+   early hydrate, so this is its first await past the early block). */
+vi.mock('../store/manuscripts.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../store/manuscripts.js')>();
+  return {
+    ...actual,
+    getOrHydrateManuscript: async (...args: Parameters<typeof actual.getOrHydrateManuscript>) => {
+      const g = globalThis as Record<string, unknown>;
+      const held = g.__design_claim_race_join_gate as HeldGate | undefined;
+      if (held) {
+        delete g.__design_claim_race_join_gate; // one-shot
+        held.reached();
+        await held.release;
+      }
+      return actual.getOrHydrateManuscript(...args);
+    },
+  };
+});
 vi.mock('../analyzer/select-analyzer.js', async () => {
   const actual = await vi.importActual<typeof import('../analyzer/select-analyzer.js')>(
     '../analyzer/select-analyzer.js',
@@ -140,6 +158,7 @@ afterAll(() => {
 afterEach(() => {
   const g = globalThis as Record<string, unknown>;
   delete g.__design_claim_race_gate;
+  delete g.__design_claim_race_join_gate;
   delete g.__design_claim_race_selection;
   delete g.__design_claim_race_selection_error;
 });
@@ -333,5 +352,57 @@ describe('#5154 -- a start that begins no job releases its claim', () => {
     held.fail(new Error('digest read exploded'));
     await held.response.catch(() => undefined); // the headers are flushed: express drops the socket
     await settlesAt(bookDir, 1);
+  });
+});
+
+describe('#5154 -- a POST that joined a live run holds the claim until the run it joined can no longer end under it', () => {
+  /* The stream middleware's subscribe POST (every reload or rejoin) is a non-fresh POST: it sees a live
+     job, skips the start's design check, then awaits. If that run ends meanwhile, the POST falls through
+     to a start. Without its own claim the book is unclaimed in between and a bulk design lands. */
+  it.each(KINDS)('refuses a bulk design landing after the %s run it joined ended, and still starts', async (kind) => {
+    const { manuscriptId, bookId, bookDir } = await seedBook(`joinmiss-${kind}`);
+    const g = globalThis as Record<string, unknown>;
+    g.__design_claim_race_selection = stubSelection();
+    const job = {
+      controller: new AbortController(),
+      subscribers: new Set(),
+      manuscriptId,
+      kind,
+      subsetChapterIds: kind === 'subset' ? [1] : undefined,
+      bookDir,
+      replay: { logs: [], lastPhase: null, lastEta: null, lastCastUpdate: null, failedByChapterId: new Map(), lastSeriesPrior: null, warnings: new Map() },
+    } as unknown as Parameters<typeof analysis.__testRegisterJobForTest>[0];
+    analysis.__testRegisterJobForTest(job);
+    designLock.markAnalysisBusy(bookDir); // the live run's own mark
+    let reached!: () => void;
+    const isReached = new Promise<void>((r) => (reached = r));
+    let open!: () => void;
+    const release = new Promise<void>((r) => (open = r));
+    g.__design_claim_race_join_gate = { reached, release } satisfies HeldGate;
+    const post =
+      kind === 'main'
+        ? request(app).post(`/api/manuscripts/${manuscriptId}/analysis`).send({ fresh: false })
+        : request(app).post(`/api/manuscripts/${manuscriptId}/analysis/chapters`).send({ chapterIds: [1] });
+    const response = post.then((r) => r);
+    response.catch(() => undefined);
+    await isReached; // parked on the join branch, past the early block
+    expect(count(bookDir)).toBe(2); // the run's mark and the POST's own claim
+    // the run ends: out of the job map and the writer set, flag released
+    analysis.endJob(job);
+    if (kind === 'main') analysis.releaseWork(job); // a subset's endJob releases its own mark
+    expect(count(bookDir)).toBe(1); // only the POST's claim holds the book
+    try {
+      const design = await request(app)
+        .post(`/api/books/${bookId}/cast/design`)
+        .send({ characterIds: ['nova'], modelKey: 'qwen3-tts-0.6b' });
+      expect(design.status).toBe(409);
+      expect(design.body.error).toBe(ANALYSIS_RUNNING);
+    } finally {
+      open();
+    }
+    const res = await response;
+    expect(res.status).toBe(200);
+    expect(res.text).not.toContain('design_in_progress');
+    await settlesAt(bookDir, 0);
   });
 });

@@ -5443,6 +5443,11 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
       }
       /* #5154 -- no `await` between the check above and this claim. */
       if (rec?.bookDir) claim.take(rec.bookDir);
+    } else if (live.bookDir) {
+      /* #5154 -- a join is not exempt: if the run it joined ends during the awaits below, this POST
+         falls through to a start, and the book must not be unclaimed in between. The handler's
+         `finally` releases it on a join; a start hands it over. */
+      claim.take(live.bookDir);
     }
   }
 
@@ -9250,6 +9255,9 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
       }
       /* #5154 -- no `await` between the check above and this claim. */
       if (rec?.bookDir) claim.take(rec.bookDir);
+    } else if (live.bookDir) {
+      /* #5154 -- same as the main POST: a join claims too, for when the run it joined ends. */
+      claim.take(live.bookDir);
     }
   }
 
