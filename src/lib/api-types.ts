@@ -1382,7 +1382,9 @@ export interface paths {
          * Start a single-character Qwen voice design (first design or A/B redesign)
          * @description Server-owned, SSE-streamed background job (`server/src/routes/single-
          *     design.ts`), one per book — mutually exclusive with the bulk job via
-         *     the shared `designBusy` registry (both 409 while the other runs).
+         *     the shared `designBusy` registry (both 409 while the other runs), and
+         *     also refused with a 409 while an analysis (main or subset) is running
+         *     for the book (#5181).
          *     `preview: false` (first design) persists the result exactly as the
          *     bulk job does, the instant it completes; `preview: true` (redesign)
          *     stages a `-preview` sibling and emits `preview_ready` WITHOUT
@@ -10636,7 +10638,10 @@ export interface operations {
              *     would silently retarget it off that clone (`code:
              *     'clone_protected'`). The clone-protected refusal happens before
              *     the SSE stream starts, so it is an honest 409 rather than a
-             *     hollow terminal event for a design that never persisted.
+             *     hollow terminal event for a design that never persisted. The start
+             *     is also refused while an analysis (main or subset) is running for
+             *     the book (`code` absent; only ever a 409, never an SSE event;
+             *     refused before any stream opens) (#5181).
              */
             409: {
                 headers: {
