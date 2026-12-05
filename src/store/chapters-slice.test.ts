@@ -613,6 +613,51 @@ describe('chaptersSlice — applyGenerationTick', () => {
     });
   });
 
+  describe('chapter_failed with take_details_pending (#5034)', () => {
+    const row = () =>
+      makeChapter(3, {
+        state: 'in_progress',
+        progress: 0.4,
+        phase: 'assembling',
+        errorReason: 'old reason',
+        generationErrorCode: 'unknown',
+        generationRemediation: 'old remediation',
+        characters: { narrator: 'in_progress', halloran: 'queued', eliza: 'skipped' },
+      });
+    const failed = (code?: string) =>
+      chaptersActions.applyGenerationTick(
+        tick({
+          type: 'chapter_failed',
+          chapterId: 3,
+          errorReason: 'The new take was saved.',
+          errorCode: 'unknown',
+          remediation: 'Retry the chapter.',
+          ...(code ? { code } : {}),
+        }),
+      );
+
+    it('shows the row as done, with no error state, keeping skipped characters', () => {
+      const next = chaptersSlice.reducer(baseState([row()]), failed('take_details_pending'));
+      const ch = next.chapters[0];
+      expect(ch.state).toBe('done');
+      expect(ch.progress).toBe(1);
+      expect(ch.phase).toBeNull();
+      expect(ch.errorReason).toBeUndefined();
+      expect(ch.generationErrorCode).toBeUndefined();
+      expect(ch.generationRemediation).toBeUndefined();
+      expect(ch.characters).toEqual({ narrator: 'done', halloran: 'done', eliza: 'skipped' });
+    });
+
+    it.each([undefined, 'take_repair_pending'])('still fails the row when the code is %s', (code) => {
+      const next = chaptersSlice.reducer(baseState([row()]), failed(code));
+      const ch = next.chapters[0];
+      expect(ch.state).toBe('failed');
+      expect(ch.errorReason).toBe('The new take was saved.');
+      expect(ch.generationErrorCode).toBe('unknown');
+      expect(ch.generationRemediation).toBe('Retry the chapter.');
+    });
+  });
+
   describe('idle', () => {
     it('clears generationStartedAt when the queue is drained', () => {
       const start: ChaptersState = {

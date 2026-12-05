@@ -23,8 +23,10 @@ import type { Chapter, GenerationTick } from '../lib/types';
 
 const streamGenerationMock = vi.fn();
 const cancelMock = vi.fn();
+const getChapterAudioMock = vi.fn();
 vi.mock('../lib/api', () => ({
   api: {
+    getChapterAudio: (args: unknown) => getChapterAudioMock(args),
     streamGeneration: (args: unknown) => {
       streamGenerationMock(args);
       return cancelMock;
@@ -45,6 +47,7 @@ vi.mock('./queue-thunks', () => ({
 beforeEach(() => {
   streamGenerationMock.mockClear();
   cancelMock.mockClear();
+  getChapterAudioMock.mockReset().mockResolvedValue({ durationSec: 185 });
   emitLanguageGuardMock.mockReset();
   retryQueueEntryMock.mockReset().mockReturnValue({ type: 'queue/retryQueueEntry/noop' });
 });
@@ -232,6 +235,79 @@ describe('generation-stream-runner (queue-sole concurrency)', () => {
     const { runner } = makeRunner();
     runner.open('b1', 'kokoro-v1', { chapterIds: [1], force: true }, { chapterId: 1 });
     expect(runner.takeChapterFailure('b1', 1)).toBeNull();
+  });
+
+  describe('a take_details_pending chapter_failed tick (#5034)', () => {
+    const SENTENCE = 'The new take was saved, but its details are still being written.';
+    const pending = {
+      type: 'chapter_failed',
+      chapterId: 3,
+      errorReason: SENTENCE,
+      errorCode: 'unknown',
+      code: 'take_details_pending',
+    } as unknown as GenerationTick;
+
+    function openPending() {
+      const { store, runner } = makeRunner();
+      holdChapterRows(store, 'b1');
+      store.dispatch(
+        chaptersSlice.actions.setChapters([
+          ch(3, { state: 'in_progress', progress: 0.5, audioRenderedAt: '2026-01-01T00:00:00.000Z' }),
+          ch(4, { state: 'in_progress', progress: 0.5 }),
+        ]),
+      );
+      runner.open('b1', 'kokoro-v1', { chapterIds: [3], force: true }, { chapterId: 3 });
+      return { store, runner, tick: onTickFor('b1', 3) };
+    }
+
+    it('shows the server sentence once as a neutral notice, with no error toast', () => {
+      const { store, tick } = openPending();
+      tick(pending);
+      tick(pending);
+      const toasts = store.getState().notifications.toasts;
+      expect(toasts).toHaveLength(1);
+      expect(toasts[0].kind).toBe('info');
+      expect(toasts[0].message).toBe(SENTENCE);
+      expect(toasts[0].dedupeKey).toBe('take-details-pending:b1:3');
+    });
+
+    it('records no chapter failure, while an ordinary failure of another chapter is still recorded', () => {
+      const { runner, tick } = openPending();
+      runner.open('b1', 'kokoro-v1', { chapterIds: [4], force: true }, { chapterId: 4 });
+      tick(pending);
+      onTickFor('b1', 4)({ type: 'chapter_failed', chapterId: 4, errorReason: 'boom' } as GenerationTick);
+      expect(runner.takeChapterFailure('b1', 3)).toBeNull();
+      expect(runner.takeChapterFailure('b1', 4)).toEqual({ reason: 'boom', errorCode: undefined });
+    });
+
+    it('appends no chapter_failed change-log event', () => {
+      const { store, tick } = openPending();
+      tick(pending);
+      expect(store.getState().changeLog.events.filter((e) => e.type === 'chapter_failed')).toHaveLength(0);
+    });
+
+    it('re-reads the chapter audio and stamps the row', async () => {
+      const { store, tick } = openPending();
+      tick(pending);
+      expect(getChapterAudioMock).toHaveBeenCalledWith({ bookId: 'b1', chapterId: 3 });
+      const row = () => store.getState().chapters.chapters.find((c) => c.id === 3)!;
+      await vi.waitFor(() => expect(row().duration).toBe('03:05'));
+      expect(row().audioRenderedAt).not.toBe('2026-01-01T00:00:00.000Z');
+    });
+
+    it('counts the chapter as completed in the run roll-up, and the row is done', () => {
+      const { store, tick } = openPending();
+      tick(pending);
+      tick(pending);
+      tick({ type: 'idle' } as GenerationTick);
+      const rollups = store
+        .getState()
+        .changeLog.events.filter((e) => e.type === 'generation_run_complete');
+      expect(rollups).toHaveLength(1);
+      expect(rollups[0].title).toBe('Generated 1 chapter');
+      expect(rollups[0].chapterId).toBe(3);
+      expect(store.getState().chapters.chapters.find((c) => c.id === 3)!.state).toBe('done');
+    });
   });
 
   it('surfaces a `warning` tick as a toast (Qwen→Kokoro downgrade is never silent)', () => {

@@ -30,6 +30,8 @@ import { chaptersActions, previewChapterComplete } from './chapters-slice';
 import { changeLogActions } from './change-log-slice';
 import { notificationsActions } from './notifications-slice';
 import { retryQueueEntry } from './queue-thunks';
+import { refreshChapterAfterPendingTake } from './chapter-take-refresh';
+import { isTakeDetailsPending } from '../lib/take-details-pending';
 import type { ActiveStreamSnapshot, ChaptersState } from './chapters-slice';
 import { selectHoldsChapterRows, type LoadedBookState } from './loaded-book-slice';
 import type { GenerationTick, TtsModelKey } from '../lib/types';
@@ -421,6 +423,21 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
       if (ev.reviewChapter === true) {
         dispatch(previewChapterComplete({ bookId, chapterId: ev.chapterId, reviewOutcome: ev.reviewOutcome }));
       }
+    } else if (ev.type === 'chapter_failed' && ev.chapterId != null && isTakeDetailsPending(ev)) {
+      /* #5034 -- the new take is live and only its details are still owed: not a failure. No
+         failure is recorded, so the dispatcher completes the entry as done and the streak breaker
+         never sees it. */
+      dispatch(
+        notificationsActions.pushToast({
+          kind: 'info',
+          message: ev.errorReason ?? 'The new take was saved; its details are still pending.',
+          dedupeKey: `take-details-pending:${bookId}:${ev.chapterId}`,
+        }),
+      );
+      if (sliceMatchesHandle && !handle.completedChapterIds.includes(ev.chapterId)) {
+        handle.completedChapterIds.push(ev.chapterId);
+      }
+      void dispatch(refreshChapterAfterPendingTake(bookId, ev.chapterId));
     } else if (ev.type === 'chapter_failed' && ev.chapterId != null) {
       /* Record the failure UNCONDITIONALLY (not gated on sliceMatchesHandle) —
          a cross-book chapter's queue entry must still be marked `failed` even
