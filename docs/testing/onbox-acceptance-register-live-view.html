@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="195" data-publish-id="12e4a85a3a76"></div>
+  <div hidden data-published-as="198" data-publish-id="c5347b5666ab"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">72</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">74</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">6</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -209,7 +209,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->46<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->48<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->5<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -225,7 +225,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">46 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">48 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -987,6 +987,37 @@
         </ul>
         <p><strong>Proven so far:</strong> Nothing on the box.</p>
         <p class="src">The two-card box, as row A138 describes it: the 2-card boot (8 GB + 16 GB) on Windows and the TTS sidecar. &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/4997">#4997</a> &#183; criteria: this row, clears when both medians, their difference, the count of <code>/synthesize</code> calls the timing covered and the refusal message are recorded; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/5071">#5071</a> and the PR that closes <a href="https://github.com/dudarenok-maker/Castwright/issues/4997">#4997</a></p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A140</span><span class="iname">Reject, Accept and scoring finish cleanly on a real M4A book</span><span class="risk">the GPU box, a real sidecar, a real M4A book</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>The automated tests prove the restore, accept and scoring writes over temp books with fake audio. They cannot show a real render, splice, Reject and Accept on a real M4A book, a restored take that plays, a boot that does not decode the rejected chapter again, or a scoring pass with the real speaker model.</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>Reject restores the original.</strong> Render a chapter of an M4A book with review on, splice one sentence (Fix audio), then Reject the pending take. List <code>audio/</code> before and after. The original take is back as <code>&lt;slug&gt;.m4a</code>, it plays, and nothing is left under <code>.previous.*</code> or as a <code>.take-journal.*</code>, <code>.next-*</code> or <code>.discard-*</code> file.</li>
+          <li><strong>The next boot does not decode the chapter again.</strong> Before restarting, <code>state.json</code>&#39;s <code>audioRenderedAt</code> for the chapter equals the restored <code>&lt;slug&gt;.segments.json</code>&#39;s <code>synthesizedAt</code> (the boot check decodes a chapter only when the two differ). Restart: neither <code>logs/server.log</code> nor <code>logs/server.err.log</code> has a <code>do not describe the live audio</code> or <code>state.json re-stamp failed</code> line for that chapter, and its <code>duration</code>, <code>audioRenderedAt</code> and <code>audioTakeId</code> are unchanged.</li>
+          <li><strong>Accept keeps the new take.</strong> Render the chapter again with review on and Accept. The new take stays and plays, and the previous take is gone from <code>audio/</code>.</li>
+          <li><strong>A scoring pass completes.</strong> Run a scoring pass over the book. It completes with its per-character commits: the QA report shows verdicts for the scored characters, and <code>logs/server.log</code> shows no <code>the take changed while it was being scored</code> or <code>a take journal names it</code> line.</li>
+        </ul>
+        <p class="src">The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled (<code>qa.speaker.enabled</code>), and a real book set to the AAC/M4A format with a cast of at least two characters. &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/4321">#4321</a> &#183; criteria in plan <code>docs/features/295-chapter-take-lifecycle.md</code>, "Phase 3 on-box acceptance"</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A141</span><span class="iname">A Whisper model that cannot load is reported once, on the top bar and on its settings row, and the chapter still renders</span><span class="risk">a real sidecar with <code>faster-whisper</code> installed; CPU ASR is enough; one short book</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>The sidecar now records a Whisper model that fails to load, answers <code>/transcribe</code> with a body the server reads as &quot;do not retry&quot;, and the app shows one line under the top bar and a warning on the setting&#39;s row. Before this change a bad name failed the chapter with a &quot;sidecar recycled&quot; error and paused the queue.</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li>Set &quot;Content-QA (Whisper) model&quot; to <code>basee</code>, turn &quot;ASR QA enabled&quot; on, restart the sidecar, render one chapter of <em>The Coalfall Commission</em> from the queue. The chapter must complete, the queue must not pause, and <code>logs/server.err.log</code> must show three <code>ASR verify failed for group</code> lines and the <code>abandoning the ASR content-QA pass</code> line, with no <code>RECYCLE STORM</code> line. Within about 30 s exactly one amber line appears naming <code>basee</code> and <code>qa.asr.model</code>; the pill reads &quot;Whisper ASR failed to load&quot;; <code>GET /api/diagnostics</code> shows the ASR row as a warning.</li>
+          <li>Open Advanced Configuration: the &quot;Content-QA (Whisper) model&quot; row shows the warning line and no other row does. Type <code>base</code> into the field and leave it: the row&#39;s warning goes, the line under the top bar stays.</li>
+          <li>Set it back to <code>basee</code> and render a second chapter: still one line, not one per sentence. Dismiss it: it does not come back during that chapter, including after stopping and starting the sidecar&#39;s health (pause the sidecar for one poll if practical). Reload the page: it is back.</li>
+          <li>Turn &quot;ASR QA enabled&quot; off without restarting the sidecar: the line and the row warning still show.</li>
+          <li>Set the model to <code>base</code>, restart the sidecar: the line and the warning are gone, and the next rendered chapter has ASR verdicts in its segments.</li>
+          <li>Repeat the first step with a repo-style name that does not exist (<code>nobody/not-a-real-whisper-model</code>) with the network up. Record how long each failing <code>/transcribe</code> takes and the chapter&#39;s total added time (three failures before the pass gives up). Then repeat it with the network down (an unreachable <code>HF_ENDPOINT</code> and an empty <code>HF_HOME</code>): that is a transient failure, not a bad name, so expect NO amber line, NO row warning and no failed name on <code>/health</code>; the load is retried through the recycle budget, which two recoveries can exhaust, so by reading <code>withRecycleRecovery</code> (<code>synthesise-chapter.ts</code>) expect <code>RECYCLE STORM</code> lines, a failed chapter and a paused queue; that is the code&#39;s reading, not yet observed. Record what happens and how long it takes; do not record it as a failure of this row.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> nothing on real hardware. By automated test with a faked Whisper library: the sidecar&#39;s record-and-report rules, the server&#39;s non-transient reading of the load-failure body, the chapter completing with a recycle handler present, the banner, the dismissal and the settings-row warning. By reading <code>faster-whisper</code> 1.2.1: a bare unknown name raises at once inside the constructor.</p>
+        <p class="src">the GPU box (or any box with the sidecar venv bootstrapped). No GPU use. Low effort, about 30 minutes &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/2131">#2131</a> &#183; criteria: this row, clears when each bullet is recorded with the log lines and timings it produced, plan <code>docs/features/300-asr-model-error-surfacing.md</code></p>
       </div>
     </details>
 

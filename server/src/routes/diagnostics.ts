@@ -223,8 +223,9 @@ export async function buildDiagnostics(opts?: { skip?: CheckId[] }): Promise<Dia
 
     // ASR (Whisper) content-QA engine (srv-31). Display-only — it loads lazily
     // on /transcribe and idle-evicts, so there's no Load/Stop here. OFF unless
-    // SEG_ASR_ENABLED, in which case we surface whether it's resident + device.
-    // Never a `fail` row: an idle (not-yet-loaded) ASR is the normal state.
+    // SEG_ASR_ENABLED, in which case we surface whether it's resident + device;
+    // a load failure warns even with content-QA off (#2131). Never a `fail`
+    // row: an idle (not-yet-loaded) ASR is the normal state.
     { id: 'asr', label: 'ASR (Whisper)', body: () => {
       if (sidecar.status !== 'reachable') {
         return {
@@ -232,6 +233,18 @@ export async function buildDiagnostics(opts?: { skip?: CheckId[] }): Promise<Dia
           label: 'ASR (Whisper)',
           status: 'fail',
           detail: 'voice engine unreachable — cannot read ASR state',
+        };
+      }
+      // #2131 — the sidecar reports the name of the Whisper model that last
+      // failed to load (sticky for the running process). `warn`, never `fail`,
+      // and shown whatever SEG_ASR_ENABLED is: caption export and clone
+      // ingest also call /transcribe (owner decision 4).
+      if (sidecar.asrLoadFailedModel != null) {
+        return {
+          id: 'asr',
+          label: 'ASR (Whisper)',
+          status: 'warn',
+          detail: `model "${sidecar.asrLoadFailedModel}" failed to load`,
         };
       }
       if (!sidecar.asrEnabled) {

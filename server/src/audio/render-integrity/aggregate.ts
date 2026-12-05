@@ -31,9 +31,16 @@ import { livePartPath } from '../../workspace/take-fields.js';
 import { readJson } from '../../workspace/state-io.js';
 import { bookStateLanguage } from '../../workspace/scan.js';
 import { readStateJsonWithRecovery } from '../../workspace/state-migrate.js';
-import { loadSegmentsFiles } from '../segments-io.js';
-import { readEmbeddings, type EmbeddingRow } from './embeddings-io.js';
-import { writeAttempted, attemptedPath, mergeVerdictRows, type VerdictRow } from './verdicts-io.js';
+import { isAdmittedSegmentsFile, listSegmentsFileNames } from '../segments-io.js';
+import type { EmbeddingRow } from './embeddings-io.js';
+import type { VerdictRow } from './verdicts-io.js';
+import { BOOK_GONE, withBookOpAtDir, type AnyBookHandle } from '../../workspace/book-op-lock.js';
+import {
+  commitScoring,
+  ensureScoringIdentity,
+  readScoringEmbeddings,
+  type ScoringWrite,
+} from '../../workspace/chapter-take.js';
 import {
   readCentroids,
   writeCentroids,
@@ -91,6 +98,8 @@ interface SegmentsEntry {
 }
 
 interface SegmentsFileView {
+  /** Take identity (spec 2026-11-13 §4.1); the pass's compare-and-swap token. */
+  takeId?: string;
   chapterId?: number;
   /** Render tier stamped by finalize-chapter-write (ChapterSegmentsFile.modelKey)
    *  — the model this chapter's audio was ACTUALLY rendered under. The Option-B
@@ -154,9 +163,10 @@ export interface EngineClassificationSource {
  * first-ever rendered chapter is missing its embeddings sibling would then
  * be classified from a DIFFERENT "first" chapter by the two call sites. A
  * character's configured engine is a rendering-configuration fact, not an
- * embeddings-availability fact, so `scoreBook` now also calls
- * `loadSegmentsFiles` for this classification step specifically, and applies
- * its own embeddings-sibling skip separately/downstream, as a per-chapter
+ * embeddings-availability fact, so `scoreBook` feeds this classifier every
+ * chapter whose segments file passes `loadSegmentsFiles`' own admission rule
+ * (`isAdmittedSegmentsFile`, over the one segments read per chapter), and
+ * applies its embeddings-sibling skip separately, as a per-chapter
  * scoring-eligibility check — never conflating the two.
  *
  * @param orderedSources Segments-file-like views, in the SAME chapter order
@@ -479,13 +489,18 @@ async function resolveCharacterReference(
 
 // ── Per-chapter segment lookup ─────────────────────────────────────────────
 
-/** Read a single segments file; returns null on missing/parse error. */
-async function readSegmentsFile(path: string): Promise<SegmentsFileView | null> {
+/** The scoring pass's one read of a segments file; null on missing/parse error.
+ *  A leading BOM is stripped for the engine classifier (as `loadSegmentsFiles`'
+ *  `readJson` does), but such a file is not `joinable`: the per-chapter join has
+ *  never parsed one. */
+async function readSegmentsFile(
+  path: string,
+): Promise<{ file: SegmentsFileView | null; joinable: boolean } | null> {
   try {
     const raw = await readFile(path, 'utf8');
-    return JSON.parse(raw) as SegmentsFileView;
-  } catch (e) {
-    if (e && (e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    const hasBom = raw.startsWith('\ufeff');
+    return { file: JSON.parse(hasBom ? raw.slice(1) : raw) as SegmentsFileView | null, joinable: !hasBom };
+  } catch {
     return null;
   }
 }
@@ -718,8 +733,9 @@ export function segKey(characterId: string, sentenceIds: number[]): string {
  *   treat every chapter in `chapters` as just-finalized (back-compat default
  *   for direct callers/tests that don't care about the concurrent-render race).
  * @param opts Optional progress callbacks + test-only synth/embed overrides.
- * @returns The Qwen tiers actually seen this run, and the total number of
- *   `voice-mismatch` verdict rows written.
+ * @returns The Qwen tiers actually seen this run, the total number of
+ *   `voice-mismatch` verdict rows written, and (only when there are any) the
+ *   chapters whose take changed mid-pass, whose writes were dropped.
  */
 export async function scoreBook(
   bookDir: string,
@@ -743,11 +759,43 @@ export async function scoreBook(
         scoring (no run): the engine then comes from the character's most recently
         rendered lines. */
     runModelKey?: TtsModelKey;
+    /** Test-only — replaces the one listing of `audio/` the engine classifier admits
+        file names against, so a case-only mismatch needs no case-insensitive disk. */
+    __testListSegmentsNames?: (audioRoot: string) => ReadonlySet<string>;
+    /** #4321 — opens one short book-op span; every take mint and scoring write of the
+        pass runs in one. Omitted by direct callers: a span on `bookDir` itself. */
+    commit?: <T>(fn: (handle: AnyBookHandle) => Promise<T>) => Promise<T | typeof BOOK_GONE>;
   },
-): Promise<{ usedQwenTiers: { keep06: boolean; keep17: boolean }; mismatchCount: number }> {
+): Promise<{
+  usedQwenTiers: { keep06: boolean; keep17: boolean };
+  mismatchCount: number;
+  casMismatchedSlugs?: string[];
+}> {
   const NO_TIERS = { usedQwenTiers: { keep06: false, keep17: false }, mismatchCount: 0 };
   const root = audioDir(bookDir);
   const justFinalized = new Set(justFinalizedSlugs ?? chapters.map((c) => c.slug));
+  /* Lock order in each commit span: book-op -> book -> state-json (the pre-read span's id mirror); spans are never nested. */
+  const commit = opts?.commit ?? ((fn) => withBookOpAtDir(bookDir, fn));
+  /* #4321 — chapters a commit span refused because their take changed mid-pass. */
+  const casMismatched = new Set<string>();
+  /** One `commitScoring` span; answers the slugs it wrote. */
+  async function commitWrites(writes: ScoringWrite[]): Promise<ReadonlySet<string>> {
+    if (writes.length === 0) return new Set();
+    const result = await commit((handle) => commitScoring(handle, writes));
+    if (result === BOOK_GONE) {
+      console.warn('[render-integrity] the book is gone; its scores were not written');
+      return new Set();
+    }
+    for (const slug of result.mismatched) casMismatched.add(slug);
+    return new Set(result.written);
+  }
+  const mismatchedSlugs = () =>
+    casMismatched.size > 0 ? { casMismatchedSlugs: [...casMismatched] } : {};
+
+  /* The pre-read span: ids exist before the pass reads anything, so a legacy
+     book's first pass reads embeddings and segments that already carry them. */
+  const minted = await commit((handle) => ensureScoringIdentity(handle, chapters.map((c) => c.slug)));
+  if (minted === BOOK_GONE) return NO_TIERS;
 
   // ── Phase 1: Collect per-chapter embeddings + segments ─────────────────
 
@@ -756,6 +804,8 @@ export async function scoreBook(
   type ChapterData = {
     id: number;
     slug: string;
+    /** The take both its embeddings and its segments came from. */
+    scoredTakeId: string | null;
     embRows: EmbeddingRow[];
     segsByKey: Map<string, SegmentsEntry>;
     snapshots: Record<string, SnapshotView>;
@@ -765,12 +815,18 @@ export async function scoreBook(
   };
 
   const chapterData: ChapterData[] = [];
+  /* #4321 B7 — every chapter's segments, read ONCE and filtered twice: the
+     per-chapter join below, and the engine classifier in Phase 2. */
+  const segmentsReads: { segPath: string; file: SegmentsFileView | null }[] = [];
+  const attemptedWrites: ScoringWrite[] = [];
 
   for (const ch of chapters) {
     const embPath = livePartPath(root, ch.slug, 'embeddings');
     const segPath = livePartPath(root, ch.slug, 'segments');
 
-    const embResult = await readEmbeddings(embPath);
+    const embResult = await readScoringEmbeddings(embPath);
+    const segRead = await readSegmentsFile(segPath);
+    const segTakeId = typeof segRead?.file?.takeId === 'string' ? segRead.file.takeId : null;
 
     /* GH #1436 fix: the attempted sentinel is evidence that scoreBook began
        THIS CHAPTER'S OWN per-chapter processing — it must never be stamped
@@ -806,13 +862,23 @@ export async function scoreBook(
        its own eventual finalize (or a later run observing its embeddings)
        will stamp it. */
     if (justFinalized.has(ch.slug) || embResult) {
-      await writeAttempted(attemptedPath(root, ch.slug));
+      attemptedWrites.push({ slug: ch.slug, scoredTakeId: segTakeId, attempted: true });
     }
+
+    if (segRead) segmentsReads.push({ segPath, file: segRead.file });
 
     if (!embResult) continue; // no embeddings sibling → skip this chapter
 
-    const segFile = await readSegmentsFile(segPath);
+    const segFile = segRead?.joinable ? segRead.file : null;
     if (!segFile) continue;
+
+    /* #4321 A6 — rows are scored only against the segments of their own take. A
+       mismatch (stale or legacy embeddings, or a commit between the two reads) asks
+       for no re-run: a persistent one would re-arm every pass. */
+    if (embResult.takeId !== segTakeId) {
+      console.warn(`[render-integrity] ${ch.slug}: embeddings and segments are of different takes; not scored`);
+      continue;
+    }
 
     // Build a lookup: segKey(characterId, sentenceIds) → SegmentsEntry
     const segsByKey = new Map<string, SegmentsEntry>();
@@ -825,6 +891,7 @@ export async function scoreBook(
     chapterData.push({
       id: ch.id,
       slug: ch.slug,
+      scoredTakeId: segTakeId,
       embRows: embResult.rows,
       segsByKey,
       snapshots: segFile.characterSnapshots ?? {},
@@ -832,17 +899,20 @@ export async function scoreBook(
     });
   }
 
+  await commitWrites(attemptedWrites);
+
   // No chapter data → nothing to do
-  if (chapterData.length === 0) return NO_TIERS;
+  if (chapterData.length === 0) return { ...NO_TIERS, ...mismatchedSlugs() };
 
   // ── Phase 2: Gather anchor-eligible vectors per character ───────────────
 
   // Collect all character IDs and their configured engines (from characterSnapshots),
   // book-wide, first-chapter-wins — via the single shared implementation also used
   // by qa-report.ts (resolveConfiguredEngineByChar). Crucially, this is fed the
-  // SAME unfiltered chapter population qa-report.ts uses (every chapter with a
-  // segments.json, via the shared loadSegmentsFiles, regardless of embeddings
-  // availability) — NOT this function's own `chapterData` (which Phase 1 already
+  // SAME chapter population qa-report.ts uses (every chapter loadSegmentsFiles
+  // admits, regardless of embeddings availability; here the shared
+  // isAdmittedSegmentsFile over Phase 1's own reads, so both filters see the
+  // same bytes) — NOT this function's own `chapterData` (which Phase 1 already
   // filtered down to chapters with a READABLE embeddings sibling). A character's
   // configured engine is a rendering-configuration fact (what characterSnapshots
   // says), not an embeddings-availability fact; feeding the classifier a
@@ -850,7 +920,10 @@ export async function scoreBook(
   // disagree between the two call sites whenever a character's first-ever
   // rendered chapter is missing its embeddings sibling (fs-51 PR #1433 round-2
   // review finding — see resolveConfiguredEngineByChar's own doc comment).
-  const classificationSources = await loadSegmentsFiles(bookDir, chapters);
+  const segmentsNames = (opts?.__testListSegmentsNames ?? listSegmentsFileNames)(root);
+  const classificationSources = segmentsReads.flatMap(({ segPath, file }) =>
+    file && isAdmittedSegmentsFile(segPath, segmentsNames, file) ? [file] : [],
+  );
   const configuredEngineByChar = resolveConfiguredEngineByChar(classificationSources);
   // srv-36 audition-centroid redesign: cast.json is the only place evidence
   // quotes live, so it's read once here (best-effort — see readCastJson) and
@@ -961,7 +1034,8 @@ export async function scoreBook(
     if (STOCHASTIC_ENGINES.has(engine)) stochasticChars.add(charId);
   }
 
-  if (stochasticChars.size === 0) return NO_TIERS; // No stochastic characters → nothing to score
+  // No stochastic characters → nothing to score
+  if (stochasticChars.size === 0) return { ...NO_TIERS, ...mismatchedSlugs() };
 
   // Gather anchor-eligible vectors per character:
   // eligible iff: stochastic-configured AND per-segment renderedFallbackEngine unset/null
@@ -1076,8 +1150,10 @@ export async function scoreBook(
   async function scoreAndMergeCharacter(charId: string, ref: CharacterReference): Promise<number> {
     const configuredEngine = configuredEngineByChar.get(charId) ?? '';
     const currentVoice = currentVoiceFor(charId);
-    let mismatchCount = 0;
+    const writes: ScoringWrite[] = [];
+    const mismatchesBySlug = new Map<string, number>();
     for (const cd of chapterData) {
+      let mismatchCount = 0;
       const rowsForChar: VerdictRow[] = [];
       for (const row of cd.embRows) {
         // #3362 pass-4 fix — same segment-stamp identity resolution as the
@@ -1129,9 +1205,12 @@ export async function scoreBook(
         });
       }
       if (rowsForChar.length === 0) continue;
-      await mergeVerdictRows(livePartPath(root, cd.slug, 'verdicts'), charId, rowsForChar);
+      writes.push({ slug: cd.slug, scoredTakeId: cd.scoredTakeId, verdicts: { characterId: charId, rows: rowsForChar } });
+      mismatchesBySlug.set(cd.slug, mismatchCount);
     }
-    return mismatchCount;
+    // One short span per character, over that character's affected chapters (srv-36).
+    const written = await commitWrites(writes);
+    return [...written].reduce((total, slug) => total + (mismatchesBySlug.get(slug) ?? 0), 0);
   }
 
   let scoredCount = 0;
@@ -1202,6 +1281,6 @@ export async function scoreBook(
     if (info.modelKey === 'qwen3-tts-0.6b') usedQwenTiers.keep06 = true;
     if (info.modelKey === 'qwen3-tts-1.7b') usedQwenTiers.keep17 = true;
   }
-  return { usedQwenTiers, mismatchCount: totalMismatches };
+  return { usedQwenTiers, mismatchCount: totalMismatches, ...mismatchedSlugs() };
 }
 

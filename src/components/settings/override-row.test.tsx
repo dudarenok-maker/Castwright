@@ -1679,3 +1679,62 @@ describe('OverrideRow — analyzer-engine picker', () => {
   });
 });
 
+/* ─── #2131 — inline row warning ─────────────────────────────────────────── */
+
+describe('OverrideRow — warning line (#2131)', () => {
+  const descriptor = makeDescriptor({ key: 'qa.asr.model', type: 'string', default: 'base' });
+  const value = makeValue({ key: 'qa.asr.model', effective: 'basee' });
+  const warningId = 'knob-warning-qa.asr.model';
+  const errorId = 'knob-save-error-qa.asr.model';
+
+  it('renders the warning line when warning is set, and points the input at it', () => {
+    render(
+      <OverrideRow
+        descriptor={descriptor}
+        value={value}
+        onChange={vi.fn()}
+        onRevert={vi.fn()}
+        warning="The model did not load."
+      />,
+    );
+    const line = screen.getByRole('status');
+    expect(line).toHaveTextContent('The model did not load.');
+    expect(line).toHaveAttribute('data-testid', warningId);
+    expect(line.id).toBe(warningId);
+    const input = screen.getByRole('textbox');
+    expect(input.getAttribute('aria-describedby')?.split(' ')).toContain(warningId);
+    expect(input).not.toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('renders no warning line without the prop', () => {
+    render(
+      <OverrideRow descriptor={descriptor} value={value} onChange={vi.fn()} onRevert={vi.fn()} />,
+    );
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(warningId)).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('shows the warning and a save error together, describing the input with both', async () => {
+    const onChange = vi.fn().mockRejectedValue(wrappedConfigError('update', 400, 'nope'));
+    render(
+      <OverrideRow
+        descriptor={descriptor}
+        value={value}
+        onChange={onChange}
+        onRevert={vi.fn()}
+        warning="The model did not load."
+      />,
+    );
+    const input = screen.getByRole('textbox');
+    expect(input).not.toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(input, { target: { value: 'basse' } });
+    fireEvent.blur(input);
+    expect(await screen.findByTestId(errorId)).toHaveTextContent('nope');
+    expect(screen.getByTestId(warningId)).toHaveTextContent('The model did not load.');
+    expect(input.getAttribute('aria-describedby')?.split(' ').sort()).toEqual(
+      [errorId, warningId].sort(),
+    );
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+  });
+});
