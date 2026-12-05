@@ -1956,9 +1956,17 @@ describe('AnalysingView — failed-chapter retry', () => {
       {
         onScreen = false,
         onComplete = () => {},
-      }: { onScreen?: boolean; onComplete?: (dispatch: (a: { type: string }) => void) => void } = {},
+        castConfirmed = false,
+      }: {
+        onScreen?: boolean;
+        onComplete?: (dispatch: (a: { type: string }) => void) => void;
+        castConfirmed?: boolean;
+      } = {},
     ) {
-      getBookStateImpl = () => Promise.resolve(makeBookState([44]));
+      getBookStateImpl = () => {
+        const base = makeBookState([44]);
+        return Promise.resolve({ ...base, state: { ...base.state, castConfirmed } });
+      };
       const store = configureStore({
         reducer: { ui: uiSlice.reducer, cast: castSlice.reducer, account: accountSlice.reducer, bookMeta: bookMetaSlice.reducer, analysis: analysisSlice.reducer },
       });
@@ -1988,13 +1996,24 @@ describe('AnalysingView — failed-chapter retry', () => {
       }
     }
 
-    it('restores the paused snapshot, and the view reads paused, when the subset call resolves', async () => {
-      const { store, completed } = await clickRetry(paused);
+    it('restores the paused snapshot, and the view reads paused, when the subset result lands on a cast-confirmed book', async () => {
+      const { store, completed } = await clickRetry(paused, { castConfirmed: true });
       await act(async () => {
         resolveSubset?.(result);
       });
       expect.soft(store.getState().analysis.activeStream).toEqual(paused);
       expectPausedScreen();
+      expect(completed).not.toHaveBeenCalled();
+    });
+
+    /* The user left for the Library mid-Retry: the view is off stage, so
+       completeRun never runs, but the result still finished the book. */
+    it('clears the snapshot when the result finished the book while the view was off stage', async () => {
+      const { store, completed } = await clickRetry(paused);
+      await act(async () => {
+        resolveSubset?.(result);
+      });
+      expect(store.getState().analysis.activeStream).toBeNull();
       expect(completed).not.toHaveBeenCalled();
     });
 

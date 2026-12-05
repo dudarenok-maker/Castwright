@@ -1125,6 +1125,10 @@ export function AnalysingView({
        stream that ends without a `result` drops the row only on this; a chapter
        the server never resolved still has its record, so its row stays. */
     let retryResolved = false;
+    /* #5167 — a subset `result` landed on a book that had not reached Confirm:
+       the server's S14 gate only lets that through once the book is finished,
+       whether or not this view is on screen to route it. */
+    let retryFinishedBook = false;
     /* A per-chapter Retry has no abort signal, so its promise chain can
        settle after the user left, came back through the pill (a new view
        instance), or switched this instance to another book. What decides is
@@ -1234,7 +1238,8 @@ export function AnalysingView({
         /* #3435 (S14) — a subset `result` on a book that has not reached
            Confirm means the book is finished: route to Confirm exactly like a
            main run's result. A cast-confirmed book stays put (decision F). */
-        if (bookFacts?.castConfirmed !== true && !completedRef.current && bookOnScreen()) {
+        retryFinishedBook = bookFacts?.castConfirmed !== true;
+        if (retryFinishedBook && !completedRef.current && bookOnScreen()) {
           completeRun(payload);
           return;
         }
@@ -1398,7 +1403,10 @@ export function AnalysingView({
         /* The Retry ran on its own (the main run is never running beside it,
            #3435). On a run the user had paused, put that paused snapshot back
            so the pill and the cards read paused again (#5167) - unless this
-           Retry's result finished the book. Otherwise clear the snapshot so the
+           Retry's result finished the book (a result on a book not yet past
+           Confirm, whether or not this view routed it). A result on a
+           cast-confirmed book can leave chapters pending (O2), so that one
+           still restores. Otherwise clear the snapshot so the
            pill drops out; the cast_incomplete auto-resume effect handles its
            own next-step decisions. */
         /* The snapshot may belong to another book now: restore or clear it
@@ -1407,7 +1415,7 @@ export function AnalysingView({
           if (
             priorSnapshot?.state === 'paused' &&
             priorSnapshot.manuscriptId === manuscriptId &&
-            !completedRef.current
+            !retryFinishedBook
           ) {
             dispatch(analysisActions.setActiveStream(priorSnapshot));
           } else {
