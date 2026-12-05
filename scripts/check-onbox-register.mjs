@@ -679,6 +679,7 @@ function compareOwed(id, registerOwed, pageOwed) {
   // side's count: a paragraph the register has and the page lacks still counts.
   const fit = (side, other) => {
     if (side.labelled) return side.all;
+    if (!other.labelled) return side.items; // neither side says where its Owed paragraphs end
     const list = [...side.all];
     while (list.length > other.all.length && side.paragraphs.has(list.length - 1)) list.pop();
     return list;

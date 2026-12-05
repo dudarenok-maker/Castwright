@@ -285,7 +285,20 @@ test('mirror: unlabelled prose after the list, with no bold label after it, is n
   const md = '**Owed:**\n\n- one\n\n**Setup:** a box.';
   const html = '<p><strong>Owed:</strong></p><ul><li>one</li></ul><p>Needs a box.</p><p class="src">src</p>';
   assert.deepEqual(compare(md, html), []);
-  assert.deepEqual(compare('**Owed:**\n\n- one\n\nNeeds a box.', html), []);
+  // Neither side labelled: the trailing prose is not Owed text, so rewording it on one side is not a finding.
+  assert.deepEqual(compare('**Owed:**\n\n- one\n\nNeeds a box.', html.replace('a box', 'a GPU box')), []);
+});
+
+test('mirror: register prose with no bold label after it, which the page lacks, is not an owed-count finding', () => {
+  const found = compare('**Owed:**\n\n- one\n\nNeeds a box.', owedHtml('one') + '<p class="src">src</p>');
+  assert.deepEqual(found, []);
+});
+
+test("mirror: a labelled register against an unlabelled page counts the page's extra item", () => {
+  const md = '**Owed:**\n\n- one\n\n**Setup:** a box.';
+  const found = compare(md, '<p><strong>Owed:</strong></p><ul><li>one</li><li>two</li></ul><p class="src">src</p>');
+  assert.equal(found.length, 1);
+  assert.equal(found[0].kind, 'owed-count');
 });
 
 test('mirror: a commented-out Owed bullet is not an item', () => {
