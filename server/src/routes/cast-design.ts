@@ -1003,6 +1003,9 @@ castDesignRouter.post('/:bookId/cast/design', async (req: Request, res: Response
       /* socket gone */
     }
   }, 15_000);
+  /* A throw after the flush but before a subscriber's own `close` handler exists (the start path's
+     second series read) must not leak the timer; `close` fires after `res.end()` too. */
+  res.on('close', () => clearInterval(keepAlive));
   const send = (payload: unknown) => {
     try {
       res.write(`data: ${JSON.stringify(payload)}\n\n`);
@@ -1141,7 +1144,24 @@ castDesignRouter.post('/:bookId/cast/design', async (req: Request, res: Response
   registered.done.catch((e) => {
     console.error('[cast-design] design job failed', e);
     /* A `fn` that threw before it answered: curated 500 (nothing else will respond). */
-    if (!res.headersSent) res.status(500).json({ error: requestFailureMessage(e, 'Could not start the cast design.') });
+    if (!res.headersSent) {
+      res.status(500).json({ error: requestFailureMessage(e, 'Could not start the cast design.') });
+    } else if (!res.writableEnded) {
+      /* The stream is already open (a throw after the SSE flush): end it with a terminal error frame
+         so the client does not wait forever. The keep-alive timer clears on the response's `close`. */
+      try {
+        res.write(
+          `data: ${JSON.stringify({
+            type: 'error',
+            code: classifyAnalysisFailure(e, 'Persona generation').code,
+            message: requestFailureMessageFs(e, (e as Error).message || 'Cast design failed.'),
+          })}\n\n`,
+        );
+      } catch {
+        /* dead socket */
+      }
+      res.end();
+    }
   });
 });
 

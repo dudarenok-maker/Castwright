@@ -30,6 +30,12 @@ vi.mock('../workspace/series-cast-scan.js', async (importOriginal) => {
         held.reached();
         await held.release;
       }
+      const g2 = globalThis as Record<string, unknown>;
+      const calls = ((g2.__cast_design_claim_race_calls as number) ?? 0) + 1;
+      g2.__cast_design_claim_race_calls = calls;
+      if (g2.__cast_design_claim_race_throw_second && calls === 2) {
+        throw new Error('series scan exploded after flush');
+      }
       return actual.findAuthorSeriesForBookId(bookId);
     },
   };
@@ -166,6 +172,8 @@ afterEach(() => {
   const g = globalThis as Record<string, unknown>;
   delete g.__cast_design_claim_race_gate;
   delete g.__cast_design_claim_race_gated;
+  delete g.__cast_design_claim_race_calls;
+  delete g.__cast_design_claim_race_throw_second;
   designLock.clearDesignBusy(bookDir); // a failed release test must not poison the next one
 });
 
@@ -272,5 +280,31 @@ describe('#5154 -- a bulk start that begins no job releases its claim', () => {
     expect((await held.response).status).toBe(500);
     await jobSettled();
     expect(designLock.isDesignBusy(bookDir)).toBe(false);
+  });
+});
+
+describe('#5154 -- a bulk start that throws after its SSE headers are flushed', () => {
+  it('ends the stream with a terminal error frame and clears the keep-alive timer', async () => {
+    const g = globalThis as Record<string, unknown>;
+    g.__cast_design_claim_race_throw_second = true; // the 2nd series read is the post-flush one
+    const intervals: unknown[] = [];
+    const realSetInterval = globalThis.setInterval;
+    const setSpy = vi.spyOn(globalThis, 'setInterval').mockImplementation(((...a: Parameters<typeof setInterval>) => {
+      const handle = realSetInterval(...a);
+      if (a[1] === 15_000) intervals.push(handle);
+      return handle;
+    }) as typeof setInterval);
+    const clearSpy = vi.spyOn(globalThis, 'clearInterval');
+    try {
+      const res = await bulkStart().timeout({ response: 60_000, deadline: 8_000 });
+      expect(res.text).toContain('"type":"error"');
+      expect(intervals).toHaveLength(1);
+      expect(clearSpy).toHaveBeenCalledWith(intervals[0]);
+      await jobSettled();
+      expect(designLock.isDesignBusy(bookDir)).toBe(false);
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
   });
 });
