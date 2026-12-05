@@ -4,6 +4,7 @@
 import { withVerifiedBookDir, type WithVerifiedBookDirOpts } from './book-dir-guard.js';
 import { withBookLock } from './book-lock.js';
 import { currentRunEpochFence, staleRunWriteDropped } from '../store/analysis-run-epoch.js';
+import { carryEmptiedChapterIds, emptiedChapterIds } from './emptied-chapters.js';
 import { applyMergeTombstones, tombstoneKeys } from './merge-tombstones.js';
 import { manuscriptEditsJsonPath } from './paths.js';
 import { writeJsonAtomicOrdered } from './ordered-write.js';
@@ -59,27 +60,41 @@ export async function rollManuscriptEdits(
          queue position stay one synchronous step (see above). */
       const plainOnDisk = resolveIds
         ? undefined
-        : await readJson<{ mergedAwayKeys?: unknown }>(path);
+        : await readJson<{ mergedAwayKeys?: unknown; emptiedChapterIds?: unknown }>(path);
       const built = buildRunning();
       const snap: RollSnapshot = Array.isArray(built)
         ? { sentences: built, chapterIds: [...new Set((built as RollSentence[]).map((x) => x.chapterId))] }
         : built;
       if (!resolveIds) {
         const keys = tombstoneKeys(plainOnDisk);
+        const sentences = keys
+          ? applyMergeTombstones(snap.sentences as never[], keys)
+          : snap.sentences;
+        // #5319
+        const carried = carryEmptiedChapterIds(
+          emptiedChapterIds(plainOnDisk),
+          sentences as RollSentence[],
+        );
         await writeJsonAtomicOrdered(path, {
-          sentences: keys ? applyMergeTombstones(snap.sentences as never[], keys) : snap.sentences,
+          sentences,
           ...(keys ? { mergedAwayKeys: keys } : {}),
+          ...(carried ? { emptiedChapterIds: carried } : {}),
         });
         return;
       }
       const ownRun = await resolveIds(snap.sentences as RollSentence[]);
       /* Absent is empty; an unreadable or malformed file throws, so a transient
          read fault is never written over as "no other chapters". */
-      const onDisk = await readJson<{ sentences?: unknown; mergedAwayKeys?: unknown }>(path);
+      const onDisk = await readJson<{
+        sentences?: unknown;
+        mergedAwayKeys?: unknown;
+        emptiedChapterIds?: unknown;
+      }>(path);
       if (onDisk && !Array.isArray(onDisk.sentences)) {
         throw new Error('manuscript-edits.json has no sentences array');
       }
       const mergedAwayKeys = tombstoneKeys(onDisk);
+      const emptied = emptiedChapterIds(onDisk); // #5319
       const fold = (xs: RollSentence[]): RollSentence[] =>
         mergedAwayKeys ? (applyMergeTombstones(xs as never[], mergedAwayKeys) as RollSentence[]) : xs;
       const own = fold(ownRun);
@@ -87,13 +102,16 @@ export async function rollManuscriptEdits(
       const drop = new Set(snap.dropChapterIds ?? []);
       const present = new Set([...have.map((x) => x.chapterId), ...snap.chapterIds]);
       const seed = fallback ? fold(await resolveIds(fallback() as RollSentence[])) : [];
+      const sentences = replaceChapters(
+        have.filter((x) => !drop.has(x.chapterId)),
+        new Set(snap.chapterIds),
+        [...own, ...seed.filter((x) => !present.has(x.chapterId) && !drop.has(x.chapterId))],
+      );
+      const carried = carryEmptiedChapterIds(emptied, sentences); // #5319
       await writeJsonAtomicOrdered(path, {
-        sentences: replaceChapters(
-          have.filter((x) => !drop.has(x.chapterId)),
-          new Set(snap.chapterIds),
-          [...own, ...seed.filter((x) => !present.has(x.chapterId) && !drop.has(x.chapterId))],
-        ),
+        sentences,
         ...(mergedAwayKeys ? { mergedAwayKeys } : {}),
+        ...(carried ? { emptiedChapterIds: carried } : {}),
       });
     };
     /* #3784 — the write is `book`-locked, shared with the slice PUT's manuscript
