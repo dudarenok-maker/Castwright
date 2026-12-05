@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../domain/resume_reconcile.dart';
 import 'playback_store.dart';
 
@@ -20,7 +22,7 @@ class RemoteProgress {
 /// The listen-progress endpoints the resume sync uses. Injectable so the
 /// service unit-tests without HTTP (the real impl is [ApiClient]).
 abstract class ListenProgressApi {
-  /// GET; null when the server has no record (404).
+  /// GET; null when the server has none (a 404 or a 200 `null` body).
   Future<RemoteProgress?> getListenProgress(String bookId);
 
   /// PUT with the client [listenedAt] (srv-34) so last-write-wins by listen time.
@@ -104,7 +106,12 @@ class ResumeSyncService {
 
   Future<void> syncAll(List<String> bookIds) async {
     for (final id in bookIds) {
-      await syncBook(id);
+      try {
+        await syncBook(id);
+      } catch (e) {
+        // #5109: one book's failure must not block the others or the stats flush.
+        if (kDebugMode) debugPrint('resume sync failed for $id: $e');
+      }
     }
   }
 }
