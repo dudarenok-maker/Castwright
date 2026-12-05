@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="198" data-publish-id="c5347b5666ab"></div>
+  <div hidden data-published-as="199" data-publish-id="9fd8a9705b59"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -672,14 +672,14 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A118</span><span class="iname">Endpoint reasoning styles take effect on llama-swap</span><span class="risk hot">Schema probe owed · FAILED 2026-12-04 (#5048)</span><span class="chev">›</span></summary>
+      <summary><span class="num">A118</span><span class="iname">Endpoint reasoning styles take effect on llama-swap</span><span class="risk hot">Schema probe owed · re-run owed after the #5048 probe change; FAILED 2026-12-04</span><span class="chev">›</span></summary>
       <div class="body">
         <p>The automated tests prove the wire bodies carry <code>reasoning_effort</code> or <code>chat_template_kwargs.enable_thinking</code> as the endpoint&#39;s control style says. Only a real server shows whether the model then thinks less or more, and whether a schema probe&#39;s verdict matches what the server does at that level.</p>
         <ul>
-        <li>At <code>on</code>, the Test records the structured-output probe <code>enforced</code> or <code>ignored</code>, and the run label shows &#8220;schema (not enforced)&#8221; only for a level recorded <code>ignored</code>. Run 2026-12-04: <strong>FAIL</strong> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5048">#5048</a>), both real Tests ended inconclusive, so neither verdict was recorded from llama-swap.</li>
+        <li><strong>Schema probe.</strong> At <code>on</code>, run the Test on the saved endpoint (<code>Qwen3.6-35B-A3B-UD-Q2_K_XL</code> on llama-swap, or the box&#8217;s Qwen3.6 model). The schema step sends a bounded schema (every array <code>maxItems: 1</code>) with <code>cw_probe_marker</code> as its first key, so it must end with a <code>stop</code> finish in a bounded time and record <code>enforced</code> or <code>ignored</code> (a recorded verdict, not a 502). <code>enforced</code> here means the server honours a bounded schema, not that it honours a production-size unbounded one; no separate production-size compile check was added. Also owed: the run label shows &#8220;schema (not enforced)&#8221; only for a level recorded <code>ignored</code>. If the Test still ends inconclusive with <code>finish=length</code>, record the finish, the elapsed time and the server log line, because that would be a string loop the bound does not cover. Run 2026-12-04, before the probe was bounded: <strong>FAIL</strong> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5048">#5048</a>), both real Tests ended inconclusive (<code>finish=length</code> after 1104 s; the 1800 s time ceiling), so neither verdict was recorded.</li>
         </ul>
         <p><em>Proven so far:</em> On 2026-12-04, on llama-swap with a Qwen3.6 35B model, both splits passed: <code>reasoning_effort</code> <code>none</code> and <code>enable_thinking</code> <code>off</code> streamed no reasoning deltas, <code>high</code> and <code>on</code> streamed them. The "schema (not enforced)" label was seen for an <code>ignored</code> record made with a stand-in server, not llama-swap; the <code>enforced</code> side was not seen (<code>onbox-batch-3-results/A118/</code>).</p>
-        <p class="src">the GPU box with llama-swap and a Qwen3.6 model &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/3084">#3084</a> &#183; run sheet <code>docs/testing/3084-openai-analyzer-onbox-acceptance.md</code> &#167;11</p>
+        <p class="src">the GPU box with llama-swap and a Qwen3.6 model, running a build that contains the bounded probe (the <a href="https://github.com/dudarenok-maker/Castwright/issues/5048">#5048</a> PR merged to <code>main</code> and the server restarted) &#183; clears when the Test at <code>on</code> ends with a recorded <code>enforced</code> or <code>ignored</code> verdict inside the request ceiling, with the server log line showing the schema request&#8217;s <code>finish=stop</code>, and the run label is seen to match the recorded verdict &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/3084">#3084</a> &#183; run sheet <code>docs/testing/3084-openai-analyzer-onbox-acceptance.md</code> &#167;11</p>
       </div>
     </details>
     <details class="item">
