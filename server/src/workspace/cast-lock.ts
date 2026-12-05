@@ -28,7 +28,7 @@
  *      `withKeyLock`'s acquisition timeout. Never nest `withBookOp`; two or
  *      more books go through `withBookOps`.
  *
- *      The per-book revisions, state-json, revision-op, listen-stats and
+ *      The per-book revisions, state-json, listen-stats and
  *      script-review-ledger locks all nest UNDER book-op; the leaf notes below
  *      still hold.
  *
@@ -36,10 +36,8 @@
  *      revisions-store.ts, plan 285) is a LEAF outside this order: its holder
  *      writes only revisions.json and acquires no other lock, so it can never
  *      be one half of a cycle. Never take any lock while holding it.
- *      Accept/reject and `restore-unrecorded` additionally
- *      serialise per chapter on a `revision-op:<bookDir>:<chapterId>` key held
- *      across the whole audio step; its order is `revision-op` -> `revisions`
- *      — never take `revision-op` while holding `revisions`.
+ *      Accept/reject and `restore-unrecorded` serialise on book-op, held across
+ *      the whole audio step; the order is `book-op` -> `revisions`.
  *
  * SINCE #2260 THIS MUTEX HAS A TIMEOUT (file-lock.ts): each acquisition is
  * bounded at 10s and throws `LockAcquisitionTimeoutError`, naming the key and

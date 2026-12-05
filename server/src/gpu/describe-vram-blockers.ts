@@ -24,7 +24,24 @@
    wait for, so it gets the Coqui-op wording above. A Coqui audition during a
    render keeps the wait.
 
-   Kokoro stays listed (but see the render-in-flight rule below). It has a Stop pill reachable wherever it's resident
+   Kokoro stays listed. When the refused op is itself Kokoro (#5180, owner
+   decision) it is never told to stop Kokoro or to turn off its preload, since
+   either unloads the model that op has to reload: its remedy is the Coqui-op
+   wording above, including when it is the render's or repair's own synth
+   (however many repairs are registered). A Kokoro audition during a render
+   keeps the wait.
+
+   For an op of any other engine, Kokoro's remedy while a render or repair is
+   in flight is to wait, with one exception (#5162, owner decision): when a
+   splice or QA repair is the only thing in flight and the refused op is that
+   repair's own synth, the message is shown after the repair has failed, so
+   Kokoro gets the same remedy as when nothing is in flight. A chapter render's
+   own synth keeps the wait (#4079): the render goes on to further lines and may
+   reload Kokoro as a fallback. Known residue: a Listen-row QA repair can run
+   during a render and reads as repair-only in the render's chapter gap
+   (./evict-idle-tts.ts), so there the new remedy may advise Stop Kokoro while
+   the render is between chapters; Kokoro reloads on its next fallback line,
+   which #4079 accepted. Kokoro has a Stop pill reachable wherever it's resident
    (the top bar / global TTS notice banner —
    src/components/tts-notice-banner.tsx). When the "Preload Kokoro at startup"
    setting is ON, stopping it only frees the VRAM until the sidecar next
@@ -32,7 +49,8 @@
    (the default) Kokoro was loaded on demand by a render that needed it, and
    the setting is not the cause — the remedy names the Stop control instead
    (#4066: the old copy said "Turn off Preload Kokoro" with preload already
-   off). A Kokoro reported on the CPU holds no VRAM and is not listed.
+   off). For every op, a Kokoro reported on the CPU holds no VRAM and is not
+   listed.
 
    #4066 — a voice design or a Quality op now auto-frees the standard Qwen
    base and an on-GPU Kokoro (./evict-idle-tts.ts), EXCEPT while a render is
@@ -83,7 +101,8 @@ export interface VramBlockerHealth {
       op is the one waiting. */
   qwenDesignResident?: boolean;
   /** #4066 — the effective "Preload Kokoro at startup" setting. Only when it
-      is on is the setting the remedy for a resident Kokoro. */
+      is on is the setting the remedy for a resident Kokoro, and never for a
+      refused Kokoro op (see `blockedEngine`). */
   kokoroPreload?: boolean;
   /** #4066 — Kokoro's device family from the sidecar's device map. 'cpu'
       means it holds no VRAM; absent/unknown is treated as possibly-GPU. */
@@ -92,13 +111,21 @@ export interface VramBlockerHealth {
       declined and a resident standard Qwen model is in use by it. */
   generationActive?: boolean;
   /** #4075 — the only thing in flight is a splice or QA repair, not a chapter
-      render. It cannot be paused, so the remedy is to wait. Only read
-      alongside `generationActive`. */
+      render. It cannot be paused, so the remedy for what it may be using is to
+      wait (for Coqui and Kokoro, see `blockedOpIsRender` for the refused op
+      being the repair's own synth). Only read alongside `generationActive`. */
   repairOnly?: boolean;
+  /** #5162 — how many splices/QA repairs are registered. The Kokoro Stop
+      exception below needs exactly 1 (the refused one itself); absent or more
+      keeps the wait wording. Not read for a refused Kokoro op (#5180). */
+  repairCount?: number;
   /** #4066 — the blocked op is that render's own synth call, so the render is
       the one asking for capacity and is never named as what holds the Qwen
-      model. Kokoro still gets the wait remedy during a render, and so does Coqui
-      unless the op is itself a Coqui one (see `blockedEngine`). */
+      model. Kokoro still gets the wait remedy during a render, except when the
+      op is itself a Kokoro one (#5180, see `blockedEngine`), or when
+      `repairOnly` is also set and `repairCount === 1` (#5162: the repair's own
+      synth has failed, so there is nothing to wait for). Coqui gets the wait
+      remedy unless the op is itself a Coqui one (see `blockedEngine`). */
   blockedOpIsRender?: boolean;
   /** #5000 — the engine of the refused op. When it is 'coqui', Stop Coqui is
       never advised: the sidecar's own eviction leaves Coqui out for a Coqui op
@@ -107,7 +134,10 @@ export interface VramBlockerHealth {
       or attach a second GPU. While a render or repair is in flight a Coqui op
       that is NOT itself that render/repair (an audition) still gets the
       render/repair wait; the render's or repair's own Coqui synth
-      (`blockedOpIsRender`) does not, since it would be told to wait for itself. */
+      (`blockedOpIsRender`) does not, since it would be told to wait for itself.
+      'kokoro' follows the same rule for the Kokoro entry (#5180): a Kokoro op
+      is never told to stop Kokoro or turn off its preload, because stopping
+      unloads the model the op has to reload. */
   blockedEngine?: string;
   /** #4533 — a voice design is in flight, so the lever held the standard Qwen
       base back for it. */
@@ -120,11 +150,15 @@ export interface VramBlockerHealth {
 const REPAIR_WAIT = 'A chapter repair is in progress and may be using it — wait for it to finish, then try again.';
 const RENDER_WAIT =
   'A chapter render is in progress and may be using it — wait for the render to finish, or pause it, then try again.';
+/* The remedy for a refused op on the very engine that is listed: no Stop. */
+const OWN_ENGINE_REMEDY =
+  'If it is busy, wait for it to finish; otherwise free graphics memory used by other programs, or attach a second GPU.';
 
 export function describeVramBlockers(health: VramBlockerHealth): VramBlocker[] {
   const out: VramBlocker[] = [];
   const inUseWait = health.repairOnly ? REPAIR_WAIT : RENDER_WAIT;
   const coquiOp = health.blockedEngine === 'coqui';
+  const kokoroOp = health.blockedEngine === 'kokoro';
   if (health.coquiLoaded && health.coquiDevice !== 'cpu') {
     out.push({
       model: 'Coqui XTTS',
@@ -132,7 +166,7 @@ export function describeVramBlockers(health: VramBlockerHealth): VramBlocker[] {
         health.generationActive && !(coquiOp && health.blockedOpIsRender)
           ? inUseWait
           : coquiOp
-            ? 'If it is busy, wait for it to finish; otherwise free graphics memory used by other programs, or attach a second GPU.'
+            ? OWN_ENGINE_REMEDY
             : 'If it is busy, wait for it to finish; otherwise press "Stop Coqui XTTS" in the "Voice engines loaded" row under the top bar.',
     });
   }
@@ -140,12 +174,25 @@ export function describeVramBlockers(health: VramBlockerHealth): VramBlocker[] {
     out.push({
       model: 'Kokoro',
       /* During a render, Stop would kill a Kokoro fallback line in flight —
-         the same "never advise a destructive action" rule as Coqui above. */
-      remedy: health.generationActive
-        ? inUseWait
-        : health.kokoroPreload
-          ? 'Turn off "Preload Kokoro at startup" in settings.'
-          : 'Press "Stop Kokoro" in the "Voice engines loaded" row under the top bar.',
+         the same "never advise a destructive action" rule as Coqui above.
+         Exception (#5162): a splice/QA repair's own refused synth, with nothing
+         else known in flight, must not be told to wait for itself (see the
+         header for the chapter-gap residue). Only when it is the ONLY repair
+         registered: a second one (another chapter or book) may be using this
+         Kokoro, so Stop would kill its line — keep the wait.
+         A refused Kokoro op is never told to stop Kokoro or turn off its
+         preload (#5180): stopping unloads the model the op has to reload. As
+         the render's or repair's own synth it is not told to wait for itself
+         either, whatever the repair count. */
+      remedy:
+        health.generationActive &&
+        !(health.blockedOpIsRender && (kokoroOp || (health.repairOnly && health.repairCount === 1)))
+          ? inUseWait
+          : kokoroOp
+            ? OWN_ENGINE_REMEDY
+            : health.kokoroPreload
+              ? 'Turn off "Preload Kokoro at startup" in settings.'
+              : 'Press "Stop Kokoro" in the "Voice engines loaded" row under the top bar.',
     });
   }
   if (health.generationActive && !health.blockedOpIsRender && (health.qwenLoaded || health.qwenBase17Loaded)) {

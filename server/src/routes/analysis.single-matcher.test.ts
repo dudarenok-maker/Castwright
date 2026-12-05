@@ -1443,7 +1443,7 @@ describe('#4031 main job: resume', () => {
           /* A few real lines keep the fresh row in the roster the drift path prunes against. */
           characterId: k < 10 ? FRESH_ID : 'ghost',
           confidence: 0.9,
-          text: `Are you sure this will work (${k})`,
+          text: `Sure (${k})`,
         })),
       })) as unknown as Analyzer['runStage2Chapter'],
     };
@@ -2070,7 +2070,7 @@ describe('#4031 main job: the planned persist (Task 20)', () => {
           chapterId,
           characterId: k < 6 ? 'olga' : k < 12 ? 'olya' : 'ghost',
           confidence: 0.9,
-          text: `Are you sure this will work (${k})`,
+          text: `Sure (${k})`,
         })),
       })) as unknown as Analyzer['runStage2Chapter'],
     };
@@ -2244,7 +2244,7 @@ async function runLots(
           chapterId,
           characterId: speakers[k % speakers.length],
           confidence: 0.9,
-          text: `Are you sure this will work (${k})`,
+          text: `Sure (${k})`,
         })),
       };
     }) as unknown as Analyzer['runStage2Chapter'],
@@ -4728,7 +4728,7 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
           chapterId,
           characterId: k < 10 ? 'boris' : 'ghost',
           confidence: 0.9,
-          text: `Are you sure this will work (${k})`,
+          text: `Sure (${k})`,
         })),
       })) as unknown as Analyzer['runStage2Chapter'],
     };
@@ -5354,6 +5354,94 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       expect(readFileSync(join(b.bookDir, '.audiobook', 'cast.json'), 'utf8')).toBe(castBefore);
       expect(history(b).supersededBy).toEqual({ [FRESH_ID]: PRIOR_ID });
       expect(readSuggestions(b.bookDir)).toEqual([]);
+    });
+
+    it("#5214: a chapter re-analysis keeps a manuscript edit made to another chapter after the main run", async () => {
+      const b = seed(PRIORS());
+      const OLGA_FRESH = { id: 'olga', name: 'Olga', role: 'minor', color: '#444444', gender: 'female', evidence: [{ quote: 'Olga nodded' }] } as unknown as CharacterOutput;
+      const roster = [NARR, WREN_FRESH, OLGA_FRESH];
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', { roster, speakerId: (c: number) => (c === 1 ? 'olga' : PRIOR_ID) }))).toBe(true);
+      /* The analysis cache holds chapter 3's take as the main run made it; a manuscript PUT never updates it. */
+      const sentences = readEdits(b.bookDir).map((s) => (s.chapterId === 3 ? { ...s, text: 'EDITED BY THE USER' } : s));
+      const put = await request(app).put(`/api/books/${b.bookId}/state`).send({ slice: 'manuscript', patch: { sentences } });
+      expect(put.status).toBe(200);
+      /* A re-analysis of chapter 1 only, which now attributes it to the lead. */
+      expect(done(await runSubsetOn(b, { roster, speakerId: () => PRIOR_ID }, [1]))).toBe(true);
+      const after = readEdits(b.bookDir);
+      const ch3 = after.filter((s) => s.chapterId === 3);
+      expect(ch3.length).toBeGreaterThan(0);
+      expect(ch3.every((s) => s.text === 'EDITED BY THE USER')).toBe(true);
+      const ch1 = after.filter((s) => s.chapterId === 1);
+      expect(ch1.length).toBeGreaterThan(0);
+      expect(ch1.every((s) => s.characterId === PRIOR_ID)).toBe(true);
+      expect(after.filter((s) => s.chapterId === 2).length).toBeGreaterThan(0);
+    });
+
+    /** A book whose saved edits (chapters 1-3, all `olga`, from an earlier analysis) outlived its cache:
+        the cache now holds takes for chapters 1-2 only (stage1 kept). */
+    const bookWithEditsAheadOfCache = async (patchState: (state: Record<string, unknown>) => void, confirmReached: boolean) => {
+      const b = seed(PRIORS());
+      const OLGA_FRESH = { id: 'olga', name: 'Olga', role: 'minor', color: '#444444', gender: 'female', evidence: [{ quote: 'Olga nodded' }] } as unknown as CharacterOutput;
+      const fresh = { roster: [NARR, WREN_FRESH, OLGA_FRESH], speakerId: () => 'olga' };
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', fresh))).toBe(true);
+      const cache = readCache(b.manuscriptId)!;
+      delete cache.chapters[3];
+      if (confirmReached) cache.confirmReached = true;
+      else delete cache.confirmReached;
+      await saveAnalysisCache(b.manuscriptId, cache);
+      const statePath = join(b.bookDir, '.audiobook', 'state.json');
+      const state = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>;
+      patchState(state);
+      writeFileSync(statePath, JSON.stringify(state));
+      return { b, fresh: { roster: fresh.roster, speakerId: PRIOR_ID } };
+    };
+    const chapterKeys = (b: HarnessBook): string[] => Object.keys(readCache(b.manuscriptId)?.chapters ?? {}).sort();
+
+    it('#5214 F: before Confirm, saved edits from an earlier analysis are not copied into the cache, so S14 still demands chapter 3', async () => {
+      const { b, fresh } = await bookWithEditsAheadOfCache((s) => { s.castConfirmed = false; }, false);
+      expect(chapterKeys(b)).toEqual(['1', '2']);
+      const events = await runSubsetOn(b, fresh, [2]);
+      expect(errCode(events)).toBe('resume_required');
+      expect(done(events)).toBe(false);
+      expect(chapterKeys(b)).toEqual(['1', '2']);
+    });
+
+    it('#5214 F: a confirmed book whose cache lost confirmReached (reinstall) still copies the saved edits, so chapter 3 survives a subset of chapter 2', async () => {
+      const { b, fresh } = await bookWithEditsAheadOfCache((s) => { s.castConfirmed = true; }, false);
+      expect(chapterKeys(b)).toEqual(['1', '2']);
+      const events = await runSubsetOn(b, fresh, [2]);
+      expect(errCode(events)).not.toBe('resume_required');
+      expect(done(events)).toBe(true);
+      const ch3 = readEdits(b.bookDir).filter((s) => s.chapterId === 3);
+      expect(ch3.length).toBeGreaterThan(0);
+      expect(ch3.every((s) => s.characterId === 'olga')).toBe(true);
+    });
+
+    it('#5214 F guard: with no stage1 (flow b) the saved edits are not copied into the cache', async () => {
+      const { b, fresh } = await bookWithEditsAheadOfCache(() => {}, true);
+      const cache = readCache(b.manuscriptId)!;
+      delete cache.stage1;
+      await saveAnalysisCache(b.manuscriptId, cache);
+      const events = await runSubsetOn(b, fresh, [2]);
+      expect(errCode(events)).toBe('resume_required');
+      expect(chapterKeys(b)).not.toContain('3');
+    });
+
+    it("#5214 F: a state.json of another manuscript is refused before any copy of the saved edits (nor into that manuscript's cache)", async () => {
+      const otherId = `${'other'}-${Date.now()}-${Math.random()}`;
+      const { b, fresh } = await bookWithEditsAheadOfCache((s) => { s.manuscriptId = otherId; }, true);
+      try {
+        /* A cache of that other manuscript, which a copy keyed off its state.json would fill from this book's edits. */
+        await saveAnalysisCache(otherId, { version: ANALYSIS_CACHE_VERSION, chapters: {} } as never);
+        const evs = await runSubsetOn(b, fresh, [2]);
+        /* The run-start identity check refuses such a book first, so the copy's own manuscript-id guard
+           is a second line behind it that no whole-job test can reach; this pins the outcome. */
+        expect(errCode(evs)).toBe('STALE_BOOK_DIR');
+        expect(chapterKeys(b)).not.toContain('3');
+        expect(readCache(otherId)?.chapters).toEqual({});
+      } finally {
+        await clearAnalysisCache(otherId);
+      }
     });
 
     it("M5: a mid-subset merge of a stopped main run's row leaves no addedRows entry for the source", async () => {

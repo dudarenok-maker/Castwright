@@ -34,6 +34,8 @@ import type { Request, Response } from '../http.js';
 import {
   applyMerge,
   HintsOutOfSyncError,
+  ChapterAnalysisMismatchError,
+  hintsRefusalBody,
   assertHintsPairWithState,
   parseTitlesPairWithState,
   applySplit,
@@ -87,7 +89,7 @@ import {
   replayRestructureEditsJournal,
   writeRestructureEditsJournal,
 } from '../workspace/restructure-edits-journal.js';
-import { checkParseHintsPairing } from '../workspace/hints-proof.js';
+import { judgeParsePairing as judgeHintsPairing } from '../workspace/hints-mismatch.js';
 import { readEditsForHintsCheck, sentencesOf } from '../workspace/hints-proof-io.js';
 import {
   buildHintsEntry,
@@ -215,11 +217,21 @@ type ParsePairing =
   | {
       mode: 'checked';
       paired: boolean;
+      /** #5145 -- set when the check refused with `alt === 0`: the chapter whose saved sentences are in no chapter. */
+      mismatch?: { chapterId: number; chapterTitle: string };
       chapterIds: number[];
       manuscriptId: string | undefined;
       editsKind: 'ok' | 'absent';
       editsSha: string | null;
     };
+
+/** The refusal for a book the pairing check judged mispaired (#5145): its own code when the
+    chapter's saved sentences are in no chapter at all, else today's `hints_out_of_sync`. */
+function mispairedError(pairing: ParsePairing | null): HintsOutOfSyncError | ChapterAnalysisMismatchError {
+  return pairing?.mode === 'checked' && pairing.mismatch
+    ? new ChapterAnalysisMismatchError(pairing.mismatch.chapterId, pairing.mismatch.chapterTitle)
+    : new HintsOutOfSyncError();
+}
 
 /** Runs under the `book` lock, BEFORE `withStateJsonLock` (A6): the check takes
     up to about a second on the largest books, and the 10-second leaf must not
@@ -253,18 +265,26 @@ async function judgeParsePairing(bookDir: string, record: ManuscriptRecord): Pro
   if (!pure || !positional || state.sentencesPredateChapters === true) return { mode: 'main' };
   const edits = await readEditsForHintsCheck(bookDir);
   if (edits.kind !== 'ok' && edits.kind !== 'absent') return { mode: 'main' };
-  const result = checkParseHintsPairing({
+  const verdict = judgeHintsPairing({
     stateChapters: state.chapters,
     sentences: edits.kind === 'ok' ? sentencesOf(edits.value) : [],
     parse: chapterHints.map((h, i) => ({ title: parseTitles[i] ?? null, body: h.body })),
     evidenceLess: 'title',
   });
-  if (!result.paired) {
-    console.warn(`[chapters-restructure] ${record.manuscriptId}: parse-fallback hints do not pair with state`, result);
+  if (verdict.kind !== 'paired') {
+    console.warn(`[chapters-restructure] ${record.manuscriptId}: parse-fallback hints do not pair with state`, verdict);
   }
   return {
     mode: 'checked',
-    paired: result.paired,
+    paired: verdict.kind === 'paired',
+    ...(verdict.kind === 'mismatch'
+      ? {
+          mismatch: {
+            chapterId: verdict.chapterIds[0]!,
+            chapterTitle: state.chapters.find((c) => c.id === verdict.chapterIds[0])?.title ?? '',
+          },
+        }
+      : {}),
     chapterIds: state.chapters.map((c) => c.id),
     manuscriptId: state.manuscriptId,
     editsKind: edits.kind,
@@ -512,8 +532,7 @@ async function applyRestructureClaimed(
     /* Nothing is written yet: the refusal is the same 409 the transforms' own
        count/id assert answers. */
     if (opKind !== 'exclude' && hintsMispaired) {
-      const e = new HintsOutOfSyncError();
-      return { early: { status: 409, body: { error: e.message, code: e.code } } };
+      return { early: { status: 409, body: hintsRefusalBody(mispairedError(pairing)) } };
     }
     /* #3837 fix round 1 (owner round 9) -- a parse-fallback record whose ids do
        not pair with state's (split drift, a pre-#3703 merge or split). Read before
@@ -564,8 +583,7 @@ async function applyRestructureClaimed(
        the sentence check, or the title rule where the check cannot run. */
     const excludeToggle = opKind === 'exclude' && result.state.chapters.length === oldChapters.length;
     if (opKind === 'exclude' && !excludeToggle && (parseCountIdFails || hintsMispaired)) {
-      const e = new HintsOutOfSyncError();
-      return { early: { status: 409, body: { error: e.message, code: e.code } } };
+      return { early: { status: 409, body: hintsRefusalBody(mispairedError(pairing)) } };
     }
 
     /* #3703 -- persist the restructured bodies so a restart does not rebuild

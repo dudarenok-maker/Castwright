@@ -246,6 +246,8 @@ export interface AnalyseOpts {
         run's combined engine and the card an endpoint target holds. The live snapshot follows them. */
     analysisEngine?: AnalysisEngine;
     analysisGpu?: string;
+    /** #5156 — set only on the catch-up replay: each phase's last reported model, by phase id. */
+    phaseModels?: Record<number, string>;
   }) => void;
   /** Narrative log lines streamed from the server. Surface them in the
       active phase so the user sees real progress (e.g. detected characters,
@@ -1729,7 +1731,18 @@ async function runMockAnalysis(
   const each = (fn: (o: AnalyseOpts) => void) => subs.forEach(fn);
   if (DEMO_CAPTURE) {
     const p = HOLLOW_TIDE_POSED.analysing;
-    each((o) => o.onPhase?.({ phaseId: p.phaseId, progress: p.phaseProgress, live: p.live }));
+    /* `phaseModels` is the catch-up replay shape (#5156): it names the model of
+       every phase up to `phaseId`, so the already-passed Detecting-characters
+       card reads its model instead of "Starting…" (#5314). */
+    each((o) =>
+      o.onPhase?.({
+        phaseId: p.phaseId,
+        progress: p.phaseProgress,
+        model: p.model,
+        phaseModels: { 0: p.model, 1: p.model },
+        live: p.live,
+      }),
+    );
     // Freeze on the analysing screen: never resolve, never advance.
     return new Promise<never>(() => {});
   }
@@ -3145,6 +3158,8 @@ interface AnalysisStreamEvent {
   /** `phase` — the run's combined engine and endpoint card after a fallback switch (J). */
   analysisEngine?: string;
   analysisGpu?: string;
+  /** `phase` — #5156: set only on the catch-up replay; each phase's last reported model, by phase id. */
+  phaseModels?: Record<string, unknown>;
   response?: AnalyseResponse;
   message?: string;
   code?: string;
@@ -3215,6 +3230,9 @@ export class AnalysisError extends Error {
   /** #3967 — on a `main_analysis_running` refusal: the writer it was refused against is
       only still stopping, not live. Absent on every other error. */
   draining?: boolean;
+  /** #5145 — on a `chapter_analysis_mismatch` refusal: the chapter whose saved analysis does not
+      match its text (the one to re-analyse). Absent on every other error. */
+  chapterId?: number;
   constructor(
     message: string,
     code: string,
@@ -3256,12 +3274,27 @@ function analysisRefusalFromBody(status: number, body: string, codes: readonly s
   } catch {
     return null;
   }
-  const { error, message, code } = (parsed ?? {}) as { error?: unknown; message?: unknown; code?: unknown };
+  const { error, message, code, chapterId } = (parsed ?? {}) as {
+    error?: unknown;
+    message?: unknown;
+    code?: unknown;
+    chapterId?: unknown;
+  };
   /* #3829 - the restructure routes' shape: the curated sentence is in `error`, the code in `code`. */
   /* #3436 - `book_busy` (the book is rendering) carries the same shape. */
+  /* #5145 - `chapter_analysis_mismatch` (a chapter's saved sentences are in no chapter) carries the same shape. */
   /* #5001 - so does `design_in_progress` (a "Design full cast" run is live for the book). */
-  if ((code === 'hints_out_of_sync' || code === 'book_busy' || code === 'design_in_progress') && typeof error === 'string' && error) {
-    return new AnalysisError(error, code);
+  if (
+    (code === 'hints_out_of_sync' ||
+      code === 'chapter_analysis_mismatch' ||
+      code === 'book_busy' ||
+      code === 'design_in_progress') &&
+    typeof error === 'string' &&
+    error
+  ) {
+    const refusal = new AnalysisError(error, code);
+    if (code === 'chapter_analysis_mismatch' && typeof chapterId === 'number') refusal.chapterId = chapterId;
+    return refusal;
   }
   if (typeof error !== 'string' || !codes.includes(error)) return null;
   const refusal = new AnalysisError(typeof message === 'string' && message ? message : 'Analysis refused.', error);
@@ -3276,6 +3309,17 @@ function runEngineOf(payload: AnalysisStreamEvent): { analysisEngine: AnalysisEn
   const e = payload.analysisEngine;
   const known = e === 'local' || e === 'openai' || e === 'gemini' ? e : undefined;
   return { analysisEngine: known, analysisGpu: known && typeof payload.analysisGpu === 'string' ? payload.analysisGpu : undefined };
+}
+
+/* #5156 — the per-phase model map a catch-up replay carries; entries that are not a string model
+   keyed by a phase number are dropped. */
+function phaseModelsOf(payload: AnalysisStreamEvent): Record<number, string> | undefined {
+  if (!payload.phaseModels || typeof payload.phaseModels !== 'object') return undefined;
+  const out: Record<number, string> = {};
+  for (const [k, v] of Object.entries(payload.phaseModels)) {
+    if (typeof v === 'string' && v && Number.isInteger(Number(k))) out[Number(k)] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 async function realAnalyseManuscript(
@@ -3359,6 +3403,7 @@ async function realAnalyseManuscript(
           progress: payload.progress,
           live: payload.live,
           model: typeof payload.model === 'string' ? payload.model : undefined,
+          phaseModels: phaseModelsOf(payload),
           ...runEngineOf(payload),
         });
       }
@@ -5760,6 +5805,10 @@ export async function mockLoadSample(_slug: string): Promise<{ bookId: string }>
       lastWorkedOn: 'Just now',
       coverGradient: ['#3C194F', '#0F0E0D'],
       tags: [],
+      /* Derived from the sample's book state the way scan.ts does, so the card
+         shows the English badge rather than "Language unset" (#5315). */
+      language: bookState.state.language ?? 'en',
+      languageSet: Boolean(bookState.state.language?.trim()),
     };
     MOCK_BOOK_STATES.set(SAMPLE_BOOK_ID, bookState);
   }
@@ -5916,10 +5965,22 @@ async function realRenameChapter(
   });
   if (!res.ok) {
     let detail = '';
+    let code: unknown;
+    let refusedChapterId: unknown;
     try {
-      detail = ((await res.json()) as { error?: string }).error ?? '';
+      ({ error: detail = '', code, chapterId: refusedChapterId } = (await res.json()) as {
+        error?: string;
+        code?: unknown;
+        chapterId?: unknown;
+      });
     } catch {
       /* not json */
+    }
+    /* #5145 - the mismatch refusal keeps its message but carries the chapter to re-analyse (as postRestructure). */
+    if (res.status === 409 && code === 'chapter_analysis_mismatch' && detail) {
+      const refusal = new AnalysisError(detail, code);
+      if (typeof refusedChapterId === 'number') refusal.chapterId = refusedChapterId;
+      throw refusal;
     }
     throw new Error(detail || `Chapter rename failed (${res.status}).`);
   }
@@ -5990,10 +6051,18 @@ async function postRestructure(
   });
   if (!res.ok) {
     let detail = '';
+    let code: unknown;
+    let chapterId: unknown;
     try {
-      detail = ((await res.json()) as { error?: string }).error ?? '';
+      ({ error: detail = '', code, chapterId } = (await res.json()) as { error?: string; code?: unknown; chapterId?: unknown });
     } catch {
       /* not json */
+    }
+    /* #5145 - the mismatch refusal keeps its message but carries the chapter to re-analyse. */
+    if (res.status === 409 && code === 'chapter_analysis_mismatch' && detail) {
+      const refusal = new AnalysisError(detail, code);
+      if (typeof chapterId === 'number') refusal.chapterId = chapterId;
+      throw refusal;
     }
     throw new Error(detail || `Chapter ${endpoint} failed (${res.status}).`);
   }
@@ -6218,6 +6287,7 @@ async function realRunAnalysisForChapters(
           progress: payload.progress,
           live: payload.live,
           model: typeof payload.model === 'string' ? payload.model : undefined,
+          phaseModels: phaseModelsOf(payload),
           ...runEngineOf(payload),
         });
       }
@@ -7393,6 +7463,9 @@ export interface SidecarHealth {
   asrEnabled?: boolean;
   asrLoaded?: boolean;
   asrDevice?: string | null;
+  /* #2131 — the Whisper model name the running sidecar last failed to load; null when
+     none failed or one is loaded. Absent on an older server or an unreachable probe. */
+  asrLoadFailedModel?: string | null;
   /* #3084 N5 — both are already on the wire (server/src/routes/sidecar-health.ts:540, :548);
      the frontend type simply stopped omitting them. `qwenDeviceKey` is the concrete "cuda:N" a
      resident QwenEngine sits on (null when none is resident, or on an older sidecar);
@@ -7609,6 +7682,9 @@ const MOCK_USER_SETTINGS: UserSettings = {
      engine assumptions are unchanged; tests exercising the Qwen-default seed
      override this fixture (or getUserSettings) directly. */
   resolvedTtsModelKey: FRONTEND_ACCOUNT_DEFAULTS.defaultTtsModelKey,
+  /* #2639 — the resolved address a blank field means: the bundled voice engine
+     on its default port. Read-only mirror of the server's GET/PUT response. */
+  resolvedSidecarUrl: 'http://127.0.0.1:9000',
   apiKeyStatus: 'unset',
   workspaceRoot: '(mock)/audiobook-workspace',
   workspaceSource: 'default',
@@ -8247,7 +8323,10 @@ async function mockPutUserSettings(patch: UserSettingsPatch): Promise<UserSettin
         defaultAnalysisModel,
         defaultTtsEngine,
         defaultTtsModelKey,
-        sidecarUrl,
+        /* #2639 reserved spelling (plan 299, decision A) — the exact factory
+           string is stored with a trailing slash so an older build's rewrite
+           reads as "not chosen", matching the server's writeUserSettings. */
+        sidecarUrl: sidecarUrl === 'http://localhost:9000' ? 'http://localhost:9000/' : sidecarUrl,
         workspaceDirOverride,
         exportSyncFolder,
         dualModelEnabled,
@@ -9305,6 +9384,9 @@ export async function mockGetSidecarHealth(): Promise<SidecarHealth> {
   /* Mocks pretend everything's healthy — generation is local and synchronous
      under VITE_USE_MOCKS=true, so there's no real sidecar to probe. */
   await wait(80);
+  /* e2e seed: fields set here override the healthy defaults below. */
+  const seeded = (globalThis as unknown as { __SEED_SIDECAR_HEALTH__?: Partial<SidecarHealth> })
+    .__SEED_SIDECAR_HEALTH__;
   return {
     status: 'reachable',
     url: '(mock)',
@@ -9331,6 +9413,7 @@ export async function mockGetSidecarHealth(): Promise<SidecarHealth> {
       MOCK_SIDECAR_MODEL_LOADED || MOCK_SIDECAR_KOKORO_LOADED || MOCK_SIDECAR_QWEN_LOADED
         ? 'cuda'
         : null,
+    ...seeded,
   };
 }
 

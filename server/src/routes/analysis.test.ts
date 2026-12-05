@@ -3427,6 +3427,7 @@ describe('selectStage2FailureCode (#2342 item 2 — collapse vs. incomplete)', (
       truncated: false,
       excess: false,
       markersLost: false,
+      ungrounded: false,
       issues: [],
     };
   }
@@ -4974,6 +4975,209 @@ describe('runMainAnalyzerJob — chapter-failed frames carry phase (plan 287 T1)
     },
     60_000,
   );
+});
+
+/* #5145 — the model's one-chapter re-analysis returned five long sentences for a
+   38-character chapter that appear nowhere in the manuscript, and they were saved
+   as that chapter's sentences. A take whose text is not the chapter's own is now
+   not saved: the chapter's earlier sentences stay exactly as they were, and the
+   chapter is reported failed with `attribution-ungrounded`. Both jobs, each with a
+   paired control that a grounded take of the same chapter IS saved. */
+describe('both analysis jobs — a take that is not the chapter’s own text is not saved (#5145)', () => {
+  const TINY_BODY = 'Archipelago Wilderness Constantinople.';
+  const PRIOR_TEXT = 'The earlier analysis kept this sentence of the chapter safely on disk.';
+  const INVENTED_TAKE = [
+    'The merchant ships of the northern fleet departed under a pale and silent moon.',
+    'Seven bells rang across the water as the captain read the sealed orders aloud.',
+    'No survivor was ever found, though the search continued through the whole winter.',
+    'The admiralty recorded the loss in a ledger that was later burned in a fire.',
+    'Years afterwards a single lantern washed ashore with the ship name still legible.',
+  ];
+  const unused = () => Promise.reject(new Error('not used'));
+  const roster = (): CharacterOutput[] => [{ id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator' }];
+  const sentencesOf = (texts: string[]): SentenceOutput[] =>
+    texts.map((text, i) => ({ id: i + 1, chapterId: 1, text, characterId: 'narrator', confidence: 1 }) as SentenceOutput);
+
+  function analyzer(takeTexts: string[]): Analyzer {
+    return {
+      runStage1: unused,
+      runStage1Chapter: async (): Promise<Stage1ChapterOutput> => ({ characters: roster() }),
+      runStage2Chapter: async (): Promise<Stage2ChapterOutput> => ({ sentences: sentencesOf(takeTexts) }),
+      runEmotionChapter: unused,
+      runScriptReviewChapter: unused,
+      runStage3Chapter: unused,
+      runAttributionEscalation: unused,
+    };
+  }
+
+  function makeJob(manuscriptId: string, bookDir: string, kind: 'main' | 'subset'): AnalysisJob {
+    return {
+      controller: new AbortController(),
+      subscribers: new Set(),
+      manuscriptId,
+      kind,
+      ...(kind === 'subset' ? { subsetChapterIds: [1] } : {}),
+      bookDir,
+      engine: 'gemini',
+      replay: {
+        logs: [],
+        lastPhase: null,
+        lastEta: null,
+        lastCastUpdate: null,
+        failedByChapterId: new Map(),
+        lastSeriesPrior: null,
+        warnings: new Map(),
+      },
+      lastDiskWriteAt: 0,
+    } as unknown as AnalysisJob;
+  }
+
+  /* A book with one tiny chapter that already has a saved analysis: the prior sentence in
+     the cache's chapter take AND in manuscript-edits.json, as after a successful run. */
+  async function seed(kind: 'main' | 'subset'): Promise<{
+    manuscriptId: string;
+    bookDir: string;
+    priorEdits: string;
+  }> {
+    const manuscriptId = `test-ungrounded-${kind}-${Date.now()}-${Math.random()}`;
+    const bookDir = mkdtempSync(join(tmpdir(), 'audiobook-ungrounded-test-'));
+    mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
+    writeFileSync(
+      join(bookDir, '.audiobook', 'state.json'),
+      JSON.stringify({
+        bookId: 'b_ungrounded_test',
+        manuscriptId,
+        title: 'Ungrounded Test Book',
+        language: 'en',
+        author: 'Test Author',
+        series: 'Standalones',
+        seriesPosition: null,
+        isStandalone: true,
+        manuscriptFile: 'manuscript.md',
+        castConfirmed: false,
+        chapters: [{ id: 1, title: 'Chapter One', slug: '01-chapter-one' }],
+        coverGradient: ['#000', '#fff'],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+    const priorEdits = JSON.stringify({ sentences: sentencesOf([PRIOR_TEXT]) });
+    writeFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), priorEdits);
+    putManuscript({
+      manuscriptId,
+      format: 'plaintext',
+      title: 'Ungrounded Test Book',
+      wordCount: 3,
+      byteSize: 38,
+      uploadedAt: new Date().toISOString(),
+      sourceText: TINY_BODY,
+      chapterHints: [{ id: 1, title: 'Chapter One', body: TINY_BODY }],
+      bookDir,
+    });
+    await saveAnalysisCache(manuscriptId, {
+      version: 2,
+      stage1: { characters: roster(), chapters: [{ id: 1, title: 'Chapter One' }] },
+      /* The main job (a resumed run) attributes a chapter the cache holds no take of, so the
+         prior sentences it must not overwrite are the book's saved edits. The subset job
+         re-analyses a chapter that has a take. */
+      chapters: kind === 'subset' ? { 1: sentencesOf([PRIOR_TEXT]) } : {},
+    });
+    return { manuscriptId, bookDir, priorEdits };
+  }
+
+  async function run(kind: 'main' | 'subset', takeTexts: string[]) {
+    const { manuscriptId, bookDir, priorEdits } = await seed(kind);
+    const originalRetries = process.env.STAGE2_COVERAGE_RETRIES;
+    process.env.STAGE2_COVERAGE_RETRIES = '0';
+    const selection: AnalyzerSelection = {
+      analyzer: analyzer(takeTexts),
+      engine: 'gemini',
+      model: 'm',
+      fallbackModel: null,
+      fallbackEngine: null,
+    };
+    (globalThis as Record<string, unknown>).__analyzer_device_test_phase1_selection = selection;
+    const job = makeJob(manuscriptId, bookDir, kind);
+    const events: Array<{ kind: string; code?: string; message?: string; remediation?: string }> = [];
+    job.subscribers.add({
+      send: (payload: unknown) => {
+        events.push(payload as (typeof events)[number]);
+      },
+      res: { end: () => {} } as unknown as import('express').Response,
+      keepAlive: setTimeout(() => {}, 0),
+    });
+    try {
+      const recordRef = getManuscript(manuscriptId);
+      if (!recordRef) throw new Error('stub manuscript not found');
+      if (kind === 'subset') {
+        await runSubsetAnalyzerJob(job, recordRef as never, selection, selection, recordRef.chapterHints, false).catch(
+          () => undefined,
+        );
+      } else {
+        await runMainAnalyzerJob(job, recordRef as never, selection, {
+          requestedFresh: false,
+          allowStage1Shrink: true,
+          requestedModel: undefined,
+        }).catch(() => undefined);
+      }
+      await settleDetachedWrites();
+      const cache = await loadAnalysisCache(manuscriptId);
+      const editsPath = manuscriptEditsJsonPath(bookDir);
+      return {
+        job,
+        events,
+        cacheChapter1: cache.chapters?.[1]?.map((s) => s.text),
+        edits: existsSync(editsPath) ? readFileSync(editsPath, 'utf8') : null,
+        priorEdits,
+      };
+    } finally {
+      delete (globalThis as Record<string, unknown>).__analyzer_device_test_phase1_selection;
+      removeManuscript(manuscriptId);
+      await clearAnalysisCache(manuscriptId);
+      rmSync(bookDir, { recursive: true, force: true });
+      if (originalRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
+      else process.env.STAGE2_COVERAGE_RETRIES = originalRetries;
+    }
+  }
+
+  for (const kind of ['subset', 'main'] as const) {
+    it(
+      `${kind} job: an invented take on a tiny chapter is not saved, the earlier sentences stay, the chapter is reported failed`,
+      async () => {
+        const r = await run(kind, INVENTED_TAKE);
+        const failed = r.job.replay.failedByChapterId.get(1);
+        expect(failed?.code).toBe('attribution-ungrounded');
+        expect(failed?.phase).toBe('attribution');
+        expect(r.cacheChapter1).toEqual(kind === 'subset' ? [PRIOR_TEXT] : undefined);
+        expect(r.edits).toBe(r.priorEdits);
+      },
+      60_000,
+    );
+
+    it(
+      `${kind} job: the terminal error names the chapter instead of "not in a chapter"`,
+      async () => {
+        const r = await run(kind, INVENTED_TAKE);
+        const terminal = r.events.find((e) => e.kind === 'error');
+        expect(terminal?.code).toBe('attribution-ungrounded');
+        expect(terminal?.message).toContain('chapter "Chapter One"');
+        expect(terminal?.message).not.toMatch(/not in a chapter/i);
+      },
+      60_000,
+    );
+
+    it(
+      `${kind} job (control): a take that is the chapter's own text is saved`,
+      async () => {
+        const r = await run(kind, [TINY_BODY]);
+        expect(r.job.replay.failedByChapterId.size).toBe(0);
+        expect(r.cacheChapter1).toEqual([TINY_BODY]);
+        expect(r.edits).toContain(TINY_BODY);
+        expect(r.edits).not.toContain(PRIOR_TEXT);
+      },
+      60_000,
+    );
+  }
 });
 
 describe('runMainAnalyzerJob — cast id history end-to-end guard (#2040 Task 8)', () => {
@@ -8694,7 +8898,7 @@ describe('attributeChapterStage2 — per-call stage2CallSeq wiring (#2324 final 
         calls.push(call);
         return Promise.resolve({
           sentences: [
-            { id: calls.length, chapterId, characterId: 'narrator', text: 'lorem ipsum dolor sit amet consectetur.' },
+            { id: calls.length, chapterId, characterId: 'narrator', text: 'lorem ipsum dolor sit' },
           ],
         });
       },
@@ -9840,7 +10044,8 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
             chapterId: id,
             characterId: 'ghost',
             confidence: 0.9,
-            text: `${WORDED[id]} (${k})`,
+            /* The chapter's own text (#5145: a take that is not is not saved); the lines repeat. */
+            text: WORDED[id],
           })),
         }),
       });

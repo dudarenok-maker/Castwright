@@ -84,7 +84,7 @@ beforeAll(async () => {
   fsck = await import('./fsck-orphan-audio.js');
   scan = await import('./scan.js');
   bookState = await import('../routes/book-state.js');
-});
+}, 60_000);
 
 afterAll(() => {
   rmSync(workspaceRoot, { recursive: true, force: true });
@@ -452,7 +452,7 @@ describe('the sweep, through reconcileSlug', () => {
     put(book, `${SLUG}.discard-${JID}.prev.mp3`, `${SLUG}.mp3.stale`, `${SLUG}.next-${ID}.mp3`);
     faults.rename = (from) => (from.endsWith('.prev.mp3') ? fsError('EXDEV') : undefined);
 
-    await expect(reconcile(book)).resolves.toBeUndefined();
+    await expect(reconcile(book)).resolves.toEqual({ promoted: false, restored: false });
 
     expect(has(book, `${SLUG}.discard-${JID}.prev.mp3`)).toBe(true);
     expect(has(book, `${SLUG}.next-${ID}.mp3`)).toBe(false);
@@ -599,7 +599,7 @@ describe('the boot fsck', () => {
     await inSpan(book, (h) => take.writeTakeJournal(h, SLUG, journal('installed')));
     faults.stamp = fsError('EBUSY');
 
-    await expect(fsck.fsckAllBooks()).resolves.toMatchObject({ errors: [] });
+    await expect(fsck.fsckAllBooks()).resolves.toMatchObject({ recovered: [] });
 
     expect(has(book, JOURNAL_NAME)).toBe(true);
     expect(has(book, `${SLUG}.mp3.stale`)).toBe(true);

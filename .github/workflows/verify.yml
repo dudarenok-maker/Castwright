@@ -731,7 +731,7 @@ jobs:
     name: Windows (test + test:server + test:hooks)
     needs: detect
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v7

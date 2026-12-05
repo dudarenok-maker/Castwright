@@ -79,7 +79,7 @@ const DASH_CHARS = new Set(['–', '—']); // – —
     string lengths (whitespace collapse, `…`→`...`, `&mdash;`→`-`, a run of
     ASCII hyphens → `-`), so a normalized-string index is never itself a raw
     offset. */
-function buildNormalizedMap(raw: string): { text: string; rawStart: number[]; rawEnd: number[] } {
+export function buildNormalizedMap(raw: string): { text: string; rawStart: number[]; rawEnd: number[] } {
   const chars: string[] = [];
   const rawStart: number[] = [];
   const rawEnd: number[] = [];

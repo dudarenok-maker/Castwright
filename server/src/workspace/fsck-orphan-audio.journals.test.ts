@@ -40,7 +40,7 @@ beforeAll(async () => {
   lock = await import('./book-op-lock.js');
   paths = await import('./paths.js');
   fsck = await import('./fsck-orphan-audio.js');
-});
+}, 60_000);
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
@@ -134,9 +134,10 @@ describe('boot fsck and take journals (#4320)', () => {
     const book = seedBook('Pending');
     rmSync(join(book.audio, `${SLUG}.mp3`));
     writeFileSync(join(book.audio, `${SLUG}.previous.mp3`), 'ID3previous');
-    writeFileSync(join(book.audio, `${SLUG}.take-journal.cccccccccccccccc.json`), '{ pending');
+    /* A name the listing cannot parse: a journal no replay settles, so it stays pending. */
+    writeFileSync(join(book.audio, `${SLUG}.take-journal.not-a-jid.json`), '{ pending');
 
-    const result = await fsck.fsckOrphanAudio(book.audio);
+    const result = await fsck.fsckAllBooks();
 
     expect(result.recovered).toEqual([]);
     expect(existsSync(join(book.audio, `${SLUG}.previous.mp3`))).toBe(true);

@@ -162,6 +162,17 @@ export const FAILURE_REMEDIATIONS = {
       'language is set correctly on the confirm screen — a dash-convention language is what makes ' +
       'this check active at all.',
   },
+  'attribution-ungrounded': {
+    /* #5145 — the model returned sentences that are not in the chapter at all
+       (seen on a one-line chapter), so the take was thrown away rather than
+       saved; whatever the chapter had before is untouched. */
+    userMessage:
+      "The analysis returned text that is not in this chapter, so it was not saved. Whatever the chapter " +
+      'had before is unchanged.',
+    remediation:
+      'Click Retry on this chapter. If it happens again, try a different or larger analyzer model, and ' +
+      "check that the chapter's text came through the upload correctly.",
+  },
   auth: {
     userMessage: 'Authentication failed — an API key or access setting is missing, wrong or expired.',
     remediation:

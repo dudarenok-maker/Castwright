@@ -27,6 +27,9 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 /* #4560 — S1-S4 use a REAL `.queue.json`: point the workspace at a temp dir BEFORE any module
    (paths.ts reads WORKSPACE_DIR at import) loads. */
@@ -138,6 +141,20 @@ import { setInFlightDesignCounter, setInFlightMintCounter } from '../gpu/active-
 
 const NO_QWEN = { keep06: false, keep17: false };
 const CH1 = { id: 1, slug: 'ch1' };
+const TAKE = 'aaaaaaaaaaaaaaaa';
+
+/* A real folder whose live segments carry `TAKE`: the attempted marker is written
+   through `commitScoring`, which compares against them under the book's own book-op. */
+function bookOnDisk(bookId: string, slugs: string[]): string {
+  const dir = mkdtempSync(join(tmpdir(), 'spk-marker-'));
+  mkdirSync(join(dir, '.audiobook'), { recursive: true });
+  mkdirSync(join(dir, 'audio'), { recursive: true });
+  writeFileSync(join(dir, '.audiobook', 'state.json'), JSON.stringify({ bookId, chapters: [] }));
+  for (const slug of slugs) {
+    writeFileSync(join(dir, 'audio', `${slug}.segments.json`), JSON.stringify({ takeId: TAKE }));
+  }
+  return dir;
+}
 
 describe('afterChapterFinalized', () => {
   beforeEach(() => {
@@ -152,7 +169,7 @@ describe('afterChapterFinalized', () => {
       bookId: 'b1',
       bookDir: '/b1',
       chapters: [CH1],
-      justFinalized: CH1,
+      justFinalized: CH1, newTakeId: TAKE,
       keep: NO_QWEN,
     });
     expect(scoreBook).toHaveBeenCalledOnce();
@@ -165,14 +182,15 @@ describe('afterChapterFinalized', () => {
     // second call's scoreBook invocation is queued by the single-flight
     // gate (see the next test) — but its OWN attempted-sentinel write must
     // still happen, since it's written before that gate is even checked.
+    const bookDir = bookOnDisk('b1b', ['ch1', 'ch2']);
     await Promise.all([
       afterChapterFinalized({
-        bookId: 'b1b', bookDir: '/b1b', chapters: [CH1, { id: 2, slug: 'ch2' }],
-        justFinalized: CH1, keep: NO_QWEN,
+        bookId: 'b1b', bookDir, chapters: [CH1, { id: 2, slug: 'ch2' }],
+        justFinalized: CH1, newTakeId: TAKE, keep: NO_QWEN,
       }),
       afterChapterFinalized({
-        bookId: 'b1b', bookDir: '/b1b', chapters: [CH1, { id: 2, slug: 'ch2' }],
-        justFinalized: { id: 2, slug: 'ch2' }, keep: NO_QWEN,
+        bookId: 'b1b', bookDir, chapters: [CH1, { id: 2, slug: 'ch2' }],
+        justFinalized: { id: 2, slug: 'ch2' }, newTakeId: TAKE, keep: NO_QWEN,
       }),
     ]);
     expect(writeAttempted).toHaveBeenCalledWith(expect.stringContaining('ch1.render-integrity-attempted.json'));
@@ -189,8 +207,8 @@ describe('afterChapterFinalized', () => {
         }),
     );
     await Promise.all([
-      afterChapterFinalized({ bookId: 'b2', bookDir: '/b2', chapters: [CH1], justFinalized: CH1, keep: NO_QWEN }),
-      afterChapterFinalized({ bookId: 'b2', bookDir: '/b2', chapters: [CH1], justFinalized: CH1, keep: NO_QWEN }),
+      afterChapterFinalized({ bookId: 'b2', bookDir: '/b2', chapters: [CH1], justFinalized: CH1, newTakeId: TAKE, keep: NO_QWEN }),
+      afterChapterFinalized({ bookId: 'b2', bookDir: '/b2', chapters: [CH1], justFinalized: CH1, newTakeId: TAKE, keep: NO_QWEN }),
     ]);
     await vi.waitFor(() => expect(releaseFirst).toBeTypeOf('function'));
     expect(scoreBook).toHaveBeenCalledTimes(1);
@@ -212,7 +230,7 @@ describe('afterChapterFinalized', () => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const outcome = await Promise.race([
       Promise.resolve(
-        afterChapterFinalized({ bookId: 'hang-1029', bookDir: '/h', chapters: [CH1], justFinalized: CH1, keep: NO_QWEN }),
+        afterChapterFinalized({ bookId: 'hang-1029', bookDir: '/h', chapters: [CH1], justFinalized: CH1, newTakeId: TAKE, keep: NO_QWEN }),
       ).then(() => 'resolved' as const),
       new Promise<'blocked'>((resolve) => {
         timer = setTimeout(() => resolve('blocked'), 250);
@@ -236,7 +254,7 @@ describe('afterChapterFinalized', () => {
       bookId: 'b3',
       bookDir: '/b3',
       chapters: [CH1],
-      justFinalized: CH1,
+      justFinalized: CH1, newTakeId: TAKE,
       keep: NO_QWEN,
     });
     expect(writeAttempted).not.toHaveBeenCalled();
@@ -247,7 +265,7 @@ describe('afterChapterFinalized', () => {
   it('reconciles Qwen tiers against the run FULL-cast keep-flags after the score pass (Finding 2)', async () => {
     vi.spyOn(cfg, 'configValue').mockReturnValue(true);
     const keep = { keep06: true, keep17: false };
-    await afterChapterFinalized({ bookId: 'b4', bookDir: '/b4', chapters: [CH1], justFinalized: CH1, keep });
+    await afterChapterFinalized({ bookId: 'b4', bookDir: '/b4', chapters: [CH1], justFinalized: CH1, newTakeId: TAKE, keep });
     // The reconcile fires in the fire-and-forget tail after scoreBook resolves.
     await vi.waitFor(() => expect(reconcileResidentQwenTiers).toHaveBeenCalledTimes(1));
     // It reconciles against ctx.keep (the run's full-cast set), NOT anything
@@ -263,7 +281,7 @@ describe('afterChapterFinalized', () => {
     const cleanup = __registerFakeJobForTest('b4', []);
     try {
       const keep = { keep06: true, keep17: false };
-      await afterChapterFinalized({ bookId: 'b4', bookDir: '/b4', chapters: [CH1], justFinalized: CH1, keep });
+      await afterChapterFinalized({ bookId: 'b4', bookDir: '/b4', chapters: [CH1], justFinalized: CH1, newTakeId: TAKE, keep });
       await __awaitScoringSettled('b4');
       expect(reconcileResidentQwenTiers).toHaveBeenCalledWith(keep);
     } finally {
@@ -279,7 +297,7 @@ describe('afterChapterFinalized', () => {
       vi.spyOn(cfg, 'configValue').mockReturnValue(true);
       const cleanup = __registerFakeJobForTest('other-book', []);
       try {
-        await afterChapterFinalized({ bookId: 'skip-a', bookDir: '/skip-a', chapters: [CH1], justFinalized: CH1, keep });
+        await afterChapterFinalized({ bookId: 'skip-a', bookDir: '/skip-a', chapters: [CH1], justFinalized: CH1, newTakeId: TAKE, keep });
         await __awaitScoringSettled('skip-a');
         expect(reconcileResidentQwenTiers).not.toHaveBeenCalled();
       } finally {
@@ -292,7 +310,7 @@ describe('afterChapterFinalized', () => {
       for (const [bookId, spliceBook] of [['skip-b1', 'other-book'], ['skip-b2', 'skip-b2']]) {
         const release = registerSplice(spliceBook, 1, new AbortController());
         try {
-          await afterChapterFinalized({ bookId, bookDir: `/${bookId}`, chapters: [CH1], justFinalized: CH1, keep });
+          await afterChapterFinalized({ bookId, bookDir: `/${bookId}`, chapters: [CH1], justFinalized: CH1, newTakeId: TAKE, keep });
           await __awaitScoringSettled(bookId);
           expect(reconcileResidentQwenTiers).not.toHaveBeenCalled();
         } finally {
@@ -307,8 +325,8 @@ describe('afterChapterFinalized', () => {
       vi.mocked(scoreBook).mockImplementationOnce(
         () => new Promise<{ usedQwenTiers: { keep06: boolean; keep17: boolean }; mismatchCount: number }>((r) => { releaseOther = r; }),
       );
-      await afterChapterFinalized({ bookId: 'other-book', bookDir: '/o', chapters: [CH1], justFinalized: CH1, keep: NO_QWEN });
-      await afterChapterFinalized({ bookId: 'skip-c', bookDir: '/skip-c', chapters: [CH1], justFinalized: CH1, keep });
+      await afterChapterFinalized({ bookId: 'other-book', bookDir: '/o', chapters: [CH1], justFinalized: CH1, newTakeId: TAKE, keep: NO_QWEN });
+      await afterChapterFinalized({ bookId: 'skip-c', bookDir: '/skip-c', chapters: [CH1], justFinalized: CH1, newTakeId: TAKE, keep });
       await __awaitScoringSettled('skip-c');
       expect(reconcileResidentQwenTiers).not.toHaveBeenCalled();
       await vi.waitFor(() => expect(releaseOther).toBeTypeOf('function'));
@@ -326,7 +344,7 @@ describe('afterChapterFinalized', () => {
       vi.spyOn(cfg, 'configValue').mockReturnValue(true);
       setCounter(() => 1);
       try {
-        await afterChapterFinalized({ bookId, bookDir: `/${bookId}`, chapters: [CH1], justFinalized: CH1, keep });
+        await afterChapterFinalized({ bookId, bookDir: `/${bookId}`, chapters: [CH1], justFinalized: CH1, newTakeId: TAKE, keep });
         await __awaitScoringSettled(bookId);
         expect(reconcileResidentQwenTiers).not.toHaveBeenCalled();
       } finally {
@@ -358,7 +376,7 @@ describe('afterChapterFinalized', () => {
       const cleanup = __registerFakeJobForTest('stale-keep', [], true);
       try {
         const keep = { keep06: true, keep17: false };
-        await afterChapterFinalized({ bookId: 'stale-keep', bookDir: '/stale-keep', chapters: [CH1], justFinalized: CH1, keep });
+        await afterChapterFinalized({ bookId: 'stale-keep', bookDir: '/stale-keep', chapters: [CH1], justFinalized: CH1, newTakeId: TAKE, keep });
         await __awaitScoringSettled('stale-keep');
         expect(reconcileResidentQwenTiers).toHaveBeenCalledTimes(1);
         expect(reconcileResidentQwenTiers).toHaveBeenCalledWith({ keep06: true, keep17: true });
@@ -372,7 +390,7 @@ describe('afterChapterFinalized', () => {
       const cleanup = __registerFakeJobForTest('stale-keep-ctl', [], false);
       try {
         const keep = { keep06: true, keep17: false };
-        await afterChapterFinalized({ bookId: 'stale-keep-ctl', bookDir: '/stale-keep-ctl', chapters: [CH1], justFinalized: CH1, keep });
+        await afterChapterFinalized({ bookId: 'stale-keep-ctl', bookDir: '/stale-keep-ctl', chapters: [CH1], justFinalized: CH1, newTakeId: TAKE, keep });
         await __awaitScoringSettled('stale-keep-ctl');
         expect(reconcileResidentQwenTiers).toHaveBeenCalledWith(keep);
       } finally {
@@ -383,7 +401,7 @@ describe('afterChapterFinalized', () => {
 
   it('skips the reconcile when the run uses no Qwen tier', async () => {
     vi.spyOn(cfg, 'configValue').mockReturnValue(true);
-    await afterChapterFinalized({ bookId: 'b5', bookDir: '/b5', chapters: [CH1], justFinalized: CH1, keep: NO_QWEN });
+    await afterChapterFinalized({ bookId: 'b5', bookDir: '/b5', chapters: [CH1], justFinalized: CH1, newTakeId: TAKE, keep: NO_QWEN });
     // Let the score-pass tail run; the reconcile must NOT fire for a no-Qwen run.
     await vi.waitFor(() => expect(scoreBook).toHaveBeenCalledTimes(1));
     expect(reconcileResidentQwenTiers).not.toHaveBeenCalled();
@@ -422,7 +440,7 @@ describe('afterChapterFinalized — forwards the run model key to scoring (#3524
       bookId: 'b-key',
       bookDir: '/b-key',
       chapters: [CH1],
-      justFinalized: CH1,
+      justFinalized: CH1, newTakeId: TAKE,
       keep: NO_QWEN,
       runModelKey: 'coqui-xtts-v2',
     });
@@ -506,7 +524,7 @@ describe('post-score reconcile recomputes its keep when it runs (#4560)', () => 
       bookId,
       bookDir: `/${bookId}`,
       chapters: [CH1],
-      justFinalized: CH1,
+      justFinalized: CH1, newTakeId: TAKE,
       keep: captured,
       fullCastKeep: o.fullCastKeep ?? BOTH,
       recomputeKeep: makePostScoreKeepRecompute({

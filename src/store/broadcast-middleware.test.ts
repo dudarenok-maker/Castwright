@@ -904,3 +904,34 @@ describe('broadcastMiddleware — a mirrored run and the cast gate (plan 291, R3
     }
   });
 });
+
+describe('broadcastMiddleware — a new run drops the previous run\'s model pair (#5156)', () => {
+  it('a snapshot that no longer carries model/modelPhaseId clears them on a sibling tab', () => {
+    const sender = makeMockChannel();
+    const clock = makeClock();
+    const senderStore = makeStore(sender.channel, { instanceId: 'tab-A', now: clock.now, debounceMs: 250 });
+    const receiver = makeMockChannel();
+    const receiverStore = makeStore(receiver.channel, { instanceId: 'tab-B' });
+    const relay = () => {
+      for (const m of sender.sent.splice(0)) {
+        (receiver.channel as unknown as { simulateInbound: (m: BroadcastMessage) => void }).simulateInbound(m);
+      }
+    };
+
+    senderStore.dispatch(
+      analysisActions.setActiveStream({ ...analysisSnap, state: 'paused', model: 'm-old', modelPhaseId: 0 }),
+    );
+    relay();
+    expect(receiverStore.getState().analysis.activeStream).toMatchObject({ model: 'm-old', modelPhaseId: 0 });
+
+    clock.advance(500);
+    /* The next run's start snapshot has no model pair at all. */
+    senderStore.dispatch(analysisActions.setActiveStream({ ...analysisSnap, state: 'running' }));
+    relay();
+
+    const got = receiverStore.getState().analysis.activeStream;
+    expect(got?.state).toBe('running');
+    expect(got?.model).toBeUndefined();
+    expect(got?.modelPhaseId).toBeUndefined();
+  });
+});

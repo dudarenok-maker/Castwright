@@ -192,9 +192,6 @@ export const accountSlice = createSlice({
     setDefaultTtsModelKey: (s, a: PayloadAction<UserSettings['defaultTtsModelKey']>) => {
       s.defaultTtsModelKey = a.payload;
     },
-    setSidecarUrl: (s, a: PayloadAction<string>) => {
-      s.sidecarUrl = a.payload;
-    },
     setWorkspaceDirOverride: (s, a: PayloadAction<string | null>) => {
       s.workspaceDirOverride = a.payload;
     },

@@ -337,14 +337,14 @@ describe('attributeChapterStage2 — escalation wiring (srv-59 Task 9b)', () => 
         chapterId: 1,
         characterId: 'narrator',
         confidence: 0.4,
-        text: 'Совершенно посторонний текст, которого нет в теле главы',
+        text: 'Посторонний текст',
       },
       {
         id: 5,
         chapterId: 1,
         characterId: 'narrator',
         confidence: 0.4,
-        text: 'Ещё одна строка, отсутствующая в оригинале',
+        text: 'Ещё одна строка',
       },
     ];
 

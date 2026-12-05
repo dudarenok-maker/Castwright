@@ -149,7 +149,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
      the stored key, so re-selecting a different engine is a real change. */
   const effectiveTtsModelKey = account.resolvedTtsModelKey ?? account.defaultTtsModelKey;
   const [defaultTtsModelKey, setDefaultTtsModelKey] = useState<TtsModelKey>(effectiveTtsModelKey);
-  const [sidecarUrl, setSidecarUrl] = useState(account.sidecarUrl);
+  const [sidecarUrl, setSidecarUrl] = useState(account.sidecarUrl ?? '');
   /* #3084 — the persisted engine enum. The picker offers 'local', 'gemini' and 'openai', and
      picking an analysis model above also sets it (an endpoint id means 'openai'). */
   const [analysisEngine, setAnalysisEngine] = useState<AnalysisEngine>(account.analysisEngine);
@@ -179,7 +179,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
     setDefaultAnalysisModel(account.defaultAnalysisModel);
     setDefaultTtsEngine(account.defaultTtsEngine);
     setDefaultTtsModelKey(account.resolvedTtsModelKey ?? account.defaultTtsModelKey);
-    setSidecarUrl(account.sidecarUrl);
+    setSidecarUrl(account.sidecarUrl ?? '');
     setAnalysisEngine(account.analysisEngine);
     setAutoStartSidecar(account.autoStartSidecar ?? true);
     setDualModelEnabled(account.dualModelEnabled ?? false);
@@ -211,10 +211,10 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
 
   /* srv-21 — block Save on a sidecar URL that isn't an http(s) private/loopback
      host (prevents pointing the server's outbound fetches at an arbitrary
-     remote). NOTE: an empty value is NOT actually allowed — the settings
-     schema requires sidecarUrl to be non-empty (#2632 N22), so this check's
-     blank-string carve-out never reaches Save in practice; it exists only so
-     an in-progress clear doesn't flash the invalid-URL error while typing. */
+     remote). #2639 — blank is a valid state meaning "not chosen": Save sends it
+     as `null`, which clears any stored choice. The resolved address is only
+     ever the input's hint, never its value: every save sends this field, so a
+     prefilled value would turn an unrelated save into a choice. */
   const sidecarUrlInvalid = sidecarUrl.trim() !== '' && !isPrivateHostUrl(sidecarUrl);
 
   const dirty = useMemo(() => {
@@ -222,7 +222,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
       defaultAnalysisModel !== account.defaultAnalysisModel ||
       defaultTtsEngine !== account.defaultTtsEngine ||
       defaultTtsModelKey !== effectiveTtsModelKey ||
-      sidecarUrl !== account.sidecarUrl ||
+      (sidecarUrl.trim() || null) !== account.sidecarUrl ||
       analysisEngine !== account.analysisEngine ||
       dualModelEnabled !== (account.dualModelEnabled ?? false) ||
       generationWorkers !== (account.generationWorkers ?? 1) ||
@@ -258,7 +258,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
          Qwen-when-installed. Preserve a prior explicit pin. */
       defaultTtsModelKeyExplicit:
         defaultTtsModelKey !== effectiveTtsModelKey ? true : account.defaultTtsModelKeyExplicit,
-      sidecarUrl,
+      sidecarUrl: sidecarUrl.trim() || null,
       analysisEngine,
       autoStartSidecar,
       dualModelEnabled,
@@ -451,13 +451,15 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
       <SettingsSection group={GROUP_SERVER_CONFIG} overriddenCount={0}>
         <FieldRow
           label="Voice engine URL"
-          sublabel="Voice engine endpoint used to generate speech. Defaults to the voice engine bundled with this app. Only change this if you're pointing at a different voice engine — do not leave it blank; an empty value fails validation and discards the whole save."
+          sublabel="Voice engine endpoint used to generate speech. Leave blank to use the voice engine bundled with this app. Only fill this in if you're pointing at a different voice engine."
         >
           <input
             type="text"
             value={sidecarUrl}
             onChange={(e) => setSidecarUrl(e.target.value)}
-            placeholder="http://localhost:9000"
+            placeholder={
+              account.resolvedSidecarUrl ? `Automatic (${account.resolvedSidecarUrl})` : ''
+            }
             data-testid="account-sidecar-url"
             className="w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink focus:outline-hidden focus:ring-2 focus:ring-magenta/30"
           />

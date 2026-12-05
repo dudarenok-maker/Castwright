@@ -1433,6 +1433,33 @@ describe('Layout -- the analysis hydrate keeps the include origin (#3774)', () =
     expect(snapshotOf(store)).toMatchObject({ bookId: 'bA', kind: 'subset', state: 'running', subsetOrigin: 'include' });
   });
 
+  it('#5156 — a reload copies the server\'s model and modelPhaseId pair into the snapshot', async () => {
+    bookReads();
+    getAnalysisStateMock.mockResolvedValue(
+      liveSubset({ kind: 'main', state: 'paused', model: 'gemma-4-26b-a4b-it', modelPhaseId: 0 }),
+    );
+    /* A confirmed book surfaces only a running analysis, so this book is unconfirmed. */
+    getBookStateMock.mockImplementation(async (id: string) => {
+      const res = bookStateFor(id, revState(id, null, 0, []));
+      return { ...res, state: { ...res.state, castConfirmed: false } };
+    });
+    const store = makeStore();
+    openAt(store, 'bA');
+    renderLayoutAt(store, 'bA');
+    await waitFor(() => expect(snapshotOf(store)).toMatchObject({ state: 'paused', model: 'gemma-4-26b-a4b-it', modelPhaseId: 0 }));
+  });
+
+  it('#5156 — a server answer without the pair yields a snapshot with neither field', async () => {
+    bookReads();
+    getAnalysisStateMock.mockResolvedValue(liveSubset());
+    const store = makeStore();
+    openAt(store, 'bA');
+    renderLayoutAt(store, 'bA');
+    await waitFor(() => expect(snapshotOf(store)?.serverConfirmed).toBe(true));
+    expect(snapshotOf(store)).not.toHaveProperty('model');
+    expect(snapshotOf(store)).not.toHaveProperty('modelPhaseId');
+  });
+
   it('a server answer for a re-analyse run carries subsetOrigin reanalyse', async () => {
     bookReads();
     getAnalysisStateMock.mockResolvedValue(liveSubset({ subsetOrigin: 'reanalyse' }));
@@ -7199,6 +7226,19 @@ describe('Layout mounts the Coqui extras notice (#4961)', () => {
   });
 });
 
+/* #2131 — the Whisper pill's "failed to load" state is driven only by this prop.
+   The badge's own tests render it directly, so pin the wiring in the source. */
+describe('Layout wires the ASR load failure into the status pill (#2131)', () => {
+  const source = readFileSync(join(process.cwd(), 'src', 'components', 'layout.tsx'), 'utf8');
+
+  it('renders <AsrStatusBadge> with loadFailed from the hook', () => {
+    const mount = source.indexOf('<AsrStatusBadge');
+    expect(mount, 'Layout must mount AsrStatusBadge').toBeGreaterThan(-1);
+    const props = source.slice(mount, source.indexOf('/>', mount));
+    expect(props).toContain('loadFailed={ttsLifecycle.asr.loadFailedModel != null}');
+  });
+});
+
 /* #4961 N3 — the install runs BEFORE the sidecar starts, so on a view with no book
    a Gemini default has no engine pill and nothing resident: `showTtsControls` is
    false. The extras notice must still mount, or the "installing" line never shows. */
@@ -7228,5 +7268,50 @@ describe('Layout shows the Coqui extras notice for a Gemini default with nothing
 
     expect(await screen.findByText(/Adding the Coqui text-splitting packages for the N3 test/)).toBeInTheDocument();
     expect(screen.queryByTestId('status-pill')).toBeNull(); // no engine pill: the gate alone would hide the banner
+  });
+});
+
+/* #2131 — the Whisper load-failure row is state, not a TTS Load/Stop notice, so
+   it must show with ASR QA off and with no engine pill on screen. */
+describe('Layout mounts the banner for a Whisper model load failure (#2131)', () => {
+  const source = readFileSync(join(process.cwd(), 'src', 'components', 'layout.tsx'), 'utf8');
+
+  afterEach(() => {
+    vi.mocked(api.getSidecarHealth).mockResolvedValue({ status: 'unreachable', url: '(test)' });
+  });
+
+  it('gates the mount on the failure to show and wires both props', () => {
+    const mount = source.indexOf('<TtsNoticeBanner');
+    expect(mount, 'Layout must mount TtsNoticeBanner').toBeGreaterThan(-1);
+    const gate = source.slice(source.lastIndexOf('{(showTtsControls', mount), mount);
+    expect(gate).toContain('ttsLifecycle.asr.loadFailureToShow');
+    const props = source.slice(mount, source.indexOf('/>', mount));
+    expect(props).toContain('asrLoadFailedModel={ttsLifecycle.asr.loadFailureToShow ?? null}');
+    expect(props).toContain('onDismissAsrLoadFailure={ttsLifecycle.asr.dismissLoadFailure}');
+  });
+
+  it('renders the row on the books view with no engine pill, and dismisses it', async () => {
+    vi.mocked(api.getSidecarHealth).mockResolvedValue({
+      status: 'reachable',
+      url: '(test)',
+      asrLoadFailedModel: 'basee-layout-2131',
+    } as never);
+    const store = makeStore();
+    store.dispatch(accountSlice.actions.setDefaultTtsModelKey('gemini-2.5-flash'));
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/books']}>
+          <Routes>
+            <Route path="/books" element={<Layout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    expect(await screen.findByText(/basee-layout-2131/)).toBeInTheDocument();
+    expect(screen.queryByTestId('status-pill')).toBeNull(); // no engine pill: the new gate term is what mounts it
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss Whisper model notice' }));
+    expect(screen.queryByText(/basee-layout-2131/)).not.toBeInTheDocument();
   });
 });

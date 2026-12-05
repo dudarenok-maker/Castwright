@@ -33,6 +33,7 @@ import {
 } from '../store/persistence-middleware';
 import { api, type ChapterRestructureResponse } from '../lib/api';
 import { BOOK_READ_TIMEOUT_MS, within } from '../lib/book-read';
+import { mismatchedChapterGap } from '../lib/mismatched-chapter-gap';
 import { RestructureChaptersPanel } from '../components/restructure-chapters-panel';
 import { EditChapterTitleModal } from '../modals/edit-chapter-title';
 import type { Chapter } from '../lib/types';
@@ -63,6 +64,16 @@ export function RestructureView({ bookId }: Props) {
   /* The server refuses a restructure while an analysis runs for the book. */
   const analysisRunning = useAppSelector((s) => selectAnalysisRunningForBook(s, bookId));
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  /* #5145 - a `chapter_analysis_mismatch` refusal names a chapter: its Generate row gets the
+     server's sentence as a gap note (with a Re-analyse control), beside the banner here.
+     Held in the slice, so it is still there when the user follows the banner to Generate. */
+  const noteMismatchedChapter = useCallback(
+    (e: unknown) => {
+      const gap = mismatchedChapterGap(e, store.getState().chapters.chapters);
+      if (gap && selectHoldsBook(store.getState(), bookId)) dispatch(chaptersActions.setAnalysisGap(gap));
+    },
+    [bookId, dispatch],
+  );
   /* Plan 78 — rename modal hoisted to view level so the per-row pencil
      button just opens it. */
   const [renamingChapter, setRenamingChapter] = useState<Chapter | null>(null);
@@ -276,6 +287,7 @@ export function RestructureView({ bookId }: Props) {
         const res = await api.mergeChapters(bookId, chapterIds);
         holdForRead = await applyResponse(res, hydrateSeqAtStart);
       } catch (e) {
+        noteMismatchedChapter(e);
         setErrorBanner((e as Error).message || 'Merge failed.');
         throw e;
       } finally {
@@ -283,7 +295,7 @@ export function RestructureView({ bookId }: Props) {
         endRestructure(holdForRead);
       }
     },
-    [bookId, applyResponse, flushQueuedSaves, beginRestructure],
+    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter],
   );
 
   const handleSplit = useCallback(
@@ -298,6 +310,7 @@ export function RestructureView({ bookId }: Props) {
         const res = await api.splitChapter(bookId, chapterId, afterSentenceId);
         holdForRead = await applyResponse(res, hydrateSeqAtStart);
       } catch (e) {
+        noteMismatchedChapter(e);
         setErrorBanner((e as Error).message || 'Split failed.');
         throw e;
       } finally {
@@ -305,7 +318,7 @@ export function RestructureView({ bookId }: Props) {
         endRestructure(holdForRead);
       }
     },
-    [bookId, applyResponse, flushQueuedSaves, beginRestructure],
+    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter],
   );
 
   const handleReorder = useCallback(
@@ -320,6 +333,7 @@ export function RestructureView({ bookId }: Props) {
         const res = await api.reorderChapters(bookId, order);
         holdForRead = await applyResponse(res, hydrateSeqAtStart);
       } catch (e) {
+        noteMismatchedChapter(e);
         setErrorBanner((e as Error).message || 'Reorder failed.');
         throw e;
       } finally {
@@ -327,7 +341,7 @@ export function RestructureView({ bookId }: Props) {
         endRestructure(holdForRead);
       }
     },
-    [bookId, applyResponse, flushQueuedSaves, beginRestructure],
+    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter],
   );
 
   const handleExclude = useCallback(
@@ -342,6 +356,7 @@ export function RestructureView({ bookId }: Props) {
         const res = await api.excludeChapters(bookId, [chapterId], excluded);
         holdForRead = await applyResponse(res, hydrateSeqAtStart);
       } catch (e) {
+        noteMismatchedChapter(e);
         setErrorBanner((e as Error).message || 'Exclude failed.');
         throw e;
       } finally {
@@ -349,7 +364,7 @@ export function RestructureView({ bookId }: Props) {
         endRestructure(holdForRead);
       }
     },
-    [bookId, applyResponse, flushQueuedSaves, beginRestructure],
+    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter],
   );
 
   const handleRefreshTitles = useCallback(async () => {
@@ -363,13 +378,14 @@ export function RestructureView({ bookId }: Props) {
       const res = await api.refreshChapterTitles(bookId);
       holdForRead = await applyResponse(res, hydrateSeqAtStart);
     } catch (e) {
+      noteMismatchedChapter(e);
       setErrorBanner((e as Error).message || 'Refresh chapter names failed.');
       throw e;
     } finally {
       setBusy(false);
       endRestructure(holdForRead);
     }
-  }, [bookId, applyResponse, flushQueuedSaves, beginRestructure]);
+  }, [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter]);
 
   return (
     <div className="max-w-3xl mx-auto py-6">
