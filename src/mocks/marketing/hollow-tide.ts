@@ -239,6 +239,7 @@ const BOOK1_CHAPTERS = makeChapters(12, { withDuration: true });
 
 const drowningBell = bookState({
   bookId: 'hollow-tide-1',
+  language: 'en',
   title: 'The Drowning Bell',
   author: 'Marin Vale',
   series: 'The Hollow Tide',
@@ -282,6 +283,7 @@ const BOOK2_CHAPTERS = makeChapters(11).map((c) =>
 
 const saltgrave = bookState({
   bookId: 'hollow-tide-2',
+  language: 'en',
   title: 'Saltgrave',
   author: 'Marin Vale',
   series: 'The Hollow Tide',
@@ -304,6 +306,7 @@ const BOOK3_CHAPTERS = makeChapters(8);
 
 const tidewatcher = bookState({
   bookId: 'hollow-tide-3',
+  language: 'en',
   title: "The Tidewatcher's Oath",
   author: 'Marin Vale',
   series: 'The Hollow Tide',
@@ -339,6 +342,7 @@ const BOOK4_CHAPTERS = makeChapters(6);
 
 const harborlight = bookState({
   bookId: 'hollow-tide-4',
+  language: 'en',
   title: 'The Harborlight Ledger',
   author: 'Marin Vale',
   series: 'The Hollow Tide',
@@ -389,6 +393,7 @@ const coalfallSentences = coalfallManuscriptJson.sentences as unknown as Sentenc
 
 const coalfallCommission = bookState({
   bookId: 'coalfall-commission',
+  language: 'en',
   title: 'The Coalfall Commission',
   author: 'Castwright',
   series: 'Standalones',
@@ -541,6 +546,8 @@ export const HOLLOW_TIDE_LIBRARY: LibraryResponse = {
           books: [
             {
               bookId: 'hollow-tide-1',
+              languageSet: true,
+              language: 'en',
               title: 'The Drowning Bell',
               author: 'Marin Vale',
               series: 'The Hollow Tide',
@@ -562,6 +569,8 @@ export const HOLLOW_TIDE_LIBRARY: LibraryResponse = {
             },
             {
               bookId: 'hollow-tide-2',
+              languageSet: true,
+              language: 'en',
               title: 'Saltgrave',
               author: 'Marin Vale',
               series: 'The Hollow Tide',
@@ -584,6 +593,8 @@ export const HOLLOW_TIDE_LIBRARY: LibraryResponse = {
             },
             {
               bookId: 'hollow-tide-3',
+              languageSet: true,
+              language: 'en',
               title: "The Tidewatcher's Oath",
               author: 'Marin Vale',
               series: 'The Hollow Tide',
@@ -615,6 +626,8 @@ export const HOLLOW_TIDE_LIBRARY: LibraryResponse = {
                  pre-existing helper quirk, not something this book needs
                  to work around. */
               bookId: 'hollow-tide-4',
+              languageSet: true,
+              language: 'en',
               title: 'The Harborlight Ledger',
               author: 'Marin Vale',
               series: 'The Hollow Tide',
@@ -694,6 +707,8 @@ export const HOLLOW_TIDE_LIBRARY: LibraryResponse = {
           books: [
             {
               bookId: 'coalfall-commission',
+              languageSet: true,
+              language: 'en',
               title: 'The Coalfall Commission',
               author: 'Castwright',
               series: 'Standalones',
@@ -721,6 +736,7 @@ export const HOLLOW_TIDE_LIBRARY: LibraryResponse = {
                  Coalfall Commission renders in the maintainer's workspace —
                  not a reuse of the English cover. */
               bookId: 'coalfall-commission-ru',
+              languageSet: true,
               title: 'Заказ Коалфолла',
               author: 'Castwright',
               series: 'Standalones',
@@ -745,6 +761,7 @@ export const HOLLOW_TIDE_LIBRARY: LibraryResponse = {
               /* Same deal as the Russian edition above — its own localized
                  cover, translated title baked in. */
               bookId: 'coalfall-commission-de',
+              languageSet: true,
               title: 'Der Auftrag von Coalfall',
               author: 'Castwright',
               series: 'Standalones',
