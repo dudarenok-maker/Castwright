@@ -178,6 +178,22 @@ describe('DEMO_CAPTURE-gated api.ts mocks (#1286 Quality Gate marketing screensh
     expect(voices.map((v) => v.voiceUuid)).not.toContain('lib-clone-marin-vale');
   });
 
+  /* #5314 — since #5156 the phase chip reads "Starting…" until a phase event
+     names a model; the frozen analysing pose must name one. */
+  it('analyseManuscript: the frozen pose names the model on its phase event (#5314)', async () => {
+    vi.resetModules();
+    vi.stubEnv('VITE_USE_MOCKS', 'true');
+    vi.stubEnv('VITE_DEMO_CAPTURE', '1');
+    const { api } = await import('./api');
+
+    const onPhase = vi.fn();
+    void api.analyseManuscript('mns_hollow-tide-3', { onPhase });
+    await Promise.resolve();
+
+    expect(onPhase).toHaveBeenCalledTimes(1);
+    expect(onPhase.mock.calls[0][0].model).toBe('qwen3.5:4b');
+  });
+
   it('cloneVoiceSample: returns the Hollow Tide transcript under DEMO_CAPTURE, and the canned one otherwise', async () => {
     vi.resetModules();
     vi.stubEnv('VITE_USE_MOCKS', 'true');

@@ -1731,7 +1731,9 @@ async function runMockAnalysis(
   const each = (fn: (o: AnalyseOpts) => void) => subs.forEach(fn);
   if (DEMO_CAPTURE) {
     const p = HOLLOW_TIDE_POSED.analysing;
-    each((o) => o.onPhase?.({ phaseId: p.phaseId, progress: p.phaseProgress, live: p.live }));
+    each((o) =>
+      o.onPhase?.({ phaseId: p.phaseId, progress: p.phaseProgress, model: p.model, live: p.live }),
+    );
     // Freeze on the analysing screen: never resolve, never advance.
     return new Promise<never>(() => {});
   }
