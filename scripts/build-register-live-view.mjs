@@ -398,14 +398,45 @@ function assertNoMisplacedShells(mdSections, html) {
   for (const { htmlId, ids } of reconciled) {
     const m = html.match(new RegExp(`<section[^>]*\\bid="${htmlId}"[^>]*>[\\s\\S]*?<\\/header>\\s*\\n([\\s\\S]*?)\\s*<\\/section>`));
     if (!m) continue;
-    for (const shellId of splitShellsById(m[1]).keys()) {
+    // Counted from the matches, not the ID-keyed Map: two blocks sharing an ID
+    // collapse to one there (the last wins), silently deleting the other, so a
+    // duplicate is refused before anything is written.
+    const counts = new Map();
+    for (const shell of m[1].matchAll(SHELL_BY_ID_REGEX)) counts.set(shell[1], (counts.get(shell[1]) ?? 0) + 1);
+    for (const [shellId, n] of counts) {
+      if (n > 1) {
+        throw new Error(
+          `${shellId} has ${n} live-view blocks in section#${htmlId}: remove one (reconciling keeps only the last and would delete the rest)`,
+        );
+      }
+    }
+    for (const shellId of counts.keys()) {
       if (ids.includes(shellId)) continue;
       const owner = reconciled.find((s) => s.htmlId !== htmlId && s.ids.includes(shellId));
       if (owner) {
+        const ownerHtml = html.match(new RegExp(`<section[^>]*\\bid="${owner.htmlId}"[^>]*>[\\s\\S]*?<\\/section>`));
+        const hint = ownerHtml?.[0].includes(`<span class="num">${shellId}</span>`)
+          ? `section#${owner.htmlId} already has a block for it: remove one of the two`
+          : `move the block into section#${owner.htmlId}`;
         throw new Error(
-          `${shellId}'s live-view block is in section#${htmlId} but the register lists ${shellId} under section#${owner.htmlId}: move the block into section#${owner.htmlId} (reconciling would delete it)`,
+          `${shellId}'s live-view block is in section#${htmlId} but the register lists ${shellId} under section#${owner.htmlId}: ${hint} (reconciling would delete it)`,
         );
       }
+    }
+  }
+}
+
+// A lettered group's row heading the builder cannot parse (`### A141 - x`) is
+// invisible to it but still counted as a row by check-onbox-register, so the
+// row would get no block and every gate stay green. Mirrors the Blocked/
+// Unconfirmed separator-slip check in reconcileTitledSection (#3587).
+function assertLetteredHeadingsParse(letter, sectionMd) {
+  const candidate = new RegExp(`^### (${letter}\\d+)(?!\\d)(.*?)\\r?$`, 'gm');
+  for (const m of sectionMd.matchAll(candidate)) {
+    if (!/^ · .+/.test(m[2])) {
+      throw new Error(
+        `Group ${letter} row heading "### ${m[1]}${m[2]}" has the wrong separator or no title: write "${m[1]} · <title>" — the ID, a space, a middle dot (·), a space, then the title`,
+      );
     }
   }
 }
@@ -417,6 +448,7 @@ export function reconcileRowShells(mdText, html) {
   for (const section of sections) {
     const letterMatch = section.title.match(/^Group ([A-Z])\b/);
     if (letterMatch) {
+      assertLetteredHeadingsParse(letterMatch[1], section.body);
       const rowIds = extractRowIdsInOrder(section.body);
       result = reconcileOneSection(result, `g${letterMatch[1].toLowerCase()}`, rowIds);
       continue;

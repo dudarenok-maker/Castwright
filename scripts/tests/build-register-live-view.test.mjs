@@ -1066,6 +1066,7 @@ test('a placeholder for only an Unconfirmed row names the Unconfirmed cell and l
   assert.equal(exit, 1);
   assert.match(message, /UNC102 has no live-view block yet/);
   assert.match(message, /Unconfirmed glance-table count/);
+  assert.doesNotMatch(message, /"N owed" total are/);
   assert.match(message, /owed total does not change/);
 });
 
@@ -1108,4 +1109,108 @@ test('a block whose row was discharged from the markdown is still dropped silent
   const md = `${buildRegisterFixture()}\n## Group B — setup b\n\n### B1 · B title\n`;
   const html = buildLiveViewFixture();
   assert.doesNotThrow(() => buildLiveView(md, html));
+});
+
+function shellFor(id, body, iname = 'Probe new lettered row') {
+  return `    <details class="item">
+      <summary><span class="num">${id}</span><span class="iname">${iname}</span><span class="chev">›</span></summary>
+      <div class="body"><p>${body}</p></div>
+    </details>
+`;
+}
+
+// Runs write mode over a scratch dir and returns what it left on disk.
+function writeModeRun(md, html) {
+  const dir = mkdtempSync(join(tmpdir(), 'register-build-'));
+  try {
+    writeFileSync(join(dir, 'register.md'), md);
+    writeFileSync(join(dir, 'live-view.html'), html);
+    const result = runWriteMode(dir);
+    return { ...result, onDisk: readFileSync(join(dir, 'live-view.html'), 'utf8'), html };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const ORIGINAL_A1_BODY = '<p>Fixture body.</p>';
+
+test('a hand-authored block copied from a neighbour above it, ID unchanged, is refused as a duplicate with nothing written', () => {
+  const md = `${buildRegisterFixture()}\n### A141 · Probe new lettered row\n`;
+  const html = buildLiveViewFixture().replace(
+    /(<section class="group" id="ga">\s*<header>[\s\S]*?<\/header>\n)/,
+    (m) => `${m}${shellFor('A1', 'HAND-AUTHORED-SENTINEL')}`,
+  );
+  const { exit, message, onDisk } = writeModeRun(md, html);
+  assert.equal(exit, 1);
+  assert.match(message, /A1\b/);
+  assert.match(message, /section#ga/);
+  assert.match(message, /remove one/);
+  assert.doesNotMatch(message, /no live-view block yet/);
+  assert.equal(onDisk, html);
+  assert.match(onDisk, /HAND-AUTHORED-SENTINEL/);
+  assert.match(onDisk, new RegExp(ORIGINAL_A1_BODY));
+});
+
+test('a hand-authored block copied from a neighbour below it, ID unchanged, is refused as a duplicate with nothing written', () => {
+  const md = `${buildRegisterFixture()}\n### A141 · Probe new lettered row\n`;
+  const html = buildLiveViewFixture().replace(
+    /(<section class="group" id="ga">[\s\S]*?<\/details>\n)/,
+    (m) => `${m}${shellFor('A1', 'HAND-AUTHORED-SENTINEL')}`,
+  );
+  const { exit, message, onDisk } = writeModeRun(md, html);
+  assert.equal(exit, 1);
+  assert.match(message, /A1\b/);
+  assert.match(message, /remove one/);
+  assert.equal(onDisk, html);
+  assert.match(onDisk, /HAND-AUTHORED-SENTINEL/);
+  assert.match(onDisk, new RegExp(ORIGINAL_A1_BODY));
+});
+
+test('a misplaced block whose ID the owner section already holds says to remove one, not to move it', () => {
+  const md = `${buildRegisterFixture()}\n## Group B — setup b\n\n### B1 · B title\n`;
+  const html = buildLiveViewFixture().replace(
+    /(<section class="group" id="gb">\s*<header>[\s\S]*?<\/header>\n)/,
+    (m) => `${m}${shellFor('A1', 'STRAY-COPY')}`,
+  );
+  const { exit, message, onDisk } = writeModeRun(md, html);
+  assert.equal(exit, 1);
+  assert.match(message, /remove one/);
+  assert.doesNotMatch(message, /move the block/);
+  assert.equal(onDisk, html);
+});
+
+test('a lettered row heading with a separator other than a middle dot is refused, naming the ID and the separator, with no block', () => {
+  const md = `${buildRegisterFixture()}\n### A141 - Probe new lettered row\n`;
+  const html = buildLiveViewFixture();
+  const { exit, message, onDisk } = writeModeRun(md, html);
+  assert.equal(exit, 1);
+  assert.match(message, /A141/);
+  assert.match(message, /separator/);
+  assert.match(message, /A141 · <title>/);
+  assert.equal(onDisk, html);
+});
+
+test('a lettered row heading with the wrong separator is refused and its hand-authored block survives on disk', () => {
+  const md = `${buildRegisterFixture()}\n### A141 - Probe new lettered row\n`;
+  const html = buildLiveViewFixture().replace(
+    /(<section class="group" id="ga">\s*<header>[\s\S]*?<\/header>\n)/,
+    (m) => `${m}${shellFor('A141', 'HAND-AUTHORED-SENTINEL')}`,
+  );
+  const { exit, message, onDisk } = writeModeRun(md, html);
+  assert.equal(exit, 1);
+  assert.match(message, /A141/);
+  assert.equal(onDisk, html);
+  assert.match(onDisk, /HAND-AUTHORED-SENTINEL/);
+});
+
+test('a discharged lettered row (block in the live view, heading gone from the markdown) is dropped without error', () => {
+  const md = buildRegisterFixture();
+  const html = buildLiveViewFixture().replace(
+    /(<section class="group" id="ga">[\s\S]*?<\/details>\n)/,
+    (m) => `${m}${shellFor('A2', 'DISCHARGED-BODY')}`,
+  );
+  const { exit, onDisk } = writeModeRun(md, html);
+  assert.equal(exit, 0);
+  assert.doesNotMatch(onDisk, /DISCHARGED-BODY/);
+  assert.doesNotMatch(onDisk, /<span class="num">A2<\/span>/);
 });
