@@ -2864,6 +2864,14 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: identity acceptance (T
 /* Task 27: through both jobs (R18). A16 is main-only: see its exemption in the run-start block. */
 describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Tasks 23, 27)', (kind) => {
   const go = runJob(kind);
+  /* #5232 — a non-fresh main run now replays the saved edits, a user's merge included, so a test that
+     means "this run attributes afresh" drops the cached takes and the saved edits first (the F2 M6
+     lever: no user action empties takes in production). The subset job always re-attributes. */
+  const reattribute = async (b: HarnessBook): Promise<void> => {
+    if (kind !== 'main') return;
+    await mutateAnalysisCache(b.manuscriptId, { transform: (c) => ({ ...c, chapters: {} }) });
+    rmSync(join(b.bookDir, '.audiobook', 'manuscript-edits.json'), { force: true });
+  };
   const orig = process.env.STAGE2_COVERAGE_RETRIES;
   const books: HarnessBook[] = [];
   /* No "<Name> asked" tag in the body (see the Task 22 block); `BODY` is used by the tests that
@@ -3819,6 +3827,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
     expect(mergedAliases).toEqual(['Unknown male', 'The Jogger']);
     /* Two re-analyses on the real cache (no clearing): a subset Retry, or a non-fresh main run. */
     for (const pass of [1, 2]) {
+      await reattribute(b);
       const events = await go(b, FRESH, { seedCache: false });
       expect(errCode(events), `pass ${pass}`).toBeUndefined();
       expect(done(events), `pass ${pass}`).toBe(true);
@@ -3856,6 +3865,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
 
     it("P4-2: after the merge and a re-run, a downgrade of Anna joins the bucket at Start fresh, never Lord Vane", async () => {
       const { b, vaneAliases } = await mergedBook();
+      await reattribute(b);
       const rerun = await go(b, FRESH, { seedCache: false });
       expect(errCode(rerun)).toBeUndefined();
       expect(editLines(b)).toEqual({ anna: 5, 'unknown-male': 4 });
@@ -3878,10 +3888,12 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
     it('M-b: merged, re-added by a re-run, then deleted, the bucket stays gone (R4) though the next run hears its speakers again', async () => {
       const { b, vaneAliases } = await mergedBook();
       /* The re-run brings a fresh bucket back on its own id, as the run's own row. */
+      await reattribute(b);
       expect(done(await go(b, FRESH, { seedCache: false }))).toBe(true);
       expect(editLines(b)).toEqual({ anna: 5, 'unknown-male': 4 });
       expect(readCache(b.manuscriptId)?.addedRows?.['unknown-male']).toEqual({ state: 'added-once' });
       await deleteRow(b, 'unknown-male');
+      await reattribute(b);
       const events = await go(b, FRESH, { seedCache: false });
       expect(errCode(events)).toBeUndefined();
       expect(done(events)).toBe(true);
@@ -3941,6 +3953,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
       expect((await mergeRoute(b, 'unknown-male', 'lord-vane')).status).toBe(200);
       expect(history(b).supersededBy).toEqual({ anna: 'lord-vane', 'unknown-male': 'lord-vane' });
       for (const pass of [1, 2]) {
+        await reattribute(b);
         /* Phase 1 speaks the plan-applied id (R29): the prompt lists Anna's row as `lord-vane`. */
         const events = await go(b, { roster: FRESH.roster, speakerId: two('lord-vane', 'the-jogger') }, { seedCache: false });
         expect(errCode(events), `pass ${pass}`).toBeUndefined();
@@ -4011,6 +4024,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
       expect(editLines(b)).toEqual({ anna: 3, 'unknown-male': 5 });
 
       const m = mergeFromClassifier(b);
+      await reattribute(b);
       const merged = await go(b, FRESH, { seedCache: false, phase1: script });
       setNonStoryHook(undefined);
       expect(m.status()).toBe(200);
@@ -4036,6 +4050,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
         expectTargetUntouched(b, afterMerge, label);
         expectBucketRecord(b, label, true);
       };
+      await reattribute(b);
       expectFreshBucket(await go(b, FRESH, { seedCache: false, phase1: script }), { anna: 3, 'unknown-male': 5 }, 'run 3');
 
       /* Main-only (one line, R18): Start fresh is a main-job request. */
@@ -4066,6 +4081,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
       /* The entry as this release's earlier commits kept it beside the live bucket (R49). */
       writeHistory(b, { supersededBy: { 'unknown-male': 'lord-vane' }, supersededByKind: { 'unknown-male': 'user' } });
       const m = mergeFromClassifier(b);
+      await reattribute(b);
       const merged = await go(b, FRESH, { seedCache: false, phase1: script });
       setNonStoryHook(undefined);
       expect(m.status()).toBe(200);
@@ -4078,6 +4094,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
       /* The bucket is not live, so nothing reclaims the legacy entry yet. */
       expect(history(b).supersededBy).toEqual({ 'unknown-male': 'lord-vane' });
 
+      await reattribute(b);
       const again = await go(b, FRESH, { seedCache: false, phase1: script });
       expect(errCode(again)).toBeUndefined();
       expect(ids(readCast(b.bookDir)).sort()).toEqual(['anna', 'lord-vane', 'narrator', 'unknown-male']);
@@ -4102,7 +4119,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
          candidate): Boris has no line and is dropped, so nothing re-adds the male bucket after
          the merge removes it. The cached takes go first (plan and ledger kept, the F2 M6 lever)
          so both jobs attribute afresh rather than replay the first run's bucket line. */
-      await mutateAnalysisCache(b.manuscriptId, { transform: (c) => ({ ...c, chapters: {} }) });
+      await reattribute(b);
       const m = mergeFromClassifier(b);
       const events = await go(b, FRESH, {
         seedCache: false,
@@ -4227,7 +4244,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
        cached takes go first (plan and ledger kept) - a test lever, since no user action empties
        takes in production - so both jobs attribute afresh rather than replay: the silence is
        real. */
-    await mutateAnalysisCache(b.manuscriptId, { transform: (c) => ({ ...c, chapters: {} }) });
+    await reattribute(b);
     const silent = await go(b, { roster: BORIS_TOO.roster, speakerId: 'anna' }, { seedCache: false });
     expect(errCode(silent)).toBeUndefined();
     expect(done(silent)).toBe(true);
