@@ -22,6 +22,21 @@ describe('AsrStatusBadge', () => {
     expect(screen.getByText('Whisper ASR idle')).toBeInTheDocument();
   });
 
+  it('shows a failed load in the rose tone, in the label and the accessible name', () => {
+    render(<AsrStatusBadge state="idle" device={null} loadFailed />);
+    const pill = screen.getByRole('status', { name: 'Whisper ASR failed to load' });
+    expect(pill).toHaveTextContent('Whisper ASR failed to load');
+    expect(pill).toHaveClass('bg-rose-50', 'text-rose-700');
+  });
+
+  it.each([
+    ['ready', 'Whisper ASR ready'],
+    ['unreachable', 'Voice engine not running'],
+  ] as const)('keeps the %s label when a load failure is also reported', (state, label) => {
+    render(<AsrStatusBadge state={state} device={null} loadFailed />);
+    expect(screen.getByRole('status', { name: `Whisper ASR ${state}` })).toHaveTextContent(label);
+  });
+
   it('shows the voice-engine-down label when unreachable', () => {
     render(<AsrStatusBadge state="unreachable" device={null} />);
     expect(screen.getByText('Voice engine not running')).toBeInTheDocument();

@@ -295,4 +295,72 @@ describe('TtsNoticeBanner', () => {
       });
     });
   });
+
+  describe('Whisper model load failure row (#2131)', () => {
+    const base = { evictionNotice: null, loadErrorNotice: null, tripNotice: null, onDismiss: vi.fn() };
+    const dismissName = 'Dismiss Whisper model notice';
+
+    it('renders one alert row naming the model and the setting', () => {
+      render(<TtsNoticeBanner {...base} asrLoadFailedModel="basee" />);
+      const alerts = screen.getAllByRole('alert');
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toHaveTextContent('basee');
+      expect(alerts[0]).toHaveTextContent('qa.asr.model');
+      expect(alerts[0]).toHaveTextContent('Content-QA (Whisper) model');
+    });
+
+    it('the copy meets the contract', () => {
+      render(<TtsNoticeBanner {...base} asrLoadFailedModel="basee" />);
+      const text = screen.getByRole('alert').textContent ?? '';
+      expect(text).not.toMatch(/misspel/i);
+      expect(text).not.toMatch(/typo/i);
+      expect(text).not.toContain('Speech checks are off');
+      expect(text).toContain("The name may be wrong, or the model's files may be damaged or unsupported.");
+      /* The surface fires only for a bad name or bad weights; a download or network
+         failure is retried and never reaches it, so the copy must not name them. */
+      expect(text).not.toMatch(/network|download/i);
+    });
+
+    it('renders nothing when the prop is null and nothing else is set', () => {
+      const { container, rerender } = render(<TtsNoticeBanner {...base} asrLoadFailedModel={null} />);
+      expect(container).toBeEmptyDOMElement();
+      /* Nor beside another notice, which keeps the banner mounted. */
+      rerender(<TtsNoticeBanner {...base} evictionNotice="Evicted." asrLoadFailedModel={null} />);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('the close button calls onDismissAsrLoadFailure once and does not call onDismiss', () => {
+      const onDismiss = vi.fn();
+      const onDismissAsrLoadFailure = vi.fn();
+      render(
+        <TtsNoticeBanner
+          {...base}
+          onDismiss={onDismiss}
+          asrLoadFailedModel="basee"
+          onDismissAsrLoadFailure={onDismissAsrLoadFailure}
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: dismissName }));
+      expect(onDismissAsrLoadFailure).toHaveBeenCalledTimes(1);
+      expect(onDismiss).not.toHaveBeenCalled();
+    });
+
+    it('the dismiss button has the touch-target classes and an accessible name', () => {
+      render(<TtsNoticeBanner {...base} asrLoadFailedModel="basee" />);
+      const button = screen.getByRole('button', { name: dismissName });
+      expect(button).toHaveAttribute('aria-label', dismissName);
+      expect(button.className).toContain('min-h-[44px] min-w-[44px]');
+      expect(button.className).toContain('fine-pointer:min-h-0');
+      expect(button.className).toContain('fine-pointer:min-w-0');
+    });
+
+    it('a 120-character model name does not force a single line', () => {
+      const long = 'x'.repeat(120);
+      render(<TtsNoticeBanner {...base} asrLoadFailedModel={long} />);
+      const row = screen.getByRole('alert');
+      expect(row).toHaveClass('max-w-prose');
+      /* min-w-0 lets the flex item shrink below the unbroken name's width. */
+      expect(screen.getByText((t) => t.includes(long))).toHaveClass('break-words', 'min-w-0');
+    });
+  });
 });

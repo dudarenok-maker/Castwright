@@ -2080,7 +2080,11 @@ export function Layout() {
           server has ASR enabled (SEG_ASR_ENABLED). No Load/Stop: it loads
           lazily on /transcribe and idle-evicts. */}
       {ttsLifecycle.asr.enabled && (
-        <AsrStatusBadge state={ttsLifecycle.asr.state} device={ttsLifecycle.asr.device} />
+        <AsrStatusBadge
+          state={ttsLifecycle.asr.state}
+          device={ttsLifecycle.asr.device}
+          loadFailed={ttsLifecycle.asr.loadFailedModel != null}
+        />
       )}
     </span>
   ) : null;
@@ -2477,13 +2481,19 @@ export function Layout() {
           top-bar pill is visible on every stage that shows the pill —
           previously these only surfaced in generation.tsx, so a top-bar Load
           error silently reverted the pill to idle. Gated on the same flag as
-          the pill itself, so notices from a book-less Load also surface. */}
-      {(showTtsControls || ttsLifecycle.sidecarHealth?.coquiExtras) && (
+          the pill itself, so notices from a book-less Load also surface.
+          Server-reported conditions (Coqui extras, a Whisper model that cannot
+          load, #2131) mount it on their own. */}
+      {(showTtsControls ||
+        ttsLifecycle.sidecarHealth?.coquiExtras ||
+        ttsLifecycle.asr.loadFailureToShow) && (
         <TtsNoticeBanner
           evictionNotice={ttsLifecycle.evictionNotice}
           loadErrorNotice={ttsLifecycle.loadErrorNotice}
           tripNotice={ttsLifecycle.tripNotice}
           coquiExtras={ttsLifecycle.sidecarHealth?.coquiExtras ?? null}
+          asrLoadFailedModel={ttsLifecycle.asr.loadFailureToShow ?? null}
+          onDismissAsrLoadFailure={ttsLifecycle.asr.dismissLoadFailure}
           onDismiss={ttsLifecycle.dismissNotices}
           kokoro={ttsLifecycle.kokoro}
           coqui={ttsLifecycle.coqui}
