@@ -1,5 +1,6 @@
-/* Capture-only marketing fixtures (VITE_DEMO_CAPTURE=1). Additive — never
-   served in normal mock mode, so this touches no existing spec. */
+/* Capture-only marketing fixtures (VITE_DEMO_CAPTURE=1). The library is only
+   served under capture, but mockLoadSample also reuses the coalfall-commission
+   book state in plain mock mode (the Try-a-sample flow). */
 import type {
   LibraryResponse,
   BookStateResponse,
@@ -190,8 +191,8 @@ function bookState(args: {
   cast: Character[] | null;
   completedSlugs: string[];
   sentences?: Sentence[];
-  /** fs-2 — BCP-47 book language. Omitted defaults to 'en' (unset on the
-      wire), matching the 4 original English-language books. */
+  /** fs-2 — BCP-47 book language. Every book passes it explicitly (the
+      English ones 'en'), so none reads as "Language unset" (#5315). */
   language?: string;
 }): BookStateResponse {
   return {

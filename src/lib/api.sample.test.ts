@@ -24,6 +24,14 @@ describe('mock sample is navigable', () => {
     expect(allBooks(lib).some((b) => b.bookId === SAMPLE_ID)).toBe(true);
   });
 
+  it('the sample library entry declares its language (no "Language unset" chip)', async () => {
+    await mockLoadSample('the-coalfall-commission');
+    const lib = await mockGetLibrary();
+    const entry = allBooks(lib).find((b) => b.bookId === SAMPLE_ID);
+    expect(entry?.language).toBe('en');
+    expect(entry?.languageSet).toBe(true);
+  });
+
   it('loadSample is idempotent — calling twice does not duplicate the entry', async () => {
     await mockLoadSample('the-coalfall-commission');
     await mockLoadSample('the-coalfall-commission');

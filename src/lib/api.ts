@@ -5794,6 +5794,10 @@ export async function mockLoadSample(_slug: string): Promise<{ bookId: string }>
       lastWorkedOn: 'Just now',
       coverGradient: ['#3C194F', '#0F0E0D'],
       tags: [],
+      /* Derived from the sample's book state the way scan.ts does, so the card
+         shows the English badge rather than "Language unset" (#5315). */
+      language: bookState.state.language ?? 'en',
+      languageSet: Boolean(bookState.state.language?.trim()),
     };
     MOCK_BOOK_STATES.set(SAMPLE_BOOK_ID, bookState);
   }
