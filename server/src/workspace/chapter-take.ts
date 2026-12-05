@@ -1801,7 +1801,9 @@ async function openCommit(
   if (opts.signal.aborted) throw new DOMException('commitTake aborted', 'AbortError');
   /* Step 2 (OD2). */
   const liveSegments = await readJsonTolerant<TakeSegmentsView>(livePartPath(root, slug, 'segments'));
-  if (opts.base !== undefined && takeIdOf(liveSegments) !== opts.base) return null;
+  /* Segments do not make a take live (§4.2): a base with no live audio has gone,
+     whatever segments a superseded journal kept step 0 from quarantining. */
+  if (opts.base !== undefined && (!chapterAudioExists(root, slug) || takeIdOf(liveSegments) !== opts.base)) return null;
   const resynthesized = partial ? resynthesizedSet(staged, stagedSegmentList(staged).length) : null;
 
   /* Step 3. `state.json` is read before the stamp: `oldDuration` is the take's

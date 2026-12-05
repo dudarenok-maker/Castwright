@@ -752,6 +752,28 @@ describe('commit step 4 - never discards the only remaining copy of a chapter au
   });
 });
 
+describe('a partial write whose base audio vanished outside the app (PR #5220 pass 2, B)', () => {
+  it('answers "changed" even when a superseded journal still names the slug, so step 0 left its orphan segments', async () => {
+    const book = seedBook();
+    const first = await stuckAtInstalled(book);
+    /* Only the audio goes: N1's segments stay, and do not make a take live (§4.2). */
+    rmSync(join(book.audio, `${SLUG}.mp3`));
+    const second = await stage(book, { resynthesizedIndices: [] });
+    /* The leftover journal's stamp fails once, so the commit supersedes it. */
+    let stamps = 0;
+    faults.rename = (_from, to) => (isStateJson(to) && stamps++ === 0 ? fsError('EACCES') : undefined);
+
+    expect(await commit(book, second, { base: first.staged.takeId })).toEqual({ outcome: 'changed' });
+  });
+
+  it('answers "changed" with no leftover journal too', async () => {
+    const book = seedBook();
+    rmSync(join(book.audio, `${SLUG}.mp3`));
+    const second = await stage(book, { resynthesizedIndices: [] });
+    expect(await commit(book, second, { base: B })).toEqual({ outcome: 'changed' });
+  });
+});
+
 describe('commit step 0 - a promotion the OS refuses to rename', () => {
   it('answers repair-pending (a move step), never record-step-failed', async () => {
     const book = seedBook({});
