@@ -121,11 +121,30 @@ describe('Hollow Tide marketing fixtures', () => {
       expect(new Set(covers).size).toBe(covers.length);
     });
 
-    it('the 4 original English books are unaffected (language left unset)', () => {
+    it('the 4 original English books and Coalfall declare English (en)', () => {
       for (const bookId of ['hollow-tide-1', 'hollow-tide-2', 'hollow-tide-3', 'hollow-tide-4', 'coalfall-commission']) {
-        expect(HOLLOW_TIDE_BOOK_STATES.get(bookId)?.state.language).toBeUndefined();
+        expect(HOLLOW_TIDE_BOOK_STATES.get(bookId)?.state.language).toBe('en');
       }
     });
+  });
+
+  /* #5315 — the library card shows the LANGUAGE UNSET chip whenever
+     `languageSet` is not true (library-language-affordance.tsx branches on
+     it, not on `language`). Every fixture book must declare a language AND
+     the flag, or the marketing captures show the chip on a set-up library. */
+  it('every Hollow Tide library book declares a language and languageSet, so no card shows LANGUAGE UNSET', () => {
+    for (const author of HOLLOW_TIDE_LIBRARY.authors)
+      for (const series of author.series)
+        for (const book of series.books) {
+          expect(book.language, book.bookId).toBeTruthy();
+          expect(book.languageSet, book.bookId).toBe(true);
+        }
+  });
+
+  it('every Hollow Tide book state declares a non-empty language', () => {
+    for (const [bookId, bookState] of HOLLOW_TIDE_BOOK_STATES) {
+      expect(bookState.state.language, bookId).toBeTruthy();
+    }
   });
 
   describe('HOLLOW_TIDE_LISTEN_PROGRESS', () => {

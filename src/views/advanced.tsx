@@ -8,6 +8,9 @@
    isPrompt knobs, a PromptRow. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useOutletContext } from 'react-router';
+import type { LayoutContext } from '../components/layout';
+import { asrLoadFailureRowText } from '../components/tts-notice-banner';
 import { MixedHeading } from '../components/primitives';
 import { SettingsAccordion, SettingsSection } from '../components/settings/settings-accordion';
 import { OverrideRow, beginConfigAction, describeConfigSaveError } from '../components/settings/override-row';
@@ -92,6 +95,14 @@ function deriveStaleReason(
     if (entry?.stale_reason === 'cpu_fallback') return 'cpu_fallback';
   }
   return undefined;
+}
+
+/* #2131 — is this the value the sidecar failed to load? Normalised as the
+   sidecar normalises ASR_MODEL (trimmed, empty means "base"); the comparison is
+   otherwise exact. */
+export function asrModelLoadFailed(effective: unknown, failedModel: string | null): boolean {
+  if (!failedModel) return false;
+  return (String(effective).trim() || 'base') === failedModel;
 }
 
 /* ── PromptRow ────────────────────────────────────────────────────────────── */
@@ -236,6 +247,11 @@ function PromptRow({ descriptor }: PromptRowProps) {
 
 export function AdvancedView() {
   const dispatch = useAppDispatch();
+  /* #2131 — Layout owns the one health poll and hands it down the outlet
+     context. Every step is optional: the view also mounts without a router. The
+     raw reported name, so dismissing the banner row leaves this warning up. */
+  const outletCtx = useOutletContext<LayoutContext | null>();
+  const asrFailedModel = outletCtx?.ttsLifecycle?.asr?.loadFailedModel ?? null;
   const {
     groups,
     descriptors,
@@ -615,6 +631,13 @@ export function AdvancedView() {
                         // via OverrideRow the same way onChange's does.
                         onRevert={() => dispatch(resetKnob(d.key)).unwrap()}
                         gpuDevices={gpuDevices}
+                        warning={
+                          d.key === 'qa.asr.model' &&
+                          asrFailedModel &&
+                          asrModelLoadFailed(value.effective, asrFailedModel)
+                            ? asrLoadFailureRowText(asrFailedModel)
+                            : null
+                        }
                         analyzerEndpointModels={analyzerEndpointModels}
                         ollamaModels={ollamaModels}
                         focused={focusHighlight && d.key === focusKey}

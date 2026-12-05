@@ -158,6 +158,13 @@ interface SidecarHealthBody {
      an older sidecar → false / null below. */
   asr_loaded?: boolean;
   asr_device?: string | null;
+  /* #2131 — the name of the Whisper model that last failed to load in this
+     running sidecar process. Sticky engine state, not a lint of the config
+     (owner decision 1): cleared when a load succeeds, empty again after any
+     sidecar restart, and reported null on the wire while no load has failed.
+     Only the sidecar can know it — a model CONSTRUCTION failure, never a
+     failed inference. Absent on an older sidecar reads the same as null. */
+  asr_load_failed_model?: string | null;
   device?: string | null;
   /* side-14 — per-engine device ground-truth. Sidecar values are normalised
      families ('cuda' | 'mps' | 'cpu') or null while unknowable; devices_state
@@ -421,6 +428,11 @@ export interface SidecarHealthResult {
   asrEnabled?: boolean;
   asrLoaded?: boolean;
   asrDevice?: string | null;
+  /* #2131 — the sidecar's sticky record of the Whisper model that last
+     failed to load, forwarded from the body's asr_load_failed_model. null
+     when no load has failed, on an older sidecar, or on wire garbage
+     (empty / non-string) — see the normalising forward below. */
+  asrLoadFailedModel?: string | null;
   device?: string | null;
   recyclePending?: boolean;
   committedMb?: number | null;
@@ -536,6 +548,15 @@ export async function probeSidecarHealth(): Promise<SidecarHealthResult> {
       asrEnabled: asrEnabled(),
       asrLoaded: body.asr_loaded === true,
       asrDevice: typeof body.asr_device === 'string' ? body.asr_device : null,
+      /* #2131 — forward the name of the model that last failed to load. A
+         non-empty string passes through; everything else (the sidecar's own
+         null for "no failure", an absent key on an older sidecar, non-string
+         or empty wire garbage) becomes null, so "no failure" is never a
+         falsy-but-set value. */
+      asrLoadFailedModel:
+        typeof body.asr_load_failed_model === 'string' && body.asr_load_failed_model !== ''
+          ? body.asr_load_failed_model
+          : null,
       device: typeof body.device === 'string' ? body.device : null,
       /* side-11 item 2 — forward the soft-recycle signal (default false / null
          for an older sidecar that omits them). */

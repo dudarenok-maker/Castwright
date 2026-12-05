@@ -89,6 +89,13 @@ export interface AsrLifecycle {
   enabled: boolean;
   state: ModelControlState;
   device: string | null;
+  /* #2131 — optional so inert stubs and existing test literals still type-check. */
+  /** The Whisper model the sidecar reports it could not load, or null. */
+  loadFailedModel?: string | null;
+  /** `loadFailedModel`, or null when that name was dismissed. */
+  loadFailureToShow?: string | null;
+  /** Hides the currently reported name until the page is reloaded. */
+  dismissLoadFailure?: () => void;
 }
 
 export interface TtsLifecycle {
@@ -425,6 +432,14 @@ export function useTtsLifecycle(): TtsLifecycle {
     }
   };
 
+  /* #2131 — dismissal lives here, not in the banner: the banner unmounts when it has
+     nothing to show, and one unreachable poll nulls the reported name. For the same
+     reason it is not cleared when the name goes null. Not persisted: a reload shows
+     the failure again while it stands. */
+  const [dismissedAsrModel, setDismissedAsrModel] = useState<string | null>(null);
+  const asrLoadFailedModel = sidecarHealth?.asrLoadFailedModel ?? null;
+  const dismissLoadFailure = () => setDismissedAsrModel(asrLoadFailedModel);
+
   const dismissNotices = () => {
     setEvictionNotice(null);
     setLoadErrorNotice(null);
@@ -460,6 +475,9 @@ export function useTtsLifecycle(): TtsLifecycle {
       enabled: sidecarHealth?.asrEnabled === true,
       state: asrState,
       device: sidecarHealth?.asrDevice ?? null,
+      loadFailedModel: asrLoadFailedModel,
+      loadFailureToShow: asrLoadFailedModel === dismissedAsrModel ? null : asrLoadFailedModel,
+      dismissLoadFailure,
     },
     /* Only a reachable probe carries an affirmative answer either way (see the
        tri-state doc comment above) — anything else (unprobed / unreachable)

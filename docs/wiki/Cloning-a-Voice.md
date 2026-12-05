@@ -13,7 +13,7 @@ The wizard won't build a clone without a consent record. Fill in:
 - **Your name (the attester)**: asked only when the voice isn't yours, so the record says who gave consent. Castwright refuses the clone without it.
 - The attestation box. Its sentence fits the relationship you picked: for your own voice it reads "I attest this is my own voice and I consent to cloning it.", for a family member it says you have their permission to clone their voice, and for a child it reads "I attest, as this child's guardian, that I consent to cloning their voice."
 
-The consent record stays with the voice. Its My voices card shows the person and the relationship under a **Cloned** badge.
+The consent record stays with the voice. Its My voices card shows the person and the relationship (**Own voice**, **Family member**, or **Child, as guardian**) under a **Cloned** badge.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/cloning-a-voice/01-consent-dark.png">
