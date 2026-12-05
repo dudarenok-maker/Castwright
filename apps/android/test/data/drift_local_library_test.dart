@@ -44,7 +44,7 @@ void main() {
       await lib.close();
     });
 
-    test('recordChapterMeta preserves the finished flag on re-download', () async {
+    test('recordChapterMeta clears the finished flag on re-download', () async {
       final fs = InMemoryFileStore();
       final lib = makeLib(fs);
       await fs.writeBytes('/data/books/b1/u1/audio.mp3', [1]);
@@ -57,7 +57,20 @@ void main() {
           fingerprint: 'fp1b', urlSuffix: 'audio.mp3', durationSec: 11);
 
       final usage = await lib.bookUsages();
-      expect(usage.single.chapters.single.finished, isTrue);
+      expect(usage.single.chapters.single.finished, isFalse);
+      await lib.close();
+    });
+
+    test('clearBookFinished clears the chapters\' finished flags (replay)', () async {
+      final fs = InMemoryFileStore();
+      final lib = makeLib(fs);
+      await fs.writeBytes('/data/books/b1/u1/audio.mp3', [1]);
+      await lib.recordChapter('b1', 'u1', 'fp1', 'audio.mp3');
+      await lib.markBookFinished('b1');
+      expect((await lib.bookUsages()).single.chapters.single.finished, isTrue);
+
+      await lib.clearBookFinished('b1');
+      expect((await lib.bookUsages()).single.chapters.single.finished, isFalse);
       await lib.close();
     });
 
@@ -198,6 +211,43 @@ void main() {
       // b2 fully gone.
       expect(await fs.exists('/data/books/b2/u9/audio.mp3'), isFalse);
       expect((await lib.syncedBookUpdatedAt()).containsKey('b2'), isFalse);
+      await lib.close();
+    });
+
+    test('a finished book re-downloaded then enforced keeps its audio (auto-delete on)',
+        () async {
+      final fs = InMemoryFileStore();
+      final lib = makeLib(fs);
+      Future<void> download() async {
+        for (final u in ['u1', 'u2']) {
+          await fs.writeBytes('/data/books/A/$u/audio.mp3', [1, 2, 3]);
+          await lib.recordChapterMeta(
+              bookId: 'A', uuid: u, chapterId: u == 'u1' ? 1 : 2, title: u,
+              fingerprint: 'fp$u', urlSuffix: 'audio.mp3');
+        }
+      }
+
+      Future<void> enforce({Set<String> protect = const {}}) async =>
+          lib.applyEviction(planStorageEviction(
+            books: await lib.bookUsages(),
+            capBytes: 1 << 30,
+            autoDeleteFinished: true,
+            keepRecentBooks: 1,
+            protectedBookIds: protect,
+          ));
+
+      await download();
+      await lib.markBookFinished('A');
+      await enforce();
+      expect(await fs.exists('/data/books/A/u1/audio.mp3'), isFalse);
+
+      await lib.clearBookFinished('A'); // user replays
+      await download(); // downloadBook step
+      await enforce(protect: {'A'}); // enforceStorageCap right after it
+
+      expect(await fs.exists('/data/books/A/u1/audio.mp3'), isTrue);
+      expect(await fs.exists('/data/books/A/u2/audio.mp3'), isTrue);
+      expect(await lib.chapterFingerprints('A'), {'u1': 'fpu1', 'u2': 'fpu2'});
       await lib.close();
     });
 

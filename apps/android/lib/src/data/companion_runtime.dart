@@ -330,13 +330,15 @@ class CompanionRuntime {
   }
 
   /// app-4: enforce the storage cap (auto-delete finished + LRU book eviction).
-  /// Call after a download lands.
-  Future<void> enforceStorageCap() async {
+  /// Call after a download lands, passing the book it fetched as
+  /// [justDownloadedBookId] so its audio is not auto-deleted straight away.
+  Future<void> enforceStorageCap({String? justDownloadedBookId}) async {
     final plan = planStorageEviction(
       books: await library.bookUsages(),
       capBytes: settings.storageCapBytes,
       autoDeleteFinished: settings.autoDeleteFinished,
       keepRecentBooks: settings.keepRecentBooks,
+      protectedBookIds: {?justDownloadedBookId},
     );
     await library.applyEviction(plan);
   }
