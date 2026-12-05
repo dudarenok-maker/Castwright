@@ -31,6 +31,16 @@ test.describe('voice library pin/unpin', () => {
        voices-compare.spec.ts uses, present in the seeded `sb` mock. */
     await expect(page.getByText('Captain Halloran').first()).toBeVisible({ timeout: 10_000 });
 
+    /* #5241 / #4960 — the card above may come from the hydrate issued on `/`.
+       The stage change to `/#/voices` re-fires it (layout.tsx), and a late
+       response would overwrite the optimistic pin. Every mock getVoices call
+       waits the same 80 ms and resolves in issue order, so once this later call
+       returns, every hydrate issued before it has already dispatched. */
+    await page.evaluate(async () => {
+      const { api } = await import('/src/lib/api.ts');
+      await api.getVoices({});
+    });
+
     /* Pinned StatTile in the page header starts at 0 — no mock voices ship
        with `pinned: true` (see src/lib/api.ts MOCK_VOICE_LIBRARY). */
     const pinnedStat = page.locator('div', { hasText: /^Pinned/ }).getByText(/^\d+$/).first();
