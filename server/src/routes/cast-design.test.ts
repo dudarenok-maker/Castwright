@@ -842,7 +842,7 @@ describe('single-design mutual exclusion', () => {
   });
 
   it('bulk design 409s while a single voice design is in progress', async () => {
-    designLock.markDesignBusy(bookDir);
+    designLock.markDesignBusy(bookDir, 'single');
     try {
       const res = await request(app)
         .post(`/api/books/${bookId}/cast/design`)
