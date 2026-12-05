@@ -438,6 +438,12 @@ describe('finalizeChapterAudioWrite re-finalize freezes untouched-segment identi
       [...priorEmbeddings.rows, { characterId: 'mairin', sentenceIds: [0], vec: vec(0) }],
       EMBEDDINGS_VERSION,
     );
+    /* `writeEmbeddings` writes no take id; the real writers stage one, and scoring
+       skips embeddings that are not of the segments' take (#4321). */
+    writeFileSync(
+      embPath,
+      JSON.stringify({ ...JSON.parse(readFileSync(embPath, 'utf8')), takeId: readSegFile().takeId }),
+    );
 
     await scoreBook(bookDir, [{ id: 1, slug: SLUG }], undefined, makeAuditionStub());
     const secondPass = await readVerdicts(join(audioRoot, `${SLUG}.render-integrity.json`));
@@ -500,6 +506,8 @@ describe('finalizeChapterAudioWrite re-finalize freezes untouched-segment identi
       } satisfies ChapterSegmentsFile),
     );
     const legacy = readSegFile();
+    // A legacy chapter has its live audio: sidecars alone are orphans, which the commit's step 0 quarantines.
+    writeFileSync(join(audioRoot, `${SLUG}.mp3`), Buffer.from('ID3legacy'));
 
     // Re-finalize (a one-sentence splice, or any other operation): nothing
     // is resynthesized, and there is NO history change at all — the ONLY
@@ -658,6 +666,8 @@ describe('finalizeChapterAudioWrite re-finalize regressions (#3362 pass-6 review
       } satisfies ChapterSegmentsFile),
     );
     const legacy = readSegFile();
+    // A legacy chapter has its live audio: sidecars alone are orphans, which the commit's step 0 quarantines.
+    writeFileSync(join(audioRoot, `${SLUG}.mp3`), Buffer.from('ID3legacy'));
 
     // "Fix" the first orphan line (index 12) by re-recording it in Torment's
     // voice — the Listen view's Fix-line marker scopes a splice rerecord to
