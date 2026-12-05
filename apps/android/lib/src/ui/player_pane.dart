@@ -182,7 +182,11 @@ class _PlayerPaneState extends State<PlayerPane> {
   }
 
   Future<void> _playChapter(String uuid) async {
-    await widget.runtime!.player.playChapter(uuid);
+    final rt = widget.runtime!;
+    // The pane is already open (no new _prepare) and a one-chapter book emits
+    // no backward replay signal, so a tap on a finished book releases it here.
+    await releaseBookIfFinished(rt.library, rt.api, widget.bookId!);
+    await rt.player.playChapter(uuid);
     // _playing follows playingStream; no optimistic flip.
     _ensureCurrentPeaks();
   }

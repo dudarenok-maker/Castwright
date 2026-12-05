@@ -1,5 +1,7 @@
 import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:castwright/src/ui/player_pane.dart';
 import 'package:castwright/src/data/api_client.dart';
 import 'package:castwright/src/data/chapter_downloader.dart';
 import 'package:castwright/src/data/companion_runtime.dart';
@@ -232,6 +234,30 @@ void main() {
     await download('B');
     expect(await fs.exists('/d/books/D/D-u1/audio.mp3'), isTrue);
     expect(await lib.finishedChapterUuids('D'), isEmpty);
+  });
+
+  // A pane that is already open runs no new _prepare, and a one-chapter book
+  // emits no backward replay signal: the chapter list tap must release it.
+  testWidgets(
+      'a finished one-chapter book tapped from the chapter list of an open pane keeps its audio',
+      (tester) async {
+    await tester.runAsync(() => download('D'));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: PlayerPane(runtime: runtime, bookId: 'D', title: 'Book D'),
+      ),
+    ));
+    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+    await tester.runAsync(() => lib.markBookFinished('D')); // it plays to the end
+
+    await tester.tap(find.text('ch1'));
+    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+
+    await tester.runAsync(() => download('B'));
+    expect(await tester.runAsync(() => fs.exists('/d/books/D/D-u1/audio.mp3')),
+        isTrue);
+    expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), isEmpty);
   });
 
   test('a finished one-chapter book started from Android Auto keeps its audio',
