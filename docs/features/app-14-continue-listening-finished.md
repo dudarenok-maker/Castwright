@@ -103,11 +103,11 @@ Run on a real device or emulator connected to the local Castwright server with a
 
 When a book is finished, `markBookFinished` ticks **every** chapter as finished — including chapters the user may have skipped. This is intentional: a completed book should show full tick marks regardless of whether every chapter was listened to in full.
 
-The companion app has an off-by-default **"Auto-delete finished audio"** setting (key `auto-delete-finished`, defaulting to `false` in `app_settings.dart`; toggled in `settings_screen.dart`). If the user has enabled this setting, finishing a book makes the entire book's downloaded audio — including chapters they skipped — eligible for deletion on the next storage-enforcement or sync pass (see `CompanionRuntime.enforceStorageCap` and `DriftLocalLibrary.applyEviction`).
+The companion app has an off-by-default **"Auto-delete finished chapters"** setting (key `auto-delete-finished`, defaulting to `false` in `app_settings.dart`; toggled in `app_settings_screen.dart`, 'Sync & downloads'). If the user has enabled this setting, finishing a book makes the entire book's downloaded audio — including chapters they skipped — eligible for deletion on the next storage-enforcement or sync pass (see `CompanionRuntime.enforceStorageCap` and `DriftLocalLibrary.applyEviction`).
 
-The book itself stays in the library and remains re-downloadable at any time. Replaying a finished book (calling `openBook` again) clears the `hidden` flag via `markPlayed` and restores it to the "Continue listening" shelf. The user can then download and listen again normally.
+A book you have just downloaded is protected from the auto-delete pass that follows its download, so re-downloading a finished book does not delete it again straight away. The book itself stays in the library and remains re-downloadable at any time; once all of its audio has been auto-deleted it shows as not downloaded, so Download is offered again. Replaying a finished book (calling `openBook` again) clears the `hidden` flag via `markPlayed` and restores it to the "Continue listening" shelf. The user can then download and listen again normally.
 
-**Summary:** enabling "Auto-delete finished audio" means finishing any book — even one where chapters were skipped — may free disk space for all of that book's audio on the next enforcement pass.
+**Summary:** enabling "Auto-delete finished chapters" means finishing any book — even one where chapters were skipped — may free disk space for all of that book's audio on the next enforcement pass.
 
 ## Out of scope
 
