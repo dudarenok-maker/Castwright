@@ -4672,6 +4672,41 @@ function liveBookDir(job: AnalysisJob): string | null {
   return getManuscript(job.manuscriptId)?.bookDir ?? job.bookDir;
 }
 
+/* #5214 / #5232 — run start of a job that replays the cache (the chapter re-analysis, a non-fresh
+   whole-book run): the persist writes every chapter's cached take to manuscript-edits.json, and a
+   manuscript PUT never updates the cache, so a chapter the run does not redo would be reverted to its
+   pre-edit text. The saved edits are copied into the cache first, as a render, a splice, a QA repair
+   and a restructure do. Only with a stage1 (without one the run ends `resume_required` or redoes
+   every chapter), and only a state.json of this book can name the excluded chapters whose takes the
+   overlay keeps. A chapter the run re-attributes is replaced by the run's own take afterwards. The edits
+   are one file read and the cache op takes its own lock, so no book lock is needed (generation calls
+   it the same way); `state.json` is read lock-free, as the subset job's load always did.
+   Past Confirm the copy is the whole overlay. Before it, in normal navigation nothing saves sentence
+   edits (the manuscript views open after Confirm), so the saved edits are an analysis's own rolls and
+   may outlive the cache; copying them whole would hand every chapter they carry a take S14 reads as
+   this run's (#5214 F). A manuscript reached by URL or history on an unconfirmed book can save an edit
+   anyway (#5232), so there the copy replaces only takes the cache already holds. A Start fresh passes
+   `skip`: it has deleted the edits and cleared the cache. Returns whether the book reached Confirm
+   (#3435 O2: cast confirmed, or an authoritative persist since the cache was last cleared; a
+   state.json that belongs to another manuscript counts as not confirmed). */
+async function copySavedEditsIntoCache(job: AnalysisJob, cache: AnalysisCache, logPrefix: string, skip = false): Promise<boolean> {
+  const manuscriptId = job.manuscriptId;
+  const loadDir = liveBookDir(job);
+  const loadState = loadDir ? await readStateJsonWithRecovery(stateJsonPath(loadDir)).catch(() => null) : null;
+  const reached = reachedConfirm(loadState?.manuscriptId === manuscriptId ? loadState : null, cache);
+  if (!skip && cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
+    const outcome = await refreshCacheFromSavedEdits(loadState, loadDir, {
+      excludedChapterIds: loadState.chapters.filter((c) => c.excluded).map((c) => c.id),
+      ...(reached ? {} : { onlyChaptersWithTakes: true }),
+    }).catch((e) => {
+      console.error(`${logPrefix} refresh cache from edits failed`, e);
+      return 'no-edits' as const;
+    });
+    if (outcome === 'rebuilt') cache.chapters = (await loadAnalysisCache(manuscriptId)).chapters;
+  }
+  return reached;
+}
+
 /* #2196 — resolve a VERIFIED bookDir for this run's cast writes. Runs the
    guard's full identity check against the LIVE bookDir(job) (resolved fresh,
    never a captured record — C2), invalidating + re-hydrating on a miss, and
@@ -6251,6 +6286,12 @@ async function runMainAnalyzerJobBody(
     if (applyAnalysisLoadRules(cache, recordRef.chapterHints)) {
       await mutateAnalysisCache(manuscriptId, { fields: cacheFields(cache, PHASE1_RECORD_FIELDS) });
     }
+    /* #5232 — a resume replays the cached chapters, and the persist writes them over
+       manuscript-edits.json: the edits saved since the last run are copied into the cache first, as
+       the chapter re-analysis does (`copySavedEditsIntoCache`). Never on Start fresh, whose cache
+       and edits are gone; after a legacy discard the cache holds no stage1. Every chapter this run
+       attributes is replaced by its own take; a cached one is replayed as it now stands. */
+    await copySavedEditsIntoCache(job, cache, '[analysis]', requestedFresh);
 
     /* ── Run start (plan 291, #4031): materialise the prior (shared with the subset
        job). */
@@ -9879,32 +9920,8 @@ async function runSubsetAnalyzerJobBody(
        authoritative persist since the cache was last cleared) always passes
        the result gate, since decision F never demotes it. A state.json that
        belongs to another manuscript (a stale path) counts as not confirmed. */
-    const loadDir = liveBookDir(job);
-    const loadState = loadDir ? await readStateJsonWithRecovery(stateJsonPath(loadDir)).catch(() => null) : null;
-    const bookReachedConfirm = reachedConfirm(loadState?.manuscriptId === manuscriptId ? loadState : null, cache);
+    const bookReachedConfirm = await copySavedEditsIntoCache(job, cache, '[analysis-subset]');
     const chapterCast: Record<number, CharacterOutput[]> = cache.chapterCast ?? {};
-    /* #5214 — the persist below writes every chapter's cached take to manuscript-edits.json,
-       and a manuscript PUT never updates the cache, so a chapter this run does not redo would
-       be reverted to its pre-edit text. The saved edits are copied into the cache first, as a
-       render, a splice, a QA repair and a restructure do. Only flow (a) persists (flow (b) has
-       no stage1 and ends `resume_required`), and only a state.json of this book can name the
-       excluded chapters whose takes the overlay keeps. The chapters being re-analysed are
-       replaced by this run's own takes below. The edits are one file read and the cache op
-       takes its own lock, so no book lock is needed (generation calls it the same way).
-       Only a book past Confirm: in normal navigation nothing saves sentence edits before it
-       (the manuscript views open after Confirm), so earlier the saved edits are an analysis's
-       own rolls (an earlier run's, or this run's), and copying them would hand every chapter
-       they carry a take S14 reads as this run's. A manuscript reached by URL or history on an
-       unconfirmed book can save one anyway (#5232). */
-    if (bookReachedConfirm && cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
-      const outcome = await refreshCacheFromSavedEdits(loadState, loadDir, {
-        excludedChapterIds: loadState.chapters.filter((c) => c.excluded).map((c) => c.id),
-      }).catch((e) => {
-        console.error('[analysis-subset] refresh cache from edits failed', e);
-        return 'no-edits' as const;
-      });
-      if (outcome === 'rebuilt') cache.chapters = (await loadAnalysisCache(manuscriptId)).chapters;
-    }
     const cachedChapters = cache.chapters ?? {};
     /* The subset route serves two flows: (a) un-exclude an
        excluded chapter from a finished book (Phase 0a + Phase 1

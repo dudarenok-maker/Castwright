@@ -138,6 +138,8 @@ vi.mock('../store/analysis-cache.js', async (importOriginal) => {
   return {
     /* #3435 — the run's "Resuming — N of M" count reads `hasCurrentTake`. */
     hasCurrentTake: actual.hasCurrentTake,
+    /* #5232 — the main run's start reads the Confirm predicate to copy the saved edits. */
+    reachedConfirm: actual.reachedConfirm,
     /* plan 291: the run classifies the cache and makes its first (version-2) write
        through the mutate seam. */
     ANALYSIS_CACHE_VERSION: actual.ANALYSIS_CACHE_VERSION,

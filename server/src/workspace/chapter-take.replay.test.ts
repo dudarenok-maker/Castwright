@@ -133,6 +133,7 @@ const AUDIO_BYTES: Record<Ext, (tag: string) => Buffer> = {
 };
 let seq = 0;
 
+// The cold import of this module graph has exceeded the 30 s default on the Windows CI leg (#5224).
 beforeAll(async () => {
   workspaceRoot = mkdtempSync(join(tmpdir(), 'take-replay-'));
   process.env.WORKSPACE_DIR = workspaceRoot;
@@ -140,7 +141,7 @@ beforeAll(async () => {
   lock = await import('./book-op-lock.js');
   paths = await import('./paths.js');
   embeddingsIo = await import('../audio/render-integrity/embeddings-io.js');
-});
+}, 60_000);
 
 afterAll(() => {
   rmSync(workspaceRoot, { recursive: true, force: true });
