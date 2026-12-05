@@ -26,19 +26,19 @@ export function getResolvedOllamaUrl(): string {
   return raw.replace(/\/+$/, '');
 }
 
-/** Ollama model tag passed to /api/chat. Resolution chain (80be2f1d):
-      1. cached `defaultAnalysisModel`, if it has Ollama tag shape (':')
-      2. config resolver: OLLAMA_MODEL env → saved Advanced Settings
-         override (`analyzer.ollama.model`) → registry default
-    The per-request `model` override (see selectAnalyzer) trumps both.
-    #3084 P23 (review pass 3, A3): main's own step-1 check ("has a colon")
-    also accepts an `openai:<endpointId>::<model>` id, which contains a
-    colon too — so does an env/override value at step 2. Both tiers are
-    guarded here with the shared grammar (analyzer/model-id.ts): an endpoint
-    id at step 1 falls through to step 2; an endpoint id resolved AT step 2
-    (env or the saved override — resolveKnob's own chain, not a separate
-    tier here) falls back to the registry default directly, since step 2 is
-    this function's last tier (never a raw env read — resolveKnob/getKnob
+/** Ollama model tag passed to /api/chat. Highest first (#5127):
+      1. the chosen model (cached `defaultAnalysisModel`), when it is a string
+         shaped like an Ollama tag (contains ':' and is not an
+         `openai:<endpointId>::<model>` id); `null` means nobody chose one
+      2. the OLLAMA_MODEL env var
+      3. the saved Advanced Settings override (`analyzer.ollama.model`)
+      4. the registry default
+    Steps 2-4 are that knob's own chain (getAutomaticOllamaModel). The
+    per-request `model` override (see selectAnalyzer) beats all four.
+    #3084 P23 (review pass 3, A3): an endpoint id contains a colon too, so both
+    halves are guarded with the shared grammar (analyzer/model-id.ts): an
+    endpoint id at step 1 falls through to step 2; one found in steps 2-3 falls
+    back to the registry default (never a raw env read — resolveKnob/getKnob
     only, so direct-env-reader-guard stays satisfied). */
 export function getResolvedOllamaModel(): string {
   const fromSettings = getCachedDefaultAnalysisModelIfSet();

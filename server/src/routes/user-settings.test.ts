@@ -85,11 +85,11 @@ describe('user-settings router', () => {
     const res = await request(app).get('/api/user/settings');
     expect(res.status).toBe(200);
     expect(res.body.displayName).toBe('Castwright');
-    /* Local-first default (Part 0): engine + model travel together so a
-       fresh install runs analysis on-device. A brand-new box with no
-       Ollama shows "Analyzer needed" until Ollama is set up or the user
-       picks Gemini + adds a key (the wizard guides this). */
-    expect(res.body.defaultAnalysisModel).toBe('qwen3.5:4b');
+    /* Local-first default (Part 0): the engine is local, and no analysis model
+       is chosen (#5127). A brand-new box with no Ollama shows "Analyzer
+       needed" until Ollama is set up or the user picks Gemini + adds a key
+       (the wizard guides this). */
+    expect(res.body.defaultAnalysisModel).toBeNull();
     expect(res.body.analysisEngine).toBe('local');
     expect(res.body.defaultTtsEngine).toBe('local');
     expect(res.body.defaultTtsModelKey).toBe('kokoro-v1');
@@ -955,4 +955,59 @@ describe('user-settings router', () => {
     expect(readFileSync(userSettingsPath, 'utf8')).not.toContain('sk-smuggled');
   });
 
+});
+
+describe('user-settings router — an analysis model that is not chosen (#5127)', () => {
+  const rawFile = () => JSON.parse(readFileSync(userSettingsPath, 'utf8')) as Record<string, unknown>;
+  const put = (body: object) => request(app).put('/api/user/settings').send(body);
+  const get = () => request(app).get('/api/user/settings');
+
+  it('a fresh GET returns defaultAnalysisModel: null', async () => {
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(res.body.defaultAnalysisModel).toBeNull();
+    expect(res.body).not.toHaveProperty('defaultAnalysisModelChosen');
+  });
+
+  it('PUT { defaultAnalysisModel: null } under engine local answers 200', async () => {
+    await put({ defaultAnalysisModel: 'gemma3:12b' });
+    const res = await put({ defaultAnalysisModel: null });
+    expect(res.status).toBe(200);
+    expect(res.body.defaultAnalysisModel).toBeNull();
+    expect(res.body).not.toHaveProperty('defaultAnalysisModelChosen');
+    expect(rawFile()).not.toHaveProperty('defaultAnalysisModel');
+  });
+
+  it("PUT { defaultAnalysisModel: '' } answers 400 and leaves the file unchanged", async () => {
+    await put({ defaultAnalysisModel: 'gemma3:12b' });
+    const before = readFileSync(userSettingsPath, 'utf8');
+    const res = await put({ defaultAnalysisModel: '' });
+    expect(res.status).toBe(400);
+    expect(readFileSync(userSettingsPath, 'utf8')).toBe(before);
+  });
+
+  it("PUT { defaultAnalysisModel: 'qwen3.5:4b' } holds it in the response and the next GET", async () => {
+    const res = await put({ defaultAnalysisModel: 'qwen3.5:4b' });
+    expect(res.body.defaultAnalysisModel).toBe('qwen3.5:4b');
+    resetCache();
+    const after = await get();
+    expect(after.body.defaultAnalysisModel).toBe('qwen3.5:4b');
+    expect(res.body).not.toHaveProperty('defaultAnalysisModelChosen');
+    expect(after.body).not.toHaveProperty('defaultAnalysisModelChosen');
+  });
+
+  it('a stale pre-upgrade tab that sends the factory model on a save is stored as a pick (known limit, owner decision 4 on #5127)', async () => {
+    await put({ displayName: 'Scratch' });
+    expect(rawFile()).not.toHaveProperty('defaultAnalysisModel');
+    const res = await put({ displayName: 'x', defaultAnalysisModel: 'qwen3.5:4b', analysisEngine: 'local' });
+    expect(res.body.defaultAnalysisModel).toBe('qwen3.5:4b');
+    expect(rawFile()).toMatchObject({ defaultAnalysisModel: 'qwen3.5:4b', defaultAnalysisModelChosen: true });
+  });
+
+  it('GET on a hand-written engine-gemini file keeps the unmarked factory model', async () => {
+    writeFileSync(userSettingsPath, JSON.stringify({ analysisEngine: 'gemini', defaultAnalysisModel: 'qwen3.5:4b' }), 'utf8');
+    resetCache();
+    const res = await get();
+    expect(res.body.defaultAnalysisModel).toBe('qwen3.5:4b');
+  });
 });

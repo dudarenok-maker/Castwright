@@ -30,7 +30,8 @@ export interface PreflightTarget {
 }
 
 function engineDefaultModelId(engine: AnalysisEngine, settings: UserSettings): string {
-  if (engine === 'openai') return settings.defaultAnalysisModel;
+  /* Nothing chosen: an empty id, never a throw (the analysis routes' refusal path is later). */
+  if (engine === 'openai') return settings.defaultAnalysisModel ?? '';
   if (engine === 'gemini') return getResolvedGeminiAnalysisModel();
   return getResolvedOllamaModel();
 }

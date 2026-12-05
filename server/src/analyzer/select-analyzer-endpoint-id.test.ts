@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { selectAnalyzer } from './index.js';
 import { selectAnalyzerForPhase } from './select-analyzer.js';
 import { OllamaAnalyzer } from './ollama.js';
@@ -71,6 +71,18 @@ describe('selectAnalyzer — endpoint-shaped model ids (#3084 PR 3a, P23)', () =
     expect(message).toContain('"qwen3.5:4b"');
     expect(message).toContain('not an endpoint model');
     expect(message).not.toMatch(/not configured|deleted/);
+  });
+
+  it('engine local with no model chosen and OLLAMA_MODEL=some:tag selects some:tag (#5127)', () => {
+    vi.stubEnv('OLLAMA_MODEL', 'some:tag');
+    try {
+      _setUserSettingsCacheForTest({ geminiApiKey: null, analysisEngine: 'local', defaultAnalysisModel: null });
+      const sel = selectAnalyzer({});
+      expect(sel.engine).toBe('local');
+      expect(sel.model).toBe('some:tag');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('still routes an Ollama tag that merely starts with "openai:" to Ollama', () => {

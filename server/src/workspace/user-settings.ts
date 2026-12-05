@@ -341,7 +341,10 @@ export const userSettingsSchema = z.object({
      sanctioned write path but we don't need to block the field entirely). */
   configOverrides: z.record(z.string(), z.union([z.number(), z.boolean(), z.string()])).default({}),
   displayName: z.string().max(120),
-  defaultAnalysisModel: z.string().min(1).max(120),
+  /* The analysis model the user chose; null means nobody chose one and the
+     env var, Advanced Settings and registry default decide (#5127). On disk "not
+     chosen" is the key being absent, never null (toDiskShape). */
+  defaultAnalysisModel: z.string().min(1).max(120).nullable(),
   defaultTtsEngine: z.enum(TTS_ENGINE_VALUES),
   defaultTtsModelKey: z.enum(TTS_MODEL_KEY_VALUES),
   /* Has the user DELIBERATELY chosen their default TTS model (vs. sitting on
@@ -520,17 +523,14 @@ export type UserSettings = z.infer<typeof userSettingsSchema>;
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
   displayName: 'Castwright',
-  /* Default to the local Qwen3.5 4B Ollama model — Castwright is
-     local-first, so analysis runs on-device by default with no data
-     leaving the box. Must travel in lockstep with analysisEngine
-     ('local' below): a Gemini model id here would let the Defaults
-     step re-derive analysisEngine:'gemini' via engineForModelId and
-     silently undo the local default. A fresh box with no Ollama shows
+  /* No analysis model is chosen (#5127). The shipped model lives in the
+     `analyzer.ollama.model` registry default, which applies after OLLAMA_MODEL
+     and the Advanced Settings override. Analysis still runs on-device by
+     default (analysisEngine 'local' below). A fresh box with no Ollama shows
      "Analyzer needed" until Ollama is set up or the user picks Gemini
-     + adds a key (the wizard guides this). Gemini models stay one
-     click away in the picker. Flip in lockstep with
+     + adds a key (the wizard guides this). Flip in lockstep with
      src/lib/account-defaults.ts FRONTEND_ACCOUNT_DEFAULTS. */
-  defaultAnalysisModel: 'qwen3.5:4b',
+  defaultAnalysisModel: null,
   defaultTtsEngine: 'local',
   /* Kokoro v1 is the new default — TTS-Arena #1 for its size, ~1 GB
      VRAM (vs ~3 GB for XTTS), and small enough to be eagerly preloaded
@@ -545,7 +545,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   defaultTtsModelKeyExplicit: false,
   sidecarUrl: null,
   /* Local-first: analysis runs on-device through the Ollama daemon by
-     default (matches defaultAnalysisModel above). Picking 'gemini' in the
+     default. Picking 'gemini' in the
      Defaults step routes to the free Gemini API instead. Flip in lockstep
      with src/lib/account-defaults.ts FRONTEND_ACCOUNT_DEFAULTS. */
   analysisEngine: 'local',
@@ -1088,7 +1088,9 @@ function retryUnarchivedDrops(): Promise<void> {
 
 /** What every settings writer puts on disk, always as a new object: the merged settings
     stamped `schemaVersion: 2`, with a `null` `sidecarUrl` left out (#2639: builds with a
-    non-nullable schema share the file and would fail to parse a null).
+    non-nullable schema share the file and would fail to parse a null). A `null`
+    `defaultAnalysisModel` is left out for the same reason, and a chosen one carries the
+    disk-only `defaultAnalysisModelChosen: true` marker (#5127).
     #3084 P25 — a write never refuses because an
     append failed: the merged settings are written with each still-unarchived dropped
     entry put back raw and unchanged, so the entry stays in the file until its append
@@ -1101,6 +1103,12 @@ function retryUnarchivedDrops(): Promise<void> {
 function toDiskShape(merged: UserSettings): Record<string, unknown> {
   const disk: Record<string, unknown> = { ...merged, schemaVersion: USER_SETTINGS_SCHEMA_VERSION };
   if (disk.sidecarUrl === null) delete disk.sidecarUrl;
+  if (typeof disk.defaultAnalysisModel === 'string') {
+    disk.defaultAnalysisModelChosen = true;
+  } else {
+    delete disk.defaultAnalysisModel;
+    delete disk.defaultAnalysisModelChosen;
+  }
   if (unarchivedDrops.length === 0) return disk;
   const endpoints: unknown[] = [...merged.analyzerEndpoints];
   const keys: Record<string, unknown> = { ...merged.analyzerEndpointKeys };
@@ -1255,6 +1263,34 @@ function anyBackupExists(): boolean {
   return false;
 }
 
+/** What builds before #5127 write for an absent defaultAnalysisModel. Fixed: builds from
+    #5127 on never write a model for an absent key, so this value never changes and nothing
+    is ever added to it, whatever the shipped default becomes. */
+export const OLDER_BUILD_ANALYSIS_MODEL_FILL = 'qwen3.5:4b';
+
+/** The #5127 read rule, applied to file content before the defaults are merged under it.
+    Drops `defaultAnalysisModel` (nobody chose one) when it is not a non-empty string, or
+    when it is the older-build fill, unmarked, and the file's engine is local or absent.
+    Under `gemini` or `openai` that unmarked model stays chosen, so no run moves to a cloud
+    engine. Pure, never throws, returns `raw` itself when there is nothing to change. Its
+    result is never written back: a read does not rewrite the file for this rule. */
+export function normalizeAnalysisModelChoice(raw: unknown): unknown {
+  if (typeof raw !== 'object' || raw === null) return raw;
+  const file = raw as Record<string, unknown>;
+  if (!Object.hasOwn(file, 'defaultAnalysisModel')) return raw;
+  const model = file.defaultAnalysisModel;
+  const chosen =
+    typeof model === 'string' &&
+    model !== '' &&
+    (model !== OLDER_BUILD_ANALYSIS_MODEL_FILL ||
+      file.defaultAnalysisModelChosen === true ||
+      file.analysisEngine === 'gemini' ||
+      file.analysisEngine === 'openai');
+  if (chosen) return raw;
+  const { defaultAnalysisModel: _notChosen, ...rest } = file;
+  return rest;
+}
+
 /** The pure half of a settings read, shared by performUserSettingsRead and primeUserSettingsCacheReadOnly so
     the two cannot drift: the four read-time migrations, the invalid-endpoint
     drop and the schema parse (a parse failure is the defaults). `migrated` is the migrated file content, `raw`
@@ -1267,7 +1303,10 @@ function deriveSettingsFromRaw(
     migrateLegacyRateLimitOverrides(migrateLegacyAnalyzerModelFields(migrateLegacyEagerLoadFields(raw))),
   );
   const { value: loaded, dropped } = dropInvalidEndpointEntries(migrated, now);
-  const parsed = userSettingsSchema.safeParse({ ...DEFAULT_USER_SETTINGS, ...(loaded as object) });
+  const parsed = userSettingsSchema.safeParse({
+    ...DEFAULT_USER_SETTINGS,
+    ...(normalizeAnalysisModelChoice(loaded) as object),
+  });
   return { settings: parsed.success ? parsed.data : { ...DEFAULT_USER_SETTINGS }, migrated, dropped };
 }
 
@@ -1504,13 +1543,10 @@ export function primeUserSettingsCacheReadOnly(path: string = USER_SETTINGS_PATH
   cached = deriveSettingsFromRaw(raw, new Date()).settings;
 }
 
-/** Raw `cached?.defaultAnalysisModel` — `undefined` when the cache hasn't
-    warmed, unlike getCachedUserSettings() which substitutes
-    DEFAULT_USER_SETTINGS (whose defaultAnalysisModel, 'qwen3.5:4b', has a
-    colon). Used by config/ollama-resolved.ts's getResolvedOllamaModel,
-    which must treat "no saved settings yet" as "nothing to prefer" so an
-    OLLAMA_MODEL env var / resolver override isn't shadowed by that default. */
-export function getCachedDefaultAnalysisModelIfSet(): string | undefined {
+/** The cached analysis model choice: a string when one was chosen, `null` when
+    nobody chose one, `undefined` before the cache has warmed (#5127). The model
+    resolvers in config/ollama-resolved.ts treat the last two alike. */
+export function getCachedDefaultAnalysisModelIfSet(): string | null | undefined {
   return cached?.defaultAnalysisModel;
 }
 

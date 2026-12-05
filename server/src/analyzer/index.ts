@@ -127,7 +127,7 @@ export function selectAnalyzer(opts: SelectAnalyzerOptions = {}): AnalyzerSelect
 
   if (engine === 'openai') {
     const settings = getCachedUserSettings();
-    const modelId = opts.model ?? settings.defaultAnalysisModel;
+    const modelId = opts.model ?? settings.defaultAnalysisModel ?? '';
     const parsed = parseEndpointModelId(modelId);
     const endpoint = parsed ? settings.analyzerEndpoints.find((e) => e.id === parsed.endpointId) : undefined;
     /* Refused only when the endpoint is not saved. `modelSource` (3a) keeps an env-named id saying env.
@@ -144,11 +144,12 @@ export function selectAnalyzer(opts: SelectAnalyzerOptions = {}): AnalyzerSelect
        not be swapped silently for getResolvedOllamaModel()'s Ollama default. */
     if (!opts.model) {
       const settings = getCachedUserSettings();
-      const savedEndpoint = parseEndpointModelId(settings.defaultAnalysisModel);
+      const saved = settings.defaultAnalysisModel;
+      const savedEndpoint = typeof saved === 'string' ? parseEndpointModelId(saved) : null;
       /* The refusal stands either way; its copy depends on whether the endpoint is saved. */
       if (savedEndpoint) {
-        const saved = settings.analyzerEndpoints.some((e) => e.id === savedEndpoint.endpointId);
-        throw new AnalyzerEndpointMissingError(savedEndpoint.endpointId, 'settings', saved ? 'engine-mismatch' : 'not-saved');
+        const isSaved = settings.analyzerEndpoints.some((e) => e.id === savedEndpoint.endpointId);
+        throw new AnalyzerEndpointMissingError(savedEndpoint.endpointId, 'settings', isSaved ? 'engine-mismatch' : 'not-saved');
       }
     }
     const ollamaUrl = getResolvedOllamaUrl();

@@ -175,3 +175,20 @@ describe('the default target under the Gemini engine reads the picked model (#51
     expect(targetsFor('qwen3.5:4b')).toEqual([{ modelId: 'qwen3.5:4b', source: 'settings', engine: 'local' }]);
   });
 });
+
+describe('the default target with nothing chosen (#5127, plan 301 Task 7)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('is OLLAMA_MODEL on local Ollama, not a run pick, for both phases', () => {
+    vi.stubEnv('OLLAMA_MODEL', 'some:tag');
+    _setUserSettingsCacheForTest({ defaultAnalysisModel: null });
+    const targets = preflightTargets(['phase0', 'phase1'], undefined, settings({ defaultAnalysisModel: null }));
+    expect(targets).toHaveLength(2);
+    for (const target of targets) {
+      expect(target.modelId).toBe('some:tag');
+      expect(target.source).not.toBe('run-pick');
+    }
+  });
+});
