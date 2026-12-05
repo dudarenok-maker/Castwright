@@ -20,6 +20,18 @@ export const revisionPlayerMiddleware: Middleware = (store) => (next) => (action
   const preview = s.ui.previewRegen;
   const active = (s.ui.stage as { bookId?: string }).bookId ?? null;
 
+  /* #5034 -- a take_details_pending preview waits for an entry the replay has yet to record.
+     Whichever path first puts that entry in the active cache (the poll or the refetch), from then on
+     its absence means resolved elsewhere (OD29), so the flag that suspends the drop is cleared here. */
+  if (
+    preview?.completed?.detailsPending &&
+    preview.bookId === active &&
+    selectActivePending(s).some((p) => p.chapterId === preview.previewChapterId)
+  ) {
+    store.dispatch(uiActions.setPreviewRegen({ ...preview, completed: { ...preview.completed, detailsPending: undefined } }));
+    return result;
+  }
+
   if (preview?.stub && preview.bookId === active) {
     const entry = selectActivePending(s).find((p) => p.chapterId === preview.previewChapterId);
     if (entry) {

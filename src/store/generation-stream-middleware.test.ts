@@ -716,6 +716,47 @@ describe('plan 286 — previewChapterComplete', () => {
       await vi.waitFor(() => expect(store.getState().ui.previewRegen).toBeNull());
       expect(toasts(store)).toContain('This preview was resolved elsewhere');
     });
+    it('OD29 also applies to an entry only the poll saw, so a later entry is never adopted by the stale preview', async () => {
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      pollRevisionsMock.mockResolvedValueOnce(empty());
+      endPending(store, getRunner);
+      await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(1));
+      await tick();
+      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true);
+      /* Layout's 30 s poll brings the replayed entry in, then it is resolved elsewhere. */
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded(), rev: 5 } as never));
+      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBeUndefined();
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...empty(), rev: 6 }));
+      store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
+      pollRevisionsMock.mockResolvedValueOnce({ ...empty(), rev: 7 });
+      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+      await vi.waitFor(() => expect(store.getState().ui.previewRegen).toBeNull());
+      expect(toasts(store)).toContain('This preview was resolved elsewhere');
+    });
+    it('a refetch that fails twice keeps the preview waiting: no stub opens', async () => {
+      vi.useFakeTimers();
+      const { store, getRunner } = makeStore(); seedPreview(store);
+      pollRevisionsMock.mockRejectedValue(new Error('x'));
+      getChapterAudioPreviousMock.mockResolvedValue({ url: 'blob:a', durationSec: 1, peaks: [], sampleRate: 1, segments: [] });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      endPending(store, getRunner);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(0);
+      warn.mockRestore();
+      expect(pollRevisionsMock).toHaveBeenCalledTimes(2);
+      expect(store.getState().ui.openRevision).toBeNull();
+      expect(store.getState().ui.previewRegen?.stub).toBeUndefined();
+      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true);
+    });
+    it('an off-book completion shows no "Preview ready" toast, since nothing will open', async () => {
+      const { store, getRunner } = makeStore(); seedPreview(store);
+      store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
+      endPending(store, getRunner);
+      await tick();
+      expect(toasts(store).filter((m) => m.startsWith('Preview ready'))).toEqual([]);
+      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true);
+    });
   });
   it('OD28/OD29 — leaving the book while the arrival refetch is in flight leaves the preview re-openable', async () => {
     const { store } = makeStore(); seedPreview(store);

@@ -131,7 +131,9 @@ async function openPreview(
       return;
     }
     /* r === 'failed' twice (OD23). */
-    if (!stubFallback) {
+    /* #5034 -- a take_details_pending preview never opens a stub: its Reject (restore-unrecorded)
+       checks for a pending entry before the replay records one. Keep it waiting for the entry. */
+    if (!stubFallback || p.completed?.detailsPending) {
       console.warn('[preview] could not confirm the recorded take; it re-opens on the next visit to the book');
       return;
     }
@@ -306,7 +308,9 @@ export function generationStreamMiddleware(getRunner: () => StreamRunner): Middl
              own book (OD23). */
           dispatch(uiActions.setPreviewRegen({ ...preview!, completed: { reviewOutcome, stubFallback: onBook, ...(detailsPending ? { detailsPending: true } : {}) } }));
         }
-        if (!onBook) {
+        /* #5034 -- a details-pending end opens nothing on arrival until the entry exists, so "ready" would
+           mislead; the server's own sentence already told the user. */
+        if (!onBook && !detailsPending) {
           const title = afterTick.library.books.find((b) => b.bookId === bookId)?.title ?? bookId;
           dispatch(notificationsActions.pushToast({ kind: 'info', message: `Preview ready in ${title}`, dedupeKey: `preview-ready-${bookId}` }));
         }
