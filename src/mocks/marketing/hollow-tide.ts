@@ -1034,8 +1034,10 @@ export const HOLLOW_TIDE_POSED = {
     phaseId: 1,
     phaseLabel: 'Detecting characters',
     phaseProgress: 0.55,
-    /* The model the server would name on a phase event; without it the chip
-       and sticky bar read "Starting…" (#5156, #5314). */
+    /* The model the server would name on a phase event; api.ts emits it as
+       `model` and as `phaseModels` for phases 0 and 1, so the finished
+       Detecting-characters card, the live card and the sticky bar all read it
+       instead of "Starting…" (#5156, #5314). */
     model: 'qwen3.5:4b',
     remainingMs: 42_000,
     live: {

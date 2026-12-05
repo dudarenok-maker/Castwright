@@ -1731,8 +1731,17 @@ async function runMockAnalysis(
   const each = (fn: (o: AnalyseOpts) => void) => subs.forEach(fn);
   if (DEMO_CAPTURE) {
     const p = HOLLOW_TIDE_POSED.analysing;
+    /* `phaseModels` is the catch-up replay shape (#5156): it names the model of
+       every phase up to `phaseId`, so the already-passed Detecting-characters
+       card reads its model instead of "Starting…" (#5314). */
     each((o) =>
-      o.onPhase?.({ phaseId: p.phaseId, progress: p.phaseProgress, model: p.model, live: p.live }),
+      o.onPhase?.({
+        phaseId: p.phaseId,
+        progress: p.phaseProgress,
+        model: p.model,
+        phaseModels: { 0: p.model, 1: p.model },
+        live: p.live,
+      }),
     );
     // Freeze on the analysing screen: never resolve, never advance.
     return new Promise<never>(() => {});

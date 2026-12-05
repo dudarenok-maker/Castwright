@@ -148,7 +148,7 @@ the series' designed voices, cast on The Drowning Bell's Narrator.
 
 ## Known follow-ups
 
-- **`analysing` scene** is deferred (see the commented row in `scenes.ts`): the
-  AnalysingView's content is local-state-driven and doesn't auto-start on a cold
-  deep-link, so it shows the loading shell. The mock freeze + runner are ready;
-  what remains is making the view start analysis under `VITE_DEMO_CAPTURE`.
+- **`analysing` scene** is live (see its row in `scenes.ts`): the AnalysingView
+  auto-starts under `VITE_DEMO_CAPTURE`, and the mock emits one posed phase event
+  (naming the model for each phase up to it) then hangs, so the capture freezes
+  mid-analysis.

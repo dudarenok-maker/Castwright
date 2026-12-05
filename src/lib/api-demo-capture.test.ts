@@ -192,6 +192,8 @@ describe('DEMO_CAPTURE-gated api.ts mocks (#1286 Quality Gate marketing screensh
 
     expect(onPhase).toHaveBeenCalledTimes(1);
     expect(onPhase.mock.calls[0][0].model).toBe('qwen3.5:4b');
+    // Every phase up to phaseId (1) is named, so the passed Phase 0 card isn't "Starting…".
+    expect(onPhase.mock.calls[0][0].phaseModels).toEqual({ 0: 'qwen3.5:4b', 1: 'qwen3.5:4b' });
   });
 
   it('cloneVoiceSample: returns the Hollow Tide transcript under DEMO_CAPTURE, and the canned one otherwise', async () => {
