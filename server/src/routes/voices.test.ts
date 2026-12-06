@@ -1168,6 +1168,64 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
     },
   );
 
+  it.each([0, 10])(
+    'an unpin and a pin on another voice %i ms apart both land on disk (#5269)',
+    async (delayMs) => {
+      /* The pin route's voices.json load -> write is a read-modify-write: a
+         pin on another voice that writes between an unpin's load and its write
+         was overwritten by the unpin's stale set. The FIRST voices.json read is
+         parked after it has read real bytes, so whichever request reads first
+         holds a stale snapshot while the other writes. Unserialised that loses
+         the other request's write in either order (the pin when the unpin
+         parks; the unpin when the pin parks); serialised, both land. */
+      const [{ voicesMetaPath }, stateIo] = await Promise.all([
+        import('../workspace/paths.js'),
+        import('../workspace/state-io.js'),
+      ]);
+      const actual = await vi.importActual<typeof import('../workspace/state-io.js')>(
+        '../workspace/state-io.js',
+      );
+      const seed = await request(app).get(`/api/voices?engine=qwen&currentBookId=${alphaBookId}`);
+      const keyFor = (bookId: string) =>
+        seed.body.voices.find((v: { id: string; bookId: string }) => v.id === 'narrator' && v.bookId === bookId)
+          .familyKey as string;
+      const alphaKey = keyFor(alphaBookId);
+      const betaKey = keyFor(betaBookId);
+      const metaPath = voicesMetaPath();
+      try {
+        await request(app).put(`/api/voices/${encodeURIComponent(alphaKey)}/pin`).send({ pinned: true }).expect(204);
+        let parked = false;
+        const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
+          const value = await actual.readJson(path);
+          if (!parked && path === metaPath) {
+            parked = true;
+            await new Promise((r) => setTimeout(r, 80));
+          }
+          return value;
+        });
+        try {
+          const unpin = request(app)
+            .put(`/api/voices/${encodeURIComponent(alphaKey)}/pin`)
+            .send({ pinned: false })
+            .then((r) => r);
+          await new Promise((r) => setTimeout(r, delayMs));
+          const pin = request(app)
+            .put(`/api/voices/${encodeURIComponent(betaKey)}/pin`)
+            .send({ pinned: true })
+            .then((r) => r);
+          const [a, b] = await Promise.all([unpin, pin]);
+          expect([a.status, b.status]).toEqual([204, 204]);
+        } finally {
+          spy.mockImplementation(actual.readJson);
+        }
+        const onDisk = JSON.parse(readFileSync(metaPath, 'utf8')) as { pinned: string[] };
+        expect(onDisk.pinned).toEqual([betaKey]);
+      } finally {
+        await actual.writeJsonAtomic(metaPath, { pinned: [], updatedAt: new Date().toISOString() });
+      }
+    },
+  );
+
   it("bug #1411: Alpha's cached sample audition never marks Beta's un-sampled narrator as Sampled", async () => {
     /* Both narrators are voiceId-less, so the sample-cache scope falls back
        to `char-<id>` — bare, unscoped by book (unlike familyKey above, which

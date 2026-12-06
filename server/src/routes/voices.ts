@@ -43,7 +43,7 @@ import { withCastLock } from '../workspace/cast-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
-import { requestFailureMessageFs } from '../workspace/file-lock.js';
+import { requestFailureMessageFs, withKeyLock } from '../workspace/file-lock.js';
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
 import {
   resolveVoiceAssignment,
@@ -625,24 +625,30 @@ voicesRouter.put('/:voiceId/pin', async (req: Request, res: Response) => {
     const sep = voiceId.lastIndexOf('::');
     const bare = !body.pinned && sep >= 0 ? voiceId.slice(sep + 2) : null;
     const bareIsOwned = bare !== null && (await anyCastOwnsBareVoiceId(bare));
-    const meta = await loadVoicesMeta();
-    const set = new Set(meta.pinned);
-    if (body.pinned) set.add(voiceId);
-    else {
-      set.delete(voiceId);
-      /* GET also reads a pin set before the familyKey migration as the bare
-         id (`pinned.has(id)`). A voiceId-less familyKey is `<bookId>::<id>`,
-         so an unpin must drop that legacy entry too or the voice re-pins
-         itself on the next read (#5269). A bare id is also a live familyKey
-         (a `voiceId`-bearing voice keys on its voiceId, e.g. one minted as
-         'narrator'), so it is only legacy when no voice owns it as such. */
-      if (bare !== null && !bareIsOwned) set.delete(bare);
-    }
-    const next: VoicesMetaJson = {
-      pinned: Array.from(set).sort(),
-      updatedAt: new Date().toISOString(),
-    };
-    await writeJsonAtomic(voicesMetaPath(), next);
+    /* Serialised: the voices.json load -> write is a read-modify-write, so a
+       concurrent pin on another voice must not interleave between them and be
+       overwritten by this request's stale set. The ownership scan above stays
+       outside the lock so it never lengthens the critical section. */
+    await withKeyLock(voicesMetaPath(), async () => {
+      const meta = await loadVoicesMeta();
+      const set = new Set(meta.pinned);
+      if (body.pinned) set.add(voiceId);
+      else {
+        set.delete(voiceId);
+        /* GET also reads a pin set before the familyKey migration as the bare
+           id (`pinned.has(id)`). A voiceId-less familyKey is `<bookId>::<id>`,
+           so an unpin must drop that legacy entry too or the voice re-pins
+           itself on the next read (#5269). A bare id is also a live familyKey
+           (a `voiceId`-bearing voice keys on its voiceId, e.g. one minted as
+           'narrator'), so it is only legacy when no voice owns it as such. */
+        if (bare !== null && !bareIsOwned) set.delete(bare);
+      }
+      const next: VoicesMetaJson = {
+        pinned: Array.from(set).sort(),
+        updatedAt: new Date().toISOString(),
+      };
+      await writeJsonAtomic(voicesMetaPath(), next);
+    });
     res.status(204).end();
   } catch (e) {
     console.error('[voices] pin failed', e);
