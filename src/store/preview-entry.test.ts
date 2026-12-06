@@ -25,4 +25,9 @@ describe('isPreviewEntry (#5034 / #5400)', () => {
     expect(isPreviewEntry(owing('rOwed'), 'A', { id: 'rOwed', chapterId: 3 })).toBe(true);
     expect(isPreviewEntry(owing('rOwed'), 'A', { id: 'r1', chapterId: 3 })).toBe(false);
   });
+  it('#5396 — the preview\'s own stub is its entry even when it names an owed entry', () => {
+    const p: PreviewRegenCtx = { ...owing('rOwed'), stub: { id: 'revision:3:c', chapterId: 3, characterId: 'c', segments: [] } };
+    expect(isPreviewEntry(p, 'A', { id: 'revision:3:c', chapterId: 3 })).toBe(true);
+    expect(isPreviewEntry(p, 'A', { id: 'r1', chapterId: 3 })).toBe(false);
+  });
 });

@@ -3613,6 +3613,18 @@ describe('Layout — A/B player routing (plan 286)', () => {
       await waitFor(() => expect(store.getState().changeLog.events.some((e) => e.type === 'regenerate')).toBe(true));
       expect(store.getState().ui.previewRegen).toBeNull();
     });
+    it('#5396 — a recorded preview naming its owed entry keeps its own stub in preview mode', async () => {
+      const store = await mounted([entry('r-old', 2, 'Old fix-audio take')]);
+      act(() => {
+        store.dispatch(castActions.hydrateCharacters([{ id: 'eliza', name: 'Eliza', role: '', color: 'narrator' } as never]));
+        store.dispatch(uiActions.setPreviewRegen({ bookId: 'b1', characterId: 'eliza', previewChapterId: 3, remainingChapterIds: [4], reason: 'voice', note: '',
+          completed: { reviewOutcome: 'recorded', stubFallback: true, owedEntryId: 'rOwed' } }));
+        store.dispatch(uiActions.openPreviewStub(entry('revision:3:eliza', 3, 'Eliza voice change')));
+      });
+      await screen.findByTestId('revision-diff-player');
+      expect(store.getState().ui.openRevision).toEqual({ kind: 'preview-stub' });
+      expect(screen.getByRole('button', { name: /Approve.*regenerate the rest/i })).toBeInTheDocument();
+    });
     it('a preview of another book never owns the open entry, even when its owed id matches', async () => {
       acceptRevisionMock.mockResolvedValueOnce(S([], 2));
       const store = await mounted([entry('rOwed', 3, 'Owed take')]);

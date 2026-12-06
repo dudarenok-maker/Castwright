@@ -15,7 +15,7 @@ function makeStore() {
 }
 const preview = (ch: number) => ({ bookId: 'A', characterId: 'c', previewChapterId: ch, remainingChapterIds: [], reason: '', note: '' });
 /* Chapter 7 has no cache entry in makeStore, so rule 1 stays quiet until a test adds one. */
-const stubPreview = (completed?: { reviewOutcome?: 'recorded' | 'none' | 'failed'; stubFallback: boolean }) => ({
+const stubPreview = (completed?: { reviewOutcome?: 'recorded' | 'none' | 'failed'; stubFallback: boolean; owedEntryId?: string }) => ({
   ...preview(7), stub: { id: 'revision:7:c', chapterId: 7, characterId: 'c', segments: [] }, ...(completed ? { completed } : {}),
 });
 const toastMessages = (s: ReturnType<typeof makeStore>) => s.getState().notifications.toasts.map((t) => t.message);
@@ -131,6 +131,19 @@ describe('revisionPlayerMiddleware (plan 286)', () => {
     expect(store.getState().ui.previewRegen?.stub).toBeUndefined();
     expect(store.getState().ui.previewRegen?.completed).toEqual({ reviewOutcome: 'recorded', stubFallback: false });
     expect(toastMessages(store)).toEqual([]);
+  });
+  it('#5396 — a recorded preview naming its owed entry keeps its stub against another entry for the chapter, and yields to the owed one', () => {
+    const store = makeStore();
+    store.dispatch(uiActions.setPreviewRegen(stubPreview({ reviewOutcome: 'recorded', stubFallback: true, owedEntryId: 'r9' })));
+    store.dispatch(uiActions.setOpenRevision({ kind: 'preview-stub' }));
+    store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r1', 3], ['r2', 5], ['r8', 7]]), drift: [] }));
+    expect(store.getState().ui.openRevision).toEqual({ kind: 'preview-stub' });
+    expect(store.getState().ui.previewRegen?.stub).toBeDefined();
+    expect(store.getState().ui.previewRegen?.completed?.stubFallback).toBe(true);
+    store.dispatch(revisionsActions.applyPoll({ ...state(3, [['r1', 3], ['r2', 5], ['r8', 7], ['r9', 7]]), drift: [] }));
+    expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'r9', chapterId: 7 });
+    expect(store.getState().ui.previewRegen?.stub).toBeUndefined();
+    expect(store.getState().ui.previewRegen?.completed?.stubFallback).toBe(false);
   });
   it('#11 — with the player closed, the entry still replaces the stub marker', () => {
     const store = makeStore();

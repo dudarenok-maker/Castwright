@@ -1,7 +1,8 @@
 /* Plan 286 (D6, spec §4; pass 3 #1/#11; OD28) — the A/B player shows one
    server entry or the preview stub. Three rules, in order:
-   1. a server entry for the preview's chapter supersedes its stub (Approve
-      must accept that entry, not fan out around it);
+   1. a server entry for the preview supersedes its stub (Approve must accept
+      that entry, not fan out around it): the chapter's entry, or, when the
+      preview names its owed entry, only that one (#5396);
    2. the stub is shown only on its own book — leaving hides it, never clears it;
    3. a server entry that leaves the cache while no op of the user's own is in
       flight (another tab resolved it, or a poll dropped it) closes the player,
@@ -10,6 +11,7 @@ import type { Middleware } from '@reduxjs/toolkit';
 import { uiActions, selectActivePreviewStub, type UiState } from './ui-slice';
 import { selectActivePending, type RevisionsState } from './revisions-slice';
 import { notificationsActions } from './notifications-slice';
+import { isPreviewEntry } from './preview-entry';
 
 type Root = { ui: UiState; revisions: RevisionsState };
 
@@ -36,7 +38,7 @@ export const revisionPlayerMiddleware: Middleware = (store) => (next) => (action
   }
 
   if (preview?.stub && preview.bookId === active) {
-    const entry = selectActivePending(s).find((p) => p.chapterId === preview.previewChapterId);
+    const entry = selectActivePending(s).find((p) => isPreviewEntry(preview, active, p));
     if (entry) {
       /* Switch the player first: rule 2 would otherwise hide a stub player
          the moment the stub is dropped. The re-entry this dispatch causes

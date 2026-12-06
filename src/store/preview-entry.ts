@@ -11,6 +11,8 @@ export function isPreviewEntry(
   entry: { id: string; chapterId: number },
 ): boolean {
   if (!preview || preview.bookId !== bookId || preview.previewChapterId !== entry.chapterId) return false;
+  /* The preview's own stub is its entry (OD23 keeps the stub for a recorded preview; #5396). */
+  if (preview.stub && entry.id === preview.stub.id) return true;
   const owed = preview.completed?.owedEntryId;
   return owed ? entry.id === owed : true;
 }
