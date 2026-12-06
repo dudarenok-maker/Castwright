@@ -78,6 +78,23 @@ async function isExcluded(book: BookHandle, slug: string): Promise<boolean> {
   return state?.chapters.find((c) => c.slug === slug)?.excluded === true;
 }
 
+/* E17: a replay that rolled a drop forward excluded the chapter before it parked
+   on the entry drop, so the failure answers a chapter that is skipped, not failed.
+   A state that cannot be read leaves the failure as it was. */
+async function skippedIfExcluded(
+  bookDir: string,
+  slug: string,
+): Promise<{ ready: false; skipped: true } | null> {
+  try {
+    const state = await readBookStateOrThrow(bookDir);
+    return state?.chapters.find((c) => c.slug === slug)?.excluded === true
+      ? { ready: false, skipped: true }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /* The live take's id, minted first when it has none. A failure never stops a
    full render (R8-2): it commits without the id. */
 async function readStartTakeId(book: BookHandle, slug: string): Promise<TakeId | null> {
@@ -129,10 +146,12 @@ export async function openChapterStartSpan(input: {
     if (result === BOOK_GONE) return { ready: false, errorReason: 'Book not found.' };
     if ('startTakeId' in result) return { ready: true, startTakeId: result.startTakeId };
     if ('skipped' in result) return { ready: false, skipped: true };
-    return { ready: false, errorReason: result.message };
+    return (await skippedIfExcluded(bookDir, slug)) ?? { ready: false, errorReason: result.message };
   } catch (err) {
     if ((err as { name?: string } | null)?.name === 'AbortError') throw err;
     console.warn(`[generation] ${slug}: the chapter cannot start:`, err);
+    const skipped = await skippedIfExcluded(bookDir, slug);
+    if (skipped) return skipped;
     switch (classifyReplayFailure(err)) {
       case 'move':
         return { ready: false, errorReason: TAKE_REPAIR_PENDING_ERROR, code: 'take_repair_pending' };

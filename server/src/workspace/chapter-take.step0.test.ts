@@ -749,6 +749,24 @@ describe('commit step 0 - never supersedes a drop journal (E12, #4324)', () => {
     expect(chapterState(book).excluded).toBe(true);
     expect(names(book, '.take-journal.')).toEqual([]);
   });
+
+  it('a chapter start whose replay excludes the chapter and then parks on the entry drop skips it (E17)', async () => {
+    const book = seedBook();
+    faults.rename = (from, to) =>
+      isStateJson(to) && /"excluded":\s*true/.test(readFileSync(from, 'utf8')) ? fsError('EACCES') : undefined;
+    await expect(inSpan(book, (h) => take.dropAllTakes(h, SLUG, CHAPTER_ID))).rejects.toMatchObject({
+      code: 'EACCES',
+    });
+    disarm();
+    /* The replay's state write now lands; its entry drop then fails. */
+    writePending(book, entryId(B));
+    faults.rename = (_from, to) => (basename(to) === 'revisions.json' ? fsError('EACCES') : undefined);
+
+    const out = await render(book);
+
+    expect(chapterState(book).excluded).toBe(true);
+    expect(out.start).toEqual({ ready: false, skipped: true });
+  });
 });
 
 /* ---- the only copy (owner decision 2026-12-05, PR #5220) -------------------- */
