@@ -96,6 +96,21 @@ export const voicesSlice = createSlice({
         delete s.pendingPins[a.payload.voiceId];
       }
     },
+    /* The newest request failed: put back the entry it replaced, if any, so an
+       older request's pin stays protected. Only the latest request's entry
+       is replaced; `entry` undefined drops it, as `pinDropped` does. */
+    pinRestored: (
+      s,
+      a: PayloadAction<{
+        voiceId: string;
+        seq: number;
+        entry: VoicesState['pendingPins'][string] | undefined;
+      }>,
+    ) => {
+      if (s.pendingPins[a.payload.voiceId]?.seq !== a.payload.seq) return;
+      if (a.payload.entry) s.pendingPins[a.payload.voiceId] = a.payload.entry;
+      else delete s.pendingPins[a.payload.voiceId];
+    },
     /* Optimistic "Sampled" flip. Fired after a successful 12s audition synth
        so the Qwen Status pill advances Designed → Sampled immediately — the
        library only re-hydrates on book/stage/engine/genProgress change, none

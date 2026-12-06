@@ -169,6 +169,63 @@ describe('setVoicePinned (#5269)', () => {
     expect(pending(store).v1.pinned).toBe(true);
   });
 
+  it('keeps the older request pin when the newer request fails while the older PUT is unacknowledged', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stale = voice();
+    const store = makeStore(stale);
+    const issuedBefore = nextVoicesStamp();
+    const first = store.dispatch(setVoicePinned('v1', true)); // PUT 1 held
+    const second = store.dispatch(setVoicePinned('v1', false)); // PUT 2 held
+
+    puts[1].reject(new Error('nope'));
+    await second;
+    expect(pinned(store)).toBe(true);
+    hydrate(store, stale, issuedBefore);
+    expect(pinned(store)).toBe(true);
+
+    puts[0].resolve();
+    await first;
+    expect(pending(store).v1.settledAt).toEqual(expect.any(Number));
+    hydrate(store, stale, issuedBefore);
+    expect(pinned(store)).toBe(true);
+    hydrate(store, stale, nextVoicesStamp());
+    expect(pinned(store)).toBeUndefined();
+    expect(pending(store)).toEqual({});
+  });
+
+  it('keeps the settled older pin when the newer request fails afterwards', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stale = voice();
+    const store = makeStore(stale);
+    const issuedBefore = nextVoicesStamp();
+    const first = store.dispatch(setVoicePinned('v1', true));
+    puts[0].resolve();
+    await first;
+    const second = store.dispatch(setVoicePinned('v1', false));
+    puts[1].reject(new Error('nope'));
+    await second;
+
+    expect(pinned(store)).toBe(true);
+    hydrate(store, stale, issuedBefore);
+    expect(pinned(store)).toBe(true);
+    hydrate(store, stale, nextVoicesStamp());
+    expect(pinned(store)).toBeUndefined();
+    expect(pending(store)).toEqual({});
+  });
+
+  it('drops the entry when both the older and the newer request fail', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const store = makeStore(voice());
+    const first = store.dispatch(setVoicePinned('v1', true));
+    const second = store.dispatch(setVoicePinned('v1', false));
+    puts[0].reject(new Error('nope'));
+    await first;
+    puts[1].reject(new Error('nope'));
+    await second;
+
+    expect(pending(store)).toEqual({});
+  });
+
   it('does not let a stale success release a newer pin request', async () => {
     const store = makeStore(voice());
     const first = store.dispatch(setVoicePinned('v1', true));
