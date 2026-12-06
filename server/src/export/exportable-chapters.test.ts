@@ -63,7 +63,16 @@ describe('exportableChapters (#3507)', () => {
       join(bookDir, '.audiobook', 'manuscript-edits.json'),
       JSON.stringify({ sentences: [], emptiedChapterIds: [2] }),
     );
-    expect(await ids(makeState())).toEqual([1, 3]);
+    expect(await ids(makeState({ castConfirmed: true }))).toEqual([1, 3]);
+  });
+
+  it('keeps a chapter the user emptied before Confirm (#5319): it is re-attributed, not skipped', async () => {
+    await seedTakes(MANUSCRIPT_ID, { 1: 'words', 3: 'words' });
+    writeFileSync(
+      join(bookDir, '.audiobook', 'manuscript-edits.json'),
+      JSON.stringify({ sentences: [], emptiedChapterIds: [2] }),
+    );
+    expect(await ids(makeState({ castConfirmed: false }))).toEqual([1, 2, 3]);
   });
 
   it('drops nothing when every chapter would be left out, so the export refuses them', async () => {

@@ -4691,7 +4691,8 @@ function liveBookDir(job: AnalysisJob): string | null {
    (#3435 O2: cast confirmed, or an authoritative persist since the cache was last cleared; a
    state.json that belongs to another manuscript counts as not confirmed) as `reached`, and as
    `emptied` the chapters the saved edits mark as emptied by the user (#5319), only when the edits
-   were copied: otherwise the mark does not speak for this cache. */
+   were copied and the book reached Confirm: otherwise the mark does not speak for this cache, and
+   before Confirm the chapter is re-attributed (its pending key survives the overlay copy). */
 async function copySavedEditsIntoCache(
   job: AnalysisJob,
   cache: AnalysisCache,
@@ -4713,10 +4714,12 @@ async function copySavedEditsIntoCache(
     });
     if (outcome === 'rebuilt') {
       cache.chapters = (await loadAnalysisCache(manuscriptId)).chapters;
-      try {
-        emptied = new Set(await readEmptiedChapterIds(loadDir));
-      } catch (e) {
-        console.error(`${logPrefix} read of the emptied-chapter mark failed`, e);
+      if (reached) {
+        try {
+          emptied = new Set(await readEmptiedChapterIds(loadDir));
+        } catch (e) {
+          console.error(`${logPrefix} read of the emptied-chapter mark failed`, e);
+        }
       }
     }
   }

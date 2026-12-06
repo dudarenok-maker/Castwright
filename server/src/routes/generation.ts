@@ -69,7 +69,7 @@ import {
   takeLandedDespiteFailure,
   type CommitAttempt,
 } from './take-commit.js';
-import { isNoTextChapter, loadAnalysisCache } from '../store/analysis-cache.js';
+import { isNoTextChapter, loadAnalysisCache, reachedConfirm } from '../store/analysis-cache.js';
 import { readEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import {
@@ -1584,12 +1584,15 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
   const analysis = await loadAnalysisCache(state.manuscriptId);
   /* #5319 — owner decision: a chapter the user emptied in the manuscript editor has no
      cache key, and is complete with no audio like a no-text chapter (#3507). A mark
-     that cannot be read is treated as none, so the chapter fails visibly instead. */
+     that cannot be read is treated as none, so the chapter fails visibly instead.
+     Before Confirm the mark does not speak: the chapter is re-attributed. */
   const emptiedIds = new Set(
-    await readEmptiedChapterIds(bookDir).catch((e) => {
-      console.error('[generation] read of the emptied-chapter mark failed', e);
-      return undefined;
-    }),
+    reachedConfirm(state, analysis)
+      ? await readEmptiedChapterIds(bookDir).catch((e) => {
+          console.error('[generation] read of the emptied-chapter mark failed', e);
+          return undefined;
+        })
+      : undefined,
   );
   const isNoText = (chapterId: number): boolean =>
     emptiedIds.has(chapterId) || isNoTextChapter(analysis, chapterId);

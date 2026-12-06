@@ -1994,14 +1994,19 @@ this archive commit); the PR link is the durable pointer to the merge.
   wrote it) does not count as the cast holding the bucket: a later main job reads it through the cache's `addedRows`,
   and the overlay's run-owned drop removes it. A bucket the run
   does give lines is added as before, and so is a line-less first-run fold bucket (R4). (2) One limit on emptied chapters:
-  before Confirm, a chapter the user emptied is still replayed from the cache on a resume (owner decision 2026-12-06,
-  #5319), by both jobs, because the before-Confirm copy removes no key. Past Confirm, a chapter the user emptied loses
+  the mark speaks only once the book has reached Confirm (owner decision 2026-12-06, #5319), and every reader of it
+  agrees: the main job's run-start copy, generation, the book-state GET and export. Before Confirm a chapter the user
+  emptied is still replayed from the cache on a resume, by both jobs, because the before-Confirm copy removes no key,
+  and a chapter of it that is pending (no current take) is re-attributed as before, not skipped; generation, the
+  book-state GET (`unattributedChapterIds`, `noTextChapterIds`) and export treat it as an unattributed chapter, as
+  `resumeRequired` already counts its missing key. Past Confirm, a chapter the user emptied loses
   its cache key in the overlay; the subset job keeps it empty because it attributes only its targets and its stitch
   skips the missing key, and the main job keeps it empty since #5319 (owner decision 2026-12-06) fixed it. The
   manuscript save records the chapter in `manuscript-edits.json` as `emptiedChapterIds`; the analysis persist and
   interim rolls, the character merge, and the chapter restructure and its journal replay (re-keyed by chapter uuid)
   carry the mark, and a chapter that has sentences again loses it. The main job skips a marked chapter that has no
-  current take, in its first pass and its pending-chapter pass, only when the run-start copy rebuilt the cache.
+  current take, in its first pass and its pending-chapter pass, only when the run-start copy rebuilt the cache and the
+  book had reached Confirm.
   Test: `#5232/#5319: a chapter the user emptied stays empty for a subset run and for a non-fresh whole-book run`
   (`server/src/routes/analysis.single-matcher.test.ts`). Re-analysing the emptied chapter itself brings its sentences
   back by design.

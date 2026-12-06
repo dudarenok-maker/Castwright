@@ -670,12 +670,16 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
       unattributed = unattributedChapterIds(cache, activeIds);
       noText = noTextChapterIds(cache, activeIds);
       /* #5319 — owner decision: a chapter the user emptied is complete with no audio,
-         like a no-text chapter: no analysis gap, no Re-analyse affordance. */
+         like a no-text chapter: no analysis gap, no Re-analyse affordance. Only once the
+         book has reached Confirm: before it the chapter is re-attributed, as
+         resumeRequired above already counts its missing key. */
       const emptiedActive = new Set(
-        await readEmptiedChapterIds(bookDir).catch((e) => {
-          console.error('[book-state] read of the emptied-chapter mark failed', e);
-          return undefined;
-        }),
+        reachedConfirm(state, cache)
+          ? await readEmptiedChapterIds(bookDir).catch((e) => {
+              console.error('[book-state] read of the emptied-chapter mark failed', e);
+              return undefined;
+            })
+          : undefined,
       );
       if (emptiedActive.size > 0) {
         unattributed = unattributed.filter((id) => !emptiedActive.has(id));

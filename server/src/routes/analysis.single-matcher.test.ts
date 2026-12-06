@@ -5883,6 +5883,20 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       expect(textsOf(b, 3)).toEqual([]);
     });
 
+    it('#5319: before Confirm, a pending chapter the user emptied is still re-attributed', async () => {
+      const b = await analysedUnconfirmed();
+      await emptyChapter(b, 3);
+      expect(rawEdits(b).emptiedChapterIds).toEqual([3]);
+      const cache = readCache(b.manuscriptId)!;
+      cache.pendingAttributionChapterIds = [...(cache.pendingAttributionChapterIds ?? []), 3];
+      await saveAnalysisCache(b.manuscriptId, cache);
+      const calls = phase1Calls();
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      expect(calls).toEqual([3]);
+      expect(textsOf(b, 3).length).toBeGreaterThan(0);
+      expect(readCache(b.manuscriptId)?.pendingAttributionChapterIds ?? []).not.toContain(3);
+    });
+
     it('#5232: before Confirm, a subset run keeps an edit to a chapter the cache holds', async () => {
       const b = await analysedUnconfirmed();
       await editChapter(b, 3, EDITED);
