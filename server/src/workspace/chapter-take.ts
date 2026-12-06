@@ -74,6 +74,7 @@ import {
   TAKE_SIDECAR_SUFFIXES,
   TAKE_STATE_FIELDS,
   TAKE_SUFFIXES,
+  bookJournalPath,
   chapterAudioExists,
   deriveTakeFields,
   findChapterAudio,
@@ -86,10 +87,12 @@ import {
   liveTakeParts,
   mintJournalId,
   mintTakeId,
+  parseBookJournalName,
   parseStagedName,
   parseTakeJournalName,
   previousAudioPath,
   previousPartPath,
+  relabelNamedSlugs,
   stagedPartPath,
   takeJournalPath,
   type ChapterAudioExt,
@@ -99,6 +102,7 @@ import {
   type TakeId,
   type TakeSegmentsView,
   type TakeSidecarPart,
+  type TakeSuffix,
 } from './take-fields.js';
 
 export * from './take-fields.js';
@@ -3908,8 +3912,6 @@ const isLiveStaged = (name: string): boolean => {
   return staged !== null && liveStaging.has(staged.takeId);
 };
 
-const bookJournalName = (jid: JournalId): string => `.take-journal.relabel.${jid}.json`;
-
 /** Every slug that may have something to sweep in `audio/`, whether or not
     `state.json` still lists it, under the caller's book-op. */
 export async function listSweepSlugs(handle: AnyBookHandle): Promise<string[]> {
@@ -3957,7 +3959,7 @@ async function quarantinableLeftovers(
     .map((n) => join(root, n));
   for (const name of listing.relabelTemp) {
     const [, owner, jid] = RELABEL_TEMP_NAME_RE.exec(name) ?? [];
-    if (owner === slug && !(await isPresent(join(root, bookJournalName(jid))))) {
+    if (owner === slug && !(await isPresent(bookJournalPath(root, jid)))) {
       paths.push(join(root, name));
     }
   }
@@ -4032,10 +4034,160 @@ export async function sweepSlug(
 }
 
 /* ------------------------------------------------------------------ *
- * reconcileBook: the book journals (§5.A "Ownership", R5-3, R6-3)
+ * The relabel book journal: the file layer (§5.A "Restructure")
+ *
+ * `.take-journal.relabel.<jid>.json` in `audio/`: the restructure's journalled
+ * slug relabel. Nothing writes or replays one yet.
  * ------------------------------------------------------------------ */
 
-const BOOK_JOURNAL_NAME_RE = /^\.take-journal\.relabel\.([a-z2-7]{16})\.json$/;
+/* In group order; the cursor names the LAST COMPLETED one. */
+const RELABEL_CURSORS = [
+  'planned',
+  'state-landed',
+  'stage',
+  'drop',
+  'clear-stale-previous',
+  'land',
+  'metadata',
+  'cleanup',
+] as const;
+
+export type RelabelCursor = (typeof RELABEL_CURSORS)[number];
+
+/** One take moving from `from`, through `temp`, to `to`. `takeId` and
+    `prevTakeId` are `null` for a take with no segments. */
+export interface RelabelStage {
+  from: string;
+  to: string;
+  /** `<from>.relabel-<jid>-<k>`, `k` this entry's index in `stage`. */
+  temp: string;
+  takeId: TakeId | null;
+  prevTakeId: TakeId | null;
+  /** The parts on disk at `from` when the journal is written. */
+  parts: TakeSuffix[];
+  newChapterId: number;
+  newChapterTitle: string;
+}
+
+export interface RelabelDrop {
+  slug: string;
+  parts: TakeSuffix[];
+  /** The slug had a previous take and no live one when the journal was written. */
+  onlyCopy: boolean;
+}
+
+export interface RelabelPartRef {
+  slug: string;
+  part: TakeSuffix;
+}
+
+export interface RelabelJournal {
+  op: 'relabel';
+  jid: JournalId;
+  cursor: RelabelCursor;
+  /** `manuscript-hints.json` as it was, its text verbatim; the rollback window's
+      only artifact, `null` once dropped. */
+  hintsPrior: { existed: true; content: string } | { existed: false; content: null } | null;
+  stage: RelabelStage[];
+  drop: RelabelDrop[];
+  clearStalePrevious: string[];
+  /** Indexes into `stage` that `land` has begun (R7-2). */
+  landing: number[];
+  lost: RelabelPartRef[];
+  unreadable: RelabelPartRef[];
+}
+
+const isTakeSuffixList = isListOf(isOneOf(TAKE_SUFFIXES));
+const isRelabelPartRef = hasShape({ slug: isFileName, part: isOneOf(TAKE_SUFFIXES) });
+
+const RELABEL_JOURNAL_SCHEMA: Record<keyof RelabelJournal, Check> = {
+  op: isOneOf(['relabel']),
+  jid: isTakeId,
+  cursor: isOneOf(RELABEL_CURSORS),
+  hintsPrior: (v) =>
+    v === null ||
+    (isObject(v) &&
+      ((v.existed === true && isString(v.content)) || (v.existed === false && v.content === null))),
+  stage: isListOf(
+    hasShape({
+      from: isFileName,
+      to: isFileName,
+      temp: isFileName,
+      takeId: isStringOrNull,
+      prevTakeId: isStringOrNull,
+      parts: isTakeSuffixList,
+      newChapterId: Number.isInteger,
+      newChapterTitle: isString,
+    }),
+  ),
+  drop: isListOf(hasShape({ slug: isFileName, parts: isTakeSuffixList, onlyCopy: isBoolean })),
+  clearStalePrevious: isListOf(isFileName),
+  landing: isListOf((k) => Number.isInteger(k) && (k as number) >= 0),
+  lost: isListOf(isRelabelPartRef),
+  unreadable: isListOf(isRelabelPartRef),
+};
+
+/* Why `value` is not a relabel journal, or `null` when it is one. */
+function relabelJournalSchemaError(value: unknown): string | null {
+  if (!isObject(value)) return 'not a JSON object';
+  const bad = Object.entries(RELABEL_JOURNAL_SCHEMA).find(([key, check]) => !check(value[key]));
+  if (bad) return `invalid or missing "${bad[0]}"`;
+  const { jid, stage, landing } = value as unknown as RelabelJournal;
+  if (stage.some((s, k) => s.temp !== `${s.from}.relabel-${jid}-${k}`)) return 'invalid "temp" in "stage"';
+  if (new Set(stage.map((s) => s.to)).size !== stage.length) return 'duplicate "to" in "stage"';
+  if (landing.some((k) => k >= stage.length)) return 'invalid "landing": no such "stage" index';
+  return null;
+}
+
+/** Atomically write (or rewrite, as each group completes) the book journal
+    `journal.jid` into `audioRoot`. It takes no lock: the restructure writes it
+    inside its state-json span. A journal that would read back as unparseable is
+    refused with nothing written. Returns the journal's path. */
+export async function writeRelabelJournal(audioRoot: string, journal: RelabelJournal): Promise<string> {
+  const invalid = relabelJournalSchemaError(journal);
+  if (invalid) throw new Error(`[take] refusing to write a relabel journal: ${invalid}`);
+  const path = bookJournalPath(audioRoot, journal.jid);
+  await writeJsonAtomic(path, journal);
+  return path;
+}
+
+export type RelabelJournalRead =
+  | { kind: 'ok'; journal: RelabelJournal }
+  | { kind: 'unparseable'; reason: string }
+  | { kind: 'missing' };
+
+/** Read one book journal. `unparseable` means the bytes do not parse, or they
+    parse and fail the schema, a file name that disagrees with `jid` included.
+    Every read error but "absent" propagates: such a journal is never
+    quarantined. */
+export async function readRelabelJournal(path: string): Promise<RelabelJournalRead> {
+  let raw: string;
+  try {
+    raw = await readFile(path, 'utf8');
+  } catch (err) {
+    if (!isMissing(err)) throw err;
+    return { kind: 'missing' };
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(raw.replace(/^\uFEFF/, ''));
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    return { kind: 'unparseable', reason: err.message };
+  }
+  const invalid = relabelJournalSchemaError(value);
+  if (invalid) return { kind: 'unparseable', reason: invalid };
+  const journal = value as RelabelJournal;
+  const named = parseBookJournalName(basename(path));
+  if (named && named !== journal.jid) {
+    return { kind: 'unparseable', reason: 'the file name disagrees with "jid"' };
+  }
+  return { kind: 'ok', journal };
+}
+
+/* ------------------------------------------------------------------ *
+ * reconcileBook: the book journals (§5.A "Ownership", R5-3, R6-3)
+ * ------------------------------------------------------------------ */
 
 /** What an entry point touches: the slugs it names, or the whole book (a
     restructure, backup restore, the bundle overwrite, a PUT that sends
@@ -4049,44 +4201,32 @@ export function bookJournalInScope(named: readonly string[], touches: BookTouche
 
 interface BookJournal {
   jid: JournalId;
+  journal: RelabelJournal;
   /** Every slug it lists. */
   slugs: readonly string[];
 }
 
-/* Why a book journal's bytes are no journal, or `null` when they are an object. */
-function bookJournalDamage(raw: string): string | null {
-  try {
-    return isObject(JSON.parse(raw.replace(/^\uFEFF/, ''))) ? null : 'not a JSON object';
-  } catch (err) {
-    if (!(err instanceof SyntaxError)) throw err;
-    return err.message;
-  }
-}
-
-/* The listing's book journals to replay. An unparseable one is quarantined here
-   with the temp names it was moving, whatever the entry point touches: it names
-   nothing and blocks nothing. A read that fails throws, and such a journal is
-   never quarantined. */
+/* The listing's book journals to replay. One that does not parse, or fails the
+   schema, is quarantined here with the temp names it was moving, whatever the
+   entry point touches: it names nothing and blocks nothing. A read that fails
+   throws, and such a journal is never quarantined. */
 async function readBookJournals(
   handle: AnyBookHandle,
   listing: TakeJournalListing,
 ): Promise<BookJournal[]> {
   const root = audioDir(handle.bookDir);
+  const found: BookJournal[] = [];
   for (const name of listing.otherJournals) {
-    const jid = BOOK_JOURNAL_NAME_RE.exec(name)?.[1];
+    const jid = parseBookJournalName(name);
     if (!jid) continue;
     const path = join(root, name);
-    let raw: string;
-    try {
-      raw = await readFile(path, 'utf8');
-    } catch (err) {
-      if (!isMissing(err)) throw err;
+    const read = await readRelabelJournal(path);
+    if (read.kind === 'missing') continue;
+    if (read.kind === 'ok') {
+      /* A journal that passed the schema has every slug readable. */
+      found.push({ jid, journal: read.journal, slugs: relabelNamedSlugs(read.journal)! });
       continue;
     }
-    const damage = bookJournalDamage(raw);
-    /* TODO(#4324): one that parses is Phase 4's relabel journal. Check its schema
-       (a failure is quarantined too) and return it. */
-    if (damage === null) continue;
     const moving: string[] = [];
     for (const temp of listing.relabelTemp) {
       if (RELABEL_TEMP_NAME_RE.exec(temp)?.[2] !== jid) continue;
@@ -4098,11 +4238,10 @@ async function readBookJournals(
       [path],
       moving,
       `${isoDateUtc()}-${jid}`,
-      `reconcile: unparseable book journal (${damage})`,
+      `reconcile: invalid book journal (${read.reason})`,
     );
   }
-  /* Phase 2 writes no book journal. */
-  return [];
+  return found;
 }
 
 /** The book journals' step of an entry point, before any `reconcileSlug`, under
@@ -4110,7 +4249,7 @@ async function readBookJournals(
     attempted only when it is in scope (`bookJournalInScope`).
 
     Throws a journal read's own error, and `TakeMoveStepError` when an
-    unparseable journal's files cannot be moved. */
+    unparseable or invalid journal's files cannot be moved. */
 export async function reconcileBook(
   handle: AnyBookHandle,
   listing: TakeJournalListing,

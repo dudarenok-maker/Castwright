@@ -290,6 +290,41 @@ export function parseTakeJournalName(name: string): { slug: string; jid: Journal
   return match ? { slug: match[1], jid: match[2] } : null;
 }
 
+const BOOK_JOURNAL_NAME_RE = /^\.take-journal\.relabel\.([a-z2-7]{16})\.json$/;
+
+/** `<audioRoot>/.take-journal.relabel.<jid>.json`, the book journal's name. */
+export function bookJournalPath(audioRoot: string, jid: JournalId): string {
+  return join(audioRoot, `.take-journal.relabel.${jid}.json`);
+}
+
+/** The journal id a book journal's file name carries, or `null` for any other
+    name. */
+export function parseBookJournalName(name: string): JournalId | null {
+  return BOOK_JOURNAL_NAME_RE.exec(name)?.[1] ?? null;
+}
+
+/** Every slug a relabel journal lists (each `from`, `to`, `drop` and
+    `clearStalePrevious`), or `null` when `value` is no relabel journal whose
+    slugs can all be read. Only those members are looked at: the full schema is
+    the module's (`readRelabelJournal`). */
+export function relabelNamedSlugs(value: unknown): string[] | null {
+  const journal = value as {
+    op?: unknown;
+    stage?: unknown;
+    drop?: unknown;
+    clearStalePrevious?: unknown;
+  } | null;
+  if (journal?.op !== 'relabel') return null;
+  const { stage, drop, clearStalePrevious } = journal;
+  if (!Array.isArray(stage) || !Array.isArray(drop) || !Array.isArray(clearStalePrevious)) return null;
+  const slugs: unknown[] = [
+    ...stage.flatMap((s: { from?: unknown; to?: unknown } | null) => [s?.from, s?.to]),
+    ...drop.map((d: { slug?: unknown } | null) => d?.slug),
+    ...clearStalePrevious,
+  ];
+  return slugs.every((slug): slug is string => typeof slug === 'string') ? slugs : null;
+}
+
 /** The scan heal's journal check (§4.4 "Why the skip is needed"): the slugs the
     journals in `audioRoot` name, or `'skip-book'` when that cannot be known - the
     directory cannot be listed, or a journal cannot be read, parsed or
@@ -313,21 +348,26 @@ export function journalNamedSlugs(audioRoot: string): Set<string> | 'skip-book' 
   for (const name of names) {
     /* A journal write's `.tmp-*` leftover is not a journal. */
     if (!name.includes('.take-journal.') || name.includes('.tmp-')) continue;
+    const bookJid = parseBookJournalName(name);
     const parsed = parseTakeJournalName(name);
-    /* TODO(#4324): a book journal (Phase 4's relabel) names every slug it lists
-       as a `from`, `to`, `drop` or `clearStalePrevious`; read those here. Until
-       then any name this cannot classify skips the whole book. */
-    if (!parsed) return 'skip-book';
+    if (!bookJid && !parsed) return 'skip-book';
     try {
       const raw = readFileSync(join(audioRoot, name), 'utf8');
       const journal = JSON.parse(raw.replace(/^\uFEFF/, '')) as {
+        jid?: unknown;
         chapter?: { slug?: unknown };
       } | null;
-      if (journal?.chapter?.slug !== parsed.slug) return 'skip-book';
+      if (parsed) {
+        if (journal?.chapter?.slug !== parsed.slug) return 'skip-book';
+        named.add(parsed.slug);
+      } else {
+        const slugs = journal?.jid === bookJid ? relabelNamedSlugs(journal) : null;
+        if (!slugs) return 'skip-book';
+        for (const slug of slugs) named.add(slug);
+      }
     } catch {
       return 'skip-book';
     }
-    named.add(parsed.slug);
   }
   return named;
 }

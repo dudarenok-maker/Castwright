@@ -12,6 +12,7 @@
    the real router. */
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
+import type { BookStateJson } from '../workspace/scan.js';
 import {
   rmSync,
   mkdirSync,
@@ -2787,6 +2788,32 @@ describe('book-state router — srv-35 stable chapter uuid (plan 190)', () => {
     expect(disk.chapters[0].uuid).toBe('uuid-aaa'); // preserved by id
     expect(disk.chapters[1].uuid).toBe('uuid-bbb');
     expect(disk.chapters[0].title).toBe('Renamed One'); // edit still applied
+  });
+
+  it('keeps relabelJid through a PUT that sends chapters, and through updateStateAtDir (#4324)', async () => {
+    const seeded = JSON.parse(readFileSync(stateFile(), 'utf8'));
+    writeFileSync(stateFile(), JSON.stringify({ ...seeded, relabelJid: 'qrstuvwxyz234567' }));
+    const relabelJid = () => (JSON.parse(readFileSync(stateFile(), 'utf8')) as BookStateJson).relabelJid;
+
+    const res = await request(app)
+      .put(`/api/books/${sBookId}/state`)
+      .set('Content-Type', 'application/json')
+      .send({
+        slice: 'state',
+        patch: {
+          chapters: [
+            { id: 1, title: 'Renamed One', slug: '01-chapter-1' },
+            { id: 2, title: 'Chapter 2', slug: '02-chapter-2' },
+          ],
+        },
+      });
+    expect(res.status).toBe(200);
+    expect(readStateDisk().chapters[0].title).toBe('Renamed One');
+    expect(relabelJid()).toBe('qrstuvwxyz234567');
+
+    const { updateStateAtDir } = await import('../workspace/book-state-update.js');
+    await expect(updateStateAtDir(sBookDir, (state) => ({ ...state, notes: 'touched' }))).resolves.toBe(true);
+    expect(relabelJid()).toBe('qrstuvwxyz234567');
   });
 
   it('PUT slice=state mints a uuid for a genuinely-new chapter', async () => {

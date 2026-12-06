@@ -490,6 +490,7 @@ describe('reconcileBook', () => {
   it.each([
     ['bytes that do not parse', '{ torn'],
     ['JSON that is not an object', '[1, 2]'],
+    ['an object that fails the schema', '{"phase":"stage"}'],
   ])('quarantines a book journal of %s with the temp names it was moving, in its own event folder', async (_l, body) => {
     const book = seedBook([SLUG, OTHER]);
     const moving = [`${SLUG}.relabel-${JID}-0.mp3`, `${OTHER}.relabel-${JID}-1.segments.json`];
@@ -507,15 +508,64 @@ describe('reconcileBook', () => {
     expect(has(book, unrelated)).toBe(true);
   });
 
-  it('leaves a book journal that parses to an object (its replay is Phase 4)', async () => {
+  /* One slug per group, so each is what brings the journal into scope. */
+  const validRelabel = () =>
+    JSON.stringify({
+      op: 'relabel',
+      jid: JID,
+      cursor: 'planned',
+      hintsPrior: null,
+      stage: [
+        {
+          from: SLUG,
+          to: 'ch-2',
+          temp: `${SLUG}.relabel-${JID}-0`,
+          takeId: null,
+          prevTakeId: null,
+          parts: ['mp3'],
+          newChapterId: 2,
+          newChapterTitle: 'Two',
+        },
+      ],
+      drop: [{ slug: 'ch-3', parts: [], onlyCopy: false }],
+      clearStalePrevious: ['ch-4'],
+      landing: [],
+      lost: [],
+      unreadable: [],
+    });
+
+  it('leaves a valid relabel journal and its temp file untouched (its replay is a later step)', async () => {
     const book = seedBook();
     put(book, `${SLUG}.relabel-${JID}-0.mp3`);
-    writeFileSync(join(book.audio, BOOK_JOURNAL), '{"phase":"stage"}');
+    writeFileSync(join(book.audio, BOOK_JOURNAL), validRelabel());
     const before = files(book);
 
     await reconcileBook(book);
 
     expect(files(book)).toEqual(before);
+  });
+
+  it.each([
+    ['from', SLUG],
+    ['to', 'ch-2'],
+    ['drop', 'ch-3'],
+    ['clearStalePrevious', 'ch-4'],
+  ])('a valid relabel journal is in scope for its %s slug', async (_group, slug) => {
+    const book = seedBook();
+    writeFileSync(join(book.audio, BOOK_JOURNAL), validRelabel());
+
+    await reconcileBook(book, [slug]);
+
+    expect(console.warn).toHaveBeenCalledWith(`[take] book journal ${JID} has no replay yet`);
+  });
+
+  it('a valid relabel journal is out of scope for a slug it does not list', async () => {
+    const book = seedBook();
+    writeFileSync(join(book.audio, BOOK_JOURNAL), validRelabel());
+
+    await reconcileBook(book, [OTHER]);
+
+    expect(console.warn).not.toHaveBeenCalled();
   });
 
   it('a book journal that cannot be read throws and stays where it is', async () => {
