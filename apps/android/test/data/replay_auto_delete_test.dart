@@ -380,10 +380,10 @@ void main() {
     expect(await tester.runAsync(() => lib.isBookFinished('D')), isFalse);
   });
 
-  // Fold, Android Auto starts another book, unfold: the remounted pane switches
-  // the player back to the active book with no user action, and must leave it
-  // finished (a release also POSTs finished:false, so a kept flag means no POST).
-  testWidgets('fold, Android Auto plays another book, unfold keeps a finished book finished',
+  // Fold, Android Auto starts another book, unfold: the remounted pane shows the
+  // active book but must not switch the player back to it (owner decision on
+  // #5393, option (b)), and must leave it finished and hidden.
+  testWidgets('fold, Android Auto plays another book, unfold keeps the car\'s book playing and D finished and hidden',
       (tester) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = const Size(1000, 800);
@@ -420,15 +420,115 @@ void main() {
     tester.view.physicalSize = const Size(1000, 800); // unfold
     await tester.pump();
     await settle();
-    expect(runtime.player.currentBookId, 'D');
+    expect(runtime.player.currentBookId, 'A');
+    expect(runtime.player.currentChapterUuid, 'A-u1');
+    expect(find.byKey(const Key('chapter-D-u1')), findsOneWidget);
 
     expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), {'D-u1'});
     expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
     final d = (await tester.runAsync(() => lib.listBooks()))!
         .firstWhere((b) => b.bookId == 'D');
-    // (The pane's pre-existing player switch runs markPlayed, which clears
-    // `hidden`; `finished` still keeps D off the Continue-listening shelf.)
+    // Owner decision on #5393 (option b): the remount does not activate D, so
+    // markPlayed never runs and `hidden` stays set alongside `finished`.
+    expect(d.hidden, isTrue);
     expect(d.finished, isTrue);
+  });
+
+  Widget shellFor(ActiveBook ab) => MaterialApp(
+        home: Scaffold(
+          body: AdaptiveLibraryShell(
+              runtime: runtime, activeBook: ab, libraryPane: const SizedBox()),
+        ),
+      );
+  Future<void> settleShell(WidgetTester tester) async {
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+  }
+
+  // (T2) A selection made in two-pane still activates its book.
+  testWidgets('a selection in two-pane activates its book', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1000, 800);
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await download('D');
+      await download('A');
+      await download('B');
+    });
+    final ab = ActiveBook();
+    await tester.pumpWidget(shellFor(ab));
+    await settleShell(tester);
+    ab.select('D', title: 'Book D');
+    await tester.pump();
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'D');
+    await tester.runAsync(
+        () => carPlay(runtime.player, lib, runtime.api)('A', 'A-u1'));
+    expect(runtime.player.currentBookId, 'A');
+    ab.select('B', title: 'Book B');
+    await tester.pump();
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'B');
+  });
+
+  // (T3) A selection made single-pane, then an unfold: no activation.
+  testWidgets('a selection made single-pane, then an unfold, leaves the car\'s book playing',
+      (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(600, 800);
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await download('D');
+      await download('A');
+    });
+    final ab = ActiveBook();
+    await tester.pumpWidget(shellFor(ab));
+    await settleShell(tester);
+    ab.select('D', title: 'Book D');
+    await tester.runAsync(() => runtime.activateBook('D', title: 'Book D'));
+    await tester.runAsync(
+        () => carPlay(runtime.player, lib, runtime.api)('A', 'A-u1'));
+    tester.view.physicalSize = const Size(1000, 800); // unfold
+    await tester.pump();
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'A');
+    expect(find.byKey(const Key('chapter-D-u1')), findsOneWidget);
+  });
+
+  // (T4) After a crossing, a new selection activates, including a return to
+  // the crossed book.
+  testWidgets('after a crossing, a new selection activates, including a return to the crossed book',
+      (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1000, 800);
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await download('D');
+      await download('A');
+      await download('B');
+    });
+    final ab = ActiveBook()..select('D', title: 'Book D');
+    await tester.pumpWidget(shellFor(ab));
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'D');
+    tester.view.physicalSize = const Size(600, 800); // fold
+    await tester.pump();
+    await settleShell(tester);
+    await tester.runAsync(
+        () => carPlay(runtime.player, lib, runtime.api)('A', 'A-u1'));
+    tester.view.physicalSize = const Size(1000, 800); // unfold
+    await tester.pump();
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'A');
+    ab.select('B', title: 'Book B');
+    await tester.pump();
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'B');
+    ab.select('D', title: 'Book D');
+    await tester.pump();
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'D');
   });
 
   // The pane keeps the ticks it read at mount; a release in place must refresh them.
