@@ -1134,9 +1134,8 @@ describe('book-state router — POST /chapters/:chapterId/exclude', () => {
 
       expect(res.status).toBe(409);
       expect(res.body).toEqual({
-        error: 'take_repair_pending',
         code: 'take_repair_pending',
-        message:
+        error:
           "Some of this chapter's audio files could not be moved into place. Close any other program using the book's folder, and check free disk space and the folder's permissions, then try again.",
       });
       expect(readFileSync(statePath(), 'utf8')).toBe(before);
@@ -1156,9 +1155,8 @@ describe('book-state router — POST /chapters/:chapterId/exclude', () => {
 
       expect(res.status).toBe(409);
       expect(res.body).toEqual({
-        error: 'take_repair_pending',
         code: 'take_repair_pending',
-        message:
+        error:
           "Some of this chapter's audio files could not be moved into place. Close any other program using the book's folder, and check free disk space and the folder's permissions, then try again.",
       });
       expect(readFileSync(statePath(), 'utf8')).toBe(before);

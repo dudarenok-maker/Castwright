@@ -2469,10 +2469,7 @@ bookStateRouter.post(
             if (onDisk?.excluded) propagate();
             const { status, sentence } = takeEntryRefusalOf(err);
             return status === 409
-              ? {
-                  status,
-                  body: { error: 'take_repair_pending', code: 'take_repair_pending', message: sentence },
-                }
+              ? { status, body: { error: sentence, code: 'take_repair_pending' } }
               : { status, body: { error: sentence } };
           }
           const fresh = await freshChapter();
@@ -2491,10 +2488,7 @@ bookStateRouter.post(
                it again would read it as a record step and answer the generic 500. */
             const { status, sentence } = err instanceof TakeEntryRefusal ? err : takeEntryRefusalOf(err);
             return status === 409
-              ? {
-                  status,
-                  body: { error: 'take_repair_pending', code: 'take_repair_pending', message: sentence },
-                }
+              ? { status, body: { error: sentence, code: 'take_repair_pending' } }
               : { status, body: { error: sentence } };
           }
           /* #3700 — the toggle is applied to a fresh read inside the state-json

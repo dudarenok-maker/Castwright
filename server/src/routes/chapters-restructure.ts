@@ -626,10 +626,10 @@ async function settleRestructureSlugs(
   return { pairing: planned.pairing, settled: { plan, reads } };
 }
 
-/** The route's answer for a refused step 0. */
+/** The route's answer for a refused step 0. `error` is the sentence (the app shows it as is); `code` is the machine name. */
 function takeRefusalResponse(err: TakeEntryRefusal): { status: number; body: unknown } {
   return err.status === 409
-    ? { status: 409, body: { error: 'take_repair_pending', code: 'take_repair_pending', message: err.sentence } }
+    ? { status: 409, body: { error: err.sentence, code: 'take_repair_pending' } }
     : { status: 500, body: { error: err.sentence } };
 }
 

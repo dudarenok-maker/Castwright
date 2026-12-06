@@ -3433,7 +3433,8 @@ describe('the restructure settles its slugs first, with the presence test as an 
     takeHooks.faultSlug = '01-chapter-one';
     const refused = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
     expect(refused.status).toBe(409);
-    expect(refused.body).toMatchObject({ error: 'take_repair_pending', code: 'take_repair_pending' });
+    expect(refused.body.code).toBe('take_repair_pending');
+    expect(refused.body.error).not.toBe('take_repair_pending');
     /* The resolve's own backfill stamps state on every request; a second refusal changes nothing more. */
     const stateBefore = readFileSync(statePath(), 'utf8');
     const audioBefore = readdirSync(audioRoot).sort();
@@ -3456,8 +3457,9 @@ describe('the restructure settles its slugs first, with the presence test as an 
     const refused = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
     expect(refused.status).toBe(409);
     expect(refused.body.code).toBe('take_repair_pending');
-    expect(refused.body.message).toContain("this book's");
-    expect(refused.body.message).not.toContain("this chapter's");
+    /* The app shows `error` (api.ts reads only it), so the sentence is there, not the code. */
+    expect(refused.body.error).toContain("this book's");
+    expect(refused.body.error).not.toContain("this chapter's");
   });
 
   it('(c3) a book journal replay that lands a take changes the plan; step 0 plans against the settled disk, not the 500', async () => {
