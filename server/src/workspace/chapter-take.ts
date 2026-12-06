@@ -26,7 +26,7 @@
 
 import { spawn } from 'node:child_process';
 import { mkdir, open, readFile, readdir, stat, unlink } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import {
   engineBreakdownFromSnapshots,
@@ -450,10 +450,15 @@ export async function quarantineToOrphaned(
   } catch (err) {
     if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err;
   }
-  try {
-    await mkdir(eventDir);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err;
+  /* One level at a time: a drop's `<eventFolder>/foreign` (R11-3) is nested. */
+  let dir = orphaned;
+  for (const segment of eventFolder.split('/')) {
+    dir = join(dir, segment);
+    try {
+      await mkdir(dir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err;
+    }
   }
   for (const t of targets) {
     await renameWithRetry(t.from, t.to);
@@ -640,8 +645,8 @@ export async function migrateSlugFiles(handle: AnyBookHandle, slug: string): Pro
  * `<slug>.take-journal.<jid>.json` in `audio/`. The per-slug journals are
  * `commit`, `replace` (the bundle overwrite: the commit's shape with both
  * local takes discarded), `restore` (Reject, restore-unrecorded and R3-5's
- * promotion) and `accept`. Any other `op` fails the schema, as does a phase
- * of another op.
+ * promotion), `accept` and `drop` (excluding a chapter). Any other `op` fails
+ * the schema, as does a phase of another op.
  * ------------------------------------------------------------------ */
 
 const TAKE_JOURNAL_OPS = ['commit', 'replace'] as const;
@@ -665,6 +670,10 @@ export type RestoreTakeJournalPhase = (typeof RESTORE_JOURNAL_PHASES)[number];
 const ACCEPT_JOURNAL_PHASES = ['discard-prev', 'installed', 'record', 'cleanup'] as const;
 
 export type AcceptTakeJournalPhase = (typeof ACCEPT_JOURNAL_PHASES)[number];
+
+const DROP_JOURNAL_PHASES = ['discard', 'installed', 'state', 'dropEntry', 'cleanup'] as const;
+
+export type DropTakeJournalPhase = (typeof DROP_JOURNAL_PHASES)[number];
 
 const TAKE_JOURNAL_ROLES = ['live', 'previous', 'staged'] as const;
 
@@ -782,9 +791,31 @@ export interface AcceptTakeJournal {
   undoDone?: TakeJournalUndoStep[];
 }
 
+/** The journal of excluding a chapter (§5.A "Exclude"; OD6, F16, E18): both
+    takes are discarded, except an only copy, which is quarantined. `phase`
+    names the next step owed: `discard` (moves owed), `installed` (every move
+    landed: the commit point, R11-1), `state` (the one `state.json` write),
+    `dropEntry` (the pending entry drop), `cleanup`. */
+export interface DropTakeJournal {
+  op: 'drop';
+  /** The id in the journal's file name. */
+  jid: JournalId;
+  phase: DropTakeJournalPhase;
+  chapter: { id: number; slug: string; uuid?: string };
+  /** `<iso-date>-<jid>`, recorded when the journal is written (R11-2): the
+      folder under `audio/.orphaned/` that replay uses, whatever the date then. */
+  eventFolder: string;
+  /** The slug had no live audio and a previous take: the previous parts go to
+      the event folder, not to the discard set (F16). */
+  onlyCopy: boolean;
+  parts: Record<'live' | 'previous', TakeJournalPart[]>;
+  lost: TakeJournalLostPart[];
+  undoDone?: TakeJournalUndoStep[];
+}
+
 /** Every per-slug journal, discriminated on `op`. `TakeJournal` is the
     `commit` and `replace` member. */
-export type AnyTakeJournal = TakeJournal | RestoreTakeJournal | AcceptTakeJournal;
+export type AnyTakeJournal = TakeJournal | RestoreTakeJournal | AcceptTakeJournal | DropTakeJournal;
 
 /* Whether `journal` has the commit's shape. Exhaustive: a new `op` does not
    compile until it is placed here. */
@@ -795,6 +826,7 @@ function isCommitShaped(journal: AnyTakeJournal): journal is TakeJournal {
       return true;
     case 'restore':
     case 'accept':
+    case 'drop':
       return false;
   }
 }
@@ -913,11 +945,28 @@ const ACCEPT_JOURNAL_SCHEMA: Record<keyof AcceptTakeJournal, Check> = {
   undoDone: isUndoDone,
 };
 
+/* `<iso-date>-<jid>` (R11-2): the date half here; that the id is the journal's
+   own is checked across members in `takeJournalSchemaError`. */
+const isDropEventFolder: Check = (v) => isFileName(v) && /^\d{4}-\d{2}-\d{2}-/.test(v as string);
+
+const DROP_JOURNAL_SCHEMA: Record<keyof DropTakeJournal, Check> = {
+  op: isOneOf(['drop']),
+  jid: isTakeId,
+  phase: isOneOf(DROP_JOURNAL_PHASES),
+  chapter: isJournalChapter,
+  eventFolder: isDropEventFolder,
+  onlyCopy: isBoolean,
+  parts: hasShape({ live: isListOf(isJournalPart), previous: isListOf(isJournalPart) }),
+  lost: isListOf(isLostPart),
+  undoDone: isUndoDone,
+};
+
 const TAKE_JOURNAL_SCHEMAS: Record<AnyTakeJournal['op'], Record<string, Check>> = {
   commit: COMMIT_JOURNAL_SCHEMA,
   replace: COMMIT_JOURNAL_SCHEMA,
   restore: RESTORE_JOURNAL_SCHEMA,
   accept: ACCEPT_JOURNAL_SCHEMA,
+  drop: DROP_JOURNAL_SCHEMA,
 };
 
 /* Why `value` is not a take journal, or `null` when it is one. */
@@ -927,7 +976,11 @@ function takeJournalSchemaError(value: unknown): string | null {
   if (typeof op !== 'string' || !Object.hasOwn(TAKE_JOURNAL_SCHEMAS, op)) return 'invalid or missing "op"';
   const schema = TAKE_JOURNAL_SCHEMAS[op as AnyTakeJournal['op']];
   const bad = Object.entries(schema).find(([key, check]) => !check(value[key]));
-  return bad ? `invalid or missing "${bad[0]}"` : null;
+  if (bad) return `invalid or missing "${bad[0]}"`;
+  if (op === 'drop' && (value.eventFolder as string).slice('YYYY-MM-DD-'.length) !== value.jid) {
+    return 'invalid or missing "eventFolder"';
+  }
+  return null;
 }
 
 /** Atomically write (or rewrite, at each phase) `slug`'s journal
@@ -2876,14 +2929,17 @@ export type PartRow =
   | 'absent';
 
 /* R9-1: a name only this journal creates. Every other name is a slug name, which
-   a sync client or Explorer can refill. Phase 4's drop journal adds its
-   only-copy target under `.orphaned/`. */
+   a sync client or Explorer can refill. A drop journal adds its only-copy
+   target, a file directly in its recorded event folder under `.orphaned/`. */
 function isJournalUnique(path: string, journal: AnyTakeJournal): boolean {
   const name = basename(path);
   const { slug } = journal.chapter;
   return (
     name.startsWith(discardPrefix(slug, journal.jid)) ||
-    (isCommitShaped(journal) && name.startsWith(`${slug}.next-${journal.newTakeId}.`))
+    (isCommitShaped(journal) && name.startsWith(`${slug}.next-${journal.newTakeId}.`)) ||
+    (journal.op === 'drop' &&
+      basename(dirname(path)) === journal.eventFolder &&
+      basename(dirname(dirname(path))) === '.orphaned')
   );
 }
 
@@ -2957,7 +3013,8 @@ interface PartRun {
   handle: AnyBookHandle;
   journal: AnyTakeJournal;
   sleep: (ms: number) => Promise<void>;
-  /** `<iso-date>-<jid>`, one per step. */
+  /** Where this step quarantines: `<iso-date>-<jid>`, one per step; for a drop
+      journal, `foreign/` inside its recorded folder (R11-3). */
   eventFolder: string;
   lost: LostPart[];
   quarantined: string[];
@@ -3112,7 +3169,8 @@ export async function applyPartMoves(
     handle,
     journal,
     sleep: opts.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
-    eventFolder: `${isoDateUtc()}-${journal.jid}`,
+    eventFolder:
+      journal.op === 'drop' ? `${journal.eventFolder}/foreign` : `${isoDateUtc()}-${journal.jid}`,
     lost: [],
     quarantined: [],
   };
@@ -3133,7 +3191,7 @@ export async function applyPartMoves(
  * `installed` on it rolls forward. No replay installs forward (R10-1). A
  * restore (and promotion) journal rolls back at `discard-live` and forward from
  * `promote`; an accept journal rolls back at `discard-prev` and forward from
- * `installed` (E18).
+ * `installed`, and a drop journal at `discard` and from `installed` (E18).
  * ------------------------------------------------------------------ */
 
 /** What one replay of a slug did. `gone`: no file of the journal that was in
@@ -3518,6 +3576,109 @@ async function replayAccept(
   return forwardOutcome(gone, parked);
 }
 
+/* Where a drop moves `part` (§5.A "Exclude", the `discard` row): the discard
+   set, or, for the previous take when it is the only copy (OD6, F16), the event
+   folder the journal RECORDED, never one dated today (R11-2). */
+function dropTargetPath(
+  root: string,
+  journal: DropTakeJournal,
+  take: 'live' | 'previous',
+  part: TakePartRef,
+): string {
+  const { slug } = journal.chapter;
+  if (take === 'previous' && journal.onlyCopy) {
+    return join(root, '.orphaned', journal.eventFolder, basename(slugPartPath(root, slug, take, part)));
+  }
+  return discardPath(root, slug, journal.jid, take === 'live' ? 'live' : 'prev', partSuffix(part));
+}
+
+/* The drop journal's `discard` row of the phase table (E18): every part moves
+   back to its slug name, each take's audio last, and a foreign copy found there
+   goes to `<eventFolder>/foreign/` (R11-3). Then the journal goes, under `book`
+   (R7-1). The chapter is not excluded and its take fields are unchanged. */
+async function rollBackDrop(
+  handle: AnyBookHandle,
+  journal: DropTakeJournal,
+  journalPath: string,
+): Promise<ReplayOutcome> {
+  const root = audioDir(handle.bookDir);
+  const { slug } = journal.chapter;
+  const moves = (['live', 'previous'] as const).flatMap((take) =>
+    audioLast(journal.parts[take]).map(
+      (part): PartMove => ({
+        ...part,
+        take,
+        /* One side of every move is journal-unique, so no id is ever compared. */
+        takeId: null,
+        from: dropTargetPath(root, journal, take, part),
+        to: slugPartPath(root, slug, take, part),
+      }),
+    ),
+  );
+  await undoStep(handle, journal, moves);
+  await unlinkTakeJournal(handle, journalPath);
+  return { result: 'rolled-back', gone: true };
+}
+
+/* The drop journal's `state` row: "the one `state.json` write that sets
+   `excluded: true` and clears `TAKE_STATE_FIELDS`". A chapter the state no
+   longer holds has nothing to write. */
+async function excludeDroppedChapter(handle: AnyBookHandle, slug: string): Promise<void> {
+  await updateHandleState(handle, (state) => {
+    const idx = state.chapters.findIndex((c) => c.slug === slug);
+    if (idx < 0) return null;
+    const chapter: Record<string, unknown> = { ...state.chapters[idx], excluded: true };
+    for (const field of TAKE_STATE_FIELDS) delete chapter[field];
+    const chapters = state.chapters.slice();
+    chapters[idx] = chapter as unknown as (typeof chapters)[number];
+    return { ...state, chapters, updatedAt: new Date().toISOString() };
+  });
+}
+
+/* A drop journal (§5.A "Exclude"; E18, R11-1). Back at `discard`; from
+   `installed` on, forward: the `state.json` write, the pending entry drop
+   (whatever its stamps, OD6), then clean up, which leaves the only copy in
+   `.orphaned/`. Every step runs and a failure is parked: the discard set still
+   goes, and the journal stays at the first step owed. */
+/* Lock order: book-op -> book -> state-json (the state write); book-op -> revisions (the entry drop); never nested. */
+async function replayDrop(
+  handle: AnyBookHandle,
+  journal: DropTakeJournal,
+  journalPath: string,
+): Promise<ReplayOutcome> {
+  if (journal.phase === 'discard') return rollBackDrop(handle, journal, journalPath);
+  const { slug } = journal.chapter;
+  const parked: unknown[] = [];
+  const park = parker(slug, parked);
+  let recorded = true;
+  if (journal.phase === 'installed' || journal.phase === 'state') {
+    try {
+      await excludeDroppedChapter(handle, slug);
+      journal.phase = 'dropEntry';
+      await writeTakeJournal(handle, slug, journal);
+    } catch (err) {
+      park(err);
+      recorded = false;
+    }
+  }
+  if (journal.phase !== 'cleanup') {
+    try {
+      /* The list leaves this chapter out, so the store does not screen its entry
+         against the chapter's stamps: the state write has just cleared
+         `audioRenderedAt`, and a stamped entry screened against that reads as
+         stale, is left out of the loaded file and so is never removed. */
+      const chapters = await chapterRefs(handle.bookDir, journal.chapter);
+      const others = chapters.filter((c) => c.id !== journal.chapter.id);
+      await dropPendingForChapter(handle.bookDir, others, journal.chapter.id);
+    } catch (err) {
+      park(err);
+      recorded = false;
+    }
+  }
+  const gone = await cleanUpJournal(handle, journal, journalPath, recorded, park);
+  return forwardOutcome(gone, parked);
+}
+
 /* A commit or `replace` journal: back before `installed`, forward from it. */
 async function replayCommit(
   handle: AnyBookHandle,
@@ -3572,6 +3733,8 @@ export async function replaySlugJournals(
       return replayRestore(handle, journal, path);
     case 'accept':
       return replayAccept(handle, journal, path);
+    case 'drop':
+      return replayDrop(handle, journal, path);
   }
 }
 
@@ -3995,7 +4158,8 @@ export async function runWithRecordStepBudget<T, S, H extends AnyBookHandle = Bo
 /** E12's list as widened by E14: past every move, so the next commit's own
     stamp, record and cleanup dominate what the journal still owes. A commit or
     `replace` journal at `installed` or later, a restore or promotion journal at
-    `stamp` or later, and nothing else. */
+    `stamp` or later, and nothing else. A drop journal never is: the next commit
+    does not exclude the chapter, so it dominates nothing the drop owes. */
 export function isSupersedable(journal: AnyTakeJournal): journal is TakeJournal | RestoreTakeJournal {
   switch (journal.op) {
     case 'commit':
@@ -4004,6 +4168,7 @@ export function isSupersedable(journal: AnyTakeJournal): journal is TakeJournal 
     case 'restore':
       return journal.phase === 'stamp' || journal.phase === 'cleanup';
     case 'accept':
+    case 'drop':
       return false;
   }
 }
