@@ -162,7 +162,7 @@ reachedConfirm(state, cache) := state.castConfirmed === true || cache.confirmRea
 | Reader | Uses |
 |---|---|
 | Main replay (`:5262-5276`) | `hasCurrentTake`; replays `[]` takes too (today it needs `cached.length > 0`, `:5270`) |
-| Subset `result` gate (S14) | `hasCurrentTake` over every non-excluded chapter outside `toRun` |
+| Subset `result` gate (S14) | `hasCurrentTake` over every non-excluded chapter outside `toRun`, except a chapter whose record is `attribution-ungrounded` (#5197), which never holds the book back from Confirm |
 | Library (`scan.ts:789-816`) | status `analysing` iff `!hasUsableCast` or (`!reachedConfirm` and `!analysisCompleteFor(...)`). This replaces the own-key count, which today demotes even a confirmed book (`:815` runs before the `castConfirmed` branches) |
 | Book-state GET (`book-state.ts:321-326`, payload `:637`) | `stage1Ready`; `resumeRequired = !reachedConfirm && stage1Ready && !analysisCompleteFor(...)`; `unattributedChapterIds` (non-excluded chapters without a current take; amended after PR #3505 gate pass 1: for a book that has reached Confirm, a chapter whose sentences are in `manuscript-edits.json` is omitted, pending included, unless it has a failure record) (§3.4) |
 
@@ -182,7 +182,7 @@ reachedConfirm(state, cache) := state.castConfirmed === true || cache.confirmRea
 
 **Stitching never includes a pending take.**
 - **Main (M8d):** after both pools join (`:5882`) and before the stitch (`:5906-5909`), the main run re-attributes, against the final roster, every non-excluded chapter still in P. This is needed because M8c can fire inside a run that goes on to reach `result`: a chapter dispatched before Phase 0b while its re-cast (M15) was still queued is attributed against the rolling roster and put in P; its re-cast then succeeds and M4 clears the cast record, so nothing else in the run would re-attribute it, and the stitch would include its pending take (`sentencesByChapter` holds it). The pass runs those chapters sequentially through the same body (dispatched on the final roster, so M8 removes them from P); a throw there is M10.
-- **Subset:** the gate refuses to stitch while any chapter lacks a current take (S14), except on a book past Confirm (O2), where no chapter can be pending: M1/S0 need stage1 absent and M8c needs a rolling roster.
+- **Subset:** the gate refuses to stitch while any chapter lacks a current take (S14; a chapter whose record is `attribution-ungrounded` never holds the book back from Confirm, #5197), except on a book past Confirm (O2), where no chapter can be pending: M1/S0 need stage1 absent and M8c needs a rolling roster.
 - So `attribution_drift` never counts a stale take.
 
 **How each case heals:**
@@ -364,7 +364,7 @@ The subset makes three separate decisions:
 | S12 | Post-loop overflow (`:7759`) | none | — | terminal |
 | S13 | Abort | none | — | `aborted` |
 | S14a | Aborted after the loop (a Pause landed after the last chapter; today the persist is skipped by `!isAborted()`, `:7989`, but `result` is still sent, `:8249`) | — | no persist | `endJob(error aborted)` (A18) |
-| S14 | Result gate (before the stitch, `:7763`). **On a book past Confirm (`reachedConfirm`, read at load) the gate always passes (O2)**: the targets' takes persist and `result` is sent even while another chapter lacks a current take; that chapter stays a Generate-view row with Re-analyse | — | **Every other chapter current (or the book is past Confirm):** stitch, full persist (`:7989-8237`), `takesPersisted = true`, `result` (`:8249`), then delete a `subset`-kind `analysis-state.json`. **Otherwise:** no fold, no authoritative cast.json, state.json, provenance or cast-id-history write, no final folded edits | `result`, or `endJob(error resume_required)`: "<titles> re-analysed. <missing titles> still need attribution — resume the analysis to finish the book." |
+| S14 | Result gate (before the stitch, `:7763`). **On a book past Confirm (`reachedConfirm`, read at load) the gate always passes (O2)**: the targets' takes persist and `result` is sent even while another chapter lacks a current take; that chapter stays a Generate-view row with Re-analyse. A chapter whose record is `attribution-ungrounded` (#5197) never holds the book back from Confirm | — | **Every other chapter current (or the book is past Confirm):** stitch, full persist (`:7989-8237`), `takesPersisted = true`, `result` (`:8249`), then delete a `subset`-kind `analysis-state.json`. **Otherwise:** no fold, no authoritative cast.json, state.json, provenance or cast-id-history write, no final folded edits | `result`, or `endJob(error resume_required)`: "<titles> re-analysed. <missing titles> still need attribution — resume the analysis to finish the book." |
 
 **What S14 does not undo.** These writes landed earlier in the run and stay; they are the same partial-progress writes a main run makes: the interim cast.json overlay (`:7334-7360`); the per-chapter edits roll (`:7727-7737`); the cache. The next authoritative persist supersedes them. Until then the library reads "analysing" (`takesPersisted` false), so the book cannot be generated from them through the normal flow.
 
