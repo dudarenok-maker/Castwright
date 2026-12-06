@@ -313,8 +313,10 @@ export const analysisStreamMiddleware: Middleware = (store) => {
       /* #5270 — the live roster, so it follows the run on every view.
          - Double delivery is intended: the view keeps its own handler (this
            stream only opens on the first tick, so the view must not depend on
-           it), and replaceLiveRoster replaces by id and overlays survivors, so
-           the same frame applied twice yields the same slice. The two streams
+           it). Both writers (see the last bullet) are idempotent per frame:
+           replaceLiveRoster replaces by id and overlays survivors, and
+           mergeCharacters with fromAnalysis merges by id, so the same frame
+           applied twice yields the same slice. The two streams
            are separate connections: one may lag by a frame, so the slice can
            briefly show the older roster before settling on the latest.
          - Stale-run guard is handle identity: closeHandle() (pause, halt,
