@@ -723,6 +723,34 @@ describe('commit step 0 - supersedes restore and promotion journals (E12)', () =
   });
 });
 
+/* ---- a drop journal is off the list (E12; E14 widens only the overwrite) ---- */
+
+describe('commit step 0 - never supersedes a drop journal (E12, #4324)', () => {
+  it('a commit over a drop journal stuck on its state write installs nothing, and the drop still excludes', async () => {
+    const book = seedBook();
+    /* Only a write that excludes the chapter fails: a superseding commit's own
+       stamp would go through. */
+    faults.rename = (from, to) =>
+      isStateJson(to) && /"excluded":\s*true/.test(readFileSync(from, 'utf8')) ? fsError('EACCES') : undefined;
+    await expect(inSpan(book, (h) => take.dropAllTakes(h, SLUG, CHAPTER_ID))).rejects.toMatchObject({
+      code: 'EACCES',
+    });
+    const [journal] = anyJournals(book);
+    expect(journal).toMatchObject({ op: 'drop', phase: 'installed' });
+    const staged = await stage(book);
+
+    expect(await commit(book, staged)).toMatchObject({ outcome: 'record-step-failed', err: { code: 'EACCES' } });
+
+    expect(anyJournals(book).map((j) => j.jid)).toEqual([journal.jid]);
+    expect(names(book, `${SLUG}.mp3`)).toEqual([]);
+
+    disarm();
+    await reconcile(book);
+    expect(chapterState(book).excluded).toBe(true);
+    expect(names(book, '.take-journal.')).toEqual([]);
+  });
+});
+
 /* ---- the only copy (owner decision 2026-12-05, PR #5220) -------------------- */
 
 describe('commit step 4 - never discards the only remaining copy of a chapter audio', () => {

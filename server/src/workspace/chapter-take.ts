@@ -4277,41 +4277,64 @@ export function isSupersedable(journal: AnyTakeJournal): journal is TakeJournal 
   }
 }
 
+/* E14: a drop journal past its moves, which a bundle overwrite, and nothing
+   else, may supersede. Its swap of `state.json` decides `excluded`, and its
+   `replace` journal owes the entry drop. */
+function isSupersedableDrop(journal: AnyTakeJournal): journal is DropTakeJournal {
+  return journal.op === 'drop' && journal.phase !== 'discard';
+}
+
 /* What the superseding journal records for `journal`: the chain it had itself
    superseded, oldest first (R9-3), then `journal` with the discards it still
    owes. A commit or `replace` journal still at `installed` owes its entry drop,
-   as does a promotion still at `stamp` (R6-8). */
+   as does a promotion still at `stamp` (R6-8) and a drop before `cleanup`. A
+   drop's only copy in `.orphaned/` is not a discard and stays. */
 async function absorbJournal(
   root: string,
-  journal: TakeJournal | RestoreTakeJournal,
+  journal: TakeJournal | RestoreTakeJournal | DropTakeJournal,
 ): Promise<TakeJournalSuperseded[]> {
   const owed = await pathsStartingWith(root, discardPrefix(journal.chapter.slug, journal.jid));
   const chain = isCommitShaped(journal) ? journal.supersedes : [];
   const dropEntry =
     journal.op === 'restore'
       ? journal.promotion && journal.phase === 'stamp'
-      : journal.phase === 'installed';
+      : journal.op === 'drop'
+        ? journal.phase !== 'cleanup'
+        : journal.phase === 'installed';
   return [...chain, { jid: journal.jid, discards: owed.map((p) => basename(p)), dropEntry }];
+}
+
+/* The journal in charge of `slug` as it is on disk; `null` for none, or for a
+   conflict. */
+async function journalInCharge(handle: AnyBookHandle, slug: string): Promise<AnyTakeJournal | null> {
+  const left = (await listTakeJournals(handle)).journals.get(slug) ?? [];
+  const claiming = journalsInCharge((await readSlugJournals(left)).found);
+  return claiming.length === 1 ? claiming[0].journal : null;
 }
 
 /* Replay `slug`'s leftover journals until the slug settles (R10-3): a rolled-back
    superseding journal makes the ones it named leftovers again, so each replay is
    followed by a fresh listing. Answers what the caller's journal supersedes:
    nothing, or the journal in charge whose replay failed on a record step, with
-   its chain. Throws what blocks the slug. */
-async function settleSlugJournals(handle: AnyBookHandle, slug: string): Promise<TakeJournalSuperseded[]> {
+   its chain. Throws what blocks the slug. `supersedeDrop` is the bundle
+   overwrite's (E14): a drop journal past its moves may then be answered too. */
+async function settleSlugJournals(
+  handle: AnyBookHandle,
+  slug: string,
+  opts: { supersedeDrop?: boolean } = {},
+): Promise<TakeJournalSuperseded[]> {
   for (;;) {
     const listing = await listTakeJournals(handle);
     if (!listing.journals.has(slug)) return [];
     const replayed = await replaySlugJournals(handle, slug, listing);
     if (replayed.result !== 'parked' || replayed.gone) continue;
     /* From disk: the replay may have moved the journal on to `cleanup`. */
-    const left = (await listTakeJournals(handle)).journals.get(slug) ?? [];
-    const claiming = journalsInCharge((await readSlugJournals(left)).found);
+    const journal = await journalInCharge(handle, slug);
     /* None, or a conflict: the next replay settles or throws it. */
-    if (claiming.length !== 1) continue;
-    const [{ journal }] = claiming;
-    if (classifyReplayFailure(replayed.error) !== 'record' || !isSupersedable(journal)) throw replayed.error;
+    if (!journal) continue;
+    const supersedable =
+      isSupersedable(journal) || (opts.supersedeDrop === true && isSupersedableDrop(journal));
+    if (classifyReplayFailure(replayed.error) !== 'record' || !supersedable) throw replayed.error;
     console.warn(`[take] ${slug}: superseding take journal ${journal.jid}, whose replay failed:`, replayed.error);
     return absorbJournal(audioDir(handle.bookDir), journal);
   }
@@ -4392,7 +4415,7 @@ export function listBundleTakes(
     slug. */
 export async function settleCarriedSlug(handle: AnyBookHandle, slug: string): Promise<void> {
   assertHeld(handle, 'settleCarriedSlug');
-  await settleSlugJournals(handle, slug);
+  await settleSlugJournals(handle, slug, { supersedeDrop: true });
 }
 
 /* Install one bundle take as the slug's whole take. */
@@ -4400,9 +4423,15 @@ async function replaceTake(handle: AnyBookHandle, bundle: BundleTake): Promise<v
   const { chapter } = bundle;
   const { slug } = chapter;
   const root = audioDir(handle.bookDir);
-  /* As commit step 0 does: a leftover that still fails on a record step is
-     superseded by this journal. */
-  const supersedes = await settleSlugJournals(handle, slug);
+  /* A drop journal still here outlived the swap (E14) and is not replayed: its
+     write would exclude the bundle's chapter. Anything else as commit step 0
+     does: a leftover that still fails on a record step is superseded by this
+     journal. */
+  const carried = await journalInCharge(handle, slug);
+  const supersedes =
+    carried && isSupersedableDrop(carried)
+      ? await absorbJournal(root, carried)
+      : await settleSlugJournals(handle, slug);
 
   const partOf = (suffix: StagedSuffix) => bundle.parts.find((p) => p.suffix === suffix);
   const segmentsPart = partOf(TAKE_SIDECAR_SUFFIXES.segments);
