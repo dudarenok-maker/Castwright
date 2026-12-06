@@ -72,7 +72,10 @@ export interface PreviewRegenCtx {
       so OD29's drop applies to it afterwards, and it is the only entry
       the preview opens; an older undecided entry for the chapter is not
       the owed one. An older server sends no id: `detailsPending` then
-      never clears and the preview is kept (owner ruling (b)). */
+      never clears and the preview is kept (owner ruling (b)). #5396: a
+      `recorded` completion carries `owedEntryId` too (the entry it just
+      recorded, no `detailsPending`), so rule 3 drops the preview only when
+      that entry vanishes, not when an older open entry is swapped out. */
   completed?: { reviewOutcome?: ReviewOutcome; stubFallback: boolean; detailsPending?: boolean; owedEntryId?: string };
 }
 

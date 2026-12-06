@@ -74,6 +74,8 @@ describe('mock renders record pending (plan 286)', () => {
     stop();
     expect(ticks.find((t) => t.type === 'chapter_complete')).toMatchObject({ chapterId: 1, reviewChapter: true, reviewOutcome: 'recorded' });
     expect(getMockRevisions('cc').pending).toHaveLength(1);
+    // #5396: the recorded frame names the entry it recorded
+    expect(ticks.find((t) => t.type === 'chapter_complete')).toHaveProperty('revisionId', getMockRevisions('cc').pending[0].id);
   });
 
   it('a first render (no audio yet) records nothing but still stamps reviewChapter', async () => {
@@ -83,6 +85,7 @@ describe('mock renders record pending (plan 286)', () => {
     await vi.advanceTimersByTimeAsync(1300);
     stop();
     expect(ticks.find((t) => t.type === 'chapter_complete')).toMatchObject({ reviewChapter: true, reviewOutcome: 'none' });
+    expect(ticks.find((t) => t.type === 'chapter_complete')).not.toHaveProperty('revisionId');
     expect(getMockRevisions('cc').pending).toEqual([]);
   });
 
@@ -96,6 +99,7 @@ describe('mock renders record pending (plan 286)', () => {
     const done = ticks.find((t) => t.type === 'chapter_complete');
     expect(done).not.toHaveProperty('reviewChapter');
     expect(done).toMatchObject({ reviewOutcome: 'none' }); // the server's answer for review:null (Task 27)
+    expect(done).not.toHaveProperty('revisionId');
     expect(getMockRevisions('cc').pending).toEqual([]);
   });
 

@@ -672,6 +672,60 @@ describe('plan 286 — previewChapterComplete', () => {
     expect(getChapterAudioPreviousMock).not.toHaveBeenCalled();
     expect(toasts(store).filter((m) => m === 'This preview was resolved elsewhere')).toHaveLength(1);
   });
+  /* #5396 — a live `chapter_complete` carries the recorded entry's id; the preview keeps it as its own. */
+  describe('#5396 — a recorded chapter_complete names the preview\'s own entry', () => {
+    const OWN = 'revision:3:1700';
+    const OLDER = 'revision:3:1500';
+    const SERVER = (id: string) => ({ kind: 'server', revisionId: id, chapterId: 3 });
+    function endRecorded(getRunner: () => StreamRunner, frame: Record<string, unknown> = { reviewOutcome: 'recorded', revisionId: OWN }) {
+      getRunner().open('b1', 'kokoro-v1', { chapterIds: [3], force: true }, { chapterId: 3, review: { characterId: 'marlow' } as never });
+      const onTick = (streamGenerationMock.mock.calls.at(-1)![0] as { onTick: (ev: unknown) => void }).onTick;
+      onTick({ type: 'chapter_complete', chapterId: 3, reviewChapter: true, progress: 1, ...frame });
+    }
+    const swapped = (rev: number, ...ids: string[]) => ({ ...empty(), rev, pending: ids.map((id) => ({ ...recorded(id).pending[0], origin: 'server' as const })) });
+    it('(a) the frame\'s revisionId is stored as the owed entry, with no detailsPending', async () => {
+      const { store, getRunner } = makeStore(); seedPreview(store);
+      pollRevisionsMock.mockResolvedValue(recorded(OWN));
+      endRecorded(getRunner);
+      expect(store.getState().ui.previewRegen?.completed).toEqual({ reviewOutcome: 'recorded', stubFallback: true, owedEntryId: OWN });
+    });
+    it("a 'none' frame with no id stores no owed entry", async () => {
+      const { store, getRunner } = makeStore(); seedPreview(store);
+      getChapterAudioPreviousMock.mockResolvedValue(null);
+      endRecorded(getRunner, { reviewOutcome: 'none' });
+      expect(store.getState().ui.previewRegen?.completed).toEqual({ reviewOutcome: 'none', stubFallback: true });
+    });
+    it('(b) an older entry open in the player swapped for the preview\'s own keeps the preview, no toast', async () => {
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded(OLDER), rev: 1 } as never));
+      store.dispatch(uiSlice.actions.setOpenRevision(SERVER(OLDER) as never));
+      pollRevisionsMock.mockResolvedValue(swapped(2, OWN));
+      endRecorded(getRunner);
+      store.dispatch(revisionsSlice.actions.applyPoll(swapped(2, OWN)));
+      await tick();
+      expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
+      expect(toasts(store)).not.toContain('This preview was resolved elsewhere');
+    });
+    it('(c) the preview\'s own entry leaving the cache while open drops the preview with one toast', async () => {
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded(OWN), rev: 1 } as never));
+      pollRevisionsMock.mockResolvedValue(recorded(OWN));
+      endRecorded(getRunner);
+      store.dispatch(uiSlice.actions.setOpenRevision(SERVER(OWN) as never));
+      store.dispatch(revisionsSlice.actions.applyPoll(swapped(3)));
+      await vi.waitFor(() => expect(store.getState().ui.previewRegen).toBeNull());
+      expect(toasts(store).filter((m) => m === 'This preview was resolved elsewhere')).toHaveLength(1);
+    });
+    it('(d) OD23 kept: a doubly-failed refetch still opens the stub', async () => {
+      vi.useFakeTimers();
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      pollRevisionsMock.mockRejectedValueOnce(new Error('x')).mockRejectedValueOnce(new Error('y'));
+      getChapterAudioPreviousMock.mockResolvedValueOnce(null);
+      endRecorded(getRunner);
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.waitFor(() => expect(store.getState().ui.openRevision).toEqual({ kind: 'preview-stub' }));
+    });
+  });
   /* #5034 — the real runner ends the preview chapter on a take_details_pending frame. The server
      names the owed entry on it (`revisionId`) and sends it after the record step failed, so the entry
      may already exist (a replay or the commit recorded it before the frame) or may never be written.

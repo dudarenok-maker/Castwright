@@ -314,7 +314,7 @@ export function generationStreamMiddleware(getRunner: () => StreamRunner): Middl
              revision-player-middleware clears the flag when the active cache holds it, and openPreview
              opens only it. Nothing is read at the frame: the entry may already exist (the replay or the
              commit recorded it before the frame), and it is found whenever the book's cache next has it. */
-          dispatch(uiActions.setPreviewRegen({ ...preview!, completed: { reviewOutcome, stubFallback: onBook, ...(detailsPending ? { detailsPending: true, ...(owedEntryId ? { owedEntryId } : {}) } : {}) } }));
+          dispatch(uiActions.setPreviewRegen({ ...preview!, completed: { reviewOutcome, stubFallback: onBook, ...(detailsPending ? { detailsPending: true } : {}), ...(owedEntryId ? { owedEntryId } : {}) } }));
         }
         /* #5034 -- a details-pending end opens nothing on arrival until the entry exists, so "ready" would
            mislead; the server's own sentence already told the user. */
