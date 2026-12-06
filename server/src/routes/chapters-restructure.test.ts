@@ -69,6 +69,7 @@ vi.mock('../workspace/revisions-store.js', async (importOriginal) => {
 const takeHooks = vi.hoisted(() => ({
   faultSlug: null as string | null,
   faultBook: false,
+  beforeBook: null as null | (() => void),
   afterEnsure: null as null | (() => void),
   reconcileCalls: [] as Array<{ slug: string; promote: boolean | undefined; promoted: boolean }>,
 }));
@@ -85,6 +86,9 @@ vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
     },
     reconcileBook: async (...args: Parameters<typeof real.reconcileBook>) => {
       if (takeHooks.faultBook) throw new real.TakeMoveStepError('book', new Error('EPERM'));
+      const hook = takeHooks.beforeBook;
+      takeHooks.beforeBook = null;
+      hook?.();
       return real.reconcileBook(...args);
     },
     ensureTakeIdentity: async (...args: Parameters<typeof real.ensureTakeIdentity>) => {
@@ -3380,6 +3384,7 @@ describe('the restructure settles its slugs first, with the presence test as an 
   beforeEach(() => {
     takeHooks.faultSlug = null;
     takeHooks.faultBook = false;
+    takeHooks.beforeBook = null;
     takeHooks.afterEnsure = null;
     takeHooks.reconcileCalls.length = 0;
   });
@@ -3453,6 +3458,16 @@ describe('the restructure settles its slugs first, with the presence test as an 
     expect(refused.body.code).toBe('take_repair_pending');
     expect(refused.body.message).toContain("this book's");
     expect(refused.body.message).not.toContain("this chapter's");
+  });
+
+  it('(c3) a book journal replay that lands a take changes the plan; step 0 plans against the settled disk, not the 500', async () => {
+    stripStamps();
+    // Chapter 3 has no take at plan time; a book journal's replay lands one at its slug.
+    takeHooks.beforeBook = () => seedAudio('03-chapter-three');
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [3, 1, 2] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(existsSync(join(audioRoot, '01-chapter-three.mp3'))).toBe(true);
+    expect(existsSync(join(audioRoot, '03-chapter-three.mp3'))).toBe(false);
   });
 
   it('(d) a title refresh landing between step 0 and the closure answers the fixed 500 and writes nothing', async () => {

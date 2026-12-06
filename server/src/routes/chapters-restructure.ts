@@ -522,7 +522,7 @@ async function settleRestructureSlugs(
   opKind: 'restructure' | 'exclude',
 ): Promise<Step0Outcome> {
   const { bookDir } = book;
-  const planned = await withBookLock(book.bookId, async (): Promise<Step0Outcome & { plan?: SlugPlan }> => {
+  const buildPlan = () => withBookLock(book.bookId, async (): Promise<Step0Outcome & { plan?: SlugPlan }> => {
     const none: Step0Outcome = { pairing: undefined, settled: null };
     /* The pairing check below reads the edits file an interrupted restructure's journal rewrites
        (#4227), so the replay precedes it here as it does in the closure (a no-op there). */
@@ -579,16 +579,21 @@ async function settleRestructureSlugs(
       return unplanned;
     }
   });
-  const { plan } = planned;
-  if (!plan) return { pairing: planned.pairing, settled: null };
-  const planSlugs = [...new Set([...plan.from, ...plan.to, ...plan.drop, ...plan.clearStalePrevious])].sort();
-  const dropSlugs = new Set(plan.drop);
+  const first = await buildPlan();
+  if (!first.plan) return { pairing: first.pairing, settled: null };
   try {
     await reconcileBook(book, await listTakeJournals(book), { touches: 'book-wide' });
   } catch (err) {
     console.warn('[chapters-restructure] the book journals could not be settled:', err);
     throw takeEntryRefusalOf(err, { bookWide: true });
   }
+  /* A replayed journal can change the R8-7 presence set (a landed take, a restored drop), and the
+     closure plans against the settled disk: plan again, or one request trips the plan-changed 500. */
+  const planned = await buildPlan();
+  const { plan } = planned;
+  if (!plan) return { pairing: planned.pairing, settled: null };
+  const planSlugs = [...new Set([...plan.from, ...plan.to, ...plan.drop, ...plan.clearStalePrevious])].sort();
+  const dropSlugs = new Set(plan.drop);
   for (const slug of planSlugs) {
     await reconcileSlugForEntry(book, slug, { promote: !dropSlugs.has(slug) });
   }
