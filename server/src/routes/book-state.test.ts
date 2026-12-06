@@ -1143,6 +1143,27 @@ describe('book-state router — POST /chapters/:chapterId/exclude', () => {
       expect(existsSync(join(audioRoot(), `${SLUG}.m4a`))).toBe(true);
     });
 
+    it('an include answers 409 take_repair_pending, not a generic 500, for a journal stuck on a move step', async () => {
+      seedTake(liveTake());
+      writeFileSync(join(audioRoot(), '.take-journal.relabel.aaaaaaaaaaaaaaaa.json'), `{ ${SLUG}`);
+      takeFaults.holdBookJournal = true;
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const before = readFileSync(statePath(), 'utf8');
+
+      const res = await request(app)
+        .post(`/api/books/${bookId}/chapters/1/exclude`)
+        .send({ excluded: false });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        error: 'take_repair_pending',
+        code: 'take_repair_pending',
+        message:
+          "Some of this chapter's audio files could not be moved into place. Close any other program using the book's folder, and check free disk space and the folder's permissions, then try again.",
+      });
+      expect(readFileSync(statePath(), 'utf8')).toBe(before);
+    });
+
     it('an include settles a drop journal left at installed, so a later replay cannot re-exclude the chapter', async () => {
       seedTake({});
       const JID = 'jjjjjjjjjjjjjjjj';

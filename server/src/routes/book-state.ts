@@ -127,7 +127,7 @@ import {
   livePartPath,
   reconcileBook,
 } from '../workspace/chapter-take.js';
-import { reconcileBookForEntry, reconcileSlugForEntry, takeEntryRefusalOf } from './take-entry-refusal.js';
+import { TakeEntryRefusal, reconcileBookForEntry, reconcileSlugForEntry, takeEntryRefusalOf } from './take-entry-refusal.js';
 import {
   putManuscript,
   getManuscript,
@@ -2487,7 +2487,9 @@ bookStateRouter.post(
             await reconcileBookForEntry(book, current.slug);
             await reconcileSlugForEntry(book, current.slug, { migrate: false });
           } catch (err) {
-            const { status, sentence } = takeEntryRefusalOf(err);
+            /* The helpers already throw a classified `TakeEntryRefusal`; classifying
+               it again would read it as a record step and answer the generic 500. */
+            const { status, sentence } = err instanceof TakeEntryRefusal ? err : takeEntryRefusalOf(err);
             return status === 409
               ? {
                   status,
