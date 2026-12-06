@@ -36,6 +36,13 @@ describe('honouredEmptiedChapterIds', () => {
     expect((await honouredEmptiedChapterIds({ castConfirmed: false }, cache(), bookDir)).size).toBe(0);
   });
 
+  it('answers nothing while the saved edits predate the chapter list: the mark names other chapters', async () => {
+    await writeEdits({ emptiedChapterIds: [3] });
+    const state = { castConfirmed: true, sentencesPredateChapters: true };
+    expect((await honouredEmptiedChapterIds(state, cache(), bookDir)).size).toBe(0);
+    expect((await honouredEmptiedChapterIds({ sentencesPredateChapters: true }, cache(true), bookDir)).size).toBe(0);
+  });
+
   it('answers nothing, after telling onError, for a malformed mark', async () => {
     await writeEdits({ emptiedChapterIds: 'three' });
     const errors: unknown[] = [];

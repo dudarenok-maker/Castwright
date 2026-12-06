@@ -139,6 +139,20 @@ describe('book-state router — emptiedChapterIds on manuscript save (#5319)', (
     expect(readFileSync(editsPath).equals(before)).toBe(true);
   });
 
+  it('(g) the GET does not honour the mark while the saved edits predate the chapter list', async () => {
+    await emptyChapter3();
+    const statePath = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE, '.audiobook', 'state.json');
+    const original = readFileSync(statePath, 'utf8');
+    writeFileSync(statePath, JSON.stringify({ ...JSON.parse(original), sentencesPredateChapters: true }));
+    try {
+      const res = await request(app).get(`/api/books/${bookId}/state`);
+      expect(res.status).toBe(200);
+      expect(res.body.analysis.noTextChapterIds).toEqual([]);
+    } finally {
+      writeFileSync(statePath, original);
+    }
+  });
+
   it('(f) the mark does not make the client revision stale', async () => {
     // A client never carries the mark, so no write can be refused over it;
     // what a revision field would break is the token a save hands back: it is

@@ -75,6 +75,15 @@ describe('exportableChapters (#3507)', () => {
     expect(await ids(makeState({ castConfirmed: false }))).toEqual([1, 2, 3]);
   });
 
+  it('keeps a chapter the mark names while the saved edits predate the chapter list (#5319)', async () => {
+    await seedTakes(MANUSCRIPT_ID, { 1: 'words', 3: 'words' });
+    writeFileSync(
+      join(bookDir, '.audiobook', 'manuscript-edits.json'),
+      JSON.stringify({ sentences: [], emptiedChapterIds: [2] }),
+    );
+    expect(await ids(makeState({ castConfirmed: true, sentencesPredateChapters: true }))).toEqual([1, 2, 3]);
+  });
+
   it('drops nothing when every chapter would be left out, so the export refuses them', async () => {
     await seedTakes(MANUSCRIPT_ID, { 2: 'empty', 3: 'empty' });
     const state = makeState({

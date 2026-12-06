@@ -1790,6 +1790,24 @@ describe('POST /api/books/:bookId/generation — [] takes (plan 287)', () => {
     }
   });
 
+  it('does not skip a marked chapter while the saved edits predate the chapter list (#5319)', async () => {
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const original = fsModule.readFileSync(statePath, 'utf8');
+    fsModule.writeFileSync(
+      statePath,
+      JSON.stringify({ ...JSON.parse(original), sentencesPredateChapters: true }),
+    );
+    try {
+      await cacheModule.saveAnalysisCache(MANUSCRIPT_ID, { chapters: { 2: WORLD } });
+      fsModule.writeFileSync(editsPath, JSON.stringify({ sentences: WORLD, emptiedChapterIds: [1] }));
+      expect(await chapterOneFailure()).toBe(
+        'No sentences available for this chapter — analysis cache is incomplete.',
+      );
+    } finally {
+      fsModule.writeFileSync(statePath, original);
+    }
+  });
+
   it('a [] take with a record fails with "Speaker attribution found no lines in this chapter. Re-analyse it, or exclude it."', async () => {
     await cacheModule.saveAnalysisCache(MANUSCRIPT_ID, {
       chapters: { 1: [], 2: WORLD },

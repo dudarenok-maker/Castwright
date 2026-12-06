@@ -16,16 +16,19 @@ export async function readEmptiedChapterIds(bookDir: string): Promise<number[] |
 }
 
 /** The mark, once it speaks: only a book that has reached Confirm honours it (before
- *  that the chapter is re-attributed). One gate for every reader -- generation, the
- *  GET, the export and the library scan -- so they cannot drift. A mark that cannot be
- *  read is none, after `onError` is told. */
+ *  that the chapter is re-attributed), and not while the saved edits predate the chapter
+ *  list (`sentencesPredateChapters`: the mark's ids are keyed to the older list, so they
+ *  would name whatever chapter now holds them -- the same refusal the cache refresh
+ *  makes). One gate for every reader -- generation, the GET, the export and the library
+ *  scan -- so they cannot drift. A mark that cannot be read is none, after `onError` is
+ *  told. */
 export async function honouredEmptiedChapterIds(
-  state: { castConfirmed?: boolean } | null | undefined,
+  state: { castConfirmed?: boolean; sentencesPredateChapters?: boolean } | null | undefined,
   cache: AnalysisCache,
   bookDir: string,
   onError?: (e: unknown) => void,
 ): Promise<Set<number>> {
-  if (!reachedConfirm(state, cache)) return new Set();
+  if (!reachedConfirm(state, cache) || state?.sentencesPredateChapters === true) return new Set();
   return new Set(
     await readEmptiedChapterIds(bookDir).catch((e) => {
       onError?.(e);
