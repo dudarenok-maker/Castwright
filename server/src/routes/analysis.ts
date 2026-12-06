@@ -8393,6 +8393,17 @@ async function runMainAnalyzerJobBody(
         /* #5197 — a skipped ungrounded chapter is not what the run ends on, so
            it must not choose the model a later terminal failure names. */
         if (!(e instanceof UngroundedAttributionError)) job.failingPhase ??= 1;
+        /* #5197 — a take thrown on the rolling roster while the chapter's cast
+           record stands (M8c) would leave it with no take, and `recordFailedChapter`
+           keeps the cast record over this one, which Phase 0a's re-cast then clears.
+           Put it in P so M8d re-attributes it on the final roster. */
+        if (
+          e instanceof UngroundedAttributionError &&
+          dispatchedOnFinalRoster.get(i) === false &&
+          cache.failedChapterErrors?.[String(failedId)]?.phase === 'cast'
+        ) {
+          setPendingAttribution(cache, failedId, true);
+        }
         const classified = classifyAnalysisFailure(e, phase1AnalyzerLabel, {
           chapter: { id: failedId, title: recordRef.chapterHints[i].title },
         });
