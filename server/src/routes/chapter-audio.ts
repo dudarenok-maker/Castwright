@@ -39,7 +39,8 @@ import { existsSync } from 'node:fs';
 import { audioDir } from '../workspace/paths.js';
 import { readJson } from '../workspace/state-io.js';
 import { findBookByBookId } from '../workspace/scan.js';
-import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
+import { BOOK_GONE, bookJobKinds, withBookOp } from '../workspace/book-op-lock.js';
+import { busySentence } from '../workspace/busy-sentence.js';
 import {
   findChapterAudio,
   findPreviousAudio,
@@ -432,9 +433,12 @@ chapterAudioRouter.post(
     /* #3711 — lock order: book-op -> revisions. The pending check and the audio
        step run in the folder resolved under the lock, even with a rename queued
        behind. */
-    let outcome: 'restored' | 'none' | 'not-found' | 'has-revision' | 'revisions-unreadable';
+    let outcome: 'restored' | 'none' | 'not-found' | 'has-revision' | 'revisions-unreadable' | 'exporting';
     try {
       const done = await withBookOp(req.params.bookId, async (located) => {
+        /* OD7 (#4324) — an export reads the live audio this restore replaces.
+           Export jobs register under book-op, held here, so none can slip in. */
+        if (bookJobKinds(req.params.bookId).includes('export')) return 'exporting' as const;
         const chapter = located.state.chapters.find((c) => c.id === chapterId);
         if (!chapter) return 'not-found' as const;
         try {
@@ -466,6 +470,9 @@ chapterAudioRouter.post(
         return res.status(500).json({ error: 'lock_contention', message: LOCK_CONTENTION_REQUEST_ERROR });
       }
       return res.status(500).json({ error: 'restore_failed', message: "Couldn't restore the earlier take — try Reject again." });
+    }
+    if (outcome === 'exporting') {
+      return res.status(409).json({ error: 'book_busy', code: 'book_busy', message: busySentence(['export'], 'restore-take') });
     }
     if (outcome === 'not-found') return res.status(404).json({ error: 'not_found', message: 'Chapter audio not found.' });
     if (outcome === 'has-revision') {

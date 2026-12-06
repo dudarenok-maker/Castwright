@@ -6547,10 +6547,12 @@ export interface components {
              *     `not_found`, `revision_not_found`, `chapter_busy`,
              *     `no_previous_audio`, `has_revision`, `live_audio_missing`,
              *     `revision_gone`, `lock_contention`, `restore_failed`, `moved`
-             *     (410, legacy routes only), `take_repair_pending` — or, on an
+             *     (410, legacy routes only), `take_repair_pending`, `book_busy` — or, on an
              *     unexpected 500, the curated failure message.
              */
             error: string;
+            /** @description Repeats `error` on `book_busy` and on the `take_repair_pending` of Accept and Reject. */
+            code?: string;
             message?: string;
             state?: components["schemas"]["RevisionsState"];
         };
@@ -11675,7 +11677,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `chapter_busy`, `has_revision`, or `take_repair_pending` (#4320: a pending chapter-take journal has audio files that cannot be moved into place; `message` says what to do). */
+            /** @description `chapter_busy`, `has_revision`, `book_busy` (OD7, #4324: an export is running for the book; `code` is `book_busy` too and `message` says to wait; nothing was restored), or `take_repair_pending` (#4320: a pending chapter-take journal has audio files that cannot be moved into place; `message` says what to do). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12739,7 +12741,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `chapter_busy`, `no_previous_audio` or `revision_gone`; the body carries the current state. Also `take_repair_pending` (#4320, no state): a pending chapter-take journal has audio files that cannot be moved into place; nothing was restored. */
+            /** @description `chapter_busy`, `book_busy` (OD7, #4324: an export is running for the book; `code` is `book_busy` too and `message` says to wait; nothing was restored), `no_previous_audio` or `revision_gone`; the body carries the current state. Also `take_repair_pending` (#4320, no state): a pending chapter-take journal has audio files that cannot be moved into place; nothing was restored. */
             409: {
                 headers: {
                     [name: string]: unknown;

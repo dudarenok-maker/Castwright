@@ -9,7 +9,8 @@
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
-import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
+import { BOOK_GONE, bookJobKinds, withBookOp } from '../workspace/book-op-lock.js';
+import { busySentence } from '../workspace/busy-sentence.js';
 import { acceptTake, rejectTake } from '../workspace/chapter-take.js';
 import { TakeEntryRefusal, reconcileSlugForEntry } from './take-entry-refusal.js';
 import {
@@ -114,6 +115,16 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/reject', async (req: Requ
         return res.status(409).json({
           error: 'chapter_busy',
           message: 'This chapter is busy — try again when it finishes.',
+          state: toRevisionsState(bookId, begin.file),
+        });
+      }
+      /* OD7 (#4324) — an export reads the live audio this restore replaces.
+         Export jobs register under book-op, held here, so none can slip in. */
+      if (bookJobKinds(bookId).includes('export')) {
+        return res.status(409).json({
+          error: 'book_busy',
+          code: 'book_busy',
+          message: busySentence(['export'], 'restore-take'),
           state: toRevisionsState(bookId, begin.file),
         });
       }
