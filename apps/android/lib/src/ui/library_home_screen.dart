@@ -215,7 +215,16 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
   /// here only updates [ActiveBook] and, in single-pane/medium, pushes [PlayerScreen].
   /// Not gating on `activateBook` means the two-pane detail pane appears immediately
   /// (with its loading spinner) instead of after a possibly-slow server reconcile.
-  void _onSelect(String bookId, String title) {
+  ///
+  /// Selecting the book that is already loaded runs no activation, so a finished
+  /// one is released here, before the pane reads its ticks (#5110). A pane that
+  /// merely mounts (rotating, unfolding) never releases.
+  Future<void> _onSelect(String bookId, String title) async {
+    final rt = widget.runtime;
+    if (rt.player.currentBookId == bookId) {
+      await releaseBookIfFinished(rt.library, rt.api, bookId);
+      if (!mounted) return;
+    }
     _activeBook.select(bookId, title: title);
     final twoPane = libraryLayoutFor(
             windowSizeClassFor(MediaQuery.of(context).size.width)) ==

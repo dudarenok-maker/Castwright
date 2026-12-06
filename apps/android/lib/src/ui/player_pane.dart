@@ -96,9 +96,12 @@ class _PlayerPaneState extends State<PlayerPane> {
       // DELTA 2 — self-activate (idempotent) so a directly-constructed pane
       // (compact host, or a widget test) still opens its book; activateBook
       // owns ensureDetail/pull-resume/markPlayed/openBook-or-switchBook.
-      // Also runs for the already-loaded book: runActivateBook then only
-      // releases a finished one (a replay of it), nothing else.
-      await rt.activateBook(bookId, title: widget.title);
+      // A pane also mounts with no user action (rotating or unfolding across
+      // the two-pane breakpoint), so the loaded book is left alone here: its
+      // release is the library's selection (#5110).
+      if (rt.player.currentBookId != bookId) {
+        await rt.activateBook(bookId, title: widget.title);
+      }
       // ensureDetail is idempotent and the view load needs it regardless of
       // whether activateBook already ran it above.
       await rt.sync.ensureDetail(bookId);
@@ -185,7 +188,11 @@ class _PlayerPaneState extends State<PlayerPane> {
     final rt = widget.runtime!;
     // The pane is already open (no new _prepare) and a one-chapter book emits
     // no backward replay signal, so a tap on a finished book releases it here.
-    await releaseBookIfFinished(rt.library, rt.api, widget.bookId!);
+    // Only when the player still holds this pane's book: playChapter does
+    // nothing for a chapter of another book (Android Auto may have moved on).
+    if (rt.player.currentBookId == widget.bookId) {
+      await releaseBookIfFinished(rt.library, rt.api, widget.bookId!);
+    }
     await rt.player.playChapter(uuid);
     // _playing follows playingStream; no optimistic flip.
     _ensureCurrentPeaks();

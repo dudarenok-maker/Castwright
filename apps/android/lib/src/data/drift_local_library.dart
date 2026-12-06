@@ -310,11 +310,15 @@ class DriftLocalLibrary implements LocalLibrary, PlaybackStore, ThumbnailStore {
   }
 
   /// Mark a whole book finished: tick every chapter and drop it from the shelf.
-  /// Reversible — markPlayed (replay) clears `hidden`.
+  /// Reversible — markPlayed (replay) clears `hidden`. Also sets the book's own
+  /// `finished`, so a book with no chapter rows (its download removed, then
+  /// streamed to the end) still reads as finished before the next pull (#5110).
   Future<void> markBookFinished(String bookId) async {
     await (_db.update(_db.chapters)..where((c) => c.bookId.equals(bookId)))
         .write(const ChaptersCompanion(finished: Value(true)));
     await setBookHidden(bookId, true);
+    await (_db.update(_db.books)..where((b) => b.bookId.equals(bookId)))
+        .write(const BooksCompanion(finished: Value(true)));
   }
 
   Future<void> setChapterFinished(String uuid, bool finished) async {

@@ -473,9 +473,8 @@ void main() {
           author: 'A',
           series: '',
           seriesPosition: null);
-      // markBookFinished sets hidden=true but NOT finished (the local-finish
-      // signal that precedes any server pull). isBookFinished must treat hidden
-      // as a finished state.
+      // markBookFinished sets hidden=true and finished=true (the local finish
+      // that precedes any server pull).
       await lib.recordChapterMeta(
           bookId: 'b1',
           uuid: 'u1',
@@ -487,10 +486,20 @@ void main() {
       final b = (await lib.listBooks()).single;
       expect(b.hidden, isTrue,
           reason: 'sanity: markBookFinished sets hidden=true');
-      expect(b.finished, isFalse,
-          reason: 'sanity: markBookFinished does NOT set finished');
+      expect(b.finished, isTrue,
+          reason: 'markBookFinished also sets the book own finished');
       expect(await lib.isBookFinished('b1'), isTrue,
           reason: 'every chapter ticked finished is a truly finished book');
+      await lib.close();
+    });
+
+    // A book with no chapter rows (its download removed, then streamed to the
+    // end) must read as finished before the next pull (#5110).
+    test('isBookFinished is true after markBookFinished on a book with no chapter rows',
+        () async {
+      final lib = makeLib(InMemoryFileStore());
+      await lib.markBookFinished('b1');
+      expect(await lib.isBookFinished('b1'), isTrue);
       await lib.close();
     });
 

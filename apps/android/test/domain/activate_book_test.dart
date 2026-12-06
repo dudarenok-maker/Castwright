@@ -44,11 +44,11 @@ void main() {
     expect(h.log, ['ensureDetail:A', 'coverThumbPath:A', 'openBook:A:Book A:/art/A.jpg', 'releaseIfFinished:A', 'markPlayed:A', 'syncBook:A']);
   });
 
-  // A finished one-chapter book tapped again while still loaded is a replay no
-  // backward navigation signals, so the early return still releases it (#5110).
-  test('re-activating the already-open book only releases a finished one', () async {
+  // A pane mount reaches activation with no user action, so re-activating the
+  // open book must not release it (#5110).
+  test('re-activating the already-open book does nothing', () async {
     final h = harness();
     await h.run('A', title: 'Book A', currentBookId: 'A');
-    expect(h.log, ['releaseIfFinished:A']);
+    expect(h.log, isEmpty);
   });
 }

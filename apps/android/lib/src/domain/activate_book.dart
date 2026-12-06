@@ -22,13 +22,10 @@ Future<void> runActivateBook({
   required Future<void> Function(String bookId) releaseIfFinished,
   required Future<void> Function(String bookId) markPlayed,
 }) async {
-  // 0. Early idempotency guard: re-selecting the open book changes nothing but
-  // its finished state: a finished one-chapter book tapped again while still
-  // loaded is a replay no backward navigation will ever signal (#5110).
-  if (currentBookId == bookId) {
-    await releaseIfFinished(bookId);
-    return;
-  }
+  // 0. Early idempotency guard. Releasing a finished book on re-select is the
+  // library's selection, not this: a pane mount reaches here with no user
+  // action (#5110).
+  if (currentBookId == bookId) return;
 
   // 1. Ensure detail so PlayerPane can read sync.chaptersOf.
   await ensureDetail(bookId);

@@ -297,7 +297,7 @@ void main() {
     });
 
     test(
-        'bookReplayedStream for a SAME-DEVICE-finished book (hidden=true, finished=false) clears both and POSTs finished:false',
+        'bookReplayedStream for a SAME-DEVICE-finished book (hidden=true, finished=true) clears both and POSTs finished:false',
         () async {
       // Regression: markBookFinished sets hidden=true but NOT books.finished.
       // The old gate read books.finished only → suppressed the un-finish silently
@@ -340,10 +340,10 @@ void main() {
       final bBefore = (await library.listBooks()).single;
       expect(bBefore.hidden, isTrue,
           reason: 'sanity: markBookFinished sets hidden=true');
-      expect(bBefore.finished, isFalse,
-          reason: 'sanity: markBookFinished does NOT set finished');
+      expect(bBefore.finished, isTrue,
+          reason: 'sanity: markBookFinished also sets finished (#5110)');
       expect(await library.isBookFinished('b1'), isTrue,
-          reason: 'sanity: isBookFinished must see hidden as finished state');
+          reason: 'sanity: isBookFinished must see the local finish');
 
       final playlist = [
         const PlayableChapter(uuid: 'u1', path: '/b1/u1/audio.mp3'),

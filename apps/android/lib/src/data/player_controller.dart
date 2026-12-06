@@ -225,7 +225,9 @@ class PlayerController {
   /// Emits a book's `bookId` when the user navigates BACKWARD within its
   /// chapter list — a genuine replay signal. Only fires on `newIndex < prev`
   /// (where `prev >= 0`), so the initial `openBook` restore (prev = -1) and
-  /// every forward auto-advance (`newIndex >= prev`) are both excluded.
+  /// every forward auto-advance (`newIndex >= prev`) are both excluded. Also
+  /// fires on a user seek to a point before the book's finish window
+  /// ([_signalReplayIfBeforeFinishWindow]).
   final StreamController<String> _bookReplayed =
       StreamController<String>.broadcast();
   Stream<String> get bookReplayedStream => _bookReplayed.stream;
@@ -641,8 +643,35 @@ class PlayerController {
     if (!_downloadToPlay.isClosed) _downloadToPlay.add(uuid);
   }
 
-  Future<void> seekTo(Duration position) =>
-      _engine.seek(position < Duration.zero ? Duration.zero : position);
+  /// The single entry for every user seek (slider/waveform, lock-screen and car
+  /// seeks via [seekTo]; the skip buttons via [skip]). The restore seeks in
+  /// [_loadIndex] and [_pull] call the engine directly and are not user seeks.
+  Future<void> _userSeek(Duration position) {
+    final target = position < Duration.zero ? Duration.zero : position;
+    _signalReplayIfBeforeFinishWindow(target);
+    return _engine.seek(target);
+  }
+
+  /// A seek to a point before the book's finish window is a replay (#5110):
+  /// signal it (the runtime releases the book only if it is finished) and reset
+  /// the near-end dedup guards so the book can be marked finished again. The
+  /// window is the last chapter's final [kFinishThreshold], where [_onTick]
+  /// emits `bookCompleted`, widened by one skip-back ([skipBackwardSeconds_]) so
+  /// that skipping back once from the point the book finished, to re-hear the
+  /// end, is not a replay. A last chapter no longer than that is all window.
+  void _signalReplayIfBeforeFinishWindow(Duration target) {
+    final book = _bookId;
+    final dur = _engine.duration;
+    if (book == null || dur == null || _index < 0) return;
+    final isLast = _index == _playlist.length - 1;
+    final window = kFinishThreshold + Duration(seconds: skipBackwardSeconds_);
+    if (isLast && (dur <= window || dur - target <= window)) return;
+    _nearEndTickedUuid = null;
+    _bookFinishEmitted = false;
+    if (!_bookReplayed.isClosed) _bookReplayed.add(book);
+  }
+
+  Future<void> seekTo(Duration position) => _userSeek(position);
 
   /// Live playback position (for the player UI).
   Stream<Duration> get positionStream => _engine.positionStream;
@@ -857,9 +886,7 @@ class PlayerController {
         backwardSeconds: skipBackwardSeconds_);
     switch (action) {
       case SeekBy(:final delta):
-        var target = _engine.position + delta;
-        if (target < Duration.zero) target = Duration.zero;
-        await _engine.seek(target);
+        await _userSeek(_engine.position + delta);
       case ChapterStep(:final direction):
         final next = (_pendingPick ?? _index) + direction;
         if (next >= 0 && next < _playlist.length) {
