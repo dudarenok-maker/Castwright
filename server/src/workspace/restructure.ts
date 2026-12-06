@@ -50,6 +50,36 @@ export type AudioOp =
       newChapterTitle: string;
     };
 
+/** R8-7: the presence test of every audio op. A chapter has audio to move when state
+    records a render (`audioRenderedAt`) OR a take is on disk under `slug` (a live take
+    by §4.2's predicate, or a previous one). The set comes from the route, so the
+    transforms stay pure; the default (no take on disk) keeps a unit test that never
+    names one on `audioRenderedAt` alone. `slug` is where the chapter's files live NOW. */
+function hasAudio(
+  chapter: { audioRenderedAt?: string },
+  slug: string,
+  slugsWithTakes: ReadonlySet<string>,
+): boolean {
+  return !!chapter.audioRenderedAt || slugsWithTakes.has(slug);
+}
+
+/** The new chapter ids (before any post-process pass) that carry a take on disk through an op
+    though state never recorded a render (R8-7): an old chapter with a take at its slug whose
+    content the op did not change. `buildAudioOps` already moves such a chapter's files; the
+    post-process passes need to know it owns them. */
+function takeCarriedNewIds(
+  oldChapters: BookStateJson['chapters'],
+  fates: Map<number, OldChapterFate>,
+  slugsWithTakes: ReadonlySet<string>,
+): Set<number> {
+  const ids = new Set<number>();
+  for (const c of oldChapters) {
+    const fate = fates.get(c.id);
+    if (fate && !fate.contentChanged && hasAudio(c, c.slug, slugsWithTakes)) ids.add(fate.newId);
+  }
+  return ids;
+}
+
 export interface RestructureResult {
   state: BookStateJson;
   hints: ChapterHint[];
@@ -495,12 +525,13 @@ function buildAudioOps(
   oldStateChapters: BookStateJson['chapters'],
   newStateChapters: BookStateJson['chapters'],
   fates: Map<number, OldChapterFate>,
+  slugsWithTakes: ReadonlySet<string>,
 ): AudioOp[] {
   const audioOps: AudioOp[] = [];
   const newById = new Map(newStateChapters.map((c) => [c.id, c]));
 
   for (const oldChapter of oldStateChapters) {
-    if (!oldChapter.audioRenderedAt) continue; // never had audio → nothing to do
+    if (!hasAudio(oldChapter, oldChapter.slug, slugsWithTakes)) continue; // never had audio → nothing to do
     const fate = fates.get(oldChapter.id);
     if (!fate) {
       // Old chapter has no fate → treat as deleted (defensive; shouldn't happen)
@@ -714,7 +745,10 @@ function pruneEmptyChaptersInResult(result: RestructureResult): {
    caller, yet its files must follow it. Only chapters flagged
    `titleSynthesized` are renumbered — an explicit title (rename, merge
    `mergedTitle`) clears the flag — so a user-chosen title is never rewritten. */
-function postProcessRestructure(result: RestructureResult): RestructureResult {
+function postProcessRestructure(
+  result: RestructureResult,
+  takeCarriedIds: ReadonlySet<number>,
+): RestructureResult {
   const { result: pruned, idRemap } = pruneEmptyChaptersInResult(result);
   const titled = renumberGenericTitlesInChapters(pruned.state.chapters);
   if (titled.renumbered === 0 && idRemap === null) return pruned;
@@ -737,7 +771,10 @@ function postProcessRestructure(result: RestructureResult): RestructureResult {
   const deletes = result.audioOps.filter((op) => op.kind === 'delete');
   const renames: AudioOp[] = [];
   for (const pre of result.state.chapters) {
-    if (!pre.audioRenderedAt) continue;
+    /* Audio to move: a render state kept (`audioRenderedAt`), or a take on disk the chapter
+       carried through the op (`takeCarriedIds`, R8-7). A merged chapter's `audioRenderedAt` is
+       cleared with its content, so a take at the slug it was built over is not its own. */
+    if (!pre.audioRenderedAt && !takeCarriedIds.has(pre.id)) continue;
     const origSlug = renameFromByPreId.get(pre.id) ?? pre.slug;
     const finalId = idRemap ? idRemap.get(pre.id) : pre.id;
     const fin = finalId === undefined ? undefined : finalById.get(finalId);
@@ -897,6 +934,7 @@ export function applyMerge(
   sentences: readonly RestructureSentence[],
   op: MergeOp,
   parseTitles?: ReadonlyArray<string | null>,
+  slugsWithTakes: ReadonlySet<string> = new Set(),
 ): RestructureResult {
   assertHintsPairWithState(state, hints, parseTitles);
   if (!Array.isArray(op.chapterIds) || op.chapterIds.length < 2) {
@@ -991,7 +1029,7 @@ export function applyMerge(
     fates,
     oldChapterIdOrder,
   );
-  const audioOps = buildAudioOps(state.chapters, newStateChapters, fates);
+  const audioOps = buildAudioOps(state.chapters, newStateChapters, fates, slugsWithTakes);
 
   return postProcessRestructure({
     state: {
@@ -1008,7 +1046,7 @@ export function applyMerge(
       oldIds: mergedOldIds,
     },
     warnings,
-  });
+  }, takeCarriedNewIds(state.chapters, fates, slugsWithTakes));
 }
 
 /* -- split ---------------------------------------------------------- */
@@ -1060,6 +1098,7 @@ export function applySplit(
   sentences: readonly RestructureSentence[],
   op: SplitOp,
   parseTitles?: ReadonlyArray<string | null>,
+  slugsWithTakes: ReadonlySet<string> = new Set(),
 ): RestructureResult {
   assertHintsPairWithState(state, hints, parseTitles);
   const sortedHints = sortById(hints);
@@ -1162,7 +1201,7 @@ export function applySplit(
     fates,
     sortedHintsIds,
   );
-  const audioOps = buildAudioOps(state.chapters, newStateChapters, fates);
+  const audioOps = buildAudioOps(state.chapters, newStateChapters, fates, slugsWithTakes);
 
   // Split does NOT run the prune/renumber post-pass — split's invariant
   // is "both halves non-empty" (validated above), and the new chapter
@@ -1250,6 +1289,7 @@ export function applyRefreshTitles(
   hints: readonly ChapterHint[],
   sentences: readonly RestructureSentence[],
   opts: RefreshTitlesOptions,
+  slugsWithTakes: ReadonlySet<string> = new Set(),
 ): RestructureResult {
   const warnings: string[] = [];
   const hintById = new Map(hints.map((h) => [h.id, h]));
@@ -1361,7 +1401,7 @@ export function applyRefreshTitles(
   for (let i = 0; i < state.chapters.length; i++) {
     const oldChapter = state.chapters[i];
     const newChapter = stagedChapters[i];
-    if (oldChapter.slug !== newChapter.slug && oldChapter.audioRenderedAt) {
+    if (oldChapter.slug !== newChapter.slug && hasAudio(oldChapter, oldChapter.slug, slugsWithTakes)) {
       audioOps.push({
         kind: 'rename',
         from: oldChapter.slug,
@@ -1418,6 +1458,7 @@ export function applyExclude(
   hints: readonly ChapterHint[],
   sentences: readonly RestructureSentence[],
   op: ExcludeOp,
+  slugsWithTakes: ReadonlySet<string> = new Set(),
 ): RestructureResult {
   if (!Array.isArray(op.chapterIds) || op.chapterIds.length === 0) {
     throw new Error('Exclude requires at least 1 chapter id.');
@@ -1474,7 +1515,7 @@ export function applyExclude(
     remap,
     audioOps: [],
     warnings,
-  });
+  }, new Set(state.chapters.filter((c) => hasAudio(c, c.slug, slugsWithTakes)).map((c) => c.id)));
 }
 
 /* -- rename --------------------------------------------------------- */
@@ -1496,6 +1537,7 @@ export function applyRename(
   hints: readonly ChapterHint[],
   sentences: readonly RestructureSentence[],
   op: RenameOp,
+  slugsWithTakes: ReadonlySet<string> = new Set(),
 ): RestructureResult {
   if (typeof op.chapterId !== 'number' || !Number.isInteger(op.chapterId)) {
     throw new Error('Rename requires a chapter id (integer).');
@@ -1545,7 +1587,7 @@ export function applyRename(
   const newStateChapters = state.chapters.map((c, i) => (i === idx ? newChapter : c));
 
   const audioOps: AudioOp[] = [];
-  if (oldChapter.slug !== newSlug && oldChapter.audioRenderedAt) {
+  if (oldChapter.slug !== newSlug && hasAudio(oldChapter, oldChapter.slug, slugsWithTakes)) {
     audioOps.push({
       kind: 'rename',
       from: oldChapter.slug,
@@ -1588,6 +1630,7 @@ export function applyReorder(
   sentences: readonly RestructureSentence[],
   op: ReorderOp,
   parseTitles?: ReadonlyArray<string | null>,
+  slugsWithTakes: ReadonlySet<string> = new Set(),
 ): RestructureResult {
   assertHintsPairWithState(state, hints, parseTitles);
   if (!Array.isArray(op.order)) {
@@ -1627,7 +1670,7 @@ export function applyReorder(
     fates,
     currentIds,
   );
-  const audioOps = buildAudioOps(state.chapters, newStateChapters, fates);
+  const audioOps = buildAudioOps(state.chapters, newStateChapters, fates, slugsWithTakes);
 
   return postProcessRestructure({
     state: {
@@ -1640,7 +1683,7 @@ export function applyReorder(
     remap,
     audioOps,
     warnings,
-  });
+  }, takeCarriedNewIds(state.chapters, fates, slugsWithTakes));
 }
 
 /** A restructure's old chapter id -> new chapter id, by chapter uuid. A chapter with no uuid, or

@@ -1341,3 +1341,87 @@ describe('restructure take-state carry (#4340, spec §4.3)', () => {
     expect('audioTakeId' in survivor).toBe(false);
   });
 });
+
+/* R8-7 (#4324): the presence test of every audio op is `audioRenderedAt` OR a take on disk.
+   A legacy chapter whose state never recorded a render but whose take is on disk moves with
+   its chapter. The transforms stay pure: the route hands in the set of slugs with a take. */
+describe('the presence test is audioRenderedAt OR a take on disk (R8-7)', () => {
+  // No `audioRenderedAt` on any chapter: only the set says a take exists.
+  const legacy = () =>
+    makeState([
+      { id: 1, title: 'Alpha' },
+      { id: 2, title: 'Beta' },
+      { id: 3, title: 'Gamma' },
+    ]);
+  const hintsOf = (state: BookStateJson) =>
+    makeHints(state.chapters.map((c) => ({ id: c.id, title: c.title, body: `body ${c.id}` })));
+  const takes = new Set(['01-alpha', '02-beta']);
+
+  it('reorder: a chapter with a take but no audioRenderedAt gets its rename op', () => {
+    const state = legacy();
+    const r = applyReorder(state, hintsOf(state), [], { order: [2, 1, 3] }, undefined, takes);
+    expect(r.audioOps).toEqual([
+      expect.objectContaining({ kind: 'rename', from: '01-alpha', to: '02-alpha' }),
+      expect.objectContaining({ kind: 'rename', from: '02-beta', to: '01-beta' }),
+    ]);
+  });
+
+  it('reorder: with no set (the default) such a chapter has no op, as before', () => {
+    const state = legacy();
+    const r = applyReorder(state, hintsOf(state), [], { order: [2, 1, 3] });
+    expect(r.audioOps).toEqual([]);
+  });
+
+  it('reorder: the OR keeps a chapter with only audioRenderedAt in the plan', () => {
+    const state = makeState([
+      { id: 1, title: 'Alpha', audioRenderedAt: '2026-01-01T00:00:00.000Z' },
+      { id: 2, title: 'Beta' },
+    ]);
+    const r = applyReorder(state, hintsOf(state), [], { order: [2, 1] }, undefined, new Set());
+    expect(r.audioOps).toEqual([expect.objectContaining({ kind: 'rename', from: '01-alpha', to: '02-alpha' })]);
+  });
+
+  it('merge: a content-changed chapter with a take is deleted', () => {
+    const state = legacy();
+    const r = applyMerge(state, hintsOf(state), [], { chapterIds: [1, 2] }, undefined, takes);
+    expect(r.audioOps.filter((o) => o.kind === 'delete').map((o) => o.from).sort()).toEqual(['01-alpha', '02-beta']);
+  });
+
+  it('split: the split chapter with a take is deleted', () => {
+    const state = legacy();
+    const sentences = [s(1, 1, 'narr', 'One.'), s(2, 1, 'narr', 'Two.')];
+    const r = applySplit(state, hintsOf(state), sentences, { chapterId: 1, afterSentenceId: 1 }, undefined, takes);
+    expect(r.audioOps).toEqual(expect.arrayContaining([{ kind: 'delete', from: '01-alpha' }]));
+  });
+
+  it('rename: a chapter with a take follows its new slug', () => {
+    const state = legacy();
+    const r = applyRename(state, hintsOf(state), [], { chapterId: 1, title: 'Omega' }, takes);
+    expect(r.audioOps).toEqual([expect.objectContaining({ kind: 'rename', from: '01-alpha', to: '01-omega' })]);
+    expect(applyRename(state, hintsOf(state), [], { chapterId: 1, title: 'Omega' }).audioOps).toEqual([]);
+  });
+
+  it('refresh-titles: a chapter with a take follows its retitled slug', () => {
+    const state = makeState([{ id: 1, title: 'Chapter 1', titleSynthesized: true }]);
+    const opts: RefreshTitlesOptions = {
+      parsedTitles: ['The Harbour'],
+      parsedTitleSynthesized: [false],
+      useFirstLine: false,
+      looksLikeTitle: () => false,
+      maxLen: 80,
+    };
+    const withTake = applyRefreshTitles(state, hintsOf(state), [], opts, new Set(['01-chapter-1']));
+    expect(withTake.audioOps).toEqual([expect.objectContaining({ kind: 'rename', from: '01-chapter-1', to: '01-the-harbour' })]);
+    expect(applyRefreshTitles(state, hintsOf(state), [], opts).audioOps).toEqual([]);
+  });
+
+  it('exclude: the post-process renumber moves a chapter whose only audio is a take on disk', () => {
+    const state = makeState([
+      { id: 1, title: 'Prologue' },
+      { id: 2, title: 'Chapter 1', titleSynthesized: true },
+      { id: 3, title: 'Chapter 2', titleSynthesized: true },
+    ]);
+    const r = applyExclude(state, hintsOf(state), [], { chapterIds: [3], excluded: true }, new Set(['02-chapter-1']));
+    expect(r.audioOps).toEqual([expect.objectContaining({ kind: 'rename', from: '02-chapter-1', to: '02-chapter-2' })]);
+  });
+});

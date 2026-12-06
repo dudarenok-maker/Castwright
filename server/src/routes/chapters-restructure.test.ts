@@ -63,6 +63,34 @@ vi.mock('../workspace/revisions-store.js', async (importOriginal) => {
   return { ...real, reconcilePendingAfterRestructure: vi.fn(real.reconcilePendingAfterRestructure) };
 });
 
+/* #4324 step 11: a passthrough over the take module that records `reconcileSlug`'s calls, can fail
+   one slug on a move step (a stuck per-slug journal), and runs a hook after the first
+   `ensureTakeIdentity` of a request (the gap between step 0 and the closure). */
+const takeHooks = vi.hoisted(() => ({
+  faultSlug: null as string | null,
+  afterEnsure: null as null | (() => void),
+  reconcileCalls: [] as Array<{ slug: string; promote: boolean | undefined; promoted: boolean }>,
+}));
+vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../workspace/chapter-take.js')>();
+  return {
+    ...real,
+    reconcileSlug: async (...args: Parameters<typeof real.reconcileSlug>) => {
+      const slug = args[1];
+      if (takeHooks.faultSlug === slug) throw new real.TakeMoveStepError(slug, new Error('EPERM'));
+      const out = await real.reconcileSlug(...args);
+      takeHooks.reconcileCalls.push({ slug, promote: args[2]?.promote, promoted: out.promoted });
+      return out;
+    },
+    ensureTakeIdentity: async (...args: Parameters<typeof real.ensureTakeIdentity>) => {
+      await real.ensureTakeIdentity(...args);
+      const hook = takeHooks.afterEnsure;
+      takeHooks.afterEnsure = null;
+      hook?.();
+    },
+  };
+});
+
 /* Three short chapters; chapter 1 + 2 have rendered audio, chapter 3
  * doesn't (mirrors a real partially-generated book). */
 const MANUSCRIPT_BODY =
@@ -764,23 +792,28 @@ describe('POST /:bookId/chapters/reorder', () => {
     expect(res.status).toBe(400);
   });
 
-  it('a failing stale-previous delete answers 200 with a path-free audioSummary error (#3704)', async () => {
-    // A directory where chapter One's rename target keeps its `.previous.mp3`: the stale-take clear throws EISDIR,
+  /* #4324 step 11: the entry settles every slug the plan names before it plans, so a
+     `.previous.mp3` that cannot even be read is refused up front (curated and path-free) with
+     nothing written, where it used to surface as an `audioSummary` error after the writes (#3704). */
+  it('a stale-previous the settling cannot read answers the curated path-free 500 and writes nothing (#3704, #4324)', async () => {
+    // A directory where chapter One's rename target keeps its `.previous.mp3`: reading it throws EISDIR,
     // whose message embeds the absolute path of the entry.
     mkdirSync(join(audioRoot, '02-chapter-one.previous.mp3'));
-    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const res = await request(app)
       .post(`/api/books/${bookId}/chapters/reorder`)
       .send({ order: [3, 1, 2] });
-    const errorCalls = err.mock.calls.length; // before mockRestore, which clears mock.calls in vitest 5
-    err.mockRestore();
-    expect(res.status).toBe(200);
-    expect(res.body.audioSummary.errors.length).toBeGreaterThan(0);
+    const warnCalls = warn.mock.calls.length; // before mockRestore, which clears mock.calls in vitest 5
+    warn.mockRestore();
+    expect(res.status).toBe(500);
     expect(res.text).not.toContain(workspaceRoot);
     /* JSON doubles each backslash, so on Windows the raw root never matches the serialised body. */
     expect(res.text).not.toContain(JSON.stringify(workspaceRoot).slice(1, -1));
     expect(res.text).not.toContain('02-chapter-one.previous.mp3');
-    expect(errorCalls).toBeGreaterThan(0); // the raw error reaches the log
+    expect(warnCalls).toBeGreaterThan(0); // the raw error reaches the log
+    const stateAfterRefusal = readFileSync(join(bookDir, '.audiobook', 'state.json'), 'utf8');
+    expect(JSON.parse(stateAfterRefusal).chapters.map((c: { slug: string }) => c.slug)).toEqual(['01-chapter-one', '02-chapter-two', '03-chapter-three']);
+    expect(readState().chapters.map((c) => c.id)).toEqual([1, 2, 3]);
   });
 });
 
@@ -3248,5 +3281,141 @@ describe('a restructure takes book-op, then the gate, then the book lock (#3711)
     await queued;
     expect(sawChapters).toBe(2);
     expect(isRestructuring(MANUSCRIPT_ID)).toBe(false);
+  });
+});
+
+/* #4324 step 11 -- the restructure settles every slug its plan names before it plans (R7-3, R8-3,
+   R6-10), and `buildAudioOps`' presence test is `audioRenderedAt` OR a take on disk (R8-7). */
+describe('the restructure settles its slugs first, with the presence test as an OR (#4324)', () => {
+  const statePath = () => join(bookDir, '.audiobook', 'state.json');
+  const hintsPath = () => join(bookDir, '.audiobook', 'manuscript-hints.json');
+  const SENTENCE_CHANGED =
+    "This book's chapters changed while the restructure was starting, so nothing was changed. Try again.";
+
+  /* A legacy book: its chapters carry no render stamp, only takes on disk. */
+  function stripStamps(): void {
+    const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+    for (const c of state.chapters) {
+      delete c.audioModelKey;
+      delete c.audioRenderedAt;
+    }
+    writeFileSync(statePath(), JSON.stringify(state));
+  }
+  function seedPreviousOnly(slug: string): void {
+    rmSync(join(audioRoot, `${slug}.mp3`), { force: true });
+    rmSync(join(audioRoot, `${slug}.segments.json`), { force: true });
+    writeFileSync(join(audioRoot, `${slug}.previous.mp3`), `previous-${slug}`);
+    writeFileSync(
+      join(audioRoot, `${slug}.previous.segments.json`),
+      JSON.stringify({ bookId, chapterId: 0, chapterTitle: 'OLD', durationSec: 5, sampleRate: 24000, modelKey: 'kokoro-v1', synthesizedAt: '2026-01-01T00:00:00.000Z', segments: [] }),
+    );
+  }
+  const segmentsOf = (slug: string) => JSON.parse(readFileSync(join(audioRoot, `${slug}.segments.json`), 'utf8'));
+
+  beforeEach(() => {
+    takeHooks.faultSlug = null;
+    takeHooks.afterEnsure = null;
+    takeHooks.reconcileCalls.length = 0;
+  });
+
+  it('(a) a chapter with a take on disk but no audioRenderedAt moves with its chapter on a reorder', async () => {
+    stripStamps();
+    /* No segments file either: the resolve's backfill (`backfillAudioModelKeysFromSegments`) would
+       re-stamp a take that has them, and this test is about the take that nothing can re-stamp. */
+    for (const slug of ['01-chapter-one', '02-chapter-two']) rmSync(join(audioRoot, `${slug}.segments.json`));
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(existsSync(join(audioRoot, '02-chapter-one.mp3'))).toBe(true);
+    expect(existsSync(join(audioRoot, '01-chapter-two.mp3'))).toBe(true);
+    expect(readFileSync(join(audioRoot, '02-chapter-one.mp3'), 'utf8')).toBe('audio-01-chapter-one');
+  });
+
+  it('(b) a drop slug whose only take is previous is not promoted; a non-drop slug with one is', async () => {
+    stripStamps();
+    seedPreviousOnly('02-chapter-two');
+    const dropped = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [2, 3] });
+    expect(dropped.status, JSON.stringify(dropped.body)).toBe(200);
+    const drop = takeHooks.reconcileCalls.find((c) => c.slug === '02-chapter-two');
+    expect(drop).toEqual({ slug: '02-chapter-two', promote: false, promoted: false });
+    expect(existsSync(join(audioRoot, '02-chapter-two.mp3'))).toBe(false);
+
+    // The same take under a slug that only moves: step 0 may promote it (R3-5).
+    takeHooks.reconcileCalls.length = 0;
+    seedState();
+    seedManuscriptEdits();
+    stripStamps();
+    rmSync(audioRoot, { recursive: true, force: true });
+    seedAudio('02-chapter-two');
+    seedPreviousOnly('01-chapter-one');
+    rmSync(hintsPath(), { force: true });
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(MANUSCRIPT_ID);
+    const moved = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    const kept = takeHooks.reconcileCalls.find((c) => c.slug === '01-chapter-one');
+    expect(kept?.promote).not.toBe(false);
+    expect(kept?.promoted).toBe(true);
+  });
+
+  it('(c) a per-slug journal stuck on a move step refuses a planned slug and writes nothing; an unplanned slug does not refuse', async () => {
+    stripStamps();
+    takeHooks.faultSlug = '01-chapter-one';
+    const refused = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ error: 'take_repair_pending', code: 'take_repair_pending' });
+    /* The resolve's own backfill stamps state on every request; a second refusal changes nothing more. */
+    const stateBefore = readFileSync(statePath(), 'utf8');
+    const audioBefore = readdirSync(audioRoot).sort();
+    const again = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(again.status).toBe(409);
+    expect(readFileSync(statePath(), 'utf8')).toBe(stateBefore);
+    expect(existsSync(hintsPath())).toBe(false);
+    expect(readdirSync(audioRoot).sort()).toEqual(audioBefore);
+    expect(readState().chapters.map((c) => c.id)).toEqual([1, 2, 3]);
+
+    // Chapter 3 keeps its slug and has no take: the plan does not name it.
+    takeHooks.faultSlug = '03-chapter-three';
+    const fine = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(fine.status, JSON.stringify(fine.body)).toBe(200);
+  });
+
+  it('(d) a title refresh landing between step 0 and the closure answers the fixed 500 and writes nothing', async () => {
+    stripStamps();
+    takeHooks.afterEnsure = () => {
+      const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+      state.chapters[0].title = 'Prologue';
+      writeFileSync(statePath(), JSON.stringify(state));
+    };
+    const editsBefore = readFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), 'utf8');
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: SENTENCE_CHANGED });
+    const state = readState();
+    expect(state.chapters.map((c) => c.id)).toEqual([1, 2, 3]);
+    expect(state.chapters[0].title).toBe('Prologue');
+    expect(readFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), 'utf8')).toBe(editsBefore);
+    expect(existsSync(hintsPath())).toBe(false);
+    expect(existsSync(join(audioRoot, '01-chapter-one.mp3'))).toBe(true);
+    expect(existsSync(join(audioRoot, '02-chapter-one.mp3'))).toBe(false);
+  });
+
+  it('(e) every chapter with a take has its take id minted before the closure runs', async () => {
+    stripStamps();
+    seedAudio('03-chapter-three'); // a take no restructure of this plan moves
+    for (const slug of ['01-chapter-one', '02-chapter-two', '03-chapter-three']) {
+      expect(segmentsOf(slug).takeId).toBeUndefined();
+    }
+    // Fail the restructure AT the closure so the ids are all that is left to look at.
+    takeHooks.afterEnsure = () => {
+      const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+      state.chapters[0].title = 'Prologue';
+      writeFileSync(statePath(), JSON.stringify(state));
+    };
+    // The hook fires after the FIRST id is minted, so the later ones prove the loop ran on.
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(res.status).toBe(500);
+    for (const slug of ['01-chapter-one', '02-chapter-two', '03-chapter-three']) {
+      expect(typeof segmentsOf(slug).takeId, slug).toBe('string');
+    }
   });
 });
