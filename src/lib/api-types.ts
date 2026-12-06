@@ -9404,6 +9404,17 @@ export interface operations {
                     "application/json": components["schemas"]["RestructureConflictError"];
                 };
             };
+            /** @description A fixed or fs-curated, path-free `{ error }`. When the chapters changed but an audio move step was refused (any error code) the sentence is exactly: 'The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.' (#4324); the server retries in the background for up to 60 s. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
         };
     };
     mergeChapters: {
@@ -9456,6 +9467,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestructureConflictError"];
+                };
+            };
+            /** @description A fixed or fs-curated, path-free `{ error }`. When the chapters changed but an audio move step was refused (any error code) the sentence is exactly: 'The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.' (#4324); the server retries in the background for up to 60 s. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
                 };
             };
         };
@@ -9513,6 +9535,17 @@ export interface operations {
                     "application/json": components["schemas"]["RestructureConflictError"];
                 };
             };
+            /** @description A fixed or fs-curated, path-free `{ error }`. When the chapters changed but an audio move step was refused (any error code) the sentence is exactly: 'The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.' (#4324); the server retries in the background for up to 60 s. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
         };
     };
     reorderChapters: {
@@ -9563,6 +9596,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestructureConflictError"];
+                };
+            };
+            /** @description A fixed or fs-curated, path-free `{ error }`. When the chapters changed but an audio move step was refused (any error code) the sentence is exactly: 'The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.' (#4324); the server retries in the background for up to 60 s. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
                 };
             };
         };
@@ -9617,6 +9661,17 @@ export interface operations {
                     "application/json": components["schemas"]["RestructureConflictError"];
                 };
             };
+            /** @description A fixed or fs-curated, path-free `{ error }`. When the chapters changed but an audio move step was refused (any error code) the sentence is exactly: 'The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.' (#4324); the server retries in the background for up to 60 s. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
         };
     };
     refreshChapterTitles: {
@@ -9660,6 +9715,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestructureConflictError"];
+                };
+            };
+            /** @description A fixed or fs-curated, path-free `{ error }`. When the chapters changed but an audio move step was refused (any error code) the sentence is exactly: 'The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.' (#4324); the server retries in the background for up to 60 s. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
                 };
             };
         };

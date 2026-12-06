@@ -279,7 +279,10 @@ describe('the restructure journals its audio relabel (#4324)', () => {
   it('(d) a crash right after the state write (before the cursor rewrite): reconcileBook finishes the move', async () => {
     hooks.crashAtStateLanded = true;
     const res = await post('reorder', { order: [2, 1, 3, 4, 5] });
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    /* #5384: a failure that is not a move step is parked and rethrown into the curated 500 once the
+       remaining writes have run (the chapters themselves did change). */
+    expect(res.status, JSON.stringify(res.body)).toBe(500);
+    expect(res.body.error).toContain('injected crash before the cursor rewrite');
     /* State landed and carries the jid; the audio did not move; the journal is still at `planned`. */
     const jid = readState().relabelJid;
     expect(jid).toBe(hooks.journals[0]!.jid);

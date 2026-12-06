@@ -697,7 +697,7 @@ Design rationale:
   Swallowing at an
   identity site would report success with `cast.json` written and the
   retirement lost; swallowing at an authoritative write reported success with
-  `cast.json` and `state.json` never written at all. THIRTEEN handlers swallow it
+  `cast.json` and `state.json` never written at all. FOURTEEN handlers swallow it
   deliberately: `reconcileRejectEdgesOnDisk`
   (`server/src/routes/analysis.ts`), which runs after every retirement has
   landed and writes only cosmetic `notLinkedTo` edges the next persist
@@ -729,7 +729,7 @@ Design rationale:
   into (its `revisions.json` drop is swallowed there too, as are the stamp and
   `dropEntry` of a lone-previous-take promotion the fsck runs itself, #4321,
   and a drop journal's `excluded` write and entry drop, #4324) and
-  whose journal stays for the next entry point; `ensureTakeIdentity`'s `audioTakeId` mirror, a derived
+  whose journal stays for the next entry point; and the restructure's background relabel retries (`routes/chapters-restructure.ts`, R4-2, #4324), whose next attempt, entry point or the boot fsck finishes the journal; `ensureTakeIdentity`'s `audioTakeId` mirror, a derived
   member the next reconcile writes again; and the lazy migration's legacy-reject
   re-stamp in `reconcileSlug`, whose shape persists until a later reconcile
   succeeds. A SEVENTEENTH site fails loud in a

@@ -116,6 +116,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   CHAPTER_AUDIO_EXTS,
+  classifyReplayFailure,
   ensureTakeIdentity,
   hasPreviousAudio,
   listTakeJournals,
@@ -132,6 +133,7 @@ import {
   isTakeId,
   livePartPath,
   mintJournalId,
+  parseBookJournalName,
   previousPartPath,
   TAKE_SUFFIXES,
   takeSuffixPath,
@@ -139,6 +141,42 @@ import {
 import { reconcileSlugForEntry, takeEntryRefusalOf, TakeEntryRefusal } from './take-entry-refusal.js';
 
 export const chaptersRestructureRouter = Router();
+
+/** The one 500 a restructure answers when an audio group fails on a move step, whatever the code (R8-2). */
+export const RESTRUCTURE_AUDIO_PENDING_SENTENCE =
+  "The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.";
+
+/* R4-2: 1 s, 2 s, 4 s, then every 5 s, for up to 60 s. */
+const RELABEL_RETRY_HEAD_MS = [1000, 2000, 4000];
+const RELABEL_RETRY_STEP_MS = 5000;
+const RELABEL_RETRY_WINDOW_MS = 60_000;
+
+/* The restructure's background relabel retries (R4-2, #4324). A detached `setTimeout` chain, never
+   inside the request's span (it has returned): each attempt is its own `withBookOp`, running
+   `reconcileBook` book-wide. It stops when no book journal is left or the book is gone; every
+   failure (a lock timeout included) is logged and swallowed, since the next attempt, an entry
+   point or the boot fsck finishes the journal. Timers are `unref()`'d so they never hold the
+   process open at shutdown. */
+function scheduleRelabelRetries(bookId: string, attempt = 0, elapsedMs = 0): void {
+  const delay = attempt < RELABEL_RETRY_HEAD_MS.length ? RELABEL_RETRY_HEAD_MS[attempt]! : RELABEL_RETRY_STEP_MS;
+  if (elapsedMs + delay > RELABEL_RETRY_WINDOW_MS) return;
+  const timer = setTimeout(() => {
+    void (async () => {
+      try {
+        const left = await withBookOp(bookId, async (h) => {
+          const listing = await listTakeJournals(h);
+          await reconcileBook(h, listing, { touches: 'book-wide' });
+          return (await listTakeJournals(h)).otherJournals.some((name) => parseBookJournalName(name) !== null);
+        });
+        if (left === BOOK_GONE || left === false) return;
+      } catch (e) {
+        console.error('[chapters-restructure] a background relabel retry failed', e);
+      }
+      scheduleRelabelRetries(bookId, attempt + 1, elapsedMs + delay);
+    })();
+  }, delay);
+  timer.unref?.();
+}
 
 /* Best-effort: any parse failure leaves the state untouched. Skips the parse
    unless some keyless, non-user-titled chapter has a generic "Chapter N" title.
@@ -1043,15 +1081,26 @@ async function applyRestructureClaimed(
     }
     /* #3400 -- merged-away tombstones ride along (the client's save after the
        remap applies the same rule), so a restructure no longer wipes them. */
-    await writeJsonAtomic(editsPath, {
-      sentences: result.sentences,
-      ...(edits?.mergedAwayKeys
-        ? { mergedAwayKeys: carryMergedAwayKeys(edits.mergedAwayKeys, result.remap) }
-        : {}),
-    });
-    await clearRestructureEditsJournal(bookDir);
+    /* State has landed: from here the restructure only rolls forward (#4324). A failed edits write is
+       parked, not thrown, so the state that landed is not reported as a closure failure; the edits
+       journal stays (it is what #4227's replay redoes) and the error rethrows after the remaining
+       writes. */
+    let editsParked: { error: unknown } | null = null;
+    try {
+      await writeJsonAtomic(editsPath, {
+        sentences: result.sentences,
+        ...(edits?.mergedAwayKeys
+          ? { mergedAwayKeys: carryMergedAwayKeys(edits.mergedAwayKeys, result.remap) }
+          : {}),
+      });
+      await clearRestructureEditsJournal(bookDir);
+    } catch (e) {
+      console.error('[chapters-restructure] the edits write failed after state landed; the edits journal stays', e);
+      editsParked = { error: e };
+    }
     return {
       early: null,
+      editsParked,
       result,
       editsPath,
       oldChapters,
@@ -1077,6 +1126,7 @@ async function applyRestructureClaimed(
   });
   if (outcome.early) return outcome.early;
   const {
+    editsParked,
     result,
     editsPath,
     oldChapters,
@@ -1099,17 +1149,27 @@ async function applyRestructureClaimed(
      record is `persisted` and no longer carries the parser's raw titles. */
   const { parseTitles: _parseTitles, ...recordRest } = record;
   const originCount = parseChapterCount !== undefined ? { parseChapterCount } : {};
-  putManuscript(
-    hintsWritten
-      ? { ...recordRest, chapterHints: result.hints, hintsSource: 'persisted', ...originCount }
-      : { ...record, chapterHints: result.hints, ...originCount },
-  );
+  /* The deferred rethrow (CLAUDE.md): every failure after state landed is parked, the remaining
+     writes still run, and the first parked error surfaces last. */
+  const parked: unknown[] = editsParked ? [editsParked.error] : [];
+  let audioParked = false;
+  try {
+    putManuscript(
+      hintsWritten
+        ? { ...recordRest, chapterHints: result.hints, hintsSource: 'persisted', ...originCount }
+        : { ...record, chapterHints: result.hints, ...originCount },
+    );
+  } catch (e) {
+    console.error('[chapters-restructure] the in-memory manuscript record was not replaced', e);
+    parked.push(e);
+  }
 
   /* The audio: the journal's cursor moves to `state-landed`, then `runRelabelForward` runs its
      groups (stage, drop, clear-stale-previous, land, metadata, cleanup). Under book-op -> gate ->
      `book` as `rewriteChapterSlugs` was; the journal's unlink at `cleanup` re-takes `book`, which
      is re-entrant here. A failure leaves the journal at its last completed group for the next
-     `reconcileBook` (parked-error answers are the next step's). */
+     `reconcileBook`. A move-step failure (any code) is `audioParked`: the answer is one fixed
+     sentence and the background retries run; any other failure is parked and rethrown. */
   let audioSummary: { lost: RelabelPartRef[]; unreadable: RelabelPartRef[] } = { lost: [], unreadable: [] };
   if (relabelJournal) {
     try {
@@ -1118,6 +1178,8 @@ async function applyRestructureClaimed(
       audioSummary = await runRelabelForward(book, landed);
     } catch (e) {
       console.error('[chapters-restructure] the audio relabel did not finish; its journal is left for reconcile', e);
+      if (classifyReplayFailure(e) === 'move') audioParked = true;
+      else parked.push(e);
     }
   }
 
@@ -1163,19 +1225,29 @@ async function applyRestructureClaimed(
   // Plan 290 — called with the result state, which carries the stale-evidence
   // marker forward: while it is set the cache is cleared instead of rebuilt.
   // #3507 — `carryNoText` (computed with the journal) keeps a no-text chapter's `[]` take under its new id.
-  await refreshCacheFromEdits(result.state, editsPath, {
-    mode: 'replace',
-    carryNoText,
-    remap: { idMap, resetNewIds, nonce: remapNonce },
-  }).catch((e) => {
-    console.error('[chapters-restructure] cache rebuild failed', e);
-  });
+  /* A parked edits write skips the rebuild: the cache is left as it is, since the edits file it
+     would read still holds the old sentences (the edits journal's replay rebuilds it). */
+  if (!editsParked) {
+    await refreshCacheFromEdits(result.state, editsPath, {
+      mode: 'replace',
+      carryNoText,
+      remap: { idMap, resetNewIds, nonce: remapNonce },
+    }).catch((e) => {
+      console.error('[chapters-restructure] cache rebuild failed', e);
+    });
+  }
 
   // #3506 — a paused or halted subset run's snapshot lists chapters by their old
   // ids; drop it (the pending set now drives re-analysis). Best-effort.
   await deleteSubsetAnalysisState(bookDir).catch((e) => {
     console.error('[chapters-restructure] could not drop the subset analysis snapshot', e);
   });
+
+  if (audioParked) {
+    scheduleRelabelRetries(book.bookId);
+    return { status: 500, body: { error: RESTRUCTURE_AUDIO_PENDING_SENTENCE } };
+  }
+  if (parked.length > 0) throw parked[0];
 
   return {
     status: 200,
