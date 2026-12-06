@@ -67,12 +67,12 @@ describe('revisionPlayerMiddleware (plan 286)', () => {
     expect(store.getState().ui.previewRegen?.previewChapterId).toBe(3);
     expect(toastMessages(store)).toEqual([]);
   });
-  it("#5034 — an older entry open in the player swapped for the preview's own in one poll closes the player but keeps the preview", () => {
+  it("#5034 — an older entry open in the player swapped for the preview's own in one poll switches the player to it and keeps the preview", () => {
     const store = makeStore();
     store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r1', chapterId: 3 }));
     store.dispatch(uiActions.setPreviewRegen({ ...preview(3), completed: { stubFallback: false, detailsPending: true, owedEntryId: 'rOwed' } }));
     store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r2', 5], ['rOwed', 3]]), drift: [] })); // recordPending replaced r1 with rOwed
-    expect(store.getState().ui.openRevision).toBeNull();
+    expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'rOwed', chapterId: 3 });
     expect(store.getState().ui.previewRegen?.previewChapterId).toBe(3);
     expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBeUndefined(); // the owed entry was seen
     expect(toastMessages(store)).toEqual([]);
@@ -86,6 +86,61 @@ describe('revisionPlayerMiddleware (plan 286)', () => {
     store.dispatch(revisionsActions.applyPoll({ ...state(3, [['r2', 5]]), drift: [] }));
     expect(store.getState().ui.previewRegen).toBeNull();
     expect(toastMessages(store)).toEqual(['This preview was resolved elsewhere']);
+  });
+  it('#5396 (a) — a recorded preview: an older entry open swapped for its owed entry switches the player, keeps the preview, no toast', () => {
+    const store = makeStore();
+    store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r1', chapterId: 3 }));
+    store.dispatch(uiActions.setPreviewRegen({ ...preview(3), completed: { stubFallback: false, owedEntryId: 'rOwed' } }));
+    store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r2', 5], ['rOwed', 3]]), drift: [] }));
+    expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'rOwed', chapterId: 3 });
+    expect(store.getState().ui.previewRegen?.previewChapterId).toBe(3);
+    expect(toastMessages(store)).toEqual([]);
+  });
+  it('#5396 (b) — a preview naming no entry: the open entry swapped for another of its chapter switches the player and keeps the preview', () => {
+    const store = makeStore();
+    store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r1', chapterId: 3 }));
+    store.dispatch(uiActions.setPreviewRegen(preview(3)));
+    store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r2', 5], ['r7', 3]]), drift: [] }));
+    expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'r7', chapterId: 3 });
+    expect(store.getState().ui.previewRegen?.previewChapterId).toBe(3);
+    expect(toastMessages(store)).toEqual([]);
+  });
+  it("#5396 (c) — the preview's own entry swapped for a later one switches the player and drops the preview with one toast", () => {
+    const store = makeStore();
+    store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r2', 5], ['rOwed', 3]]), drift: [] }));
+    store.dispatch(uiActions.setPreviewRegen({ ...preview(3), completed: { stubFallback: false, owedEntryId: 'rOwed' } }));
+    store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'rOwed', chapterId: 3 }));
+    store.dispatch(revisionsActions.applyPoll({ ...state(3, [['r2', 5], ['rSplice', 3]]), drift: [] }));
+    expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'rSplice', chapterId: 3 });
+    expect(store.getState().ui.previewRegen).toBeNull();
+    expect(toastMessages(store)).toEqual(['This preview was resolved elsewhere']);
+  });
+  it('#5396 (d) — an entry of another chapter swapped for its chapter\'s survivor switches the player and leaves a chapter-3 preview alone', () => {
+    const store = makeStore();
+    store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r2', chapterId: 5 }));
+    store.dispatch(uiActions.setPreviewRegen(preview(3)));
+    store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r1', 3], ['r8', 5]]), drift: [] }));
+    expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'r8', chapterId: 5 });
+    expect(store.getState().ui.previewRegen?.previewChapterId).toBe(3);
+    expect(toastMessages(store)).toEqual([]);
+  });
+  it("#5396 (e) — during the user's own op a swap changes nothing", () => {
+    const store = makeStore();
+    store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r1', chapterId: 3 }));
+    store.dispatch(uiActions.setPreviewRegen(preview(3)));
+    store.dispatch(uiActions.beginRevisionOp());
+    store.dispatch(revisionsActions.applyServerState(state(2, [['r2', 5], ['r7', 3]])));
+    expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'r1', chapterId: 3 });
+    expect(store.getState().ui.previewRegen?.previewChapterId).toBe(3);
+    expect(toastMessages(store)).toEqual([]);
+  });
+  it("#5396 — two same-chapter entries survive: the player follows the preview's own, not the first", () => {
+    const store = makeStore();
+    store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r1', chapterId: 3 }));
+    store.dispatch(uiActions.setPreviewRegen({ ...preview(3), completed: { stubFallback: false, owedEntryId: 'rOwed' } }));
+    store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r2', 5], ['rOther', 3], ['rOwed', 3]]), drift: [] }));
+    expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'rOwed', chapterId: 3 });
+    expect(store.getState().ui.previewRegen?.previewChapterId).toBe(3);
   });
   it('a vanishing entry unrelated to the preview closes the player but keeps the preview', () => {
     const store = makeStore();

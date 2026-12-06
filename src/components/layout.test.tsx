@@ -3613,6 +3613,21 @@ describe('Layout — A/B player routing (plan 286)', () => {
       await waitFor(() => expect(store.getState().changeLog.events.some((e) => e.type === 'regenerate')).toBe(true));
       expect(store.getState().ui.previewRegen).toBeNull();
     });
+    it('#5396 part 2 — an older entry open in the player swapped for the preview\'s owed entry: the player follows it, in preview mode', async () => {
+      const store = await mounted([entry('r-old3', 3, 'Older undecided take')]);
+      act(() => {
+        store.dispatch(castActions.hydrateCharacters([{ id: 'eliza', name: 'Eliza', role: '', color: 'narrator' } as never]));
+        store.dispatch(uiActions.setPreviewRegen({ bookId: 'b1', characterId: 'eliza', previewChapterId: 3, remainingChapterIds: [4], reason: 'voice', note: '',
+          completed: { reviewOutcome: 'recorded', stubFallback: false, owedEntryId: 'rOwed' } }));
+        store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r-old3', chapterId: 3 }));
+      });
+      await screen.findByTestId('revision-diff-player');
+      expect(screen.queryByRole('button', { name: /Approve.*regenerate the rest/i })).toBeNull(); // the older entry is not the preview's
+      act(() => { store.dispatch(revisionsActions.applyPoll({ ...S([entry('rOwed', 3, 'Owed take')], 2), drift: [] } as never)); });
+      expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'rOwed', chapterId: 3 });
+      expect(store.getState().ui.previewRegen).not.toBeNull();
+      expect(await screen.findByRole('button', { name: /Approve.*regenerate the rest/i })).toBeTruthy();
+    });
     it('#5396 — a recorded preview naming its owed entry keeps its own stub in preview mode', async () => {
       const store = await mounted([entry('r-old', 2, 'Old fix-audio take')]);
       act(() => {

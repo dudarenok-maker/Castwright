@@ -882,8 +882,8 @@ describe('plan 286 — previewChapterComplete', () => {
       endPending(store, getRunner);
       await vi.waitFor(() => expect(store.getState().ui.openRevision).not.toBeNull());
       store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded('revision:3:1900'), rev: 7 } as never)); // resolved elsewhere, then a later entry
-      expect(store.getState().ui.previewRegen).toBeNull();
-      expect(store.getState().ui.openRevision).toBeNull();
+      expect(store.getState().ui.previewRegen).toBeNull(); // the own entry vanished: the preview does not adopt the later one
+      expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'revision:3:1900', chapterId: 3 }); // #5396 part 2: the player follows the survivor
     });
     it('(d) a refetch that fails twice keeps the preview waiting: no stub opens', async () => {
       vi.useFakeTimers();
