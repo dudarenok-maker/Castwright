@@ -676,10 +676,12 @@ export interface paths {
          * Toggle the excluded flag on a single chapter
          * @description Updates state.json atomically and propagates the flag into the
          *     in-memory ManuscriptRecord so subsequent analysis/generation
-         *     passes honour it. When `excluded` becomes true, any existing
-         *     audio output for the chapter is deleted; when it becomes false
-         *     the chapter is eligible for analysis-subset + audio generation
-         *     again.
+         *     passes honour it. When `excluded` becomes true, both of the
+         *     chapter's takes, their sidecars, the take fields in state.json
+         *     and the pending A/B entry are dropped (a previous take that is
+         *     the only copy is quarantined under `audio/.orphaned/`); when it
+         *     becomes false the chapter is eligible for analysis-subset +
+         *     audio generation again.
          */
         post: operations["setChapterExcluded"];
         delete?: never;
@@ -9317,7 +9319,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Body `{ error, code: book_busy }` is a curated sentence naming what is running; stop it or wait for it to finish. Nothing was written in either case and no audio was deleted. An exclude (`excluded: true`) is refused while ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book (#3774). An include (`excluded: false`) is refused only while an ANALYSIS job (main or subset, live or still stopping) is registered (#3436), because it rewrites the chapter hints that run reads; any other job kind still lets an include through. */
+            /** @description Body `{ error, code: book_busy }` is a curated sentence naming what is running; stop it or wait for it to finish. Nothing was written in either case and no audio was deleted. An exclude (`excluded: true`) is refused while ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book (#3774). An include (`excluded: false`) is refused only while an ANALYSIS job (main or subset, live or still stopping) is registered (#3436), because it rewrites the chapter hints that run reads; any other job kind still lets an include through. Also, on an exclude only, `{ error: take_repair_pending, code: take_repair_pending, message }` (#4324): some of the chapter's audio files could not be moved into place. `message` is a fixed, path-free sentence; close any program using the book's folder, check free disk space and the folder's permissions, and retry. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9326,7 +9328,19 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code: "book_busy";
+                        code: "book_busy" | "take_repair_pending";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description `{ error }`: a fixed or fs-curated, path-free sentence. On an exclude, a step after the `state.json` write can fail, leaving the chapter excluded. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
                     };
                 };
             };

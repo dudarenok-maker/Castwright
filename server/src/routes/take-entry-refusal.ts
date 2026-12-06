@@ -1,7 +1,8 @@
 /* #4320 (spec 1503-1526) -- what a quick op answers when settling a chapter's
    take journals fails. Accept, Reject and restore-unrecorded replay them through
-   `reconcileSlug`. Every sentence here is fixed or fs-curated and path-free; the
-   raw error goes to the log. */
+   `reconcileSlug`; exclude (#4324) classifies what `dropAllTakes` throws.
+   Every sentence here is fixed or fs-curated and path-free; the raw error goes
+   to the log. */
 
 import {
   TAKE_JOURNAL_CONFLICT_ERROR,
@@ -23,7 +24,7 @@ export class TakeEntryRefusal extends Error {
   }
 }
 
-function refusalOf(err: unknown): TakeEntryRefusal {
+export function takeEntryRefusalOf(err: unknown): TakeEntryRefusal {
   switch (classifyReplayFailure(err)) {
     case 'move':
       return new TakeEntryRefusal(409, TAKE_REPAIR_PENDING_ERROR, err);
@@ -42,6 +43,6 @@ export async function reconcileSlugForEntry(
     return await reconcileSlug(...args);
   } catch (err) {
     console.warn(`[take] ${args[1]}: the chapter's take could not be settled:`, err);
-    throw refusalOf(err);
+    throw takeEntryRefusalOf(err);
   }
 }

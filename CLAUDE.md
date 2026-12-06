@@ -808,7 +808,7 @@ Design rationale:
   `generation-chapter-start` (the chapter-start span's end), `chapter-take` ×2
   (`bookTakeFailure` and `runWithRecordStepBudget`), `scan-import-folder` (the
   overwrite's pre-claim replay refusal), `take-entry-refusal` (Accept's,
-  Reject's and restore-unrecorded's take-journal record step) (#4320),
+  Reject's, restore-unrecorded's and exclude's take-journal record step) (#4320),
   `cast-decline-voice-link` ×2, `cast-merge-suggestions` ×2 (dismiss and accept),
   `cast-merge`, `voice-match`, `setup-readiness` (`POST /setup/smoke`'s synth-stage
   catch, whose mkdir / writeFile / encode readFile errors embed a path, #4233),
