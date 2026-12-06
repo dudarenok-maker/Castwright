@@ -522,7 +522,9 @@ async function settleRestructureSlugs(
   opKind: 'restructure' | 'exclude',
 ): Promise<Step0Outcome> {
   const { bookDir } = book;
-  const buildPlan = () => withBookLock(book.bookId, async (): Promise<Step0Outcome & { plan?: SlugPlan }> => {
+  /* `judged`: the pairing the first build judged. The second build reuses it, so the hints proof
+     runs once per request and the closure's leaf re-checks the inputs that one check judged (M16). */
+  const buildPlan = (judged?: ParsePairing | null) => withBookLock(book.bookId, async (): Promise<Step0Outcome & { plan?: SlugPlan }> => {
     const none: Step0Outcome = { pairing: undefined, settled: null };
     /* The pairing check below reads the edits file an interrupted restructure's journal rewrites
        (#4227), so the replay precedes it here as it does in the closure (a no-op there). */
@@ -533,7 +535,7 @@ async function settleRestructureSlugs(
     if (!freshState) return none;
     const advisoryValid = sameFingerprint(prep.fingerprint, await manuscriptFingerprint(bookDir, freshState.manuscriptFile));
     const legacyParse = advisoryValid ? prep.legacyParse : null;
-    const pairing = await judgeParsePairing(bookDir, record);
+    const pairing = judged !== undefined ? judged : await judgeParsePairing(bookDir, record);
     const unplanned: Step0Outcome = { pairing, settled: null };
     const editsRead = await readEditsForHintsCheck(bookDir);
     if (editsRead.kind === 'corrupt' || editsRead.kind === 'unreadable') return unplanned;
@@ -589,7 +591,7 @@ async function settleRestructureSlugs(
   }
   /* A replayed journal can change the R8-7 presence set (a landed take, a restored drop), and the
      closure plans against the settled disk: plan again, or one request trips the plan-changed 500. */
-  const planned = await buildPlan();
+  const planned = await buildPlan(first.pairing);
   const { plan } = planned;
   if (!plan) return { pairing: planned.pairing, settled: null };
   const planSlugs = [...new Set([...plan.from, ...plan.to, ...plan.drop, ...plan.clearStalePrevious])].sort();
