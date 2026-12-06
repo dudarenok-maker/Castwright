@@ -11,25 +11,16 @@
    hostname (see server/src/csrf-origin.ts's port-less-IP allow-list entry,
    which exists specifically to cover this).
 
-   Rate-limit key collapse (round 3 observation, deliberately deferred —
-   tracked as ops-24 / #1309): because the forwarder is a raw TCP relay,
-   every forwarded client presents the same upstream source address
-   (127.0.0.2) to the app, including to IP-keyed rate limiters
-   (middleware/rate-limit.ts's apiLimiter, pairing.ts's redeemLimiter). All
-   bare-hostname/bare-IP clients therefore share one rate-limit bucket
-   instead of getting per-client ceilings. This is inherent to any TCP-level
-   forwarder that loses the original client IP (not specific to the
-   127.0.0.2 choice — 127.0.0.1 would have the identical effect). Most
-   ceilings (e.g. apiLimiter) are generous enough relative to a single-user
-   LAN tool's real traffic that the collapse is a non-issue, but
-   pairing.ts's redeemLimiter (5 requests/60s) is the sharper case: one
-   device's pairing attempts routed through this forwarder can lock out
-   every other LAN device's pairing attempts for up to a minute. Triaged and
-   explicitly deferred rather than fixed here — see ops-24 (#1309) for the
-   tracked follow-up. */
+   Client addresses: each upstream connection starts with a PROXY protocol v1
+   line carrying the client's address (#1309, owner decision 2026-12-06). The
+   LAN HTTPS server reads it only from 127.0.0.2 (server/src/proxy-protocol.ts,
+   installProxyProtocolIntake), and the API and pairing-redeem rate limiters
+   key on it through clientAddress(req), while req.ip and every loopback check
+   still see 127.0.0.2. */
 
 import net from 'node:net';
 import { shouldSpawnMdnsResponder } from './mdns-owner.js';
+import { formatProxyV1Header } from './proxy-protocol.js';
 
 export interface PortForwarderHandle {
   server: net.Server;
@@ -89,6 +80,20 @@ export function startPortForwarder(
 
   const server = createServerFn((client) => {
     openClientSockets.add(client);
+    const header = formatProxyV1Header({
+      source: client.remoteAddress,
+      sourcePort: client.remotePort,
+      destination: client.localAddress,
+      destinationPort: client.localPort,
+    });
+    if (header === null) {
+      /* A dropped client never reaches the relay, so onConnection deliberately
+         does not fire for it. */
+      warn('[lan-port-forwarder] dropped a client whose address could not be read');
+      client.destroy();
+      openClientSockets.delete(client);
+      return;
+    }
     /* localAddress: '127.0.0.2' (NOT the default 127.0.0.1) is a required
        security invariant, not an incidental detail (adversarial review
        round 2). Without it, this connection would present as trusted
@@ -114,6 +119,9 @@ export function startPortForwarder(
       upstreamConnected = true;
     });
 
+    /* Written before the pipe: a net.Socket queues pre-'connect' writes in
+       order, so the preamble reaches the server ahead of any client byte. */
+    upstream.write(header);
     client.pipe(upstream);
     upstream.pipe(client);
     /* If the bind above ever fails at runtime (e.g. Windows refuses an
