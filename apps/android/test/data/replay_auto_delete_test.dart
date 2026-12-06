@@ -587,6 +587,72 @@ void main() {
     expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), {'D-u1'});
   });
 
+  // Owner decision 2026-12-06 (#5393): a pane mounted by a layout change shows
+  // its book without activating it.
+  group('a pane mounted without activation (#5393)', () {
+    Future<void> pumpPane(WidgetTester tester, {bool? activateOnMount}) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: activateOnMount == null
+              ? PlayerPane(runtime: runtime, bookId: 'D', title: 'Book D')
+              : PlayerPane(
+                  runtime: runtime,
+                  bookId: 'D',
+                  title: 'Book D',
+                  activateOnMount: activateOnMount),
+        ),
+      ));
+      await tester
+          .runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+      await tester.pump();
+    }
+
+    Future<void> androidAutoPlaysA(WidgetTester tester) async {
+      await tester.runAsync(() async {
+        await download('D');
+        await download('A');
+        await runtime.activateBook('A', title: 'Book A');
+        await runtime.player.playChapter('A-u1');
+        await lib.markBookFinished('D');
+      });
+    }
+
+    testWidgets('shows its book, leaves the player and the flags alone',
+        (tester) async {
+      await androidAutoPlaysA(tester);
+      await pumpPane(tester, activateOnMount: false);
+
+      expect(runtime.player.currentBookId, 'A');
+      expect(runtime.player.currentChapterUuid, 'A-u1');
+      expect(find.byKey(const Key('chapter-D-u1')), findsOneWidget);
+      expect(find.byKey(const Key('player-error')), findsNothing);
+      final d = await tester.runAsync(() async =>
+          (await lib.listBooks()).firstWhere((b) => b.bookId == 'D'));
+      expect(d!.hidden, isTrue);
+      expect(d.finished, isTrue);
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      expect(await tester.runAsync(() => lib.finishedChapterUuids('D')),
+          {'D-u1'});
+    });
+
+    testWidgets('the default still activates its book', (tester) async {
+      await androidAutoPlaysA(tester);
+      await pumpPane(tester);
+
+      expect(runtime.player.currentBookId, 'D');
+    });
+
+    testWidgets('with nothing loaded it shows the book and loads nothing',
+        (tester) async {
+      await tester.runAsync(() => download('D'));
+      expect(runtime.player.currentBookId, isNull);
+      await pumpPane(tester, activateOnMount: false);
+
+      expect(runtime.player.currentBookId, isNull);
+      expect(find.byKey(const Key('chapter-D-u1')), findsOneWidget);
+    });
+  });
+
   // Owner decision 2026-12-06 (#5110): a user seek in a finished book to a point
   // before its finish window is a replay; one inside the window is not.
   group('seeking in a finished one-chapter book', () {

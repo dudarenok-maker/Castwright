@@ -12,7 +12,8 @@ import '../domain/sync_manifest.dart';
 import 'waveform_bar.dart';
 
 /// Reusable player body: chapter list + cover header + transport, keyed by the
-/// active book. Self-activates its book (idempotent) and loads per-book view
+/// active book. Self-activates its book (idempotent) unless [activateOnMount]
+/// is false, and loads per-book view
 /// state in [initState]; shows an empty state when [runtime]/[bookId] is null
 /// (two-pane, no selection yet). Callers pass `key: ValueKey(bookId)`.
 class PlayerPane extends StatefulWidget {
@@ -21,11 +22,17 @@ class PlayerPane extends StatefulWidget {
     required this.runtime,
     required this.bookId,
     required this.title,
+    this.activateOnMount = true,
   });
 
   final CompanionRuntime? runtime;
   final String? bookId;
   final String title;
+
+  /// #5393: false for a pane mounted with no user selection (a layout
+  /// crossing). It then shows its book's chapters but never activates the
+  /// book: the player keeps what it holds and `markPlayed` does not run.
+  final bool activateOnMount;
 
   @override
   State<PlayerPane> createState() => _PlayerPaneState();
@@ -98,8 +105,10 @@ class _PlayerPaneState extends State<PlayerPane> {
       // owns ensureDetail/pull-resume/markPlayed/openBook-or-switchBook.
       // A pane also mounts with no user action (rotating or unfolding across
       // the two-pane breakpoint), so the loaded book is left alone here: its
-      // release is the library's selection (#5110).
-      if (rt.player.currentBookId != bookId) {
+      // release is the library's selection (#5110). A non-activating mount
+      // (#5393, activateOnMount false) skips it too: the player keeps what it
+      // holds and markPlayed does not run.
+      if (widget.activateOnMount && rt.player.currentBookId != bookId) {
         await rt.activateBook(bookId, title: widget.title);
       }
       // ensureDetail is idempotent and the view load needs it regardless of
