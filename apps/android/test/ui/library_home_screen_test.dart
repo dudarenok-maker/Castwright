@@ -138,6 +138,7 @@ void main() {
 
     // markPlayed sets lastPlayedAt → makes the book appear in the Continue rail.
     await library.markPlayed('b1', '2026-06-20T12:00:00Z');
+    await library.recordChapter('b1', 'u1', 'fp1', 'audio.mp3');
 
     final rt = await _buildTestRuntime(library);
     addTearDown(rt.dispose);
@@ -185,6 +186,7 @@ void main() {
         seriesPosition: null);
 
     await library.markPlayed('b2', '2026-06-20T12:00:00Z');
+    await library.recordChapter('b2', 'u1', 'fp1', 'audio.mp3');
 
     const connection = Connection(
       server: PairedServer(
@@ -247,7 +249,9 @@ void main() {
     // Both have lastPlayedAt so both would appear in Continue without the
     // finished filter.
     await library.markPlayed('active', '2026-06-20T10:00:00Z');
+    await library.recordChapter('active', 'u1', 'fp1', 'audio.mp3');
     await library.markPlayed('done', '2026-06-20T11:00:00Z');
+    await library.recordChapter('done', 'u1', 'fp1', 'audio.mp3');
 
     // Mark the second book finished via the sync-state path (mirrors Task 2).
     await library.setBookSyncState('done',
@@ -270,6 +274,43 @@ void main() {
 
     // The active book IS in the rail.
     expect(find.byKey(const Key('continue-active')), findsOneWidget);
+
+    await library.close();
+  });
+
+  testWidgets('offline shelf lists a downloaded book and omits a metadata-only one (#5348)',
+      (tester) async {
+    final library = DriftLocalLibrary(
+        LibraryDatabase(NativeDatabase.memory()), InMemoryFileStore(),
+        root: '/t');
+    await library.upsertBookMeta(
+        bookId: 'b-local',
+        title: 'Local Book',
+        author: 'Author A',
+        series: '',
+        seriesPosition: null);
+    await library.recordChapter('b-local', 'u1', 'fp1', 'audio.mp3');
+    await library.upsertBookMeta(
+        bookId: 'b-meta',
+        title: 'Meta Only',
+        author: 'Author A',
+        series: '',
+        seriesPosition: null);
+
+    final rt = await _buildTestRuntime(library);
+    addTearDown(rt.dispose);
+
+    await tester.pumpWidget(MaterialApp(
+      home: LibraryHomeScreen(
+        runtime: rt,
+        server: _server,
+        onUnpair: () async {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('book-b-local')), findsOneWidget);
+    expect(find.byKey(const Key('book-b-meta')), findsNothing);
 
     await library.close();
   });
