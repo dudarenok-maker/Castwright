@@ -551,7 +551,7 @@ IDs are permanent. Priority = position. MVP block first, follow-ups after.
   rotation/foldable behaviour, and a persistent live player that survives layout changes —
   phone (compact) behaviour unchanged. Homegrown adaptive shell (`window_size.dart` +
   `pane_split.dart`, pure/tested), a pure `runActivateBook` orchestration + `activateBook`
-  binding, `PlayerPane` (keyed by active book, self-activating) extracted from
+  binding, `PlayerPane` (keyed by active book, self-activating on a selection; a pane mounted by a layout crossing only shows its book, #5393) extracted from
   `PlayerScreen`, `LibraryPane` + `ActiveBook` extracted from `LibraryHomeScreen`,
   `AdaptiveLibraryShell`, and a `switchBook` media-metadata fix. **No new dependencies; no
   server changes.** Pure-framework so it doubles as the iPad UI (principle #6).

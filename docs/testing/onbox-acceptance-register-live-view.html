@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="201" data-publish-id="b613cd155da5"></div>
+  <div hidden data-published-as="202" data-publish-id="aa77ac3cf458"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">75</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">76</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">6</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -213,7 +213,7 @@
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->5<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->19<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->20<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -1163,7 +1163,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">19 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">20 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1440,6 +1440,20 @@
         <li><strong>The host through the forwarder is still a LAN device.</strong> On the host, <code>https://localhost</code> with no port (through the forwarder) behaves exactly as before #1309: it is treated as a LAN device, not as the host itself, so it asks to be paired (or works once paired) rather than getting the host&#8217;s no-pairing access.</li>
         </ul>
         <p><em>Needs:</em> <code>start:lan</code> with <code>LAN_HTTPS=1</code> and the cert installed on both devices (plan 239&#8217;s walkthrough steps 1 and 8); two devices on the same LAN; no GPU, sidecar or analyzer. Clears when each observation is recorded.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">E124</span><span class="iname">Unfolding the companion while Android Auto plays another book leaves that book playing</span><span class="risk">a foldable Android phone or tablet (or the foldable emulator) and Android Auto (a car or the Desktop Head Unit); no GPU needed</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>The tests drive the shell with a simulated window-size change and call the Android Auto <code>play</code> handler (<code>carPlay</code>) directly. Nothing automated proves that a real fold and unfold remounts the pane through the same path (rather than, say, recreating the activity), or that a book started from a real Android Auto head unit is left alone. (<a href="https://github.com/dudarenok-maker/Castwright/issues/5393">#5393</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li><strong>Setup.</strong> Pair the device with the server on the LAN and download two books: a one-chapter book D and a second book A.</li>
+        <li><strong>The car&#8217;s book keeps playing.</strong> Unfolded (two-pane), tap D and let it play to the end, so it is finished and leaves Continue listening. Fold the device. From Android Auto, start A and let it play a few seconds, then pause it from the car. Unfold the device. The player (the car screen and the phone&#8217;s media notification) still shows A at the same chapter and position; the right-hand pane lists D&#8217;s chapter; nothing switched to D.</li>
+        <li><strong>D stays finished.</strong> After the unfold, Continue listening still does not show D, and D&#8217;s chapter keeps its finished tick.</li>
+        <li><strong>A tap still switches.</strong> Tap D&#8217;s tile in the library (the book already shown): the player switches to D. Repeat the fold and car steps, unfold, and tap one of D&#8217;s chapters instead: the player switches to D and plays that chapter.</li>
+        </ul>
+        <p><em>Needs:</em> a foldable Android phone or tablet, or the Android Studio foldable emulator, running the companion build from this branch (<code>npm run apk:companion</code>), paired with the LAN server (HTTPS); Android Auto through a car or the Desktop Head Unit; no GPU. Clears when each observation is recorded.</p>
       </div>
     </details>
 

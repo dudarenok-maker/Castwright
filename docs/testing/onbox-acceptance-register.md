@@ -62,13 +62,13 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 19 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 20 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**75 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**76 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -1059,7 +1059,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E124 -->
+<!-- next-id: E125 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1367,6 +1367,21 @@ The automated tests drive real sockets and a real TLS server on loopback aliases
 **Setup:** `start:lan` with `LAN_HTTPS=1` and the cert installed on both devices (plan 239's walkthrough steps 1 and 8); two devices on the same LAN; no GPU, sidecar or analyzer.
 
 **Criteria:** The bullets above; plan 239 manual step 12; issue [#1309](https://github.com/dudarenok-maker/Castwright/issues/1309).
+
+### E124 · Unfolding the companion while Android Auto plays another book leaves that book playing ([#5393](https://github.com/dudarenok-maker/Castwright/issues/5393)) · **a foldable Android phone or tablet (or the foldable emulator) and Android Auto (a car or the Desktop Head Unit); no GPU needed**
+
+The tests drive the shell with a simulated window-size change and call the Android Auto `play` handler (`carPlay`) directly. Nothing automated proves that a real fold and unfold remounts the pane through the same path (rather than, say, recreating the activity), or that a book started from a real Android Auto head unit is left alone.
+
+**Owed:**
+
+- **Setup.** Pair the device with the server on the LAN and download two books: a one-chapter book D and a second book A.
+- **The car's book keeps playing.** Unfolded (two-pane), tap D and let it play to the end, so it is finished and leaves Continue listening. Fold the device. From Android Auto, start A and let it play a few seconds, then pause it from the car. Unfold the device. The player (the car screen and the phone's media notification) still shows A at the same chapter and position; the right-hand pane lists D's chapter; nothing switched to D.
+- **D stays finished.** After the unfold, Continue listening still does not show D, and D's chapter keeps its finished tick.
+- **A tap still switches.** Tap D's tile in the library (the book already shown): the player switches to D. Repeat the fold and car steps, unfold, and tap one of D's chapters instead: the player switches to D and plays that chapter.
+
+**Setup:** A foldable Android phone or tablet, or the Android Studio foldable emulator, running the companion build from this branch (`npm run apk:companion`), paired with the LAN server (HTTPS); Android Auto through a car or the Desktop Head Unit; no GPU.
+
+**Criteria:** The bullets above; issue [#5393](https://github.com/dudarenok-maker/Castwright/issues/5393).
 
 ## Group G — GitHub Actions itself
 
