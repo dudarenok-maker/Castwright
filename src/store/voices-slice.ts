@@ -87,15 +87,10 @@ export const voicesSlice = createSlice({
       const entry = s.pendingPins[a.payload.voiceId];
       if (entry?.seq === a.payload.seq) entry.settledAt = a.payload.stamp;
     },
-    /* The PUT failed: the server's unchanged value is the truth again. */
-    pinDropped: (s, a: PayloadAction<{ voiceId: string; seq: number }>) => {
-      if (s.pendingPins[a.payload.voiceId]?.seq === a.payload.seq) {
-        delete s.pendingPins[a.payload.voiceId];
-      }
-    },
     /* The newest request failed: put back the entry it replaced, if any, so an
        older request's pin stays protected. Only the latest request's entry
-       is replaced; `entry` undefined drops it, as `pinDropped` does. */
+       is replaced; `entry` undefined drops it, so the server's unchanged value
+       is the truth again. */
     pinRestored: (
       s,
       a: PayloadAction<{

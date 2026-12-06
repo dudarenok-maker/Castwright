@@ -160,12 +160,15 @@ describe('voicesSlice — pending pins (#5269)', () => {
       loaded(voice('v1')),
       voicesActions.pinPending({ voiceId: 'v1', pinned: true, seq: 2 }),
     );
-    const stale = run(pending, voicesActions.pinDropped({ voiceId: 'v1', seq: 1 }));
+    const stale = run(
+      pending,
+      voicesActions.pinRestored({ voiceId: 'v1', seq: 1, entry: undefined }),
+    );
     expect(stale.pendingPins.v1).toEqual({ pinned: true, seq: 2 });
 
     const dropped = run(
       pending,
-      voicesActions.pinDropped({ voiceId: 'v1', seq: 2 }),
+      voicesActions.pinRestored({ voiceId: 'v1', seq: 2, entry: undefined }),
       voicesActions.hydrate({ voices: [voice('v1')] }, 5),
     );
     expect(dropped.pendingPins).toEqual({});
