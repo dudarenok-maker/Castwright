@@ -43,14 +43,10 @@ export const voicesSlice = createSlice({
     /* `issuedAt` is the stamp taken when this GET was issued; `pendingPins`
        entries it may predate are overlaid on the payload (#5269). */
     hydrate: {
-      reducer: (
-        s,
-        a: PayloadAction<VoiceLibraryResponse, string, { issuedAt: number | undefined }>,
-      ) => {
+      reducer: (s, a: PayloadAction<VoiceLibraryResponse, string, { issuedAt: number }>) => {
         s.loaded = true;
         s.voices = a.payload.voices;
-        /* No stamp means a request issued "now", i.e. after everything. */
-        const issuedAt = a.meta.issuedAt ?? Infinity;
+        const { issuedAt } = a.meta;
         for (const [key, entry] of Object.entries(s.pendingPins)) {
           if (entry.settledAt !== undefined && entry.settledAt < issuedAt) {
             delete s.pendingPins[key];
@@ -60,7 +56,7 @@ export const voicesSlice = createSlice({
           if (v) v.pinned = entry.pinned || undefined;
         }
       },
-      prepare: (res: VoiceLibraryResponse, issuedAt?: number) => ({
+      prepare: (res: VoiceLibraryResponse, issuedAt: number) => ({
         payload: res,
         meta: { issuedAt },
       }),

@@ -34,18 +34,35 @@ describe('voicesSlice — hydrate', () => {
   it('replaces voices and marks loaded', () => {
     const next = voicesSlice.reducer(
       undefined,
-      voicesActions.hydrate({
-        voices: [voice('v1'), voice('v2')],
-      }),
+      voicesActions.hydrate(
+        {
+          voices: [voice('v1'), voice('v2')],
+        },
+        nextVoicesStamp(),
+      ),
     );
     expect(next.loaded).toBe(true);
     expect(next.voices.map((v) => v.id)).toEqual(['v1', 'v2']);
   });
 
   it('replaces prior voices on rehydrate', () => {
-    let s = voicesSlice.reducer(undefined, voicesActions.hydrate({ voices: [voice('old')] }));
-    s = voicesSlice.reducer(s, voicesActions.hydrate({ voices: [voice('new')] }));
+    let s = voicesSlice.reducer(
+      undefined,
+      voicesActions.hydrate({ voices: [voice('old')] }, nextVoicesStamp()),
+    );
+    s = voicesSlice.reducer(
+      s,
+      voicesActions.hydrate({ voices: [voice('new')] }, nextVoicesStamp()),
+    );
     expect(s.voices.map((v) => v.id)).toEqual(['new']);
+  });
+});
+
+describe('voicesActions.hydrate stamp (#5269)', () => {
+  it('requires the issue stamp at the type level', () => {
+    // @ts-expect-error -- an unstamped hydrate must not typecheck
+    const action = voicesActions.hydrate({ voices: [] });
+    expect(action.type).toBe('voices/hydrate');
   });
 });
 
@@ -62,7 +79,7 @@ describe('voicesSlice — pending pins (#5269)', () => {
   const run = (state: State, ...actions: Action[]): State =>
     actions.reduce<State>((s, a) => voicesSlice.reducer(s, a), state);
   const loaded = (...voices: Voice[]) =>
-    run(voicesSlice.getInitialState(), voicesActions.hydrate({ voices }));
+    run(voicesSlice.getInitialState(), voicesActions.hydrate({ voices }, nextVoicesStamp()));
 
   /* v1 pinned by the user: request seq 2, PUT settled at stamp 3. */
   const settledPin = () =>
@@ -114,11 +131,11 @@ describe('voicesSlice — pending pins (#5269)', () => {
     expect(s.pendingPins).toEqual({});
   });
 
-  it('(e) treats a hydrate with no stamp as issued after everything', () => {
+  it('(e) a hydrate stamped after every settle clears settled entries', () => {
     const s = run(
       settledPin(),
       voicesActions.pinPending({ voiceId: 'v2', pinned: true, seq: 4 }),
-      voicesActions.hydrate({ voices: [voice('v1'), voice('v2')] }),
+      voicesActions.hydrate({ voices: [voice('v1'), voice('v2')] }, 10),
     );
     expect(s.voices[0].pinned).toBeUndefined();
     expect(s.voices[1].pinned).toBe(true);
@@ -210,7 +227,7 @@ describe('voicesSlice — setPinned', () => {
   it('flips pinned to true on the matching voice', () => {
     const start = voicesSlice.reducer(
       undefined,
-      voicesActions.hydrate({ voices: [voice('v1'), voice('v2')] }),
+      voicesActions.hydrate({ voices: [voice('v1'), voice('v2')] }, nextVoicesStamp()),
     );
     const next = voicesSlice.reducer(
       start,
@@ -224,7 +241,7 @@ describe('voicesSlice — setPinned', () => {
   it('clears the pinned flag (stores undefined, not false) when pinned=false', () => {
     const start = voicesSlice.reducer(
       undefined,
-      voicesActions.hydrate({ voices: [voice('v1', { pinned: true })] }),
+      voicesActions.hydrate({ voices: [voice('v1', { pinned: true })] }, nextVoicesStamp()),
     );
     const next = voicesSlice.reducer(
       start,
@@ -235,7 +252,10 @@ describe('voicesSlice — setPinned', () => {
   });
 
   it('is a no-op for an unknown voiceId', () => {
-    const start = voicesSlice.reducer(undefined, voicesActions.hydrate({ voices: [voice('v1')] }));
+    const start = voicesSlice.reducer(
+      undefined,
+      voicesActions.hydrate({ voices: [voice('v1')] }, nextVoicesStamp()),
+    );
     const next = voicesSlice.reducer(
       start,
       voicesActions.setPinned({ voiceId: 'missing', pinned: true }),
@@ -248,7 +268,10 @@ describe('voicesSlice — setPinned', () => {
        but get distinct familyKey values from the server (book-scoped). */
     const alpha = voice('narrator', { familyKey: 'book-alpha::narrator', bookId: 'book-alpha' });
     const beta = voice('narrator', { familyKey: 'book-beta::narrator', bookId: 'book-beta' });
-    const start = voicesSlice.reducer(undefined, voicesActions.hydrate({ voices: [alpha, beta] }));
+    const start = voicesSlice.reducer(
+      undefined,
+      voicesActions.hydrate({ voices: [alpha, beta] }, nextVoicesStamp()),
+    );
     const next = voicesSlice.reducer(
       start,
       voicesActions.setPinned({ voiceId: 'book-alpha::narrator', pinned: true }),
@@ -264,7 +287,7 @@ describe('voicesSlice — markSampled', () => {
   it('sets sampled=true on the matching voice and leaves others untouched', () => {
     const start = voicesSlice.reducer(
       undefined,
-      voicesActions.hydrate({ voices: [voice('v1'), voice('v2')] }),
+      voicesActions.hydrate({ voices: [voice('v1'), voice('v2')] }, nextVoicesStamp()),
     );
     const next = voicesSlice.reducer(start, voicesActions.markSampled({ voiceId: 'v1' }));
     expect(next.voices.find((v) => v.id === 'v1')!.sampled).toBe(true);
@@ -272,7 +295,10 @@ describe('voicesSlice — markSampled', () => {
   });
 
   it('is a no-op for an unknown voiceId', () => {
-    const start = voicesSlice.reducer(undefined, voicesActions.hydrate({ voices: [voice('v1')] }));
+    const start = voicesSlice.reducer(
+      undefined,
+      voicesActions.hydrate({ voices: [voice('v1')] }, nextVoicesStamp()),
+    );
     const next = voicesSlice.reducer(start, voicesActions.markSampled({ voiceId: 'missing' }));
     expect(next.voices).toEqual(start.voices);
   });
@@ -282,7 +308,7 @@ describe('voicesSlice — setOverride', () => {
   it('writes the override into overrideTtsVoices[engine] and projects it onto the legacy field', () => {
     const start = voicesSlice.reducer(
       undefined,
-      voicesActions.hydrate({ voices: [voice('v_brann'), voice('v_other')] }),
+      voicesActions.hydrate({ voices: [voice('v_brann'), voice('v_other')] }, nextVoicesStamp()),
     );
     const next = voicesSlice.reducer(
       start,
@@ -305,9 +331,12 @@ describe('voicesSlice — setOverride', () => {
        coexist so engine switches don't force a re-cast. */
     const start = voicesSlice.reducer(
       undefined,
-      voicesActions.hydrate({
-        voices: [voice('v_brann', { overrideTtsVoices: { kokoro: { name: 'am_onyx' } } })],
-      }),
+      voicesActions.hydrate(
+        {
+          voices: [voice('v_brann', { overrideTtsVoices: { kokoro: { name: 'am_onyx' } } })],
+        },
+        nextVoicesStamp(),
+      ),
     );
     const next = voicesSlice.reducer(
       start,
@@ -325,13 +354,16 @@ describe('voicesSlice — setOverride', () => {
   it('clears EVERY engine slot when given null', () => {
     const start = voicesSlice.reducer(
       undefined,
-      voicesActions.hydrate({
-        voices: [
-          voice('v_brann', {
-            overrideTtsVoices: { coqui: { name: 'Asya Anara' }, kokoro: { name: 'am_onyx' } },
-          }),
-        ],
-      }),
+      voicesActions.hydrate(
+        {
+          voices: [
+            voice('v_brann', {
+              overrideTtsVoices: { coqui: { name: 'Asya Anara' }, kokoro: { name: 'am_onyx' } },
+            }),
+          ],
+        },
+        nextVoicesStamp(),
+      ),
     );
     const next = voicesSlice.reducer(
       start,
@@ -342,7 +374,10 @@ describe('voicesSlice — setOverride', () => {
   });
 
   it('is a no-op for an unknown voiceId', () => {
-    const start = voicesSlice.reducer(undefined, voicesActions.hydrate({ voices: [voice('v1')] }));
+    const start = voicesSlice.reducer(
+      undefined,
+      voicesActions.hydrate({ voices: [voice('v1')] }, nextVoicesStamp()),
+    );
     const next = voicesSlice.reducer(
       start,
       voicesActions.setOverride({
@@ -360,15 +395,18 @@ describe('voicesSlice — setOverride', () => {
        from under the resolver. */
     const start = voicesSlice.reducer(
       undefined,
-      voicesActions.hydrate({
-        voices: [
-          voice('v_brann', {
-            overrideTtsVoices: {
-              qwen: { name: 'brann-old', libraryUuid: 'lib-1', provenance: 'cloned' },
-            },
-          }),
-        ],
-      }),
+      voicesActions.hydrate(
+        {
+          voices: [
+            voice('v_brann', {
+              overrideTtsVoices: {
+                qwen: { name: 'brann-old', libraryUuid: 'lib-1', provenance: 'cloned' },
+              },
+            }),
+          ],
+        },
+        nextVoicesStamp(),
+      ),
     );
     const next = voicesSlice.reducer(
       start,
@@ -393,15 +431,18 @@ describe('voicesSlice — setOverride', () => {
        choice. */
     const start = voicesSlice.reducer(
       undefined,
-      voicesActions.hydrate({
-        voices: [
-          voice('v_brann', {
-            overrideTtsVoices: {
-              qwen: { name: 'brann-old', libraryUuid: 'lib-1', provenance: 'designed' },
-            },
-          }),
-        ],
-      }),
+      voicesActions.hydrate(
+        {
+          voices: [
+            voice('v_brann', {
+              overrideTtsVoices: {
+                qwen: { name: 'brann-old', libraryUuid: 'lib-1', provenance: 'designed' },
+              },
+            }),
+          ],
+        },
+        nextVoicesStamp(),
+      ),
     );
     const next = voicesSlice.reducer(
       start,
@@ -421,9 +462,12 @@ describe('voicesSlice — restoreOverride', () => {
        it was, not reconstructed from just its name. */
     const start = voicesSlice.reducer(
       undefined,
-      voicesActions.hydrate({
-        voices: [voice('v_brann', { overrideTtsVoices: null })],
-      }),
+      voicesActions.hydrate(
+        {
+          voices: [voice('v_brann', { overrideTtsVoices: null })],
+        },
+        nextVoicesStamp(),
+      ),
     );
     const next = voicesSlice.reducer(
       start,
@@ -441,9 +485,12 @@ describe('voicesSlice — restoreOverride', () => {
   it('preserves an untouched engine slot when restoring a different engine', () => {
     const start = voicesSlice.reducer(
       undefined,
-      voicesActions.hydrate({
-        voices: [voice('v_brann', { overrideTtsVoices: { kokoro: { name: 'am_onyx' } } })],
-      }),
+      voicesActions.hydrate(
+        {
+          voices: [voice('v_brann', { overrideTtsVoices: { kokoro: { name: 'am_onyx' } } })],
+        },
+        nextVoicesStamp(),
+      ),
     );
     const next = voicesSlice.reducer(
       start,
@@ -460,7 +507,10 @@ describe('voicesSlice — restoreOverride', () => {
   });
 
   it('is a no-op for an unknown voiceId', () => {
-    const start = voicesSlice.reducer(undefined, voicesActions.hydrate({ voices: [voice('v1')] }));
+    const start = voicesSlice.reducer(
+      undefined,
+      voicesActions.hydrate({ voices: [voice('v1')] }, nextVoicesStamp()),
+    );
     const next = voicesSlice.reducer(
       start,
       voicesActions.restoreOverride({

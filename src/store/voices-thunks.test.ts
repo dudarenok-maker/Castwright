@@ -46,7 +46,7 @@ afterEach(() => vi.restoreAllMocks());
 type TestDispatch = (action: unknown) => Promise<void>;
 function makeStore(initial: Voice) {
   const store = configureStore({ reducer: { voices: voicesSlice.reducer } });
-  store.dispatch(voicesActions.hydrate({ voices: [initial] }));
+  store.dispatch(voicesActions.hydrate({ voices: [initial] }, nextVoicesStamp()));
   return store as unknown as { getState: typeof store.getState; dispatch: TestDispatch };
 }
 type Store = ReturnType<typeof makeStore>;

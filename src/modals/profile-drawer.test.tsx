@@ -28,6 +28,7 @@ import {
 import type { BaseVoice, Character, LibraryBook, Voice } from '../lib/types';
 import type { PromoteQwenVoiceResponse } from '../lib/api';
 import { loadedPair } from '../store/loaded-book-slice.test-helpers';
+import { nextVoicesStamp } from '../store/voices-stamp';
 
 vi.mock('../lib/play-sample-with-auto-load', () => ({
   playSampleWithAutoLoad: vi.fn().mockResolvedValue({ analyzerEvicted: false }),
@@ -166,7 +167,7 @@ function makeStore({ baseVoices, voices, libraryBook, myVoices, libraryStatus }:
     },
   });
   if (baseVoices) store.dispatch(voicesActions.hydrateBaseVoices(baseVoices));
-  if (voices) store.dispatch(voicesActions.hydrate({ voices }));
+  if (voices) store.dispatch(voicesActions.hydrate({ voices }, nextVoicesStamp()));
   if (libraryBook) store.dispatch(librarySlice.actions.addBook(libraryBook));
   return store;
 }
