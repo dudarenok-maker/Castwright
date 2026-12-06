@@ -10956,8 +10956,10 @@ async function runSubsetAnalyzerJobBody(
        on a book past Confirm while another chapter is still in P). Whether
        that chapter then reads as unattributed in book-state depends on
        manuscript-edits.json: past Confirm it is omitted when the edits carry
-       its sentences, otherwise it stays listed. The targets left P in the
-       loop above. A chapter a merge or split reset (#3506) is in P but its
+       its sentences, otherwise it stays listed. The targets that completed
+       Phase 1 left P in the loop above; a target skipped as ungrounded
+       (#5197) stays in P, so its prior pending take is deliberately left
+       unstitched. A chapter a merge or split reset (#3506) is in P but its
        take is the user's script carried through the restructure, not one
        made against a non-final roster: it is stitched until it is
        re-analysed (owner decision 2026-11-29), so the persist below does
