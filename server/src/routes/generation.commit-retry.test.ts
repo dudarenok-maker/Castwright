@@ -626,6 +626,8 @@ describe('a take that committed is not reported as a failed render (#4320, D2)',
     expect(failedTick(body)).toMatchObject({
       code: 'take_details_pending',
       errorReason: DETAILS_PENDING,
+      /* #5034 — the frame names the A/B entry this take owes, exactly the id the replay records. */
+      revisionId: `revision:1:${newTakeId}`,
     });
     expect(body).not.toContain('"type":"chapter_complete"');
     expect(body).not.toContain('exploded');

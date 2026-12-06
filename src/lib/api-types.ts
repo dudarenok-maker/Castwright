@@ -5693,6 +5693,15 @@ export interface components {
              */
             code?: string;
             /**
+             * @description Only on `chapter_failed` with `code: take_details_pending` (#5034).
+             *     The id of the A/B review entry the saved take owes
+             *     (`revision:<chapterId>:<takeId>`), which the replay records once
+             *     its stamp lands. A client that holds a preview waits for exactly
+             *     this entry. Absent from an older server; the client then keeps
+             *     waiting.
+             */
+            revisionId?: string;
+            /**
              * @description Only on `warning` — the human-readable advisory text the
              *     frontend surfaces as a toast.
              */
@@ -11228,6 +11237,15 @@ export interface operations {
                          */
                         code?: string;
                         /**
+                         * @description Only on `chapter_failed` with `code: take_details_pending`
+                         *     (#5034). The id of the A/B review entry the saved take
+                         *     owes (`revision:<chapterId>:<takeId>`), which a retry or
+                         *     replay records once its stamp lands. A client that holds a
+                         *     preview waits for exactly this entry. Absent from an older
+                         *     server; the client then keeps waiting.
+                         */
+                        revisionId?: string;
+                        /**
                          * @description Only on `warning` — the human-readable advisory text. A
                          *     `warning` is non-fatal: the splice still proceeds. Emitted
                          *     when a non-English book's reused DESIGNED voices were
@@ -11339,6 +11357,15 @@ export interface operations {
                          *     the repair as lost.
                          */
                         code?: string;
+                        /**
+                         * @description Only on `chapter_failed` with `code: take_details_pending`
+                         *     (#5034). The id of the A/B review entry the saved take
+                         *     owes (`revision:<chapterId>:<takeId>`), which a retry or
+                         *     replay records once its stamp lands. A client that holds a
+                         *     preview waits for exactly this entry. Absent from an older
+                         *     server; the client then keeps waiting.
+                         */
+                        revisionId?: string;
                         /**
                          * @description Only on `warning` — the human-readable advisory text. A
                          *     `warning` is non-fatal: the repair still proceeds. Emitted

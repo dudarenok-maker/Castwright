@@ -24,6 +24,7 @@ import {
   releaseStaging,
   runWithRecordStepBudget,
   takeCommitted,
+  takeRevisionId,
   type CommitTakeOptions,
   type CommitTakeResult,
   type StagedTake,
@@ -75,6 +76,16 @@ export function takeDetailsPendingSentence(err: unknown): string {
     FS_PERMANENT_FAILURE_REQUEST_ERROR
     ? TAKE_DETAILS_PENDING_PERMANENT_ERROR
     : TAKE_DETAILS_PENDING_ERROR;
+}
+
+/** The `take_details_pending` frame's `revisionId` (#5034): the A/B entry the new
+    take owes, so a client waits for exactly that one. Absent only when the commit
+    never named its take. */
+export function owedRevisionIdField(
+  chapterId: number,
+  attempt: CommitAttempt,
+): { revisionId: string } | Record<string, never> {
+  return attempt.takeId ? { revisionId: takeRevisionId(chapterId, attempt.takeId) } : {};
 }
 
 /* Per-chapter no-progress ceiling (2026-06-02 the drowning bell ch52 stall), in
