@@ -300,15 +300,21 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
             key: const Key('open-settings'),
             tooltip: 'Settings',
             icon: const Icon(Icons.settings_outlined),
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => AppSettingsScreen(
-                runtime: widget.runtime,
-                server: widget.server,
-                onUnpair: widget.onUnpair,
-                onLibraryCleared: _refresh,
-                demoMode: widget.demoMode,
-              ),
-            )),
+            // #5325: re-read Stream over LAN when Settings pops, so the
+            // Not downloaded tiles open/close without a restart.
+            onPressed: () => Navigator.of(context)
+                .push(MaterialPageRoute(
+                  builder: (_) => AppSettingsScreen(
+                    runtime: widget.runtime,
+                    server: widget.server,
+                    onUnpair: widget.onUnpair,
+                    onLibraryCleared: _refresh,
+                    demoMode: widget.demoMode,
+                  ),
+                ))
+                .then((_) {
+              if (mounted) setState(() {});
+            }),
           ),
         ],
       ),
@@ -333,6 +339,7 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
           onDownload: _download,
           onRemoveDownload: _handleRemoveDownload,
           onRemoveFromShelf: _handleRemoveFromShelf,
+          streamOverLan: widget.runtime.settings.streamOverLan,
         ),
       ),
     );
