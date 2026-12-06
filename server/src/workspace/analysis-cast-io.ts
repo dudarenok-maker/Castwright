@@ -79,6 +79,7 @@ import type {
 
 type Rows = PriorRow[];
 type CastSource = 'cast' | 'carryover' | 'none';
+type EditsMarks = { mergedAwayKeys?: unknown; emptiedChapterIds?: unknown };
 
 export interface PriorCastSnapshot {
   rows: Rows;
@@ -650,9 +651,7 @@ export async function persistPlannedCast(a: {
     let editsErr: unknown = null;
     const writeSpan = async (): Promise<Rows> => {
       // Absent = no tombstones; an unreadable or malformed file throws before anything is written.
-      const onDisk = await readJson<{ mergedAwayKeys?: unknown; emptiedChapterIds?: unknown }>(
-        manuscriptEditsJsonPath(a.bookDir),
-      );
+      const onDisk = await readJson<EditsMarks>(manuscriptEditsJsonPath(a.bookDir));
       const mergedAwayKeys = tombstoneKeys(onDisk);
       const emptied = emptiedChapterIds(onDisk); // #5319
       if (mergedAwayKeys) sentences = applyMergeTombstones(sentences, mergedAwayKeys);

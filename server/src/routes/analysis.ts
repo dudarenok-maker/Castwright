@@ -106,7 +106,7 @@ import {
   type ChapterErrorRecord,
 } from '../store/analysis-cache.js';
 import { refreshCacheFromSavedEdits } from '../store/analysis-cache-rebuild.js';
-import { emptiedChapterIds } from '../workspace/emptied-chapters.js';
+import { readEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
 import {
   deleteAnalysisState,
   deleteSubsetAnalysisState,
@@ -4714,7 +4714,7 @@ async function copySavedEditsIntoCache(
     if (outcome === 'rebuilt') {
       cache.chapters = (await loadAnalysisCache(manuscriptId)).chapters;
       try {
-        emptied = new Set(emptiedChapterIds(await readJson<{ emptiedChapterIds?: unknown }>(manuscriptEditsJsonPath(loadDir))));
+        emptied = new Set(await readEmptiedChapterIds(loadDir));
       } catch (e) {
         console.error(`${logPrefix} read of the emptied-chapter mark failed`, e);
       }
