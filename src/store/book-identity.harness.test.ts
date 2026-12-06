@@ -1493,6 +1493,27 @@ const routeRows: Row[] = [
     lands: (h) => expect(row(h, 'wren').name).toBe('Live Wren'),
   },
   {
+    /* Generate's Include / Re-analyse feed the name-only preview of the subset
+       run, so a row the frame omits (here `narrator`) must survive. */
+    writer: '[middleware] store/analysis-stream-middleware.ts Include / Re-analyse live roster (cast)',
+    stage: analysing,
+    middleware: () => [analysisStreamMiddleware],
+    start: async (h, book) => {
+      const opened = capture<LiveOpts>(
+        'runAnalysisForChapters',
+        (args) => args[2] as LiveOpts,
+        never(),
+      );
+      tickRun(h, book, { kind: 'subset', subsetChapterIds: [1], subsetOrigin: 'include' });
+      const { onCastUpdate } = await opened();
+      return () => frame(() => onCastUpdate({ characters: liveWren(book) }));
+    },
+    lands: (h) => {
+      expect(row(h, 'wren').name).toBe('Live Wren');
+      expect(row(h, 'narrator')).toBeDefined();
+    },
+  },
+  {
     writer: '[view] routes/index.tsx AnalysingRoute onComplete (cast + chapters + manuscript)',
     stage: analysing,
     start: async (h, book) => {

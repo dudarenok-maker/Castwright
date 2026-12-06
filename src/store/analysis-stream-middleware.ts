@@ -36,7 +36,8 @@
    view-only. The view + middleware BOTH dispatching the snapshot subset and
    the roster frames is intentional and idempotent: the slice's
    applyAnalysisSnapshotTick takes the latest tick, and replaceLiveRoster
-   replaces the roster by id.
+   replaces the roster by id (mergeCharacters for Generate's Include /
+   Re-analyse, which only ever carry a delta).
 
    Pairs with docs/features/archive/32-sticky-analysis.md. */
 
@@ -323,11 +324,21 @@ export const analysisStreamMiddleware: Middleware = (store) => {
            manuscript's book. A skipped roster is already persisted server-side;
            the cast gate's own book check is the second line.
          - meta.bookId matches the view's, so the cast gate latches the right
-           book's analysis era. */
+           book's analysis era.
+         - The writer follows the view that owns the run. Generate's Include /
+           Re-analyse (snap.subsetOrigin set) delta-merge: their frames are the
+           name-only preview of the subset, so replacing would drop rows only
+           in cast.json. Every other run (main, the analysing view's chapter
+           Retry) replaces. */
       onCastUpdate: ({ characters }: { characters: Parameters<typeof castActions.replaceLiveRoster>[0] }) => {
         if (handle !== localHandle) return;
         if (!selectIsOpenBook(store.getState() as AnalysisRootState, { manuscriptId })) return;
-        dispatch(castActions.replaceLiveRoster(characters, { bookId: snap.bookId ?? null }));
+        const meta = { bookId: snap.bookId ?? null };
+        dispatch(
+          snap.subsetOrigin
+            ? castActions.mergeCharacters(characters, { fromAnalysis: true, ...meta })
+            : castActions.replaceLiveRoster(characters, meta),
+        );
       },
       /* Intentionally NOT consumed by the middleware (view-only):
          onLog, onChapterFailed, onChapterResolved, onThrottle. */

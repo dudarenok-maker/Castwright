@@ -1744,13 +1744,31 @@ describe('analysisStreamMiddleware — live roster frames (#5270)', () => {
     expectFrameApplied(store);
   });
 
-  it('(b) a subset-run frame replaces the roster the same way', () => {
+  it('(b) the analysing view’s chapter Retry (no subsetOrigin) replaces the roster the same way', () => {
     const { store } = buildRosterStore();
     const call = openStream(store, subsetSnapshot);
     expect(call.kind).toBe('subset');
     call.onCastUpdate?.({ characters: frame });
     expectFrameApplied(store);
   });
+
+  it.each(['include', 'reanalyse'] as const)(
+    '(b2) a Generate-view %s run delta-merges the frame, so a row only in cast.json survives',
+    (subsetOrigin) => {
+      const { store, recorded } = buildRosterStore();
+      const call = openStream(store, { ...subsetSnapshot, subsetOrigin });
+      expect(call.kind).toBe('subset');
+      recorded.length = 0;
+      call.onCastUpdate?.({ characters: frame });
+      expect(recorded.map((a) => a.type)).toEqual(['cast/mergeCharacters']);
+      expect(recorded[0]?.meta).toEqual({ fromAnalysis: true, bookId: 'b1' });
+      const characters = store.getState().cast.characters;
+      /* `c` is in the confirmed cast but not in the name-only preview frame. */
+      expect(characters.map((c) => c.id)).toEqual(['a', 'b', 'c']);
+      expect(characters[0]).toMatchObject({ id: 'a', voiceId: 'v-a', lines: 7 });
+      expect(characters[1]).toMatchObject({ id: 'b', name: 'B prime' });
+    },
+  );
 
   it('(c) dispatches cast/replaceLiveRoster naming the snapshot’s book', () => {
     const { store, recorded } = buildRosterStore();
