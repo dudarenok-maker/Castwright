@@ -715,6 +715,28 @@ describe('plan 286 — previewChapterComplete', () => {
       expect(flag(store)).toBe(true);
       expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
     });
+    it("a frame that owes no entry (reviewOutcome 'none', no revisionId) ends like a first render: the stub opens, no refetch, no waiting", async () => {
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      getChapterAudioPreviousMock.mockResolvedValueOnce(null);
+      getRunner().open('b1', 'kokoro-v1', { chapterIds: [3], force: true }, { chapterId: 3, review: { characterId: 'marlow' } as never });
+      const onTick = (streamGenerationMock.mock.calls.at(-1)![0] as { onTick: (ev: unknown) => void }).onTick;
+      onTick({ type: 'chapter_failed', chapterId: 3, errorReason: 'saved; details pending', errorCode: 'unknown', code: 'take_details_pending', reviewOutcome: 'none' });
+      await vi.waitFor(() => expect(store.getState().ui.openRevision).toEqual({ kind: 'preview-stub' }));
+      expect(pollRevisionsMock).not.toHaveBeenCalled();
+      expect(store.getState().ui.previewRegen?.completed).toEqual({ reviewOutcome: 'none', stubFallback: true });
+      expect(flag(store)).toBeUndefined();
+    });
+    it('a frame that names an owed entry still waits for it, even if it also said none', async () => {
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      pollRevisionsMock.mockResolvedValue(empty());
+      getRunner().open('b1', 'kokoro-v1', { chapterIds: [3], force: true }, { chapterId: 3, review: { characterId: 'marlow' } as never });
+      const onTick = (streamGenerationMock.mock.calls.at(-1)![0] as { onTick: (ev: unknown) => void }).onTick;
+      onTick({ type: 'chapter_failed', chapterId: 3, errorReason: 'saved; details pending', errorCode: 'unknown', code: 'take_details_pending', revisionId: OWED, reviewOutcome: 'none' });
+      await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(1));
+      await tick();
+      expect(store.getState().ui.openRevision).toBeNull();
+      expect(store.getState().ui.previewRegen?.completed).toMatchObject({ detailsPending: true, owedEntryId: OWED });
+    });
     it('a later arrival finds the entry once replay recorded it, and opens it', async () => {
       const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
       pollRevisionsMock.mockResolvedValueOnce(empty());

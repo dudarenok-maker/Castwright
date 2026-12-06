@@ -1664,6 +1664,10 @@ export interface CommitTakeOptions {
   review?: TakeReviewRequest;
   /** Accepted and not read: no rule of the Phase 2 commit uses it. */
   keepPreviousHint?: boolean;
+  /** Called once the commit's journal is written, before any file moves: whether
+      this take owes an A/B review entry (a review was asked for AND a take
+      became previous, the same condition `applyReview` records on). */
+  onEntryOwed?: (owed: boolean) => void;
 }
 
 export type CommitTakeResult =
@@ -2320,6 +2324,7 @@ async function commitSettled(
     return { outcome: 'changed' };
   }
   const { journal, journalPath, resynthesized } = opened;
+  opts.onEntryOwed?.(journal.review != null && journal.entry != null);
 
   const moves: CommitMoves = { done: [], heldFile: false };
   try {

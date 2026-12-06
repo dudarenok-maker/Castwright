@@ -151,7 +151,7 @@ chapterSpliceRouter.post(
     const fail = (
       errorReason: string,
       code?: 'take_repair_pending' | 'take_details_pending',
-      extra: { revisionId?: string } = {},
+      extra: { revisionId?: string; reviewOutcome?: 'none' } = {},
     ) => {
       send({ type: 'chapter_failed', chapterId, errorReason, ...(code ? { code } : {}), ...extra });
       res.end();

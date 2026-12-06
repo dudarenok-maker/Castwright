@@ -447,16 +447,24 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
          cancel the preview. No `reviewOutcome`: openPreview refetches and opens the entry if replay
          recorded it. `detailsPending` tells it an empty refetch is expected (the record step failed
          and the one replay is best-effort), so it keeps the preview rather than dropping it (OD29);
-         `owedEntryId` (the frame's `revisionId`) is the entry it waits for, and the only one it opens. */
+         `owedEntryId` (the frame's `revisionId`) is the entry it waits for, and the only one it opens.
+         A frame that says `reviewOutcome: 'none'` owes no entry (a first render: nothing became
+         previous), so it ends like any 'none' completion and opens the stub (no entry of its own for
+         a stub's Reject to collide with). */
       if (handle.review) {
+        const owesNone = ev.reviewOutcome === 'none' && !ev.revisionId;
         dispatch(
-          previewChapterComplete({
-            bookId,
-            chapterId: ev.chapterId,
-            reviewOutcome: undefined,
-            detailsPending: true,
-            ...(ev.revisionId ? { owedEntryId: ev.revisionId } : {}),
-          }),
+          previewChapterComplete(
+            owesNone
+              ? { bookId, chapterId: ev.chapterId, reviewOutcome: 'none' }
+              : {
+                  bookId,
+                  chapterId: ev.chapterId,
+                  reviewOutcome: undefined,
+                  detailsPending: true,
+                  ...(ev.revisionId ? { owedEntryId: ev.revisionId } : {}),
+                },
+          ),
         );
       }
     } else if (ev.type === 'chapter_failed' && ev.chapterId != null) {

@@ -5653,7 +5653,8 @@ export interface components {
             reviewChapter?: boolean;
             /**
              * @description Plan 285/286 — only on `chapter_complete` when finalize was asked to
-             *     record A/B review state.
+             *     record A/B review state. On a `take_details_pending` `chapter_failed`
+             *     (#5034), `none` means the saved take owes no review entry.
              */
             reviewOutcome?: components["schemas"]["ReviewOutcome"];
             /**
@@ -5693,12 +5694,15 @@ export interface components {
              */
             code?: string;
             /**
-             * @description Only on `chapter_failed` with `code: take_details_pending` (#5034).
-             *     The id of the A/B review entry the saved take owes
-             *     (`revision:<chapterId>:<takeId>`), which the replay records once
-             *     its stamp lands. A client that holds a preview waits for exactly
-             *     this entry. Absent from an older server; the client then keeps
-             *     waiting.
+             * @description Only on `chapter_failed` with `code: take_details_pending` (#5034),
+             *     and only when the saved take owes an A/B review entry (a review
+             *     was asked for and a take became previous). The id of that entry
+             *     (`revision:<chapterId>:<takeId>`), which the commit or a replay
+             *     records; it may already be recorded when the frame is sent. A
+             *     client that holds a preview waits for exactly this entry. A take
+             *     that owes none (a first render, or a render without a review) sends
+             *     no id and says `reviewOutcome: none` instead. An older server sends
+             *     neither; the client then keeps waiting.
              */
             revisionId?: string;
             /**
@@ -11238,11 +11242,15 @@ export interface operations {
                         code?: string;
                         /**
                          * @description Only on `chapter_failed` with `code: take_details_pending`
-                         *     (#5034). The id of the A/B review entry the saved take
-                         *     owes (`revision:<chapterId>:<takeId>`), which a retry or
-                         *     replay records once its stamp lands. A client that holds a
-                         *     preview waits for exactly this entry. Absent from an older
-                         *     server; the client then keeps waiting.
+                         *     (#5034), and only when the saved take owes an A/B review
+                         *     entry (a review was asked for and a take became previous).
+                         *     The id of that entry (`revision:<chapterId>:<takeId>`),
+                         *     which the commit or a replay records; it may already be
+                         *     recorded when the frame is sent. A client that holds a
+                         *     preview waits for exactly this entry. A take that owes
+                         *     none (this stream asks for no review) sends no id and
+                         *     says `reviewOutcome: none` instead. An older server sends
+                         *     neither; the client then keeps waiting.
                          */
                         revisionId?: string;
                         /**
@@ -11359,11 +11367,15 @@ export interface operations {
                         code?: string;
                         /**
                          * @description Only on `chapter_failed` with `code: take_details_pending`
-                         *     (#5034). The id of the A/B review entry the saved take
-                         *     owes (`revision:<chapterId>:<takeId>`), which a retry or
-                         *     replay records once its stamp lands. A client that holds a
-                         *     preview waits for exactly this entry. Absent from an older
-                         *     server; the client then keeps waiting.
+                         *     (#5034), and only when the saved take owes an A/B review
+                         *     entry (a review was asked for and a take became previous).
+                         *     The id of that entry (`revision:<chapterId>:<takeId>`),
+                         *     which the commit or a replay records; it may already be
+                         *     recorded when the frame is sent. A client that holds a
+                         *     preview waits for exactly this entry. A take that owes
+                         *     none (this stream asks for no review) sends no id and
+                         *     says `reviewOutcome: none` instead. An older server sends
+                         *     neither; the client then keeps waiting.
                          */
                         revisionId?: string;
                         /**
