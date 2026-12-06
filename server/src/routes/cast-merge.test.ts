@@ -336,6 +336,32 @@ describe('cast-merge router', () => {
     expect(Object.keys(edits)).toEqual(['sentences']);
   });
 
+  it('keeps the emptied-chapter mark when it rewrites manuscript-edits.json (#5319 C1)', async () => {
+    type Edits = { sentences: Array<{ chapterId: number }>; emptiedChapterIds?: number[] };
+    const editsFile = join(bookDir, '.audiobook', 'manuscript-edits.json');
+    // Chapter 3 is the emptied one, so it holds no sentences for this case.
+    const before = readDisk<Edits>('manuscript-edits.json');
+    const chapter3 = before.sentences.filter((s) => s.chapterId === 3);
+    before.sentences = before.sentences.filter((s) => s.chapterId !== 3);
+    writeFileSync(editsFile, JSON.stringify(before));
+
+    const { res } = await mergeFreshPair({ emptiedChapterIds: [3] });
+    expect(res.status).toBe(200);
+    const edits = readDisk<Edits>('manuscript-edits.json');
+    expect(edits.emptiedChapterIds).toEqual([3]);
+    // Leave no mark behind, and chapter 3 back, for later tests.
+    delete edits.emptiedChapterIds;
+    edits.sentences.push(...chapter3);
+    writeFileSync(editsFile, JSON.stringify(edits));
+  });
+
+  it('writes no emptiedChapterIds when the file had none (#5319 C2)', async () => {
+    const { res } = await mergeFreshPair();
+    expect(res.status).toBe(200);
+    const edits = readDisk<Record<string, unknown>>('manuscript-edits.json');
+    expect(Object.keys(edits)).toEqual(['sentences']);
+  });
+
   it('records a manual journal entry with chapter-qualified affected sentences (#2040 Task 8 fix round 1, item 6 — self-sufficient)', async () => {
     // Self-contained: seeds and merges its OWN pair (mergeFreshPair) rather
     // than relying on the earlier "folds source into target" test having

@@ -36,6 +36,7 @@ import { selectHeldBookId } from '../store/loaded-book-slice';
 import { uiActions } from '../store/ui-slice';
 import { castActions } from '../store/cast-slice';
 import { voicesActions } from '../store/voices-slice';
+import { setVoicePinned } from '../store/voices-thunks';
 import { notificationsActions } from '../store/notifications-slice';
 import { api } from '../lib/api';
 import { useSamplePlayback } from '../lib/use-sample-playback';
@@ -1060,11 +1061,7 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
        unknown-female), which would pin/unpin the wrong book's voice. */
     const key = voice.familyKey ?? voice.id;
     const next = !voice.pinned;
-    dispatch(voicesActions.setPinned({ voiceId: key, pinned: next }));
-    api.setVoicePin(key, next).catch((err) => {
-      console.error('[voices] pin failed', err);
-      dispatch(voicesActions.setPinned({ voiceId: key, pinned: !next }));
-    });
+    void dispatch(setVoicePinned(key, next));
   }
 
   async function playFamilySample(family: VoiceFamily) {

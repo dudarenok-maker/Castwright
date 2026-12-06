@@ -72,6 +72,7 @@
 import { readFile, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { withBookLock } from './book-lock.js';
+import { carryEmptiedChapterIds, emptiedChapterIds } from './emptied-chapters.js';
 import { BOOK_GONE, bookJobKinds, readBookStateOrThrow, withBookOp } from './book-op-lock.js';
 import { beginRestructure, endRestructure, isRestructuring } from './restructure-gate.js';
 import { collectBooks } from './scan.js';
@@ -231,10 +232,18 @@ export async function replayRestructureEditsJournal(bookDir: string, bookId: str
       }
 
       // e. redo the rewrite (same shape as chapters-restructure.ts), then clear
-      const old = editsRead.value as { sentences?: RestructureSentence[]; mergedAwayKeys?: string[] } | null;
+      const old = editsRead.value as {
+        sentences?: RestructureSentence[];
+        mergedAwayKeys?: string[];
+        emptiedChapterIds?: unknown;
+      } | null;
+      const sentences = applySentenceRemap(old?.sentences ?? [], journal.remap);
+      // #5319 -- a journal without the map drops the mark: an old id may now be another chapter
+      const emptied = carryEmptiedChapterIds(emptiedChapterIds(old), sentences, journal.carryNoText ?? {});
       await writeJsonAtomic(manuscriptEditsJsonPath(bookDir), {
-        sentences: applySentenceRemap(old?.sentences ?? [], journal.remap),
+        sentences,
         ...(old?.mergedAwayKeys ? { mergedAwayKeys: carryMergedAwayKeys(old.mergedAwayKeys, journal.remap) } : {}),
+        ...(emptied ? { emptiedChapterIds: emptied } : {}),
       });
       await clearRestructureEditsJournal(bookDir);
       landedState = state;

@@ -3989,9 +3989,15 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
         expect(done(events), `subset ${chapterIds} stop=${stop}`).toBe(!stop);
         if (!stop) expect(errCode(events)).toBeUndefined();
       };
-      const emptyChapter = async (b: HarnessBook, chapterId: number): Promise<void> => {
+      /** Leaves `chapterId` with no sentences and no take, so the next main run attributes it. The
+          PUT also marks it emptied by the user, which a main run skips (#5319), so the mark is removed. */
+      const loseChapter = async (b: HarnessBook, chapterId: number): Promise<void> => {
         const sentences = readEdits(b.bookDir).filter((s) => s.chapterId !== chapterId);
         expect((await request(app).put(`/api/books/${b.bookId}/state`).send({ slice: 'manuscript', patch: { sentences } })).status).toBe(200);
+        const editsPath = join(b.bookDir, '.audiobook', 'manuscript-edits.json');
+        const saved = JSON.parse(readFileSync(editsPath, 'utf8')) as Record<string, unknown>;
+        delete saved.emptiedChapterIds;
+        writeFileSync(editsPath, JSON.stringify(saved));
       };
       const mergedStage1Book = async (): Promise<{ b: HarnessBook; S1: { roster: CharacterOutput[]; speakerId: string } }> => {
         const b = seed([{ ...NARR }, pr('anna', 'Anna'), pr('lord-vane', 'Lord Vane', { voiceState: 'locked' })], undefined, body);
@@ -4021,7 +4027,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
 
       it("a main run stopped after its snapshot, a subset Retry of its chapter, then a main resume: no bucket row, the merge record kept", async () => {
         const { b, S1 } = await mergedStage1Book();
-        await emptyChapter(b, 2);
+        await loseChapter(b, 2);
         setPhase1Hook(abortAtFirstPhase1());
         const stopped = await run(b.manuscriptId, b.bookDir, 'main', S1, { seedCache: false, phase1: onlyAnna });
         setPhase1Hook(undefined);
@@ -5810,23 +5816,98 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       expect((await request(app).put(`/api/books/${b.bookId}/state`).send({ slice: 'manuscript', patch: { sentences } })).status).toBe(200);
     };
 
-    /* Known limit (#5232 pass 1, owner decision owed): the overlay drops the cache key of a chapter the
-       user emptied (`rebuildCacheFromEdits`: "an intended removal"). The subset job never attributes a
-       chapter it was not asked for and its stitch skips the missing key, so the chapter stays empty; the
-       main job attributes every chapter without a current take, so it brings the chapter back. Keeping it
-       empty there needs a new "emptied by the user" mark (a `[]` take reads as a no-text chapter), which is
-       a behaviour choice, so this pins today's outcome. */
-    it('#5232: a chapter the user emptied stays empty for a subset run but is re-attributed by a non-fresh whole-book run', async () => {
+    /** The saved edits file as written, mark included. */
+    const rawEdits = (b: HarnessBook): { emptiedChapterIds?: number[] } =>
+      JSON.parse(readFileSync(join(b.bookDir, '.audiobook', 'manuscript-edits.json'), 'utf8')) as { emptiedChapterIds?: number[] };
+    /** A book analysed by one main run, whose chapter 3 the user then emptied. */
+    const analysedWithEmptiedChapter = async (): Promise<HarnessBook> => {
+      const b = seed(PRIORS());
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      await emptyChapter(b, 3);
+      return b;
+    };
+
+    it('#5232/#5319: a chapter the user emptied stays empty for a subset run and for a non-fresh whole-book run', async () => {
       const b = seed(PRIORS());
       expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
       await emptyChapter(b, 3);
       expect(textsOf(b, 3)).toEqual([]);
+      expect(rawEdits(b).emptiedChapterIds).toEqual([3]);
       expect(done(await runSubsetOn(b, { roster: OLGA_ROSTER.roster, speakerId: 'olga' }, [1]))).toBe(true);
       expect(textsOf(b, 3)).toEqual([]);
       const calls = phase1Calls();
       expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      expect(calls).toEqual([]);
+      expect(textsOf(b, 3)).toEqual([]);
+      /* No `[]` take: that reads as a chapter with no text. */
+      expect(chapterKeys(b)).not.toContain('3');
+      expect(rawEdits(b).emptiedChapterIds).toEqual([3]);
+      const again = phase1Calls();
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      expect(again).toEqual([]);
+      expect(textsOf(b, 3)).toEqual([]);
+    });
+
+    it('#5319: Start fresh analyses an emptied chapter again', async () => {
+      const b = await analysedWithEmptiedChapter();
+      const calls = phase1Calls();
+      const { job, events } = mkJob(b.manuscriptId, b.bookDir, 'main');
+      (globalThis as Record<string, unknown>)[PHASE1_GLOBAL] = sel(phase1(OLGA_ROSTER.speakerId), 'phase1-model');
+      await runMainAnalyzerJob(job, getManuscript(b.manuscriptId) as never, sel(phase0(OLGA_ROSTER.roster), 'phase0-model'), {
+        requestedFresh: true,
+        allowStage1Shrink: true,
+        requestedModel: undefined,
+      } as never);
+      expect(done(events)).toBe(true);
+      expect([...calls].sort()).toEqual([1, 2, 3]);
+      expect(textsOf(b, 3).length).toBeGreaterThan(0);
+      expect(rawEdits(b)).not.toHaveProperty('emptiedChapterIds');
+    });
+
+    it('#5319: re-analysing the emptied chapter itself brings it back and clears the mark', async () => {
+      const b = await analysedWithEmptiedChapter();
+      expect(done(await runSubsetOn(b, { roster: OLGA_ROSTER.roster, speakerId: 'olga' }, [3]))).toBe(true);
+      expect(textsOf(b, 3).length).toBeGreaterThan(0);
+      expect(rawEdits(b)).not.toHaveProperty('emptiedChapterIds');
+    });
+
+    it('#5319: the mark is ignored while the saved edits predate the chapter list', async () => {
+      const b = await analysedWithEmptiedChapter();
+      const cache = readCache(b.manuscriptId)!;
+      delete cache.chapters[3];
+      await saveAnalysisCache(b.manuscriptId, cache);
+      const statePath = join(b.bookDir, '.audiobook', 'state.json');
+      const state = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>;
+      state.sentencesPredateChapters = true;
+      writeFileSync(statePath, JSON.stringify(state));
+      const calls = phase1Calls();
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      expect(calls).toEqual([3]);
+    });
+
+    it('#5319: an emptied chapter left pending is not re-attributed', async () => {
+      const b = await analysedWithEmptiedChapter();
+      const cache = readCache(b.manuscriptId)!;
+      cache.pendingAttributionChapterIds = [...(cache.pendingAttributionChapterIds ?? []), 3];
+      await saveAnalysisCache(b.manuscriptId, cache);
+      const calls = phase1Calls();
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      expect(calls).toEqual([]);
+      expect(textsOf(b, 3)).toEqual([]);
+    });
+
+    it('#5319: before Confirm, a pending chapter the user emptied is still re-attributed', async () => {
+      const b = await analysedUnconfirmed();
+      await emptyChapter(b, 3);
+      expect(rawEdits(b).emptiedChapterIds).toEqual([3]);
+      const cache = readCache(b.manuscriptId)!;
+      cache.pendingAttributionChapterIds = [...(cache.pendingAttributionChapterIds ?? []), 3];
+      await saveAnalysisCache(b.manuscriptId, cache);
+      const calls = phase1Calls();
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
       expect(calls).toEqual([3]);
       expect(textsOf(b, 3).length).toBeGreaterThan(0);
+      expect(readCache(b.manuscriptId)?.pendingAttributionChapterIds ?? []).not.toContain(3);
     });
 
     it('#5232: before Confirm, a subset run keeps an edit to a chapter the cache holds', async () => {

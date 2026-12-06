@@ -43,7 +43,7 @@ import { withCastLock } from '../workspace/cast-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
-import { requestFailureMessageFs } from '../workspace/file-lock.js';
+import { requestFailureMessageFs, withKeyLock } from '../workspace/file-lock.js';
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
 import {
   resolveVoiceAssignment,
@@ -217,6 +217,53 @@ async function loadVoicesMeta(): Promise<VoicesMetaJson> {
   const data = await readJson<VoicesMetaJson>(voicesMetaPath());
   if (!data) return { pinned: [], updatedAt: new Date(0).toISOString() };
   return { pinned: Array.isArray(data.pinned) ? data.pinned : [], updatedAt: data.updatedAt };
+}
+
+/* Does any book's cast.json carry a character whose voiceId is `bare`? Such a
+   voice's familyKey IS the bare id, so a pin on it must survive an unpin of a
+   voiceId-less voice. Deliberately NOT aggregateVoices: that scan skips
+   unconfirmed books and unreadable casts, and a voice in either still owns its
+   pin (it returns when the book is confirmed/readable again). Fails closed on
+   anything it could not see: a folder that cannot be listed (any error, ENOENT
+   included, below the library root), a cast.json that cannot be read, or a
+   listed book folder that is gone by the time it is read all count as owning
+   the id. Only a cast file missing inside a book folder that still exists is
+   a genuine "no cast". Known gap: a book moved into a folder the walk has
+   already passed (or never listed) mid-scan is not seen. */
+class ScanBlindError extends Error {}
+
+function listDirsStrict(path: string): string[] {
+  try {
+    return readdirSync(path, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name);
+  } catch (e) {
+    /* The library root not existing is an empty library, not a blind spot. */
+    if (path === BOOKS_ROOT && (e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw new ScanBlindError(`cannot list ${path}`, { cause: e });
+  }
+}
+
+async function anyCastOwnsBareVoiceId(bare: string): Promise<boolean> {
+  try {
+    for (const authorName of listDirsStrict(BOOKS_ROOT)) {
+      for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
+        for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
+          const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
+          const cast = await readJson<CastJson>(castJsonPath(bookDir));
+          if (cast === null && !existsSync(bookDir)) {
+            throw new ScanBlindError(`${bookDir} vanished mid-scan`);
+          }
+          const chars = Array.isArray(cast?.characters) ? cast.characters : [];
+          if (chars.some((c) => normaliseCastCharacter(c).voiceId === bare)) return true;
+        }
+      }
+    }
+    return false;
+  } catch (e) {
+    console.error('[voices] unpin keeping bare id: ownership scan could not see every cast', e);
+    return true;
+  }
 }
 
 function parseEngine(value: unknown): TtsEngine {
@@ -594,15 +641,37 @@ voicesRouter.put('/:voiceId/pin', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Body must include `pinned: boolean`.' });
     }
     ensureWorkspace();
-    const meta = await loadVoicesMeta();
-    const set = new Set(meta.pinned);
-    if (body.pinned) set.add(voiceId);
-    else set.delete(voiceId);
-    const next: VoicesMetaJson = {
-      pinned: Array.from(set).sort(),
-      updatedAt: new Date().toISOString(),
-    };
-    await writeJsonAtomic(voicesMetaPath(), next);
+    const sep = voiceId.lastIndexOf('::');
+    const bare = !body.pinned && sep >= 0 ? voiceId.slice(sep + 2) : null;
+    /* Serialised: the voices.json load -> write is a read-modify-write, so a
+       concurrent pin on another voice must not interleave between them and be
+       overwritten by this request's stale set. The lock is claimed before any
+       await, so requests apply in arrival order: an unpin whose ownership scan
+       is slow must not be overtaken by a later re-pin of the same row (#5269).
+       The scan (reads only, no other lock) runs inside it, and only when the
+       bare id is actually in the set. */
+    await withKeyLock(voicesMetaPath(), async () => {
+      const meta = await loadVoicesMeta();
+      const set = new Set(meta.pinned);
+      if (body.pinned) set.add(voiceId);
+      else {
+        set.delete(voiceId);
+        /* GET also reads a pin set before the familyKey migration as the bare
+           id (`pinned.has(id)`). A voiceId-less familyKey is `<bookId>::<id>`,
+           so an unpin must drop that legacy entry too or the voice re-pins
+           itself on the next read (#5269). A bare id is also a live familyKey
+           (a `voiceId`-bearing voice keys on its voiceId, e.g. one minted as
+           'narrator'), so it is only legacy when no voice owns it as such. */
+        if (bare !== null && set.has(bare) && !(await anyCastOwnsBareVoiceId(bare))) {
+          set.delete(bare);
+        }
+      }
+      const next: VoicesMetaJson = {
+        pinned: Array.from(set).sort(),
+        updatedAt: new Date().toISOString(),
+      };
+      await writeJsonAtomic(voicesMetaPath(), next);
+    });
     res.status(204).end();
   } catch (e) {
     console.error('[voices] pin failed', e);

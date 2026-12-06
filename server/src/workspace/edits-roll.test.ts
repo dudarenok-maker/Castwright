@@ -268,6 +268,43 @@ describe('rollManuscriptEdits keeps merge tombstones (#4155)', () => {
   });
 });
 
+describe('rollManuscriptEdits keeps the emptied-chapter mark (#5319)', () => {
+  type T = { chapterId: number; id: number; characterId: string; text: string };
+  const t = (chapterId: number, id: number, text: string): T => ({ chapterId, id, characterId: 'olga', text });
+  const identity = (ss: any[]): any[] => ss;
+  const seed = (data: unknown): string => {
+    const dir = tmpBook();
+    mkdirSync(join(dir, '.audiobook'), { recursive: true });
+    writeFileSync(join(dir, '.audiobook', 'manuscript-edits.json'), JSON.stringify(data));
+    return dir;
+  };
+
+  it('R1: a resolving roll of another chapter keeps the mark', async () => {
+    verifiedDir = seed({ sentences: [t(1, 1, 'A.')], emptiedChapterIds: [3] });
+    await rollManuscriptEdits(opts, () => [t(1, 1, 'A2.')], 'book-5319-a', identity);
+    expect(landedData).toEqual([{ sentences: [t(1, 1, 'A2.')], emptiedChapterIds: [3] }]);
+  });
+
+  it('R2: a resolving roll that gives the marked chapter sentences drops its mark', async () => {
+    verifiedDir = seed({ sentences: [t(1, 1, 'A.')], emptiedChapterIds: [3] });
+    await rollManuscriptEdits(opts, () => [t(3, 1, 'C.')], 'book-5319-b', identity);
+    expect(landedData).toEqual([{ sentences: [t(1, 1, 'A.'), t(3, 1, 'C.')] }]);
+  });
+
+  it('R3: without resolveIds the mark rides along', async () => {
+    verifiedDir = seed({ sentences: [t(1, 1, 'A.')], emptiedChapterIds: [3] });
+    await rollManuscriptEdits(opts, () => [t(1, 1, 'A2.')], 'book-5319-c');
+    expect(landedData).toEqual([{ sentences: [t(1, 1, 'A2.')], emptiedChapterIds: [3] }]);
+  });
+
+  it('R4: a file with no emptiedChapterIds gets none written', async () => {
+    verifiedDir = seed({ sentences: [t(1, 1, 'A.')] });
+    await rollManuscriptEdits(opts, () => [t(1, 1, 'A2.')], 'book-5319-d', identity);
+    expect(landedData).toHaveLength(1);
+    expect(landedData[0]).not.toHaveProperty('emptiedChapterIds');
+  });
+});
+
 describe('rollManuscriptEdits run-epoch fence (#3437)', () => {
   it('a roll from a superseded run writes nothing and logs; the current run and no fence write', async () => {
     const { beginRunEpoch, runWithRunEpoch, __resetRunEpochsForTests } = await import(
