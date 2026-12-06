@@ -95,6 +95,7 @@ import {
   relabelNamedSlugs,
   stagedPartPath,
   takeJournalPath,
+  takeSuffixPath,
   type ChapterAudioExt,
   type JournalId,
   type StagedSuffix,
@@ -1768,8 +1769,9 @@ function slugPartPath(root: string, slug: string, role: 'live' | 'previous', ref
 }
 
 /** Why a part was discarded: the old previous take, a live take that is not
-    becoming previous, or a leftover live audio of another extension. */
-type DiscardRole = 'prev' | 'live' | 'stale';
+    becoming previous, a leftover live audio of another extension, or (a relabel
+    journal's groups) a dropped chapter's part, or a stale previous part. */
+type DiscardRole = 'prev' | 'live' | 'stale' | 'drop';
 
 const discardPrefix = (slug: string, jid: JournalId): string => `${slug}.discard-${jid}.`;
 /* A discard of an old previous part: `discardPath` with the `prev` role. */
@@ -1780,7 +1782,7 @@ function discardPath(
   slug: string,
   jid: JournalId,
   role: DiscardRole,
-  suffix: StagedSuffix,
+  suffix: StagedSuffix | TakeSuffix,
 ): string {
   return join(root, `${discardPrefix(slug, jid)}${role}.${suffix}`);
 }
@@ -2894,6 +2896,9 @@ export type PartMove = TakeJournalPart & {
   takeId: TakeId | null;
   from: string;
   to: string;
+  /** The slug a relabel group's part belongs to (a relabel journal has no one
+      slug); a per-slug journal's moves leave it out. */
+  slug?: string;
 };
 
 /** A part replay gave up on. The caller records it in the journal's `lost`. */
@@ -2933,8 +2938,20 @@ export type PartRow =
 /* R9-1: a name only this journal creates. Every other name is a slug name, which
    a sync client or Explorer can refill. A drop journal adds its only-copy
    target, a file directly in its recorded event folder under `.orphaned/`. */
-function isJournalUnique(path: string, journal: AnyTakeJournal): boolean {
+function isJournalUnique(path: string, journal: AnyTakeJournal | RelabelJournal): boolean {
   const name = basename(path);
+  if (journal.op === 'relabel') {
+    /* Its temp names, its `drop` and `stale` discards, and the files directly in
+       its recorded event folder (foreign copies go to `foreign/` beneath it). */
+    const { jid } = journal;
+    return (
+      RELABEL_TEMP_NAME_RE.exec(name)?.[2] === jid ||
+      name.includes(`.discard-${jid}.`) ||
+      (journal.eventFolder !== undefined &&
+        basename(dirname(path)) === journal.eventFolder &&
+        basename(dirname(dirname(path))) === '.orphaned')
+    );
+  }
   const { slug } = journal.chapter;
   return (
     name.startsWith(discardPrefix(slug, journal.jid)) ||
@@ -2946,7 +2963,11 @@ function isJournalUnique(path: string, journal: AnyTakeJournal): boolean {
 }
 
 /** The row `probe` puts `move` in. Pure: reads no disk. */
-export function decidePartRow(probe: PartProbe, move: PartMove, journal: AnyTakeJournal): PartRow {
+export function decidePartRow(
+  probe: PartProbe,
+  move: PartMove,
+  journal: AnyTakeJournal | RelabelJournal,
+): PartRow {
   if (!probe.source) return probe.target ? 'done' : 'absent';
   if (!probe.target) return 'rename';
   if (isJournalUnique(move.to, journal)) return 'foreign-source';
@@ -3013,7 +3034,7 @@ async function decideTwoSlugNames(move: PartMove): Promise<'source' | 'target' |
 
 interface PartRun {
   handle: AnyBookHandle;
-  journal: AnyTakeJournal;
+  journal: AnyTakeJournal | RelabelJournal;
   sleep: (ms: number) => Promise<void>;
   /** Where this step quarantines: `<iso-date>-<jid>`, one per step; for a drop
       journal, `foreign/` inside its recorded folder (R11-3). */
@@ -3032,8 +3053,13 @@ function freeEventFolder(root: string, eventFolder: string, files: readonly stri
   return folder;
 }
 
+/* The slug a move's errors and log lines name. */
+function slugOfMove(run: PartRun, move: PartMove): string {
+  return run.journal.op === 'relabel' ? (move.slug as string) : run.journal.chapter.slug;
+}
+
 /* One copy into the journal's event folder. */
-async function quarantineCopy(run: PartRun, path: string, reason: string): Promise<void> {
+async function quarantineCopy(run: PartRun, move: PartMove, path: string, reason: string): Promise<void> {
   const folder = freeEventFolder(audioDir(run.handle.bookDir), run.eventFolder, [path]);
   try {
     const dir = await quarantineToOrphaned(run.handle, [path], reason, folder);
@@ -3041,7 +3067,7 @@ async function quarantineCopy(run: PartRun, path: string, reason: string): Promi
   } catch (err) {
     /* A vanished file is not a refusal: `settlePart` re-probes it. */
     if (isMissing(err)) throw err;
-    throw new TakeMoveStepError(run.journal.chapter.slug, err);
+    throw new TakeMoveStepError(slugOfMove(run, move), err);
   }
 }
 
@@ -3054,11 +3080,12 @@ function lostPartOf(move: PartMove): LostPart {
 function recordLost(run: PartRun, move: PartMove, why: string): void {
   const lost = lostPartOf(move);
   run.lost.push(lost);
-  console.warn(`[take] ${run.journal.chapter.slug}: lost ${lost.basenames.join(' / ')} (${why})`);
+  console.warn(`[take] ${slugOfMove(run, move)}: lost ${lost.basenames.join(' / ')} (${why})`);
 }
 
 /* Whether the journal already holds the "neither copy" decision for this move. */
-function isUndecided(journal: AnyTakeJournal, move: PartMove): boolean {
+function isUndecided(journal: AnyTakeJournal | RelabelJournal, move: PartMove): boolean {
+  if (journal.op === 'relabel') return false;
   const names = lostPartOf(move).basenames.join('/');
   return journal.lost.some(
     (l) => l.undecided && l.take === move.take && l.basenames.join('/') === names,
@@ -3070,13 +3097,16 @@ function isUndecided(journal: AnyTakeJournal, move: PartMove): boolean {
    copy looks like an ordinary part still to be renamed. The target goes first:
    in a rollback it is the live name, the one a player or ffmpeg holds. */
 async function dropUndecided(run: PartRun, move: PartMove): Promise<void> {
+  /* Every relabel move has a journal-unique side, so it never meets two copies it
+     cannot tell apart. */
+  if (run.journal.op === 'relabel') throw new Error('[take] a relabel part cannot be undecided');
   const why = 'two copies the journal cannot tell apart';
   if (!isUndecided(run.journal, move)) {
     run.journal.lost.push({ ...lostPartOf(move), undecided: true });
     await writeTakeJournal(run.handle, run.journal.chapter.slug, run.journal);
   }
   for (const path of [move.to, move.from]) {
-    if (await isPresent(path)) await quarantineCopy(run, path, `replay: ${why}`);
+    if (await isPresent(path)) await quarantineCopy(run, move, path, `replay: ${why}`);
   }
   recordLost(run, move, why);
 }
@@ -3097,16 +3127,16 @@ async function takeRow(run: PartRun, move: PartMove, probe: PartProbe): Promise<
       recordLost(run, move, 'absent under both names at every probe');
       return false;
     case 'foreign-source':
-      await quarantineCopy(run, move.from, 'replay: the part had already moved');
+      await quarantineCopy(run, move, move.from, 'replay: the part had already moved');
       return false;
     case 'foreign-target':
-      await quarantineCopy(run, move.to, 'replay: the slug name was refilled');
+      await quarantineCopy(run, move, move.to, 'replay: the slug name was refilled');
       return true;
     case 'two-slug-names': {
       const ours = await decideTwoSlugNames(move);
       if (ours) {
         const foreign = ours === 'source' ? move.to : move.from;
-        await quarantineCopy(run, foreign, 'replay: not the copy the journal moves');
+        await quarantineCopy(run, move, foreign, 'replay: not the copy the journal moves');
         return ours === 'source';
       }
       await dropUndecided(run, move);
@@ -3128,7 +3158,7 @@ async function settlePart(run: PartRun, move: PartMove, probe: PartProbe): Promi
     return await takeRow(run, move, again);
   } catch (err) {
     if (!isMissing(err)) throw err;
-    throw new TakeMoveStepError(run.journal.chapter.slug, err);
+    throw new TakeMoveStepError(slugOfMove(run, move), err);
   }
 }
 
@@ -3145,7 +3175,7 @@ async function renamePart(run: PartRun, move: PartMove): Promise<void> {
       return;
     } catch (err) {
       if (!isMissing(err) || attempt > 0) {
-        throw new TakeMoveStepError(run.journal.chapter.slug, err);
+        throw new TakeMoveStepError(slugOfMove(run, move), err);
       }
     }
     const [again] = await probeParts([move], run.sleep);
@@ -3162,20 +3192,36 @@ async function renamePart(run: PartRun, move: PartMove): Promise<void> {
     a rename; a probe or a comparison read that fails throws its own error. */
 export async function applyPartMoves(
   handle: AnyBookHandle,
-  journal: AnyTakeJournal,
+  journal: AnyTakeJournal | RelabelJournal,
   moves: PartMove[],
   opts: { sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<{ lost: LostPart[]; quarantined: string[] }> {
   assertHeld(handle, 'applyPartMoves');
-  const run: PartRun = {
+  return runPartMoves(newPartRun(handle, journal, opts), moves);
+}
+
+/* Where a step quarantines: a drop or relabel journal's `foreign/` inside the
+   folder it recorded (R11-3), a relabel journal without one in today's folder. */
+function newPartRun(
+  handle: AnyBookHandle,
+  journal: AnyTakeJournal | RelabelJournal,
+  opts: { sleep?: (ms: number) => Promise<void> },
+): PartRun {
+  const recorded = journal.op === 'drop' || journal.op === 'relabel' ? journal.eventFolder : undefined;
+  return {
     handle,
     journal,
     sleep: opts.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
-    eventFolder:
-      journal.op === 'drop' ? `${journal.eventFolder}/foreign` : `${isoDateUtc()}-${journal.jid}`,
+    eventFolder: recorded ? `${recorded}/foreign` : `${isoDateUtc()}-${journal.jid}`,
     lost: [],
     quarantined: [],
   };
+}
+
+async function runPartMoves(
+  run: PartRun,
+  moves: PartMove[],
+): Promise<{ lost: LostPart[]; quarantined: string[] }> {
   const probes = await probeParts(moves, run.sleep);
   const toRename: PartMove[] = [];
   for (const [i, move] of moves.entries()) {
@@ -3944,18 +3990,59 @@ function unlinkableLeftovers(slug: string, listing: TakeJournalListing): string[
   ].filter((n) => leftoverSlug(n) === slug && !isLiveStaged(n));
 }
 
+/* What the present book journals keep out of the sweep: the ids of the valid
+   relabel journals (and of any that cannot be read, which names nothing the
+   sweep can know), whose `.discard-<jid>.*` files are theirs, and the slugs whose
+   `previous.segments.json` a valid one still has to move. A journal that does
+   not parse is `reconcileBook`'s to quarantine and keeps nothing. A read error
+   keeps the discards and every previous segments file, and never stops the
+   sweep. */
+async function relabelHeld(
+  root: string,
+  listing: TakeJournalListing,
+): Promise<{ jids: Set<string>; previousSegments: Set<string> | 'any' }> {
+  const jids = new Set<string>();
+  const previousSegments = new Set<string>();
+  let unknown = false;
+  for (const name of listing.otherJournals) {
+    const jid = parseBookJournalName(name);
+    if (!jid) continue;
+    try {
+      const read = await readRelabelJournal(join(root, name));
+      if (read.kind !== 'ok') continue;
+      jids.add(jid);
+      const listed = [
+        ...read.journal.stage.map((s) => ({ slug: s.from, parts: s.parts })),
+        ...read.journal.drop,
+      ];
+      for (const { slug, parts } of listed) {
+        if (parts.includes('previous.segments.json')) previousSegments.add(slug);
+      }
+    } catch (err) {
+      console.warn(`[take] sweep could not read book journal ${name}; keeping what it may name:`, err);
+      jids.add(jid);
+      unknown = true;
+    }
+  }
+  return { jids, previousSegments: unknown ? 'any' : previousSegments };
+}
+
 /* The paths the sweep quarantines for `slug`. A discard here has no journal (the
-   caller checked that none names the slug); a relabel temp name is replay's
-   while its book journal is present. An orphan previous segments file (no
-   previous audio of any extension) is probed on disk: only ENOENT is "absent",
-   so a held previous take is never taken for a missing one. */
+   caller checked that none names the slug, and no present relabel journal owns
+   it); a relabel temp name is replay's while its book journal is present. An
+   orphan previous segments file (no previous audio of any extension) is probed
+   on disk: only ENOENT is "absent", so a held previous take is never taken for
+   a missing one; one a relabel journal's `stage` or `drop` still lists is its
+   own, whose audio has gone ahead of it. */
 async function quarantinableLeftovers(
   root: string,
   slug: string,
   listing: TakeJournalListing,
 ): Promise<string[]> {
+  const held = await relabelHeld(root, listing);
   const paths = [...listing.discard.filter((n) => DISCARD_NAME_RE.test(n)), ...listing.stale]
     .filter((n) => leftoverSlug(n) === slug)
+    .filter((n) => !held.jids.has(/\.discard-([a-z2-7]{16})\./.exec(n)?.[1] ?? ''))
     .map((n) => join(root, n));
   for (const name of listing.relabelTemp) {
     const [, owner, jid] = RELABEL_TEMP_NAME_RE.exec(name) ?? [];
@@ -3964,7 +4051,8 @@ async function quarantinableLeftovers(
     }
   }
   const segments = previousPartPath(root, slug, 'segments');
-  if (await isPresent(segments)) {
+  const heldSegments = held.previousSegments === 'any' || held.previousSegments.has(slug);
+  if (!heldSegments && (await isPresent(segments))) {
     const audio = await Promise.all(
       CHAPTER_AUDIO_EXTS.map((ext) => isPresent(previousAudioPath(root, slug, ext))),
     );
@@ -3985,10 +4073,12 @@ export function namesSlugJournal(name: string, slug: string): boolean {
     not finished, or that cannot be read, still needs its parts. Otherwise:
     - `*.tmp-<pid>-<ts>`: unlinked.
     - `.next-<id>.*`: unlinked, unless `id` is in `liveStaging`.
-    - `.discard-<jid>.*` (journal-less by now): quarantined.
+    - `.discard-<jid>.*` (journal-less by now): quarantined, unless a present,
+      valid relabel journal `jid` owns it (its `drop` and `stale` discards).
     - a relabel temp name with no book journal: quarantined.
     - `<name>.stale` (a stale live file an earlier release could not remove; no current writer): quarantined.
-    - `<slug>.previous.segments.json` with no previous audio: quarantined.
+    - `<slug>.previous.segments.json` with no previous audio: quarantined, unless
+      a present relabel journal still has it to move.
 
     Names come from `listing`; one that has gone since is skipped. One event
     folder per call. The sweep is housekeeping: a probe, unlink or move that
@@ -4037,7 +4127,8 @@ export async function sweepSlug(
  * The relabel book journal: the file layer (§5.A "Restructure")
  *
  * `.take-journal.relabel.<jid>.json` in `audio/`: the restructure's journalled
- * slug relabel. Nothing writes or replays one yet.
+ * slug relabel. Nothing writes or replays one yet; `runRelabelGroup` (below)
+ * runs its first three move groups.
  * ------------------------------------------------------------------ */
 
 /* In group order; the cursor names the LAST COMPLETED one. */
@@ -4095,6 +4186,10 @@ export interface RelabelJournal {
   landing: number[];
   lost: RelabelPartRef[];
   unreadable: RelabelPartRef[];
+  /** `<iso-date>-<jid>`, fixed when the journal is written (R11-2): a replay on
+      another day moves a dropped only copy into it, and quarantines foreign
+      copies under its `foreign/`. Required once a `drop` entry is an only copy. */
+  eventFolder?: string;
 }
 
 const isTakeSuffixList = isListOf(isOneOf(TAKE_SUFFIXES));
@@ -4125,6 +4220,7 @@ const RELABEL_JOURNAL_SCHEMA: Record<keyof RelabelJournal, Check> = {
   landing: isListOf((k) => Number.isInteger(k) && (k as number) >= 0),
   lost: isListOf(isRelabelPartRef),
   unreadable: isListOf(isRelabelPartRef),
+  eventFolder: (v) => v === undefined || isDropEventFolder(v),
 };
 
 /* Why `value` is not a relabel journal, or `null` when it is one. */
@@ -4132,7 +4228,10 @@ function relabelJournalSchemaError(value: unknown): string | null {
   if (!isObject(value)) return 'not a JSON object';
   const bad = Object.entries(RELABEL_JOURNAL_SCHEMA).find(([key, check]) => !check(value[key]));
   if (bad) return `invalid or missing "${bad[0]}"`;
-  const { jid, stage, landing } = value as unknown as RelabelJournal;
+  const { jid, stage, landing, drop, eventFolder } = value as unknown as RelabelJournal;
+  if (eventFolder === undefined ? drop.some((d) => d.onlyCopy) : eventFolder.slice('YYYY-MM-DD-'.length) !== jid) {
+    return 'invalid or missing "eventFolder"';
+  }
   if (stage.some((s, k) => s.temp !== `${s.from}.relabel-${jid}-${k}`)) return 'invalid "temp" in "stage"';
   if (new Set(stage.map((s) => s.to)).size !== stage.length) return 'duplicate "to" in "stage"';
   if (landing.some((k) => k >= stage.length)) return 'invalid "landing": no such "stage" index';
@@ -4183,6 +4282,187 @@ export async function readRelabelJournal(path: string): Promise<RelabelJournalRe
     return { kind: 'unparseable', reason: 'the file name disagrees with "jid"' };
   }
   return { kind: 'ok', journal };
+}
+
+/* ------------------------------------------------------------------ *
+ * The relabel journal's first three move groups (§5.A "Restructure": "Replay
+ * runs the group after the cursor", R5-1, R6-2, R9-2, R11-2)
+ *
+ * `stage` (from -> temp), `drop` (slug -> `.discard-<jid>.drop.*`, or the event
+ * folder for an only copy) and `clear-stale-previous` (each listed slug's
+ * `.previous.*`, probed now, -> `.discard-<jid>.stale.*`). Each decides every
+ * part by itself with the per-part decider above, so a re-run after a stop
+ * inside a group finishes it. No caller yet: step 9 drives the cursor.
+ * ------------------------------------------------------------------ */
+
+export type RelabelGroup = 'stage' | 'drop' | 'clear-stale-previous';
+
+/* A move of one journal part, and the suffix it names. */
+type GroupMove = PartMove & { slug: string; suffix: TakeSuffix };
+
+const PREVIOUS_SUFFIXES = TAKE_SUFFIXES.filter((suffix) => suffix.startsWith('previous.'));
+
+function groupMove(slug: string, suffix: TakeSuffix, from: string, to: string): GroupMove {
+  const previous = suffix.startsWith('previous.');
+  const ref = partOfSuffix((previous ? suffix.slice('previous.'.length) : suffix) as StagedSuffix);
+  /* No id and no size: every relabel move has a journal-unique side, so neither
+     is ever compared. */
+  return { ...ref, size: 0, take: previous ? 'previous' : 'live', takeId: null, from, to, slug, suffix };
+}
+
+/* The take at `entry.from` whose segments carry another id than the one the
+   journal planned, read at the temp name once they have moved: every part of
+   the source (`all`, the live take's), or the previous take's only. A `null` id
+   skips the check. */
+async function takeIdMismatch(root: string, entry: RelabelStage): Promise<'none' | 'previous' | 'all'> {
+  const carriesOther = async (suffix: TakeSuffix, id: TakeId | null): Promise<boolean> => {
+    if (id === null || (await isPresent(takeSuffixPath(root, entry.temp, suffix)))) return false;
+    const carried = takeIdOf(
+      await readJsonTolerant<{ takeId?: unknown }>(takeSuffixPath(root, entry.from, suffix)),
+    );
+    return carried !== null && carried !== id;
+  };
+  if (await carriesOther('segments.json', entry.takeId)) return 'all';
+  return (await carriesOther('previous.segments.json', entry.prevTakeId)) ? 'previous' : 'none';
+}
+
+/* The `takeId` check of one source: the copy at `from` is not the planned
+   take, so what is still at `from` is quarantined, and lost unless its temp copy
+   exists. The offending segments file goes LAST, so a re-run after a stop
+   between two parts still sees it. Returns the moves left to decide. */
+async function quarantineUnplanned(
+  run: PartRun,
+  root: string,
+  entry: RelabelStage,
+  moves: GroupMove[],
+): Promise<GroupMove[]> {
+  const scope = await takeIdMismatch(root, entry);
+  if (scope === 'none') return moves;
+  const rank = (m: GroupMove): number =>
+    m.part === 'segments' ? (m.take === 'live' ? 2 : 1) : 0;
+  const scoped = moves
+    .filter((m) => scope === 'all' || m.take === 'previous')
+    .sort((a, b) => rank(a) - rank(b));
+  const handled = new Set<GroupMove>();
+  for (const move of scoped) {
+    if (!(await isPresent(move.from))) continue;
+    const atTemp = await isPresent(move.to);
+    try {
+      await quarantineCopy(run, move, move.from, 'replay: the take at the source name is not the planned one');
+    } catch (err) {
+      if (isMissing(err)) continue;
+      throw err;
+    }
+    if (!atTemp) {
+      recordLost(run, move, 'the take at the source name is not the planned one');
+      handled.add(move);
+    }
+  }
+  return moves.filter((m) => !handled.has(m));
+}
+
+/* `planned` collects every move the group plans, for the lost parts to name. */
+async function stageMoves(
+  run: PartRun,
+  root: string,
+  journal: RelabelJournal,
+  planned: GroupMove[],
+): Promise<GroupMove[]> {
+  const all: GroupMove[] = [];
+  for (const entry of journal.stage) {
+    const moves = entry.parts.map((suffix) =>
+      groupMove(
+        entry.from,
+        suffix,
+        takeSuffixPath(root, entry.from, suffix),
+        takeSuffixPath(root, entry.temp, suffix),
+      ),
+    );
+    planned.push(...moves);
+    all.push(...(await quarantineUnplanned(run, root, entry, moves)));
+  }
+  return all;
+}
+
+/* A dropped chapter's only copy keeps its name in the event folder the journal
+   RECORDED, never one dated today (R11-2); every other part is discarded. */
+async function dropMoves(root: string, journal: RelabelJournal): Promise<GroupMove[]> {
+  const moves: GroupMove[] = [];
+  for (const { slug, parts, onlyCopy } of journal.drop) {
+    for (const suffix of parts) {
+      const from = takeSuffixPath(root, slug, suffix);
+      const keep = onlyCopy && suffix.startsWith('previous.');
+      if (keep && journal.eventFolder === undefined) {
+        throw new Error(`[take] relabel journal ${journal.jid} records no event folder for ${slug}'s only copy`);
+      }
+      const to = keep
+        ? join(root, '.orphaned', journal.eventFolder as string, basename(from))
+        : discardPath(root, slug, journal.jid, 'drop', suffix);
+      moves.push(groupMove(slug, suffix, from, to));
+    }
+  }
+  const first = moves.find((m) => m.to.startsWith(join(root, '.orphaned')));
+  if (first) {
+    try {
+      await makeEventDir(root, journal.eventFolder as string);
+    } catch (err) {
+      throw new TakeMoveStepError(first.slug, err);
+    }
+  }
+  return moves;
+}
+
+/* Each listed slug's previous parts that are on disk NOW (R6-2): `stage` has
+   already moved every source's previous take to its temp name. */
+async function clearStaleMoves(root: string, journal: RelabelJournal): Promise<GroupMove[]> {
+  const moves: GroupMove[] = [];
+  for (const slug of journal.clearStalePrevious) {
+    for (const suffix of PREVIOUS_SUFFIXES) {
+      const from = takeSuffixPath(root, slug, suffix);
+      if (await isPresent(from)) {
+        moves.push(groupMove(slug, suffix, from, discardPath(root, slug, journal.jid, 'stale', suffix)));
+      }
+    }
+  }
+  return moves;
+}
+
+/** Run one of the relabel journal's first three move groups, under the caller's
+    book-op: decide every part of the group (quarantining any foreign copy under
+    the journal's event folder), then rename the ones still to move, audio first.
+
+    Idempotent per part, so a re-run after a stop inside the group finishes it
+    (R5-1). Returns the journal with the parts lost appended to `lost`; it
+    writes no cursor and no journal. Throws `TakeMoveStepError` when the OS
+    refuses a rename, the group stopped mid-way; a probe or read that fails
+    throws its own error. `clear-stale-previous` acts only on the parts it finds,
+    so it records nothing as lost. */
+export async function runRelabelGroup(
+  handle: AnyBookHandle,
+  journal: RelabelJournal,
+  group: RelabelGroup,
+  opts: { sleep?: (ms: number) => Promise<void> } = {},
+): Promise<RelabelJournal> {
+  assertHeld(handle, 'runRelabelGroup');
+  const root = audioDir(handle.bookDir);
+  const run = newPartRun(handle, journal, opts);
+  const planned: GroupMove[] = [];
+  const moves =
+    group === 'stage'
+      ? await stageMoves(run, root, journal, planned)
+      : group === 'drop'
+        ? await dropMoves(root, journal)
+        : await clearStaleMoves(root, journal);
+  const { lost } = await runPartMoves(run, moves);
+  if (group === 'clear-stale-previous') return journal;
+  const bySource = new Map([...planned, ...moves].map((m) => [basename(m.from), m]));
+  const recorded = [...journal.lost];
+  for (const part of lost) {
+    const move = bySource.get(part.basenames[0]);
+    if (!move || recorded.some((l) => l.slug === move.slug && l.part === move.suffix)) continue;
+    recorded.push({ slug: move.slug, part: move.suffix });
+  }
+  return { ...journal, lost: recorded };
 }
 
 /* ------------------------------------------------------------------ *
