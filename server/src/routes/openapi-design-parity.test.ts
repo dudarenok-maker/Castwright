@@ -326,4 +326,19 @@ describe('openapi.yaml describes the cast/single design SSE surface accurately (
     const codes = codeEnum![1].split(',').map((s) => s.trim()).sort();
     expect(codes).toEqual(['clone_protected', 'language_unset']);
   });
+
+  it('the plain design-voice 409 code enum covers every code qwen-voice.ts sends (#5181)', async () => {
+    const block = yaml.match(/\/api\/books\/\{bookId\}\/cast\/\{characterId\}\/design-voice:[\s\S]*?(?=\n {2}\/api)/);
+    expect(block, 'design-voice route block not found').not.toBeNull();
+    const codeEnum = block![0].match(/code:\s*\{[^}]*enum:\s*\[([^\]]+)\]\s*\}/);
+    expect(codeEnum, 'code enum not found on design-voice 409').not.toBeNull();
+    const documented = codeEnum![1].split(',').map((x) => x.trim()).sort();
+    // The design-voice handler is the first post in qwen-voice.ts; slice to the next one.
+    const src = await readFile(new URL('./qwen-voice.ts', import.meta.url), 'utf8');
+    const start = src.indexOf('qwenVoiceRouter.post(');
+    const handler = src.slice(start, src.indexOf('qwenVoiceRouter.post(', start + 1));
+    const sent = new Set<string>();
+    for (const m of handler.matchAll(/code:\s*'([a-z_]+)'/g)) sent.add(m[1]);
+    expect([...sent].sort()).toEqual(documented);
+  });
 });

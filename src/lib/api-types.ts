@@ -10753,7 +10753,10 @@ export interface operations {
             /**
              * @description An analysis (main or subset) is running for the book (`code`
              *     absent; #5181), a design (bulk or single) is in progress (`code`
-             *     absent), or the book's language is unset (`code: language_unset`).
+             *     absent), the book has no cast on disk yet (`code` absent), the
+             *     book's language is unset (`code: language_unset`), the character's
+             *     base voice is cloned in the series (`code: clone_protected`), or
+             *     the GPU is busy (`code: gpu_busy`).
              */
             409: {
                 headers: {
@@ -10763,7 +10766,7 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code?: "language_unset";
+                        code?: "language_unset" | "clone_protected" | "gpu_busy";
                     };
                 };
             };
