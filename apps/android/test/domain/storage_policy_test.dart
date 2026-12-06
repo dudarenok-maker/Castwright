@@ -42,6 +42,20 @@ void main() {
       expect(plan.booksToEvict, isEmpty);
     });
 
+    test('protectedBookIds keeps a just-downloaded book out of the finished drops', () {
+      final plan = planStorageEviction(
+        books: [
+          book('fresh', 't', [ch('f1', 100, finished: true)]),
+          book('other', 't', [ch('o1', 100, finished: true)]),
+        ],
+        capBytes: 100000,
+        autoDeleteFinished: true,
+        keepRecentBooks: 1,
+        protectedBookIds: {'fresh'},
+      );
+      expect(refs(plan.chapterFilesToDrop), ['other/o1']);
+    });
+
     test('evicts the least-recently-played book when over cap', () {
       final plan = planStorageEviction(
         books: [

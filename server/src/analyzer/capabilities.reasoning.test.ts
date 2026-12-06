@@ -108,6 +108,9 @@ describe('probeReasoningLevels — the level step (P7)', () => {
     expect(err).toBeInstanceOf(ModelTestInconclusiveError);
     expect((err as Error).message).toContain('The reasoning level "high" check for openai:lab::m was inconclusive');
     expect((err as Error).message).not.toContain('The off check');
+    /* A request-size refusal repeats on a rerun: it closes like the mode step's, never "Run the test again." */
+    expect((err as Error).message).not.toContain('Run the test again');
+    expect((err as Error).message).toContain('running the test again is unlikely to change it');
   });
   it('a non-400 failure is inconclusive with the level named, never recorded', async () => {
     const send = vi.fn(async (): Promise<TransportResult> => {
@@ -116,6 +119,8 @@ describe('probeReasoningLevels — the level step (P7)', () => {
     const err = await probeReasoningLevels(['on'], { modelId: 'q:4b', controlLevel: 'off', send }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ReasoningLevelTestInconclusiveError);
     expect((err as Error).message).toContain('The reasoning level "on" check for q:4b was inconclusive (boom)');
+    /* A transient failure is worth a rerun: the level step closes like the mode step's. */
+    expect((err as Error).message.endsWith('Run the test again.')).toBe(true);
   });
   it('rethrows an abort', async () => {
     const send = vi.fn(async (): Promise<TransportResult> => {

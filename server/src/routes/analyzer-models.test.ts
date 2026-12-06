@@ -185,9 +185,11 @@ describe('POST /api/analyzer/models/test', () => {
 
   it('an inconclusive step answers 502 outcome inconclusive and writes nothing', async () => {
     h.modelTestDepsFor.mockReturnValue({});
-    h.runModelTest.mockRejectedValue(new ModelTestInconclusiveError('openai:lab::m', 'schema', 'finish=length'));
+    h.runModelTest.mockRejectedValue(new ModelTestInconclusiveError('openai:lab::m', 'schema', 'finish=length', { rerunHelps: false }));
     const res = await request(makeApp()).post('/api/analyzer/models/test').send({ modelId: 'openai:lab::m', scope: 'configured' });
     expect(res.status).toBe(502);
+    expect(res.body.error).toContain('This does not look transient, so running the test again is unlikely to change it.');
+    expect(res.body.error).not.toContain('Run the test again');
     expect(res.body.outcome).toBe('inconclusive');
     expect(h.writeAnalyzerCapabilityRecord).not.toHaveBeenCalled();
   });

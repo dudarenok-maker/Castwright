@@ -36,12 +36,12 @@ import { selectBindHost } from './bind-host.js';
 installCrashHandlers();
 installExitLogging();
 
-import { createServer as createHttpsServer } from 'node:https';
 import { createServer as createHttpServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app } from './app.js';
+import { createLanHttpsServer } from './proxy-protocol.js';
 import { lanExposureWarning } from './lan-safety.js';
 import { ensureLanAuthToken } from './lan-auth.js';
 import { setLanRuntime } from './lan-runtime.js';
@@ -698,7 +698,8 @@ async function main(): Promise<void> {
     // so cert files are guaranteed here.
     const key = readFileSync(LAN_KEY_FILE);
     const cert = readFileSync(LAN_CERT_FILE);
-    const server = createHttpsServer({ key, cert }, app);
+    // #1309: reads the :443 forwarder's PROXY preamble, from 127.0.0.2 only.
+    const server = createLanHttpsServer({ key, cert }, app);
     // Expose the live server so the cert-regen route (routes/lan-cert.ts) can
     // setSecureContext() on it without a circular import.
     app.set('lanHttpsServer', server);

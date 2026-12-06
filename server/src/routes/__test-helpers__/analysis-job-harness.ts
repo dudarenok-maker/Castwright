@@ -325,7 +325,9 @@ export function mkBook(
 export async function cleanupBook(book: HarnessBook): Promise<void> {
   removeManuscript(book.manuscriptId);
   await clearAnalysisCache(book.manuscriptId);
-  rmSync(book.bookDir, { recursive: true, force: true });
+  /* #5219 - on Windows, removing a folder something still briefly holds throws EPERM (seen here
+     under box load, failing a test whose body had passed). Retry the removal. */
+  rmSync(book.bookDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
 /* ---- jobs ----------------------------------------------------------------- */
