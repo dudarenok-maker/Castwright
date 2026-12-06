@@ -5702,7 +5702,13 @@ export interface components {
              *     client that holds a preview waits for exactly this entry. A take
              *     that owes none (a first render, or a render without a review) sends
              *     no id and says `reviewOutcome: none` instead. An older server sends
-             *     neither; the client then keeps waiting.
+             *     neither; the client then keeps waiting. Also on a live
+             *     `chapter_complete` whose `reviewOutcome` is `recorded` (#5396):
+             *     the id of the entry the commit just recorded
+             *     (`revision:<chapterId>:<takeId>`); a client holding a preview
+             *     treats that entry as the preview's own. Never on a replayed or
+             *     no-text `chapter_complete`, nor with `reviewOutcome` `none` or
+             *     `failed`.
              */
             revisionId?: string;
             /**
