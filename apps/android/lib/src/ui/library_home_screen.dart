@@ -223,10 +223,17 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
     final rt = widget.runtime;
     await releaseBookIfFinished(rt.library, rt.api, bookId);
     if (!mounted) return;
+    final reselect = _activeBook.bookId == bookId;
     _activeBook.select(bookId, title: title);
     final twoPane = libraryLayoutFor(
             windowSizeClassFor(MediaQuery.of(context).size.width)) ==
         LibraryLayout.twoPane;
+    // #5393: re-selecting the shown book is the user's tap, so it activates a
+    // book the player does not hold (select is a no-op for the same id).
+    if (twoPane && reselect && rt.player.currentBookId != bookId) {
+      await rt.activateBook(bookId, title: title);
+      if (!mounted) return;
+    }
     if (!twoPane) {
       Navigator.of(context)
           .push(MaterialPageRoute(

@@ -661,8 +661,8 @@ void main() {
   });
 
   // The pane's book is not the one the player holds (Android Auto moved on):
-  // tapping its chapter plays nothing, so it must not un-finish the book.
-  testWidgets('a chapter tap in a pane whose book is not loaded does not release it',
+  // tapping its chapter activates the book (#5393) but must not un-finish it.
+  testWidgets('a chapter tap in a pane whose book is not loaded activates it without releasing it',
       (tester) async {
     await tester.runAsync(() async {
       await download('D');
@@ -683,8 +683,115 @@ void main() {
     await tester.tap(find.text('ch1'));
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
 
+    expect(runtime.player.currentBookId, 'D');
     expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
     expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), {'D-u1'});
+  });
+
+  // #5393: after a remount shows D while Android Auto plays A, a tap on D's tile
+  // or chapter is the user's own action and must switch the player to D.
+  group('#5393 tap on the shown book', () {
+    Future<void> pumpLibrary(WidgetTester tester, Size size) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() async {
+        await download('D');
+        await download('A');
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: LibraryHomeScreen(
+          runtime: runtime,
+          server: const PairedServer(
+              url: 'https://studio.local:8443', token: 't', caFingerprint: 'f'),
+          onUnpair: () async {},
+        ),
+      ));
+      await waitForTile(tester, 'D');
+    }
+
+    Future<void> settle(WidgetTester tester) async {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pump();
+    }
+
+    Future<void> tapD(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('book-D')));
+      await settle(tester);
+    }
+
+    Future<void> car(WidgetTester tester) async {
+      await tester.runAsync(
+          () => carPlay(runtime.player, lib, runtime.api)('A', 'A-u1'));
+      expect(runtime.player.currentBookId, 'A');
+    }
+
+    testWidgets('#5393 tap R1: tile re-tap after an unfold activates the shown book',
+        (tester) async {
+      await pumpLibrary(tester, const Size(1000, 800));
+      await tapD(tester);
+      expect(runtime.player.currentBookId, 'D');
+      tester.view.physicalSize = const Size(600, 800); // fold
+      await tester.pump();
+      await settle(tester);
+      await car(tester);
+      tester.view.physicalSize = const Size(1000, 800); // unfold
+      await tester.pump();
+      await settle(tester);
+      expect(runtime.player.currentBookId, 'A');
+      await tapD(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(find.byKey(const Key('chapter-D-u1')), findsOneWidget);
+    });
+
+    testWidgets('#5393 tap R2: tile re-tap with no fold activates the shown book',
+        (tester) async {
+      await pumpLibrary(tester, const Size(1000, 800));
+      await tapD(tester);
+      expect(runtime.player.currentBookId, 'D');
+      await car(tester);
+      await tapD(tester);
+      expect(runtime.player.currentBookId, 'D');
+    });
+
+    testWidgets('#5393 tap R3: tile re-tap of the book already playing is a no-op',
+        (tester) async {
+      await pumpLibrary(tester, const Size(1000, 800));
+      await tapD(tester);
+      expect(runtime.player.currentBookId, 'D');
+      final chapter = runtime.player.currentChapterUuid;
+      await tapD(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(runtime.player.currentChapterUuid, chapter);
+    });
+
+    testWidgets('#5393 tap C1: chapter tap after an unfold activates the shown book and plays it',
+        (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1000, 800);
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() async {
+        await download('D');
+        await download('A');
+      });
+      final ab = ActiveBook()..select('D', title: 'Book D');
+      await tester.pumpWidget(shellFor(ab));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      tester.view.physicalSize = const Size(600, 800); // fold
+      await tester.pump();
+      await settleShell(tester);
+      await car(tester);
+      tester.view.physicalSize = const Size(1000, 800); // unfold
+      await tester.pump();
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'A');
+      await tester.tap(find.byKey(const Key('chapter-D-u1')));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(runtime.player.currentChapterUuid, 'D-u1');
+    });
   });
 
   // Owner decision 2026-12-06 (#5393): a pane mounted by a layout change shows
