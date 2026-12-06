@@ -21,6 +21,11 @@ export interface VoicesState {
       lazily when the Voices view mounts. */
   baseVoices: BaseVoice[];
   baseVoicesLoaded: boolean;
+  /** Pin requests a hydrate must not revert (#5269), keyed by the same
+      `familyKey ?? id` string `setPinned` takes. `settledAt` absent means the
+      `PUT` is still unacknowledged; present means it settled at that stamp and
+      the entry awaits confirmation by a later hydrate. */
+  pendingPins: Record<string, { pinned: boolean; seq: number; settledAt?: number }>;
 }
 
 const initialState: VoicesState = {
@@ -28,18 +33,40 @@ const initialState: VoicesState = {
   voices: [],
   baseVoices: [],
   baseVoicesLoaded: false,
+  pendingPins: {},
 };
 
 export const voicesSlice = createSlice({
   name: 'voices',
   initialState,
   reducers: {
-    hydrate: (s, a: PayloadAction<VoiceLibraryResponse>) => {
-      s.loaded = true;
-      s.voices = a.payload.voices;
+    /* `issuedAt` is the stamp taken when this GET was issued; `pendingPins`
+       entries it may predate are overlaid on the payload (#5269). */
+    hydrate: {
+      reducer: (s, a: PayloadAction<VoiceLibraryResponse, string, { issuedAt: number }>) => {
+        s.loaded = true;
+        s.voices = a.payload.voices;
+        const { issuedAt } = a.meta;
+        for (const [key, entry] of Object.entries(s.pendingPins)) {
+          if (entry.settledAt !== undefined && entry.settledAt < issuedAt) {
+            delete s.pendingPins[key];
+            continue;
+          }
+          const v = s.voices.find((v) => (v.familyKey ?? v.id) === key);
+          if (v) v.pinned = entry.pinned || undefined;
+        }
+      },
+      prepare: (res: VoiceLibraryResponse, issuedAt: number) => ({
+        payload: res,
+        meta: { issuedAt },
+      }),
     },
-    /* Optimistic pin toggle. PUT /api/voices/:id/pin still fires from the
-       view; transient mismatches are cheap (next hydrate corrects them).
+    /* Optimistic pin toggle. PUT /api/voices/:id/pin fires from the
+       `setVoicePinned` thunk (voices-thunks.ts), which the view dispatches.
+       A hydrate never reverts the pin while that PUT is unacknowledged, nor
+       after it settles if the hydrate's GET was issued before the settle
+       (`pendingPins` + stamps); a hydrate whose GET was issued after the
+       settle is authoritative and clears the entry (#5269).
        `voiceId` here is actually the voice's `familyKey` (falling back to
        `id` for an older/local fixture with no familyKey) — matching by the
        bare `id` alone would flip the pin on the wrong voice whenever two
@@ -48,6 +75,33 @@ export const voicesSlice = createSlice({
     setPinned: (s, a: PayloadAction<{ voiceId: string; pinned: boolean }>) => {
       const v = s.voices.find((v) => (v.familyKey ?? v.id) === a.payload.voiceId);
       if (v) v.pinned = a.payload.pinned || undefined;
+    },
+    /* Records a pin request. A newer request for the same voice replaces the
+       older one. The caller still dispatches `setPinned` for the flip. */
+    pinPending: (s, a: PayloadAction<{ voiceId: string; pinned: boolean; seq: number }>) => {
+      s.pendingPins[a.payload.voiceId] = { pinned: a.payload.pinned, seq: a.payload.seq };
+    },
+    /* The PUT settled. The entry is KEPT, stamped, until a hydrate issued
+       after this settle confirms it; an older request's settle is ignored. */
+    pinSettled: (s, a: PayloadAction<{ voiceId: string; seq: number; stamp: number }>) => {
+      const entry = s.pendingPins[a.payload.voiceId];
+      if (entry?.seq === a.payload.seq) entry.settledAt = a.payload.stamp;
+    },
+    /* The newest request failed: put back the entry it replaced, if any, so an
+       older request's pin stays protected. Only the latest request's entry
+       is replaced; `entry` undefined drops it, so the server's unchanged value
+       is the truth again. */
+    pinRestored: (
+      s,
+      a: PayloadAction<{
+        voiceId: string;
+        seq: number;
+        entry: VoicesState['pendingPins'][string] | undefined;
+      }>,
+    ) => {
+      if (s.pendingPins[a.payload.voiceId]?.seq !== a.payload.seq) return;
+      if (a.payload.entry) s.pendingPins[a.payload.voiceId] = a.payload.entry;
+      else delete s.pendingPins[a.payload.voiceId];
     },
     /* Optimistic "Sampled" flip. Fired after a successful 12s audition synth
        so the Qwen Status pill advances Designed → Sampled immediately — the
