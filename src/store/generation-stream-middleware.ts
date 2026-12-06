@@ -108,9 +108,11 @@ async function openPreview(
            opened meanwhile. `completed` stays set; the next arrival re-opens
            it. (The active book was re-checked just above.) */
         if (getState().ui.openRevision !== null) return;
-        /* #5034 -- the entry now exists: from here on its absence means resolved elsewhere. */
+        /* #5034 -- the entry now exists: from here on its absence means resolved elsewhere. Only the
+           OWED entry counts: one the book already held at the frame (or an unknown set) leaves the flag. */
         const cur = getState().ui.previewRegen;
-        if (cur?.completed?.detailsPending && isThisPreview(getState())) {
+        const heldAtFrame = cur?.completed?.heldEntryIds;
+        if (cur?.completed?.detailsPending && heldAtFrame && !heldAtFrame.includes(entry.id) && isThisPreview(getState())) {
           dispatch(uiActions.setPreviewRegen({ ...cur, completed: { ...cur.completed, detailsPending: undefined, heldEntryIds: undefined } }));
         }
         dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: entry.id, chapterId: entry.chapterId }));
@@ -309,11 +311,20 @@ export function generationStreamMiddleware(getRunner: () => StreamRunner): Middl
              own book (OD23). */
           /* #5034 -- remember which entries the cache already holds for this chapter: only a NEW one is the
              entry the details-pending end owes (revision-player-middleware clears the flag on it). Off book
-             the active cache is another book's, so nothing is recorded. */
+             the active cache is another book's, so the book's own revisions are read for it below; until
+             that lands `heldEntryIds` is unset, which clears nothing. */
           const heldEntryIds = detailsPending && onBook
             ? selectActivePending(afterTick).filter((e) => e.chapterId === chapterId).map((e) => e.id)
             : undefined;
           dispatch(uiActions.setPreviewRegen({ ...preview!, completed: { reviewOutcome, stubFallback: onBook, ...(detailsPending ? { detailsPending: true, ...(heldEntryIds ? { heldEntryIds } : {}) } : {}) } }));
+          if (detailsPending && !onBook) {
+            void api.pollRevisions({ bookId }).then((res) => {
+              const cur = store.getState().ui.previewRegen;
+              if (!cur?.completed?.detailsPending || cur.completed.heldEntryIds || cur.bookId !== bookId || cur.previewChapterId !== chapterId) return;
+              const held = (res.pending ?? []).filter((e) => e.chapterId === chapterId).map((e) => e.id);
+              dispatch(uiActions.setPreviewRegen({ ...cur, completed: { ...cur.completed, heldEntryIds: held } }));
+            }).catch(() => { /* heldEntryIds stays unset: the preview keeps waiting */ });
+          }
         }
         /* #5034 -- a details-pending end opens nothing on arrival until the entry exists, so "ready" would
            mislead; the server's own sentence already told the user. */

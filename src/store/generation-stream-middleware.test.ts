@@ -748,6 +748,29 @@ describe('plan 286 — previewChapterComplete', () => {
       expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
       expect(toasts(store)).not.toContain('This preview was resolved elsewhere');
     });
+    it('a frame that lands OFF book records that book\'s held entries: an earlier undecided entry is not the owed one', async () => {
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
+      pollRevisionsMock.mockResolvedValueOnce({ ...recorded('revision:3:1500'), rev: 3 }); // frame-time read of b1: an earlier preview closed undecided
+      endPending(store, getRunner);
+      await vi.waitFor(() => expect(store.getState().ui.previewRegen?.completed?.heldEntryIds).toEqual(['revision:3:1500']));
+      pollRevisionsMock.mockResolvedValue({ ...empty(), rev: 4 });
+      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+      await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(2));
+      await tick();
+      expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
+      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true);
+      expect(toasts(store)).not.toContain('This preview was resolved elsewhere');
+      /* The replayed (owed) entry arrives: the flag clears; once it too is resolved, OD29 applies. */
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded('revision:3:1700'), rev: 5 } as never));
+      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBeUndefined();
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...empty(), rev: 6 }));
+      store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
+      pollRevisionsMock.mockResolvedValueOnce({ ...empty(), rev: 7 });
+      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+      await vi.waitFor(() => expect(store.getState().ui.previewRegen).toBeNull());
+      expect(toasts(store)).toContain('This preview was resolved elsewhere');
+    });
     it('a refetch that fails twice keeps the preview waiting: no stub opens', async () => {
       vi.useFakeTimers();
       const { store, getRunner } = makeStore(); seedPreview(store);
@@ -767,6 +790,7 @@ describe('plan 286 — previewChapterComplete', () => {
     it('an off-book completion shows no "Preview ready" toast, since nothing will open', async () => {
       const { store, getRunner } = makeStore(); seedPreview(store);
       store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
+      pollRevisionsMock.mockResolvedValue(empty()); // the frame-time read of b1's held entries
       endPending(store, getRunner);
       await tick();
       expect(toasts(store).filter((m) => m.startsWith('Preview ready'))).toEqual([]);

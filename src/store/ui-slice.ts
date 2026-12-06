@@ -67,9 +67,10 @@ export interface PreviewRegenCtx {
       the chapter ended `take_details_pending`, so the entry was never
       written (not "recorded, then resolved"): an empty refetch keeps the
       preview and looks again on the next arrival. Cleared once an entry
-      the cache did NOT hold at the frame (`heldEntryIds`) is seen, so
-      OD29's drop applies to it afterwards; an older undecided entry for the
-      chapter is not the owed one. */
+      the book did NOT hold at the frame (`heldEntryIds`; read from the
+      server when the frame lands off book, and unset until then, which
+      clears nothing) is seen, so OD29's drop applies to it afterwards; an
+      older undecided entry for the chapter is not the owed one. */
   completed?: { reviewOutcome?: ReviewOutcome; stubFallback: boolean; detailsPending?: boolean; heldEntryIds?: string[] };
 }
 
