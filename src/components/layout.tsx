@@ -31,6 +31,7 @@ import {
 import { dismissDriftOp, acceptRevisionOp, rejectRevisionOp } from '../store/revisions-thunks';
 import { startPreviewRegen, approvePreviewSideEffects, restoreUnrecordedPreview } from '../store/preview-thunks';
 import { selectActivePreviewStub } from '../store/ui-slice';
+import type { PreviewRegenCtx } from '../store/ui-slice';
 import { selectBookEditsLocked } from '../store/restructure-lock';
 import { selectChapterRendering } from '../store/splice-slice';
 import {
@@ -223,6 +224,20 @@ function warnOnce(key: string, msg: string): void {
 /** Test-only. */
 export function _resetRevisionPollWarningsForTests(): void {
   loggedRevisionPollWarnings.clear();
+}
+
+/* #5034 — whether `entry` is the active book's preview's own A/B entry. A preview that names its
+   owed entry (`completed.owedEntryId`) owns that exact entry and no other (an older or later entry
+   for the same chapter, a splice's, is not it); with no id (a recorded preview, or an older server)
+   OD30's chapter match applies. Same rule as revision-player-middleware. */
+function isPreviewEntry(
+  preview: PreviewRegenCtx | null,
+  bookId: string | null,
+  entry: { id: string; chapterId: number },
+): boolean {
+  if (!preview || preview.bookId !== bookId || preview.previewChapterId !== entry.chapterId) return false;
+  const owed = preview.completed?.owedEntryId;
+  return owed ? entry.id === owed : true;
 }
 
 /* #3435 — the book the emotion-detection open trigger serves: the book open
@@ -2394,10 +2409,7 @@ export function Layout() {
        so pending[0] is the OLDEST). That is the preview's own recorded entry
        when it has one, else its stub; otherwise this is pending[0]. */
     onOpenRevisions: () => {
-      const recorded =
-        previewRegen && previewRegen.bookId === bookId
-          ? pending.find((p) => p.chapterId === previewRegen.previewChapterId)
-          : undefined;
+      const recorded = pending.find((p) => isPreviewEntry(previewRegen, bookId, p));
       if (recorded) {
         dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: recorded.id, chapterId: recorded.chapterId }));
         return;
@@ -3229,13 +3241,7 @@ export function Layout() {
              SHOWN revision is the preview's own chapter on the preview's
              own book; a server entry for some other chapter opened while a
              preview is active stays in plain review mode. */
-          mode={
-            ui.previewRegen &&
-            ui.previewRegen.bookId === bookId &&
-            ui.previewRegen.previewChapterId === shownRevision.chapterId
-              ? 'preview'
-              : 'review'
-          }
+          mode={isPreviewEntry(ui.previewRegen, bookId, shownRevision) ? 'preview' : 'review'}
           chapter={chapters.find((c) => c.id === shownRevision.chapterId)}
           character={characters.find((c) => c.id === shownRevision.characterId)}
           busy={ui.revisionOpInFlight}
@@ -3270,7 +3276,7 @@ export function Layout() {
             /* Profile-regen preview Approved → fan the remaining affected
                chapters out as straight whole-chapter regens (no further A/B),
                but only once the server confirmed the accept. */
-            if (out.ok && preview && preview.bookId === bookId && preview.previewChapterId === chapterId) {
+            if (out.ok && preview && isPreviewEntry(preview, bookId, shownRevision)) {
               await dispatch(approvePreviewSideEffects(preview));
             }
           }}
@@ -3285,7 +3291,7 @@ export function Layout() {
             }
             const chapterId = shownRevision.chapterId;
             const out = await dispatch(rejectRevisionOp({ bookId, revisionId: shownRevision.id, chapterId }));
-            if (out.ok && ui.previewRegen?.bookId === bookId && ui.previewRegen.previewChapterId === chapterId) {
+            if (out.ok && isPreviewEntry(ui.previewRegen, bookId, shownRevision)) {
               dispatch(uiActions.setPreviewRegen(null));
             }
             if (!out.ok && out.code === 'no_previous_audio') setPreviousMissingFor(shownRevision.id);

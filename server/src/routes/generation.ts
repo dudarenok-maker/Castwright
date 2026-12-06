@@ -65,6 +65,7 @@ import {
   commitRenderedTake,
   commitRetrySleep,
   replayCommittedTake,
+  owedRevisionIdField,
   takeDetailsPendingSentence,
   takeLandedDespiteFailure,
   type CommitAttempt,
@@ -3009,6 +3010,8 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
         remediation,
         /* #4320 — the take codes: `take_repair_pending`, `take_details_pending`. */
         ...(takeCode ? { code: takeCode } : {}),
+        /* #5034 — the A/B entry this take owes, so the client waits for exactly that one. */
+        ...(detailsPending ? owedRevisionIdField(chapter.id, commitAttempt) : {}),
       });
       /* Durably record the failure in state.json so the chapter survives a
          reload / queue-clear as "Failed · reason" instead of re-hydrating as

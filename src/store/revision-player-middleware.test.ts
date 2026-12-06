@@ -40,6 +40,53 @@ describe('revisionPlayerMiddleware (plan 286)', () => {
     expect(store.getState().ui.previewRegen).not.toBeNull();
     expect(toastMessages(store)).toEqual([]);
   });
+  it("#5034 — the owed entry in ANOTHER book's cache never clears a details-pending preview's flag", () => {
+    const store = makeStore(); // active book A, cache holds r1 for chapter 3
+    store.dispatch(uiActions.setPreviewRegen({ ...preview(3), bookId: 'B', completed: { stubFallback: false, detailsPending: true, owedEntryId: 'r1' } }));
+    expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true);
+  });
+  it('#5034 — exactly the owed entry clears a details-pending preview\'s flag; another entry for its chapter does not', () => {
+    const store = makeStore(); // cache holds r1 (chapter 3), r2 (chapter 5)
+    store.dispatch(uiActions.setPreviewRegen({ ...preview(3), completed: { stubFallback: false, detailsPending: true, owedEntryId: 'rOwed' } }));
+    expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true); // r1 is for the chapter but not owed
+    store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r1', 3], ['rOwed', 3]]), drift: [] }));
+    expect(store.getState().ui.previewRegen?.completed).toEqual({ stubFallback: false, detailsPending: undefined, owedEntryId: 'rOwed' });
+  });
+  it('#5034 — a frame with no owed id (an older server) never clears the flag', () => {
+    const store = makeStore();
+    store.dispatch(uiActions.setPreviewRegen({ ...preview(3), completed: { stubFallback: false, detailsPending: true } }));
+    store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r1', 3], ['r9', 3]]), drift: [] }));
+    expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true);
+  });
+  it('#5034 — while the owed entry is awaited, an older entry open in the player vanishing closes it but never drops the preview', () => {
+    const store = makeStore();
+    store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r1', chapterId: 3 }));
+    store.dispatch(uiActions.setPreviewRegen({ ...preview(3), completed: { stubFallback: false, detailsPending: true } })); // no owed id: the skip is what holds it
+    store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r2', 5]]), drift: [] }));
+    expect(store.getState().ui.openRevision).toBeNull();
+    expect(store.getState().ui.previewRegen?.previewChapterId).toBe(3);
+    expect(toastMessages(store)).toEqual([]);
+  });
+  it("#5034 — an older entry open in the player swapped for the preview's own in one poll closes the player but keeps the preview", () => {
+    const store = makeStore();
+    store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r1', chapterId: 3 }));
+    store.dispatch(uiActions.setPreviewRegen({ ...preview(3), completed: { stubFallback: false, detailsPending: true, owedEntryId: 'rOwed' } }));
+    store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r2', 5], ['rOwed', 3]]), drift: [] })); // recordPending replaced r1 with rOwed
+    expect(store.getState().ui.openRevision).toBeNull();
+    expect(store.getState().ui.previewRegen?.previewChapterId).toBe(3);
+    expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBeUndefined(); // the owed entry was seen
+    expect(toastMessages(store)).toEqual([]);
+  });
+  it('#5034 — once seen, the owed entry vanishing while open drops the preview with one toast', () => {
+    const store = makeStore();
+    store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r2', 5], ['rOwed', 3]]), drift: [] }));
+    store.dispatch(uiActions.setPreviewRegen({ ...preview(3), completed: { stubFallback: false, detailsPending: true, owedEntryId: 'rOwed' } }));
+    store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'rOwed', chapterId: 3 }));
+    expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBeUndefined();
+    store.dispatch(revisionsActions.applyPoll({ ...state(3, [['r2', 5]]), drift: [] }));
+    expect(store.getState().ui.previewRegen).toBeNull();
+    expect(toastMessages(store)).toEqual(['This preview was resolved elsewhere']);
+  });
   it('a vanishing entry unrelated to the preview closes the player but keeps the preview', () => {
     const store = makeStore();
     store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r2', chapterId: 5 }));

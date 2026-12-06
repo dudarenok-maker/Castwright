@@ -3630,6 +3630,83 @@ describe('Layout — A/B player routing (plan 286)', () => {
     await openFromStatus(store);
     expect(store.getState().ui.openRevision).toEqual({ kind: 'preview-stub' });
   });
+  describe('#5034 — a details-pending preview owns only the entry its frame named', () => {
+    const owedPreview = {
+      bookId: 'b1', characterId: 'eliza', previewChapterId: 3, remainingChapterIds: [4], reason: 'voice' as const, note: '',
+      completed: { stubFallback: false, detailsPending: true, owedEntryId: 'rOwed' },
+    };
+    async function withSplice() {
+      const store = await mounted([entry('r-old', 2, 'Old fix-audio take'), entry('r-splice', 3, 'Splice change')]);
+      act(() => {
+        store.dispatch(castActions.hydrateCharacters([{ id: 'eliza', name: 'Eliza', role: '', color: 'narrator' } as never]));
+        store.dispatch(uiActions.setPreviewRegen(owedPreview));
+      });
+      return store;
+    }
+    it('the Status pill does not adopt another entry for the chapter as the previews own', async () => {
+      const store = await withSplice();
+      await openFromStatus(store);
+      expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'r-old', chapterId: 2 });
+    });
+    it('another entry for the chapter opens in review mode, and Commit selection fans nothing out', async () => {
+      acceptRevisionMock.mockResolvedValueOnce(S([], 2));
+      const store = await withSplice();
+      act(() => { store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r-splice', chapterId: 3 })); });
+      await screen.findByTestId('revision-diff-player');
+      expect(screen.queryByRole('button', { name: /Approve.*regenerate the rest/i })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Commit selection/i }));
+      await waitFor(() => expect(acceptRevisionMock).toHaveBeenCalledTimes(1));
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(store.getState().changeLog.events.some((e) => e.type === 'regenerate')).toBe(false);
+      expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
+    });
+    it('Reject of another entry for the chapter keeps the preview', async () => {
+      rejectRevisionMock.mockResolvedValueOnce(S([], 2));
+      const store = await withSplice();
+      act(() => { store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r-splice', chapterId: 3 })); });
+      fireEvent.click(await screen.findByRole('button', { name: /Reject draft/i }));
+      await waitFor(() => expect(rejectRevisionMock).toHaveBeenCalledTimes(1));
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
+    });
+    it('the owed entry itself is the preview: the pill opens it, Approve fans out', async () => {
+      acceptRevisionMock.mockResolvedValueOnce(S([], 2));
+      const store = await mounted([entry('r-old', 2, 'Old fix-audio take'), entry('rOwed', 3, 'Owed take')]);
+      act(() => {
+        store.dispatch(castActions.hydrateCharacters([{ id: 'eliza', name: 'Eliza', role: '', color: 'narrator' } as never]));
+        store.dispatch(uiActions.setPreviewRegen({ ...owedPreview, remainingChapterIds: [] }));
+      });
+      await openFromStatus(store);
+      expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'rOwed', chapterId: 3 });
+      fireEvent.click(await screen.findByRole('button', { name: /Approve.*regenerate the rest/i }));
+      await waitFor(() => expect(store.getState().changeLog.events.some((e) => e.type === 'regenerate')).toBe(true));
+      expect(store.getState().ui.previewRegen).toBeNull();
+    });
+    it('a preview of another book never owns the open entry, even when its owed id matches', async () => {
+      acceptRevisionMock.mockResolvedValueOnce(S([], 2));
+      const store = await mounted([entry('rOwed', 3, 'Owed take')]);
+      act(() => {
+        store.dispatch(uiActions.setPreviewRegen({ ...owedPreview, bookId: 'b2', remainingChapterIds: [] }));
+        store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'rOwed', chapterId: 3 }));
+      });
+      await screen.findByTestId('revision-diff-player');
+      expect(screen.queryByRole('button', { name: /Approve.*regenerate the rest/i })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Commit selection/i }));
+      await waitFor(() => expect(acceptRevisionMock).toHaveBeenCalledTimes(1));
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(store.getState().changeLog.events.some((e) => e.type === 'regenerate')).toBe(false);
+    });
+    it('Reject of the owed entry drops the preview', async () => {
+      rejectRevisionMock.mockResolvedValueOnce(S([], 2));
+      const store = await mounted([entry('rOwed', 3, 'Owed take')]);
+      act(() => {
+        store.dispatch(uiActions.setPreviewRegen(owedPreview));
+        store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'rOwed', chapterId: 3 }));
+      });
+      fireEvent.click(await screen.findByRole('button', { name: /Reject.*re-adjust/i }));
+      await waitFor(() => expect(store.getState().ui.previewRegen).toBeNull());
+    });
+  });
   it('PR #3594 review — with no preview the popover opens pending[0]', async () => {
     const store = await mounted([entry('r-old', 2, 'Old fix-audio take'), entry('r-b', 5, 'Bee change')]);
     await openFromStatus(store);

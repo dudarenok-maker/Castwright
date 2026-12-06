@@ -39,9 +39,11 @@ class Books extends Table {
   /// book stays fully in the library.
   BoolColumn get hidden => boolean().withDefault(const Constant(false))();
 
-  /// Server-derived/explicit "finished" pulled from the sync-manifest index —
-  /// drives shelf exclusion (book left the Continue-listening shelf). Distinct
-  /// from per-chapter Chapters.finished. Cleared locally only on genuine replay.
+  /// "Finished": pulled from the sync-manifest index, and also set locally by
+  /// markBookFinished (so a book with no chapter rows still reads as finished
+  /// before the next pull). Drives shelf exclusion (book left the
+  /// Continue-listening shelf). Distinct from per-chapter Chapters.finished.
+  /// Cleared locally only on genuine replay.
   BoolColumn get finished => boolean().withDefault(const Constant(false))();
 
   @override

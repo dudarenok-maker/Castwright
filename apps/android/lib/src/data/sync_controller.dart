@@ -66,7 +66,11 @@ class SyncController {
     final localUpdated = await _library.syncedBookUpdatedAt();
     final result = <LibraryBook>[];
     for (final b in books) {
-      final downloaded = (await _library.chapterFingerprints(b.bookId)).isNotEmpty;
+      // Auto-delete keeps a finished chapter's row with an empty fingerprint
+      // (no audio); a book with only such rows has nothing on disk.
+      final downloaded = (await _library.chapterFingerprints(b.bookId))
+          .values
+          .any((fp) => fp.isNotEmpty);
       final BookDownloadState state;
       if (!downloaded) {
         state = BookDownloadState.notDownloaded;

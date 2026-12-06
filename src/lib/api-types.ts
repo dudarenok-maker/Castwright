@@ -5653,7 +5653,8 @@ export interface components {
             reviewChapter?: boolean;
             /**
              * @description Plan 285/286 — only on `chapter_complete` when finalize was asked to
-             *     record A/B review state.
+             *     record A/B review state. On a `take_details_pending` `chapter_failed`
+             *     (#5034), `none` means the saved take owes no review entry.
              */
             reviewOutcome?: components["schemas"]["ReviewOutcome"];
             /**
@@ -5692,6 +5693,18 @@ export interface components {
              *     was lost.
              */
             code?: string;
+            /**
+             * @description Only on `chapter_failed` with `code: take_details_pending` (#5034),
+             *     and only when the saved take owes an A/B review entry (a review
+             *     was asked for and a take became previous). The id of that entry
+             *     (`revision:<chapterId>:<takeId>`), which the commit or a replay
+             *     records; it may already be recorded when the frame is sent. A
+             *     client that holds a preview waits for exactly this entry. A take
+             *     that owes none (a first render, or a render without a review) sends
+             *     no id and says `reviewOutcome: none` instead. An older server sends
+             *     neither; the client then keeps waiting.
+             */
+            revisionId?: string;
             /**
              * @description Only on `warning` — the human-readable advisory text the
              *     frontend surfaces as a toast.
@@ -11247,6 +11260,21 @@ export interface operations {
                          */
                         code?: string;
                         /**
+                         * @description Only on `chapter_failed` with `code: take_details_pending`
+                         *     (#5034), and only when the saved take owes an A/B review
+                         *     entry (a review was asked for and a take became previous).
+                         *     The id of that entry (`revision:<chapterId>:<takeId>`),
+                         *     which the commit or a replay records; it may already be
+                         *     recorded when the frame is sent. A client that holds a
+                         *     preview waits for exactly this entry. Every splice asks
+                         *     for a review, so a splice's frame names `revisionId`
+                         *     whenever the take it saved displaced a previous one; a
+                         *     take that owes none (nothing became previous) sends no
+                         *     id and says `reviewOutcome: none` instead. An older
+                         *     server sends neither; the client then keeps waiting.
+                         */
+                        revisionId?: string;
+                        /**
                          * @description Only on `warning` — the human-readable advisory text. A
                          *     `warning` is non-fatal: the splice still proceeds. Emitted
                          *     when a non-English book's reused DESIGNED voices were
@@ -11358,6 +11386,19 @@ export interface operations {
                          *     the repair as lost.
                          */
                         code?: string;
+                        /**
+                         * @description Only on `chapter_failed` with `code: take_details_pending`
+                         *     (#5034), and only when the saved take owes an A/B review
+                         *     entry (a review was asked for and a take became previous).
+                         *     The id of that entry (`revision:<chapterId>:<takeId>`),
+                         *     which the commit or a replay records; it may already be
+                         *     recorded when the frame is sent. A client that holds a
+                         *     preview waits for exactly this entry. A take that owes
+                         *     none (this stream asks for no review) sends no id and
+                         *     says `reviewOutcome: none` instead. An older server sends
+                         *     neither; the client then keeps waiting.
+                         */
+                        revisionId?: string;
                         /**
                          * @description Only on `warning` — the human-readable advisory text. A
                          *     `warning` is non-fatal: the repair still proceeds. Emitted

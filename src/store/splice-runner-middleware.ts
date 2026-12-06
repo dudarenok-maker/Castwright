@@ -5,6 +5,8 @@ import { refetchActiveRevisions } from './revisions-thunks';
 import { chaptersActions } from './chapters-slice';
 import { notificationsActions } from './notifications-slice';
 import { selectHoldsChapterRows } from './loaded-book-slice';
+import { refreshChapterAfterPendingTake } from './chapter-take-refresh';
+import { isTakeDetailsPending } from '../lib/take-details-pending';
 import type { AppDispatch } from './index';
 
 /* fs-26 — drives a per-character splice batch in the background: one splice SSE
@@ -92,6 +94,21 @@ async function runBatch(mw: MiddlewareAPI, req: SpliceBatchRequest): Promise<voi
               }),
             );
           }
+          if (ev.type === 'chapter_failed' && isTakeDetailsPending(ev)) {
+            /* #5034 — the new take is live and only its details are owed, so
+               the chapter succeeded. The frame carries no duration; the thunk
+               reads it from disk. */
+            ok = true;
+            dispatch(
+              notificationsActions.pushToast({
+                kind: 'info',
+                message: ev.errorReason,
+                dedupeKey: `take-details-pending:${req.bookId}:${chapterId}`,
+              }),
+            );
+            void dispatch(refetchActiveRevisions(req.bookId));
+            void dispatch(refreshChapterAfterPendingTake(req.bookId, chapterId));
+          }
           if (ev.type === 'splice_complete') {
             ok = true;
             /* The server recorded the pending entry for this render; refetch
@@ -121,7 +138,7 @@ async function runBatch(mw: MiddlewareAPI, req: SpliceBatchRequest): Promise<voi
                 chaptersActions.markChapterAudioUpdated({
                   chapterId,
                   durationSec: ev.durationSec,
-                  renderedAt: String(Date.now()),
+                  renderedAt: new Date().toISOString(),
                 }),
               );
             }

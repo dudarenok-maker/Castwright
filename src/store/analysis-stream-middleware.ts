@@ -28,14 +28,16 @@
    returns to the analysing view. Acceptable for v1 (sticky-analysis
    B-series doc) — the navigation pattern that triggers this is rare.
 
-   What the middleware consumes vs leaves to the view: snapshot-only
-   subset (onPhase / onEta / onSeriesPrior / the non-story onWarning / AnalysisError /
-   onComplete). Log lines, cast-update merges, chapter-failed rows,
-   and heartbeats stay view-only — the middleware would either
-   double-dispatch (idempotent but wasteful) or fight the view for
-   ownership of stateful Redux reducers. The view + middleware BOTH
-   dispatching the snapshot subset is intentional and idempotent: the
-   slice's applyAnalysisSnapshotTick takes the latest tick.
+   What the middleware consumes vs leaves to the view: the snapshot
+   subset (onPhase / onEta / onSeriesPrior / onHeartbeat / the non-story
+   onWarning / AnalysisError / onComplete) and the live cast roster frames
+   (onCastUpdate, #5270, so the roster follows the run on every view). Log
+   lines, chapter-failed and chapter-resolved rows, and throttle notices stay
+   view-only. The view + middleware BOTH dispatching the snapshot subset and
+   the roster frames is intentional and idempotent: the slice's
+   applyAnalysisSnapshotTick takes the latest tick, and replaceLiveRoster
+   replaces the roster by id (mergeCharacters for Generate's Include /
+   Re-analyse, which only ever carry a delta).
 
    Pairs with docs/features/archive/32-sticky-analysis.md. */
 
@@ -51,6 +53,8 @@ import {
   type AnalysisStreamSnapshot,
 } from './analysis-slice';
 import { notificationsActions } from './notifications-slice';
+import { castActions } from './cast-slice';
+import { selectIsOpenBook } from './open-book';
 import { ANALYSIS_PHASES } from '../data/analysis-phases';
 import { emitLanguageGuard } from '../lib/language-guard-bus';
 import { deliverNonStoryOverflowWarning } from '../lib/analysis-warning-toast';
@@ -59,6 +63,7 @@ import { isNotAFailureHaltCode } from '../lib/analysis-phase-state';
 
 interface AnalysisRootState {
   analysis: { activeStream: AnalysisStreamSnapshot | null };
+  loadedBook: { loadedManuscriptId: string | null };
 }
 
 interface OpenHandle {
@@ -305,9 +310,40 @@ export const analysisStreamMiddleware: Middleware = (store) => {
          double delivery collapses to one. Every other warning code stays
          view-only. */
       onWarning: (w: { code: string; message: string }) => deliverNonStoryOverflowWarning(dispatch, w),
+      /* #5270 — the live roster, so it follows the run on every view.
+         - Double delivery is intended: the view keeps its own handler (this
+           stream only opens on the first tick, so the view must not depend on
+           it). Both writers (see the last bullet) are idempotent per frame:
+           replaceLiveRoster replaces by id and overlays survivors, and
+           mergeCharacters with fromAnalysis merges by id, so the same frame
+           applied twice yields the same slice. The two streams
+           are separate connections: one may lag by a frame, so the slice can
+           briefly show the older roster before settling on the latest.
+         - Stale-run guard is handle identity: closeHandle() (pause, halt,
+           clear, displacement) nulls `handle`, so a frame buffered behind it,
+           or arriving after a new handle opened, is dropped.
+         - Open-book guard, as in the view: the cast slice must hold this
+           manuscript's book. A skipped roster is already persisted server-side;
+           the cast gate's own book check is the second line.
+         - meta.bookId matches the view's, so the cast gate latches the right
+           book's analysis era.
+         - The writer follows the view that owns the run. Generate's Include /
+           Re-analyse (snap.subsetOrigin set) delta-merge: their frames are the
+           name-only preview of the subset, so replacing would drop rows only
+           in cast.json. Every other run (main, the analysing view's chapter
+           Retry) replaces. */
+      onCastUpdate: ({ characters }: { characters: Parameters<typeof castActions.replaceLiveRoster>[0] }) => {
+        if (handle !== localHandle) return;
+        if (!selectIsOpenBook(store.getState() as AnalysisRootState, { manuscriptId })) return;
+        const meta = { bookId: snap.bookId ?? null };
+        dispatch(
+          snap.subsetOrigin
+            ? castActions.mergeCharacters(characters, { fromAnalysis: true, ...meta })
+            : castActions.replaceLiveRoster(characters, meta),
+        );
+      },
       /* Intentionally NOT consumed by the middleware (view-only):
-         onLog, onCastUpdate, onChapterFailed, onChapterResolved,
-         onThrottle. */
+         onLog, onChapterFailed, onChapterResolved, onThrottle. */
     };
 
     /* Subscribe-only POST: no model / fresh / allowStage1Shrink. The

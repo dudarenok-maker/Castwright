@@ -292,6 +292,7 @@ snapshot.
 - **11 — tests that can fail.**
   - Task 17 dispatches the view's actions, because frames are view-only
     (`analysis-stream-middleware.ts:31-35`, `:301-303`), and checks "disabled" in a component test.
+    (Since #5270 the middleware consumes `onCastUpdate` too; the view's handler is unchanged.)
   - Playwright asserts against a mock call log (`.env.e2e:1`; `api.ts:1428-1459`).
   - The mock analysis emits `onCastUpdate`, and the mock busy is keyed by the mock book
     (`api.ts:1662-1751`, `:1672`, `:1737`, `:2524-2526`), with no second run on subscribe.
@@ -1485,6 +1486,7 @@ only).
   (`analysis-stream-middleware.ts:31-35`, `:301-303`). The replay therefore dispatches the view's
   own action for each committed frame in `src/test-fixtures/analysis-cast-update-frames.json`:
   `castActions.replaceLiveRoster(frame.characters)`, exactly as `analysing.tsx:736` does.
+  (Since #5270 the middleware consumes `onCastUpdate` too; the view's handler is unchanged.)
 - It also sets a running snapshot.
 - `api` is mocked to record every request.
 
