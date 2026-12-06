@@ -873,6 +873,31 @@ describe('scan status — no-text chapters (#3507)', () => {
   });
 });
 
+/* #5319 — a chapter the user emptied has no cache key; once the book has reached
+   Confirm it counts complete with no audio, like a no-text chapter. */
+describe('scan status — emptied chapters (#5319)', () => {
+  it('a confirmed book whose second chapter was emptied is complete, 2/2', async () => {
+    const chapters = [
+      { id: 1, slug: 'emp-1' },
+      { id: 2, slug: 'emp-2' },
+    ];
+    const { bookDir, bookId, audioRoot } = bookSkeleton('Emptied Complete', { castConfirmed: true, chapters });
+    await seedAnalysisCache(`m_${bookId}`, [1]);
+    writeCast(bookDir, [{ id: 'narrator' }]);
+    writeFileSync(join(audioRoot, 'emp-1.mp3'), '');
+    writeFileSync(
+      join(bookDir, '.audiobook', 'manuscript-edits.json'),
+      JSON.stringify({
+        sentences: [{ id: 101, chapterId: 1, characterId: 'narrator', text: 'A line.' }],
+        emptiedChapterIds: [2],
+      }),
+    );
+    const b = (await flatten()).find((x) => x.title === 'Emptied Complete')!;
+    expect(b.completedChapters).toBe(2);
+    expect(b.status).toBe('complete');
+  });
+});
+
 /* plan 287 spec 2.2 — the library's analysis rule is `analysisCompleteFor`
    (one current take per non-excluded chapter, a final roster, takes persisted),
    and it gates only a book that has never reached Confirm (decision F). */

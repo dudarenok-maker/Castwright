@@ -59,7 +59,7 @@ import {
 import { withCastLock } from '../workspace/cast-lock.js';
 import { withBookLock } from '../workspace/book-lock.js';
 import { carryEmptiedChapterIds, emptiedChapterIds } from '../workspace/emptied-chapters.js';
-import { readEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
+import { honouredEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
 import {
   assertRevisionsResettable,
   readRevisions,
@@ -673,13 +673,8 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
          like a no-text chapter: no analysis gap, no Re-analyse affordance. Only once the
          book has reached Confirm: before it the chapter is re-attributed, as
          resumeRequired above already counts its missing key. */
-      const emptiedActive = new Set(
-        reachedConfirm(state, cache)
-          ? await readEmptiedChapterIds(bookDir).catch((e) => {
-              console.error('[book-state] read of the emptied-chapter mark failed', e);
-              return undefined;
-            })
-          : undefined,
+      const emptiedActive = await honouredEmptiedChapterIds(state, cache, bookDir, (e) =>
+        console.error('[book-state] read of the emptied-chapter mark failed', e),
       );
       if (emptiedActive.size > 0) {
         unattributed = unattributed.filter((id) => !emptiedActive.has(id));
