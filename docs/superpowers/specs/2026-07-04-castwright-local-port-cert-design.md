@@ -158,7 +158,8 @@ Three independent pieces, each additive to what 239 already shipped:
   `127.0.0.1` would have had the identical effect), and the existing ceilings are generous
   relative to a single-user LAN tool's real traffic, so it's not a blocking concern — just
   worth knowing if a future bug report describes one LAN device's activity affecting another's
-  rate limit.
+  rate limit. Superseded 2026-12-06 by #1309: the forwarder now sends a PROXY protocol v1 line, and
+  both limiters key on the carried client address.
 - Bind failure (`'error'` event on the server, e.g. `EADDRINUSE`/`EACCES`): `console.warn` once,
   do not throw, do not retry. The main app's :8443 listener is entirely unaffected — it was
   already up before this call runs.

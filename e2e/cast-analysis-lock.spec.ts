@@ -94,9 +94,9 @@ test('while a re-analysis runs the cast is read-only and nothing is saved; when 
     { timeout: 10_000 },
   );
 
-  /* The roster frames are view-only (analysis-stream-middleware.ts), and the slice starts full from
-     the first run, so leaving mid-phase-0 strands it on a partial roster. Phase 1 started means the
-     last frame has landed (#5161). */
+  /* This spec's subject is the gate, so it still waits for phase 1 (the last roster frame has
+     landed, #5161) before leaving and keeps asserting the whole roster, independent of the
+     roster-follows-run behaviour that cast-roster-follows-run.spec.ts covers. */
   await page.waitForFunction(
     () => ((window as unknown as Win).__store__.getState().analysis.activeStream?.phaseId ?? 0) >= 1,
     undefined,

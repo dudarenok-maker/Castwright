@@ -1,4 +1,6 @@
-import rateLimit, { type Options } from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator, type Options } from 'express-rate-limit';
+import type { Request } from '../http.js';
+import { clientAddress } from '../proxy-protocol.js';
 
 /* Anti-DoS + scanner-clearing only — NOT an auth control (single-user, no-auth
    by design; see docs/security/2026-05-31-security-review.md). 1000/min sits far
@@ -14,6 +16,11 @@ export function makeApiLimiter(overrides: Partial<Options> = {}) {
     standardHeaders: true,
     legacyHeaders: false,
     skip: () => !!process.env.VITEST,
+    // The real client (#1309): the carried PROXY address behind the :443 forwarder.
+    keyGenerator: (req) => {
+      const address = clientAddress(req as Request);
+      return address ? ipKeyGenerator(address) : 'unknown';
+    },
     ...overrides,
   });
 }

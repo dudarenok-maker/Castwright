@@ -62,13 +62,13 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 18 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 19 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**74 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**75 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -585,11 +585,11 @@ the context: a context shift, an early stop, or an error.
 
 The automated tests prove the wire bodies carry `reasoning_effort` or `chat_template_kwargs.enable_thinking` as the endpoint's control style says. Only a real server shows whether the model then thinks less or more, and whether a schema probe's `enforced` / `ignored` verdict matches what the server does at that level.
 
-- **Schema probe.** At `on`, the Test records the structured-output probe `enforced` or `ignored`, and the run label shows "schema (not enforced)" only for a level recorded `ignored`. Run 2026-12-04: **FAIL** ([#5048](https://github.com/dudarenok-maker/Castwright/issues/5048)), both real Tests ended inconclusive, so neither verdict was recorded from llama-swap.
+- **Schema probe.** At `on`, run the Test on the saved endpoint (`Qwen3.6-35B-A3B-UD-Q2_K_XL` on llama-swap, or the box's Qwen3.6 model). The schema step sends a bounded schema (every array `maxItems: 1`) with `cw_probe_marker` as its first key, so it must end with a `stop` finish in a bounded time and record `enforced` or `ignored` (a recorded verdict, not a 502). `enforced` here means the server honours a bounded schema, not that it honours a production-size unbounded one; no separate production-size compile check was added. Also owed: the run label shows "schema (not enforced)" only for a level recorded `ignored`. If the Test still ends inconclusive with `finish=length`, record the finish, the elapsed time and the server log line, because that would be a string loop the bound does not cover. Run 2026-12-04, before the probe was bounded: **FAIL** ([#5048](https://github.com/dudarenok-maker/Castwright/issues/5048)), both real Tests ended inconclusive (`finish=length` after 1104 s; the 1800 s time ceiling), so neither verdict was recorded.
 
 *Proven so far:* On 2026-12-04, on llama-swap with a Qwen3.6 35B model, both splits passed: `reasoning_effort` `none` and `enable_thinking` `off` streamed no reasoning deltas, `high` and `on` streamed them. The "schema (not enforced)" label was seen for an `ignored` record made with a stand-in server, not llama-swap; the `enforced` side was not seen (`onbox-batch-3-results/A118/`).
 
-*Needs:* the GPU box with llama-swap and a Qwen3.6 model. *Criteria:* run sheet [`3084-openai-analyzer-onbox-acceptance.md`](3084-openai-analyzer-onbox-acceptance.md) §11. Clears when the probe verdict is recorded with the server log line that shows them.
+*Needs:* the GPU box with llama-swap and a Qwen3.6 model, running a build that contains the bounded probe (the [#5048](https://github.com/dudarenok-maker/Castwright/issues/5048) PR merged to `main` and the server restarted). *Criteria:* run sheet [`3084-openai-analyzer-onbox-acceptance.md`](3084-openai-analyzer-onbox-acceptance.md) §11. Clears when the Test at `on` ends with a recorded `enforced` or `ignored` verdict inside the request ceiling, with the Test reporting success (a recorded verdict already proves a `stop` finish; the logging proxy's request log shows `finish_reason: stop`), and the run label is seen to match the recorded verdict.
 
 ### A120 · "Don't reuse" gives a declined series character its own voice, and a redesign leaves the earlier book's voice untouched ([#3992](https://github.com/dudarenok-maker/Castwright/issues/3992), PR #4007) · **one GPU box: Qwen sidecar, a two-book series**
 
@@ -1059,7 +1059,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E123 -->
+<!-- next-id: E124 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1352,6 +1352,21 @@ A resume-sync pull now re-seeks the book that is open in the phone's player, onl
 **Setup:** A paired Android phone running the companion build from this branch (`npm run apk:companion`) and the LAN server (HTTPS, paired); no GPU.
 
 **Criteria:** The bullets above; issue [#4722](https://github.com/dudarenok-maker/Castwright/issues/4722).
+
+### E123 · Devices behind the :443 forwarder each get their own rate limit ([#1309](https://github.com/dudarenok-maker/Castwright/issues/1309)) · **two LAN devices and the host running start:lan with the :443 forwarder bound; no GPU**
+
+The automated tests drive real sockets and a real TLS server on loopback aliases inside one process. Nothing automated proves the real `start:lan` boot, the privileged `:443` bind, mDNS resolution of `castwright.local`, or two physical devices on the LAN getting separate buckets.
+
+**Owed:**
+
+- **Device A is limited.** On `npm run build && npm run start:lan` with the forwarder bound (the server log has no `[lan-port-forwarder] could not bind :443` line), on device A open `https://castwright.local` with no port and try to pair with a wrong code six times. The sixth attempt is refused as too many requests (HTTP 429, visible in the pairing screen's error or the browser's network panel).
+- **Device B is not.** Within the same minute, on device B (a different phone, an emulator or another computer on the LAN), open `https://castwright.local` and pair with a valid code. It succeeds.
+- **No dropped connections.** Through the whole session the server log has no `[proxy-protocol] dropped a forwarded connection` line, and the app loads normally on both devices through `https://castwright.local` and on the host through `https://localhost:8443`.
+- **The host through the forwarder is still a LAN device.** On the host, `https://localhost` with no port (through the forwarder) behaves exactly as before #1309: it is treated as a LAN device, not as the host itself, so it asks to be paired (or works once paired) rather than getting the host's no-pairing access.
+
+**Setup:** `start:lan` with `LAN_HTTPS=1` and the cert installed on both devices (plan 239's walkthrough steps 1 and 8); two devices on the same LAN; no GPU, sidecar or analyzer.
+
+**Criteria:** The bullets above; plan 239 manual step 12; issue [#1309](https://github.com/dudarenok-maker/Castwright/issues/1309).
 
 ## Group G — GitHub Actions itself
 

@@ -1664,6 +1664,10 @@ export interface CommitTakeOptions {
   review?: TakeReviewRequest;
   /** Accepted and not read: no rule of the Phase 2 commit uses it. */
   keepPreviousHint?: boolean;
+  /** Called once the commit's journal is written, before any file moves: whether
+      this take owes an A/B review entry (a review was asked for AND a take
+      became previous, the same condition `applyReview` records on). */
+  onEntryOwed?: (owed: boolean) => void;
 }
 
 export type CommitTakeResult =
@@ -2102,6 +2106,12 @@ async function chapterRefs(bookDir: string, chapter: TakeJournal['chapter']): Pr
   return state?.chapters ?? [{ id: chapter.id, slug: chapter.slug }];
 }
 
+/* The id of the A/B review entry a take records (#5034: the `take_details_pending`
+   frame names it, so a client waits for exactly that entry). */
+export function takeRevisionId(chapterId: number, takeId: string): string {
+  return `revision:${chapterId}:${takeId}`;
+}
+
 /* Step 7, after the `installed` write: the stamp, then (only if it succeeded,
    E6) the superseded entry drop and this commit's own review record. A failed
    stamp is PARKED; the old entry no longer describes the live and previous
@@ -2143,7 +2153,7 @@ async function recordInstalledTake(
     review: journal.review,
     entry: entry
       ? {
-          id: `revision:${chapter.id}:${journal.newTakeId}`,
+          id: takeRevisionId(chapter.id, journal.newTakeId),
           oldDuration: journal.oldDuration,
           newDuration: journal.newDuration,
           ...entry,
@@ -2314,6 +2324,7 @@ async function commitSettled(
     return { outcome: 'changed' };
   }
   const { journal, journalPath, resynthesized } = opened;
+  opts.onEntryOwed?.(journal.review != null && journal.entry != null);
 
   const moves: CommitMoves = { done: [], heldFile: false };
   try {

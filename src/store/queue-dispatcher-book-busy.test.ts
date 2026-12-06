@@ -219,6 +219,58 @@ describe('#3436 a 409 book_busy render refusal (the race the dispatcher cannot s
   });
 });
 
+describe('#5034 a render ending in take_details_pending is not a failure', () => {
+  /* Real frames over the stubbed network, through the real `api.streamGeneration`, runner and
+     dispatcher: every `/generation` POST answers one `chapter_failed` frame, then `idle`. */
+  function answerGenerationWith(frame: Record<string, unknown>): void {
+    const queueEndpoints = fetchMock.getMockImplementation() as (
+      url: string,
+      init?: { method?: string; body?: string },
+    ) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: { method?: string; body?: string }) => {
+      if (!/\/generation$/.test(String(url))) return queueEndpoints(url, init);
+      generationPosts.push(String(url));
+      /* A render outlasts the claim's `/start` round-trip; an instant answer would not. */
+      await new Promise((r) => setTimeout(r, 25));
+      const { chapterIds } = JSON.parse(init!.body!) as { chapterIds: number[] };
+      const failed = { type: 'chapter_failed', chapterId: chapterIds[0], ...frame };
+      return new Response(`data: ${JSON.stringify(failed)}\n\ndata: {"type":"idle"}\n\n`, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    });
+  }
+  const threeChapters = () => [
+    entry('c1', 'book-C', 1, 0),
+    entry('c2', 'book-C', 2, 1),
+    entry('c3', 'book-C', 3, 2),
+  ];
+  const reason = { errorReason: 'The new take was saved.', errorCode: 'unknown' };
+
+  it('three in a row complete as done: never written failed, no breaker toast, queue not paused', async () => {
+    answerGenerationWith({ ...reason, code: 'take_details_pending' });
+    const store = makeStore(1);
+    seed(store, threeChapters());
+
+    await vi.waitFor(() => expect(queueEntries).toEqual([]), { timeout: 4000 });
+    expect(generationPosts).toHaveLength(3);
+    expect(failedWrites).toEqual([]);
+    expect(breakerToasts(store)).toHaveLength(0);
+    expect(store.getState().queue.paused).toBe(false);
+    expect(queuePaused).toBe(false);
+  });
+
+  it('control: three identical ordinary failures still trip the breaker', async () => {
+    answerGenerationWith(reason);
+    const store = makeStore(1);
+    seed(store, [entry('d1', 'book-D', 1, 0), entry('d2', 'book-D', 2, 1), entry('d3', 'book-D', 3, 2)]);
+
+    await vi.waitFor(() => expect(breakerToasts(store)).toHaveLength(1), { timeout: 4000 });
+    expect(failedWrites).toEqual(['d1', 'd2', 'd3']);
+    expect(queuePaused).toBe(true);
+  });
+});
+
 describe('#3436 a 409 book_busy refusal on the OPEN book (the row and the change log)', () => {
   /* The row a rendered chapter had before the claim. The claim flips it to in_progress
      (`regenerateChapterIds`); the refusal must hand it back as the skip path would have left it. */

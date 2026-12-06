@@ -36,7 +36,7 @@ import { applyOverrideToCastFiles, hasClonedSlotAmongMatches } from './voices.js
 import { isLockAcquisitionTimeout, requestFailureMessage, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
-import { markDesignBusy, clearDesignBusy, designBusyKind } from '../tts/design-lock.js';
+import { markDesignBusy, clearDesignBusy, designBusyKind, isAnalysisBusy } from '../tts/design-lock.js';
 
 export const singleDesignRouter = Router();
 
@@ -299,6 +299,15 @@ singleDesignRouter.post(
       registered = await runBookJob(bookId, 'design', (located) => releasingDesignClaim(async (claim) => {
     const { bookDir } = located;
 
+    /* #5181 -- refuse while an analysis (main or subset) runs: both would write cast.json. The
+       reverse direction of #5001, where an analysis start is refused while a design runs. Checked
+       in the same synchronous span as the claim below, before any await and any stream. */
+    if (isAnalysisBusy(bookDir)) {
+      return res.status(409).json({
+        error:
+          'Analysis is running for this book. Wait for it to finish before designing a voice (re-analysis rewrites the cast).',
+      });
+    }
     /* Refuse while a bulk run owns the book, or while this route already has a drawer design for
        it. Another single design is not refused: they queue on `withDesignLock` (#5182). */
     if (designBusyKind(bookDir) === 'bulk') {

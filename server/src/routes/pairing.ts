@@ -16,6 +16,7 @@ import express from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import type { Request, Response } from '../http.js';
 import { textForClient } from '../lan-paths.js';
+import { clientAddress } from '../proxy-protocol.js';
 import { enumerateLanUrls } from './export-lan.js';
 import { resolveRootCaPath } from './cert-root.js';
 import { getLanRuntime } from '../lan-runtime.js';
@@ -97,8 +98,13 @@ export const redeemLimiter = rateLimit({
   // express-rate-limit v8 rejects a custom keyGenerator that reads the IP
   // without the ipKeyGenerator helper (ERR_ERL_KEY_GEN_IPV6) — it normalises
   // IPv6 to a /56 subnet so v6 clients can't bypass the cap by rotating the
-  // host bits. Fall back to 'unknown' only when req.ip is genuinely absent.
-  keyGenerator: (req) => (req.ip ? ipKeyGenerator(req.ip) : 'unknown'),
+  // host bits. The key is the real client (#1309): the carried PROXY address for
+  // a forwarded connection, else the socket peer. Fall back to 'unknown' only
+  // when neither is available.
+  keyGenerator: (req) => {
+    const address = clientAddress(req as Request);
+    return address ? ipKeyGenerator(address) : 'unknown';
+  },
 });
 
 pairRedeemRouter.post('/redeem', redeemLimiter, express.json({ limit: '1kb' }), async (req: Request, res: Response) => {

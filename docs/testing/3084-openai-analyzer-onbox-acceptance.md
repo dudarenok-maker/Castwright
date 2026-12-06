@@ -421,21 +421,32 @@ Run by / date / SHA:
    `reasoning_content` deltas (`reasoningSeen`, or the route heartbeat continuing before any answer text).
    Repeat at `high`.
 2. `enable_thinking` endpoint: repeat step 1 at `off` and at `on`.
-3. At `on`, run the Test. Record the structured-output probe verdict (`enforced` or `ignored`) and
-   whether the run label shows "schema (not enforced)".
+3. At `on`, run the Test. Its schema step sends a bounded schema (every array `maxItems: 1`) with
+   `cw_probe_marker` as its first key, so expect a recorded verdict in bounded time. `enforced` means
+   the server honours a bounded schema, not a production-size unbounded one. Record the
+   structured-output probe verdict (`enforced` or `ignored`) and whether the run label shows
+   "schema (not enforced)". If it ends inconclusive, record the finish and elapsed time and the server
+   log line; a `finish=length` would be a string loop the bound does not cover.
 
 ### Pass
 
 - At `none` (and `off`) no reasoning deltas stream; at `high` (and `on`) they do.
 - The run label shows "schema (not enforced)" only for a level whose probe was recorded `ignored`.
+- At `on` the Test reports success with a recorded `enforced` or `ignored` verdict (not a 502). A
+  recorded verdict already proves the schema request ended `stop`, since the Test records nothing
+  else. To see the finish itself, read `finish_reason: stop` in the logging proxy's request log.
 
 `reasoning_effort` `none` / `high`: deltas 0, 0, 0 / 4892, 2626, 318, 245 Result: PASS
 
 `enable_thinking` `off` / `on`: deltas 0, 0, 0 / 4137, 4474, 1882 Result: PASS
 
-Probe at `on`: no verdict in 2 real Tests (both inconclusive) label: "schema (not enforced)" seen only for an `ignored` record made with a stand-in server Result: FAIL (#5048). Evidence: onbox-batch-3-results/A118/.
+Before #5048's probe change: Probe at `on`: no verdict in 2 real Tests (both inconclusive) label: "schema (not enforced)" seen only for an `ignored` record made with a stand-in server Result: FAIL (#5048). Evidence: onbox-batch-3-results/A118/.
 
 Run by / date / SHA: claude lane (#4942) / 2026-12-04 / 95b175f9
+
+Probe at `on` (bounded probe, after #5048): verdict ___ finish ___ elapsed ___ s label ___ Result:
+
+Run by / date / SHA:
 
 ## 12. Ollama reasoning levels and Test attribution — register row B107 (discharged 2026-11-26 (#4699), removed from the register)
 

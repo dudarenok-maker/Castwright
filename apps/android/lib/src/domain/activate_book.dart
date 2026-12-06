@@ -18,7 +18,9 @@ Future<void> runActivateBook({
   required Future<void> Function(String bookId, String title, String? art) openBook,
   required Future<void> Function(String bookId) markPlayed,
 }) async {
-  // 0. Early idempotency guard: re-selecting the open book is a true no-op.
+  // 0. Early idempotency guard. This never releases a finished book: that is
+  // the library's selection (#5110), and a pane mount reaches here with no
+  // user action.
   if (currentBookId == bookId) return;
 
   // 1. Ensure detail so PlayerPane can read sync.chaptersOf.

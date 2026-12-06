@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="199" data-publish-id="690f0a7b17f3"></div>
+  <div hidden data-published-as="201" data-publish-id="b613cd155da5"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">74</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">75</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">6</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -213,7 +213,7 @@
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->5<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->18<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->19<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -671,14 +671,14 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A118</span><span class="iname">Endpoint reasoning styles take effect on llama-swap</span><span class="risk hot">Schema probe owed · FAILED 2026-12-04 (#5048)</span><span class="chev">›</span></summary>
+      <summary><span class="num">A118</span><span class="iname">Endpoint reasoning styles take effect on llama-swap</span><span class="risk hot">Schema probe owed · re-run owed after the #5048 probe change; FAILED 2026-12-04</span><span class="chev">›</span></summary>
       <div class="body">
         <p>The automated tests prove the wire bodies carry <code>reasoning_effort</code> or <code>chat_template_kwargs.enable_thinking</code> as the endpoint&#39;s control style says. Only a real server shows whether the model then thinks less or more, and whether a schema probe&#39;s verdict matches what the server does at that level.</p>
         <ul>
-        <li>At <code>on</code>, the Test records the structured-output probe <code>enforced</code> or <code>ignored</code>, and the run label shows &#8220;schema (not enforced)&#8221; only for a level recorded <code>ignored</code>. Run 2026-12-04: <strong>FAIL</strong> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5048">#5048</a>), both real Tests ended inconclusive, so neither verdict was recorded from llama-swap.</li>
+        <li><strong>Schema probe.</strong> At <code>on</code>, run the Test on the saved endpoint (<code>Qwen3.6-35B-A3B-UD-Q2_K_XL</code> on llama-swap, or the box&#8217;s Qwen3.6 model). The schema step sends a bounded schema (every array <code>maxItems: 1</code>) with <code>cw_probe_marker</code> as its first key, so it must end with a <code>stop</code> finish in a bounded time and record <code>enforced</code> or <code>ignored</code> (a recorded verdict, not a 502). <code>enforced</code> here means the server honours a bounded schema, not that it honours a production-size unbounded one; no separate production-size compile check was added. Also owed: the run label shows &#8220;schema (not enforced)&#8221; only for a level recorded <code>ignored</code>. If the Test still ends inconclusive with <code>finish=length</code>, record the finish, the elapsed time and the server log line, because that would be a string loop the bound does not cover. Run 2026-12-04, before the probe was bounded: <strong>FAIL</strong> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5048">#5048</a>), both real Tests ended inconclusive (<code>finish=length</code> after 1104 s; the 1800 s time ceiling), so neither verdict was recorded.</li>
         </ul>
         <p><em>Proven so far:</em> On 2026-12-04, on llama-swap with a Qwen3.6 35B model, both splits passed: <code>reasoning_effort</code> <code>none</code> and <code>enable_thinking</code> <code>off</code> streamed no reasoning deltas, <code>high</code> and <code>on</code> streamed them. The "schema (not enforced)" label was seen for an <code>ignored</code> record made with a stand-in server, not llama-swap; the <code>enforced</code> side was not seen (<code>onbox-batch-3-results/A118/</code>).</p>
-        <p class="src">the GPU box with llama-swap and a Qwen3.6 model &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/3084">#3084</a> &#183; run sheet <code>docs/testing/3084-openai-analyzer-onbox-acceptance.md</code> &#167;11</p>
+        <p class="src">the GPU box with llama-swap and a Qwen3.6 model, running a build that contains the bounded probe (the <a href="https://github.com/dudarenok-maker/Castwright/issues/5048">#5048</a> PR merged to <code>main</code> and the server restarted) &#183; clears when the Test at <code>on</code> ends with a recorded <code>enforced</code> or <code>ignored</code> verdict inside the request ceiling, with the Test reporting success (a recorded verdict already proves a <code>stop</code> finish; the logging proxy&#8217;s request log shows <code>finish_reason: stop</code>), and the run label is seen to match the recorded verdict &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/3084">#3084</a> &#183; run sheet <code>docs/testing/3084-openai-analyzer-onbox-acceptance.md</code> &#167;11</p>
       </div>
     </details>
     <details class="item">
@@ -1163,7 +1163,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">18 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">19 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1426,6 +1426,20 @@
         <li><strong>A save during a pulled load, then a book switch.</strong> Put the web&#8217;s newer place in a chapter the phone has not downloaded, so the phone streams it. Trigger the sync with the phone paused and, while that chapter is still loading, background the app or press play and pause. Then switch to another book on the phone and back. The first book resumes at the web&#8217;s place, and the web still shows that place: the phone pushed no older position.</li>
         </ul>
         <p><em>Needs:</em> a paired Android phone running the companion build from this branch (<code>npm run apk:companion</code>) and the LAN server (HTTPS, paired); no GPU. Clears when each observation is recorded.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">E123</span><span class="iname">Devices behind the :443 forwarder each get their own rate limit</span><span class="risk">two LAN devices and the host running start:lan with the :443 forwarder bound; no GPU</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>The automated tests drive real sockets and a real TLS server on loopback aliases inside one process. Nothing automated proves the real <code>start:lan</code> boot, the privileged <code>:443</code> bind, mDNS resolution of <code>castwright.local</code>, or two physical devices on the LAN getting separate buckets. (<a href="https://github.com/dudarenok-maker/Castwright/issues/1309">#1309</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li><strong>Device A is limited.</strong> On <code>npm run build &amp;&amp; npm run start:lan</code> with the forwarder bound (the server log has no <code>[lan-port-forwarder] could not bind :443</code> line), on device A open <code>https://castwright.local</code> with no port and try to pair with a wrong code six times. The sixth attempt is refused as too many requests (HTTP 429, visible in the pairing screen&#8217;s error or the browser&#8217;s network panel).</li>
+        <li><strong>Device B is not.</strong> Within the same minute, on device B (a different phone, an emulator or another computer on the LAN), open <code>https://castwright.local</code> and pair with a valid code. It succeeds.</li>
+        <li><strong>No dropped connections.</strong> Through the whole session the server log has no <code>[proxy-protocol] dropped a forwarded connection</code> line, and the app loads normally on both devices through <code>https://castwright.local</code> and on the host through <code>https://localhost:8443</code>.</li>
+        <li><strong>The host through the forwarder is still a LAN device.</strong> On the host, <code>https://localhost</code> with no port (through the forwarder) behaves exactly as before #1309: it is treated as a LAN device, not as the host itself, so it asks to be paired (or works once paired) rather than getting the host&#8217;s no-pairing access.</li>
+        </ul>
+        <p><em>Needs:</em> <code>start:lan</code> with <code>LAN_HTTPS=1</code> and the cert installed on both devices (plan 239&#8217;s walkthrough steps 1 and 8); two devices on the same LAN; no GPU, sidecar or analyzer. Clears when each observation is recorded.</p>
       </div>
     </details>
 

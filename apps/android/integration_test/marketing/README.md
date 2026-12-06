@@ -24,7 +24,7 @@ posed-pump screen can't load covers, so we don't use those for marketing):
 | `player` | player, The Drowning Bell | listening: cover, 7-chapter list, **waveform** in the docked player |
 | `book-detail` | player, The Coalfall Commission | a second book opened at its resume point |
 | `library-offline` | `LibraryHomeScreen` (offline) | the offline chip + only-downloaded books |
-| `settings` | `SettingsScreen` | playback + sync/download prefs + paired server |
+| `settings` | `AppSettingsScreen` | playback + sync/download prefs + paired server |
 | `pairing` | `PairingScreen` | pair-to-your-own-server QR/manual form |
 
 The player waveform renders because `buildDemoRuntime` seeds `demoPeaks` for
