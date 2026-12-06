@@ -28,7 +28,6 @@ export const revisionPlayerMiddleware: Middleware = (store) => (next) => (action
   const owed = preview?.completed?.owedEntryId;
   if (
     preview?.completed?.detailsPending &&
-    owed &&
     preview.bookId === active &&
     selectActivePending(s).some((p) => p.id === owed)
   ) {

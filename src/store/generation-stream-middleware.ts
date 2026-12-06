@@ -100,28 +100,21 @@ async function openPreview(
        the NEW book's empty cache below and drop the preview (OD29) wrongly. */
     if (r === 'skipped' || activeBookId(getState()) !== p.bookId) return;
     if (r === 'ok') {
-      /* The state after the refetch's awaits: the flag may have been cleared by the player
-         middleware while the poll applied, so `p.completed` (taken before) can be stale. */
-      const now = getState().ui.previewRegen;
-      const done = isThisPreview(getState()) ? now?.completed : p.completed;
-      const owed = done?.owedEntryId;
       /* OD30 — matched by chapter alone, deliberately: any entry for the
          preview's chapter is the preview's player. #5034 -- except a details-pending preview, which
          names its owed entry (`owedEntryId`) and is matched by that id alone: an older undecided entry
          for the chapter is not it (an older server sends no id, so such a preview matches nothing and
-         is kept, ruling (b)). */
+         is kept, ruling (b)). The flag itself is cleared by revision-player-middleware, when the poll
+         that brings the owed entry is applied. */
+      const owed = p.completed?.owedEntryId;
       const entry = selectActivePending(getState()).find((e) =>
-        done?.owedEntryId ? e.id === owed : done?.detailsPending ? false : e.chapterId === p.chapterId,
+        owed ? e.id === owed : p.completed?.detailsPending ? false : e.chapterId === p.chapterId,
       );
       if (entry) {
         /* A1 (pass 4) — the refetch awaited: never replace a player the user
            opened meanwhile. `completed` stays set; the next arrival re-opens
            it. (The active book was re-checked just above.) */
         if (getState().ui.openRevision !== null) return;
-        /* #5034 -- the owed entry now exists: from here on its absence means resolved elsewhere. */
-        if (now?.completed?.detailsPending && isThisPreview(getState())) {
-          dispatch(uiActions.setPreviewRegen({ ...now, completed: { ...now.completed, detailsPending: undefined } }));
-        }
         dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: entry.id, chapterId: entry.chapterId }));
         return;
       }
@@ -129,7 +122,7 @@ async function openPreview(
          one replay is best-effort), so no entry is the expected case, not "resolved elsewhere":
          keep the preview and `completed` set; the next arrival looks again. Once the owed entry was
          seen the flag is cleared, so its absence now falls through to OD29's drop. */
-      if (done?.detailsPending) return;
+      if (p.completed?.detailsPending) return;
       if (isThisPreview(getState())) {
         /* OD29 — the server recorded an entry and no longer has it: resolved
            elsewhere (another tab, or a newer render dropped it). Never a stub:

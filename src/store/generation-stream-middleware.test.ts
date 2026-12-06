@@ -679,7 +679,7 @@ describe('plan 286 — previewChapterComplete', () => {
   describe('#5034 — the preview chapter ends take_details_pending', () => {
     const OWED = 'revision:3:1700';
     const flag = (store: ReturnType<typeof makeStore>['store']) => store.getState().ui.previewRegen?.completed?.detailsPending;
-    function endPending(store: ReturnType<typeof makeStore>['store'], getRunner: () => StreamRunner, revisionId: string | undefined = OWED) {
+    function endPending(store: ReturnType<typeof makeStore>['store'], getRunner: () => StreamRunner, revisionId: string | null = OWED) {
       getRunner().open('b1', 'kokoro-v1', { chapterIds: [3], force: true }, { chapterId: 3, review: { characterId: 'marlow' } as never });
       const onTick = (streamGenerationMock.mock.calls.at(-1)![0] as { onTick: (ev: unknown) => void }).onTick;
       onTick({ type: 'chapter_failed', chapterId: 3, errorReason: 'saved; details pending', errorCode: 'unknown', code: 'take_details_pending', ...(revisionId ? { revisionId } : {}) });
@@ -708,7 +708,7 @@ describe('plan 286 — previewChapterComplete', () => {
     it('a frame with no revisionId (an older server) keeps the preview and never adopts an entry for the chapter', async () => {
       const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
       pollRevisionsMock.mockResolvedValue({ ...recorded('revision:3:1500'), rev: 2 });
-      endPending(store, getRunner, undefined);
+      endPending(store, getRunner, null);
       await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(1));
       await tick();
       expect(store.getState().ui.openRevision).toBeNull();
