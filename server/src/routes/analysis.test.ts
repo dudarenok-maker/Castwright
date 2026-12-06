@@ -5035,7 +5035,7 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
 
   /* A book with one tiny chapter that already has a saved analysis: the prior sentence in
      the cache's chapter take AND in manuscript-edits.json, as after a successful run. */
-  async function seed(kind: 'main' | 'subset'): Promise<{
+  async function seed(kind: 'main' | 'subset', pendingTake = false): Promise<{
     manuscriptId: string;
     bookDir: string;
     priorEdits: string;
@@ -5081,13 +5081,15 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
       /* The main job (a resumed run) attributes a chapter the cache holds no take of, so the
          prior sentences it must not overwrite are the book's saved edits. The subset job
          re-analyses a chapter that has a take. */
-      chapters: kind === 'subset' ? { 1: sentencesOf([PRIOR_TEXT]) } : {},
+      chapters: kind === 'subset' || pendingTake ? { 1: sentencesOf([PRIOR_TEXT]) } : {},
+      /* An ordinary pending take (not a restructure reset): the main run re-attributes it. */
+      ...(pendingTake ? { pendingAttributionChapterIds: [1] } : {}),
     });
     return { manuscriptId, bookDir, priorEdits };
   }
 
-  async function run(kind: 'main' | 'subset', takeTexts: string[]) {
-    const { manuscriptId, bookDir, priorEdits } = await seed(kind);
+  async function run(kind: 'main' | 'subset', takeTexts: string[], pendingTake = false) {
+    const { manuscriptId, bookDir, priorEdits } = await seed(kind, pendingTake);
     const originalRetries = process.env.STAGE2_COVERAGE_RETRIES;
     process.env.STAGE2_COVERAGE_RETRIES = '0';
     const selection: AnalyzerSelection = {
@@ -5152,14 +5154,31 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
         expect(failed?.code).toBe('attribution-ungrounded');
         expect(failed?.phase).toBe('attribution');
         expect(r.cacheChapter1).toEqual(kind === 'subset' ? [PRIOR_TEXT] : undefined);
-        /* #5197 — both runs now finish and rewrite the edits file from what they
-           have: the subset job's kept take, and nothing of the invented one. */
-        if (kind === 'subset') expect(r.edits).toContain(PRIOR_TEXT);
-        else expect(JSON.parse(r.edits ?? '{}').sentences).toEqual([]);
+        /* #5197 — both runs now finish and rewrite the edits file: the chapter's saved
+           sentences are carried through (the failure copy says nothing was changed),
+           and nothing of the invented take is added. */
+        expect(r.edits).toContain(PRIOR_TEXT);
+        if (kind === 'main') {
+          const texts = (JSON.parse(r.edits ?? '{}').sentences as Array<{ text: string }>).map((s) => s.text);
+          expect(texts).toEqual([PRIOR_TEXT]);
+        }
         for (const invented of INVENTED_TAKE) expect(r.edits).not.toContain(invented);
       },
       60_000,
     );
+
+    if (kind === 'main') {
+      it(
+        "main job: a pending take whose re-attribution is invented keeps the chapter's saved sentences (#5197)",
+        async () => {
+          const r = await run('main', INVENTED_TAKE, true);
+          expect(r.job.replay.failedByChapterId.get(1)?.code).toBe('attribution-ungrounded');
+          const texts = (JSON.parse(r.edits ?? '{}').sentences as Array<{ text: string }>).map((s) => s.text);
+          expect(texts).toEqual([PRIOR_TEXT]);
+        },
+        60_000,
+      );
+    }
 
     it(
       `${kind} job: the run ends with a result, not an error (#5197)`,

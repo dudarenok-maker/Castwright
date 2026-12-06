@@ -6378,6 +6378,11 @@ async function runMainAnalyzerJobBody(
        and edits are gone; after a legacy discard the cache holds no stage1. Every chapter this run
        attributes is replaced by its own take; a cached one is replayed as it now stands. */
     await copySavedEditsIntoCache(job, cache, '[analysis]', requestedFresh);
+    /* #5197 — the sentences the book's edits hold at run start, before any roll of this run
+       rewrites the file: a chapter the run skips as ungrounded keeps its own (`keepCarriedTake`). */
+    const savedEditsDir = liveBookDir(job);
+    const savedEditsRead = savedEditsDir ? await readEditsForHintsCheck(savedEditsDir) : null;
+    const savedEditSentences = (savedEditsRead?.kind === 'ok' ? sentencesOf(savedEditsRead.value) : []) as SentenceOutput[];
 
     /* ── Run start (plan 291, #4031): materialise the prior (shared with the subset
        job). */
@@ -8350,9 +8355,16 @@ async function runMainAnalyzerJobBody(
        from manuscript-edits.json. Any other skipped chapter contributes nothing. The cache
        take, P, the reset list and the failure record are left as they are. */
     function keepCarriedTake(chapterId: number): void {
-      if (!(cache.restructureResetChapterIds ?? []).includes(chapterId)) return;
-      const carried = cachedChapters[chapterId];
-      if (carried) sentencesByChapter.set(chapterId, carried);
+      if ((cache.restructureResetChapterIds ?? []).includes(chapterId)) {
+        const carried = cachedChapters[chapterId];
+        if (carried) sentencesByChapter.set(chapterId, carried);
+        return;
+      }
+      /* Any other skipped chapter keeps the sentences manuscript-edits.json already holds for
+         it (owner decision 2026-12-06), as read at run start: the failure copy says nothing
+         of the chapter was changed, and the persist rewrites the file from this result. */
+      const saved = savedEditSentences.filter((s) => s.chapterId === chapterId);
+      if (saved.length > 0) sentencesByChapter.set(chapterId, saved);
     }
 
     /* #3435 M10 — a chapter body threw (for anything but an ungrounded take,
