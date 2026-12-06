@@ -40,6 +40,7 @@ import { writeJsonAtomicOrdered } from './ordered-write.js';
 import { withCastLock } from './cast-lock.js';
 import { withBookLock } from './book-lock.js';
 import { applyMergeTombstones, tombstoneKeys } from './merge-tombstones.js';
+import { carryEmptiedChapterIds, emptiedChapterIds } from './emptied-chapters.js';
 import { ABSENT, UNREADABLE, readJsonWithStatus } from './cast-fingerprint.js';
 import { PriorCastUnreadableError } from './prior-cast-error.js';
 import { applyStaleLinkPrune, type LinkableCharacter } from './series-reuse-link.js';
@@ -78,6 +79,7 @@ import type {
 
 type Rows = PriorRow[];
 type CastSource = 'cast' | 'carryover' | 'none';
+type EditsMarks = { mergedAwayKeys?: unknown; emptiedChapterIds?: unknown };
 
 export interface PriorCastSnapshot {
   rows: Rows;
@@ -649,8 +651,9 @@ export async function persistPlannedCast(a: {
     let editsErr: unknown = null;
     const writeSpan = async (): Promise<Rows> => {
       // Absent = no tombstones; an unreadable or malformed file throws before anything is written.
-      const onDisk = await readJson<{ mergedAwayKeys?: unknown }>(manuscriptEditsJsonPath(a.bookDir));
+      const onDisk = await readJson<EditsMarks>(manuscriptEditsJsonPath(a.bookDir));
       const mergedAwayKeys = tombstoneKeys(onDisk);
+      const emptied = emptiedChapterIds(onDisk); // #5319
       if (mergedAwayKeys) sentences = applyMergeTombstones(sentences, mergedAwayKeys);
 
       // A drift-refused persist leaves cast.json alone except for one thing (#4100): when the
@@ -699,10 +702,12 @@ export async function persistPlannedCast(a: {
         }
       }
 
+      const carried = carryEmptiedChapterIds(emptied, sentences); // #5319
       try {
         await writeJsonAtomicOrdered(manuscriptEditsJsonPath(a.bookDir), {
           sentences,
           ...(mergedAwayKeys ? { mergedAwayKeys } : {}),
+          ...(carried ? { emptiedChapterIds: carried } : {}),
         });
       } catch (err) {
         editsErr = err ?? new Error('manuscript-edits.json write failed');

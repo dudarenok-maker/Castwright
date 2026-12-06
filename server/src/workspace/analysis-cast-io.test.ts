@@ -841,6 +841,44 @@ describe('persistPlannedCast', () => {
     expect(out.mainLedger?.alice).toEqual({ state: 'run-owned', fp: userOwnedFingerprint(readCast()[0]) });
   });
 
+  describe('#5319 the emptied-chapter mark survives a persist', () => {
+    type S = Record<string, unknown>;
+    const sen = (id: number, chapterId: number, text: string): any => ({ id, chapterId, characterId: 'olga', text });
+    const writeEdits = (data: unknown): void => writeFileSync(manuscriptEditsJsonPath(bookDir), JSON.stringify(data));
+    const readEdits = (): { sentences: S[]; emptiedChapterIds?: number[] } =>
+      JSON.parse(readFileSync(manuscriptEditsJsonPath(bookDir), 'utf8'));
+
+    it('#5319 E1: the mark rides along while the chapter gets no sentence', async () => {
+      writeCast([row('olga', 'Ольга')]);
+      writeEdits({ sentences: [sen(1, 1, 'A.')], emptiedChapterIds: [3] });
+      await persistPlannedCast(persistArgs({ sentences: [sen(1, 1, 'A.')] }));
+      expect(readEdits().emptiedChapterIds).toEqual([3]);
+    });
+
+    it('#5319 E2: a chapter the persist gives a sentence loses its mark', async () => {
+      writeCast([row('olga', 'Ольга')]);
+      writeEdits({ sentences: [sen(1, 1, 'A.')], emptiedChapterIds: [3] });
+      await persistPlannedCast(persistArgs({ sentences: [sen(1, 1, 'A.'), sen(1, 3, 'C.')] }));
+      expect(readEdits()).not.toHaveProperty('emptiedChapterIds');
+    });
+
+    it('#5319 E3: with no mark on disk no emptiedChapterIds key is invented', async () => {
+      writeCast([row('olga', 'Ольга')]);
+      writeEdits({ sentences: [sen(1, 1, 'A.')] });
+      await persistPlannedCast(persistArgs({ sentences: [sen(1, 1, 'A.')] }));
+      expect(readEdits()).not.toHaveProperty('emptiedChapterIds');
+    });
+
+    it('#5319 E4: a drift-refused persist carries the mark too and leaves cast.json alone', async () => {
+      writeCast([row('olga', 'Ольга')]);
+      const castBefore = readFileSync(castJsonPath(bookDir), 'utf8');
+      writeEdits({ sentences: [sen(1, 1, 'A.')], emptiedChapterIds: [3] });
+      await persistPlannedCast(persistArgs({ sentences: [sen(1, 1, 'A.')], driftRefused: true }));
+      expect(readEdits().emptiedChapterIds).toEqual([3]);
+      expect(readFileSync(castJsonPath(bookDir), 'utf8')).toBe(castBefore);
+    });
+  });
+
   describe('#4155 merge tombstones survive a re-analysis persist', () => {
     type S = Record<string, unknown>;
     const sen = (id: number, chapterId: number, text: string, extra: S = {}): any => ({

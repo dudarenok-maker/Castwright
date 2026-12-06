@@ -34,10 +34,14 @@ describe('exportableChapters (#3507)', () => {
   beforeAll(() => {
     bookDir = mkdtempSync(join(tmpdir(), 'exportable-chapters-'));
     mkdirSync(join(bookDir, 'audio'), { recursive: true });
+    mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
     writeFileSync(join(bookDir, 'audio', '01-one.mp3'), 'take');
   });
 
-  afterEach(() => removeTakes(MANUSCRIPT_ID));
+  afterEach(() => {
+    removeTakes(MANUSCRIPT_ID);
+    rmSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), { force: true });
+  });
   afterAll(() => rmSync(bookDir, { recursive: true, force: true }));
 
   const ids = async (state: BookStateJson) =>
@@ -51,6 +55,33 @@ describe('exportableChapters (#3507)', () => {
   it('keeps a no-text chapter that has live audio', async () => {
     await seedTakes(MANUSCRIPT_ID, { 1: 'empty', 2: 'empty', 3: 'words' });
     expect(await ids(makeState())).toEqual([1, 3]);
+  });
+
+  it('drops a chapter the user emptied (#5319), which has no cache key, when it has no audio', async () => {
+    await seedTakes(MANUSCRIPT_ID, { 1: 'words', 3: 'words' });
+    writeFileSync(
+      join(bookDir, '.audiobook', 'manuscript-edits.json'),
+      JSON.stringify({ sentences: [], emptiedChapterIds: [2] }),
+    );
+    expect(await ids(makeState({ castConfirmed: true }))).toEqual([1, 3]);
+  });
+
+  it('keeps a chapter the user emptied before Confirm (#5319): it is re-attributed, not skipped', async () => {
+    await seedTakes(MANUSCRIPT_ID, { 1: 'words', 3: 'words' });
+    writeFileSync(
+      join(bookDir, '.audiobook', 'manuscript-edits.json'),
+      JSON.stringify({ sentences: [], emptiedChapterIds: [2] }),
+    );
+    expect(await ids(makeState({ castConfirmed: false }))).toEqual([1, 2, 3]);
+  });
+
+  it('keeps a chapter the mark names while the saved edits predate the chapter list (#5319)', async () => {
+    await seedTakes(MANUSCRIPT_ID, { 1: 'words', 3: 'words' });
+    writeFileSync(
+      join(bookDir, '.audiobook', 'manuscript-edits.json'),
+      JSON.stringify({ sentences: [], emptiedChapterIds: [2] }),
+    );
+    expect(await ids(makeState({ castConfirmed: true, sentencesPredateChapters: true }))).toEqual([1, 2, 3]);
   });
 
   it('drops nothing when every chapter would be left out, so the export refuses them', async () => {
