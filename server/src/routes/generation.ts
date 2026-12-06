@@ -2127,15 +2127,6 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     const QA_CHARS_PER_SEC = 14;
     const totalChars = sentences.reduce((sum, s) => sum + (s.text?.length ?? 0), 0);
     const expectedSec = totalChars > 0 ? totalChars / QA_CHARS_PER_SEC : null;
-    const initialTick = {
-      chapterId: chapter.id,
-      characterId: null,
-      progress: 0.01,
-      currentLine: 0,
-      totalLines,
-    };
-    job.lastProgressTick = initialTick;
-    broadcast(job, { type: 'progress', ...initialTick });
 
     /* Per-chapter no-progress watchdog (2026-06-02 the drowning bell ch52). A
        chapter-scoped controller chained to the job controller: a pause /
@@ -2200,8 +2191,30 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
         signal: chapterCtrl.signal,
         sleep: commitRetrySleep,
       });
-      if (!start.ready) throw new TakeNotCommittedError(start.errorReason, start.code);
+      if (!start.ready) {
+        if (!('skipped' in start)) throw new TakeNotCommittedError(start.errorReason, start.code);
+        /* #4324 (E17, R11-4) — the replay excluded the chapter after it was
+           selected. As for one excluded at selection: no frame, no queue-entry
+           mark, no attempted marker or scoring, and not a failure. */
+        job.runInProgress.delete(chapter.id);
+        job.currentChapterId = null;
+        console.info(
+          `[generation] chapter ${chapter.id} "${chapter.title ?? ''}" is excluded after the ` +
+            'chapter-start replay: skipped',
+        );
+        return;
+      }
       bumpProgress();
+      /* The first frame of the chapter, only once it is known to render. */
+      const initialTick = {
+        chapterId: chapter.id,
+        characterId: null,
+        progress: 0.01,
+        currentLine: 0,
+        totalLines,
+      };
+      job.lastProgressTick = initialTick;
+      broadcast(job, { type: 'progress', ...initialTick });
 
       const renderBody = async (chapterSignal: AbortSignal): Promise<void> => {
       /* Build the spoken chapter-title phrase from chapter.id + chapter.title.

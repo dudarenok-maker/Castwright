@@ -48,6 +48,11 @@ let timeoutsLeft = 1;
 /* The chapter ids synthesis was asked for, in order. */
 let synthCalls: number[] = [];
 let synthImpl: (chapterId: number) => Promise<unknown>;
+/* Calls made from outside the take module: the slugs `ensureTakeIdentity` was
+   asked for, the `commitScoring` calls, and the scoring passes. */
+let identityCalls: string[] = [];
+let markerCalls: unknown[] = [];
+let scoreCalls = 0;
 
 vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
   const actual = await importOriginal<typeof ChapterTake>();
@@ -56,6 +61,14 @@ vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
     commitTake: (...args: Parameters<CommitTake>) => {
       commitCalls.push(args);
       return actual.commitTake(...args);
+    },
+    ensureTakeIdentity: (...args: Parameters<typeof actual.ensureTakeIdentity>) => {
+      identityCalls.push(args[1]);
+      return actual.ensureTakeIdentity(...args);
+    },
+    commitScoring: (...args: Parameters<typeof actual.commitScoring>) => {
+      markerCalls.push(args[1]);
+      return actual.commitScoring(...args);
     },
     listTakeJournals: (...args: Parameters<typeof actual.listTakeJournals>) => {
       if (faults.listing && faults.listings > 0) {
@@ -150,7 +163,10 @@ vi.mock('../workspace/book-op-lock.js', async (importOriginal) => {
 });
 vi.mock('../audio/render-integrity/aggregate.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../audio/render-integrity/aggregate.js')>()),
-  scoreBook: async () => ({ usedQwenTiers: { keep06: false, keep17: false }, mismatchCount: 0 }),
+  scoreBook: async () => {
+    scoreCalls += 1;
+    return { usedQwenTiers: { keep06: false, keep17: false }, mismatchCount: 0 };
+  },
 }));
 vi.mock('../tts/synthesise-chapter.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../tts/synthesise-chapter.js')>();
@@ -277,6 +293,9 @@ beforeEach(() => {
   nextSpan = null;
   timeoutsLeft = 1;
   synthCalls = [];
+  identityCalls = [];
+  markerCalls = [];
+  scoreCalls = 0;
   synthImpl = async () => okResult();
   vi.restoreAllMocks();
   delete process.env.CHAPTER_NO_PROGRESS_MS;
@@ -663,5 +682,157 @@ describe('a render aborts a splice or repair of a chapter when it starts that ch
     } finally {
       releases.forEach((release) => release());
     }
+  }, 30_000);
+});
+
+describe('a render skips a chapter its chapter-start replay excluded (#4324, E17, R11-4)', () => {
+  const ENTRY_ID = 'q-skip';
+
+  /* Render-integrity QA on, so a rendered chapter writes its attempted marker
+     and triggers scoring, and the skip's silence on both means something. */
+  const enableIntegrityQa = (): void => {
+    process.env.SEG_SPK_ENABLED = '1';
+  };
+  afterEach(() => {
+    delete process.env.SEG_SPK_ENABLED;
+  });
+
+  /* A drop journal of chapter `id` left at `installed`, so the chapter is not
+     yet excluded. The `state.json` write stays failing until the caller clears
+     `faults.stamp`. */
+  async function leaveInstalledDrop(id: number): Promise<void> {
+    await seedLiveTake(id);
+    /* After the seed render, whose own follow-up would otherwise land late. */
+    enableIntegrityQa();
+    const lock = await import('../workspace/book-op-lock.js');
+    faults.stamp = new Error('stamp exploded');
+    await expect(
+      lock.withBookOp(bookId, (book) => take.dropAllTakes(book, slugOf(id), id)),
+    ).rejects.toThrow('stamp exploded');
+    expect(journals()).toHaveLength(1);
+    expect(persistedChapter(id)).not.toHaveProperty('excluded');
+    identityCalls = [];
+    markerCalls = [];
+    scoreCalls = 0;
+  }
+
+  /* The first attempt's write fails; the wait before the second clears it. */
+  const failFirstAttemptOnly = (): number[] =>
+    recordSleeps(() => {
+      faults.stamp = null;
+    });
+
+  async function queuePost(chapterId: number): Promise<string> {
+    const res = await fetch(`${baseUrl}/api/books/${bookId}/generation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        modelKey: 'gemini-2.5-flash',
+        chapterIds: [chapterId],
+        force: true,
+        queueEntryId: ENTRY_ID,
+      }),
+    });
+    return res.text();
+  }
+
+  it('sends a single-chapter queue POST exactly the frames of an already-excluded chapter', async () => {
+    const paths = await import('../workspace/paths.js');
+    const queue = await import('../workspace/queue-migrate.js');
+    await leaveInstalledDrop(1);
+    await queue.writeQueueFile(paths.queueJsonPath(), {
+      ...(await queue.readQueueFile(paths.queueJsonPath())),
+      entries: [
+        {
+          id: ENTRY_ID,
+          bookId,
+          chapterId: 1,
+          scope: 'this',
+          addedAt: '2026-06-02T00:00:00.000Z',
+          status: 'in_progress',
+          order: 0,
+        },
+      ],
+    });
+    const queueBefore = readFileSync(paths.queueJsonPath(), 'utf8');
+    const asked = failFirstAttemptOnly();
+    let stateWrites = 0;
+    faults.rename = (_from, to) => {
+      if (to === statePath) stateWrites += 1;
+      return undefined;
+    };
+
+    const skipped = ticks(await queuePost(1));
+
+    expect(asked).toEqual([1000]);
+    expect(persistedChapter(1).excluded).toBe(true);
+    expect(journals()).toEqual([]);
+    expect(synthCalls).toEqual([]);
+    expect(commitCalls).toEqual([]);
+    expect(readdirSync(audioRoot).filter((n) => n.includes('.next-'))).toEqual([]);
+    expect(identityCalls).toEqual([]);
+    expect(stateWrites).toBe(1); // the drop's own write
+    expect(persistedChapter(1)).not.toHaveProperty('generationState');
+    await sleep(200);
+    expect(markerCalls).toEqual([]);
+    expect(scoreCalls).toBe(0);
+
+    const alreadyExcluded = ticks(await queuePost(1));
+
+    const idleAlone = [
+      { type: 'resume_from', queueEntryId: ENTRY_ID, resumeFromCompletedChapterIds: [] },
+      { type: 'idle' },
+    ];
+    expect(alreadyExcluded).toEqual(idleAlone);
+    expect(skipped).toEqual(alreadyExcluded);
+    /* Neither POST marks the entry: the dispatcher completes it on stream close. */
+    expect(readFileSync(paths.queueJsonPath(), 'utf8')).toBe(queueBefore);
+    rmSync(paths.queueJsonPath(), { force: true });
+  }, 60_000);
+
+  it('skips the first chapter of a `*` render and renders the second', async () => {
+    await leaveInstalledDrop(1);
+    const asked = failFirstAttemptOnly();
+
+    const frames = ticks(await render(1, 2));
+
+    expect(asked).toEqual([1000]);
+    expect(synthCalls).toEqual([2]);
+    expect(commitCalls.map((c) => c[1].slug)).toEqual([slugOf(2)]);
+    expect(persistedChapter(1).excluded).toBe(true);
+    expect(existsSync(segmentsPath(1))).toBe(false);
+    expect(frames.filter((t) => t.chapterId === 1)).toEqual([]);
+    expect(frames.filter((t) => t.type === 'chapter_failed')).toEqual([]);
+    expect(frames[1]).toMatchObject({ type: 'progress', chapterId: 2, progress: 0.01 });
+    expect(frames.filter((t) => t.type === 'chapter_complete').map((t) => t.chapterId)).toEqual([2]);
+    expect(frames.at(-1)).toEqual({ type: 'idle' });
+  }, 60_000);
+
+  it('still sends an ordinary chapter its initial progress tick, and renders it', async () => {
+    enableIntegrityQa();
+    const frames = ticks(await render(1));
+
+    expect(frames[1]).toEqual({
+      type: 'progress',
+      chapterId: 1,
+      characterId: null,
+      progress: 0.01,
+      currentLine: 0,
+      totalLines: 1,
+      runDone: 0,
+      runTotal: 3,
+      runInProgress: 1,
+    });
+    expect(synthCalls).toEqual([1]);
+    expect(frames.filter((t) => t.type === 'chapter_complete').map((t) => t.chapterId)).toEqual([1]);
+    expect(identityCalls).toContain(slugOf(1));
+    /* The spies the skip case reads as silent do fire for a rendered chapter. */
+    await vi.waitFor(
+      () => {
+        expect(markerCalls.length).toBeGreaterThan(0);
+        expect(scoreCalls).toBeGreaterThan(0);
+      },
+      { timeout: 10_000 },
+    );
   }, 30_000);
 });
