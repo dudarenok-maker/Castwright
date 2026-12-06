@@ -10,6 +10,7 @@
 
 import { isNoTextChapter, loadAnalysisCache } from '../store/analysis-cache.js';
 import { findChapterAudio } from '../workspace/chapter-take.js';
+import { readEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
 import { audioDir } from '../workspace/paths.js';
 import type { BookStateJson } from '../workspace/scan.js';
 
@@ -25,9 +26,12 @@ export async function exportableChapters(
   } catch {
     return included;
   }
+  /* #5319 — a chapter the user emptied has no cache key; generation counts it
+     complete like a no-text chapter, so it is left out the same way. */
+  const emptied = new Set(await readEmptiedChapterIds(bookDir).catch(() => undefined));
   const root = audioDir(bookDir);
   const covered = included.filter(
-    (c) => !(isNoTextChapter(cache, c.id) && !findChapterAudio(root, c.slug)),
+    (c) => !((isNoTextChapter(cache, c.id) || emptied.has(c.id)) && !findChapterAudio(root, c.slug)),
   );
   return covered.length > 0 ? covered : included;
 }

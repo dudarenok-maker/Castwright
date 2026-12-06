@@ -59,6 +59,7 @@ import {
 import { withCastLock } from '../workspace/cast-lock.js';
 import { withBookLock } from '../workspace/book-lock.js';
 import { carryEmptiedChapterIds, emptiedChapterIds } from '../workspace/emptied-chapters.js';
+import { readEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
 import {
   assertRevisionsResettable,
   readRevisions,
@@ -668,6 +669,18 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
       resumeRequired = !reachedConfirm(state, cache) && stage1Ready && !analysisCompleteFor(cache, activeIds);
       unattributed = unattributedChapterIds(cache, activeIds);
       noText = noTextChapterIds(cache, activeIds);
+      /* #5319 — owner decision: a chapter the user emptied is complete with no audio,
+         like a no-text chapter: no analysis gap, no Re-analyse affordance. */
+      const emptiedActive = new Set(
+        await readEmptiedChapterIds(bookDir).catch((e) => {
+          console.error('[book-state] read of the emptied-chapter mark failed', e);
+          return undefined;
+        }),
+      );
+      if (emptiedActive.size > 0) {
+        unattributed = unattributed.filter((id) => !emptiedActive.has(id));
+        noText = activeIds.filter((id) => emptiedActive.has(id) || noText.includes(id));
+      }
       /* Spec §3.4 book-state row, amended by PR #3505 gate pass 1 — past
          Confirm, manuscript-edits.json is authoritative downstream (generation
          rebuilds the cache from it), so a chapter whose sentences it carries
