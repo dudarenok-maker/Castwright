@@ -46,6 +46,7 @@ class LibraryPane extends StatelessWidget {
     required this.onDownload,
     required this.onRemoveDownload,
     required this.onRemoveFromShelf,
+    this.streamOverLan = false,
   });
 
   final List<LibraryBook> books;
@@ -58,6 +59,9 @@ class LibraryPane extends StatelessWidget {
   final String query;
   final bool loading;
   final String? error;
+
+  /// app-10 / #5325: when true, a Not downloaded book's tile opens it so the player can stream it.
+  final bool streamOverLan;
 
   /// The currently-playing book, if any — guards "remove download" while
   /// that book is live.
@@ -308,15 +312,17 @@ class LibraryPane extends StatelessWidget {
       title: Text(book.title),
       subtitle: _subtitleWidget(context, book),
       isThreeLine: true,
-      onTap: (book.downloadState == BookDownloadState.downloaded ||
-              book.downloadState == BookDownloadState.updateAvailable)
-          ? () => onSelect(book.bookId, book.title)
-          : null,
+      onTap: _canOpen(book) ? () => onSelect(book.bookId, book.title) : null,
       trailing: downloading
           ? _progressWidget(book.bookId)
           : _action(context, book),
     );
   }
+
+  bool _canOpen(LibraryBook book) =>
+      book.downloadState == BookDownloadState.downloaded ||
+      book.downloadState == BookDownloadState.updateAvailable ||
+      (streamOverLan && book.downloadState == BookDownloadState.notDownloaded);
 
   /// A larger cover-forward tile for the medium/expanded grid — same tap
   /// target, download/menu action, and `Key('book-<id>')` as [_bookTile].
@@ -326,10 +332,7 @@ class LibraryPane extends StatelessWidget {
       key: Key('book-${book.bookId}'),
       width: 140,
       child: InkWell(
-        onTap: (book.downloadState == BookDownloadState.downloaded ||
-                book.downloadState == BookDownloadState.updateAvailable)
-            ? () => onSelect(book.bookId, book.title)
-            : null,
+        onTap: _canOpen(book) ? () => onSelect(book.bookId, book.title) : null,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

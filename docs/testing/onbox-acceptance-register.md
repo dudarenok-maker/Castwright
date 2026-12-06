@@ -1329,7 +1329,7 @@ Every companion token is now `scope: 'companion'` and reaches nine method+path p
 
 **Owed:**
 
-- **Stream an undownloaded chapter** over LAN (row 5). It plays. Run 2026-12-04: **FAIL** ([#5110](https://github.com/dudarenok-maker/Castwright/issues/5110)), the app has no reachable "Stream over LAN" setting.
+- **Stream an undownloaded chapter** over LAN (row 5). It plays. To get one, switch on Stream over LAN (Settings, Sync & downloads) and tap a "Not downloaded" book: it opens into the player and streams ([#5325](https://github.com/dudarenok-maker/Castwright/issues/5325)); a downloaded book with one chapter file removed by hand, the 2026-12-04 control, also works. Run 2026-12-04: **FAIL** ([#5110](https://github.com/dudarenok-maker/Castwright/issues/5110)), the app has no reachable "Stream over LAN" setting.
 - **Position and status round-trip.** The listening position round-trips to the desktop Listen view (rows 6 and 7), the session's listening time shows on the desktop (row 8, `PUT listen-stats`; a miss is silent, so this is its only positive check), and finishing a book updates its shelf status (row 9). Run 2026-12-04: **FAIL** ([#5109](https://github.com/dudarenok-maker/Castwright/issues/5109)), nothing syncs while any book has no desktop `listen-progress` record.
 - **Re-pair once.** The library, stream, waveform and position-and-status checks above work again after one re-pair, not a loop. Run 2026-12-04: **FAIL**, one re-pair held with no loop, but its stream and round-trip checks fail for [#5110](https://github.com/dudarenok-maker/Castwright/issues/5110) and [#5109](https://github.com/dudarenok-maker/Castwright/issues/5109).
 

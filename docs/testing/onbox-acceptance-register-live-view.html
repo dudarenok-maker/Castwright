@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="202" data-publish-id="b7baaa631d85"></div>
+  <div hidden data-published-as="202" data-publish-id="a6dcf70a4125"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -1406,7 +1406,7 @@
         <p>Every companion token is now <code>scope: 'companion'</code> and reaches nine method+path pairs; a record with no scope does not authenticate. The unit tests drive <code>requireLanToken</code> against a mocked request, so they cannot prove the phone-to-desktop path over real LAN HTTPS. Eight of the nine rows fail silently on the phone (spec §Q2), so a wrong allowlist row is close to invisible there. (<a href="https://github.com/dudarenok-maker/Castwright/issues/898">#898</a>, PR B)</p>
         <p><strong>Owed:</strong></p>
         <ul>
-        <li><strong>Stream an undownloaded chapter</strong> over LAN (row 5). It plays. Run 2026-12-04: <strong>FAIL</strong> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5110">#5110</a>), the app has no reachable "Stream over LAN" setting.</li>
+        <li><strong>Stream an undownloaded chapter</strong> over LAN (row 5). It plays. To get one, switch on Stream over LAN (Settings, Sync &amp; downloads) and tap a &#8220;Not downloaded&#8221; book: it opens into the player and streams (<a href="https://github.com/dudarenok-maker/Castwright/issues/5325">#5325</a>); a downloaded book with one chapter file removed by hand, the 2026-12-04 control, also works. Run 2026-12-04: <strong>FAIL</strong> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5110">#5110</a>), the app has no reachable "Stream over LAN" setting.</li>
         <li><strong>Position and status round-trip.</strong> The listening position round-trips to the desktop Listen view (rows 6 and 7), the session&#8217;s listening time shows on the desktop (row 8, <code>PUT listen-stats</code>; a miss is silent, so this is its only positive check), and finishing a book updates its shelf status (row 9). Run 2026-12-04: <strong>FAIL</strong> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5109">#5109</a>), nothing syncs while any book has no desktop <code>listen-progress</code> record.</li>
         <li><strong>Re-pair once.</strong> The library, stream, waveform and position-and-status checks above work again after one re-pair, not a loop. Run 2026-12-04: <strong>FAIL</strong>, one re-pair held with no loop, but its stream and round-trip checks fail for <a href="https://github.com/dudarenok-maker/Castwright/issues/5110">#5110</a> and <a href="https://github.com/dudarenok-maker/Castwright/issues/5109">#5109</a>.</li>
         </ul>
