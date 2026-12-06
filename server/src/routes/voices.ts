@@ -228,7 +228,8 @@ async function loadVoicesMeta(): Promise<VoicesMetaJson> {
    included, below the library root), a cast.json that cannot be read, or a
    listed book folder that is gone by the time it is read all count as owning
    the id. Only a cast file missing inside a book folder that still exists is
-   a genuine "no cast". */
+   a genuine "no cast". Known gap: a book moved into a folder the walk has
+   already passed (or never listed) mid-scan is not seen. */
 class ScanBlindError extends Error {}
 
 function listDirsStrict(path: string): string[] {

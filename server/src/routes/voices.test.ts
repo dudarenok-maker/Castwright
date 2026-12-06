@@ -1241,14 +1241,19 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
         const fs = await import('node:fs');
         const real = await vi.importActual<typeof import('node:fs')>('node:fs');
         const authorDir = join(workspaceRoot, 'books', 'Gamma Author');
+        let fired = false;
         vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
           if (String(p) === authorDir) {
+            fired = true;
             throw Object.assign(new Error('EPERM: operation not permitted, scandir'), { code: 'EPERM' });
           }
           return real.readdirSync(p, o);
         }) as unknown as typeof fs.readdirSync);
-        return async () => {
-          vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+        return {
+          undo: async () => {
+            vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+          },
+          fired: () => fired,
         };
       },
     ],
@@ -1256,14 +1261,19 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
       'a book folder that vanishes between the listing and its cast read',
       async (gammaDir: string, actual: typeof import('../workspace/state-io.js')) => {
         const stateIo = await import('../workspace/state-io.js');
+        let fired = false;
         const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
           if (path.startsWith(gammaDir)) {
+            fired = true;
             rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true });
           }
           return actual.readJson(path);
         });
-        return async () => {
-          spy.mockImplementation(actual.readJson);
+        return {
+          undo: async () => {
+            spy.mockImplementation(actual.readJson);
+          },
+          fired: () => fired,
         };
       },
     ],
@@ -1290,7 +1300,7 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
           (v: { id: string; bookId: string }) => v.id === 'narrator' && v.bookId === alphaBookId,
         ).familyKey as string;
         const metaPath = voicesMetaPath();
-        const undo = await arrange(gammaDir, actual);
+        const { undo, fired } = await arrange(gammaDir, actual);
         try {
           await actual.writeJsonAtomic(metaPath, {
             pinned: [alphaKey, 'narrator'],
@@ -1300,6 +1310,8 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
             .put(`/api/voices/${encodeURIComponent(alphaKey)}/pin`)
             .send({ pinned: false })
             .expect(204);
+          /* Positive control: the injected fault was actually reached. */
+          expect(fired()).toBe(true);
           const onDisk = JSON.parse(readFileSync(metaPath, 'utf8')) as { pinned: string[] };
           expect(onDisk.pinned).toEqual(['narrator']);
         } finally {
@@ -1310,6 +1322,94 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
       });
     },
   );
+
+  it('an unpin keeps a bare id when a sole-book author folder is pruned after the root listing (#5269)', async () => {
+    /* The scan lists the library root, then reads Alpha's cast.json (parked
+       here to prune Gamma's author folder, which holds its only book, the way
+       moveBookFolder's rmdir does). Listing the pruned author folder is then
+       ENOENT BELOW the library root: that is a blind spot, not an empty
+       library, so the bare id must stay. */
+    const [{ voicesMetaPath, makeBookId }, actual] = await Promise.all([
+      import('../workspace/paths.js'),
+      vi.importActual<typeof import('../workspace/state-io.js')>('../workspace/state-io.js'),
+    ]);
+    const stateIo = await import('../workspace/state-io.js');
+    const gammaId = makeBookId('Gamma Author', 'Standalones', 'Gamma Book');
+    writeBookOnDisk(
+      workspaceRoot,
+      'Gamma Author',
+      'Standalones',
+      'Gamma Book',
+      gammaId,
+      [{ id: 'narrator', voiceId: 'narrator', name: 'Narrator', attributes: [], lines: 1, scenes: 1 }],
+      true,
+    );
+    const seed = await request(app).get(`/api/voices?engine=qwen&currentBookId=${alphaBookId}`);
+    const alphaKey = seed.body.voices.find(
+      (v: { id: string; bookId: string }) => v.id === 'narrator' && v.bookId === alphaBookId,
+    ).familyKey as string;
+    const metaPath = voicesMetaPath();
+    let pruned = false;
+    const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
+      if (!pruned && path.endsWith('cast.json')) {
+        pruned = true;
+        rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true });
+      }
+      return actual.readJson(path);
+    });
+    try {
+      await actual.writeJsonAtomic(metaPath, {
+        pinned: [alphaKey, 'narrator'],
+        updatedAt: new Date().toISOString(),
+      });
+      await request(app)
+        .put(`/api/voices/${encodeURIComponent(alphaKey)}/pin`)
+        .send({ pinned: false })
+        .expect(204);
+      expect(pruned).toBe(true);
+      const onDisk = JSON.parse(readFileSync(metaPath, 'utf8')) as { pinned: string[] };
+      expect(onDisk.pinned).toEqual(['narrator']);
+    } finally {
+      spy.mockImplementation(actual.readJson);
+      rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true });
+      await actual.writeJsonAtomic(metaPath, { pinned: [], updatedAt: new Date().toISOString() });
+    }
+  });
+
+  it('an ordinary unpin, whose bare id is not in voices.json, never runs the ownership scan (#5269)', async () => {
+    /* The scan holds the voices.json lock while it walks the library, so it
+       must only run when the bare id is actually pinned. */
+    const [{ voicesMetaPath }, stateIo] = await Promise.all([
+      import('../workspace/paths.js'),
+      import('../workspace/state-io.js'),
+    ]);
+    const actual = await vi.importActual<typeof import('../workspace/state-io.js')>(
+      '../workspace/state-io.js',
+    );
+    const seed = await request(app).get(`/api/voices?engine=qwen&currentBookId=${alphaBookId}`);
+    const alphaKey = seed.body.voices.find(
+      (v: { id: string; bookId: string }) => v.id === 'narrator' && v.bookId === alphaBookId,
+    ).familyKey as string;
+    const metaPath = voicesMetaPath();
+    const castReads: string[] = [];
+    const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
+      if (path.endsWith('cast.json')) castReads.push(path);
+      return actual.readJson(path);
+    });
+    try {
+      await actual.writeJsonAtomic(metaPath, { pinned: [alphaKey], updatedAt: new Date().toISOString() });
+      await request(app)
+        .put(`/api/voices/${encodeURIComponent(alphaKey)}/pin`)
+        .send({ pinned: false })
+        .expect(204);
+      expect(castReads).toEqual([]);
+      const onDisk = JSON.parse(readFileSync(metaPath, 'utf8')) as { pinned: string[] };
+      expect(onDisk.pinned).toEqual([]);
+    } finally {
+      spy.mockImplementation(actual.readJson);
+      await actual.writeJsonAtomic(metaPath, { pinned: [], updatedAt: new Date().toISOString() });
+    }
+  });
 
   it('an unpin followed at once by a re-pin of the same row ends pinned on disk, even with a slow ownership scan (#5269)', async () => {
     /* The unpin of a row whose legacy bare id is in voices.json runs the
