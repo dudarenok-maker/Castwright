@@ -65,9 +65,10 @@ export const voicesSlice = createSlice({
         meta: { issuedAt },
       }),
     },
-    /* Optimistic pin toggle. PUT /api/voices/:id/pin still fires from the
-       view. A hydrate never reverts the pin while that PUT is unacknowledged,
-       nor after it settles if the hydrate's GET was issued before the settle
+    /* Optimistic pin toggle. PUT /api/voices/:id/pin fires from the
+       `setVoicePinned` thunk (voices-thunks.ts), which the view dispatches.
+       A hydrate never reverts the pin while that PUT is unacknowledged, nor
+       after it settles if the hydrate's GET was issued before the settle
        (`pendingPins` + stamps); a hydrate whose GET was issued after the
        settle is authoritative and clears the entry (#5269).
        `voiceId` here is actually the voice's `familyKey` (falling back to
