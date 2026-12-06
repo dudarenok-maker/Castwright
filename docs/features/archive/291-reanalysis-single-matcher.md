@@ -1993,11 +1993,18 @@ this archive commit); the PR link is the durable pointer to the merge.
   run-owned placeholder an earlier snapshot left on disk (its history read was degraded, or code from before this fix
   wrote it) does not count as the cast holding the bucket: a later main job reads it through the cache's `addedRows`,
   and the overlay's run-owned drop removes it. A bucket the run
-  does give lines is added as before, and so is a line-less first-run fold bucket (R4). (2) A chapter the user emptied
-  loses its cache key in the
-  overlay, so a non-fresh main run re-attributes it (one model call, the sentences come back); the subset job keeps it
-  empty because it attributes only its targets and its stitch skips the missing key. Keeping it empty in the main job
-  needs a new "emptied by the user" mark (a `[]` take reads as a no-text chapter), a behaviour choice not made here (#5319).
+  does give lines is added as before, and so is a line-less first-run fold bucket (R4). (2) One limit on emptied chapters:
+  before Confirm, a chapter the user emptied is still replayed from the cache on a resume (owner decision 2026-12-06,
+  #5319), by both jobs, because the before-Confirm copy removes no key. Past Confirm, a chapter the user emptied loses
+  its cache key in the overlay; the subset job keeps it empty because it attributes only its targets and its stitch
+  skips the missing key, and the main job keeps it empty since #5319 (owner decision 2026-12-06) fixed it. The
+  manuscript save records the chapter in `manuscript-edits.json` as `emptiedChapterIds`; the analysis persist and
+  interim rolls, the character merge, and the chapter restructure and its journal replay (re-keyed by chapter uuid)
+  carry the mark, and a chapter that has sentences again loses it. The main job skips a marked chapter that has no
+  current take, in its first pass and its pending-chapter pass, only when the run-start copy rebuilt the cache.
+  Test: `#5232/#5319: a chapter the user emptied stays empty for a subset run and for a non-fresh whole-book run`
+  (`server/src/routes/analysis.single-matcher.test.ts`). Re-analysing the emptied chapter itself brings its sentences
+  back by design.
   (3) Edits OLDER than a cached take are not limited to the time before Confirm: past it, a re-attributed chapter whose
   best-effort roll fails, or a run that stops before its persist, leaves older edits that the overlay brings back on the
   next resume, replaying the chapter as done. Removing it needs a per-chapter roll stamp, a design choice.
