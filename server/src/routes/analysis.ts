@@ -5712,10 +5712,11 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
   }
   /* #5154 (owner decision 2026-12-05; changes #3004's fall-through for this case only) -- a POST that
      joined a live run at entry and finds it ended during the awaits above does not start a new one.
-     A start here would register beside a single design that was live before the join (the drawer
-     allows one during a run), and the headers are flushed, so the #5001 refusal cannot be a plain
-     409. End the stream with the rejoin-miss event instead: the client's next POST is a plain start
-     and meets the 409 if a design is live. */
+     A start here would register beside a single design that started after the joined run ended
+     (the drawer refuses only while an analysis is live, so one can start in that gap), and the
+     headers are flushed, so the #5001 refusal cannot be a plain 409. End the stream with the
+     rejoin-miss event instead: the client's next POST is a plain start and meets the 409 if a design
+     is live. */
   if (joinedAtEntry) {
     console.log(`[analysis] join found its run ended, started nothing manuscript=${JSON.stringify(manuscriptId)}`);
     send(buildRejoinMissEvent(priorOutcome && priorOutcome.manuscriptId === manuscriptId ? priorOutcome : null, false));
