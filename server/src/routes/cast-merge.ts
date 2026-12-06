@@ -27,6 +27,7 @@ import { castJsonPath, manuscriptEditsJsonPath } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { withBookLock } from '../workspace/book-lock.js';
+import { carryEmptiedChapterIds, emptiedChapterIds } from '../workspace/emptied-chapters.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { mutateAnalysisCache } from '../store/analysis-cache.js';
 import { loadCastMerges, saveCastMerges, appendManualEntry } from '../store/cast-merges.js';
@@ -55,6 +56,7 @@ interface EditsFile {
   sentences?: SentenceOutput[];
   /* fs-58 sentence-merge tombstones — carried verbatim (#4155). */
   mergedAwayKeys?: string[];
+  emptiedChapterIds?: unknown;
 }
 
 interface MergeBody {
@@ -258,9 +260,11 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
         });
         if (changed > 0) {
           touched = true;
+          const carried = carryEmptiedChapterIds(emptiedChapterIds(edits), after); // #5319
           await writeJsonAtomic(manuscriptEditsJsonPath(bookDir), {
             sentences: after,
             ...(edits.mergedAwayKeys ? { mergedAwayKeys: edits.mergedAwayKeys } : {}),
+            ...(carried ? { emptiedChapterIds: carried } : {}),
           });
         }
       }

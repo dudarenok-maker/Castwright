@@ -17,6 +17,7 @@ import {
   makeBookId,
   stateJsonPath,
 } from './paths.js';
+import { honouredEmptiedChapterIds } from './emptied-chapters-io.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery, updateStateJsonLocked } from './state-migrate.js';
 import { ensureChapterUuids } from './chapter-uuid.js';
@@ -890,8 +891,10 @@ async function scanBook(
       bookReachedConfirm = reachedConfirm(state, cache);
       if (manuscriptFile) {
         const noText = new Set(noTextChapterIds(cache, activeChapters.map((c) => c.id)));
+        /* #5319 — a chapter the user emptied counts like a no-text one. */
+        const emptied = await honouredEmptiedChapterIds(state, cache, bookDir);
         noTextCompletedChapters = activeChapters.filter(
-          (c) => noText.has(c.id) && !chapterAudioExists(audioDir(bookDir), c.slug),
+          (c) => (noText.has(c.id) || emptied.has(c.id)) && !chapterAudioExists(audioDir(bookDir), c.slug),
         ).length;
       }
     } catch {

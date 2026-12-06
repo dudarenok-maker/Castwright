@@ -292,6 +292,7 @@ snapshot.
 - **11 — tests that can fail.**
   - Task 17 dispatches the view's actions, because frames are view-only
     (`analysis-stream-middleware.ts:31-35`, `:301-303`), and checks "disabled" in a component test.
+    (Since #5270 the middleware consumes `onCastUpdate` too; the view's handler is unchanged.)
   - Playwright asserts against a mock call log (`.env.e2e:1`; `api.ts:1428-1459`).
   - The mock analysis emits `onCastUpdate`, and the mock busy is keyed by the mock book
     (`api.ts:1662-1751`, `:1672`, `:1737`, `:2524-2526`), with no second run on subscribe.
@@ -1485,6 +1486,7 @@ only).
   (`analysis-stream-middleware.ts:31-35`, `:301-303`). The replay therefore dispatches the view's
   own action for each committed frame in `src/test-fixtures/analysis-cast-update-frames.json`:
   `castActions.replaceLiveRoster(frame.characters)`, exactly as `analysing.tsx:736` does.
+  (Since #5270 the middleware consumes `onCastUpdate` too; the view's handler is unchanged.)
 - It also sets a running snapshot.
 - `api` is mocked to record every request.
 
@@ -1993,11 +1995,23 @@ this archive commit); the PR link is the durable pointer to the merge.
   run-owned placeholder an earlier snapshot left on disk (its history read was degraded, or code from before this fix
   wrote it) does not count as the cast holding the bucket: a later main job reads it through the cache's `addedRows`,
   and the overlay's run-owned drop removes it. A bucket the run
-  does give lines is added as before, and so is a line-less first-run fold bucket (R4). (2) A chapter the user emptied
-  loses its cache key in the
-  overlay, so a non-fresh main run re-attributes it (one model call, the sentences come back); the subset job keeps it
-  empty because it attributes only its targets and its stitch skips the missing key. Keeping it empty in the main job
-  needs a new "emptied by the user" mark (a `[]` take reads as a no-text chapter), a behaviour choice not made here (#5319).
+  does give lines is added as before, and so is a line-less first-run fold bucket (R4). (2) One limit on emptied chapters:
+  the mark speaks only once the book has reached Confirm (owner decision 2026-12-06, #5319), and every reader of it
+  agrees: the main job's run-start copy, generation, the book-state GET and export. Before Confirm a chapter the user
+  emptied is still replayed from the cache on a resume, by both jobs, because the before-Confirm copy removes no key,
+  and a chapter of it that is pending (no current take) is re-attributed as before, not skipped; generation, the
+  book-state GET (`unattributedChapterIds`, `noTextChapterIds`) and export treat it as an unattributed chapter, as
+  `resumeRequired` already counts its missing key. Past Confirm, a chapter the user emptied loses
+  its cache key in the overlay; the subset job keeps it empty because it attributes only its targets and its stitch
+  skips the missing key, and the main job keeps it empty since #5319 (owner decision 2026-12-06) fixed it. The
+  manuscript save records the chapter in `manuscript-edits.json` as `emptiedChapterIds`; the analysis persist and
+  interim rolls, the character merge, and the chapter restructure and its journal replay (re-keyed by chapter uuid)
+  carry the mark, and a chapter that has sentences again loses it. The main job skips a marked chapter that has no
+  current take, in its first pass and its pending-chapter pass, only when the run-start copy rebuilt the cache and the
+  book had reached Confirm.
+  Test: `#5232/#5319: a chapter the user emptied stays empty for a subset run and for a non-fresh whole-book run`
+  (`server/src/routes/analysis.single-matcher.test.ts`). Re-analysing the emptied chapter itself brings its sentences
+  back by design.
   (3) Edits OLDER than a cached take are not limited to the time before Confirm: past it, a re-attributed chapter whose
   best-effort roll fails, or a run that stops before its persist, leaves older edits that the overlay brings back on the
   next resume, replaying the chapter as done. Removing it needs a per-chapter roll stamp, a design choice.

@@ -26,6 +26,7 @@ vi.mock('./state-io.js', async (importOriginal) => {
 });
 
 import { applyMerge, carryMergedAwayKeys, type RestructureSentence } from './restructure.js';
+import { carryEmptiedChapterIds } from './emptied-chapters.js';
 import type { BookStateJson } from './scan.js';
 import type { ChapterHint } from '../store/manuscripts.js';
 
@@ -98,14 +99,19 @@ interface Fixture {
 }
 
 /** Builds a book folder holding the OLD state, the old edits and a journal. */
-async function fixture(opts: { mergedAwayKeys?: string[] } = {}): Promise<Fixture> {
+async function fixture(
+  opts: { mergedAwayKeys?: string[]; emptiedChapterIds?: number[]; noCarryNoText?: boolean } = {},
+): Promise<Fixture> {
   const dir = join(root, `book-${++n}`);
   mkdirSync(join(dir, '.audiobook'), { recursive: true });
   const oldState = makeState();
-  const result = applyMerge(oldState, hints(), makeSentences(), { chapterIds: [1, 2] });
+  /* An emptied chapter has no sentences. */
+  const oldSentences = makeSentences().filter((s) => !opts.emptiedChapterIds?.includes(s.chapterId));
+  const result = applyMerge(oldState, hints(), oldSentences, { chapterIds: [1, 2] });
   const editsBytes = JSON.stringify({
-    sentences: makeSentences(),
+    sentences: oldSentences,
     ...(opts.mergedAwayKeys ? { mergedAwayKeys: opts.mergedAwayKeys } : {}),
+    ...(opts.emptiedChapterIds ? { emptiedChapterIds: opts.emptiedChapterIds } : {}),
   });
   const f: Fixture = {
     dir,
@@ -119,7 +125,7 @@ async function fixture(opts: { mergedAwayKeys?: string[] } = {}): Promise<Fixtur
       editsSha256: sha(editsBytes),
       chapters: result.state.chapters.map((c) => ({ id: c.id, uuid: c.uuid! })),
       remap: result.remap,
-      carryNoText: { 1: 1, 2: 1, 3: 2 },
+      ...(opts.noCarryNoText ? {} : { carryNoText: { 1: 1, 2: 1, 3: 2 } }),
     },
   };
   writeFileSync(f.editsPath, editsBytes);
@@ -130,7 +136,11 @@ async function fixture(opts: { mergedAwayKeys?: string[] } = {}): Promise<Fixtur
 
 const landState = (f: Fixture): void => writeFileSync(f.statePath, JSON.stringify(f.result.state));
 const readEdits = (f: Fixture) =>
-  JSON.parse(readFileSync(f.editsPath, 'utf8')) as { sentences: RestructureSentence[]; mergedAwayKeys?: string[] };
+  JSON.parse(readFileSync(f.editsPath, 'utf8')) as {
+    sentences: RestructureSentence[];
+    mergedAwayKeys?: string[];
+    emptiedChapterIds?: number[];
+  };
 
 describe('restructure edits journal replay (#4227)', () => {
   it('J1 replays the edits rewrite when the state landed. Red if: the rewrite, the unlink or the cache refresh is dropped', async () => {
@@ -150,6 +160,23 @@ describe('restructure edits journal replay (#4227)', () => {
     expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('replayed');
     expect(readEdits(f).mergedAwayKeys).toEqual(carryMergedAwayKeys(['3:1'], f.result.remap));
     expect(readEdits(f).mergedAwayKeys).toEqual(['2:1']);
+  });
+
+  it('JE1 re-keys the emptied-chapter mark through carryNoText (#5319). Red if: the mark carry is dropped from the rewrite', async () => {
+    const f = await fixture({ emptiedChapterIds: [3] });
+    landState(f);
+    expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('replayed');
+    expect(readEdits(f).emptiedChapterIds).toEqual(
+      carryEmptiedChapterIds([3], readEdits(f).sentences, f.entry.carryNoText ?? {}),
+    );
+    expect(readEdits(f).emptiedChapterIds).toEqual([2]);
+  });
+
+  it('JE2 a journal without carryNoText writes no mark (#5319). Red if: an absent map keeps the old ids', async () => {
+    const f = await fixture({ emptiedChapterIds: [3], noCarryNoText: true });
+    landState(f);
+    expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('replayed');
+    expect('emptiedChapterIds' in readEdits(f)).toBe(false);
   });
 
   it('J3 discards when the state did not land. Red if: the chapter-list comparison (guard c) is deleted', async () => {

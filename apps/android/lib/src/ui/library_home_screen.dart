@@ -195,7 +195,9 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
         },
       );
       if (mounted) setState(() => _progress.remove(book.bookId));
-      await widget.runtime.enforceStorageCap(); // app-4: keep under the cap
+      // app-4: keep under the cap (not deleting the book that just landed)
+      await widget.runtime
+          .enforceStorageCap(justDownloadedBookId: book.bookId);
       await _refresh();
     } catch (e) {
       if (mounted) {
@@ -213,7 +215,14 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
   /// here only updates [ActiveBook] and, in single-pane/medium, pushes [PlayerScreen].
   /// Not gating on `activateBook` means the two-pane detail pane appears immediately
   /// (with its loading spinner) instead of after a possibly-slow server reconcile.
-  void _onSelect(String bookId, String title) {
+  ///
+  /// Opening a finished book is a replay, so every selection releases it here,
+  /// before the pane reads its ticks (#5110). Activation itself never releases:
+  /// a pane that merely mounts (rotating, unfolding) has no user action behind it.
+  Future<void> _onSelect(String bookId, String title) async {
+    final rt = widget.runtime;
+    await releaseBookIfFinished(rt.library, rt.api, bookId);
+    if (!mounted) return;
     _activeBook.select(bookId, title: title);
     final twoPane = libraryLayoutFor(
             windowSizeClassFor(MediaQuery.of(context).size.width)) ==

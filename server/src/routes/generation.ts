@@ -65,11 +65,13 @@ import {
   commitRenderedTake,
   commitRetrySleep,
   replayCommittedTake,
+  owedRevisionIdField,
   takeDetailsPendingSentence,
   takeLandedDespiteFailure,
   type CommitAttempt,
 } from './take-commit.js';
 import { isNoTextChapter, loadAnalysisCache } from '../store/analysis-cache.js';
+import { honouredEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import {
   canonicalModelKeyForEngine,
@@ -1581,6 +1583,15 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     });
   }
   const analysis = await loadAnalysisCache(state.manuscriptId);
+  /* #5319 — owner decision: a chapter the user emptied in the manuscript editor has no
+     cache key, and is complete with no audio like a no-text chapter (#3507). A mark
+     that cannot be read is treated as none, so the chapter fails visibly instead.
+     Before Confirm the mark does not speak: the chapter is re-attributed. */
+  const emptiedIds = await honouredEmptiedChapterIds(state, analysis, bookDir, (e) =>
+    console.error('[generation] read of the emptied-chapter mark failed', e),
+  );
+  const isNoText = (chapterId: number): boolean =>
+    emptiedIds.has(chapterId) || isNoTextChapter(analysis, chapterId);
   if (!analysis.chapters || Object.keys(analysis.chapters).length === 0) {
     send({
       type: 'chapter_failed',
@@ -1888,7 +1899,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
   const runDoneBase = nonExcluded.filter(
     (c) =>
       !targetIdSet.has(c.id) &&
-      (chapterAudioExists(audioRoot, c.slug) || isNoTextChapter(analysis, c.id)),
+      (chapterAudioExists(audioRoot, c.slug) || isNoText(c.id)),
   ).length;
   const job: RunningJob = {
     controller,
@@ -2025,7 +2036,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
       /* #3507 — no narratable text: nothing to render, so skip the chapter and
          count it complete. Nothing is persisted; the predicate is re-derived
          from the analysis cache on every run. */
-      if (isNoTextChapter(analysis, chapter.id)) {
+      if (isNoText(chapter.id)) {
         if (job.currentChapterId === chapter.id) {
           job.currentChapterId = null;
           job.lastProgressTick = null;
@@ -3022,6 +3033,8 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
         remediation,
         /* #4320 — the take codes: `take_repair_pending`, `take_details_pending`. */
         ...(takeCode ? { code: takeCode } : {}),
+        /* #5034 — the A/B entry this take owes, so the client waits for exactly that one. */
+        ...(detailsPending ? owedRevisionIdField(chapter.id, commitAttempt) : {}),
       });
       /* Durably record the failure in state.json so the chapter survives a
          reload / queue-clear as "Failed · reason" instead of re-hydrating as

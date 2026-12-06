@@ -3411,6 +3411,34 @@ describe('book-state router — analysis completeness fields (plan 287 T6)', () 
     expect(a.noTextChapterIds).toEqual([2]);
   });
 
+  it('GET book-state: a chapter the user emptied is no-text, not an analysis gap (#5319)', async () => {
+    seedState(true);
+    const editsFile = join(bookDir, '.audiobook', 'manuscript-edits.json');
+    writeFileSync(editsFile, JSON.stringify({ sentences: take(1), emptiedChapterIds: [2] }));
+    try {
+      /* Chapter 2 has no cache key (the emptying drops it) and no edit sentence. */
+      const a = await get({ stage1, chapters: { 1: take(1) }, takesPersisted: true });
+      expect(a.unattributedChapterIds).toEqual([]);
+      expect(a.noTextChapterIds).toEqual([2]);
+    } finally {
+      rmSync(editsFile, { force: true });
+    }
+  });
+
+  it('GET book-state: before Confirm a chapter the user emptied is still an analysis gap (#5319)', async () => {
+    seedState(false);
+    const editsFile = join(bookDir, '.audiobook', 'manuscript-edits.json');
+    writeFileSync(editsFile, JSON.stringify({ sentences: take(1), emptiedChapterIds: [2] }));
+    try {
+      const a = await get({ stage1, chapters: { 1: take(1) }, takesPersisted: true });
+      expect(a.unattributedChapterIds).toEqual([2]);
+      expect(a.noTextChapterIds).toEqual([]);
+      expect(a.resumeRequired).toBe(true);
+    } finally {
+      rmSync(editsFile, { force: true });
+    }
+  });
+
   it('GET book-state: stage1Ready, resumeRequired, unattributedChapterIds — no stage1', async () => {
     seedState(false);
     const a = await get({ chapters: { 1: take(1) }, chapterCast: { 1: stage1.characters } });

@@ -58,6 +58,8 @@ import {
 } from '../workspace/file-lock.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { withBookLock } from '../workspace/book-lock.js';
+import { carryEmptiedChapterIds, emptiedChapterIds } from '../workspace/emptied-chapters.js';
+import { honouredEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
 import {
   assertRevisionsResettable,
   readRevisions,
@@ -667,6 +669,17 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
       resumeRequired = !reachedConfirm(state, cache) && stage1Ready && !analysisCompleteFor(cache, activeIds);
       unattributed = unattributedChapterIds(cache, activeIds);
       noText = noTextChapterIds(cache, activeIds);
+      /* #5319 — owner decision: a chapter the user emptied is complete with no audio,
+         like a no-text chapter: no analysis gap, no Re-analyse affordance. Only once the
+         book has reached Confirm: before it the chapter is re-attributed, as
+         resumeRequired above already counts its missing key. */
+      const emptiedActive = await honouredEmptiedChapterIds(state, cache, bookDir, (e) =>
+        console.error('[book-state] read of the emptied-chapter mark failed', e),
+      );
+      if (emptiedActive.size > 0) {
+        unattributed = unattributed.filter((id) => !emptiedActive.has(id));
+        noText = activeIds.filter((id) => emptiedActive.has(id) || noText.includes(id));
+      }
       /* Spec §3.4 book-state row, amended by PR #3505 gate pass 1 — past
          Confirm, manuscript-edits.json is authoritative downstream (generation
          rebuilds the cache from it), so a chapter whose sentences it carries
@@ -1298,7 +1311,10 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
              file must propagate to the route's outer catch (500), not collapse
              to the same "no existing content" null the wipe-guard below relies
              on to decide whether it's safe to accept an empty sentence list. */
-          const existing = await readJson<{ sentences?: unknown[] }>(editsPath);
+          const existing = await readJson<{
+            sentences?: { chapterId: number }[];
+            emptiedChapterIds?: unknown;
+          }>(editsPath);
           const salt = await readRevisionSalt(bookDir, book.state);
           assertRevisionFresh(
             'manuscript',
@@ -1314,7 +1330,20 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
               body: { error: 'Refusing to overwrite an analysed manuscript with an empty sentence list.' },
             };
           }
-          await writeJsonAtomic(editsPath, parsed.data);
+          /* #5319 — server-owned mark of the chapters the user emptied: a chapter
+             that had sentences (or was already marked) and has none in this save.
+             Derived, so it stays out of the revision token. */
+          const emptied = carryEmptiedChapterIds(
+            [
+              ...(emptiedChapterIds(existing) ?? []),
+              ...(existing?.sentences ?? []).map((s) => s.chapterId),
+            ],
+            parsed.data.sentences,
+          );
+          await writeJsonAtomic(editsPath, {
+            ...parsed.data,
+            ...(emptied ? { emptiedChapterIds: emptied } : {}),
+          });
           revision = sliceRevision('manuscript', parsed.data, salt);
           return null;
         });

@@ -24,6 +24,7 @@ import {
   releaseStaging,
   runWithRecordStepBudget,
   takeCommitted,
+  takeRevisionId,
   type CommitTakeOptions,
   type CommitTakeResult,
   type StagedTake,
@@ -77,6 +78,21 @@ export function takeDetailsPendingSentence(err: unknown): string {
     : TAKE_DETAILS_PENDING_ERROR;
 }
 
+/** The `take_details_pending` frame's owed-entry fields (#5034). A take that owes
+    an A/B entry (a review was asked for and a take became previous) names it as
+    `revisionId`, so a client waits for exactly that one; one that owes none (a
+    first render, a render or QA repair without review) says `reviewOutcome:
+    'none'`. Neither when the commit never reported (an older shape). */
+export function owedRevisionIdField(
+  chapterId: number,
+  attempt: CommitAttempt,
+): { revisionId: string } | { reviewOutcome: 'none' } | Record<string, never> {
+  if (!attempt.takeId || attempt.entryOwed === undefined) return {};
+  return attempt.entryOwed
+    ? { revisionId: takeRevisionId(chapterId, attempt.takeId) }
+    : { reviewOutcome: 'none' };
+}
+
 /* Per-chapter no-progress ceiling (2026-06-02 the drowning bell ch52 stall), in
    ms. Generation's watchdog aborts a chapter that makes NO forward progress — no
    group/batch completes and no assembly milestone lands — for this long, and
@@ -98,6 +114,9 @@ export function chapterNoProgressMs(): number {
 export interface CommitAttempt {
   /** Set once `commitTake` has been handed the take. */
   takeId?: StagedTake['takeId'];
+  /** Set once the commit's journal is open: whether the take owes an A/B review
+      entry (#5034). Unset until then. */
+  entryOwed?: boolean;
   /** `no`: nothing of the take can be live. `maybe`: `commitTake` is running or
       threw. `yes`: it answered `committed`. */
   committed: 'no' | 'maybe' | 'yes';
@@ -300,7 +319,12 @@ export async function commitRenderedTake(input: {
     attempt.takeId = staged.takeId;
     attempt.committed = 'maybe';
     try {
-      const result = await commitTake(book, staged, opts);
+      const result = await commitTake(book, staged, {
+        ...opts,
+        onEntryOwed: (owed) => {
+          attempt.entryOwed = owed;
+        },
+      });
       attempt.committed = result.outcome === 'committed' ? 'yes' : 'no';
       /* These two keep the staged set for a retry. */
       if (result.outcome === 'retry' || result.outcome === 'record-step-failed') ownsStaged = true;

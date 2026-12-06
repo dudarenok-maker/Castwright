@@ -2524,6 +2524,65 @@ describe('restructure carries mergedAwayKeys where sentence ids are unchanged (#
   });
 });
 
+/* -- the emptied-chapter mark (#5319) ------------------------------- */
+
+describe('restructure carries the emptied-chapter mark (#5319)', () => {
+  const editsPath = () => join(bookDir, '.audiobook', 'manuscript-edits.json');
+  /* The user emptied chapter 3: no sentences, and the mark names it. */
+  function seedEmptiedChapterThree(): void {
+    const base = JSON.parse(readFileSync(editsPath(), 'utf8')) as {
+      sentences: Array<{ chapterId: number }>;
+    };
+    writeFileSync(
+      editsPath(),
+      JSON.stringify({
+        sentences: base.sentences.filter((s) => s.chapterId !== 3),
+        emptiedChapterIds: [3],
+      }),
+    );
+  }
+  const readMark = () =>
+    (JSON.parse(readFileSync(editsPath(), 'utf8')) as { emptiedChapterIds?: number[] })
+      .emptiedChapterIds;
+
+  beforeEach(() => {
+    const path = join(bookDir, '.audiobook', 'state.json');
+    const state = JSON.parse(readFileSync(path, 'utf8'));
+    state.chapters.forEach((c: { id: number; uuid?: string }) => {
+      c.uuid = `u-${c.id}`;
+    });
+    writeFileSync(path, JSON.stringify(state));
+  });
+
+  it('T1: reorder moves the mark with its chapter', async () => {
+    seedEmptiedChapterThree();
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [3, 1, 2] });
+    expect(res.status).toBe(200);
+    // old 3 is now 1
+    expect(readMark()).toEqual([1]);
+  });
+
+  it('T2: merging the emptied chapter into one with sentences drops the mark', async () => {
+    seedEmptiedChapterThree();
+    const res = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [2, 3] });
+    expect(res.status).toBe(200);
+    expect('emptiedChapterIds' in readEdits()).toBe(false);
+  });
+
+  it('T3: renaming another chapter keeps the mark', async () => {
+    seedEmptiedChapterThree();
+    const res = await request(app).post(`/api/books/${bookId}/chapters/1/rename`).send({ title: 'Opening' });
+    expect(res.status).toBe(200);
+    expect(readMark()).toEqual([3]);
+  });
+
+  it('T4: a file without the mark gets none', async () => {
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [3, 1, 2] });
+    expect(res.status).toBe(200);
+    expect('emptiedChapterIds' in readEdits()).toBe(false);
+  });
+});
+
 /* -- state / manuscript saves vs a restructure (#3400) ------------------ */
 
 describe('book-state saves take the book lock a restructure holds (#3400)', () => {
