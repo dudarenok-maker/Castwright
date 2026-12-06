@@ -117,6 +117,7 @@
 - **Retrying a failed chapter no longer undoes a pause.** If you paused the analysis and then retried a chapter that had failed, the screen could say it was still streaming next to the Resume button while nothing was running. If the retry fails again, hits an error or loses its connection, the analysis now reads as paused until you resume it. When a retry stops because the cast needs finishing or the analysis needs resuming first, you still see that message instead. (#5167)
 - **Your cast keeps filling in when you leave the analysing screen.** While a book was being analysed, switching to another screen stopped new characters from reaching the Cast screen, so the list could be left part-filled. The Cast screen now keeps up with the analysis once you have left the analysing screen. (#5270)
 - **A pin you just set no longer jumps back.** If your voice library finished reloading just after you pinned or unpinned a voice on the Voices page, your change could undo itself until the next reload. Castwright now keeps your choice until a reload that started after it was saved confirms it. (#5269)
+- **Old pins now come off when you unpin them.** A voice you pinned a while back could stay pinned after you unpinned it, and show up pinned again on the next reload. Unpinning now clears it for good, and a pin you set again straight afterwards stays set. (#5269)
 
 # Castwright 1.15.0
 
