@@ -213,6 +213,8 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
   /// Layout-aware selection (app-21). The freshly-keyed [PlayerPane] self-activates
   /// its book (engine + persistence + reconcile) in its own `initState`, so selection
   /// here only updates [ActiveBook] and, in single-pane/medium, pushes [PlayerScreen].
+  /// The only wait is the book's detail (`ensureDetail`, usually already loaded
+  /// by the refresh): if it throws, the book cannot open and a snackbar says so.
   /// Not gating on `activateBook` means the two-pane detail pane appears immediately
   /// (with its loading spinner) instead of after a possibly-slow server reconcile.
   ///
@@ -221,6 +223,21 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
   /// a pane that merely mounts (rotating, unfolding) has no user action behind it.
   Future<void> _onSelect(String bookId, String title) async {
     final rt = widget.runtime;
+    try {
+      await rt.sync.ensureDetail(bookId);
+    } catch (_) {
+      // #5325: the server cannot be reached and the book has nothing on the
+      // phone, so the player would have nothing to play.
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+            key: Key('book-unavailable'),
+            content: Text(
+                'To play this book, connect to your server or download the book first.')));
+      return;
+    }
+    if (!mounted) return;
     await releaseBookIfFinished(rt.library, rt.api, bookId);
     if (!mounted) return;
     _activeBook.select(bookId, title: title);
@@ -300,15 +317,21 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
             key: const Key('open-settings'),
             tooltip: 'Settings',
             icon: const Icon(Icons.settings_outlined),
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => AppSettingsScreen(
-                runtime: widget.runtime,
-                server: widget.server,
-                onUnpair: widget.onUnpair,
-                onLibraryCleared: _refresh,
-                demoMode: widget.demoMode,
-              ),
-            )),
+            // #5325: re-read Stream over LAN when Settings pops, so the
+            // Not downloaded tiles open/close without a restart.
+            onPressed: () => Navigator.of(context)
+                .push(MaterialPageRoute(
+                  builder: (_) => AppSettingsScreen(
+                    runtime: widget.runtime,
+                    server: widget.server,
+                    onUnpair: widget.onUnpair,
+                    onLibraryCleared: _refresh,
+                    demoMode: widget.demoMode,
+                  ),
+                ))
+                .then((_) {
+              if (mounted) setState(() {});
+            }),
           ),
         ],
       ),
@@ -333,6 +356,7 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
           onDownload: _download,
           onRemoveDownload: _handleRemoveDownload,
           onRemoveFromShelf: _handleRemoveFromShelf,
+          streamOverLan: widget.runtime.settings.streamOverLan,
         ),
       ),
     );
