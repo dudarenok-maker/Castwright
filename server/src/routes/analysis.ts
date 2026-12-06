@@ -4680,11 +4680,24 @@ function liveBookDir(job: AnalysisJob): string | null {
    anyway (#5232), so there the copy replaces only takes the cache already holds. A Start fresh passes
    `skip`: it has deleted the edits and cleared the cache. Returns whether the book reached Confirm
    (#3435 O2: cast confirmed, or an authoritative persist since the cache was last cleared; a
-   state.json that belongs to another manuscript counts as not confirmed). */
-async function copySavedEditsIntoCache(job: AnalysisJob, cache: AnalysisCache, logPrefix: string, skip = false): Promise<boolean> {
+   state.json that belongs to another manuscript counts as not confirmed). `loaded`, when given, receives
+   the book dir and the state.json this read saw, so a caller needing the same overlay conditions
+   (#5197) reuses the read rather than taking a second one. */
+type SavedEditsLoad = { dir?: string | null; state?: Awaited<ReturnType<typeof readStateJsonWithRecovery>> | null };
+async function copySavedEditsIntoCache(
+  job: AnalysisJob,
+  cache: AnalysisCache,
+  logPrefix: string,
+  skip = false,
+  loaded?: SavedEditsLoad,
+): Promise<boolean> {
   const manuscriptId = job.manuscriptId;
   const loadDir = liveBookDir(job);
   const loadState = loadDir ? await readStateJsonWithRecovery(stateJsonPath(loadDir)).catch(() => null) : null;
+  if (loaded) {
+    loaded.dir = loadDir;
+    loaded.state = loadState;
+  }
   const reached = reachedConfirm(loadState?.manuscriptId === manuscriptId ? loadState : null, cache);
   if (!skip && cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
     const outcome = await refreshCacheFromSavedEdits(loadState, loadDir, {
@@ -6377,18 +6390,17 @@ async function runMainAnalyzerJobBody(
        the chapter re-analysis does (`copySavedEditsIntoCache`). Never on Start fresh, whose cache
        and edits are gone; after a legacy discard the cache holds no stage1. Every chapter this run
        attributes is replaced by its own take; a cached one is replayed as it now stands. */
-    await copySavedEditsIntoCache(job, cache, '[analysis]', requestedFresh);
+    const savedEditsLoad: SavedEditsLoad = {};
+    await copySavedEditsIntoCache(job, cache, '[analysis]', requestedFresh, savedEditsLoad);
     /* #5197 — the sentences the book's edits hold at run start, before any roll of this run
        rewrites the file: a chapter the run skips as ungrounded keeps its own (`keepCarriedTake`).
        Only under the conditions `copySavedEditsIntoCache` overlays them: a state.json of this
        manuscript whose edits are not keyed to an older chapter list (`sentencesPredateChapters`,
        whose marker the persist below clears once the edits land). An unreadable or corrupt file
        reads as none here: the terminal persist reads it again and refuses the run on it, so no
-       saved sentence is dropped. */
-    const savedEditsDir = liveBookDir(job);
-    const savedEditsState = savedEditsDir
-      ? await readStateJsonWithRecovery(stateJsonPath(savedEditsDir)).catch(() => null)
-      : null;
+       saved sentence is dropped. The state is the one `copySavedEditsIntoCache` just read. */
+    const savedEditsDir = savedEditsLoad.dir;
+    const savedEditsState = savedEditsLoad.state;
     const savedEditsRead =
       savedEditsDir && savedEditsState?.manuscriptId === manuscriptId && savedEditsState.sentencesPredateChapters !== true
         ? await readEditsForHintsCheck(savedEditsDir)
