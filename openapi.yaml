@@ -2226,6 +2226,102 @@ paths:
                   error: { type: string }
                   code: { type: string, enum: [clone_protected, language_unset] }
 
+  /api/books/{bookId}/cast/{characterId}/design-voice:
+    post:
+      summary: Design a character's Qwen voice in one request (Re-baseline, emotion variant, A/B compare)
+      operationId: designVoice
+      description: |
+        Plain JSON counterpart of `design-voice/stream` (`server/src/routes/
+        qwen-voice.ts`): a non-preview design re-keys the base voice and writes
+        `cast.json`; `emotion` designs a variant slot instead; `preview: true`
+        stages a `-preview` sibling for the A/B compare. Refused with a 409
+        while an analysis (main or subset) is running for the book, the same
+        refusal as the drawer stream (#5181); a script review does not refuse
+        it.
+      parameters:
+        - { in: path, name: bookId, required: true, schema: { type: string } }
+        - { in: path, name: characterId, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sampleVoiceId, modelKey]
+              properties:
+                persona: { type: string }
+                sampleVoiceId: { type: string }
+                modelKey: { type: string }
+                preview: { type: boolean }
+                emotion: { type: string }
+      responses:
+        '200':
+          description: The designed voice
+          content:
+            application/json:
+              schema: { type: object }
+        '400':
+          description: persona, sampleVoiceId, modelKey or emotion missing/invalid
+        '404':
+          description: Book or character not found
+        '409':
+          description: |
+            An analysis (main or subset) is running for the book (`code`
+            absent; #5181), a design (bulk or single) is in progress (`code`
+            absent), or the book's language is unset (`code: language_unset`).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+                  code: { type: string, enum: [language_unset] }
+
+  /api/books/{bookId}/cast/{characterId}/promote-voice:
+    post:
+      summary: Keep a previewed design (A/B compare) as the character's voice
+      operationId: promoteVoice
+      description: |
+        Moves the staged preview design onto the character's stable voice id
+        (`server/src/routes/qwen-voice.ts`). Refused with a 409 while an
+        analysis (main or subset) is running for the book (#5181).
+      parameters:
+        - { in: path, name: bookId, required: true, schema: { type: string } }
+        - { in: path, name: characterId, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [previewVoiceId, sampleVoiceId, modelKey]
+              properties:
+                previewVoiceId: { type: string }
+                sampleVoiceId: { type: string }
+                modelKey: { type: string }
+      responses:
+        '200':
+          description: The promoted voice and its audition URL
+          content:
+            application/json:
+              schema: { type: object }
+        '400':
+          description: previewVoiceId, sampleVoiceId or modelKey missing/invalid
+        '404':
+          description: Book or character not found
+        '409':
+          description: |
+            An analysis (main or subset) is running for the book (#5181), or
+            no staged preview voice exists to promote.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+
   /api/books/{bookId}/cast/design-single/subscribe:
     post:
       summary: Re-subscribe to a live single-character voice-design job after a reload

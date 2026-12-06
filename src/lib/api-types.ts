@@ -1403,6 +1403,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{bookId}/cast/{characterId}/design-voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Design a character's Qwen voice in one request (Re-baseline, emotion variant, A/B compare)
+         * @description Plain JSON counterpart of `design-voice/stream` (`server/src/routes/
+         *     qwen-voice.ts`): a non-preview design re-keys the base voice and writes
+         *     `cast.json`; `emotion` designs a variant slot instead; `preview: true`
+         *     stages a `-preview` sibling for the A/B compare. Refused with a 409
+         *     while an analysis (main or subset) is running for the book, the same
+         *     refusal as the drawer stream (#5181); a script review does not refuse
+         *     it.
+         */
+        post: operations["designVoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/cast/{characterId}/promote-voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep a previewed design (A/B compare) as the character's voice
+         * @description Moves the staged preview design onto the character's stable voice id
+         *     (`server/src/routes/qwen-voice.ts`). Refused with a 409 while an
+         *     analysis (main or subset) is running for the book (#5181).
+         */
+        post: operations["promoteVoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{bookId}/cast/design-single/subscribe": {
         parameters: {
             query?: never;
@@ -10652,6 +10700,129 @@ export interface operations {
                         error: string;
                         /** @enum {string} */
                         code?: "clone_protected" | "language_unset";
+                    };
+                };
+            };
+        };
+    };
+    designVoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+                characterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    persona?: string;
+                    sampleVoiceId: string;
+                    modelKey: string;
+                    preview?: boolean;
+                    emotion?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The designed voice */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description persona, sampleVoiceId, modelKey or emotion missing/invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Book or character not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description An analysis (main or subset) is running for the book (`code`
+             *     absent; #5181), a design (bulk or single) is in progress (`code`
+             *     absent), or the book's language is unset (`code: language_unset`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        /** @enum {string} */
+                        code?: "language_unset";
+                    };
+                };
+            };
+        };
+    };
+    promoteVoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+                characterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    previewVoiceId: string;
+                    sampleVoiceId: string;
+                    modelKey: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The promoted voice and its audition URL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description previewVoiceId, sampleVoiceId or modelKey missing/invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Book or character not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description An analysis (main or subset) is running for the book (#5181), or
+             *     no staged preview voice exists to promote.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
                     };
                 };
             };
