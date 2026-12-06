@@ -524,3 +524,352 @@ describe('runRelabelGroup', () => {
     ).rejects.toThrow(/not held/);
   });
 });
+
+/* ---- step 9 (#5380): land, metadata, cleanup and the forward driver ---------- */
+
+const journalFile = (book: Seeded): string => join(book.audio, `.take-journal.relabel.${JID}.json`);
+const readDisk = async (book: Seeded): Promise<RelabelJournal> => {
+  const read = await take.readRelabelJournal(journalFile(book));
+  if (read.kind !== 'ok') throw new Error(`journal read: ${read.kind}`);
+  return read.journal;
+};
+async function forward(book: Seeded, j: RelabelJournal): Promise<{ lost: unknown[]; unreadable: unknown[] }> {
+  const out = await lock.withBookOp(book.bookId, (h) => take.runRelabelForward(h, j, { sleep: async () => {} }));
+  if (out === lock.BOOK_GONE) throw new Error('book gone');
+  return out as { lost: unknown[]; unreadable: unknown[] };
+}
+const listing = (book: Seeded): string[] => Object.keys(files(book)).sort();
+const seg = (takeId: string | undefined, extra: Record<string, unknown> = {}): string =>
+  JSON.stringify({ takeId, chapterId: 90, chapterTitle: 'old', ...extra });
+
+describe('the land group', () => {
+  const one = (over: Partial<RelabelJournal> = {}) =>
+    journal({ stage: [stageEntry('ch-01', 'ch-02', 0, { parts: ['mp3'] })], ...over });
+  const tempMp3 = `${temp('ch-01', 0)}.mp3`;
+  const targetMp3 = 'ch-02.mp3';
+
+  it('a source not in landing: clears its target slug, appends to landing on disk, then renames', async () => {
+    const book = seedBook();
+    write(book, tempMp3);
+    write(book, targetMp3, 'foreign');
+    write(book, 'ch-02.previous.ogg', 'foreign previous');
+
+    const out = await run(book, one(), 'land');
+
+    expect(files(book)).toEqual({
+      [targetMp3]: bytes(tempMp3),
+      [`${FOREIGN}/${targetMp3}`]: 'foreign',
+      [`${FOREIGN}/ch-02.previous.ogg`]: 'foreign previous',
+      [`.take-journal.relabel.${JID}.json`]: expect.any(String),
+    });
+    expect(out.landing).toEqual([0]);
+    expect((await readDisk(book)).landing).toEqual([0]);
+    expect(out.lost).toEqual([]);
+  });
+
+  it('in landing, temp present, target absent: renames', async () => {
+    const book = seedBook();
+    write(book, tempMp3);
+
+    await run(book, one({ landing: [0] }), 'land');
+
+    expect(files(book)).toMatchObject({ [targetMp3]: bytes(tempMp3) });
+    expect(listing(book).filter((n) => n.includes('relabel-'))).toEqual([]);
+  });
+
+  it('in landing, temp present, target present: the occupant is quarantined, never overwritten', async () => {
+    const book = seedBook();
+    write(book, tempMp3);
+    write(book, targetMp3, 'occupant');
+
+    await run(book, one({ landing: [0] }), 'land');
+
+    expect(files(book)).toMatchObject({ [targetMp3]: bytes(tempMp3), [`${FOREIGN}/${targetMp3}`]: 'occupant' });
+  });
+
+  it('in landing, temp absent, target present: done', async () => {
+    const book = seedBook();
+    write(book, targetMp3, 'landed');
+
+    const out = await run(book, one({ landing: [0] }), 'land');
+
+    expect(files(book)).toEqual({ [targetMp3]: 'landed' });
+    expect(out.lost).toEqual([]);
+  });
+
+  it('in landing, temp absent, target absent: lost', async () => {
+    const book = seedBook();
+
+    const out = await run(book, one({ landing: [0] }), 'land');
+
+    expect(files(book)).toEqual({});
+    expect(out.lost).toEqual([{ slug: 'ch-02', part: 'mp3' }]);
+  });
+
+  it('a source with no segments lands and is never quarantined as foreign', async () => {
+    const book = seedBook();
+    const entry = stageEntry('ch-01', 'ch-02', 0, { parts: ['mp3', 'peaks.json'], takeId: null, prevTakeId: null });
+    write(book, `${temp('ch-01', 0)}.mp3`);
+    write(book, `${temp('ch-01', 0)}.peaks.json`);
+    const j = journal({ stage: [entry] });
+
+    const landed = await run(book, j, 'land');
+    const after = listing(book);
+
+    expect(after.filter((n) => n.startsWith('ch-02.'))).toEqual(['ch-02.mp3', 'ch-02.peaks.json']);
+    expect(after.some((n) => n.startsWith('.orphaned'))).toBe(false);
+    /* The re-run reads `landing`, not the target: nothing is cleared again. */
+    await run(book, landed, 'land');
+    expect(listing(book)).toEqual(after);
+  });
+
+  it('a crash after the last rename and before the cursor write re-runs as a no-op', async () => {
+    const book = seedBook();
+    const j = journal({ stage: [stageEntry('ch-01', 'ch-02', 0), stageEntry('ch-02', 'ch-03', 1)] });
+    for (const [slug, k] of [['ch-01', 0], ['ch-02', 1]] as const) {
+      for (const s of PARTS) write(book, `${temp(slug, k)}.${s}`, original(slug, s));
+    }
+    await run(book, j, 'land');
+    const before = files(book);
+
+    const again = await run(book, await readDisk(book), 'land');
+
+    expect(files(book)).toEqual(before);
+    expect(again.lost).toEqual([]);
+    expect(again.landing).toEqual([0, 1]);
+  });
+});
+
+describe('the metadata group', () => {
+  const entry = (over: Partial<RelabelStage> = {}) => stageEntry('ch-01', 'ch-02', 0, { newChapterId: 7, newChapterTitle: 'Seven', ...over });
+  const landed = (over: Partial<RelabelStage> = {}) => journal({ stage: [entry(over)], landing: [0] });
+  const readJson = (book: Seeded, name: string): Record<string, unknown> =>
+    JSON.parse(readFileSync(join(book.audio, name), 'utf8')) as Record<string, unknown>;
+
+  it('rewrites the target live and previous segments and the verdict rows that carry a chapterId', async () => {
+    const book = seedBook();
+    write(book, 'ch-02.segments.json', seg(A));
+    write(book, 'ch-02.previous.segments.json', seg(B));
+    write(book, 'ch-02.render-integrity.json', JSON.stringify([{ chapterId: 90, v: 1 }, { v: 2 }]));
+
+    const out = await run(book, landed(), 'metadata');
+
+    expect(readJson(book, 'ch-02.segments.json')).toEqual({ takeId: A, chapterId: 7, chapterTitle: 'Seven' });
+    expect(readJson(book, 'ch-02.previous.segments.json')).toEqual({ takeId: B, chapterId: 7, chapterTitle: 'Seven' });
+    expect(JSON.parse(readFileSync(join(book.audio, 'ch-02.render-integrity.json'), 'utf8'))).toEqual([
+      { chapterId: 7, v: 1 },
+      { v: 2 },
+    ]);
+    expect(out.unreadable).toEqual([]);
+  });
+
+  it('skips a target whose segments carry another takeId (and its verdict)', async () => {
+    const book = seedBook();
+    write(book, 'ch-02.segments.json', seg(X));
+    write(book, 'ch-02.previous.segments.json', seg(B));
+    write(book, 'ch-02.render-integrity.json', JSON.stringify([{ chapterId: 90 }]));
+
+    await run(book, landed(), 'metadata');
+
+    expect(readJson(book, 'ch-02.segments.json')).toEqual({ takeId: X, chapterId: 90, chapterTitle: 'old' });
+    expect(readJson(book, 'ch-02.previous.segments.json')).toMatchObject({ chapterId: 7 });
+    expect(JSON.parse(readFileSync(join(book.audio, 'ch-02.render-integrity.json'), 'utf8'))).toEqual([{ chapterId: 90 }]);
+  });
+
+  it('a source with no recorded takeId is rewritten whatever the file carries', async () => {
+    const book = seedBook();
+    write(book, 'ch-02.segments.json', seg(X));
+
+    await run(book, landed({ takeId: null, prevTakeId: null }), 'metadata');
+
+    expect(readJson(book, 'ch-02.segments.json')).toMatchObject({ chapterId: 7 });
+  });
+
+  it('a source not in landing is left alone', async () => {
+    const book = seedBook();
+    write(book, 'ch-02.segments.json', seg(A));
+
+    await run(book, { ...landed(), landing: [] }, 'metadata');
+
+    expect(readJson(book, 'ch-02.segments.json')).toMatchObject({ chapterId: 90 });
+  });
+
+  it('records an unparseable segments or verdict file under unreadable and does not throw', async () => {
+    const book = seedBook();
+    write(book, 'ch-02.segments.json', '{ not json');
+    write(book, 'ch-02.previous.segments.json', seg(B));
+    write(book, 'ch-02.render-integrity.json', '[');
+    const j = landed({ takeId: null });
+
+    const out = await run(book, j, 'metadata');
+
+    expect(out.unreadable).toEqual([
+      { slug: 'ch-02', part: 'segments.json' },
+      { slug: 'ch-02', part: 'render-integrity.json' },
+    ]);
+    expect(readFileSync(join(book.audio, 'ch-02.segments.json'), 'utf8')).toBe('{ not json');
+    expect(readJson(book, 'ch-02.previous.segments.json')).toMatchObject({ chapterId: 7 });
+    /* A re-run does not record it twice. */
+    expect((await run(book, out, 'metadata')).unreadable).toEqual(out.unreadable);
+  });
+});
+
+describe('the cleanup group', () => {
+  it('leaves no discard and no journal, and takes book for the unlink', async () => {
+    const book = seedBook();
+    write(book, discard('ch-03', 'drop', 'mp3'));
+    write(book, discard('ch-05', 'stale', 'previous.mp3'));
+    write(book, 'ch-02.mp3');
+    write(book, `.take-journal.relabel.${X}.json`, 'another journal');
+    const j = journal({ cursor: 'metadata' });
+    await take.writeRelabelJournal(book.audio, j);
+    const bookLock = await import('./book-lock.js');
+    let open!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    const held = new Promise<void>((r) => (entered = r));
+    const holder = bookLock.withBookLock(book.bookId, async () => {
+      entered();
+      await gate;
+    });
+    await held;
+
+    const cleaning = run(book, j, 'cleanup');
+    await new Promise((r) => setTimeout(r, 150));
+    expect(existsSync(journalFile(book))).toBe(true);
+    open();
+    await holder;
+    await cleaning;
+
+    expect(files(book)).toEqual({ 'ch-02.mp3': bytes('ch-02.mp3'), [`.take-journal.relabel.${X}.json`]: 'another journal' });
+  });
+
+  it('keeps the journal while a discard will not unlink', async () => {
+    const book = seedBook();
+    mkdirSync(join(book.audio, discard('ch-03', 'drop', 'mp3')));
+    const j = journal({ cursor: 'metadata' });
+    await take.writeRelabelJournal(book.audio, j);
+
+    await expect(run(book, j, 'cleanup')).rejects.toThrow();
+
+    expect(existsSync(journalFile(book))).toBe(true);
+  });
+
+  it('logs what was lost', async () => {
+    const book = seedBook();
+    const warn = vi.spyOn(console, 'warn');
+
+    await run(book, journal({ lost: [{ slug: 'ch-02', part: 'mp3' }] }), 'cleanup');
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('ch-02.mp3 was lost'));
+  });
+});
+
+describe('runRelabelForward', () => {
+  const plan = (cursor: RelabelJournal['cursor'] = 'state-landed') =>
+    journal({
+      cursor,
+      hintsPrior: { existed: false, content: null },
+      stage: [stageEntry('ch-01', 'ch-02', 0), stageEntry('ch-02', 'ch-03', 1)],
+      drop: [{ slug: 'ch-04', parts: ['mp3', 'segments.json'], onlyCopy: false }],
+      clearStalePrevious: ['ch-05'],
+    });
+  const seeded = (): Seeded => {
+    const book = seedBook();
+    plant(book, 'ch-01');
+    plant(book, 'ch-02');
+    plant(book, 'ch-04', ['mp3', 'segments.json']);
+    plant(book, 'ch-05', ['mp3', 'previous.mp3']);
+    return book;
+  };
+  const GROUPS = ['stage', 'drop', 'clear-stale-previous', 'land', 'metadata'] as const;
+
+  it('runs every group, ends with no journal and no discard, and returns lost and unreadable', async () => {
+    const book = seeded();
+    await take.writeRelabelJournal(book.audio, plan());
+
+    const out = await forward(book, plan());
+
+    expect(out).toEqual({ lost: [], unreadable: [] });
+    expect(listing(book)).toEqual(
+      ['ch-02.mp3', 'ch-02.peaks.json', 'ch-02.previous.mp3', 'ch-02.previous.segments.json', 'ch-02.segments.json',
+       'ch-03.mp3', 'ch-03.peaks.json', 'ch-03.previous.mp3', 'ch-03.previous.segments.json', 'ch-03.segments.json',
+       'ch-05.mp3'].sort(),
+    );
+    expect(JSON.parse(readFileSync(join(book.audio, 'ch-03.segments.json'), 'utf8'))).toMatchObject({
+      takeId: A,
+      chapterId: 2,
+      chapterTitle: 'Chapter 2',
+    });
+  });
+
+  it.each(['state-landed', ...GROUPS.slice(0, -1)] as const)('from cursor %s ends in the same listing', async (cursor) => {
+    const straight = seeded();
+    await take.writeRelabelJournal(straight.audio, plan());
+    await forward(straight, plan());
+
+    const book = seeded();
+    let j = plan();
+    for (const group of GROUPS.slice(0, GROUPS.indexOf(cursor as never) + 1)) j = { ...(await run(book, j, group)), cursor: group };
+    await take.writeRelabelJournal(book.audio, j);
+    await forward(book, await readDisk(book));
+
+    expect(Object.fromEntries(Object.entries(files(book)).sort())).toEqual(
+      Object.fromEntries(Object.entries(files(straight)).sort()),
+    );
+  });
+
+  it('drops hintsPrior at the first cursor rewrite after state-landed', async () => {
+    const book = seeded();
+    await take.writeRelabelJournal(book.audio, plan());
+    refuse('ch-04.mp3');
+
+    await expect(forward(book, plan())).rejects.toBeInstanceOf(take.TakeMoveStepError);
+
+    const disk = await readDisk(book);
+    expect(disk.cursor).toBe('stage');
+    expect(disk.hintsPrior).toBeNull();
+  });
+
+  it('a refused rename mid-land leaves the cursor at clear-stale-previous and a re-run finishes', async () => {
+    const book = seeded();
+    await take.writeRelabelJournal(book.audio, plan());
+    refuse(`${temp('ch-02', 1)}.peaks.json`);
+
+    await expect(forward(book, plan())).rejects.toBeInstanceOf(take.TakeMoveStepError);
+
+    expect((await readDisk(book)).cursor).toBe('clear-stale-previous');
+    expect((await readDisk(book)).landing).toEqual([0, 1]);
+    faults.rename = null;
+    await forward(book, await readDisk(book));
+    expect(existsSync(journalFile(book))).toBe(false);
+    expect(files(book)['ch-03.peaks.json']).toBe(original('ch-02', 'peaks.json'));
+    expect(listing(book).some((n) => n.startsWith('.orphaned'))).toBe(false);
+  });
+
+  it('refuses a journal whose state has not landed', async () => {
+    const book = seeded();
+    await expect(forward(book, plan('planned'))).rejects.toThrow(/before its state landed/);
+  });
+
+  it('refuses a handle that is not held', async () => {
+    await expect(take.runRelabelForward({ bookDir: workspaceRoot } as never, journal())).rejects.toThrow(/not held/);
+  });
+});
+
+describe('runRelabelForward never re-runs a finished group', () => {
+  it('the group the cursor names is skipped: a name refilled after it is left where it is', async () => {
+    const book = seedBook();
+    write(book, 'ch-04.mp3', 'refilled after drop');
+    write(book, discard('ch-04', 'drop', 'mp3'), 'dropped');
+    const j = journal({
+      cursor: 'drop',
+      drop: [{ slug: 'ch-04', parts: ['mp3'], onlyCopy: false }],
+    });
+    await take.writeRelabelJournal(book.audio, j);
+
+    await forward(book, j);
+
+    expect(files(book)).toEqual({ 'ch-04.mp3': 'refilled after drop' });
+  });
+});

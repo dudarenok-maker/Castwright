@@ -4128,7 +4128,7 @@ export async function sweepSlug(
  *
  * `.take-journal.relabel.<jid>.json` in `audio/`: the restructure's journalled
  * slug relabel. Nothing writes or replays one yet; `runRelabelGroup` (below)
- * runs its first three move groups.
+ * runs its groups and `runRelabelForward` drives them by the cursor.
  * ------------------------------------------------------------------ */
 
 /* In group order; the cursor names the LAST COMPLETED one. */
@@ -4285,17 +4285,20 @@ export async function readRelabelJournal(path: string): Promise<RelabelJournalRe
 }
 
 /* ------------------------------------------------------------------ *
- * The relabel journal's first three move groups (§5.A "Restructure": "Replay
- * runs the group after the cursor", R5-1, R6-2, R9-2, R11-2)
+ * The relabel journal's groups (§5.A "Restructure": "Replay runs the group
+ * after the cursor", R5-1, R6-2, R6-3, R7-1, R7-2, R9-2, R11-2)
  *
  * `stage` (from -> temp), `drop` (slug -> `.discard-<jid>.drop.*`, or the event
- * folder for an only copy) and `clear-stale-previous` (each listed slug's
- * `.previous.*`, probed now, -> `.discard-<jid>.stale.*`). Each decides every
- * part by itself with the per-part decider above, so a re-run after a stop
- * inside a group finishes it. No caller yet: step 9 drives the cursor.
+ * folder for an only copy), `clear-stale-previous` (each listed slug's
+ * `.previous.*`, probed now, -> `.discard-<jid>.stale.*`), `land` (temp ->
+ * target, keyed on `landing`), `metadata` (the landed takes' chapter id and
+ * title) and `cleanup` (the discards, then the journal). The move groups decide
+ * every part by themselves with the per-part decider above, so a re-run after a
+ * stop inside a group finishes it. `runRelabelForward` drives them by the
+ * cursor.
  * ------------------------------------------------------------------ */
 
-export type RelabelGroup = 'stage' | 'drop' | 'clear-stale-previous';
+export type RelabelGroup = 'stage' | 'drop' | 'clear-stale-previous' | 'land' | 'metadata' | 'cleanup';
 
 /* A move of one journal part, and the suffix it names. */
 type GroupMove = PartMove & { slug: string; suffix: TakeSuffix };
@@ -4427,16 +4430,158 @@ async function clearStaleMoves(root: string, journal: RelabelJournal): Promise<G
   return moves;
 }
 
-/** Run one of the relabel journal's first three move groups, under the caller's
-    book-op: decide every part of the group (quarantining any foreign copy under
-    the journal's event folder), then rename the ones still to move, audio first.
+/* The parts a group lost, appended to the journal's `lost` once each. `moves`
+   name the slug and suffix of a lost part by its source basename. */
+function withLost(journal: RelabelJournal, lost: readonly LostPart[], moves: readonly GroupMove[]): RelabelJournal {
+  const bySource = new Map(moves.map((m) => [basename(m.from), m]));
+  const recorded = [...journal.lost];
+  for (const part of lost) {
+    const move = bySource.get(part.basenames[0]);
+    if (!move || recorded.some((l) => l.slug === move.slug && l.part === move.suffix)) continue;
+    recorded.push({ slug: move.slug, part: move.suffix });
+  }
+  return { ...journal, lost: recorded };
+}
+
+/* `land`'s step 1 (R7-2): nothing of this source has moved yet, so every take
+   part under the target slug's names, live and previous, is outside the plan
+   and goes to `.orphaned/`. */
+async function quarantineTargetSlug(run: PartRun, root: string, entry: RelabelStage): Promise<void> {
+  for (const suffix of TAKE_SUFFIXES) {
+    const path = takeSuffixPath(root, entry.to, suffix);
+    if (!(await isPresent(path))) continue;
+    try {
+      await quarantineCopy(run, groupMove(entry.to, suffix, path, path), path, 'replay: outside the relabel plan');
+    } catch (err) {
+      if (!isMissing(err)) throw err;
+    }
+  }
+}
+
+/* For each source `k`, in order: clear its target slug if `k` is not in
+   `landing` yet, append `k` to `landing` (an atomic journal rewrite, the cursor
+   as it was), then rename each of its parts from temp to target. Whether `k`
+   landed is what `landing` says, never what the target holds. */
+async function landGroup(run: PartRun, root: string, journal: RelabelJournal): Promise<RelabelJournal> {
+  let current = journal;
+  const planned: GroupMove[] = [];
+  for (const [k, entry] of journal.stage.entries()) {
+    if (!current.landing.includes(k)) {
+      await quarantineTargetSlug(run, root, entry);
+      current = { ...current, landing: [...current.landing, k] };
+      await writeRelabelJournal(root, current);
+    }
+    const moves = entry.parts.map((suffix) =>
+      groupMove(
+        entry.to,
+        suffix,
+        takeSuffixPath(root, entry.temp, suffix),
+        takeSuffixPath(root, entry.to, suffix),
+      ),
+    );
+    planned.push(...moves);
+    await runPartMoves(run, moves);
+  }
+  return withLost(current, run.lost, planned);
+}
+
+type JsonRead = { kind: 'absent' } | { kind: 'unparseable' } | { kind: 'ok'; value: unknown };
+
+/* Unlike `readJsonTolerant`, an unparseable file is told apart from an absent
+   one. Any other read error propagates. */
+async function readJsonOutcome(path: string): Promise<JsonRead> {
+  let raw: string;
+  try {
+    raw = await readFile(path, 'utf8');
+  } catch (err) {
+    if (!isMissing(err)) throw err;
+    return { kind: 'absent' };
+  }
+  try {
+    return { kind: 'ok', value: JSON.parse(raw.replace(/^\uFEFF/, '')) };
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    return { kind: 'unparseable' };
+  }
+}
+
+/* `metadata` (R6-3): on the target of each source in `landing`, rewrite the
+   live and previous segments' `chapterId`/`chapterTitle`, and the verdict rows'
+   `chapterId` (the set `rewriteChapterSlugs` stamps). A segments file is
+   rewritten only while it still carries the `takeId` the journal recorded; the
+   verdict file only when the live take is that one. A file that does not parse
+   is left alone and recorded under `unreadable`; the group never throws on one. */
+async function metadataGroup(root: string, journal: RelabelJournal): Promise<RelabelJournal> {
+  const unreadable = [...journal.unreadable];
+  const note = (slug: string, part: TakeSuffix): void => {
+    if (!unreadable.some((u) => u.slug === slug && u.part === part)) unreadable.push({ slug, part });
+  };
+  for (const [k, entry] of journal.stage.entries()) {
+    if (!journal.landing.includes(k)) continue;
+    let liveIsPlanned = entry.takeId === null;
+    for (const [suffix, planned] of [
+      ['segments.json', entry.takeId],
+      ['previous.segments.json', entry.prevTakeId],
+    ] as const) {
+      const path = takeSuffixPath(root, entry.to, suffix);
+      const read = await readJsonOutcome(path);
+      if (read.kind === 'absent') continue;
+      const seg = read.kind === 'ok' && isObject(read.value) ? read.value : null;
+      if (seg === null) {
+        note(entry.to, suffix);
+        continue;
+      }
+      if (planned !== null && takeIdOf(seg) !== planned) continue;
+      if (suffix === 'segments.json') liveIsPlanned = true;
+      await writeJsonAtomic(path, { ...seg, chapterId: entry.newChapterId, chapterTitle: entry.newChapterTitle });
+    }
+    if (!liveIsPlanned) continue;
+    const verdictPath = takeSuffixPath(root, entry.to, 'render-integrity.json');
+    const verdict = await readJsonOutcome(verdictPath);
+    if (verdict.kind === 'absent') continue;
+    if (verdict.kind !== 'ok' || !Array.isArray(verdict.value)) {
+      note(entry.to, 'render-integrity.json');
+      continue;
+    }
+    /* Only rows that carry a `chapterId`: a legacy row stays unattributed. */
+    await writeJsonAtomic(
+      verdictPath,
+      verdict.value.map((row: unknown) =>
+        isObject(row) && 'chapterId' in row ? { ...row, chapterId: entry.newChapterId } : row,
+      ),
+    );
+  }
+  return { ...journal, unreadable };
+}
+
+/* `cleanup` (R7-1): the discard set, then the journal, which goes LAST and
+   under `book`. A discard that will not unlink leaves the journal. The parts
+   lost are logged here. */
+async function cleanUpRelabel(handle: AnyBookHandle, root: string, journal: RelabelJournal): Promise<RelabelJournal> {
+  for (const { slug, part } of journal.lost) {
+    console.warn(`[take] relabel ${journal.jid}: ${slug}.${part} was lost`);
+  }
+  const marker = `.discard-${journal.jid}.`;
+  const discards = (await readdir(root)).filter((name) => name.includes(marker));
+  const [failure] = await unlinkEach(discards.map((name) => join(root, name)));
+  if (failure) throw failure;
+  await unlinkTakeJournal(handle, bookJournalPath(root, journal.jid));
+  return journal;
+}
+
+/** Run one of the relabel journal's groups, under the caller's book-op. The move
+    groups (`stage`, `drop`, `clear-stale-previous`, `land`) decide every part of
+    the group (quarantining any foreign copy under the journal's event folder),
+    then rename the ones still to move, audio first.
 
     Idempotent per part, so a re-run after a stop inside the group finishes it
-    (R5-1). Returns the journal with the parts lost appended to `lost`; it
-    writes no cursor and no journal. Throws `TakeMoveStepError` when the OS
-    refuses a rename, the group stopped mid-way; a probe or read that fails
-    throws its own error. `clear-stale-previous` acts only on the parts it finds,
-    so it records nothing as lost. */
+    (R5-1). Returns the journal with the parts lost appended to `lost` (and,
+    from `metadata`, the files it could not parse to `unreadable`). It writes no
+    cursor; `land` rewrites the journal for its `landing`, and `cleanup` removes
+    it. Throws `TakeMoveStepError` when the OS refuses a rename, the group
+    stopped mid-way; a probe or read that fails throws its own error.
+    `clear-stale-previous` acts only on the parts it finds, so it records
+    nothing as lost. */
 export async function runRelabelGroup(
   handle: AnyBookHandle,
   journal: RelabelJournal,
@@ -4445,7 +4590,10 @@ export async function runRelabelGroup(
 ): Promise<RelabelJournal> {
   assertHeld(handle, 'runRelabelGroup');
   const root = audioDir(handle.bookDir);
+  if (group === 'metadata') return metadataGroup(root, journal);
+  if (group === 'cleanup') return cleanUpRelabel(handle, root, journal);
   const run = newPartRun(handle, journal, opts);
+  if (group === 'land') return landGroup(run, root, journal);
   const planned: GroupMove[] = [];
   const moves =
     group === 'stage'
@@ -4455,14 +4603,35 @@ export async function runRelabelGroup(
         : await clearStaleMoves(root, journal);
   const { lost } = await runPartMoves(run, moves);
   if (group === 'clear-stale-previous') return journal;
-  const bySource = new Map([...planned, ...moves].map((m) => [basename(m.from), m]));
-  const recorded = [...journal.lost];
-  for (const part of lost) {
-    const move = bySource.get(part.basenames[0]);
-    if (!move || recorded.some((l) => l.slug === move.slug && l.part === move.suffix)) continue;
-    recorded.push({ slug: move.slug, part: move.suffix });
+  return withLost(journal, lost, [...planned, ...moves]);
+}
+
+/** Run every group after the journal's cursor, under the caller's book-op, in
+    order, rewriting the cursor atomically as each completes; the first rewrite
+    drops `hintsPrior`. The precondition is a cursor of `state-landed` or later.
+    A group that throws (a refused rename) leaves the journal at the last
+    completed group and rethrows; call again with the journal as it is on disk.
+    `cleanup` removes the journal, so no cursor follows it. Returns the parts
+    lost and the files that did not parse. */
+export async function runRelabelForward(
+  handle: AnyBookHandle,
+  journal: RelabelJournal,
+  opts: { sleep?: (ms: number) => Promise<void> } = {},
+): Promise<{ lost: RelabelPartRef[]; unreadable: RelabelPartRef[] }> {
+  assertHeld(handle, 'runRelabelForward');
+  const done = RELABEL_CURSORS.indexOf(journal.cursor);
+  if (done < RELABEL_CURSORS.indexOf('state-landed')) {
+    throw new Error(`[take] relabel journal ${journal.jid} is at "${journal.cursor}", before its state landed`);
   }
-  return { ...journal, lost: recorded };
+  const root = audioDir(handle.bookDir);
+  let current = journal;
+  for (const group of RELABEL_CURSORS.slice(done + 1) as RelabelGroup[]) {
+    current = await runRelabelGroup(handle, current, group, opts);
+    if (group === 'cleanup') break;
+    current = { ...current, cursor: group, hintsPrior: null };
+    await writeRelabelJournal(root, current);
+  }
+  return { lost: current.lost, unreadable: current.unreadable };
 }
 
 /* ------------------------------------------------------------------ *
