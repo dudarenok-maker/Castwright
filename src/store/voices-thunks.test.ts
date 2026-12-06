@@ -213,6 +213,42 @@ describe('setVoicePinned (#5269)', () => {
     expect(pending(store)).toEqual({});
   });
 
+  it('lets a hydrate issued after everything settled clear an entry restored after the older settle was ignored', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const serverPinned = voice({ pinned: true });
+    const store = makeStore(serverPinned);
+    const a = store.dispatch(setVoicePinned('v1', false)); // A held
+    const b = store.dispatch(setVoicePinned('v1', true)); // B held, owns the entry
+    puts[0].resolve(); // A settles while B owns the entry: pinSettled ignores it
+    await a;
+    puts[1].reject(new Error('nope'));
+    await b;
+
+    expect(pinned(store)).toBeUndefined();
+    hydrate(store, serverPinned, nextVoicesStamp());
+    expect(pinned(store)).toBe(true);
+    expect(pending(store)).toEqual({});
+  });
+
+  it('walks past a failed middle request to the settled entry when the newest also fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const store = makeStore(voice());
+    const a = store.dispatch(setVoicePinned('v1', true));
+    puts[0].resolve(); // server now holds the pin
+    await a;
+    const b = store.dispatch(setVoicePinned('v1', false)); // B held
+    const c = store.dispatch(setVoicePinned('v1', true)); // C held
+    puts[1].reject(new Error('nope')); // B is not the latest
+    await b;
+    puts[2].reject(new Error('nope'));
+    await c;
+
+    expect(pinned(store)).toBe(true);
+    hydrate(store, voice(), nextVoicesStamp());
+    expect(pinned(store)).toBeUndefined();
+    expect(pending(store)).toEqual({});
+  });
+
   it('drops the entry when both the older and the newer request fail', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const store = makeStore(voice());
