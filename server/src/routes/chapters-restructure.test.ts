@@ -2407,7 +2407,8 @@ describe('#3704 — a renumbered chapter keeps its pending A/B take', () => {
     const inc = await request(app).post(`/api/books/${bookId}/chapters/exclude`).send({ chapterIds: [2], excluded: false });
     renameSync(`${seg}.hidden`, seg);
     expect(inc.status).toBe(200);
-    expect(inc.body.audioSummary.deleted).toEqual([]);
+    /* Nothing was lost (the summary used to list `deleted`; the file check below is the real pin). */
+    expect(inc.body.audioSummary).toEqual({ lost: [], unreadable: [] });
     expect(readFileSync(join(audioRoot, '02-chapter-two.previous.mp3'), 'utf8')).toBe('ORIGINAL-2');
 
     // GET heals the stamp back from the restored segments file, so the entry pairs again.

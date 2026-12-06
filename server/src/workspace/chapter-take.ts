@@ -4716,7 +4716,7 @@ export async function reconcileBook(
    verbatim (tmp + rename, so a crash leaves the old or the new file whole), or
    no file when none existed. Idempotent. No lock of its own: the restructure's
    own hints write takes none either, and this is the same write. */
-async function restoreHintsPrior(bookDir: string, prior: NonNullable<RelabelJournal['hintsPrior']>): Promise<void> {
+export async function restoreHintsPrior(bookDir: string, prior: NonNullable<RelabelJournal['hintsPrior']>): Promise<void> {
   if (!prior.existed) return removeManuscriptHints(bookDir);
   const path = manuscriptHintsJsonPath(bookDir);
   await mkdir(dirname(path), { recursive: true });
