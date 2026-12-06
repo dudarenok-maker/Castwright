@@ -27,6 +27,14 @@ vi.mock('../workspace/state-io.js', async (importOriginal) => {
   return { ...actual, readJson: vi.fn(actual.readJson) };
 });
 
+/* #5269 — passthrough wrapper so one test can make a directory listing throw
+   (an EPERM on a folder the scan cannot see into). voices.ts binds
+   `readdirSync` at its own module load, so a runtime spy could not reach it. */
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return { ...actual, readdirSync: vi.fn(actual.readdirSync) };
+});
+
 const AUTHOR = 'Della Renwick';
 const SERIES = 'The Hollow Tide';
 const BOOK_ONE = 'Book One';
@@ -1223,6 +1231,83 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
       } finally {
         await actual.writeJsonAtomic(metaPath, { pinned: [], updatedAt: new Date().toISOString() });
       }
+    },
+  );
+
+  describe.each([
+    [
+      'a folder it cannot list (EPERM)',
+      async () => {
+        const fs = await import('node:fs');
+        const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+        const authorDir = join(workspaceRoot, 'books', 'Gamma Author');
+        vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+          if (String(p) === authorDir) {
+            throw Object.assign(new Error('EPERM: operation not permitted, scandir'), { code: 'EPERM' });
+          }
+          return real.readdirSync(p, o);
+        }) as unknown as typeof fs.readdirSync);
+        return async () => {
+          vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+        };
+      },
+    ],
+    [
+      'a book folder that vanishes between the listing and its cast read',
+      async (gammaDir: string, actual: typeof import('../workspace/state-io.js')) => {
+        const stateIo = await import('../workspace/state-io.js');
+        const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
+          if (path.startsWith(gammaDir)) {
+            rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true });
+          }
+          return actual.readJson(path);
+        });
+        return async () => {
+          spy.mockImplementation(actual.readJson);
+        };
+      },
+    ],
+  ])(
+    'an unpin keeps a bare id it could not prove unowned when the scan meets %s (#5269)',
+    (_label, arrange) => {
+      it('leaves the bare pin on disk', async () => {
+        const [{ voicesMetaPath, makeBookId }, actual] = await Promise.all([
+          import('../workspace/paths.js'),
+          vi.importActual<typeof import('../workspace/state-io.js')>('../workspace/state-io.js'),
+        ]);
+        const gammaId = makeBookId('Gamma Author', 'Standalones', 'Gamma Book');
+        const gammaDir = writeBookOnDisk(
+          workspaceRoot,
+          'Gamma Author',
+          'Standalones',
+          'Gamma Book',
+          gammaId,
+          [{ id: 'narrator', voiceId: 'narrator', name: 'Narrator', attributes: [], lines: 1, scenes: 1 }],
+          true,
+        );
+        const seed = await request(app).get(`/api/voices?engine=qwen&currentBookId=${alphaBookId}`);
+        const alphaKey = seed.body.voices.find(
+          (v: { id: string; bookId: string }) => v.id === 'narrator' && v.bookId === alphaBookId,
+        ).familyKey as string;
+        const metaPath = voicesMetaPath();
+        const undo = await arrange(gammaDir, actual);
+        try {
+          await actual.writeJsonAtomic(metaPath, {
+            pinned: [alphaKey, 'narrator'],
+            updatedAt: new Date().toISOString(),
+          });
+          await request(app)
+            .put(`/api/voices/${encodeURIComponent(alphaKey)}/pin`)
+            .send({ pinned: false })
+            .expect(204);
+          const onDisk = JSON.parse(readFileSync(metaPath, 'utf8')) as { pinned: string[] };
+          expect(onDisk.pinned).toEqual(['narrator']);
+        } finally {
+          await undo();
+          rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true });
+          await actual.writeJsonAtomic(metaPath, { pinned: [], updatedAt: new Date().toISOString() });
+        }
+      });
     },
   );
 

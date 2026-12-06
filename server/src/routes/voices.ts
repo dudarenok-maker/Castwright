@@ -223,26 +223,46 @@ async function loadVoicesMeta(): Promise<VoicesMetaJson> {
    voice's familyKey IS the bare id, so a pin on it must survive an unpin of a
    voiceId-less voice. Deliberately NOT aggregateVoices: that scan skips
    unconfirmed books and unreadable casts, and a voice in either still owns its
-   pin (it returns when the book is confirmed/readable again). Fails closed: a
-   cast.json that cannot be read counts as owning the id. */
+   pin (it returns when the book is confirmed/readable again). Fails closed on
+   anything it could not see: a folder that cannot be listed (any error, ENOENT
+   included, below the library root), a cast.json that cannot be read, or a
+   listed book folder that is gone by the time it is read all count as owning
+   the id. Only a cast file missing inside a book folder that still exists is
+   a genuine "no cast". */
+class ScanBlindError extends Error {}
+
+function listDirsStrict(path: string): string[] {
+  try {
+    return readdirSync(path, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name);
+  } catch (e) {
+    /* The library root not existing is an empty library, not a blind spot. */
+    if (path === BOOKS_ROOT && (e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw new ScanBlindError(`cannot list ${path}`, { cause: e });
+  }
+}
+
 async function anyCastOwnsBareVoiceId(bare: string): Promise<boolean> {
-  for (const authorName of listDirs(BOOKS_ROOT)) {
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
-        const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
-        let cast: CastJson | null;
-        try {
-          cast = await readJson<CastJson>(castJsonPath(bookDir));
-        } catch (e) {
-          console.error(`[voices] unpin keeping bare id: ${bookDir} cast.json unreadable`, e);
-          return true;
+  try {
+    for (const authorName of listDirsStrict(BOOKS_ROOT)) {
+      for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
+        for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
+          const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
+          const cast = await readJson<CastJson>(castJsonPath(bookDir));
+          if (cast === null && !existsSync(bookDir)) {
+            throw new ScanBlindError(`${bookDir} vanished mid-scan`);
+          }
+          const chars = Array.isArray(cast?.characters) ? cast.characters : [];
+          if (chars.some((c) => normaliseCastCharacter(c).voiceId === bare)) return true;
         }
-        const chars = Array.isArray(cast?.characters) ? cast.characters : [];
-        if (chars.some((c) => normaliseCastCharacter(c).voiceId === bare)) return true;
       }
     }
+    return false;
+  } catch (e) {
+    console.error('[voices] unpin keeping bare id: ownership scan could not see every cast', e);
+    return true;
   }
-  return false;
 }
 
 function parseEngine(value: unknown): TtsEngine {
