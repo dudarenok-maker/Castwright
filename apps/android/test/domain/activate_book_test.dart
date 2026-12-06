@@ -43,7 +43,9 @@ void main() {
     expect(h.log, ['ensureDetail:A', 'coverThumbPath:A', 'openBook:A:Book A:/art/A.jpg', 'markPlayed:A', 'syncBook:A']);
   });
 
-  test('re-activating the already-open book is a true no-op', () async {
+  // A pane mount reaches activation with no user action, so re-activating the
+  // open book must not release it (#5110).
+  test('re-activating the already-open book does nothing', () async {
     final h = harness();
     await h.run('A', title: 'Book A', currentBookId: 'A');
     expect(h.log, isEmpty);
