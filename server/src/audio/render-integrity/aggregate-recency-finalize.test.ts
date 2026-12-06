@@ -69,6 +69,10 @@ let bookId: string;
 beforeEach(() => {
   auditionSpy.mockClear();
   audition.axis = 0;
+  // Each finalize otherwise runs ffmpeg three times (loudnorm pass 1, pass 2 + encode, ebur128
+  // re-measure). Nothing in this file reads loudness (finalize-chapter-write.test.ts covers it), so
+  // skip it: one ffmpeg run per finalize. Timed out at 15 s on the Windows CI leg (#5389).
+  vi.stubEnv('AUDIO_LOUDNORM_ENABLED', 'false');
   workspaceRoot = mkdtempSync(join(tmpdir(), 'recency-finalize-'));
   process.env.WORKSPACE_DIR = workspaceRoot;
   bookId = makeBookId('A', 'S', 'T');
@@ -87,7 +91,10 @@ beforeEach(() => {
   );
   writeFileSync(castJsonPath(bookDir), JSON.stringify({ characters: [HERO, SIDE] }));
 });
-afterEach(() => rmSync(workspaceRoot, { recursive: true, force: true }));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(workspaceRoot, { recursive: true, force: true });
+});
 
 const readSegs = (slug: string) => JSON.parse(readFileSync(join(bookDir, 'audio', `${slug}.segments.json`), 'utf8'));
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -140,7 +147,13 @@ async function rerecordSideInCh1() {
   });
 }
 
-describe('finalizeChapterAudioWrite — per-character renderedAt stamp (#3524 pass 3 P1)', () => {
+/* #5389 - budget for the tests that run real finalizes (one ffmpeg each, loudnorm off). Measured
+   2026-12-06 on a 16-thread box at ~100% CPU (14 busy-loop processes plus two looping runs of this
+   file): slowest single test 15,096 ms over twenty runs (9 of the 20 runs had a test over 7.5 s);
+   unloaded the slowest is about 1.5 s. 30 s is 2.0x the loaded max. */
+const LOADED_BOX_TIMEOUT_MS = 30_000;
+
+describe('finalizeChapterAudioWrite — per-character renderedAt stamp (#3524 pass 3 P1)', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
   it("stamps a fresh snapshot and carries an untouched character's stamp forward unchanged", async () => {
     await renderBothChapters();
     const first = readSegs('ch1').characterSnapshots;
@@ -182,7 +195,7 @@ describe('finalizeChapterAudioWrite — per-character renderedAt stamp (#3524 pa
   });
 });
 
-describe('scoreBook after a real finalize — a side-only rewrite of an OLDER chapter does not make it the newest render (#3524 pass 3 P1)', () => {
+describe('scoreBook after a real finalize — a side-only rewrite of an OLDER chapter does not make it the newest render (#3524 pass 3 P1)', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
   async function resume() {
     await scoreBook(bookDir, CHAPTERS); // Resume scoring: no run key
     return {
