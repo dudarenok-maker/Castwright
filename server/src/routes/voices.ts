@@ -602,9 +602,15 @@ voicesRouter.put('/:voiceId/pin', async (req: Request, res: Response) => {
       /* GET also reads a pin set before the familyKey migration as the bare
          id (`pinned.has(id)`). A voiceId-less familyKey is `<bookId>::<id>`,
          so an unpin must drop that legacy entry too or the voice re-pins
-         itself on the next read (#5269). */
+         itself on the next read (#5269). A bare id is also a live familyKey
+         (a `voiceId`-bearing voice keys on its voiceId, e.g. one minted as
+         'narrator'), so it is only legacy when no voice owns it as such. */
       const sep = voiceId.lastIndexOf('::');
-      if (sep >= 0) set.delete(voiceId.slice(sep + 2));
+      if (sep >= 0) {
+        const bare = voiceId.slice(sep + 2);
+        const voices = await aggregateVoices(undefined, 'kokoro');
+        if (!voices.some((v) => v.familyKey === bare)) set.delete(bare);
+      }
     }
     const next: VoicesMetaJson = {
       pinned: Array.from(set).sort(),
