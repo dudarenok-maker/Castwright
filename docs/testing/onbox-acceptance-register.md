@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 48 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 49 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**74 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**75 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A142 -->
+<!-- next-id: A143 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -920,6 +920,24 @@ The sidecar now records a Whisper model that fails to load, answers `/transcribe
 **Setup:** the GPU box (or any box with the sidecar venv bootstrapped). No GPU use. Low effort, about 30 minutes.
 
 **Criteria:** this row. Clears when each bullet is recorded with the log lines and timings it produced. Plan [300](../features/300-asr-model-error-surfacing.md).
+
+### A142 · Excluding and restructuring a real book move every take file, and commit spans stay under the waiters' 30 s bound ([#4324](https://github.com/dudarenok-maker/Castwright/issues/4324)) · **the GPU box, a real sidecar, a real rendered book on NTFS**
+
+The automated tests prove exclude's journalled drop, the restructure's relabel journal with its rollback, roll-forward and background retries, and the export fence on Reject, over temp books with fake audio. They cannot show real commit-span timings against the waiters' 30 s retry bound, a real sidecar render waiting behind a slow commit, a real restructure moving real audio files, or a file another program holds open.
+
+**Owed:**
+
+- **Commit-span timings (Row Q).** Render a chapter, splice one sentence, Accept, Reject, and run a scoring pass over a book with at least two characters. Time each commit span as the life of its take journal: a PowerShell `FileSystemWatcher` on the book's `audio\` folder logging `Created` / `Deleted` of `*.take-journal.*` with `Get-Date -Format o`. Record each span; every one is well under 30 s (the waiter retry bound, R4-10), scoring's per-character spans included.
+- **Waiter outcomes (Row Q).** While an MP3-zip export holds a chapter's live file, and separately while a slow commit runs (the scoring pass above): keep the player open on the book so its listen-progress autosave fires, and start a render of another chapter. Record whether each waits and succeeds, or answers what (`logs/server.log` lines quoted).
+- **Exclude.** On a chapter with a live take, a previous take and a pending review entry: exclude it. List `audio\` before and after: nothing at the slug, no `.discard-*` or `.take-journal.*` left, `state.json` shows `excluded: true` and no take fields. On a chapter whose only audio is a previous take: exclude it; the take is under `audio\.orphaned\<date>-<jid>\`.
+- **Restructure.** Reorder two rendered chapters, then merge two: list `audio\` before and after; each take is at its new slug and plays at its new position; no `.relabel-*`, `.discard-*` or `.take-journal.*` file is left. Then, with a chapter's audio held open in another program (`$f = [IO.File]::Open('<path>', 'Open', 'Read', 'None')` in PowerShell), merge it: the app shows "The chapters were changed, but some audio files could not be moved into place. …"; run `$f.Close()` within a minute; within 60 s the journal is gone and the audio is at its new slug.
+- **Export fence.** Start an MP3-zip export and press Reject on a pending take while it runs: the app refuses with the busy message and nothing in `audio\` changes.
+
+**Proven so far:** Nothing on the box.
+
+**Setup:** The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled, a real rendered book with review on and at least two characters.
+
+**Criteria:** [Plan 295](../features/295-chapter-take-lifecycle.md), "Phase 4 on-box acceptance". Clears when each bullet is recorded with the listing, timings or log lines it produced. Issue [#4324](https://github.com/dudarenok-maker/Castwright/issues/4324).
 
 ## Group B — local Ollama analyzer only
 

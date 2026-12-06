@@ -6,15 +6,15 @@ owner: null
 
 # Chapter take lifecycle: one module owns a chapter's live and `.previous` audio
 
-> Status: KNOWN: backend-pending (Phases 1-3 of 4 shipped; Phase 4 still owes the whole-book take operations with the live view)
+> Status: Phases 1-4 shipped; on-box rows A140 and A142 owed
 > Key files: `server/src/workspace/chapter-take.ts`, `server/src/workspace/take-fields.ts`, `server/src/workspace/book-dir-key.ts`, `server/src/routes/take-commit.ts`, `server/src/routes/generation-chapter-start.ts`, `server/src/routes/revision-ops.ts`, `server/src/workspace/revisions-store.ts`, `server/src/audio/render-integrity/aggregate.ts`, `server/src/workspace/book-op-lock.ts`, `server/src/workspace/scan.ts`
 > URL surface: none directly; the A/B player (`#/books/<id>/listen`) reads the previous take through `GET /api/books/{bookId}/chapters/{chapterId}/audio/previous.<ext>`
-> OpenAPI ops: the previous-take audio route and the chapter-audio meta URL (`urlSuffix`); `PUT /api/books/{bookId}/state` gains `slug_bound` and `take_repair_pending` refusals; `POST /api/books/{bookId}/backups/restore` gains `take_repair_pending`; the `chapter_failed` frames of generation, splice and audio-QA repair gain `code: take_repair_pending` / `take_details_pending`; pending review entries gain `takeId` / `previousTakeId` / `previousRenderedAt`; Accept no longer answers `live_audio_missing`
+> OpenAPI ops: the previous-take audio route and the chapter-audio meta URL (`urlSuffix`); `PUT /api/books/{bookId}/state` gains `slug_bound` and `take_repair_pending` refusals; `POST /api/books/{bookId}/backups/restore` gains `take_repair_pending`; `POST /api/books/{bookId}/chapters/{chapterId}/exclude` gains `take_repair_pending` (409) and a curated 500; Reject and `restore-unrecorded` gain `book_busy` (409) while an export runs; the chapters-restructure route's 500 answers one fixed sentence when audio is left to finish in the background; the `chapter_failed` frames of generation, splice and audio-QA repair gain `code: take_repair_pending` / `take_details_pending`; pending review entries gain `takeId` / `previousTakeId` / `previousRenderedAt`; Accept no longer answers `live_audio_missing`
 
 - Spec: [`docs/superpowers/specs/2026-11-13-chapter-take-lifecycle-design.md`](../superpowers/specs/2026-11-13-chapter-take-lifecycle-design.md) (revision 11, owner-approved, PR #4189). It is the design of record, and every owner decision in it is binding.
 - Issue: #3456. Phase parents: #4319 (Phase 1), #4320 (Phase 2), #4321 (Phase 3), #4324 (Phase 4).
 
-This is the durable regression plan for the whole #3456 lifecycle. It covers Phases 1-3, and each later phase extends it in its own PR.
+This is the durable regression plan for the whole #3456 lifecycle. It covers Phases 1-4.
 
 ## Benefit / Rationale
 
@@ -72,6 +72,18 @@ This is the durable regression plan for the whole #3456 lifecycle. It covers Pha
 33. **`commitScoring` is the one writer of verdict rows and attempted markers.** Ids are minted in a pre-read span; each write is a short `book-op` span that lands only while the chapter's live segments still carry the scored id. A slug a take journal names is skipped.
 34. **A mid-pass take mismatch queues one re-run** of the mismatched chapters at the pass's own run key. That re-run asks for no further one unless a new trigger merged into it, and first-phase skips and journal skips never re-arm.
 
+## Invariants to preserve (Phase 4: exclude, restructure, export fence)
+
+35. **Exclude is a journalled `dropAllTakes`** (OD6). `POST .../chapters/:chapterId/exclude` with `excluded: true` drops the previous take, every live part including orphan sidecars, the take fields and the pending review entry through a `drop` journal; only a copy that is the chapter's sole audio is quarantined to `audio/.orphaned/`. Errors answer 409 `take_repair_pending` or the curated 500, and a throw after the state write still updates the live ManuscriptRecord. Pinned by `workspace/chapter-take.drop.test.ts`, `workspace/chapter-take.drop-replay.test.ts` and `routes/book-state.test.ts`.
+36. **A bundle overwrite supersedes a carried drop journal** (E14). A drop is supersedable only past `discard`, and `replaceTake` absorbs one without replaying it, so the swap decides `excluded`. Pinned by `import/scan-import-folder.take-replace.test.ts` and `workspace/chapter-take.step0.test.ts`.
+37. **The render's chapter start re-checks `excluded` after replay** (E17) and skips the chapter without touching its queue entry. Pinned by `routes/generation.chapter-start.test.ts`.
+38. **Reject and `restore-unrecorded` answer `book_busy` while an export runs** (OD7); Accept is unchanged. Pinned by `routes/revision-ops.test.ts`, `routes/chapter-audio.test.ts` and `workspace/busy-sentence.test.ts`.
+39. **A restructure's audio moves through a `relabel` book journal** with a cursor (`planned` -> `state-landed` -> ...). Its type, schema and readers, its `stage`, `drop` and `clear-stale-previous` groups, and its land, metadata and cleanup steps are idempotent by cursor. `reconcileBook` replays it: before `state.json` carries `relabelJid` it rolls back and restores `manuscript-hints.json`, after that it only runs forward. Pinned by `workspace/chapter-take.journal.test.ts`, `workspace/chapter-take.relabel-groups.test.ts`, `workspace/chapter-take.relabel-replay.test.ts` and `workspace/take-fields.test.ts`.
+40. **A restructure settles the plan's slugs before it plans**, and its presence test is an OR of `audioRenderedAt` and a take on disk. Pinned by `routes/chapters-restructure.test.ts` and `workspace/restructure.test.ts`.
+41. **The restructure journals the relabel before the hints write, stamps `relabelJid` in the state write, and rolls back when that write fails.** Pinned by `routes/chapters-restructure.relabel.test.ts`.
+42. **After state lands, a restructure parks its failures, runs the remaining writes and rethrows the last.** A move failure answers one fixed 500 sentence and schedules background `reconcileBook` retries at 1, 2, 4 s then every 5 s, none past 60 s; a parked edits write skips the cache rebuild. Pinned by `routes/chapters-restructure.park.test.ts`.
+43. **Pending review entries follow the relabel plan.** A source with a previous take moves its entry to the new chapter; chapters at the plan's `drop` and `clearStalePrevious` slugs drop theirs. `rewrite-chapter-slugs.ts` is gone, and the guard allowlist no longer lists it. Pinned by `routes/chapters-restructure.pending.test.ts` and `workspace/chapter-take.guard.test.ts`.
+
 ## Test plan
 
 ### Automated coverage
@@ -84,7 +96,7 @@ All paths are under `server/src/` unless they say otherwise, and each exists in 
 | 1 | the guard allowlist, with exact counts | `workspace/chapter-take.guard.test.ts`, `test-utils/guard-scan.test.ts` |
 | 2 | lazy `takeId` at boot check and at Accept/Reject | `workspace/chapter-take.migration.test.ts`, `routes/revision-ops.test.ts` |
 | 3 | preserve, restore, accept with the real extension | `workspace/chapter-take-previous.test.ts`, `routes/chapter-audio.test.ts` |
-| 3 | finalize, rewrite and fsck use the real name | `audio/finalize-chapter-write.test.ts`, `audio/rewrite-chapter-slugs.test.ts`, `workspace/fsck-orphan-audio.test.ts`, `workspace/restructure.test.ts` |
+| 3 | finalize, rewrite and fsck use the real name | `audio/finalize-chapter-write.test.ts`, `workspace/chapter-take.relabel-groups.test.ts`, `workspace/fsck-orphan-audio.test.ts`, `workspace/restructure.test.ts` |
 | 3 | the A-side routes and mime types | `routes/chapter-audio.test.ts`, `workspace/revisions-store.test.ts` |
 | 4 | multi-live and wrong-name resolution, `.orphaned/` | `workspace/chapter-take.reconcile.test.ts`, `routes/book-state.reparse.test.ts` |
 | 5 | the legacy-reject re-stamp | `workspace/chapter-take.migration.test.ts` |
@@ -119,6 +131,15 @@ All paths are under `server/src/` unless they say otherwise, and each exists in 
 | 32 | one segments read and the take-id check | `audio/render-integrity/aggregate.test.ts`, `audio/segments-io.test.ts` |
 | 33 | `commitScoring` and the pre-read span | `workspace/chapter-take.scoring.test.ts`, `audio/render-integrity/aggregate.test.ts`, `routes/generation.scoring.test.ts` |
 | 34 | the re-run and its bound | `routes/generation.scoring.test.ts` |
+| 35 | `dropAllTakes` and its replay | `workspace/chapter-take.drop.test.ts`, `workspace/chapter-take.drop-replay.test.ts`, `routes/book-state.test.ts` |
+| 36 | the bundle overwrite supersedes a drop | `import/scan-import-folder.take-replace.test.ts`, `workspace/chapter-take.step0.test.ts` |
+| 37 | the chapter-start skip | `routes/generation.chapter-start.test.ts` |
+| 38 | the export fence | `routes/revision-ops.test.ts`, `routes/chapter-audio.test.ts`, `workspace/busy-sentence.test.ts` |
+| 39 | the relabel journal, its groups and its replay | `workspace/chapter-take.journal.test.ts`, `workspace/chapter-take.relabel-groups.test.ts`, `workspace/chapter-take.relabel-replay.test.ts`, `workspace/take-fields.test.ts` |
+| 40 | settle before plan, presence as an OR | `routes/chapters-restructure.test.ts`, `workspace/restructure.test.ts` |
+| 41 | journal before hints, rollback | `routes/chapters-restructure.relabel.test.ts` |
+| 42 | park, one sentence, background retries | `routes/chapters-restructure.park.test.ts` |
+| 43 | pending entries from the plan, the retired rewrite | `routes/chapters-restructure.pending.test.ts`, `workspace/chapter-take.guard.test.ts`, `audio/qa-report.test.ts`, `routes/book-state.reparse-lock.test.ts` |
 
 ### Manual walkthrough (m4a book)
 
@@ -142,7 +163,7 @@ Same book as above. `$f` is the full path of the chapter's live audio file.
 9. Copy a `<slug>.previous.segments.json` into `audio/` for a chapter with no previous audio, then restart the server. Expected: the file is under `audio/.orphaned/`.
 10. Import a portable bundle of the book over itself while chapter 1 has a pending A/B review. Expected: the chapter plays the bundle's take, no `.previous.*` take is left for it, and its pending review is gone.
 
-**On-box timings.** Per the owner's 2026-11-26 comment on #4320, the real commit-span timings and waiter outcomes are owed by Phase 4's register rows (#4324 step 3), not by Phase 2. Phase 2 adds no register row.
+**On-box timings.** Per the owner's 2026-11-26 comment on #4320, the real commit-span timings and waiter outcomes are owed by Phase 4's register rows (#4324 step 3), not by Phase 2. Phase 2 adds no register row; Phase 4 records them in row A142 (Row Q).
 
 ### Phase 3 on-box acceptance
 
@@ -154,15 +175,25 @@ On the GPU box, with a real sidecar and a real M4A book:
 2. Render again and Accept. Expected: the new take stays and the previous take is gone.
 3. Run a scoring pass over the book. Expected: it completes with its per-character commits.
 
+### Phase 4 on-box acceptance
+
+This PR adds one on-box register row for Phase 4 (row A142). The spec's m4a bullet stays in row A140 ([owner decision on #4321, 2026-12-04](https://github.com/dudarenok-maker/Castwright/issues/4321#issuecomment-7402791323)). On the GPU box, with a real sidecar and a real rendered book on NTFS:
+
+1. Time every commit span (render, splice, Accept, Reject and a scoring pass over a book with two characters) as the life of its take journal. Expected: each is well under the waiters' 30 s retry bound.
+2. While an MP3-zip export holds a chapter's live file, and while a slow commit runs, keep the player open and start a render of another chapter. Expected: each waiter waits and succeeds, or the answer is recorded with its log lines.
+3. Exclude a chapter with a live take, a previous take and a pending entry, then a chapter whose only audio is a previous take. Expected: nothing is left at the slug and no `.discard-*` or `.take-journal.*` file remains; the lone previous take is under `audio\.orphaned\`.
+4. Reorder two rendered chapters, merge two, then merge one whose audio another program holds open. Expected: each take is at its new slug and plays; the held one shows the "could not be moved into place" sentence and lands within 60 s of the file being closed.
+5. Press Reject on a pending take while an export runs. Expected: the app refuses with the busy message and `audio\` is unchanged.
+
 ## Still owed by later phases
 
-- **Phase 4 ([#4324](https://github.com/dudarenok-maker/Castwright/issues/4324)):** `dropAllTakes` and `relabelTakes`, the live view, Row Q's timings and Phase 4's own on-box register rows.
+Nothing. Phase 4 ([#4324](https://github.com/dudarenok-maker/Castwright/issues/4324)) shipped every remaining fence; its on-box row is A142.
 
-**On-box acceptance is not owed by Phase 1 or Phase 2,** so neither adds a register row; Phase 3 adds A140 (above). Spec §7 Phase 4 step 3 places Row Q in Phase 4. §8.4 made row Q's OneDrive cells a gate for Phase 2; they were recorded on 2026-11-26 (PR #4724).
+**On-box acceptance is not owed by Phase 1 or Phase 2,** so neither adds a register row; Phase 3 adds A140 and Phase 4 adds A142 (above). Spec §7 Phase 4 step 3 places Row Q in Phase 4. §8.4 made row Q's OneDrive cells a gate for Phase 2; they were recorded on 2026-11-26 (PR #4724).
 
 ## Out of scope
 
-The live view and everything Phase 4 owns above. `docs/BACKLOG.md` is untouched, since these are `bug` issues rather than `type:feature`.
+The on-box register's live-view publication, which the supervise child does after merge. `docs/BACKLOG.md` is untouched, since these are `bug` issues rather than `type:feature`.
 
 ## Ship notes
 
