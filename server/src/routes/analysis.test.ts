@@ -10074,6 +10074,51 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
       expect(r.job.failingPhase).toBeUndefined();
     });
 
+    describe('a skipped chapter keeps the saved sentences only when they are current', () => {
+      const OLD_TWO = 'Old chapter two text from the manuscript before the re-parse, nowhere in this book.';
+      const seed = (state: Record<string, unknown>) => {
+        const book = makeBook('ungrounded-saved', threeChapters(), state);
+        writeFileSync(
+          join(book.bookDir, '.audiobook', 'manuscript-edits.json'),
+          JSON.stringify({ sentences: [...takeOf(1, WORDED[1]), ...takeOf(2, OLD_TWO), ...takeOf(3, WORDED[3])] }),
+        );
+        return book;
+      };
+      const runSkip = (book: Book) =>
+        run(book, { stage2: async (id) => ({ sentences: takeOf(id, id === 2 ? INVENTED : WORDED[id]) }) });
+      const savedTexts = (book: Book, chapterId: number) =>
+        (JSON.parse(readFileSync(manuscriptEditsJsonPath(book.bookDir), 'utf8')) as { sentences: SentenceOutput[] })
+          .sentences.filter((s) => s.chapterId === chapterId)
+          .map((s) => s.text);
+
+      it('control: an unmarked book carries the saved sentences through the persist', async () => {
+        const book = seed({});
+        const r = await runSkip(book);
+        expect(endings(r.events)).toEqual(['result']);
+        expect(r.after.failedChapterErrors?.['2']?.code).toBe('attribution-ungrounded');
+        expect(savedTexts(book, 2)).toEqual([OLD_TWO]);
+      }, 60_000);
+
+      it('edits keyed to an older chapter list (sentencesPredateChapters) are not carried', async () => {
+        const book = seed({ sentencesPredateChapters: true });
+        const r = await runSkip(book);
+        expect(endings(r.events)).toEqual(['result']);
+        expect(r.after.failedChapterErrors?.['2']?.code).toBe('attribution-ungrounded');
+        expect(savedTexts(book, 2)).toEqual([]);
+        expect(savedTexts(book, 3)).toEqual([WORDED[3]]);
+      }, 60_000);
+
+      it('a corrupt edits file ends the run on the persist and is left as it was', async () => {
+        const book = makeBook('ungrounded-corrupt', threeChapters());
+        const corrupt = '{ "sentences": [';
+        writeFileSync(manuscriptEditsJsonPath(book.bookDir), corrupt);
+        const r = await runSkip(book);
+        expect(endings(r.events)).toHaveLength(1);
+        expect(endings(r.events)[0]).toMatch(/^error:/);
+        expect(readFileSync(manuscriptEditsJsonPath(book.bookDir), 'utf8')).toBe(corrupt);
+      }, 60_000);
+    });
+
     it('(b) control: any other Phase-1 failure still halts the run', async () => {
       const book = makeBook('ungrounded-control', threeChapters());
       const r = await run(book, {
