@@ -149,9 +149,12 @@ function mountedPaths(src: string, routerName: string): string[] {
 /** Every `/api/books/{bookId}/cast/design...` or `.../design-voice/...`
     path key under `paths:` (2-space indent) — the same regex-over-text
     technique `describedSetupPaths` uses in openapi-setup-parity.test.ts,
-    scoped to this surface instead of `/api/setup/*`. */
+    scoped to this surface instead of `/api/setup/*`. The trailing `/` after
+    `design-voice` is deliberate: the plain REST `POST .../design-voice` (and
+    promote-voice) live in qwen-voice.ts, a router this SSE parity test does
+    not read, so only the `/stream` sub-path belongs to this surface (#5181). */
 function describedDesignPaths(src: string): string[] {
-  return [...src.matchAll(/^ {2}(\/api\/books\/\{bookId\}\/cast\/(?:design|\{characterId\}\/design-voice)\S*):$/gm)].map(
+  return [...src.matchAll(/^ {2}(\/api\/books\/\{bookId\}\/cast\/(?:design|\{characterId\}\/design-voice\/)\S*):$/gm)].map(
     (m) => m[1],
   );
 }
