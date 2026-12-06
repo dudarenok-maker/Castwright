@@ -231,12 +231,20 @@ export function touchedChapterIds(
     rewrite's report of what moved. Every other touched chapter's entry is dropped. */
 export function pendingMovesAfterRestructure(
   oldChapters: BookStateJson['chapters'],
-  stage: ReadonlyArray<{ from: string; newChapterId: number; prevTakeId: string | null }>,
+  stage: ReadonlyArray<{
+    from: string;
+    newChapterId: number;
+    prevTakeId: string | null;
+    parts?: readonly string[];
+  }>,
 ): Map<number, number> {
   const moves = new Map<number, number>();
   const oldBySlug = new Map(oldChapters.map((c) => [c.slug, c]));
   for (const entry of stage) {
-    if (entry.prevTakeId === null) continue;
+    /* A previous take with no segments sidecar has no take id, but its `previous.*` part is still
+       staged and still moves with the chapter (#3704 R1), so the entry follows it. */
+    const hasPreviousPart = entry.parts?.some((p) => p.startsWith('previous.')) ?? false;
+    if (entry.prevTakeId === null && !hasPreviousPart) continue;
     const old = oldBySlug.get(entry.from);
     if (old) moves.set(old.id, entry.newChapterId);
   }

@@ -1266,6 +1266,13 @@ describe('pendingMovesAfterRestructure (#3704, R6-9)', () => {
   it('does not map a stage source with no previous take', () => {
     expect(pendingMovesAfterRestructure(old as never, stage).has(4)).toBe(false);
   });
+  it('maps a stage source with a previous part but no previous take id (sidecar-less take)', () => {
+    const moves = pendingMovesAfterRestructure(old as never, [
+      { from: '04-d', newChapterId: 3, prevTakeId: null, parts: ['previous.mp3'] },
+      { from: '05-e', newChapterId: 4, prevTakeId: null, parts: ['mp3'] },
+    ]);
+    expect([...moves]).toEqual([[4, 3]]);
+  });
   it('maps nothing for an empty plan or an unknown source slug', () => {
     expect(pendingMovesAfterRestructure(old as never, []).size).toBe(0);
     expect(pendingMovesAfterRestructure(old as never, [{ from: '09-z', newChapterId: 1, prevTakeId: 'p' }]).size).toBe(0);
