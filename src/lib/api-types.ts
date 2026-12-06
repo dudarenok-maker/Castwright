@@ -680,8 +680,9 @@ export interface paths {
          *     chapter's takes, their sidecars, the take fields in state.json
          *     and the pending A/B entry are dropped (a previous take that is
          *     the only copy is quarantined under `audio/.orphaned/`); when it
-         *     becomes false the chapter is eligible for analysis-subset +
-         *     audio generation again.
+         *     becomes false a drop the chapter still owes (an exclude whose
+         *     record step failed) is finished first, then the chapter is
+         *     eligible for analysis-subset + audio generation again.
          */
         post: operations["setChapterExcluded"];
         delete?: never;
@@ -9384,7 +9385,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Body `{ error, code: book_busy }` is a curated sentence naming what is running; stop it or wait for it to finish. Nothing was written in either case and no audio was deleted. An exclude (`excluded: true`) is refused while ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book (#3774). An include (`excluded: false`) is refused only while an ANALYSIS job (main or subset, live or still stopping) is registered (#3436), because it rewrites the chapter hints that run reads; any other job kind still lets an include through. Also, on an exclude only, `{ error: take_repair_pending, code: take_repair_pending, message }` (#4324): some of the chapter's audio files could not be moved into place. `message` is a fixed, path-free sentence; close any program using the book's folder, check free disk space and the folder's permissions, and retry. */
+            /** @description Body `{ error, code: book_busy }` is a curated sentence naming what is running; stop it or wait for it to finish. Nothing was written in either case and no audio was deleted. An exclude (`excluded: true`) is refused while ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book (#3774). An include (`excluded: false`) is refused only while an ANALYSIS job (main or subset, live or still stopping) is registered (#3436), because it rewrites the chapter hints that run reads; any other job kind still lets an include through. Also, on an exclude or an include (which first finishes a drop journal the chapter still owes), `{ error: take_repair_pending, code: take_repair_pending, message }` (#4324): some of the chapter's audio files could not be moved into place. `message` is a fixed, path-free sentence; close any program using the book's folder, check free disk space and the folder's permissions, and retry. */
             409: {
                 headers: {
                     [name: string]: unknown;

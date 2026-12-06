@@ -1143,6 +1143,42 @@ describe('book-state router — POST /chapters/:chapterId/exclude', () => {
       expect(existsSync(join(audioRoot(), `${SLUG}.m4a`))).toBe(true);
     });
 
+    it('an include settles a drop journal left at installed, so a later replay cannot re-exclude the chapter', async () => {
+      seedTake({});
+      const JID = 'jjjjjjjjjjjjjjjj';
+      const journalName = `${SLUG}.take-journal.${JID}.json`;
+      /* An exclude whose journal advance failed: the chapter is excluded and the
+         drop journal is still at `installed`. */
+      writeFileSync(
+        join(audioRoot(), journalName),
+        JSON.stringify({
+          op: 'drop',
+          jid: JID,
+          phase: 'installed',
+          chapter: { id: 1, slug: SLUG, uuid: 'uuid-1' },
+          eventFolder: `2026-03-03-${JID}`,
+          onlyCopy: false,
+          parts: { live: [], previous: [] },
+          lost: [],
+        }),
+      );
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const res = await request(app)
+        .post(`/api/books/${bookId}/chapters/1/exclude`)
+        .send({ excluded: false });
+
+      expect(res.status).toBe(200);
+      expect(res.body.excluded).toBe(false);
+      expect(existsSync(join(audioRoot(), journalName))).toBe(false);
+      /* The render's chapter-start replay finds nothing left to roll forward. */
+      const bookOp = await import('../workspace/book-op-lock.js');
+      const { reconcileSlug } = await import('../workspace/chapter-take.js');
+      const out = await bookOp.withBookOp(bookId, (handle) => reconcileSlug(handle, SLUG));
+      expect(out).not.toBe(bookOp.BOOK_GONE);
+      expect(readChapter().excluded).toBeUndefined();
+    });
+
     it('answers a failed state.json write with the curated 500 sentence and no path', async () => {
       seedTake(liveTake());
       takeFaults.excludeWrite = Object.assign(

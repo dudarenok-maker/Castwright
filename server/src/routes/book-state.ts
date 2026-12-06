@@ -127,7 +127,7 @@ import {
   livePartPath,
   reconcileBook,
 } from '../workspace/chapter-take.js';
-import { takeEntryRefusalOf } from './take-entry-refusal.js';
+import { reconcileBookForEntry, reconcileSlugForEntry, takeEntryRefusalOf } from './take-entry-refusal.js';
 import {
   putManuscript,
   getManuscript,
@@ -2479,6 +2479,22 @@ bookStateRouter.post(
           if (!fresh) return { status: 404, body: { error: 'Chapter not found.' } };
           updated = fresh;
         } else {
+          /* #4324 — a drop journal the slug still owes (an exclude whose record
+             step failed) rolls forward and writes `excluded: true`; it settles
+             BEFORE this include, or its replay at the next render, fsck or
+             Accept would re-exclude the chapter. Replay only: no migration. */
+          try {
+            await reconcileBookForEntry(book, current.slug);
+            await reconcileSlugForEntry(book, current.slug, { migrate: false });
+          } catch (err) {
+            const { status, sentence } = takeEntryRefusalOf(err);
+            return status === 409
+              ? {
+                  status,
+                  body: { error: 'take_repair_pending', code: 'take_repair_pending', message: sentence },
+                }
+              : { status, body: { error: sentence } };
+          }
           /* #3700 — the toggle is applied to a fresh read inside the state-json
              lock, not the resolve-time snapshot, so a sibling render's stamp
              isn't reverted. */
