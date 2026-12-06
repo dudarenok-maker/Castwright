@@ -140,11 +140,20 @@ describe('book-state router — emptiedChapterIds on manuscript save (#5319)', (
   });
 
   it('(f) the mark does not make the client revision stale', async () => {
-    await emptyChapter3();
+    // A client never carries the mark, so no write can be refused over it;
+    // what a revision field would break is the token a save hands back: it is
+    // computed from the saved patch (no mark), a GET from the file (marked).
+    const saved = await put({ sentences: withoutChapter3 });
+    expect(saved.status).toBe(200);
     expect(readEdits().emptiedChapterIds).toEqual([3]);
     const getRes = await request(app).get(`/api/books/${bookId}/state`);
     expect(getRes.status).toBe(200);
-    const res = await put({ sentences: withoutChapter3 }, getRes.body.sliceRevisions.manuscript);
+    expect(getRes.body.sliceRevisions.manuscript).toEqual(saved.body.revision);
+    // Echoing that token with a changed list is accepted.
+    const edited = withoutChapter3.map((s) =>
+      s.chapterId === 1 && s.id === 1 ? { ...s, text: 'Rewritten.' } : s,
+    );
+    const res = await put({ sentences: edited }, saved.body.revision);
     expect(res.body.code).not.toBe('stale_revision');
     expect(res.status).toBe(200);
   });
