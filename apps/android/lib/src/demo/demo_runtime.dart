@@ -69,8 +69,8 @@ Future<CompanionRuntime> buildDemoRuntime({
 
   // Seed ONLY downloaded books into Drift. A not-downloaded book lives solely in
   // the manifest — so online it shows "Not downloaded", and it is correctly
-  // ABSENT from the offline shelf (`loadLocalLibrary` returns every `books` row,
-  // so seeding its metadata would wrongly surface it — and with an empty title).
+  // ABSENT from the offline shelf (`loadLocalLibrary` lists only books with a
+  // downloaded chapter, and seeding its metadata would add an empty-titled row).
   for (final b in demoBooks) {
     if (!b.downloaded) continue;
     await library.upsertBookMeta(

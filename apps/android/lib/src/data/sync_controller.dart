@@ -160,12 +160,20 @@ class SyncController {
     }
   }
 
-  /// Build the library from the LOCAL drift store only (offline) — all books
-  /// present on disk, marked downloaded.
+  /// Build the library from the LOCAL drift store only (offline) — only books
+  /// with at least one downloaded chapter (a non-empty fingerprint, the same
+  /// test [loadLibrary] uses), marked downloaded. A book whose metadata was
+  /// indexed but never downloaded, or whose audio was all auto-deleted, has
+  /// nothing to play offline and is left off the shelf (#5348).
   Future<List<LibraryBook>> loadLocalLibrary() async {
     final books = await _library.listBooks();
-    return [
-      for (final b in books)
+    final result = <LibraryBook>[];
+    for (final b in books) {
+      final hasAudio = (await _library.chapterFingerprints(b.bookId))
+          .values
+          .any((fp) => fp.isNotEmpty);
+      if (!hasAudio) continue;
+      result.add(
         LibraryBook(
           bookId: b.bookId,
           title: b.title,
@@ -174,7 +182,9 @@ class SyncController {
           seriesPosition: b.seriesPosition?.toDouble(),
           downloadState: BookDownloadState.downloaded,
         ),
-    ];
+      );
+    }
+    return result;
   }
 
   /// True once the book has at least one downloaded chapter on disk.
