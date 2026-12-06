@@ -303,6 +303,26 @@ describe('the restructure journals its audio relabel (#4324)', () => {
     expect(after['02-chapter-2.previous.mp3']).toBe('previous-01-chapter-1');
   });
 
+  it('(d2) a second restructure on disjoint slugs rolls a stuck relabel journal forward first, never stranding it', async () => {
+    hooks.crashAtStateLanded = true;
+    const first = await post('reorder', { order: [2, 1, 3, 4, 5] });
+    expect(first.status).toBe(500);
+    const jid1 = readState().relabelJid;
+    expect(journalFiles()).toHaveLength(1);
+    expect(existsSync(join(audioRoot, '01-chapter-1.mp3'))).toBe(true);
+
+    /* Slugs 04 and 05 are disjoint from the stuck journal's 01 and 02. */
+    const second = await post('reorder', { order: [1, 2, 3, 5, 4] });
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    expect(readState().relabelJid).not.toBe(jid1);
+    expect(journalFiles()).toEqual([]);
+    const after = listing();
+    expect(after['01-chapter-1.mp3']).toBe('audio-02-chapter-2');
+    expect(after['02-chapter-2.mp3']).toBe('audio-01-chapter-1');
+    expect(after['04-chapter-4.mp3']).toBe('audio-05-chapter-5');
+    expect(after['05-chapter-5.mp3']).toBe('audio-04-chapter-4');
+  });
+
   it('(e) no journal is written when the operation moves no audio', async () => {
     /* Excluding a chapter changes no slug: nothing to stage, drop or clear. */
     const res = await post('exclude', { chapterIds: [3], excluded: true });

@@ -584,7 +584,7 @@ async function settleRestructureSlugs(
   const planSlugs = [...new Set([...plan.from, ...plan.to, ...plan.drop, ...plan.clearStalePrevious])].sort();
   const dropSlugs = new Set(plan.drop);
   try {
-    await reconcileBook(book, await listTakeJournals(book), { touches: planSlugs });
+    await reconcileBook(book, await listTakeJournals(book), { touches: 'book-wide' });
   } catch (err) {
     console.warn('[chapters-restructure] the book journals could not be settled:', err);
     throw takeEntryRefusalOf(err);
