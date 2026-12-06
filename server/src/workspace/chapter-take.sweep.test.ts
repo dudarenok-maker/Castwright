@@ -197,6 +197,8 @@ const sweep = (book: Seeded, slug = SLUG) =>
 const reconcileBook = (book: Seeded, touches: readonly string[] | 'book-wide' = 'book-wide') =>
   inSpan(book, async (h) => take.reconcileBook(h, await take.listTakeJournals(h), { touches }));
 
+const without = (all: Record<string, string>, name: string): Record<string, string> =>
+  Object.fromEntries(Object.entries(all).filter(([k]) => k !== name));
 const fsError = (code: string): Error => Object.assign(new Error(`injected ${code}`), { code });
 
 function writeRealMp3(path: string, sec: number): void {
@@ -590,7 +592,7 @@ describe('reconcileBook', () => {
       unreadable: [],
     });
 
-  it('leaves a valid relabel journal and its temp file untouched (its replay is a later step)', async () => {
+  it('rolls back a valid relabel journal whose state never landed, and leaves its temp file', async () => {
     const book = seedBook();
     put(book, `${SLUG}.relabel-${JID}-0.mp3`);
     writeFileSync(join(book.audio, BOOK_JOURNAL), validRelabel());
@@ -598,7 +600,8 @@ describe('reconcileBook', () => {
 
     await reconcileBook(book);
 
-    expect(files(book)).toEqual(before);
+    expect(has(book, BOOK_JOURNAL)).toBe(false);
+    expect(files(book)).toEqual(without(before, BOOK_JOURNAL));
   });
 
   it.each([
@@ -612,7 +615,7 @@ describe('reconcileBook', () => {
 
     await reconcileBook(book, [slug]);
 
-    expect(console.warn).toHaveBeenCalledWith(`[take] book journal ${JID} has no replay yet`);
+    expect(has(book, BOOK_JOURNAL)).toBe(false);
   });
 
   it('a valid relabel journal is out of scope for a slug it does not list', async () => {
@@ -621,7 +624,7 @@ describe('reconcileBook', () => {
 
     await reconcileBook(book, [OTHER]);
 
-    expect(console.warn).not.toHaveBeenCalled();
+    expect(has(book, BOOK_JOURNAL)).toBe(true);
   });
 
   it('a book journal that cannot be read throws and stays where it is', async () => {

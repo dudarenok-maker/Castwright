@@ -25,7 +25,7 @@
    `revisions-store.ts`. */
 
 import { spawn } from 'node:child_process';
-import { mkdir, open, readFile, readdir, stat, unlink } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import {
@@ -56,7 +56,8 @@ import {
 } from './book-op-lock.js';
 import { updateStateAtDir } from './book-state-update.js';
 import { FS_FAILURE_REQUEST_ERROR, requestFailureMessageFs } from './file-lock.js';
-import { audioDir } from './paths.js';
+import { removeManuscriptHints } from './manuscript-hints.js';
+import { audioDir, manuscriptHintsJsonPath } from './paths.js';
 import {
   commitRevisionOp,
   dropPendingForChapter,
@@ -4708,8 +4709,53 @@ export async function reconcileBook(
   const attempted = (await readBookJournals(handle, listing)).filter((journal) =>
     bookJournalInScope(journal.slugs, opts.touches),
   );
-  /* TODO(#4324): replay each relabel journal here. */
-  for (const journal of attempted) console.warn(`[take] book journal ${journal.jid} has no replay yet`);
+  for (const { journal } of attempted) await replayRelabel(handle, journal);
+}
+
+/* Put `manuscript-hints.json` back to what the journal recorded: the prior text
+   verbatim (tmp + rename, so a crash leaves the old or the new file whole), or
+   no file when none existed. Idempotent. No lock of its own: the restructure's
+   own hints write takes none either, and this is the same write. */
+async function restoreHintsPrior(bookDir: string, prior: NonNullable<RelabelJournal['hintsPrior']>): Promise<void> {
+  if (!prior.existed) return removeManuscriptHints(bookDir);
+  const path = manuscriptHintsJsonPath(bookDir);
+  await mkdir(dirname(path), { recursive: true });
+  const tmp = `${path}.rollback-${process.pid}-${Date.now()}`;
+  try {
+    await writeFile(tmp, prior.content, { encoding: 'utf8', flush: true });
+    await renameWithRetry(tmp, path);
+  } catch (err) {
+    await unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
+/* One attempted relabel journal. Did `state.json` land? A cursor past `planned`
+   says yes. At `planned` (a crash between the state write and the cursor write)
+   it landed exactly when `state.json`'s `relabelJid` is this journal's `jid`
+   (R6-5): never a chapter-map comparison, which a later writer can change. If it
+   did not land, the window held only the journal and the hints: restore the
+   hints, then unlink the journal (last, so a crash re-runs the rollback).
+   Otherwise advance `planned` to `state-landed` and roll forward. Errors
+   propagate, and a move step stays a move step (`classifyReplayFailure`). */
+async function replayRelabel(handle: AnyBookHandle, journal: RelabelJournal): Promise<void> {
+  const root = audioDir(handle.bookDir);
+  let current = journal;
+  if (current.cursor === 'planned') {
+    const state = await readBookStateOrThrow(handle.bookDir);
+    if (state?.relabelJid !== current.jid) {
+      if (current.hintsPrior) await restoreHintsPrior(handle.bookDir, current.hintsPrior);
+      await unlinkTakeJournal(handle, bookJournalPath(root, current.jid));
+      return;
+    }
+    current = { ...current, cursor: 'state-landed' };
+    await writeRelabelJournal(root, current);
+  }
+  const { unreadable } = await runRelabelForward(handle, current);
+  /* `lost` is logged by `cleanup`. */
+  for (const { slug, part } of unreadable) {
+    console.warn(`[take] relabel ${current.jid}: ${slug}.${part} could not be read`);
+  }
 }
 
 /* ------------------------------------------------------------------ *
