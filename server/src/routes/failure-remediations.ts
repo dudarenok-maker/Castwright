@@ -165,10 +165,10 @@ export const FAILURE_REMEDIATIONS = {
   'attribution-ungrounded': {
     /* #5145 — the model returned sentences that are not in the chapter at all
        (seen on a one-line chapter), so the take was thrown away rather than
-       saved; whatever the chapter had before is untouched. */
+       saved. The sentence must hold on a first analysis too, where the chapter
+       had nothing before (#5197). */
     userMessage:
-      "The analysis returned text that is not in this chapter, so it was not saved. Whatever the chapter " +
-      'had before is unchanged.',
+      'The analysis returned text that is not in this chapter, so it was not saved, and nothing for this chapter was changed.',
     remediation:
       'Click Retry on this chapter. If it happens again, try a different or larger analyzer model, and ' +
       "check that the chapter's text came through the upload correctly.",

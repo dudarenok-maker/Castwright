@@ -2048,13 +2048,20 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
       }
       /* Plan 287 decision C — say why the chapter produced no audio. A `[]` take
          that reaches here has a failure record: attribution ran and found no
-         lines. No own key at all is the incomplete-cache case. */
+         lines. No own key at all is the incomplete-cache case, except (#5197,
+         owner decision) when the record says the analysis was ungrounded: then
+         name that cause and what to do about it. */
+      const ungrounded =
+        !Object.hasOwn(analysis.chapters, chapter.id) &&
+        analysis.failedChapterErrors?.[String(chapter.id)]?.code === 'attribution-ungrounded';
       broadcast(job, {
         type: 'chapter_failed',
         chapterId: chapter.id,
-        errorReason: Object.hasOwn(analysis.chapters, chapter.id)
-          ? 'Speaker attribution found no lines in this chapter. Re-analyse it, or exclude it.'
-          : 'No sentences available for this chapter — analysis cache is incomplete.',
+        errorReason: ungrounded
+          ? "This chapter's analysis was not saved because the model returned text that is not in the chapter. Re-analyse it, or exclude it."
+          : Object.hasOwn(analysis.chapters, chapter.id)
+            ? 'Speaker attribution found no lines in this chapter. Re-analyse it, or exclude it.'
+            : 'No sentences available for this chapter — analysis cache is incomplete.',
       });
       return;
     }
