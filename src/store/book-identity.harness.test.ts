@@ -84,6 +84,8 @@ import { qaRepairRunnerMiddleware } from './qa-repair-runner-middleware';
 import { qaRepairActions } from './qa-repair-slice';
 import { spliceRunnerMiddleware } from './splice-runner-middleware';
 import { spliceActions } from './splice-slice';
+import { analysisStreamMiddleware } from './analysis-stream-middleware';
+import { analysisActions, type AnalysisStreamSnapshot } from './analysis-slice';
 import type { Stage } from '../lib/types';
 
 /* ── The api seam ─────────────────────────────────────────────────────────
@@ -1335,6 +1337,32 @@ const merged = (h: H) => {
 
 type LiveOpts = { onCastUpdate: (u: unknown) => void };
 
+/* A running snapshot for `book` and its first tick: the tick is what makes the
+   analysis-stream middleware open its own stream. */
+const tickRun = (h: H, book: string, run: Partial<AnalysisStreamSnapshot> = {}) =>
+  act(() => {
+    h.store.dispatch(
+      analysisActions.setActiveStream({
+        bookId: book,
+        manuscriptId: manuscriptIdOf(book),
+        phaseId: 0,
+        phaseLabel: 'Detecting characters',
+        phaseProgress: 0,
+        remainingMs: null,
+        lastTickAt: 1,
+        state: 'running',
+        ...run,
+      }),
+    );
+    h.store.dispatch(
+      analysisActions.applyAnalysisSnapshotTick({
+        manuscriptId: manuscriptIdOf(book),
+        phaseId: 0,
+        lastTickAt: 2,
+      }),
+    );
+  });
+
 function HostedGeneration({ book }: { book: string }) {
   const ttsLifecycle = useTtsLifecycle();
   const context = {
@@ -1435,6 +1463,55 @@ const routeRows: Row[] = [
       return () => frame(() => onCastUpdate({ characters: liveWren(book) }));
     },
     lands: (h) => expect(row(h, 'wren').name).toBe('Live Wren'),
+  },
+  {
+    writer: '[middleware] store/analysis-stream-middleware.ts main run live roster (cast)',
+    stage: analysing,
+    middleware: () => [analysisStreamMiddleware],
+    start: async (h, book) => {
+      const opened = capture<LiveOpts>('analyseManuscript', (args) => args[1] as LiveOpts, never());
+      tickRun(h, book);
+      const { onCastUpdate } = await opened();
+      return () => frame(() => onCastUpdate({ characters: liveWren(book) }));
+    },
+    lands: (h) => expect(row(h, 'wren').name).toBe('Live Wren'),
+  },
+  {
+    writer: '[middleware] store/analysis-stream-middleware.ts chapter Retry live roster (cast)',
+    stage: analysing,
+    middleware: () => [analysisStreamMiddleware],
+    start: async (h, book) => {
+      const opened = capture<LiveOpts>(
+        'runAnalysisForChapters',
+        (args) => args[2] as LiveOpts,
+        never(),
+      );
+      tickRun(h, book, { kind: 'subset', subsetChapterIds: [1] });
+      const { onCastUpdate } = await opened();
+      return () => frame(() => onCastUpdate({ characters: liveWren(book) }));
+    },
+    lands: (h) => expect(row(h, 'wren').name).toBe('Live Wren'),
+  },
+  {
+    /* Generate's Include / Re-analyse feed the name-only preview of the subset
+       run, so a row the frame omits (here `narrator`) must survive. */
+    writer: '[middleware] store/analysis-stream-middleware.ts Include / Re-analyse live roster (cast)',
+    stage: analysing,
+    middleware: () => [analysisStreamMiddleware],
+    start: async (h, book) => {
+      const opened = capture<LiveOpts>(
+        'runAnalysisForChapters',
+        (args) => args[2] as LiveOpts,
+        never(),
+      );
+      tickRun(h, book, { kind: 'subset', subsetChapterIds: [1], subsetOrigin: 'include' });
+      const { onCastUpdate } = await opened();
+      return () => frame(() => onCastUpdate({ characters: liveWren(book) }));
+    },
+    lands: (h) => {
+      expect(row(h, 'wren').name).toBe('Live Wren');
+      expect(row(h, 'narrator')).toBeDefined();
+    },
   },
   {
     writer: '[view] routes/index.tsx AnalysingRoute onComplete (cast + chapters + manuscript)',

@@ -96,6 +96,9 @@ class _PlayerPaneState extends State<PlayerPane> {
       // DELTA 2 — self-activate (idempotent) so a directly-constructed pane
       // (compact host, or a widget test) still opens its book; activateBook
       // owns ensureDetail/pull-resume/markPlayed/openBook-or-switchBook.
+      // A pane also mounts with no user action (rotating or unfolding across
+      // the two-pane breakpoint), so the loaded book is left alone here: its
+      // release is the library's selection (#5110).
       if (rt.player.currentBookId != bookId) {
         await rt.activateBook(bookId, title: widget.title);
       }
@@ -145,6 +148,13 @@ class _PlayerPaneState extends State<PlayerPane> {
           ..showSnackBar(const SnackBar(
               content: Text('Download this chapter to play it')));
       }));
+      // A release in place (re-select, chapter tap, seek) clears the ticks in
+      // the database; re-read them so the list does not keep showing them.
+      _subs.add(rt.library.bookReleased.listen((id) async {
+        if (id != bookId) return;
+        final ticks = await rt.library.finishedChapterUuids(bookId);
+        if (mounted) setState(() => _finished = ticks);
+      }));
       // Tick a chapter to "done" the moment it finishes, no reopen needed.
       _subs.add(rt.player.chapterCompletedStream.listen((uuid) {
         if (mounted) setState(() => _finished = {..._finished, uuid});
@@ -182,7 +192,15 @@ class _PlayerPaneState extends State<PlayerPane> {
   }
 
   Future<void> _playChapter(String uuid) async {
-    await widget.runtime!.player.playChapter(uuid);
+    final rt = widget.runtime!;
+    // The pane is already open (no new _prepare) and a one-chapter book emits
+    // no backward replay signal, so a tap on a finished book releases it here.
+    // Only when the player still holds this pane's book: playChapter does
+    // nothing for a chapter of another book (Android Auto may have moved on).
+    if (rt.player.currentBookId == widget.bookId) {
+      await releaseBookIfFinished(rt.library, rt.api, widget.bookId!);
+    }
+    await rt.player.playChapter(uuid);
     // _playing follows playingStream; no optimistic flip.
     _ensureCurrentPeaks();
   }

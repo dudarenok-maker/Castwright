@@ -297,16 +297,11 @@ void main() {
     });
 
     test(
-        'bookReplayedStream for a SAME-DEVICE-finished book (hidden=true, finished=false) clears both and POSTs finished:false',
+        'bookReplayedStream for a SAME-DEVICE-finished book (hidden=true, finished=true) clears both and POSTs finished:false',
         () async {
-      // Regression: markBookFinished sets hidden=true but NOT books.finished.
-      // The old gate read books.finished only → suppressed the un-finish silently
-      // and did not self-heal. This test seeds via markBookFinished (the local
-      // path) and asserts the listener fires correctly.
-      //
-      // With the OLD gate (finished-only): isBookFinished returns false
-      // (finished=false, hidden=true) → listener returns early → no clear, no POST.
-      // With the NEW gate (finished||hidden): isBookFinished returns true → fires.
+      // A book finished on THIS device (markBookFinished: every chapter ticked,
+      // hidden=true, books.finished=true) is released by the replay listener:
+      // both flags clear and finished:false is POSTed (#5110).
       //
       // ── Arrange ────────────────────────────────────────────────────────────
       final db = LibraryDatabase(NativeDatabase.memory());
@@ -334,16 +329,15 @@ void main() {
           urlSuffix: 'audio.mp3');
 
       // Seed via the LOCAL finish path — this is what the auto-finish wires do
-      // on THIS device BEFORE any server pull. books.finished stays false;
-      // books.hidden becomes true.
+      // on THIS device BEFORE any server pull.
       await library.markBookFinished('b1');
       final bBefore = (await library.listBooks()).single;
       expect(bBefore.hidden, isTrue,
           reason: 'sanity: markBookFinished sets hidden=true');
-      expect(bBefore.finished, isFalse,
-          reason: 'sanity: markBookFinished does NOT set finished');
+      expect(bBefore.finished, isTrue,
+          reason: 'sanity: markBookFinished also sets finished (#5110)');
       expect(await library.isBookFinished('b1'), isTrue,
-          reason: 'sanity: isBookFinished must see hidden as finished state');
+          reason: 'sanity: isBookFinished must see the local finish');
 
       final playlist = [
         const PlayableChapter(uuid: 'u1', path: '/b1/u1/audio.mp3'),

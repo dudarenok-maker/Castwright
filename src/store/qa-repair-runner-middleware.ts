@@ -4,6 +4,9 @@ import { qaRepairActions, type QaRepairRequest } from './qa-repair-slice';
 import { chaptersActions } from './chapters-slice';
 import { notificationsActions } from './notifications-slice';
 import { selectHoldsChapterRows } from './loaded-book-slice';
+import { refreshChapterAfterPendingTake } from './chapter-take-refresh';
+import { isTakeDetailsPending } from '../lib/take-details-pending';
+import type { AppDispatch } from './index';
 
 /* Plan 179 — drives a per-chapter audio-QA scan-and-repair in the background,
    so the run survives the Listen row that started it unmounting. Same shape as
@@ -28,7 +31,7 @@ export function qaRepairRunnerMiddleware(): Middleware {
 }
 
 async function runRepair(mw: MiddlewareAPI, req: QaRepairRequest): Promise<void> {
-  const dispatch = mw.dispatch;
+  const dispatch = mw.dispatch as AppDispatch;
   const { bookId, chapterId } = req;
   const toastKey = `qa-repair-${bookId}-${chapterId}`;
 
@@ -42,6 +45,7 @@ async function runRepair(mw: MiddlewareAPI, req: QaRepairRequest): Promise<void>
 
   let repairedCount = 0;
   let failure: string | null = null;
+  let takePending: string | null = null;
 
   /* Minor (GATE 2 report-C) — an unexpected throw out of streamQaRepair or
      an onTick handler used to reject this promise straight past the
@@ -96,12 +100,19 @@ async function runRepair(mw: MiddlewareAPI, req: QaRepairRequest): Promise<void>
               chaptersActions.markChapterAudioUpdated({
                 chapterId,
                 durationSec: ev.durationSec,
-                renderedAt: String(Date.now()),
+                renderedAt: new Date().toISOString(),
               }),
             );
           }
         } else if (ev.type === 'chapter_failed') {
-          failure = ev.errorReason;
+          if (isTakeDetailsPending(ev)) {
+            /* #5034 — the new take is live and only its details are owed. The
+               frame carries no duration; the thunk reads it from disk. */
+            takePending = ev.errorReason;
+            void dispatch(refreshChapterAfterPendingTake(bookId, chapterId));
+          } else {
+            failure = ev.errorReason;
+          }
         }
       },
     });
@@ -111,15 +122,16 @@ async function runRepair(mw: MiddlewareAPI, req: QaRepairRequest): Promise<void>
 
   dispatch(notificationsActions.dismissByKey(toastKey));
   dispatch(qaRepairActions.finish(req));
+  const summary = failure
+    ? `Chapter ${chapterId} repair failed — ${failure}`
+    : repairedCount > 0
+      ? `Chapter ${chapterId}: re-recorded ${repairedCount} line${repairedCount === 1 ? '' : 's'}.`
+      : `Chapter ${chapterId}: nothing needed re-recording.`;
   dispatch(
-    notificationsActions.pushToast({
-      kind: failure ? 'error' : 'info',
-      message: failure
-        ? `Chapter ${chapterId} repair failed — ${failure}`
-        : repairedCount > 0
-          ? `Chapter ${chapterId}: re-recorded ${repairedCount} line${repairedCount === 1 ? '' : 's'}.`
-          : `Chapter ${chapterId}: nothing needed re-recording.`,
-      dedupeKey: `${toastKey}-done`,
-    }),
+    notificationsActions.pushToast(
+      takePending !== null
+        ? { kind: 'info', message: takePending, dedupeKey: `${toastKey}-done` }
+        : { kind: failure ? 'error' : 'info', message: summary, dedupeKey: `${toastKey}-done` },
+    ),
   );
 }
