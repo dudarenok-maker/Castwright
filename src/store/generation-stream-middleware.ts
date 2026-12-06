@@ -100,28 +100,36 @@ async function openPreview(
        the NEW book's empty cache below and drop the preview (OD29) wrongly. */
     if (r === 'skipped' || activeBookId(getState()) !== p.bookId) return;
     if (r === 'ok') {
+      /* The state after the refetch's awaits: the flag may have been cleared by the player
+         middleware while the poll applied, so `p.completed` (taken before) can be stale. */
+      const now = getState().ui.previewRegen;
+      const done = isThisPreview(getState()) ? now?.completed : p.completed;
+      const owed = done?.owedEntryId;
       /* OD30 — matched by chapter alone, deliberately: any entry for the
-         preview's chapter is the preview's player. */
-      const entry = selectActivePending(getState()).find((e) => e.chapterId === p.chapterId);
+         preview's chapter is the preview's player. #5034 -- except a details-pending preview, which
+         names its owed entry (`owedEntryId`) and is matched by that id alone: an older undecided entry
+         for the chapter is not it (an older server sends no id, so such a preview matches nothing and
+         is kept, ruling (b)). */
+      const entry = selectActivePending(getState()).find((e) =>
+        done?.owedEntryId ? e.id === owed : done?.detailsPending ? false : e.chapterId === p.chapterId,
+      );
       if (entry) {
         /* A1 (pass 4) — the refetch awaited: never replace a player the user
            opened meanwhile. `completed` stays set; the next arrival re-opens
            it. (The active book was re-checked just above.) */
         if (getState().ui.openRevision !== null) return;
-        /* #5034 -- the entry now exists: from here on its absence means resolved elsewhere. Only the
-           OWED entry counts: one the book already held at the frame (or an unknown set) leaves the flag. */
-        const cur = getState().ui.previewRegen;
-        const heldAtFrame = cur?.completed?.heldEntryIds;
-        if (cur?.completed?.detailsPending && heldAtFrame && !heldAtFrame.includes(entry.id) && isThisPreview(getState())) {
-          dispatch(uiActions.setPreviewRegen({ ...cur, completed: { ...cur.completed, detailsPending: undefined, heldEntryIds: undefined } }));
+        /* #5034 -- the owed entry now exists: from here on its absence means resolved elsewhere. */
+        if (now?.completed?.detailsPending && isThisPreview(getState())) {
+          dispatch(uiActions.setPreviewRegen({ ...now, completed: { ...now.completed, detailsPending: undefined } }));
         }
         dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: entry.id, chapterId: entry.chapterId }));
         return;
       }
       /* #5034 -- a take_details_pending end never wrote the entry (the record step failed and the
          one replay is best-effort), so no entry is the expected case, not "resolved elsewhere":
-         keep the preview and `completed` set; the next arrival looks again. */
-      if (p.completed?.detailsPending) return;
+         keep the preview and `completed` set; the next arrival looks again. Once the owed entry was
+         seen the flag is cleared, so its absence now falls through to OD29's drop. */
+      if (done?.detailsPending) return;
       if (isThisPreview(getState())) {
         /* OD29 — the server recorded an entry and no longer has it: resolved
            elsewhere (another tab, or a newer render dropped it). Never a stub:
@@ -294,7 +302,7 @@ export function generationStreamMiddleware(getRunner: () => StreamRunner): Middl
          completed, for ANY book. `mine` is "this is the preview's own
          chapter"; `onBook` is "the user is currently on that book". */
       if (previewChapterComplete.match(action)) {
-        const { bookId, chapterId, reviewOutcome, detailsPending } = action.payload;
+        const { bookId, chapterId, reviewOutcome, detailsPending, owedEntryId } = action.payload;
         const afterTick = store.getState() as StreamableRootState;
         const onBook = activeBookId(afterTick) === bookId;
         const preview = afterTick.ui.previewRegen;
@@ -309,22 +317,11 @@ export function generationStreamMiddleware(getRunner: () => StreamRunner): Middl
              book or elsewhere. `stubFallback` matters only for a 'recorded'
              completion whose refetch fails twice: true only when seen on its
              own book (OD23). */
-          /* #5034 -- remember which entries the cache already holds for this chapter: only a NEW one is the
-             entry the details-pending end owes (revision-player-middleware clears the flag on it). Off book
-             the active cache is another book's, so the book's own revisions are read for it below; until
-             that lands `heldEntryIds` is unset, which clears nothing. */
-          const heldEntryIds = detailsPending && onBook
-            ? selectActivePending(afterTick).filter((e) => e.chapterId === chapterId).map((e) => e.id)
-            : undefined;
-          dispatch(uiActions.setPreviewRegen({ ...preview!, completed: { reviewOutcome, stubFallback: onBook, ...(detailsPending ? { detailsPending: true, ...(heldEntryIds ? { heldEntryIds } : {}) } : {}) } }));
-          if (detailsPending && !onBook) {
-            void api.pollRevisions({ bookId }).then((res) => {
-              const cur = store.getState().ui.previewRegen;
-              if (!cur?.completed?.detailsPending || cur.completed.heldEntryIds || cur.bookId !== bookId || cur.previewChapterId !== chapterId) return;
-              const held = (res.pending ?? []).filter((e) => e.chapterId === chapterId).map((e) => e.id);
-              dispatch(uiActions.setPreviewRegen({ ...cur, completed: { ...cur.completed, heldEntryIds: held } }));
-            }).catch(() => { /* heldEntryIds stays unset: the preview keeps waiting */ });
-          }
+          /* #5034 -- a details-pending end waits for exactly the entry the frame named (`owedEntryId`):
+             revision-player-middleware clears the flag when the active cache holds it, and openPreview
+             opens only it. Nothing is read at the frame: the entry may already exist (the replay or the
+             commit recorded it before the frame), and it is found whenever the book's cache next has it. */
+          dispatch(uiActions.setPreviewRegen({ ...preview!, completed: { reviewOutcome, stubFallback: onBook, ...(detailsPending ? { detailsPending: true, ...(owedEntryId ? { owedEntryId } : {}) } : {}) } }));
         }
         /* #5034 -- a details-pending end opens nothing on arrival until the entry exists, so "ready" would
            mislead; the server's own sentence already told the user. */

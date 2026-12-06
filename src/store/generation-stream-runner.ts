@@ -446,9 +446,18 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
          so treat it as complete rather than letting the dispatcher read "no review render" and
          cancel the preview. No `reviewOutcome`: openPreview refetches and opens the entry if replay
          recorded it. `detailsPending` tells it an empty refetch is expected (the record step failed
-         and the one replay is best-effort), so it keeps the preview rather than dropping it (OD29). */
+         and the one replay is best-effort), so it keeps the preview rather than dropping it (OD29);
+         `owedEntryId` (the frame's `revisionId`) is the entry it waits for, and the only one it opens. */
       if (handle.review) {
-        dispatch(previewChapterComplete({ bookId, chapterId: ev.chapterId, reviewOutcome: undefined, detailsPending: true }));
+        dispatch(
+          previewChapterComplete({
+            bookId,
+            chapterId: ev.chapterId,
+            reviewOutcome: undefined,
+            detailsPending: true,
+            ...(ev.revisionId ? { owedEntryId: ev.revisionId } : {}),
+          }),
+        );
       }
     } else if (ev.type === 'chapter_failed' && ev.chapterId != null) {
       /* Record the failure UNCONDITIONALLY (not gated on sliceMatchesHandle) —

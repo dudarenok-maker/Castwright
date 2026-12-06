@@ -705,7 +705,7 @@ export type SpliceTick =
       reviewOutcome?: ReviewOutcome;
     }
   /* #5034 — `code` is `take_details_pending` when the new take is live (#4320). */
-  | { type: 'chapter_failed'; chapterId?: number; errorReason: string; code?: string };
+  | { type: 'chapter_failed'; chapterId?: number; errorReason: string; code?: string; revisionId?: string };
 
 export interface SpliceArgs {
   bookId: string;
@@ -751,7 +751,7 @@ export type QaRepairTick =
       reviewOutcome?: ReviewOutcome;
     }
   /* #5034 — `code` is `take_details_pending` when the new take is live (#4320). */
-  | { type: 'chapter_failed'; chapterId?: number; errorReason: string; code?: string };
+  | { type: 'chapter_failed'; chapterId?: number; errorReason: string; code?: string; revisionId?: string };
 
 export interface QaRepairArgs {
   bookId: string;

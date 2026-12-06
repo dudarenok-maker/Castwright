@@ -66,12 +66,14 @@ export interface PreviewRegenCtx {
       for the chapter has been seen (Task 21). `detailsPending` (#5034):
       the chapter ended `take_details_pending`, so the entry was never
       written (not "recorded, then resolved"): an empty refetch keeps the
-      preview and looks again on the next arrival. Cleared once an entry
-      the book did NOT hold at the frame (`heldEntryIds`; read from the
-      server when the frame lands off book, and unset until then, which
-      clears nothing) is seen, so OD29's drop applies to it afterwards; an
-      older undecided entry for the chapter is not the owed one. */
-  completed?: { reviewOutcome?: ReviewOutcome; stubFallback: boolean; detailsPending?: boolean; heldEntryIds?: string[] };
+      preview and looks again on the next arrival. `owedEntryId` is the
+      entry the frame named (`revisionId`): `detailsPending` clears exactly
+      when that entry is seen (on or off book, whichever read brings it),
+      so OD29's drop applies to it afterwards, and it is the only entry
+      the preview opens; an older undecided entry for the chapter is not
+      the owed one. An older server sends no id: `detailsPending` then
+      never clears and the preview is kept (owner ruling (b)). */
+  completed?: { reviewOutcome?: ReviewOutcome; stubFallback: boolean; detailsPending?: boolean; owedEntryId?: string };
 }
 
 export interface UiState {

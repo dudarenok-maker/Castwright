@@ -20,18 +20,17 @@ export const revisionPlayerMiddleware: Middleware = (store) => (next) => (action
   const preview = s.ui.previewRegen;
   const active = (s.ui.stage as { bookId?: string }).bookId ?? null;
 
-  /* #5034 -- a take_details_pending preview waits for an entry the replay has yet to record.
-     Whichever path first puts that entry in the active cache (the poll or the refetch), from then on
-     its absence means resolved elsewhere (OD29), so the flag that suspends the drop is cleared here.
-     Only an entry the cache did not already hold at the frame counts: an older undecided entry for the
-     chapter is not the owed one (its id is always new), and clearing on it would drop the preview.
-     Unset `heldEntryIds` (the frame landed off book and that book's read has not landed) clears nothing. */
-  const held = preview?.completed?.heldEntryIds;
+  /* #5034 -- a take_details_pending preview waits for the entry its frame named (`owedEntryId`).
+     Whichever path first puts exactly that entry in the active cache (the poll or the refetch), from
+     then on its absence means resolved elsewhere (OD29), so the flag that suspends the drop is
+     cleared here. Any other entry for the chapter (an older undecided one, a later splice's) is not
+     the owed one and clears nothing; with no id (an older server) nothing ever clears it. */
+  const owed = preview?.completed?.owedEntryId;
   if (
     preview?.completed?.detailsPending &&
-    held &&
+    owed &&
     preview.bookId === active &&
-    selectActivePending(s).some((p) => p.chapterId === preview.previewChapterId && !held.includes(p.id))
+    selectActivePending(s).some((p) => p.id === owed)
   ) {
     store.dispatch(uiActions.setPreviewRegen({ ...preview, completed: { ...preview.completed, detailsPending: undefined } }));
     return result;
@@ -67,7 +66,18 @@ export const revisionPlayerMiddleware: Middleware = (store) => (next) => (action
   if (s.ui.revisionOpInFlight) return result;
   if (selectActivePending(s).some((p) => p.id === open.revisionId)) return result;
   store.dispatch(uiActions.setOpenRevision(null));
-  if (preview && preview.bookId === active && preview.previewChapterId === open.chapterId && !preview.completed?.detailsPending) {
+  /* A preview that names its own entry (#5034) is resolved only when THAT entry left the cache: an
+     older entry for the chapter that vanishes while the player shows it (a poll swaps it for the
+     preview's own, in one write) is not the preview's. While the owed entry is still awaited
+     (`detailsPending`), nothing the player shows is resolved. */
+  const own = preview?.completed?.owedEntryId;
+  if (
+    preview &&
+    preview.bookId === active &&
+    preview.previewChapterId === open.chapterId &&
+    !preview.completed?.detailsPending &&
+    (!own || own === open.revisionId)
+  ) {
     store.dispatch(uiActions.setPreviewRegen(null));
     store.dispatch(notificationsActions.pushToast({ kind: 'info', message: 'This preview was resolved elsewhere', dedupeKey: 'preview-resolved-elsewhere' }));
   }

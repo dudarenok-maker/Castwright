@@ -27,6 +27,7 @@ import { configSlice } from './config-slice';
 import { generationStreamMiddleware } from './generation-stream-middleware';
 import { revisionPlayerMiddleware } from './revision-player-middleware';
 import { createStreamRunner, type StreamRunner } from './generation-stream-runner';
+import { approvePreviewSideEffects } from './preview-thunks';
 import type { Chapter } from '../lib/types';
 
 const streamGenerationMock = vi.fn();
@@ -672,106 +673,143 @@ describe('plan 286 — previewChapterComplete', () => {
     expect(toasts(store).filter((m) => m === 'This preview was resolved elsewhere')).toHaveLength(1);
   });
   /* #5034 — the real runner ends the preview chapter on a take_details_pending frame. The server
-     sends it after the record step failed three times, so an empty refetch is the expected case:
-     the entry was never written, which is not OD29's "recorded, then resolved elsewhere". */
+     names the owed entry on it (`revisionId`) and sends it after the record step failed, so the entry
+     may already exist (a replay or the commit recorded it before the frame) or may never be written.
+     The preview waits for exactly that entry (ruling (b), owner decision 2026-12-06). */
   describe('#5034 — the preview chapter ends take_details_pending', () => {
-    function endPending(store: ReturnType<typeof makeStore>['store'], getRunner: () => StreamRunner) {
+    const OWED = 'revision:3:1700';
+    const flag = (store: ReturnType<typeof makeStore>['store']) => store.getState().ui.previewRegen?.completed?.detailsPending;
+    function endPending(store: ReturnType<typeof makeStore>['store'], getRunner: () => StreamRunner, revisionId: string | undefined = OWED) {
       getRunner().open('b1', 'kokoro-v1', { chapterIds: [3], force: true }, { chapterId: 3, review: { characterId: 'marlow' } as never });
       const onTick = (streamGenerationMock.mock.calls.at(-1)![0] as { onTick: (ev: unknown) => void }).onTick;
-      onTick({ type: 'chapter_failed', chapterId: 3, errorReason: 'saved; details pending', errorCode: 'unknown', code: 'take_details_pending' });
+      onTick({ type: 'chapter_failed', chapterId: 3, errorReason: 'saved; details pending', errorCode: 'unknown', code: 'take_details_pending', ...(revisionId ? { revisionId } : {}) });
       void store;
     }
-    it('an empty refetch keeps the preview: no drop, no "resolved elsewhere" toast, no player', async () => {
+    const enqueuedChapterIds = () =>
+      fetchMock.mock.calls.flatMap((c) => (JSON.parse((c[1] as { body?: string }).body ?? '{"entries":[]}').entries ?? []) as Array<{ chapterId: number }>).map((e) => e.chapterId);
+    it('the frame\'s revisionId is stored as the owed entry', async () => {
       const { store, getRunner } = makeStore(); seedPreview(store);
+      pollRevisionsMock.mockResolvedValue(empty());
+      endPending(store, getRunner);
+      expect(store.getState().ui.previewRegen?.completed).toEqual({ reviewOutcome: undefined, stubFallback: true, detailsPending: true, owedEntryId: OWED });
+    });
+    it('an empty refetch keeps the preview: no drop, no "resolved elsewhere" toast, no player', async () => {
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
       pollRevisionsMock.mockResolvedValue(empty());
       getChapterAudioPreviousMock.mockResolvedValue(null);
       endPending(store, getRunner);
       await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(1));
       await tick();
       expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
-      expect(store.getState().ui.previewRegen?.completed).toBeDefined();
+      expect(flag(store)).toBe(true);
       expect(store.getState().ui.openRevision).toBeNull();
       expect(toasts(store)).not.toContain('This preview was resolved elsewhere');
     });
-    it('a later arrival finds the entry once replay recorded it, and opens it', async () => {
-      const { store, getRunner } = makeStore(); seedPreview(store);
-      pollRevisionsMock.mockResolvedValueOnce(empty());
-      endPending(store, getRunner);
+    it('a frame with no revisionId (an older server) keeps the preview and never adopts an entry for the chapter', async () => {
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      pollRevisionsMock.mockResolvedValue({ ...recorded('revision:3:1500'), rev: 2 });
+      endPending(store, getRunner, undefined);
       await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(1));
       await tick();
-      store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
-      pollRevisionsMock.mockResolvedValueOnce(recorded());
-      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
-      await vi.waitFor(() => expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'revision:3:1700', chapterId: 3 }));
+      expect(store.getState().ui.openRevision).toBeNull();
+      expect(flag(store)).toBe(true);
+      expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
     });
-    it('OD29 still applies once the entry was seen and is then gone', async () => {
-      const { store, getRunner } = makeStore(); seedPreview(store);
-      pollRevisionsMock.mockResolvedValueOnce(recorded());
-      endPending(store, getRunner);
-      await vi.waitFor(() => expect(store.getState().ui.openRevision).not.toBeNull());
-      store.dispatch(uiSlice.actions.setOpenRevision(null));
-      store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
-      pollRevisionsMock.mockResolvedValueOnce(empty());
-      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
-      await vi.waitFor(() => expect(store.getState().ui.previewRegen).toBeNull());
-      expect(toasts(store)).toContain('This preview was resolved elsewhere');
-    });
-    it('OD29 also applies to an entry only the poll saw, so a later entry is never adopted by the stale preview', async () => {
+    it('a later arrival finds the entry once replay recorded it, and opens it', async () => {
       const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
       pollRevisionsMock.mockResolvedValueOnce(empty());
       endPending(store, getRunner);
       await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(1));
       await tick();
-      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true);
-      /* Layout's 30 s poll brings the replayed entry in, then it is resolved elsewhere. */
-      store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded(), rev: 5 } as never));
-      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBeUndefined();
-      store.dispatch(revisionsSlice.actions.applyPoll({ ...empty(), rev: 6 }));
       store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
-      pollRevisionsMock.mockResolvedValueOnce({ ...empty(), rev: 7 });
+      pollRevisionsMock.mockResolvedValueOnce(recorded());
       store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
-      await vi.waitFor(() => expect(store.getState().ui.previewRegen).toBeNull());
-      expect(toasts(store)).toContain('This preview was resolved elsewhere');
+      await vi.waitFor(() => expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: OWED, chapterId: 3 }));
+      expect(flag(store)).toBeUndefined();
     });
-    it('an entry the cache held BEFORE the frame is not the owed one: an empty refetch keeps the preview, now and on the next arrival', async () => {
+    it('(a, on book) the owed entry recorded BEFORE the frame: the preview opens exactly it and Approve fans the rest out', async () => {
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded(), rev: 3 } as never)); // the replay recorded it before the frame
+      pollRevisionsMock.mockResolvedValue({ ...recorded(), rev: 4 });
+      endPending(store, getRunner);
+      await vi.waitFor(() => expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: OWED, chapterId: 3 }));
+      expect(flag(store)).toBeUndefined();
+      const preview = store.getState().ui.previewRegen!;
+      expect(preview).toMatchObject({ bookId: 'b1', previewChapterId: 3, remainingChapterIds: [4] });
+      await store.dispatch(approvePreviewSideEffects(preview) as never);
+      expect(enqueuedChapterIds()).toEqual([4]);
+    });
+    it('(a, off book) the owed entry recorded BEFORE the frame: arriving back opens exactly it and Approve fans the rest out', async () => {
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
+      endPending(store, getRunner);
+      expect(pollRevisionsMock).not.toHaveBeenCalled(); // nothing is read at the frame
+      expect(flag(store)).toBe(true);
+      pollRevisionsMock.mockResolvedValue({ ...recorded(), rev: 4 });
+      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+      await vi.waitFor(() => expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: OWED, chapterId: 3 }));
+      expect(flag(store)).toBeUndefined();
+      await store.dispatch(approvePreviewSideEffects(store.getState().ui.previewRegen!) as never);
+      expect(enqueuedChapterIds()).toEqual([4]);
+    });
+    it('(b) an OLDER undecided entry for the chapter is not adopted: the preview is kept, nothing opens, the flag stays', async () => {
       const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
       store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded('revision:3:1500'), rev: 3 } as never)); // an earlier preview closed undecided
-      pollRevisionsMock.mockResolvedValue({ ...empty(), rev: 4 });
+      pollRevisionsMock.mockResolvedValue({ ...recorded('revision:3:1500'), rev: 4 });
       endPending(store, getRunner);
       await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(1));
       await tick();
-      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true);
+      expect(flag(store)).toBe(true);
+      expect(store.getState().ui.openRevision).toBeNull();
       store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
       store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
       await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(2));
       await tick();
+      expect(store.getState().ui.openRevision).toBeNull();
       expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
       expect(toasts(store)).not.toContain('This preview was resolved elsewhere');
     });
-    it('a frame that lands OFF book records that book\'s held entries: an earlier undecided entry is not the owed one', async () => {
+    it('(c) the owed entry seen then resolved elsewhere: OD29 drops the preview with one notice', async () => {
       const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
-      store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
-      pollRevisionsMock.mockResolvedValueOnce({ ...recorded('revision:3:1500'), rev: 3 }); // frame-time read of b1: an earlier preview closed undecided
+      pollRevisionsMock.mockResolvedValueOnce(empty());
       endPending(store, getRunner);
-      await vi.waitFor(() => expect(store.getState().ui.previewRegen?.completed?.heldEntryIds).toEqual(['revision:3:1500']));
-      pollRevisionsMock.mockResolvedValue({ ...empty(), rev: 4 });
-      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
-      await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(1));
       await tick();
-      expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
-      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true);
-      expect(toasts(store)).not.toContain('This preview was resolved elsewhere');
-      /* The replayed (owed) entry arrives: the flag clears; once it too is resolved, OD29 applies. */
-      store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded('revision:3:1700'), rev: 5 } as never));
-      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBeUndefined();
-      store.dispatch(revisionsSlice.actions.applyPoll({ ...empty(), rev: 6 }));
+      expect(flag(store)).toBe(true);
+      /* Layout's 30 s poll brings the replayed entry in: exactly the owed id clears the flag. */
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded(), rev: 5 } as never));
+      expect(flag(store)).toBeUndefined();
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...empty(), rev: 6 })); // resolved elsewhere
       store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
       pollRevisionsMock.mockResolvedValueOnce({ ...empty(), rev: 7 });
       store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
       await vi.waitFor(() => expect(store.getState().ui.previewRegen).toBeNull());
+      expect(toasts(store).filter((m) => m === 'This preview was resolved elsewhere')).toHaveLength(1);
+    });
+    it('(c, off book, entry present at the frame) seen then resolved elsewhere still drops: no frame-time snapshot poisons it', async () => {
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
+      endPending(store, getRunner);
+      pollRevisionsMock.mockResolvedValueOnce({ ...recorded(), rev: 3 });
+      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+      await vi.waitFor(() => expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: OWED, chapterId: 3 }));
+      /* Another tab accepts it: the poll empties, the player closes, the preview is resolved. */
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...empty(), rev: 6 }));
+      expect(store.getState().ui.openRevision).toBeNull();
+      expect(store.getState().ui.previewRegen).toBeNull();
       expect(toasts(store)).toContain('This preview was resolved elsewhere');
     });
-    it('a refetch that fails twice keeps the preview waiting: no stub opens', async () => {
+    it('a later entry (a splice\'s) after the owed one was resolved is never adopted by the stale preview', async () => {
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded(), rev: 3 } as never));
+      pollRevisionsMock.mockResolvedValue({ ...recorded(), rev: 4 });
+      endPending(store, getRunner);
+      await vi.waitFor(() => expect(store.getState().ui.openRevision).not.toBeNull());
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded('revision:3:1900'), rev: 7 } as never)); // resolved elsewhere, then a later entry
+      expect(store.getState().ui.previewRegen).toBeNull();
+      expect(store.getState().ui.openRevision).toBeNull();
+    });
+    it('(d) a refetch that fails twice keeps the preview waiting: no stub opens', async () => {
       vi.useFakeTimers();
       const { store, getRunner } = makeStore(); seedPreview(store);
       pollRevisionsMock.mockRejectedValue(new Error('x'));
@@ -785,16 +823,15 @@ describe('plan 286 — previewChapterComplete', () => {
       expect(pollRevisionsMock).toHaveBeenCalledTimes(2);
       expect(store.getState().ui.openRevision).toBeNull();
       expect(store.getState().ui.previewRegen?.stub).toBeUndefined();
-      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true);
+      expect(flag(store)).toBe(true);
     });
     it('an off-book completion shows no "Preview ready" toast, since nothing will open', async () => {
       const { store, getRunner } = makeStore(); seedPreview(store);
       store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
-      pollRevisionsMock.mockResolvedValue(empty()); // the frame-time read of b1's held entries
       endPending(store, getRunner);
       await tick();
       expect(toasts(store).filter((m) => m.startsWith('Preview ready'))).toEqual([]);
-      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true);
+      expect(flag(store)).toBe(true);
     });
   });
   it('OD28/OD29 — leaving the book while the arrival refetch is in flight leaves the preview re-openable', async () => {
