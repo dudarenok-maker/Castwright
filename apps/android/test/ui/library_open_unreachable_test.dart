@@ -47,10 +47,20 @@ void _surface(WidgetTester tester) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
-/// Index served; [failDetailFor]'s per-book detail answers 503.
-HttpSend _send({required bool offline, String? failDetailFor}) {
+/// Index served; [failDetailFor]'s per-book detail answers 503. [delayDetailFor]'s
+/// per-book detail request waits [detailDelay] first (a slow or unreachable server).
+HttpSend _send(
+    {required bool offline,
+    String? failDetailFor,
+    String? delayDetailFor,
+    Duration? detailDelay}) {
   final inner = demoHttpSend(offline: offline);
   return (String method, Uri url, Map<String, String> headers) async {
+    if (detailDelay != null &&
+        url.path == '/api/library/sync-manifest' &&
+        url.queryParameters['bookId'] == delayDetailFor) {
+      await Future<void>.delayed(detailDelay);
+    }
     if (failDetailFor != null &&
         url.path == '/api/library/sync-manifest' &&
         url.queryParameters['bookId'] == failDetailFor) {
@@ -217,5 +227,61 @@ void main() {
 
     expect(find.byType(PlayerScreen), findsOneWidget);
     expect(find.byKey(const Key('book-unavailable')), findsNothing);
+  });
+
+  testWidgets('(e) offline, slow detail: a downloaded book opens at once, once',
+      (tester) async {
+    _surface(tester);
+    final fs = InMemoryFileStore();
+    final library = _library(fs);
+    await _seedDownloaded(library, fs, 'b-local');
+    final rt = await _runtime(
+        library,
+        _send(
+            offline: true,
+            delayDetailFor: 'b-local',
+            detailDelay: const Duration(seconds: 3)),
+        fs);
+    await _pumpHome(tester, rt);
+
+    final target = find.byKey(const Key('book-b-local'));
+    await tester.ensureVisible(target);
+    await tester.tap(target);
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    // The tap must not wait on the unreachable server.
+    expect(find.byType(PlayerScreen), findsOneWidget);
+    await tester.tap(target, warnIfMissed: false);
+    for (var i = 0; i < 80; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.byType(PlayerScreen, skipOffstage: false), findsOneWidget);
+    expect(find.byKey(const Key('book-unavailable')), findsNothing);
+  });
+
+  testWidgets('(f) a second tap while the detail check is in flight is ignored',
+      (tester) async {
+    _surface(tester);
+    final fs = InMemoryFileStore();
+    final rt = await _runtime(_library(fs),
+        _send(
+            offline: false,
+            delayDetailFor: 'hollow-tide-3',
+            detailDelay: const Duration(seconds: 3)), fs);
+    await rt.updateSettings(rt.settings.copyWith(streamOverLan: true));
+    await _pumpHome(tester, rt);
+
+    final target = find.byKey(const Key('book-hollow-tide-3'));
+    await tester.ensureVisible(target);
+    await tester.tap(target);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(target);
+    for (var i = 0; i < 80; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.byType(PlayerScreen, skipOffstage: false), findsOneWidget);
   });
 }

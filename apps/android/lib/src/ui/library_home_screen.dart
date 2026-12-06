@@ -213,8 +213,10 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
   /// Layout-aware selection (app-21). The freshly-keyed [PlayerPane] self-activates
   /// its book (engine + persistence + reconcile) in its own `initState`, so selection
   /// here only updates [ActiveBook] and, in single-pane/medium, pushes [PlayerScreen].
-  /// The only wait is the book's detail (`ensureDetail`, usually already loaded
-  /// by the refresh): if it throws, the book cannot open and a snackbar says so.
+  /// A book with nothing on the phone first needs its detail (`ensureDetail`);
+  /// if that throws, the book cannot open and a snackbar says so. A book with
+  /// local chapters never waits on the server (ensureDetail falls back to them
+  /// offline), and while one selection is in flight further taps are ignored.
   /// Not gating on `activateBook` means the two-pane detail pane appears immediately
   /// (with its loading spinner) instead of after a possibly-slow server reconcile.
   ///
@@ -222,9 +224,23 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
   /// before the pane reads its ticks (#5110). Activation itself never releases:
   /// a pane that merely mounts (rotating, unfolding) has no user action behind it.
   Future<void> _onSelect(String bookId, String title) async {
+    if (_selecting) return;
+    _selecting = true;
+    try {
+      await _select(bookId, title);
+    } finally {
+      _selecting = false;
+    }
+  }
+
+  bool _selecting = false;
+
+  Future<void> _select(String bookId, String title) async {
     final rt = widget.runtime;
     try {
-      await rt.sync.ensureDetail(bookId);
+      if ((await rt.library.chaptersForBook(bookId)).isEmpty) {
+        await rt.sync.ensureDetail(bookId);
+      }
     } catch (_) {
       // #5325: the server cannot be reached and the book has nothing on the
       // phone, so the player would have nothing to play.
