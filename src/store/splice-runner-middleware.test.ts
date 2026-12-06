@@ -9,13 +9,19 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import type { SpliceArgs, SpliceTick } from '../lib/api';
 
-const { streamSpliceSpy, putBookStateSpy, pollRevisionsSpy } = vi.hoisted(() => ({
+const { streamSpliceSpy, putBookStateSpy, pollRevisionsSpy, getChapterAudioSpy } = vi.hoisted(() => ({
   streamSpliceSpy: vi.fn(),
   putBookStateSpy: vi.fn().mockResolvedValue(undefined),
   pollRevisionsSpy: vi.fn(),
+  getChapterAudioSpy: vi.fn(),
 }));
 vi.mock('../lib/api', () => ({
-  api: { streamSplice: streamSpliceSpy, putBookState: putBookStateSpy, pollRevisions: pollRevisionsSpy },
+  api: {
+    streamSplice: streamSpliceSpy,
+    putBookState: putBookStateSpy,
+    pollRevisions: pollRevisionsSpy,
+    getChapterAudio: getChapterAudioSpy,
+  },
 }));
 
 import { spliceSlice, spliceActions } from './splice-slice';
@@ -121,6 +127,7 @@ describe('spliceRunnerMiddleware', () => {
     putBookStateSpy.mockClear();
     pollRevisionsSpy.mockReset().mockResolvedValue({ drift: [] });
     dispatched.length = 0;
+    getChapterAudioSpy.mockReset().mockResolvedValue({ durationSec: 185 });
     streamSpliceSpy.mockImplementation(async (args: SpliceArgs) => {
       args.onTick({
         type: 'splice_complete',
@@ -144,6 +151,10 @@ describe('spliceRunnerMiddleware', () => {
     expect(store.getState().revisions.pending).toEqual([]);
     expect(putBookStateSpy.mock.calls.some((c) => (c[1] as { slice: string }).slice === 'revisions')).toBe(false);
     expect(store.getState().chapters.chapters.find((c) => c.id === 1)!.duration).toBe('03:42');
+    /* #5034 — an ISO stamp, like state.json's, so relativeTime and the stale compare read it. */
+    expect(store.getState().chapters.chapters.find((c) => c.id === 1)!.audioRenderedAt).toEqual(
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+    );
     expect(store.getState().splice.batches.b1).toMatchObject({ total: 2, succeeded: 2, failed: 0, status: 'done' });
   });
 
@@ -316,6 +327,96 @@ describe('spliceRunnerMiddleware', () => {
     const chapter1 = store.getState().chapters.chapters.find((c) => c.id === 1)!;
     expect(chapter1.audioRenderedAt).toBeUndefined();
     expect(chapter1.duration).toBe('2:00'); /* Original duration, unchanged. */
+  });
+
+  /* #5034 / #4320 — a `take_details_pending` frame means the new take is live
+     and only its details are owed, so the chapter counts as done. */
+  const PENDING_SENTENCE =
+    'The new audio is saved and playing. Its details will be written shortly.';
+
+  function pendingFrame(chapterId: number, code = 'take_details_pending'): SpliceTick {
+    return { type: 'chapter_failed', chapterId, errorReason: PENDING_SENTENCE, code };
+  }
+
+  function pendingToasts(store: ReturnType<typeof makeStore>) {
+    return store
+      .getState()
+      .notifications.toasts.filter((t) => t.dedupeKey?.startsWith('take-details-pending:'));
+  }
+
+  function summaryToast(store: ReturnType<typeof makeStore>) {
+    return store
+      .getState()
+      .notifications.toasts.find((t) => t.dedupeKey === 'splice-bk1-castor-done');
+  }
+
+  function startRemix(store: ReturnType<typeof makeStore>, id: string, chapterIds: number[]) {
+    store.dispatch(
+      spliceActions.startBatch({
+        id, bookId: 'bk1', characterId: 'castor', characterName: 'Castor', mode: 'remix',
+        gainDb: 2, chapterIds,
+      }),
+    );
+  }
+
+  it('#5034 — counts a take_details_pending chapter as done: neutral notice, refetch, audio re-read', async () => {
+    streamSpliceSpy.mockImplementation(async (args: SpliceArgs) => {
+      args.onTick(pendingFrame(args.chapterId));
+    });
+    const store = makeStore();
+    startRemix(store, 'p1', [1]);
+    await flush();
+
+    expect(summaryToast(store)).toMatchObject({
+      kind: 'info',
+      message: 'Boosted Castor in 1 chapter. Review in the revisions panel.',
+    });
+    expect(store.getState().splice.batches.p1).toMatchObject({ succeeded: 1, failed: 0 });
+    expect(pendingToasts(store)).toHaveLength(1);
+    expect(pendingToasts(store)[0]).toMatchObject({
+      kind: 'info',
+      message: PENDING_SENTENCE,
+      dedupeKey: 'take-details-pending:bk1:1',
+    });
+    expect(pollRevisionsSpy).toHaveBeenCalledWith({ bookId: 'bk1' });
+    expect(getChapterAudioSpy).toHaveBeenCalledWith({ bookId: 'bk1', chapterId: 1 });
+    const row = store.getState().chapters.chapters.find((c) => c.id === 1)!;
+    expect(row.duration).toBe('03:05');
+    expect(row.audioRenderedAt).toBeTruthy();
+  });
+
+  it('#5034 — an ordinary chapter_failed after a pending chapter still counts as failed', async () => {
+    streamSpliceSpy.mockImplementation(async (args: SpliceArgs) => {
+      args.onTick(
+        args.chapterId === 1
+          ? pendingFrame(1)
+          : { type: 'chapter_failed', chapterId: args.chapterId, errorReason: 'boom' },
+      );
+    });
+    const store = makeStore();
+    startRemix(store, 'p2', [1, 2]);
+    await flush();
+
+    expect(summaryToast(store)).toMatchObject({
+      kind: 'warn',
+      message: 'Boosted Castor in 1/2 chapters — 1 failed. Review in the revisions panel.',
+    });
+    expect(store.getState().splice.batches.p2).toMatchObject({ succeeded: 1, failed: 1 });
+    expect(pendingToasts(store).map((t) => t.dedupeKey)).toEqual(['take-details-pending:bk1:1']);
+  });
+
+  it('#5034 — a chapter_failed with another code still counts as failed and shows no pending notice', async () => {
+    streamSpliceSpy.mockImplementation(async (args: SpliceArgs) => {
+      args.onTick(pendingFrame(args.chapterId, 'take_repair_pending'));
+    });
+    const store = makeStore();
+    startRemix(store, 'p3', [1]);
+    await flush();
+
+    expect(store.getState().splice.batches.p3).toMatchObject({ succeeded: 0, failed: 1 });
+    expect(summaryToast(store)).toMatchObject({ kind: 'warn' });
+    expect(pendingToasts(store)).toHaveLength(0);
+    expect(getChapterAudioSpy).not.toHaveBeenCalled();
   });
 
   /* The pre-286 '#3376' regression test ('never writes a splice revision into

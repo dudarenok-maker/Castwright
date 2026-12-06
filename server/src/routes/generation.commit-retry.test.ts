@@ -626,6 +626,8 @@ describe('a take that committed is not reported as a failed render (#4320, D2)',
     expect(failedTick(body)).toMatchObject({
       code: 'take_details_pending',
       errorReason: DETAILS_PENDING,
+      /* #5034 — the frame names the A/B entry this take owes, exactly the id the replay records. */
+      revisionId: `revision:1:${newTakeId}`,
     });
     expect(body).not.toContain('"type":"chapter_complete"');
     expect(body).not.toContain('exploded');
@@ -674,6 +676,36 @@ describe('a take that committed is not reported as a failed render (#4320, D2)',
       segments: [],
     });
     expect(pendingEntries().map((e) => e.id)).toContain(entryId);
+  }, 60_000);
+
+  it('names no entry for a first render with a review: nothing became previous, so none is owed (#5034)', async () => {
+    faults.stamp = new Error('stamp exploded');
+
+    const body = await runChapter({ review });
+
+    const frame = failedTick(body);
+    expect(frame).toMatchObject({ code: 'take_details_pending', reviewOutcome: 'none' });
+    expect(frame).not.toHaveProperty('revisionId');
+
+    faults.stamp = null;
+    await replay();
+    expect(pendingEntries()).toEqual([]);
+    expect(protocolLeftovers()).toEqual([]);
+  }, 60_000);
+
+  it('names no entry for a render without a review, even over a previous take (#5034)', async () => {
+    await seedLiveTake();
+    faults.stamp = new Error('stamp exploded');
+
+    const body = await runChapter();
+
+    const frame = failedTick(body);
+    expect(frame).toMatchObject({ code: 'take_details_pending', reviewOutcome: 'none' });
+    expect(frame).not.toHaveProperty('revisionId');
+
+    faults.stamp = null;
+    await replay();
+    expect(pendingEntries()).toEqual([]);
   }, 60_000);
 
   it('chooses the permanent-cause sentence for a permission refusal, with no path in it', async () => {

@@ -11,8 +11,13 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import type { QaRepairArgs, QaRepairTick } from '../lib/api';
 
-const { streamQaRepairSpy } = vi.hoisted(() => ({ streamQaRepairSpy: vi.fn() }));
-vi.mock('../lib/api', () => ({ api: { streamQaRepair: streamQaRepairSpy } }));
+const { streamQaRepairSpy, getChapterAudioSpy } = vi.hoisted(() => ({
+  streamQaRepairSpy: vi.fn(),
+  getChapterAudioSpy: vi.fn(),
+}));
+vi.mock('../lib/api', () => ({
+  api: { streamQaRepair: streamQaRepairSpy, getChapterAudio: getChapterAudioSpy },
+}));
 
 import { qaRepairSlice, qaRepairActions } from './qa-repair-slice';
 import { chaptersSlice } from './chapters-slice';
@@ -64,6 +69,7 @@ describe('qaRepairRunnerMiddleware', () => {
   beforeEach(() => {
     streamQaRepairSpy.mockReset();
     streamQaRepairSpy.mockImplementation(async (args: QaRepairArgs) => cleanRun(args));
+    getChapterAudioSpy.mockReset().mockResolvedValue({ durationSec: 185 });
   });
 
   it('drives one repair stream per start action and clears the busy flag when it ends', async () => {
@@ -81,7 +87,10 @@ describe('qaRepairRunnerMiddleware', () => {
     /* Listen row refreshed from the completion frame. */
     const ch = store.getState().chapters.chapters.find((c) => c.id === 1)!;
     expect(ch.duration).toBe('03:42'); // 222s
-    expect(ch.audioRenderedAt).toBeTruthy();
+    /* #5034 — an ISO stamp, like state.json's, so relativeTime and the stale compare read it. */
+    expect(ch.audioRenderedAt).toEqual(
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+    );
 
     /* Summary toast names what was actually repaired. */
     const done = store
@@ -122,6 +131,36 @@ describe('qaRepairRunnerMiddleware', () => {
     await flush();
 
     expect(store.getState().notifications.toasts.filter((t) => t.kind === 'warn')).toHaveLength(0);
+  });
+
+  /* #5034 / #4320 — a `take_details_pending` frame means the new take is live
+     and only its details are owed: one neutral notice, and the row re-read. */
+  const PENDING_SENTENCE =
+    'The new audio is saved and playing. Its details will be written shortly.';
+
+  it('#5034 — ends a take_details_pending repair with one neutral notice and re-reads the chapter', async () => {
+    streamQaRepairSpy.mockImplementation(async (args: QaRepairArgs) => {
+      args.onTick({
+        type: 'chapter_failed', chapterId: args.chapterId, errorReason: PENDING_SENTENCE,
+        code: 'take_details_pending',
+      });
+    });
+    const store = makeStore();
+    store.dispatch(qaRepairActions.start({ bookId: 'bk1', chapterId: 1 }));
+    await flush();
+
+    expect(store.getState().qaRepair.running['bk1:1']).toBeUndefined();
+    const toasts = store.getState().notifications.toasts;
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({
+      kind: 'info',
+      message: PENDING_SENTENCE,
+      dedupeKey: 'qa-repair-bk1-1-done',
+    });
+    expect(getChapterAudioSpy).toHaveBeenCalledWith({ bookId: 'bk1', chapterId: 1 });
+    const row = store.getState().chapters.chapters.find((c) => c.id === 1)!;
+    expect(row.duration).toBe('03:05');
+    expect(row.audioRenderedAt).toBeTruthy();
   });
 
   it('reports a chapter_failed frame as an error toast and still clears the busy flag', async () => {
