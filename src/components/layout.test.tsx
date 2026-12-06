@@ -3594,6 +3594,20 @@ describe('Layout — A/B player routing (plan 286)', () => {
       await waitFor(() => expect(store.getState().changeLog.events.some((e) => e.type === 'regenerate')).toBe(true));
       expect(store.getState().ui.previewRegen).toBeNull();
     });
+    it('a preview of another book never owns the open entry, even when its owed id matches', async () => {
+      acceptRevisionMock.mockResolvedValueOnce(S([], 2));
+      const store = await mounted([entry('rOwed', 3, 'Owed take')]);
+      act(() => {
+        store.dispatch(uiActions.setPreviewRegen({ ...owedPreview, bookId: 'b2', remainingChapterIds: [] }));
+        store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'rOwed', chapterId: 3 }));
+      });
+      await screen.findByTestId('revision-diff-player');
+      expect(screen.queryByRole('button', { name: /Approve.*regenerate the rest/i })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Commit selection/i }));
+      await waitFor(() => expect(acceptRevisionMock).toHaveBeenCalledTimes(1));
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(store.getState().changeLog.events.some((e) => e.type === 'regenerate')).toBe(false);
+    });
     it('Reject of the owed entry drops the preview', async () => {
       rejectRevisionMock.mockResolvedValueOnce(S([], 2));
       const store = await mounted([entry('rOwed', 3, 'Owed take')]);

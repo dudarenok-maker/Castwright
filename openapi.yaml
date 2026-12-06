@@ -2715,10 +2715,12 @@ paths:
                       The id of that entry (`revision:<chapterId>:<takeId>`),
                       which the commit or a replay records; it may already be
                       recorded when the frame is sent. A client that holds a
-                      preview waits for exactly this entry. A take that owes
-                      none (this stream asks for no review) sends no id and
-                      says `reviewOutcome: none` instead. An older server sends
-                      neither; the client then keeps waiting.
+                      preview waits for exactly this entry. Every splice asks
+                      for a review, so a splice's frame names `revisionId`
+                      whenever the take it saved displaced a previous one; a
+                      take that owes none (nothing became previous) sends no
+                      id and says `reviewOutcome: none` instead. An older
+                      server sends neither; the client then keeps waiting.
                   message:
                     type: string
                     description: |
