@@ -149,9 +149,11 @@ async function rerecordSideInCh1() {
 
 /* #5389 - budget for the tests that run real finalizes (one ffmpeg each, loudnorm off). Measured
    2026-12-07 on a 16-thread box under 14 busy-loop node processes, --retry=0: 0 failed / 20 runs,
-   slowest single test 10,287 ms. The heaviest load seen (the #5407 verify, same recipe) hit
-   31,623 ms with 2 failed / 10 at a 30 s budget. 70 s is 2.2x that worst case, rounded up to a
-   whole 10 s. Unloaded the slowest is about 2.2 s. */
+   slowest single test 10,287 ms. The heaviest load seen (the #5407 verify, same recipe) had 2
+   failed / 10 at the then-30 s budget; its 31,623 ms is a lower bound, not a measured worst case,
+   because those runs timed out at the budget and the real duration is unknown. The 70 s budget
+   was not re-measured under that heavier load, so no headroom multiple is claimed. Unloaded the
+   slowest is about 2.2 s; the whole file (12 tests) ran in 6,339 ms on this PR's Windows CI leg. */
 const LOADED_BOX_TIMEOUT_MS = 70_000;
 
 describe('finalizeChapterAudioWrite — per-character renderedAt stamp (#3524 pass 3 P1)', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
