@@ -1097,6 +1097,77 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
     }
   });
 
+  describe.each([
+    [
+      'its book is not cast-confirmed',
+      (bookDir: string) => {
+        const p = join(bookDir, '.audiobook', 'state.json');
+        const st = JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>;
+        st.castConfirmed = false;
+        writeFileSync(p, JSON.stringify(st));
+      },
+      (bookDir: string) => {
+        const p = join(bookDir, '.audiobook', 'state.json');
+        const st = JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>;
+        st.castConfirmed = true;
+        writeFileSync(p, JSON.stringify(st));
+      },
+    ],
+    [
+      'its cast.json is unreadable',
+      (bookDir: string) => writeFileSync(join(bookDir, '.audiobook', 'cast.json'), '{"characters": ['),
+      (bookDir: string) =>
+        writeFileSync(
+          join(bookDir, '.audiobook', 'cast.json'),
+          JSON.stringify({
+            characters: [
+              { id: 'narrator', voiceId: 'narrator', name: 'Narrator', attributes: [], lines: 1, scenes: 1 },
+            ],
+          }),
+        ),
+    ],
+  ])(
+    'an unpin never deletes a bare id another voice owns, even when %s (#5269)',
+    (_label, degrade, restore) => {
+      it('keeps the owner pin so it is still pinned once the book is readable again', async () => {
+        const [{ voicesMetaPath, makeBookId }, { writeJsonAtomic }] = await Promise.all([
+          import('../workspace/paths.js'),
+          import('../workspace/state-io.js'),
+        ]);
+        const gammaId = makeBookId('Gamma Author', 'Standalones', 'Gamma Book');
+        const gammaDir = writeBookOnDisk(
+          workspaceRoot,
+          'Gamma Author',
+          'Standalones',
+          'Gamma Book',
+          gammaId,
+          [{ id: 'narrator', voiceId: 'narrator', name: 'Narrator', attributes: [], lines: 1, scenes: 1 }],
+          true,
+        );
+        const find = (voices: Array<{ familyKey: string }>, key: string) =>
+          voices.find((v) => v.familyKey === key) as { pinned?: boolean } | undefined;
+        try {
+          const seed = await request(app).get(`/api/voices?engine=qwen&currentBookId=${alphaBookId}`);
+          const alpha = seed.body.voices.find(
+            (v: { id: string; bookId: string }) => v.id === 'narrator' && v.bookId === alphaBookId,
+          );
+          await request(app).put('/api/voices/narrator/pin').send({ pinned: true }).expect(204);
+          degrade(gammaDir);
+          const res = await request(app)
+            .put(`/api/voices/${encodeURIComponent(alpha.familyKey)}/pin`)
+            .send({ pinned: false });
+          expect(res.status).toBe(204);
+          restore(gammaDir);
+          const after = await request(app).get(`/api/voices?engine=qwen&currentBookId=${alphaBookId}`);
+          expect(find(after.body.voices, 'narrator')?.pinned).toBe(true);
+        } finally {
+          rmSync(join(workspaceRoot, 'books', 'Gamma Author'), { recursive: true, force: true });
+          await writeJsonAtomic(voicesMetaPath(), { pinned: [], updatedAt: new Date().toISOString() });
+        }
+      });
+    },
+  );
+
   it("bug #1411: Alpha's cached sample audition never marks Beta's un-sampled narrator as Sampled", async () => {
     /* Both narrators are voiceId-less, so the sample-cache scope falls back
        to `char-<id>` — bare, unscoped by book (unlike familyKey above, which

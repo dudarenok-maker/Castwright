@@ -219,6 +219,32 @@ async function loadVoicesMeta(): Promise<VoicesMetaJson> {
   return { pinned: Array.isArray(data.pinned) ? data.pinned : [], updatedAt: data.updatedAt };
 }
 
+/* Does any book's cast.json carry a character whose voiceId is `bare`? Such a
+   voice's familyKey IS the bare id, so a pin on it must survive an unpin of a
+   voiceId-less voice. Deliberately NOT aggregateVoices: that scan skips
+   unconfirmed books and unreadable casts, and a voice in either still owns its
+   pin (it returns when the book is confirmed/readable again). Fails closed: a
+   cast.json that cannot be read counts as owning the id. */
+async function anyCastOwnsBareVoiceId(bare: string): Promise<boolean> {
+  for (const authorName of listDirs(BOOKS_ROOT)) {
+    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
+      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
+        const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
+        let cast: CastJson | null;
+        try {
+          cast = await readJson<CastJson>(castJsonPath(bookDir));
+        } catch (e) {
+          console.error(`[voices] unpin keeping bare id: ${bookDir} cast.json unreadable`, e);
+          return true;
+        }
+        const chars = Array.isArray(cast?.characters) ? cast.characters : [];
+        if (chars.some((c) => normaliseCastCharacter(c).voiceId === bare)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function parseEngine(value: unknown): TtsEngine {
   if (
     value === 'gemini' ||
@@ -594,6 +620,11 @@ voicesRouter.put('/:voiceId/pin', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Body must include `pinned: boolean`.' });
     }
     ensureWorkspace();
+    /* Decided before the voices.json read so the whole-library scan never
+       sits between that read and the write below. */
+    const sep = voiceId.lastIndexOf('::');
+    const bare = !body.pinned && sep >= 0 ? voiceId.slice(sep + 2) : null;
+    const bareIsOwned = bare !== null && (await anyCastOwnsBareVoiceId(bare));
     const meta = await loadVoicesMeta();
     const set = new Set(meta.pinned);
     if (body.pinned) set.add(voiceId);
@@ -605,12 +636,7 @@ voicesRouter.put('/:voiceId/pin', async (req: Request, res: Response) => {
          itself on the next read (#5269). A bare id is also a live familyKey
          (a `voiceId`-bearing voice keys on its voiceId, e.g. one minted as
          'narrator'), so it is only legacy when no voice owns it as such. */
-      const sep = voiceId.lastIndexOf('::');
-      if (sep >= 0) {
-        const bare = voiceId.slice(sep + 2);
-        const voices = await aggregateVoices(undefined, 'kokoro');
-        if (!voices.some((v) => v.familyKey === bare)) set.delete(bare);
-      }
+      if (bare !== null && !bareIsOwned) set.delete(bare);
     }
     const next: VoicesMetaJson = {
       pinned: Array.from(set).sort(),
