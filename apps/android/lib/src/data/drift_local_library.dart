@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
@@ -73,7 +74,17 @@ class DriftLocalLibrary implements LocalLibrary, PlaybackStore, ThumbnailStore {
   String _bookDir(String bookId) => '$_rootPath/books/$bookId';
   String _chapterDir(String bookId, String uuid) => '${_bookDir(bookId)}/$uuid';
 
-  Future<void> close() => _db.close();
+  final _released = StreamController<String>.broadcast();
+
+  /// A book whose finished state was just cleared by [clearBookFinished].
+  Stream<String> get bookReleased => _released.stream;
+
+  Future<void> close() async {
+    // Not awaited: a broadcast close completes only once its listeners have
+    // seen the done event, which a fake-async widget test never delivers.
+    unawaited(_released.close());
+    await _db.close();
+  }
 
   Future<void> _ensureBook(String bookId) async {
     await _db.into(_db.books).insert(
@@ -389,10 +400,11 @@ class DriftLocalLibrary implements LocalLibrary, PlaybackStore, ThumbnailStore {
 
   /// Whether the book is TRULY finished on THIS device.
   ///
-  /// True when the server-synced [finished] column is set (a manifest pull
-  /// propagated a cross-device finish via [setBookSyncState]) OR when the book
-  /// has chapters and every one is ticked finished (the shape [markBookFinished]
-  /// writes before any server pull). Deliberately NOT [hidden]: a manual
+  /// True when the [finished] column is set ([markBookFinished] sets it, as does
+  /// a manifest pull of a cross-device finish via [setBookSyncState]) OR when
+  /// the book has chapters and every one is ticked finished (what survives when
+  /// a pull overwrites [finished] with the server's still-false value after an
+  /// offline finish). Deliberately NOT [hidden]: a manual
   /// "Remove from Continue listening" also sets it, on a book that may be
   /// mid-way, and that must keep its chapter ticks (#5110, owner decision
   /// 2026-12-06).
@@ -409,9 +421,9 @@ class DriftLocalLibrary implements LocalLibrary, PlaybackStore, ThumbnailStore {
 
   /// Clear the finished AND hidden flags on genuine replay.
   ///
-  /// Clears both [finished] (the server-synced column) and [hidden] (the
-  /// local-finish signal written by [markBookFinished]) so the book returns to
-  /// the "Continue listening" shelf, which filters out [finished || hidden].
+  /// Clears both [finished] and [hidden] (both written by [markBookFinished]) so
+  /// the book returns to the "Continue listening" shelf, which filters out
+  /// [finished || hidden]. Emits on [bookReleased] so an open pane re-reads ticks.
   /// Also clears every chapter's [finished] flag: a book you come back to is no
   /// longer finished, so Auto-delete only removes audio finished since (#5110).
   Future<void> clearBookFinished(String bookId) async {
@@ -422,6 +434,7 @@ class DriftLocalLibrary implements LocalLibrary, PlaybackStore, ThumbnailStore {
       finished: Value(false),
       hidden: Value(false),
     ));
+    if (!_released.isClosed) _released.add(bookId);
   }
 
   /// Persist server finished/hidden pulled from the manifest index.

@@ -230,6 +230,8 @@ void main() {
     await download('A');
     await lib.markBookFinished('A'); // local finish only; no setBookSyncState
 
+    // Selecting it (what the library's _onSelect does) releases it, then opens it.
+    await releaseBookIfFinished(lib, runtime.api, 'A');
     await runtime.activateBook('A', title: 'Book A'); // real openBook + markPlayed
     await runtime.player.playChapter('A-u1'); // re-listening from chapter 1
 
@@ -299,13 +301,15 @@ void main() {
     }
   }
 
-  Future<void> selectFinishedLoadedBook(WidgetTester tester, double width) async {
+  Future<void> selectFinishedLoadedBook(WidgetTester tester, double width,
+      {String loaded = 'D'}) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = Size(width, 800);
     addTearDown(tester.view.reset);
     await tester.runAsync(() async {
       await download('D');
-      await runtime.activateBook('D', title: 'Book D'); // loaded, as after finishing
+      if (loaded != 'D') await download(loaded);
+      await runtime.activateBook(loaded, title: 'Book $loaded'); // loaded, as after finishing
       await lib.markBookFinished('D'); // it plays to the end
     });
     await tester.pumpWidget(MaterialApp(
@@ -339,6 +343,110 @@ void main() {
     expect(await tester.runAsync(() => fs.exists('/d/books/D/D-u1/audio.mp3')),
         isTrue);
     expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), isEmpty);
+  });
+
+  // Selecting a finished book the player does NOT hold (Android Auto moved on)
+  // is just as much a replay.
+  testWidgets('selecting a finished book that is not loaded releases it',
+      (tester) async {
+    await selectFinishedLoadedBook(tester, 600, loaded: 'A');
+    await tester.runAsync(() => download('B'));
+    expect(await tester.runAsync(() => fs.exists('/d/books/D/D-u1/audio.mp3')),
+        isTrue);
+    expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), isEmpty);
+    expect(await tester.runAsync(() => lib.isBookFinished('D')), isFalse);
+  });
+
+  // Fold, Android Auto starts another book, unfold: the remounted pane switches
+  // the player back to the active book with no user action, and must leave it
+  // finished (a release also POSTs finished:false, so a kept flag means no POST).
+  testWidgets('fold, Android Auto plays another book, unfold keeps a finished book finished',
+      (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1000, 800);
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await download('D');
+      await download('A');
+    });
+    final ab = ActiveBook()..select('D', title: 'Book D');
+    Widget shell() => MaterialApp(
+          home: Scaffold(
+            body: AdaptiveLibraryShell(
+                runtime: runtime, activeBook: ab, libraryPane: const SizedBox()),
+          ),
+        );
+    Future<void> settle() async {
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await tester.pump();
+    }
+
+    await tester.pumpWidget(shell());
+    await settle();
+    expect(runtime.player.currentBookId, 'D');
+    await tester.runAsync(() => lib.markBookFinished('D'));
+
+    tester.view.physicalSize = const Size(600, 800); // fold
+    await tester.pump();
+    await settle();
+    await tester.runAsync(
+        () => carPlay(runtime.player, lib, runtime.api)('A', 'A-u1'));
+    expect(runtime.player.currentBookId, 'A');
+
+    tester.view.physicalSize = const Size(1000, 800); // unfold
+    await tester.pump();
+    await settle();
+    expect(runtime.player.currentBookId, 'D');
+
+    expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), {'D-u1'});
+    expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+    final d = (await tester.runAsync(() => lib.listBooks()))!
+        .firstWhere((b) => b.bookId == 'D');
+    // (The pane's pre-existing player switch runs markPlayed, which clears
+    // `hidden`; `finished` still keeps D off the Continue-listening shelf.)
+    expect(d.finished, isTrue);
+  });
+
+  // The pane keeps the ticks it read at mount; a release in place must refresh them.
+  testWidgets('a release in place clears the open pane\'s chapter ticks',
+      (tester) async {
+    await tester.runAsync(() async {
+      await download('A');
+      await lib.markBookFinished('A');
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: PlayerPane(runtime: runtime, bookId: 'A', title: 'Book A'),
+      ),
+    ));
+    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+    // A-u1 is the open chapter (volume icon); A-u2 carries the tick.
+    expect(find.byIcon(Icons.check_circle), findsOneWidget);
+
+    await tester.runAsync(() async {
+      await releaseBookIfFinished(lib, runtime.api, 'A');
+      await Future.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+    expect(find.byIcon(Icons.check_circle), findsNothing);
+  });
+
+  // The offline-finished book whose pull wrote books.finished=false: releasing
+  // it must still see it as finished, or its audio is freed by the next download.
+  test('a book finished offline then overwritten by a pull keeps its audio once re-selected',
+      () async {
+    await download('A');
+    await lib.markBookFinished('A');
+    await lib.setBookSyncState('A', finished: false, hidden: false);
+
+    await releaseBookIfFinished(lib, runtime.api, 'A'); // selection
+    await runtime.activateBook('A', title: 'Book A');
+    await download('B');
+
+    expect(await hasAudio('A'), isTrue);
+    expect(await lib.finishedChapterUuids('A'), isEmpty);
   });
 
   // A pane that mounts with no user action must not un-finish a book: crossing
@@ -500,6 +608,10 @@ void main() {
       await playToTheEnd(); // the near-end guards were reset by the seek
       expect(await lib.isBookFinished('D'), isTrue);
       expect(await lib.finishedChapterUuids('D'), {'D-u1'});
+      // bookCompleted fired again: the shelf flag is set, not just the ticks.
+      final d = (await lib.listBooks()).firstWhere((b) => b.bookId == 'D');
+      expect(d.hidden, isTrue);
+      expect(d.finished, isTrue);
     });
 
     test('the skip-back button to before the window releases it', () async {
@@ -517,6 +629,22 @@ void main() {
       await runtime.player.seekTo(const Duration(seconds: 34)); // 26 s left
       await settleDb();
       expect(await lib.isBookFinished('D'), isFalse);
+    });
+
+    // Only the LAST chapter has a finish window: every point of an earlier
+    // chapter is before it, however close to that chapter's end.
+    test('a seek near the end of a non-last chapter releases a finished book',
+        () async {
+      await download('A'); // two chapters
+      await lib.markBookFinished('A');
+      await runtime.activateBook('A', title: 'Book A'); // on A-u1, not the last
+      engine.setDuration(const Duration(seconds: 60));
+      expect(await lib.isBookFinished('A'), isTrue, reason: 'sanity');
+
+      await runtime.player.seekTo(const Duration(seconds: 45)); // 15 s left
+      await settleDb();
+
+      expect(await lib.isBookFinished('A'), isFalse);
     });
 
     test('a skip-back within the finish window keeps it finished', () async {

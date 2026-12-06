@@ -148,6 +148,13 @@ class _PlayerPaneState extends State<PlayerPane> {
           ..showSnackBar(const SnackBar(
               content: Text('Download this chapter to play it')));
       }));
+      // A release in place (re-select, chapter tap, seek) clears the ticks in
+      // the database; re-read them so the list does not keep showing them.
+      _subs.add(rt.library.bookReleased.listen((id) async {
+        if (id != bookId) return;
+        final ticks = await rt.library.finishedChapterUuids(bookId);
+        if (mounted) setState(() => _finished = ticks);
+      }));
       // Tick a chapter to "done" the moment it finishes, no reopen needed.
       _subs.add(rt.player.chapterCompletedStream.listen((uuid) {
         if (mounted) setState(() => _finished = {..._finished, uuid});

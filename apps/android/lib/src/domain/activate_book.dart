@@ -16,15 +16,11 @@ Future<void> runActivateBook({
   required Future<void> Function(String bookId) syncLeavingBook,
   required Future<void> Function(String bookId, String title, String? art) switchBook,
   required Future<void> Function(String bookId, String title, String? art) openBook,
-  // Called before markPlayed, which clears the local-finish `hidden` flag:
-  // opening a finished book is a replay, so its finished state must be read
-  // (and un-finished) first (#5110).
-  required Future<void> Function(String bookId) releaseIfFinished,
   required Future<void> Function(String bookId) markPlayed,
 }) async {
-  // 0. Early idempotency guard. Releasing a finished book on re-select is the
-  // library's selection, not this: a pane mount reaches here with no user
-  // action (#5110).
+  // 0. Early idempotency guard. This never releases a finished book: that is
+  // the library's selection (#5110), and a pane mount reaches here with no
+  // user action.
   if (currentBookId == bookId) return;
 
   // 1. Ensure detail so PlayerPane can read sync.chaptersOf.
@@ -44,9 +40,7 @@ Future<void> runActivateBook({
     await openBook(bookId, title, art);
   }
 
-  // 4. Opening a finished book is a replay (clear its finished state), then
-  // Continue-listening + LRU eviction ordering.
-  await releaseIfFinished(bookId);
+  // 4. Continue-listening + LRU eviction ordering.
   await markPlayed(bookId);
 
   // 5. Reconcile the newly-active book (bidirectional; offline-safe).

@@ -14,7 +14,6 @@ void main() {
         syncLeavingBook: (b) async => log.add('syncLeavingBook:$b'),
         switchBook: (b, t, a) async => log.add('switchBook:$b:$t:$a'),
         openBook: (b, t, a) async => log.add('openBook:$b:$t:$a'),
-        releaseIfFinished: (b) async => log.add('releaseIfFinished:$b'),
         markPlayed: (b) async => log.add('markPlayed:$b'),
       );
     }
@@ -24,7 +23,7 @@ void main() {
   test('first activation: ensureDetail → openBook → markPlayed → reconcile', () async {
     final h = harness();
     await h.run('A', title: 'Book A', artPath: '/art/a.jpg', currentBookId: null);
-    expect(h.log, ['ensureDetail:A', 'openBook:A:Book A:/art/a.jpg', 'releaseIfFinished:A', 'markPlayed:A', 'syncBook:A']);
+    expect(h.log, ['ensureDetail:A', 'openBook:A:Book A:/art/a.jpg', 'markPlayed:A', 'syncBook:A']);
   });
 
   // #4722: the save skips an unchanged position, so a pulled row the player
@@ -34,14 +33,14 @@ void main() {
     await h.run('B', title: 'Book B', artPath: '/art/b.jpg', currentBookId: 'A');
     expect(h.log, [
       'ensureDetail:B', 'saveIfChanged', 'syncLeavingBook:A',
-      'switchBook:B:Book B:/art/b.jpg', 'releaseIfFinished:B', 'markPlayed:B', 'syncBook:B',
+      'switchBook:B:Book B:/art/b.jpg', 'markPlayed:B', 'syncBook:B',
     ]);
   });
 
   test('resolves cover when artPath omitted', () async {
     final h = harness();
     await h.run('A', title: 'Book A', currentBookId: null);
-    expect(h.log, ['ensureDetail:A', 'coverThumbPath:A', 'openBook:A:Book A:/art/A.jpg', 'releaseIfFinished:A', 'markPlayed:A', 'syncBook:A']);
+    expect(h.log, ['ensureDetail:A', 'coverThumbPath:A', 'openBook:A:Book A:/art/A.jpg', 'markPlayed:A', 'syncBook:A']);
   });
 
   // A pane mount reaches activation with no user action, so re-activating the

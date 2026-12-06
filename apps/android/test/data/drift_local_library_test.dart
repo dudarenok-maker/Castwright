@@ -493,6 +493,39 @@ void main() {
       await lib.close();
     });
 
+    // A book finished offline fails its finished:true POST, and the next pull
+    // writes books.finished=false while every chapter stays ticked: the
+    // all-chapters-ticked branch is what still reads it as finished (#5110).
+    test('isBookFinished is true when a pull overwrites books.finished but every chapter is ticked',
+        () async {
+      final lib = makeLib(InMemoryFileStore());
+      await lib.recordChapterMeta(
+          bookId: 'b1',
+          uuid: 'u1',
+          chapterId: 1,
+          title: 'One',
+          fingerprint: 'fp',
+          urlSuffix: 'audio.mp3');
+      await lib.markBookFinished('b1');
+      await lib.setBookSyncState('b1', finished: false, hidden: false);
+      expect((await lib.listBooks()).single.finished, isFalse,
+          reason: 'sanity: the pull cleared the book own flag');
+      expect(await lib.isBookFinished('b1'), isTrue);
+      await lib.close();
+    });
+
+    // clearBookFinished announces the release so an open pane re-reads its ticks.
+    test('clearBookFinished emits the released book on bookReleased', () async {
+      final lib = makeLib(InMemoryFileStore());
+      final seen = <String>[];
+      final sub = lib.bookReleased.listen(seen.add);
+      await lib.clearBookFinished('b1');
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, ['b1']);
+      await sub.cancel();
+      await lib.close();
+    });
+
     // A book with no chapter rows (its download removed, then streamed to the
     // end) must read as finished before the next pull (#5110).
     test('isBookFinished is true after markBookFinished on a book with no chapter rows',
