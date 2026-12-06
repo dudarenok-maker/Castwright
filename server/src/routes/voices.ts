@@ -620,15 +620,15 @@ voicesRouter.put('/:voiceId/pin', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Body must include `pinned: boolean`.' });
     }
     ensureWorkspace();
-    /* Decided before the voices.json read so the whole-library scan never
-       sits between that read and the write below. */
     const sep = voiceId.lastIndexOf('::');
     const bare = !body.pinned && sep >= 0 ? voiceId.slice(sep + 2) : null;
-    const bareIsOwned = bare !== null && (await anyCastOwnsBareVoiceId(bare));
     /* Serialised: the voices.json load -> write is a read-modify-write, so a
        concurrent pin on another voice must not interleave between them and be
-       overwritten by this request's stale set. The ownership scan above stays
-       outside the lock so it never lengthens the critical section. */
+       overwritten by this request's stale set. The lock is claimed before any
+       await, so requests apply in arrival order: an unpin whose ownership scan
+       is slow must not be overtaken by a later re-pin of the same row (#5269).
+       The scan (reads only, no other lock) runs inside it, and only when the
+       bare id is actually in the set. */
     await withKeyLock(voicesMetaPath(), async () => {
       const meta = await loadVoicesMeta();
       const set = new Set(meta.pinned);
@@ -641,7 +641,9 @@ voicesRouter.put('/:voiceId/pin', async (req: Request, res: Response) => {
            itself on the next read (#5269). A bare id is also a live familyKey
            (a `voiceId`-bearing voice keys on its voiceId, e.g. one minted as
            'narrator'), so it is only legacy when no voice owns it as such. */
-        if (bare !== null && !bareIsOwned) set.delete(bare);
+        if (bare !== null && set.has(bare) && !(await anyCastOwnsBareVoiceId(bare))) {
+          set.delete(bare);
+        }
       }
       const next: VoicesMetaJson = {
         pinned: Array.from(set).sort(),
