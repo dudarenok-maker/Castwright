@@ -1,7 +1,7 @@
 /* #4324 step 12 (#5383) -- the restructure journals its audio relabel: the relabel journal is written
    inside the state-json closure before `manuscript-hints.json`, the same `state.json` write stamps
    `relabelJid`, a failed state write restores the hints and removes the journal, and the audio moves
-   through `runRelabelForward` where `rewriteChapterSlugs` used to run (spec
+   through `runRelabelForward` where the old slug rewrite used to run (spec
    2026-11-13-chapter-take-lifecycle-design.md, Restructure).
 
    Pattern mirrors chapters-restructure.test.ts: tempdir workspace, deferred imports so paths.ts picks
@@ -186,7 +186,7 @@ const audioShape = () => Object.fromEntries(Object.entries(listing()).map(([k, v
 const journalFiles = () => readdirSync(audioRoot).filter((n) => n.startsWith('.take-journal.relabel.'));
 const post = (path: string, body: unknown) => request(app).post(`/api/books/${bookId}/chapters/${path}`).send(body as object);
 
-/* What `rewriteChapterSlugs` produced on origin/main for these two requests: the same listing, file
+/* What the old slug rewrite produced on origin/main for these two requests: the same listing, file
    for file (recorded by running both against the unchanged route). Segments files carry the new
    chapter id and title, and a chapter's previous take moves with it. */
 const segmentsMeta = (text: string) => {
@@ -195,7 +195,7 @@ const segmentsMeta = (text: string) => {
 };
 
 describe('the restructure journals its audio relabel (#4324)', () => {
-  it('(a) a "Chapter N" merge and a reorder end with the audio listing rewriteChapterSlugs produced', async () => {
+  it('(a) a "Chapter N" merge and a reorder end with the audio listing the old slug rewrite produced', async () => {
     const merged = await post('merge', { chapterIds: [2, 3] });
     expect(merged.status, JSON.stringify(merged.body)).toBe(200);
     expect(merged.body.audioSummary).toEqual({ lost: [], unreadable: [] });

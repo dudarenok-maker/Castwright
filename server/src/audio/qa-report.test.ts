@@ -11,7 +11,7 @@ import { castIdHistoryPath } from '../store/cast-id-history.js';
 import { writeCentroids } from './render-integrity/centroids-io.js';
 import { buildAudioQaReport } from './qa-report.js';
 import * as configModule from '../config/resolver.js';
-import { rewriteChapterSlugs } from './rewrite-chapter-slugs.js';
+import { takeSuffixPath } from '../workspace/chapter-take.js';
 
 async function makeBook(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'qa-report-'));
@@ -689,7 +689,7 @@ describe('qa-report — srv-36 hardening: embeddings-sourced roster + characters
 
   /* #4454 pass 4 — the book-level centroids file outlives a chapter restructure, so
      `charactersPending` cannot say what was checked in the audio as it stands: score with the
-     check on, turn it off, merge/split the chapter (the real rewriteChapterSlugs delete op), and
+     check on, turn it off, merge/split the chapter (the relabel drop group removes the chapter's per-chapter files), and
      re-render with no embeddings. Every roster character still has a centroids row, so none is
      pending; only chaptersWithVerdicts (read from the per-chapter verdict file the restructure
      deleted) reads 0. The frontend pins this exact literal as `gateOff`
@@ -710,9 +710,9 @@ describe('qa-report — srv-36 hardening: embeddings-sourced roster + characters
     expect(before.voiceDrift).toMatchObject({ chaptersScored: 1, chaptersWithVerdicts: 1, charactersPending: [] });
 
     // The restructure's delete op, then a re-render with the check off: segments only, no embeddings.
-    const summary = await rewriteChapterSlugs(audioDir(dir), [{ kind: 'delete', from: 'ch1' }]);
-    expect(summary.errors).toEqual([]);
-    expect(summary.deleted.map((d) => d.suffix)).toEqual(expect.arrayContaining(['embeddings.json', 'render-integrity.json', 'render-integrity-attempted.json']));
+    for (const suffix of ['embeddings.json', 'render-integrity.json', 'render-integrity-attempted.json'] as const) {
+      await rm(takeSuffixPath(audioDir(dir), 'ch1', suffix), { force: true });
+    }
     await writeJsonAtomic(join(audioDir(dir), 'ch1.segments.json'), {
       bookId: 'b1', chapterId: 1, chapterTitle: 'One', durationSec: 10, sampleRate: 24000,
       modelKey: 'qwen3-tts-0.6b', synthesizedAt: new Date(0).toISOString(),

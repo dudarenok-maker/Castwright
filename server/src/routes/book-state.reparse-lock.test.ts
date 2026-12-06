@@ -12,8 +12,8 @@
          write was reverted, because the carryover was computed from the stale
          read.
 
-   Deterministic: the restructure is held with a gate on `rewriteChapterSlugs`
-   (it runs after the restructure's state/edits/hints writes, still under the
+   Deterministic: the restructure is held with a gate on `runRelabelForward`
+   (the relabel journal's audio step runs after the restructure's state/edits/hints writes, still under the
    lock); the reparse is held with a gate on `parseManuscript`. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
@@ -49,15 +49,15 @@ const gates = vi.hoisted(() => ({
   reset: null as null | { wait: () => Promise<void> },
 }));
 
-vi.mock('../audio/rewrite-chapter-slugs.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../audio/rewrite-chapter-slugs.js')>();
+vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/chapter-take.js')>();
   return {
     ...actual,
-    rewriteChapterSlugs: async (...args: Parameters<typeof actual.rewriteChapterSlugs>) => {
+    runRelabelForward: async (...args: Parameters<typeof actual.runRelabelForward>) => {
       const g = gates.slugs;
       gates.slugs = null;
       if (g) await g.wait();
-      return actual.rewriteChapterSlugs(...args);
+      return actual.runRelabelForward(...args);
     },
   };
 });
@@ -184,6 +184,9 @@ beforeEach(async () => {
 
 describe('reparse — state.json write is serialised with the chapter restructure', () => {
   it('waits for an in-flight restructure; end state is the serial outcome (restructure, then reparse)', async () => {
+    // The merge drops chapters 2 and 3's takes, so the restructure journals a relabel and runs it.
+    mkdirSync(join(bookDir, 'audio'), { recursive: true });
+    writeFileSync(join(bookDir, 'audio', '03-chapter-three.mp3'), 'x');
     const gate = makeGate();
     gates.slugs = gate;
     const restructure = request(app)

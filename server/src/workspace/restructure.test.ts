@@ -22,6 +22,7 @@ import {
   computeBodySplitIndex,
   touchedChapterIds,
   pendingMovesAfterRestructure,
+  pendingDropsFromPlan,
   chapterIdMapByUuid,
   carryMergedAwayKeys,
   applySentenceRemap,
@@ -1248,25 +1249,38 @@ describe('applyRefreshTitles warning on the positional path (#3828)', () => {
   });
 });
 
-describe('pendingMovesAfterRestructure (#3704)', () => {
+describe('pendingMovesAfterRestructure (#3704, R6-9)', () => {
   const old = [
     { id: 3, slug: '03-c' },
     { id: 4, slug: '04-d' },
     { id: 5, slug: '05-e' },
   ];
-  const ops = [
-    { kind: 'rename', from: '03-c', to: '05-c', newChapterId: 5, newChapterTitle: 'C' },
-    { kind: 'rename', from: '04-d', to: '03-d', newChapterId: 3, newChapterTitle: 'D' },
-    { kind: 'delete', from: '05-e' },
-  ] as never;
-  it('maps a rename whose old slug had its .previous.mp3 moved', () => {
-    expect([...pendingMovesAfterRestructure(old as never, ops, new Set(['03-c']))]).toEqual([[3, 5]]);
+  const stage = [
+    { from: '03-c', newChapterId: 5, prevTakeId: 'p3' },
+    { from: '04-d', newChapterId: 3, prevTakeId: null },
+    { from: '05-e', newChapterId: 4, prevTakeId: 'p5' },
+  ];
+  it('maps every stage source with a previous take to its new chapter id', () => {
+    expect([...pendingMovesAfterRestructure(old as never, stage)]).toEqual([[3, 5], [5, 4]]);
   });
-  it('does not map a rename whose slug is absent from previousMovedFrom', () => {
-    expect(pendingMovesAfterRestructure(old as never, ops, new Set(['03-c'])).has(4)).toBe(false);
+  it('does not map a stage source with no previous take', () => {
+    expect(pendingMovesAfterRestructure(old as never, stage).has(4)).toBe(false);
   });
-  it('never maps a delete', () => {
-    expect(pendingMovesAfterRestructure(old as never, ops, new Set(['05-e'])).size).toBe(0);
+  it('maps nothing for an empty plan or an unknown source slug', () => {
+    expect(pendingMovesAfterRestructure(old as never, []).size).toBe(0);
+    expect(pendingMovesAfterRestructure(old as never, [{ from: '09-z', newChapterId: 1, prevTakeId: 'p' }]).size).toBe(0);
+  });
+});
+
+describe('pendingDropsFromPlan (R6-9)', () => {
+  const old = [
+    { id: 3, slug: '03-c' },
+    { id: 4, slug: '04-d' },
+    { id: 5, slug: '05-e' },
+  ];
+  it('lists the old chapters at the named slugs, sorted', () => {
+    expect(pendingDropsFromPlan(old as never, ['05-e', '03-c', '99-none'])).toEqual([3, 5]);
+    expect(pendingDropsFromPlan(old as never, [])).toEqual([]);
   });
 });
 

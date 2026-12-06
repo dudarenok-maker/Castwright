@@ -77,7 +77,7 @@ export const TAKE_AUDIO_FORMATS: readonly FormatDescriptor[] = [
 ];
 
 /** Every extension a chapter's live audio can carry — the single list the
-    probe below and slug-keyed file movers (rewrite-chapter-slugs) share. */
+    probe below and slug-keyed file movers (the relabel groups) share. */
 export const CHAPTER_AUDIO_EXTS: readonly ChapterAudioExt[] = TAKE_AUDIO_FORMATS.map((d) => d.ext);
 
 export function findChapterAudio(audioRoot: string, slug: string): ChapterAudioFile | null {
@@ -176,7 +176,7 @@ export function previousPartPath(audioRoot: string, slug: string, part: TakeSide
 
 /** Every suffix a take part can carry (§4.3): the live audio exts, the six
     sidecar suffixes, `previous.<each audio ext>` and `previous.<each sidecar
-    suffix>`. The single table slug-keyed movers (rewrite-chapter-slugs)
+    suffix>`. The single table slug-keyed movers (the relabel groups)
     derive their companion list from. */
 export const TAKE_SUFFIXES = [
   ...CHAPTER_AUDIO_EXTS,

@@ -8,6 +8,8 @@ import {
   TAKE_JOURNAL_CONFLICT_ERROR,
   TAKE_REPAIR_PENDING_ERROR,
   classifyReplayFailure,
+  listTakeJournals,
+  reconcileBook,
   reconcileSlug,
 } from '../workspace/chapter-take.js';
 import { FS_FAILURE_REQUEST_ERROR, requestFailureMessageFs } from '../workspace/file-lock.js';
@@ -32,6 +34,21 @@ export function takeEntryRefusalOf(err: unknown): TakeEntryRefusal {
       return new TakeEntryRefusal(500, TAKE_JOURNAL_CONFLICT_ERROR, err);
     default:
       return new TakeEntryRefusal(500, requestFailureMessageFs(err, FS_FAILURE_REQUEST_ERROR), err);
+  }
+}
+
+/** The book journals that name `slug` (R5-3), attempted before the slug's own: a relabel journal
+    still stuck on a move step answers `take_repair_pending` here (#4324 step 14). A failure is
+    thrown as a `TakeEntryRefusal`. */
+export async function reconcileBookForEntry(
+  handle: Parameters<typeof reconcileBook>[0],
+  slug: string,
+): Promise<void> {
+  try {
+    await reconcileBook(handle, await listTakeJournals(handle), { touches: [slug] });
+  } catch (err) {
+    console.warn(`[take] ${slug}: the book's journals could not be settled:`, err);
+    throw takeEntryRefusalOf(err);
   }
 }
 

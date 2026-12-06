@@ -12,7 +12,7 @@ import type { Request, Response } from '../http.js';
 import { BOOK_GONE, bookJobKinds, withBookOp } from '../workspace/book-op-lock.js';
 import { busySentence } from '../workspace/busy-sentence.js';
 import { acceptTake, rejectTake } from '../workspace/chapter-take.js';
-import { TakeEntryRefusal, reconcileSlugForEntry } from './take-entry-refusal.js';
+import { TakeEntryRefusal, reconcileBookForEntry, reconcileSlugForEntry } from './take-entry-refusal.js';
 import {
   FS_FAILURE_REQUEST_ERROR,
   requestFailureMessage,
@@ -60,6 +60,7 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/accept', async (req: Requ
          wrong-named file, missing take id or stale state members are fixed, and
          a lone previous take is promoted. A failure answers `TakeEntryRefusal`'s
          fixed text (no fs path). */
+      await reconcileBookForEntry(handle, begin.chapter.slug);
       await reconcileSlugForEntry(handle, begin.chapter.slug);
       let result: Awaited<ReturnType<typeof acceptTake>>;
       try {
@@ -133,6 +134,7 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/reject', async (req: Requ
          No re-stamp (`restamp: false`): the restore stamps the take it brings
          back. A failure answers `TakeEntryRefusal`'s fixed text (never the fs
          error's own path-bearing message). */
+      await reconcileBookForEntry(handle, begin.chapter.slug);
       const { restored } = await reconcileSlugForEntry(handle, begin.chapter.slug, { restamp: false });
       let result: Awaited<ReturnType<typeof rejectTake>>;
       try {

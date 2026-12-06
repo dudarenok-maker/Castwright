@@ -4508,7 +4508,7 @@ async function readJsonOutcome(path: string): Promise<JsonRead> {
 
 /* `metadata` (R6-3): on the target of each source in `landing`, rewrite the
    live and previous segments' `chapterId`/`chapterTitle`, and the verdict rows'
-   `chapterId` (the set `rewriteChapterSlugs` stamps). A segments file is
+   `chapterId` (the set the relabel groups stamp). A segments file is
    rewritten only while it still carries the `takeId` the journal recorded; the
    verdict file only when the live take is that one. A file that does not parse
    is left alone and recorded under `unreadable`; the group never throws on one. */

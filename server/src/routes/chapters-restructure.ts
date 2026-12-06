@@ -47,6 +47,7 @@ import {
   applyRename,
   touchedChapterIds,
   pendingMovesAfterRestructure,
+  pendingDropsFromPlan,
   chapterIdMapByUuid,
   staleTakeClearSlugs,
   carryMergedAwayKeys,
@@ -115,7 +116,6 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  CHAPTER_AUDIO_EXTS,
   classifyReplayFailure,
   ensureTakeIdentity,
   hasPreviousAudio,
@@ -1166,7 +1166,7 @@ async function applyRestructureClaimed(
 
   /* The audio: the journal's cursor moves to `state-landed`, then `runRelabelForward` runs its
      groups (stage, drop, clear-stale-previous, land, metadata, cleanup). Under book-op -> gate ->
-     `book` as `rewriteChapterSlugs` was; the journal's unlink at `cleanup` re-takes `book`, which
+     `book` as the old slug rewrite was; the journal's unlink at `cleanup` re-takes `book`, which
      is re-entrant here. A failure leaves the journal at its last completed group for the next
      `reconcileBook`. A move-step failure (any code) is `audioParked`: the answer is one fixed
      sentence and the background retries run; any other failure is parked and rethrown. */
@@ -1183,8 +1183,8 @@ async function applyRestructureClaimed(
     }
   }
 
-  /* Plan 286 / #3704 — a renamed or renumbered chapter's pending entry moves to its new id with its
-     the previous take (`.previous.<ext>`); every other touched chapter's entry no longer pairs with the live take and is
+  /* Plan 286 / #3704 — a renamed or renumbered chapter's pending entry moves to its new id when the relabel plan stages
+     its previous take (R6-9: read from the plan, landed or not); every other touched chapter's entry no longer pairs with the live take and is
      dropped. Best-effort: logged, never in a response (the six handlers
      return raw messages, so a lock-key path must not reach them). A deliberate
      swallow of LockAcquisitionTimeoutError (CLAUDE.md swallow list). An entry
@@ -1194,13 +1194,14 @@ async function applyRestructureClaimed(
      (revision_not_found) once the chapter at that id differs (#3400). A legacy
      client-written entry has no stamps and is not covered. */
   try {
-    const touched = touchedChapterIds(oldChapters, result.state.chapters, result.audioOps);
-    const previousMovedFrom = new Set(
-      (relabelJournal?.stage ?? [])
-        .filter((e) => e.parts.some((part) => CHAPTER_AUDIO_EXTS.some((ext) => part === `previous.${ext}`)))
-        .map((e) => e.from),
-    );
-    const moves = pendingMovesAfterRestructure(oldChapters, result.audioOps, previousMovedFrom);
+    const moves = pendingMovesAfterRestructure(oldChapters, relabelJournal?.stage ?? []);
+    const planDrops = pendingDropsFromPlan(oldChapters, [
+      ...(relabelJournal?.drop.map((d) => d.slug) ?? []),
+      ...(relabelJournal?.clearStalePrevious ?? []),
+    ]);
+    const touched = [
+      ...new Set([...touchedChapterIds(oldChapters, result.state.chapters, result.audioOps), ...planDrops]),
+    ].sort((x, y) => x - y);
     if (touched.length > 0) await reconcilePendingAfterRestructure(bookDir, result.state.chapters, touched, moves);
   } catch (e) {
     console.error('[chapters-restructure] could not reconcile A/B review entries', e);

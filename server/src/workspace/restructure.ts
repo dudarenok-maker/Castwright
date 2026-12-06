@@ -39,7 +39,7 @@ export interface SentenceRemap {
 }
 
 /** Audio file lifecycle op the route handler applies via
-    `rewriteChapterSlugs` after the structural write succeeds. */
+    the relabel journal's groups after the structural write succeeds. */
 export type AudioOp =
   | { kind: 'delete'; from: string }
   | {
@@ -224,23 +224,33 @@ export function touchedChapterIds(
   return [...touched].sort((a, b) => a - b);
 }
 
-/** #3704 — old chapter id → new chapter id for every chapter whose previous take (`.previous.<ext>`)
-    a restructure's rename actually moved (`previousMovedFrom` = the old slugs
-    rewriteChapterSlugs reported moving it from). Its pending A/B entry moves
-    with it; every other touched chapter's entry is dropped. */
+/** #3704, R6-9 (#4324) — old chapter id → new chapter id for every chapter whose pending A/B
+    entry follows its chapter: each relabel-journal `stage` source whose `prevTakeId` is not null,
+    whether or not its parts have landed yet (a parked `stage` still lands later), moves from the
+    old chapter at `from` to the source's `newChapterId`. It reads the relabel plan, not the
+    rewrite's report of what moved. Every other touched chapter's entry is dropped. */
 export function pendingMovesAfterRestructure(
   oldChapters: BookStateJson['chapters'],
-  audioOps: readonly AudioOp[],
-  previousMovedFrom: ReadonlySet<string>,
+  stage: ReadonlyArray<{ from: string; newChapterId: number; prevTakeId: string | null }>,
 ): Map<number, number> {
   const moves = new Map<number, number>();
   const oldBySlug = new Map(oldChapters.map((c) => [c.slug, c]));
-  for (const op of audioOps) {
-    if (op.kind !== 'rename' || !previousMovedFrom.has(op.from)) continue;
-    const old = oldBySlug.get(op.from);
-    if (old) moves.set(old.id, op.newChapterId);
+  for (const entry of stage) {
+    if (entry.prevTakeId === null) continue;
+    const old = oldBySlug.get(entry.from);
+    if (old) moves.set(old.id, entry.newChapterId);
   }
   return moves;
+}
+
+/** R6-9 (#4324) — old chapter ids whose pending entry the relabel plan drops: the chapters at
+    the journal's `drop` slugs and at its `clearStalePrevious` slugs. Sorted, unique. */
+export function pendingDropsFromPlan(
+  oldChapters: BookStateJson['chapters'],
+  slugs: readonly string[],
+): number[] {
+  const wanted = new Set(slugs);
+  return oldChapters.filter((c) => wanted.has(c.slug)).map((c) => c.id).sort((x, y) => x - y);
 }
 
 /** #3506 — old chapter id → new chapter id, paired by chapter `uuid` (the identity a
