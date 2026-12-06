@@ -222,9 +222,8 @@ void main() {
   });
 
   // Review pass 4: a book finished offline only has `hidden` set (no pull ever
-  // stored books.finished), and opening it runs markPlayed which clears
-  // `hidden` BEFORE any backward-navigation replay signal can be gated on it.
-  // Opening a finished book must therefore clear its chapter flags itself.
+  // stored books.finished), but its chapters are all ticked by markBookFinished,
+  // which is what the release gate reads. Selecting it must clear those ticks.
   test('opening a book finished offline (never pulled) keeps its audio on the next download, with no re-download',
       () async {
     await download('A');
@@ -254,18 +253,42 @@ void main() {
 
   // Owner decision 2026-12-06 (#5110): the release gate is a TRULY finished
   // book. A book only removed from "Continue listening" mid-way keeps its ticks.
-  test('opening a book only hidden from the shelf keeps its chapter ticks',
-      () async {
-    await download('A');
-    await lib.setChapterFinished('A-u1', true);
-    await lib.setBookHidden('A', true); // long-press "Remove from Continue listening"
+  testWidgets('selecting a book only hidden from the shelf keeps its chapter ticks',
+      (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(600, 800);
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await download('A');
+      await lib.setChapterFinished('A-u1', true);
+      await lib.setBookHidden('A', true); // long-press "Remove from Continue listening"
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: LibraryHomeScreen(
+        runtime: runtime,
+        server: const PairedServer(
+            url: 'https://studio.local:8443', token: 't', caFingerprint: 'f'),
+        onUnpair: () async {},
+      ),
+    ));
+    for (var i = 0; i < 100; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+      if (find.byKey(const Key('book-A')).evaluate().isNotEmpty) break;
+    }
+    await tester.tap(find.byKey(const Key('book-A')));
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pump();
 
-    await runtime.activateBook('A', title: 'Book A');
-
-    expect(await lib.finishedChapterUuids('A'), {'A-u1'});
-    await download('B'); // Auto-delete still frees the chapter it finished
-    expect(await fs.exists('/d/books/A/A-u1/audio.mp3'), isFalse);
-    expect(await fs.exists('/d/books/A/A-u2/audio.mp3'), isTrue);
+    expect(await tester.runAsync(() => lib.isBookFinished('A')), isFalse);
+    expect(await tester.runAsync(() => lib.finishedChapterUuids('A')), {'A-u1'});
+    await tester.runAsync(() => download('B')); // Auto-delete frees what it finished
+    expect(await tester.runAsync(() => fs.exists('/d/books/A/A-u1/audio.mp3')),
+        isFalse);
+    expect(await tester.runAsync(() => fs.exists('/d/books/A/A-u2/audio.mp3')),
+        isTrue);
   });
 
   test('a backward skip in a book only hidden from the shelf keeps its ticks',
