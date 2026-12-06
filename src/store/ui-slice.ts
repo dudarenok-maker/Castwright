@@ -66,9 +66,11 @@ export interface PreviewRegenCtx {
       for the chapter has been seen (Task 21). `detailsPending` (#5034):
       the chapter ended `take_details_pending`, so the entry was never
       written (not "recorded, then resolved"): an empty refetch keeps the
-      preview and looks again on the next arrival. Cleared once the entry
-      is seen, so OD29's drop applies to it afterwards. */
-  completed?: { reviewOutcome?: ReviewOutcome; stubFallback: boolean; detailsPending?: boolean };
+      preview and looks again on the next arrival. Cleared once an entry
+      the cache did NOT hold at the frame (`heldEntryIds`) is seen, so
+      OD29's drop applies to it afterwards; an older undecided entry for the
+      chapter is not the owed one. */
+  completed?: { reviewOutcome?: ReviewOutcome; stubFallback: boolean; detailsPending?: boolean; heldEntryIds?: string[] };
 }
 
 export interface UiState {

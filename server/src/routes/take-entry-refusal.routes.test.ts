@@ -200,4 +200,31 @@ describe('restore-unrecorded when the settling at entry records the owed review 
     expect(readFileSync(audio('01-one.mp3'), 'utf8')).toBe('live-take');
     expect(readFileSync(audio('01-one.previous.mp3'), 'utf8')).toBe('earlier-take');
   });
+
+  /* The route hands `hasPendingForChapter` the snapshot it read BEFORE the settling, and a real replay
+     stamps state.json (uuid, audioRenderedAt) first and records a STAMPED entry second. Such an entry
+     matches no chapter of that snapshot; only `fromRaw`'s re-check against the live state.json finds it. */
+  it('answers 409 has_revision for a STAMPED entry the replay records after stamping state.json', async () => {
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const original = readFileSync(statePath, 'utf8');
+    try {
+      seed([]);
+      writeFileSync(audio('01-one.mp3'), Buffer.from('live-take'));
+      writeFileSync(audio('01-one.previous.mp3'), Buffer.from('earlier-take'));
+      const renderedAt = '2026-12-05T10:00:00.000Z';
+      fault.onReconcile = () => {
+        const st = JSON.parse(original) as { chapters: Array<Record<string, unknown>> };
+        st.chapters[0] = { ...st.chapters[0], uuid: 'chapter-uuid-1', audioRenderedAt: renderedAt };
+        writeFileSync(statePath, JSON.stringify(st));
+        seed([{ ...entry, chapterUuid: 'chapter-uuid-1', renderedAt, takeId: 'take-1' }]);
+      };
+      const res = await post('chapters/1/audio/previous/restore-unrecorded');
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ error: 'has_revision' });
+      expect(readFileSync(audio('01-one.mp3'), 'utf8')).toBe('live-take');
+      expect(readFileSync(audio('01-one.previous.mp3'), 'utf8')).toBe('earlier-take');
+    } finally {
+      writeFileSync(statePath, original);
+    }
+  });
 });

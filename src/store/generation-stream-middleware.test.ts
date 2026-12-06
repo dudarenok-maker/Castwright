@@ -733,6 +733,21 @@ describe('plan 286 — previewChapterComplete', () => {
       await vi.waitFor(() => expect(store.getState().ui.previewRegen).toBeNull());
       expect(toasts(store)).toContain('This preview was resolved elsewhere');
     });
+    it('an entry the cache held BEFORE the frame is not the owed one: an empty refetch keeps the preview, now and on the next arrival', async () => {
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded('revision:3:1500'), rev: 3 } as never)); // an earlier preview closed undecided
+      pollRevisionsMock.mockResolvedValue({ ...empty(), rev: 4 });
+      endPending(store, getRunner);
+      await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(1));
+      await tick();
+      expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true);
+      store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
+      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+      await vi.waitFor(() => expect(pollRevisionsMock).toHaveBeenCalledTimes(2));
+      await tick();
+      expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
+      expect(toasts(store)).not.toContain('This preview was resolved elsewhere');
+    });
     it('a refetch that fails twice keeps the preview waiting: no stub opens', async () => {
       vi.useFakeTimers();
       const { store, getRunner } = makeStore(); seedPreview(store);

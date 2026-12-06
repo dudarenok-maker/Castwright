@@ -111,7 +111,7 @@ async function openPreview(
         /* #5034 -- the entry now exists: from here on its absence means resolved elsewhere. */
         const cur = getState().ui.previewRegen;
         if (cur?.completed?.detailsPending && isThisPreview(getState())) {
-          dispatch(uiActions.setPreviewRegen({ ...cur, completed: { ...cur.completed, detailsPending: undefined } }));
+          dispatch(uiActions.setPreviewRegen({ ...cur, completed: { ...cur.completed, detailsPending: undefined, heldEntryIds: undefined } }));
         }
         dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: entry.id, chapterId: entry.chapterId }));
         return;
@@ -131,8 +131,9 @@ async function openPreview(
       return;
     }
     /* r === 'failed' twice (OD23). */
-    /* #5034 -- a take_details_pending preview never opens a stub: its Reject (restore-unrecorded)
-       checks for a pending entry before the replay records one. Keep it waiting for the entry. */
+    /* #5034 -- a take_details_pending preview never opens a stub (owner ruling (b) on #5306: keep
+       waiting for the entry). A stub's Reject (restore-unrecorded) would replay the journal first and
+       answer 409 has_revision ("an older pending review", the wrong copy) or the curated 500. */
     if (!stubFallback || p.completed?.detailsPending) {
       console.warn('[preview] could not confirm the recorded take; it re-opens on the next visit to the book');
       return;
@@ -306,7 +307,13 @@ export function generationStreamMiddleware(getRunner: () => StreamRunner): Middl
              book or elsewhere. `stubFallback` matters only for a 'recorded'
              completion whose refetch fails twice: true only when seen on its
              own book (OD23). */
-          dispatch(uiActions.setPreviewRegen({ ...preview!, completed: { reviewOutcome, stubFallback: onBook, ...(detailsPending ? { detailsPending: true } : {}) } }));
+          /* #5034 -- remember which entries the cache already holds for this chapter: only a NEW one is the
+             entry the details-pending end owes (revision-player-middleware clears the flag on it). Off book
+             the active cache is another book's, so nothing is recorded. */
+          const heldEntryIds = detailsPending && onBook
+            ? selectActivePending(afterTick).filter((e) => e.chapterId === chapterId).map((e) => e.id)
+            : undefined;
+          dispatch(uiActions.setPreviewRegen({ ...preview!, completed: { reviewOutcome, stubFallback: onBook, ...(detailsPending ? { detailsPending: true, ...(heldEntryIds ? { heldEntryIds } : {}) } : {}) } }));
         }
         /* #5034 -- a details-pending end opens nothing on arrival until the entry exists, so "ready" would
            mislead; the server's own sentence already told the user. */

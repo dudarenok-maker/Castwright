@@ -40,6 +40,11 @@ describe('revisionPlayerMiddleware (plan 286)', () => {
     expect(store.getState().ui.previewRegen).not.toBeNull();
     expect(toastMessages(store)).toEqual([]);
   });
+  it("#5034 — an entry in ANOTHER book's cache never clears a details-pending preview's flag", () => {
+    const store = makeStore(); // active book A, cache holds r1 for chapter 3
+    store.dispatch(uiActions.setPreviewRegen({ ...preview(3), bookId: 'B', completed: { stubFallback: false, detailsPending: true } }));
+    expect(store.getState().ui.previewRegen?.completed?.detailsPending).toBe(true);
+  });
   it('a vanishing entry unrelated to the preview closes the player but keeps the preview', () => {
     const store = makeStore();
     store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r2', chapterId: 5 }));
