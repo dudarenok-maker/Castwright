@@ -45,6 +45,7 @@ import {
   type AnalysisJob,
 } from './analysis.js';
 import { EMPTY_DEDUP_CONSTRAINTS } from '../analyzer/roster-dedup.js';
+import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 import type { Stage2CoverageVerdict } from '../analyzer/stage2-coverage.js';
 import type { CharacterOutput, SentenceOutput, Stage1ChapterOutput, Stage1Output, Stage2ChapterOutput } from '../handoff/schemas.js';
 import type { EngineReport } from '../analyzer/dialogue-structure/types.js';
@@ -5142,7 +5143,9 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
 
   for (const kind of ['subset', 'main'] as const) {
     it(
-      `${kind} job: an invented take on a tiny chapter is not saved, the earlier sentences stay, the chapter is reported failed`,
+      kind === 'subset'
+        ? 'subset job: an invented take on a tiny chapter is not saved, the earlier sentences stay, the chapter is reported failed'
+        : 'main job: an invented take on a tiny chapter is not saved, nothing of it is kept, the chapter is reported failed',
       async () => {
         const r = await run(kind, INVENTED_TAKE);
         const failed = r.job.replay.failedByChapterId.get(1);
@@ -5152,6 +5155,7 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
         /* #5197 — both runs now finish and rewrite the edits file from what they
            have: the subset job's kept take, and nothing of the invented one. */
         if (kind === 'subset') expect(r.edits).toContain(PRIOR_TEXT);
+        else expect(JSON.parse(r.edits ?? '{}').sentences).toEqual([]);
         for (const invented of INVENTED_TAKE) expect(r.edits).not.toContain(invented);
       },
       60_000,
@@ -10035,6 +10039,11 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
       expect(hasCurrentTake(r.after, 2)).toBe(false);
       expect(Object.hasOwn(r.after.chapters, 2)).toBe(false);
       expect(r.after.failedChapterErrors?.['2']?.code).toBe('attribution-ungrounded');
+      const NEUTRAL = FAILURE_REMEDIATIONS['attribution-ungrounded'].userMessage;
+      expect((failed[0] as unknown as { message: string }).message).toBe(NEUTRAL);
+      expect(r.after.failedChapterErrors?.['2']?.message).toBe(NEUTRAL);
+      expect((failed[0] as unknown as { message: string }).message).not.toMatch(/had before/i);
+      expect(r.after.failedChapterErrors?.['2']?.message).not.toMatch(/had before/i);
       expect(r.after.confirmReached).toBe(true);
       const result = r.events.find((e) => e.kind === 'result') as unknown as {
         response: { sentences: SentenceOutput[] };
@@ -10061,6 +10070,62 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
       expect(r.stage2Calls).not.toContain(3);
     });
   });
+  describe('#5197 — a skipped restructure-reset chapter keeps its carried script', () => {
+    it('keeps the carried script in manuscript-edits.json', async () => {
+      const chapters = [1, 2, 3].map((id) => ({ id, body: WORDED[id] }));
+      const book = makeBook('reset-skip', chapters, { castConfirmed: true });
+      const takes = { 1: takeOf(1, WORDED[1]), 2: takeOf(2, WORDED[2]), 3: takeOf(3, WORDED[3]) };
+      writeFileSync(
+        join(book.bookDir, '.audiobook', 'manuscript-edits.json'),
+        JSON.stringify({ sentences: [...takes[1], ...takes[2], ...takes[3]] }),
+      );
+      await saveAnalysisCache(book.manuscriptId, {
+        version: 2,
+        stage1: stage1For(chapters),
+        chapters: takes,
+        takesPersisted: true,
+        confirmReached: true,
+        pendingAttributionChapterIds: [2],
+        restructureResetChapterIds: [2],
+      } as never);
+      const INVENTED_RESET = 'The merchant ships of the northern fleet departed under a pale and silent moon.';
+      const r = await run(book, {
+        stage2: async () => ({ sentences: takeOf(2, INVENTED_RESET) }),
+      });
+      expect(endings(r.events)).toEqual(['result']);
+      const edits = readFileSync(manuscriptEditsJsonPath(book.bookDir), 'utf8');
+      expect(edits).toContain(WORDED[2]);
+      expect(edits).not.toContain(INVENTED_RESET);
+      expect(r.after.pendingAttributionChapterIds).toContain(2);
+      expect(r.after.restructureResetChapterIds).toContain(2);
+    }, 60_000);
+
+    it('control: an ordinary pending chapter with a cached take is still left out of the result', async () => {
+      const chapters = [1, 2, 3].map((id) => ({ id, body: WORDED[id] }));
+      const book = makeBook('pending-skip', chapters, { castConfirmed: true });
+      const takes = { 1: takeOf(1, WORDED[1]), 2: takeOf(2, WORDED[2]), 3: takeOf(3, WORDED[3]) };
+      await saveAnalysisCache(book.manuscriptId, {
+        version: 2,
+        stage1: stage1For(chapters),
+        chapters: takes,
+        takesPersisted: true,
+        confirmReached: true,
+        pendingAttributionChapterIds: [2],
+      } as never);
+      const r = await run(book, {
+        stage2: async () => ({
+          sentences: takeOf(2, 'The merchant ships of the northern fleet departed under a pale and silent moon.'),
+        }),
+      });
+      expect(endings(r.events)).toEqual(['result']);
+      const result = r.events.find((e) => e.kind === 'result') as unknown as {
+        response: { sentences: SentenceOutput[] };
+      };
+      expect([...new Set(result.response.sentences.map((s) => s.chapterId))]).toEqual([1, 3]);
+      expect(r.after.pendingAttributionChapterIds).toContain(2);
+    }, 60_000);
+  });
+
   describe('takesPersisted / confirmReached', () => {
     const one: BookChapter[] = [{ id: 1, body: WORDED[1] }];
 

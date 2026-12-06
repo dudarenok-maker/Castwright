@@ -9,7 +9,13 @@
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { ApiError } from '@google/genai';
-import { classifyFailure, classifyAnalysisError, classifyAnalysisFailure, analyzerSelectionErrorEvent } from './failure-taxonomy.js';
+import {
+  classifyFailure,
+  classifyAnalysisError,
+  classifyAnalysisFailure,
+  analyzerSelectionErrorEvent,
+  UngroundedAttributionError,
+} from './failure-taxonomy.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 import { NoCapacityError } from '../tts/tts-errors.js';
 import { DailyQuotaExhaustedError } from '../analyzer/rate-limit.js';
@@ -428,6 +434,19 @@ describe('analysis-side codes (spec A2)', () => {
     // the distinctive phrase must NOT swallow the specific GPU error signatures
     expect(classifyFailure(new Error('CUDA error: device-side assert')).code).toBe('cuda-poisoned');
     expect(classifyFailure(new Error('CUDA out of memory')).code).toBe('vram-spill');
+  });
+});
+
+describe('#5197 — the ungrounded-take message is the one neutral sentence', () => {
+  it('classifyAnalysisFailure returns exactly the remediation userMessage, whatever the chapter', () => {
+    const want = FAILURE_REMEDIATIONS['attribution-ungrounded'].userMessage;
+    const r = classifyAnalysisFailure(
+      new UngroundedAttributionError({ id: 1, title: 'Chapter One' }),
+      'Gemini (gemini-3.1-flash-lite)',
+    );
+    expect(r.code).toBe('attribution-ungrounded');
+    expect(r.userMessage).toBe(want);
+    expect(r.userMessage).not.toMatch(/had before/i);
   });
 });
 

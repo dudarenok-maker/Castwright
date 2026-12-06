@@ -8344,6 +8344,17 @@ async function runMainAnalyzerJobBody(
       );
     }
 
+    /* #5197 — a skipped chapter a merge or split reset (#3506) is in P, but its cached take is
+       the user's script carried through the restructure (owner decision 2026-11-29, as the
+       subset stitch): keep it in this run's result so the terminal persist does not drop it
+       from manuscript-edits.json. Any other skipped chapter contributes nothing. The cache
+       take, P, the reset list and the failure record are left as they are. */
+    function keepCarriedTake(chapterId: number): void {
+      if (!(cache.restructureResetChapterIds ?? []).includes(chapterId)) return;
+      const carried = cachedChapters[chapterId];
+      if (carried) sentencesByChapter.set(chapterId, carried);
+    }
+
     /* #3435 M10 — a chapter body threw (for anything but an ungrounded take,
        #5197, the caller has already set `job.halting`, synchronously). Shared by
        the pool and the M8d pass. */
@@ -8429,6 +8440,7 @@ async function runMainAnalyzerJobBody(
             if (e instanceof UngroundedAttributionError) {
               inFlight.delete(i);
               await recordChapterBodyFailure(i, e);
+              keepCarriedTake(recordRef.chapterHints[i].id);
               completedSet.add(i);
               logUngroundedSkip(i);
               continue;
@@ -8518,6 +8530,7 @@ async function runMainAnalyzerJobBody(
           inFlight.delete(i);
           sentencesByChapter.delete(ch.id);
           await recordChapterBodyFailure(i, e);
+          keepCarriedTake(ch.id);
           completedSet.add(i);
           logUngroundedSkip(i);
           continue;
