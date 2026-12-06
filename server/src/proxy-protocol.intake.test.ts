@@ -230,4 +230,18 @@ describe('createLanHttpsServer PROXY preamble intake', () => {
     expect(calls).toBe(0);
     expectOneDropWarning();
   });
+
+  it('(i) survives a reset during the preamble and still answers a following request', async () => {
+    const serverSide = new Promise<net.Socket>((resolve) => server.once('connection', resolve));
+    const raw = connectRaw(true);
+    raw.write('PROXY TCP4 ');
+    const accepted = await serverSide;
+    const serverClosed = closed(accepted);
+    await new Promise((done) => setTimeout(done, 50));
+    raw.resetAndDestroy();
+    await serverClosed;
+
+    const secure = connectTls({ forwarded: false });
+    expect((await request(secure)).status).toBe(200);
+  });
 });
