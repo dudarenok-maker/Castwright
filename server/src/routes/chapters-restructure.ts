@@ -520,6 +520,7 @@ async function settleRestructureSlugs(
   manuscriptId: string,
   transform: RestructureTransform,
   opKind: 'restructure' | 'exclude',
+  includeIds: readonly number[],
 ): Promise<Step0Outcome> {
   const { bookDir } = book;
   /* `judged`: the pairing the first build judged. The second build reuses it, so the hints proof
@@ -589,6 +590,17 @@ async function settleRestructureSlugs(
     console.warn('[chapters-restructure] the book journals could not be settled:', err);
     throw takeEntryRefusalOf(err, { bookWide: true });
   }
+  /* A bulk include's slugs: a drop journal one still owes (an exclude whose record step failed)
+     rolls forward and writes `excluded: true`, so it settles BEFORE the include writes or its
+     replay at the next render would re-exclude the chapter. The exclude plan names no slug
+     (`audioOps` is empty), so the loop below never reaches them. Replay only: no migration. */
+  if (includeIds.length > 0) {
+    const current = await readBookStateOrThrow(bookDir);
+    const ids = new Set(includeIds);
+    for (const c of current?.chapters ?? []) {
+      if (ids.has(c.id)) await reconcileSlugForEntry(book, c.slug, { migrate: false });
+    }
+  }
   /* A replayed journal can change the R8-7 presence set (a landed take, a restored drop), and the
      closure plans against the settled disk: plan again, or one request trips the plan-changed 500. */
   const planned = await buildPlan(first.pairing);
@@ -656,6 +668,8 @@ async function applyRestructure(
   /* #3506 -- the OLD ids of the chapters whose content the op regroups (merge,
      split): their analysis records are reset, not carried. */
   resetOldIds: readonly number[] = [],
+  /* The ids a bulk include turns back on; their slugs' drop journals settle in step 0. */
+  includeIds: readonly number[] = [],
 ): Promise<{
   status: number;
   body: unknown;
@@ -704,7 +718,7 @@ async function applyRestructure(
        order: book-op -> gate, then `book` is taken and released inside it, then again below. */
     let step0: Step0Outcome;
     try {
-      step0 = await settleRestructureSlugs(book, prep, manuscriptId, transform, opKind);
+      step0 = await settleRestructureSlugs(book, prep, manuscriptId, transform, opKind, includeIds);
     } catch (err) {
       if (err instanceof TakeEntryRefusal) return takeRefusalResponse(err);
       throw err;
@@ -1446,6 +1460,8 @@ chaptersRestructureRouter.post(
           (state, hints, sentences, _advisoryValid, _parseTitles, _source, _count, takes) =>
             applyExclude(state, hints, sentences, op, takes),
           'exclude',
+          [],
+          op.excluded ? [] : op.chapterIds,
         ),
       );
       if (result === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });

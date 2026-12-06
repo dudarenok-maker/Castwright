@@ -3472,6 +3472,57 @@ describe('the restructure settles its slugs first, with the presence test as an 
     expect(existsSync(join(audioRoot, '03-chapter-three.mp3'))).toBe(false);
   });
 
+  /* An exclude whose journal advance failed: the chapter is excluded and its drop journal sits at `installed`. */
+  const DROP_JID = 'jjjjjjjjjjjjjjjj';
+  const dropJournalPath = () => join(audioRoot, `01-chapter-one.take-journal.${DROP_JID}.json`);
+  function plantInstalledDropJournal(): void {
+    const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+    state.chapters[0].excluded = true;
+    writeFileSync(statePath(), JSON.stringify(state));
+    writeFileSync(
+      dropJournalPath(),
+      JSON.stringify({
+        op: 'drop',
+        jid: DROP_JID,
+        phase: 'installed',
+        chapter: { id: 1, slug: '01-chapter-one', uuid: 'uuid-1' },
+        eventFolder: `2026-03-03-${DROP_JID}`,
+        onlyCopy: false,
+        parts: { live: [], previous: [] },
+        lost: [],
+      }),
+    );
+  }
+
+  it('(c4) a bulk include settles a drop journal left at installed, so a later replay cannot re-exclude the chapter', async () => {
+    plantInstalledDropJournal();
+    const res = await request(app).post(`/api/books/${bookId}/chapters/exclude`).send({ chapterIds: [1], excluded: false });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(existsSync(dropJournalPath())).toBe(false);
+    /* The render's chapter-start replay finds nothing left to roll forward. */
+    const bookOp = await import('../workspace/book-op-lock.js');
+    const { reconcileSlug } = await import('../workspace/chapter-take.js');
+    const out = await bookOp.withBookOp(bookId, (handle) => reconcileSlug(handle, '01-chapter-one'));
+    expect(out).not.toBe(bookOp.BOOK_GONE);
+    expect(readState().chapters.find((c) => c.id === 1)?.excluded).toBeFalsy();
+  });
+
+  it('(c5) a bulk include refuses 409 take_repair_pending when the slug\'s journal is stuck, and writes nothing', async () => {
+    plantInstalledDropJournal();
+    takeHooks.faultSlug = '01-chapter-one';
+    const res = await request(app).post(`/api/books/${bookId}/chapters/exclude`).send({ chapterIds: [1], excluded: false });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('take_repair_pending');
+    expect(res.body.error).not.toBe('take_repair_pending');
+    /* The resolve's own backfill stamps state on every request; a second refusal changes nothing more. */
+    const before = readFileSync(statePath(), 'utf8');
+    const again = await request(app).post(`/api/books/${bookId}/chapters/exclude`).send({ chapterIds: [1], excluded: false });
+    expect(again.status).toBe(409);
+    expect(readFileSync(statePath(), 'utf8')).toBe(before);
+    expect(readState().chapters.find((c) => c.id === 1)?.excluded).toBe(true);
+    expect(existsSync(dropJournalPath())).toBe(true);
+  });
+
   it('(d) a title refresh landing between step 0 and the closure answers the fixed 500 and writes nothing', async () => {
     stripStamps();
     takeHooks.afterEnsure = () => {
