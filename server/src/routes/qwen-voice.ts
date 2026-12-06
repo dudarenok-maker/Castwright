@@ -66,7 +66,7 @@ import { isFsError, isLockAcquisitionTimeout, requestFailureMessage, requestFail
 import { EMOTIONS, type Emotion } from '../handoff/schemas.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { isTtsModelKey, TTS_MODEL_LABELS, type TtsModelKey } from '../tts/index.js';
-import { withDesignLock, isDesignBusy, designBusyKind } from '../tts/design-lock.js';
+import { withDesignLock, isDesignBusy, designBusyKind, isAnalysisBusy } from '../tts/design-lock.js';
 import { buildHintFromCast, toVoiceLike, type CastCharacter } from '../tts/synthesise-chapter.js';
 import { forEachMatchingCastCharacter, hasClonedSlotAmongMatches } from './voices.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
@@ -2430,6 +2430,10 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
   }
 }
 
+/* #5181 -- same sentence as the drawer stream's refusal (single-design.ts). */
+const ANALYSIS_BUSY_DESIGN_ERROR =
+  'Analysis is running for this book. Wait for it to finish before designing a voice (re-analysis rewrites the cast).';
+
 qwenVoiceRouter.post(
   '/:bookId/cast/:characterId/design-voice',
   async (req: Request, res: Response) => {
@@ -2471,6 +2475,12 @@ qwenVoiceRouter.post(
     try {
       registered = await runBookJob(bookId, 'design', async (located) => {
     const { bookDir } = located;
+    /* #5181 -- refuse while an analysis (main or subset) runs: both would write cast.json (this
+       route re-keys a base / writes a variant slot). Same refusal as the drawer stream
+       (single-design.ts); no await before it. */
+    if (isAnalysisBusy(bookDir)) {
+      return res.status(409).json({ error: ANALYSIS_BUSY_DESIGN_ERROR });
+    }
     /* Mutual exclusion: a bulk "Design full cast" run owns the book's designs
        (serializing via the per-book lock). Refuse a competing single design so
        a drawer click can't fight the bulk run for the same voiceId. */
@@ -2760,6 +2770,11 @@ qwenVoiceRouter.post(
        design lock; the locked handle must resolve to the same folder. */
     const peeked = await peekBook(bookId);
     if (!peeked) return res.status(404).json({ error: 'Book not found.' });
+    /* #5181 -- the Keep of an A/B compare writes cast.json (and the voice files an analysis
+       persist reads): refused while an analysis (main or subset) runs, like design-voice. */
+    if (isAnalysisBusy(peeked.bookDir)) {
+      return res.status(409).json({ error: ANALYSIS_BUSY_DESIGN_ERROR });
+    }
     /* PR #4007 pass 12 (owner decision: share a first design) — a promote that writes
        the first real file for a never-designed shared key shares it like a landing
        (shareFirstDesign), so it also takes the book-ops and cast locks of the other
