@@ -6,6 +6,7 @@
 
 import {
   TAKE_JOURNAL_CONFLICT_ERROR,
+  TAKE_REPAIR_PENDING_BOOK_ERROR,
   TAKE_REPAIR_PENDING_ERROR,
   classifyReplayFailure,
   listTakeJournals,
@@ -26,10 +27,15 @@ export class TakeEntryRefusal extends Error {
   }
 }
 
-export function takeEntryRefusalOf(err: unknown): TakeEntryRefusal {
+/** `bookWide`: the operation settles the whole book (R9-8), so a move step answers the book sentence. */
+export function takeEntryRefusalOf(err: unknown, opts: { bookWide?: boolean } = {}): TakeEntryRefusal {
   switch (classifyReplayFailure(err)) {
     case 'move':
-      return new TakeEntryRefusal(409, TAKE_REPAIR_PENDING_ERROR, err);
+      return new TakeEntryRefusal(
+        409,
+        opts.bookWide ? TAKE_REPAIR_PENDING_BOOK_ERROR : TAKE_REPAIR_PENDING_ERROR,
+        err,
+      );
     case 'conflict':
       return new TakeEntryRefusal(500, TAKE_JOURNAL_CONFLICT_ERROR, err);
     default:

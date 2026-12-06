@@ -587,7 +587,7 @@ async function settleRestructureSlugs(
     await reconcileBook(book, await listTakeJournals(book), { touches: 'book-wide' });
   } catch (err) {
     console.warn('[chapters-restructure] the book journals could not be settled:', err);
-    throw takeEntryRefusalOf(err);
+    throw takeEntryRefusalOf(err, { bookWide: true });
   }
   for (const slug of planSlugs) {
     await reconcileSlugForEntry(book, slug, { promote: !dropSlugs.has(slug) });

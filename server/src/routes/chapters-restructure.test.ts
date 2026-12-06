@@ -68,6 +68,7 @@ vi.mock('../workspace/revisions-store.js', async (importOriginal) => {
    `ensureTakeIdentity` of a request (the gap between step 0 and the closure). */
 const takeHooks = vi.hoisted(() => ({
   faultSlug: null as string | null,
+  faultBook: false,
   afterEnsure: null as null | (() => void),
   reconcileCalls: [] as Array<{ slug: string; promote: boolean | undefined; promoted: boolean }>,
 }));
@@ -81,6 +82,10 @@ vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
       const out = await real.reconcileSlug(...args);
       takeHooks.reconcileCalls.push({ slug, promote: args[2]?.promote, promoted: out.promoted });
       return out;
+    },
+    reconcileBook: async (...args: Parameters<typeof real.reconcileBook>) => {
+      if (takeHooks.faultBook) throw new real.TakeMoveStepError('book', new Error('EPERM'));
+      return real.reconcileBook(...args);
     },
     ensureTakeIdentity: async (...args: Parameters<typeof real.ensureTakeIdentity>) => {
       await real.ensureTakeIdentity(...args);
@@ -3374,6 +3379,7 @@ describe('the restructure settles its slugs first, with the presence test as an 
 
   beforeEach(() => {
     takeHooks.faultSlug = null;
+    takeHooks.faultBook = false;
     takeHooks.afterEnsure = null;
     takeHooks.reconcileCalls.length = 0;
   });
@@ -3437,6 +3443,16 @@ describe('the restructure settles its slugs first, with the presence test as an 
     takeHooks.faultSlug = '03-chapter-three';
     const fine = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
     expect(fine.status, JSON.stringify(fine.body)).toBe(200);
+  });
+
+  it('(c2) a book journal stuck on a move step refuses with the book-wide sentence (R9-8)', async () => {
+    stripStamps();
+    takeHooks.faultBook = true;
+    const refused = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe('take_repair_pending');
+    expect(refused.body.message).toContain("this book's");
+    expect(refused.body.message).not.toContain("this chapter's");
   });
 
   it('(d) a title refresh landing between step 0 and the closure answers the fixed 500 and writes nothing', async () => {
