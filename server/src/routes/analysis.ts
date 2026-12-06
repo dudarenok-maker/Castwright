@@ -106,6 +106,7 @@ import {
   type ChapterErrorRecord,
 } from '../store/analysis-cache.js';
 import { refreshCacheFromSavedEdits } from '../store/analysis-cache-rebuild.js';
+import { emptiedChapterIds } from '../workspace/emptied-chapters.js';
 import {
   deleteAnalysisState,
   deleteSubsetAnalysisState,
@@ -4688,12 +4689,20 @@ function liveBookDir(job: AnalysisJob): string | null {
    anyway (#5232), so there the copy replaces only takes the cache already holds. A Start fresh passes
    `skip`: it has deleted the edits and cleared the cache. Returns whether the book reached Confirm
    (#3435 O2: cast confirmed, or an authoritative persist since the cache was last cleared; a
-   state.json that belongs to another manuscript counts as not confirmed). */
-async function copySavedEditsIntoCache(job: AnalysisJob, cache: AnalysisCache, logPrefix: string, skip = false): Promise<boolean> {
+   state.json that belongs to another manuscript counts as not confirmed) as `reached`, and as
+   `emptied` the chapters the saved edits mark as emptied by the user (#5319), only when the edits
+   were copied: otherwise the mark does not speak for this cache. */
+async function copySavedEditsIntoCache(
+  job: AnalysisJob,
+  cache: AnalysisCache,
+  logPrefix: string,
+  skip = false,
+): Promise<{ reached: boolean; emptied: ReadonlySet<number> }> {
   const manuscriptId = job.manuscriptId;
   const loadDir = liveBookDir(job);
   const loadState = loadDir ? await readStateJsonWithRecovery(stateJsonPath(loadDir)).catch(() => null) : null;
   const reached = reachedConfirm(loadState?.manuscriptId === manuscriptId ? loadState : null, cache);
+  let emptied: ReadonlySet<number> = new Set<number>();
   if (!skip && cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
     const outcome = await refreshCacheFromSavedEdits(loadState, loadDir, {
       excludedChapterIds: loadState.chapters.filter((c) => c.excluded).map((c) => c.id),
@@ -4702,9 +4711,16 @@ async function copySavedEditsIntoCache(job: AnalysisJob, cache: AnalysisCache, l
       console.error(`${logPrefix} refresh cache from edits failed`, e);
       return 'no-edits' as const;
     });
-    if (outcome === 'rebuilt') cache.chapters = (await loadAnalysisCache(manuscriptId)).chapters;
+    if (outcome === 'rebuilt') {
+      cache.chapters = (await loadAnalysisCache(manuscriptId)).chapters;
+      try {
+        emptied = new Set(emptiedChapterIds(await readJson<{ emptiedChapterIds?: unknown }>(manuscriptEditsJsonPath(loadDir))));
+      } catch (e) {
+        console.error(`${logPrefix} read of the emptied-chapter mark failed`, e);
+      }
+    }
   }
-  return reached;
+  return { reached, emptied };
 }
 
 /* #2196 — resolve a VERIFIED bookDir for this run's cast writes. Runs the
@@ -6385,7 +6401,7 @@ async function runMainAnalyzerJobBody(
        the chapter re-analysis does (`copySavedEditsIntoCache`). Never on Start fresh, whose cache
        and edits are gone; after a legacy discard the cache holds no stage1. Every chapter this run
        attributes is replaced by its own take; a cached one is replayed as it now stands. */
-    await copySavedEditsIntoCache(job, cache, '[analysis]', requestedFresh);
+    const { emptied } = await copySavedEditsIntoCache(job, cache, '[analysis]', requestedFresh);
 
     /* ── Run start (plan 291, #4031): materialise the prior (shared with the subset
        job). */
@@ -7622,7 +7638,7 @@ async function runMainAnalyzerJobBody(
       for (let j = afterIndex + 1; j < record.chapterHints.length; j++) {
         const next = record.chapterHints[j];
         /* #3435 — a pending take still has to run. */
-        if (hasCurrentTake(cache, next.id)) continue;
+        if (hasCurrentTake(cache, next.id) || emptied.has(next.id)) continue;
         chars += next.body.length;
         count += 1;
       }
@@ -7697,6 +7713,11 @@ async function runMainAnalyzerJobBody(
           `Chapter ${i + 1}/${totalChapters} — ${ch.title}: cached (${cached.length.toLocaleString()} sentences), skipping.`,
         );
         sentencesByChapter.set(ch.id, cached);
+        completedSet.add(i);
+      } else if (emptied.has(ch.id)) {
+        /* #5319 — owner decision: "A chapter the user emptied in the manuscript editor stays empty
+           when a whole-book analysis resumes, the same as a chapter re-analysis already does." */
+        log(1, `Chapter ${i + 1}/${totalChapters} — ${ch.title}: emptied in the manuscript editor, skipping.`);
         completedSet.add(i);
       }
     }
@@ -8488,6 +8509,7 @@ async function runMainAnalyzerJobBody(
     for (let i = 0; i < totalChapters; i++) {
       const ch = recordRef.chapterHints[i];
       if (ch.excluded || !(cache.pendingAttributionChapterIds ?? []).includes(ch.id)) continue;
+      if (emptied.has(ch.id)) continue;
       if (abortController.signal.aborted) {
         throw new AnalysisAbortedError('Analysis aborted before re-attributing a pending chapter.');
       }
@@ -10043,7 +10065,7 @@ async function runSubsetAnalyzerJobBody(
        authoritative persist since the cache was last cleared) always passes
        the result gate, since decision F never demotes it. A state.json that
        belongs to another manuscript (a stale path) counts as not confirmed. */
-    const bookReachedConfirm = await copySavedEditsIntoCache(job, cache, '[analysis-subset]');
+    const { reached: bookReachedConfirm } = await copySavedEditsIntoCache(job, cache, '[analysis-subset]');
     const chapterCast: Record<number, CharacterOutput[]> = cache.chapterCast ?? {};
     const cachedChapters = cache.chapters ?? {};
     /* The subset route serves two flows: (a) un-exclude an
