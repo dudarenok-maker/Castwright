@@ -114,6 +114,7 @@
 - **The analysis page no longer guesses which model is running.** While an analysis is starting, the model label now says "Starting…" until Castwright knows which model is really running, so it never names the wrong one. After you come back to a paused analysis, it shows the model it used where Castwright knows it, and "Model not reported" where it does not. (#5156)
 - **Testing an endpoint's structured output now reaches an answer.** The Test could ask a local model for more than it could finish, so on some models it ran for half an hour and recorded nothing. It now asks something the model can finish in one go, and when it still runs out of room it says so instead of telling you to run it again. (#5048)
 - **Retrying a failed chapter no longer undoes a pause.** If you paused the analysis and then retried a chapter that had failed, the screen could say it was still streaming next to the Resume button while nothing was running. If the retry fails again, hits an error or loses its connection, the analysis now reads as paused until you resume it. When a retry stops because the cast needs finishing or the analysis needs resuming first, you still see that message instead. (#5167)
+- **Your cast keeps filling in when you leave the analysing screen.** While a book was being analysed, switching to another screen stopped new characters from reaching the Cast screen, so the list could be left part-filled. The Cast screen now keeps up with the analysis once you have left the analysing screen. (#5270)
 
 # Castwright 1.15.0
 
