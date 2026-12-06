@@ -69,6 +69,7 @@ vi.mock('../workspace/revisions-store.js', async (importOriginal) => {
 const takeHooks = vi.hoisted(() => ({
   faultSlug: null as string | null,
   faultBook: false,
+  faultEnsure: false,
   beforeBook: null as null | (() => void),
   afterEnsure: null as null | (() => void),
   reconcileCalls: [] as Array<{ slug: string; promote: boolean | undefined; promoted: boolean }>,
@@ -92,6 +93,7 @@ vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
       return real.reconcileBook(...args);
     },
     ensureTakeIdentity: async (...args: Parameters<typeof real.ensureTakeIdentity>) => {
+      if (takeHooks.faultEnsure) throw new real.TakeMoveStepError(args[1], new Error('EPERM'));
       await real.ensureTakeIdentity(...args);
       const hook = takeHooks.afterEnsure;
       takeHooks.afterEnsure = null;
@@ -3384,6 +3386,7 @@ describe('the restructure settles its slugs first, with the presence test as an 
   beforeEach(() => {
     takeHooks.faultSlug = null;
     takeHooks.faultBook = false;
+    takeHooks.faultEnsure = false;
     takeHooks.beforeBook = null;
     takeHooks.afterEnsure = null;
     takeHooks.reconcileCalls.length = 0;
@@ -3435,6 +3438,9 @@ describe('the restructure settles its slugs first, with the presence test as an 
     expect(refused.status).toBe(409);
     expect(refused.body.code).toBe('take_repair_pending');
     expect(refused.body.error).not.toBe('take_repair_pending');
+    // R9-8: a restructure is not about one chapter.
+    expect(refused.body.error).toContain("this book's");
+    expect(refused.body.error).not.toContain("this chapter's");
     /* The resolve's own backfill stamps state on every request; a second refusal changes nothing more. */
     const stateBefore = readFileSync(statePath(), 'utf8');
     const audioBefore = readdirSync(audioRoot).sort();
@@ -3514,6 +3520,9 @@ describe('the restructure settles its slugs first, with the presence test as an 
     expect(res.status).toBe(409);
     expect(res.body.code).toBe('take_repair_pending');
     expect(res.body.error).not.toBe('take_repair_pending');
+    // R9-8: the include settle is part of a restructure, so it answers the book sentence.
+    expect(res.body.error).toContain("this book's");
+    expect(res.body.error).not.toContain("this chapter's");
     /* The resolve's own backfill stamps state on every request; a second refusal changes nothing more. */
     const before = readFileSync(statePath(), 'utf8');
     const again = await request(app).post(`/api/books/${bookId}/chapters/exclude`).send({ chapterIds: [1], excluded: false });
@@ -3521,6 +3530,16 @@ describe('the restructure settles its slugs first, with the presence test as an 
     expect(readFileSync(statePath(), 'utf8')).toBe(before);
     expect(readState().chapters.find((c) => c.id === 1)?.excluded).toBe(true);
     expect(existsSync(dropJournalPath())).toBe(true);
+  });
+
+  it('(c6) a take id that cannot be minted on a move step refuses with the book-wide sentence (R9-8)', async () => {
+    stripStamps();
+    takeHooks.faultEnsure = true;
+    const refused = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe('take_repair_pending');
+    expect(refused.body.error).toContain("this book's");
+    expect(refused.body.error).not.toContain("this chapter's");
   });
 
   it('(d) a title refresh landing between step 0 and the closure answers the fixed 500 and writes nothing', async () => {

@@ -139,7 +139,7 @@ import {
   TAKE_SUFFIXES,
   takeSuffixPath,
 } from '../workspace/take-fields.js';
-import { reconcileSlugForEntry, takeEntryRefusalOf, TakeEntryRefusal } from './take-entry-refusal.js';
+import { reconcileSlugForBookWideEntry, takeEntryRefusalOf, TakeEntryRefusal } from './take-entry-refusal.js';
 
 export const chaptersRestructureRouter = Router();
 
@@ -598,7 +598,7 @@ async function settleRestructureSlugs(
     const current = await readBookStateOrThrow(bookDir);
     const ids = new Set(includeIds);
     for (const c of current?.chapters ?? []) {
-      if (ids.has(c.id)) await reconcileSlugForEntry(book, c.slug, { migrate: false });
+      if (ids.has(c.id)) await reconcileSlugForBookWideEntry(book, c.slug, { migrate: false });
     }
   }
   /* A replayed journal can change the R8-7 presence set (a landed take, a restored drop), and the
@@ -609,7 +609,7 @@ async function settleRestructureSlugs(
   const planSlugs = [...new Set([...plan.from, ...plan.to, ...plan.drop, ...plan.clearStalePrevious])].sort();
   const dropSlugs = new Set(plan.drop);
   for (const slug of planSlugs) {
-    await reconcileSlugForEntry(book, slug, { promote: !dropSlugs.has(slug) });
+    await reconcileSlugForBookWideEntry(book, slug, { promote: !dropSlugs.has(slug) });
   }
   /* Ids for every chapter with a take, not only the planned ones. State is read fresh: step 0's
      own settling can have stamped a chapter. */
@@ -622,7 +622,7 @@ async function settleRestructureSlugs(
       await ensureTakeIdentity(book, slug);
     } catch (err) {
       console.warn(`[chapters-restructure] ${slug}: a take id could not be minted:`, err);
-      throw takeEntryRefusalOf(err);
+      throw takeEntryRefusalOf(err, { bookWide: true });
     }
   }
   /* Read from disk now, after everything step 0 changed. */

@@ -69,3 +69,15 @@ export async function reconcileSlugForEntry(
     throw takeEntryRefusalOf(err);
   }
 }
+
+/** `reconcileSlugForEntry` for a book-wide operation (a restructure, R9-8): a move step answers the book sentence. */
+export async function reconcileSlugForBookWideEntry(
+  ...args: Parameters<typeof reconcileSlug>
+): ReturnType<typeof reconcileSlug> {
+  try {
+    return await reconcileSlug(...args);
+  } catch (err) {
+    console.warn(`[take] ${args[1]}: the chapter's take could not be settled:`, err);
+    throw takeEntryRefusalOf(err, { bookWide: true });
+  }
+}
