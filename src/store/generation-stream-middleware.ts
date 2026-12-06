@@ -136,8 +136,11 @@ async function openPreview(
     /* r === 'failed' twice (OD23). */
     /* #5034 -- a take_details_pending preview never opens a stub (owner ruling (b) on #5306: keep
        waiting for the entry). A stub's Reject (restore-unrecorded) would replay the journal first and
-       answer 409 has_revision ("an older pending review", the wrong copy) or the curated 500. */
-    if (!stubFallback || p.completed?.detailsPending) {
+       answer 409 has_revision ("an older pending review", the wrong copy) or the curated 500.
+       #5399 -- that holds after the owed entry was seen too: seeing it clears detailsPending but keeps
+       owedEntryId, and a take_details_pending end stores reviewOutcome undefined. A recorded preview
+       (reviewOutcome 'recorded', which also names its entry since #5396) keeps OD23's stub. */
+    if (!stubFallback || p.completed?.detailsPending || (p.completed?.owedEntryId && p.completed.reviewOutcome === undefined)) {
       console.warn('[preview] could not confirm the recorded take; it re-opens on the next visit to the book');
       return;
     }

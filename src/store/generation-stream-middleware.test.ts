@@ -901,6 +901,37 @@ describe('plan 286 — previewChapterComplete', () => {
       expect(store.getState().ui.previewRegen?.stub).toBeUndefined();
       expect(flag(store)).toBe(true);
     });
+    it('(d, seen) a return visit whose refetch fails twice after the owed entry was seen opens no stub (#5399)', async () => {
+      vi.useFakeTimers();
+      const { store, getRunner } = makeStore({ watcher: true }); seedPreview(store);
+      pollRevisionsMock.mockResolvedValueOnce(empty());
+      endPending(store, getRunner);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(flag(store)).toBe(true);
+      /* Layout's poll brings the owed entry in: exactly the owed id clears the flag, keeps owedEntryId. */
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...recorded(), rev: 5 } as never));
+      expect(flag(store)).toBeUndefined();
+      /* The entry then leaves the cache (an empty poll), so the return visit must refetch it. */
+      store.dispatch(revisionsSlice.actions.applyPoll({ ...empty(), rev: 6 }));
+      store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
+      pollRevisionsMock.mockReset();
+      pollRevisionsMock.mockRejectedValue(new Error('x'));
+      getChapterAudioPreviousMock.mockResolvedValue({ url: 'blob:a', durationSec: 1, peaks: [], sampleRate: 1, segments: [] });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(0);
+      const warned = warn.mock.calls.some((c) => String(c[0]).includes('could not confirm the recorded take'));
+      warn.mockRestore();
+      expect(pollRevisionsMock).toHaveBeenCalledTimes(2);
+      expect(store.getState().ui.openRevision).toBeNull();
+      expect(store.getState().ui.previewRegen?.stub).toBeUndefined();
+      expect(store.getState().ui.previewRegen?.completed?.owedEntryId).toBe(OWED);
+      expect(store.getState().ui.previewRegen?.remainingChapterIds).toEqual([4]);
+      expect(warned).toBe(true);
+      expect(toasts(store)).not.toContain('This preview was resolved elsewhere');
+    });
     it('an off-book completion shows no "Preview ready" toast, since nothing will open', async () => {
       const { store, getRunner } = makeStore(); seedPreview(store);
       store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' }));
