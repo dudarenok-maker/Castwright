@@ -415,6 +415,21 @@ function isoDateUtc(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/* `audio/.orphaned/<eventFolder>`, created if absent. Non-recursive on purpose:
+   a missing `audio/` is ENOENT, not a recreated book folder. One level at a time:
+   a drop's `<eventFolder>/foreign` (R11-3) is nested. */
+async function makeEventDir(root: string, eventFolder: string): Promise<void> {
+  let dir = root;
+  for (const segment of ['.orphaned', ...eventFolder.split('/')]) {
+    dir = join(dir, segment);
+    try {
+      await mkdir(dir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err;
+    }
+  }
+}
+
 /** OD8: move files to `audio/.orphaned/<iso-date>-<jid>/<name>`. Never deletes
     and never overwrites: every target is checked absent BEFORE any file moves,
     and a present target throws with nothing moved. Directories are created
@@ -431,8 +446,7 @@ export async function quarantineToOrphaned(
 ): Promise<string> {
   assertHeld(handle, 'quarantineToOrphaned');
   const root = audioDir(handle.bookDir);
-  const orphaned = join(root, '.orphaned');
-  const eventDir = join(orphaned, eventFolder);
+  const eventDir = join(root, '.orphaned', eventFolder);
 
   const targets = files.map((f) => ({ from: f, to: join(eventDir, basename(f)) }));
   const seen = new Set<string>();
@@ -443,23 +457,7 @@ export async function quarantineToOrphaned(
     seen.add(t.to);
   }
 
-  /* Non-recursive on purpose: a missing `audio/` is ENOENT, not a recreated
-     book folder. */
-  try {
-    await mkdir(orphaned);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err;
-  }
-  /* One level at a time: a drop's `<eventFolder>/foreign` (R11-3) is nested. */
-  let dir = orphaned;
-  for (const segment of eventFolder.split('/')) {
-    dir = join(dir, segment);
-    try {
-      await mkdir(dir);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err;
-    }
-  }
+  await makeEventDir(root, eventFolder);
   for (const t of targets) {
     await renameWithRetry(t.from, t.to);
   }
@@ -1361,8 +1359,8 @@ async function segmentsDescribeLiveAudio(
     `sweepSlug`, `migrateSlugFiles` (steps 1-3), `ensureTakeIdentity` (step 4),
     then the `state.json` re-stamp (step 5) or, with no live audio, step 6
     (`settleNoLiveTake`: R3-5's promotion). `promote: false` skips step 6 and
-    leaves that shape as it is; Phase 4's `dropAllTakes` passes it, every other
-    entry point takes the default. The sweep runs before the migration,
+    leaves that shape as it is; `dropAllTakes` passes it, every other entry point
+    takes the default. The sweep runs before the migration,
     so an orphan previous segments file is gone before a live file can be made
     previous beside it.
 
@@ -3635,21 +3633,33 @@ async function excludeDroppedChapter(handle: AnyBookHandle, slug: string): Promi
   });
 }
 
-/* A drop journal (§5.A "Exclude"; E18, R11-1). Back at `discard`; from
-   `installed` on, forward: the `state.json` write, the pending entry drop
-   (whatever its stamps, OD6), then clean up, which leaves the only copy in
-   `.orphaned/`. Every step runs and a failure is parked: the discard set still
-   goes, and the journal stays at the first step owed. */
-/* Lock order: book-op -> book -> state-json (the state write); book-op -> revisions (the entry drop); never nested. */
-async function replayDrop(
+/* The drop's pending entry drop, whatever the entry's stamps (OD6). The list
+   leaves this chapter out, so the store does not screen its entry against the
+   chapter's stamps: the state write has just cleared `audioRenderedAt`, and a
+   stamped entry screened against that reads as stale, is left out of the loaded
+   file and so is never removed. */
+async function dropChapterEntry(handle: AnyBookHandle, chapter: DropTakeJournal['chapter']): Promise<void> {
+  const chapters = await chapterRefs(handle.bookDir, chapter);
+  const others = chapters.filter((c) => c.id !== chapter.id);
+  await dropPendingForChapter(handle.bookDir, others, chapter.id);
+}
+
+/* A drop whose moves have all landed, from the first step its journal owes, for
+   `dropAllTakes` and for its replay: the `state.json` write, the pending entry
+   drop, then clean up, which leaves the only copy in `.orphaned/`. Every step
+   runs and what failed is returned, first first, for the caller to raise last:
+   the discard set still goes, and the journal stays at the first step owed. */
+async function finishDroppedTake(
   handle: AnyBookHandle,
   journal: DropTakeJournal,
   journalPath: string,
-): Promise<ReplayOutcome> {
-  if (journal.phase === 'discard') return rollBackDrop(handle, journal, journalPath);
+): Promise<{ gone: boolean; parked: unknown[] }> {
   const { slug } = journal.chapter;
   const parked: unknown[] = [];
-  const park = parker(slug, parked);
+  const park = (err: unknown): void => {
+    console.warn(`[take] ${slug}: the takes are dropped; a later step failed:`, err);
+    parked.push(err);
+  };
   let recorded = true;
   if (journal.phase === 'installed' || journal.phase === 'state') {
     try {
@@ -3663,20 +3673,114 @@ async function replayDrop(
   }
   if (journal.phase !== 'cleanup') {
     try {
-      /* The list leaves this chapter out, so the store does not screen its entry
-         against the chapter's stamps: the state write has just cleared
-         `audioRenderedAt`, and a stamped entry screened against that reads as
-         stale, is left out of the loaded file and so is never removed. */
-      const chapters = await chapterRefs(handle.bookDir, journal.chapter);
-      const others = chapters.filter((c) => c.id !== journal.chapter.id);
-      await dropPendingForChapter(handle.bookDir, others, journal.chapter.id);
+      await dropChapterEntry(handle, journal.chapter);
     } catch (err) {
       park(err);
       recorded = false;
     }
   }
   const gone = await cleanUpJournal(handle, journal, journalPath, recorded, park);
+  return { gone, parked };
+}
+
+/* A drop journal (§5.A "Exclude"; E18, R11-1). Back at `discard`; from
+   `installed` on, forward (`finishDroppedTake`). */
+/* Lock order: book-op -> book -> state-json (the state write); book-op -> revisions (the entry drop); never nested. */
+async function replayDrop(
+  handle: AnyBookHandle,
+  journal: DropTakeJournal,
+  journalPath: string,
+): Promise<ReplayOutcome> {
+  if (journal.phase === 'discard') return rollBackDrop(handle, journal, journalPath);
+  const { gone, parked } = await finishDroppedTake(handle, journal, journalPath);
   return forwardOutcome(gone, parked);
+}
+
+/** EXCLUDE - both takes go (§5.A "Exclude"; OD6, F16), inside the caller's
+    `withBookOp` span. It settles the slug itself and NEVER promotes (§4.2), so a
+    previous take that is the only copy is quarantined, not restored and not
+    deleted. Every other part is discarded, live sidecars with no live audio
+    included: the `promote: false` settle skips the step that would quarantine
+    them. Journalled: `discard` -> `installed` -> `state` -> `dropEntry` ->
+    `cleanup`; with no take part on disk there is no journal.
+
+    'gone' when `state.json` holds no chapter with this id and slug; nothing is
+    then written for it. A settle's error propagates unchanged. A failure before
+    `installed` moves the parts back and throws; a rollback that cannot finish
+    leaves the journal for the next `reconcileSlug`. From then on every step
+    runs, and the first parked error is thrown with the journal kept. */
+/* Lock order: book-op -> book -> state-json (the state write); book-op -> revisions (the entry drop); book (the journal unlink, R7-1); never nested. */
+export async function dropAllTakes(
+  handle: AnyBookHandle,
+  slug: string,
+  chapterId: number,
+): Promise<'dropped' | 'gone'> {
+  assertHeld(handle, 'dropAllTakes');
+  await reconcileBook(handle, await listTakeJournals(handle), { touches: [slug] });
+  await reconcileSlug(handle, slug, { promote: false, listing: await listTakeJournals(handle) });
+
+  const state = await readBookStateOrThrow(handle.bookDir);
+  const found = state?.chapters.find((c) => c.id === chapterId && c.slug === slug) as
+    | { uuid?: string }
+    | undefined;
+  if (!found) return 'gone';
+  const chapter = { id: chapterId, slug, ...(found.uuid ? { uuid: found.uuid } : {}) };
+
+  const root = audioDir(handle.bookDir);
+  const parts = {
+    live: await probeSlugParts(root, slug, 'live', { everyLiveAudio: true }),
+    previous: await probeSlugParts(root, slug, 'previous'),
+  };
+
+  if (parts.live.length === 0 && parts.previous.length === 0) {
+    const parked: unknown[] = [];
+    const park = (err: unknown): void => {
+      console.warn(`[take] ${slug}: excluding a chapter with no take; a step failed:`, err);
+      parked.push(err);
+    };
+    await excludeDroppedChapter(handle, slug).catch(park);
+    await dropChapterEntry(handle, chapter).catch(park);
+    if (parked.length > 0) throw parked[0];
+    return 'dropped';
+  }
+
+  const jid = mintJournalId();
+  const journal: DropTakeJournal = {
+    op: 'drop',
+    jid,
+    phase: 'discard',
+    chapter,
+    eventFolder: `${isoDateUtc()}-${jid}`,
+    onlyCopy: !chapterAudioExists(root, slug) && hasPreviousAudio(root, slug),
+    parts,
+    lost: [],
+  };
+  const journalPath = await writeTakeJournal(handle, slug, journal);
+
+  const done: Move[] = [];
+  try {
+    if (journal.onlyCopy) await makeEventDir(root, journal.eventFolder);
+    for (const role of ['live', 'previous'] as const) {
+      /* Each list has the audio first (E18). */
+      for (const ref of journal.parts[role]) {
+        await moveStep(slug, slugPartPath(root, slug, role, ref), dropTargetPath(root, journal, role, ref), done);
+      }
+    }
+    journal.phase = 'installed';
+    await writeTakeJournal(handle, slug, journal);
+  } catch (err) {
+    try {
+      for (const { from, to } of [...done].reverse()) await moveRefusing(to, from, []);
+      await unlinkTakeJournal(handle, journalPath);
+    } catch (rollbackErr) {
+      console.error(`[take] ${slug}: rollback failed; the journal is left for the next reconcile:`, rollbackErr);
+    }
+    throw err;
+  }
+
+  const { parked } = await finishDroppedTake(handle, journal, journalPath);
+  if (parked.length > 0) throw parked[0];
+  return 'dropped';
 }
 
 /* A commit or `replace` journal: back before `installed`, forward from it. */
