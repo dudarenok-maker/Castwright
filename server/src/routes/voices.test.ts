@@ -1022,6 +1022,38 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
     }
   });
 
+  it("a legacy bare-id pin is cleared by an unpin sent with the familyKey (#5269)", async () => {
+    /* GET reads `pinned.has(familyKey) || pinned.has(bareId)`; the client
+       unpins with the familyKey only, so the route must also drop the
+       legacy bare-id entry or the voice re-pins itself on the next read. */
+    const [{ voicesMetaPath }, { writeJsonAtomic }] = await Promise.all([
+      import('../workspace/paths.js'),
+      import('../workspace/state-io.js'),
+    ]);
+    try {
+      await writeJsonAtomic(voicesMetaPath(), {
+        pinned: ['narrator'],
+        updatedAt: new Date().toISOString(),
+      });
+      const before = await request(app).get(`/api/voices?engine=qwen&currentBookId=${alphaBookId}`);
+      const alpha = before.body.voices.find(
+        (v: { id: string; bookId: string }) => v.id === 'narrator' && v.bookId === alphaBookId,
+      );
+      expect(alpha.pinned).toBe(true);
+      const res = await request(app)
+        .put(`/api/voices/${encodeURIComponent(alpha.familyKey)}/pin`)
+        .send({ pinned: false });
+      expect(res.status).toBe(204);
+      const after = await request(app).get(`/api/voices?engine=qwen&currentBookId=${alphaBookId}`);
+      const alphaAfter = after.body.voices.find(
+        (v: { id: string; bookId: string }) => v.id === 'narrator' && v.bookId === alphaBookId,
+      );
+      expect(alphaAfter.pinned).toBeFalsy();
+    } finally {
+      await writeJsonAtomic(voicesMetaPath(), { pinned: [], updatedAt: new Date().toISOString() });
+    }
+  });
+
   it("bug #1411: Alpha's cached sample audition never marks Beta's un-sampled narrator as Sampled", async () => {
     /* Both narrators are voiceId-less, so the sample-cache scope falls back
        to `char-<id>` — bare, unscoped by book (unlike familyKey above, which

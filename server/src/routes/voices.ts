@@ -597,7 +597,15 @@ voicesRouter.put('/:voiceId/pin', async (req: Request, res: Response) => {
     const meta = await loadVoicesMeta();
     const set = new Set(meta.pinned);
     if (body.pinned) set.add(voiceId);
-    else set.delete(voiceId);
+    else {
+      set.delete(voiceId);
+      /* GET also reads a pin set before the familyKey migration as the bare
+         id (`pinned.has(id)`). A voiceId-less familyKey is `<bookId>::<id>`,
+         so an unpin must drop that legacy entry too or the voice re-pins
+         itself on the next read (#5269). */
+      const sep = voiceId.lastIndexOf('::');
+      if (sep >= 0) set.delete(voiceId.slice(sep + 2));
+    }
     const next: VoicesMetaJson = {
       pinned: Array.from(set).sort(),
       updatedAt: new Date().toISOString(),
