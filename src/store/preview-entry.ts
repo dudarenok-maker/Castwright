@@ -1,0 +1,16 @@
+import type { PreviewRegenCtx } from './ui-slice';
+
+/* #5034 — whether `entry` is the active book's preview's own A/B entry. A preview that names its
+   owed entry (`completed.owedEntryId`) owns that exact entry and no other (an older or later entry
+   for the same chapter, a splice's, is not it); with no id (a recorded preview, or an older server)
+   OD30's chapter match applies. Same rule as revision-player-middleware. Shared by Layout and
+   `runOp` (revisions-thunks) so a failed op on a foreign entry cannot cancel the preview (#5400). */
+export function isPreviewEntry(
+  preview: PreviewRegenCtx | null,
+  bookId: string | null,
+  entry: { id: string; chapterId: number },
+): boolean {
+  if (!preview || preview.bookId !== bookId || preview.previewChapterId !== entry.chapterId) return false;
+  const owed = preview.completed?.owedEntryId;
+  return owed ? entry.id === owed : true;
+}

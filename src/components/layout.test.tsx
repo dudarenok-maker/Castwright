@@ -3581,6 +3581,25 @@ describe('Layout — A/B player routing (plan 286)', () => {
       await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
       expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
     });
+    it('#5400 — Reject draft of another entry answering revision_gone keeps the preview', async () => {
+      rejectRevisionMock.mockRejectedValueOnce(new RevisionOpFailure('gone', 409, 'revision_gone', S([], 2)));
+      const store = await withSplice();
+      act(() => { store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r-splice', chapterId: 3 })); });
+      fireEvent.click(await screen.findByRole('button', { name: /Reject draft/i }));
+      await waitFor(() => expect(rejectRevisionMock).toHaveBeenCalledTimes(1));
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
+    });
+    it('#5400 — Commit selection of another entry answering revision_not_found keeps the preview', async () => {
+      acceptRevisionMock.mockRejectedValueOnce(new RevisionOpFailure('nf', 404, 'revision_not_found', S([], 2)));
+      const store = await withSplice();
+      act(() => { store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r-splice', chapterId: 3 })); });
+      await screen.findByTestId('revision-diff-player');
+      fireEvent.click(screen.getByRole('button', { name: /Commit selection/i }));
+      await waitFor(() => expect(acceptRevisionMock).toHaveBeenCalledTimes(1));
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
+    });
     it('the owed entry itself is the preview: the pill opens it, Approve fans out', async () => {
       acceptRevisionMock.mockResolvedValueOnce(S([], 2));
       const store = await mounted([entry('r-old', 2, 'Old fix-audio take'), entry('rOwed', 3, 'Owed take')]);
