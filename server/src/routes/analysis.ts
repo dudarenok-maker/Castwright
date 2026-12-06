@@ -8363,8 +8363,11 @@ async function runMainAnalyzerJobBody(
     /* #5197 — a skipped chapter a merge or split reset (#3506) is in P, but its cached take is
        the user's script carried through the restructure (owner decision 2026-11-29, as the
        subset stitch): keep it in this run's result so the terminal persist does not drop it
-       from manuscript-edits.json. Any other skipped chapter contributes nothing. The cache
-       take, P, the reset list and the failure record are left as they are. */
+       from manuscript-edits.json. Any other skipped chapter carries the sentences
+       manuscript-edits.json held for it at run start (`savedEditSentences`), but that snapshot
+       is only taken when the state belongs to this manuscript and `sentencesPredateChapters` is
+       not set; without it the chapter contributes nothing. The cache take, P, the reset list
+       and the failure record are left as they are. */
     function keepCarriedTake(chapterId: number): void {
       if ((cache.restructureResetChapterIds ?? []).includes(chapterId)) {
         const carried = cachedChapters[chapterId];
