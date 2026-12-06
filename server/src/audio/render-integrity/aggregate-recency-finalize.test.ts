@@ -148,10 +148,11 @@ async function rerecordSideInCh1() {
 }
 
 /* #5389 - budget for the tests that run real finalizes (one ffmpeg each, loudnorm off). Measured
-   2026-12-06 on a 16-thread box at ~100% CPU (14 busy-loop processes plus two looping runs of this
-   file): slowest single test 15,096 ms over twenty runs (9 of the 20 runs had a test over 7.5 s);
-   unloaded the slowest is about 1.5 s. 30 s is 2.0x the loaded max. */
-const LOADED_BOX_TIMEOUT_MS = 30_000;
+   2026-12-07 on a 16-thread box under 14 busy-loop node processes, --retry=0: 0 failed / 20 runs,
+   slowest single test 10,287 ms. The heaviest load seen (the #5407 verify, same recipe) hit
+   31,623 ms with 2 failed / 10 at a 30 s budget. 70 s is 2.2x that worst case, rounded up to a
+   whole 10 s. Unloaded the slowest is about 2.2 s. */
+const LOADED_BOX_TIMEOUT_MS = 70_000;
 
 describe('finalizeChapterAudioWrite — per-character renderedAt stamp (#3524 pass 3 P1)', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
   it("stamps a fresh snapshot and carries an untouched character's stamp forward unchanged", async () => {
