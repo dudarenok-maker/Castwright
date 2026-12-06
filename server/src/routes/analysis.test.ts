@@ -45,6 +45,7 @@ import {
   type AnalysisJob,
 } from './analysis.js';
 import { EMPTY_DEDUP_CONSTRAINTS } from '../analyzer/roster-dedup.js';
+import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 import type { Stage2CoverageVerdict } from '../analyzer/stage2-coverage.js';
 import type { CharacterOutput, SentenceOutput, Stage1ChapterOutput, Stage1Output, Stage2ChapterOutput } from '../handoff/schemas.js';
 import type { EngineReport } from '../analyzer/dialogue-structure/types.js';
@@ -5034,7 +5035,7 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
 
   /* A book with one tiny chapter that already has a saved analysis: the prior sentence in
      the cache's chapter take AND in manuscript-edits.json, as after a successful run. */
-  async function seed(kind: 'main' | 'subset'): Promise<{
+  async function seed(kind: 'main' | 'subset', pendingTake = false): Promise<{
     manuscriptId: string;
     bookDir: string;
     priorEdits: string;
@@ -5080,13 +5081,15 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
       /* The main job (a resumed run) attributes a chapter the cache holds no take of, so the
          prior sentences it must not overwrite are the book's saved edits. The subset job
          re-analyses a chapter that has a take. */
-      chapters: kind === 'subset' ? { 1: sentencesOf([PRIOR_TEXT]) } : {},
+      chapters: kind === 'subset' || pendingTake ? { 1: sentencesOf([PRIOR_TEXT]) } : {},
+      /* An ordinary pending take (not a restructure reset): the main run re-attributes it. */
+      ...(pendingTake ? { pendingAttributionChapterIds: [1] } : {}),
     });
     return { manuscriptId, bookDir, priorEdits };
   }
 
-  async function run(kind: 'main' | 'subset', takeTexts: string[]) {
-    const { manuscriptId, bookDir, priorEdits } = await seed(kind);
+  async function run(kind: 'main' | 'subset', takeTexts: string[], pendingTake = false) {
+    const { manuscriptId, bookDir, priorEdits } = await seed(kind, pendingTake);
     const originalRetries = process.env.STAGE2_COVERAGE_RETRIES;
     process.env.STAGE2_COVERAGE_RETRIES = '0';
     const selection: AnalyzerSelection = {
@@ -5142,26 +5145,47 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
 
   for (const kind of ['subset', 'main'] as const) {
     it(
-      `${kind} job: an invented take on a tiny chapter is not saved, the earlier sentences stay, the chapter is reported failed`,
+      kind === 'subset'
+        ? 'subset job: an invented take on a tiny chapter is not saved, the earlier sentences stay, the chapter is reported failed'
+        : 'main job: an invented take on a tiny chapter is not saved, nothing of it is kept, the chapter is reported failed',
       async () => {
         const r = await run(kind, INVENTED_TAKE);
         const failed = r.job.replay.failedByChapterId.get(1);
         expect(failed?.code).toBe('attribution-ungrounded');
         expect(failed?.phase).toBe('attribution');
         expect(r.cacheChapter1).toEqual(kind === 'subset' ? [PRIOR_TEXT] : undefined);
-        expect(r.edits).toBe(r.priorEdits);
+        /* #5197 — both runs now finish and rewrite the edits file: the chapter's saved
+           sentences are carried through (the failure copy says nothing was changed),
+           and nothing of the invented take is added. */
+        expect(r.edits).toContain(PRIOR_TEXT);
+        if (kind === 'main') {
+          const texts = (JSON.parse(r.edits ?? '{}').sentences as Array<{ text: string }>).map((s) => s.text);
+          expect(texts).toEqual([PRIOR_TEXT]);
+        }
+        for (const invented of INVENTED_TAKE) expect(r.edits).not.toContain(invented);
       },
       60_000,
     );
 
+    if (kind === 'main') {
+      it(
+        "main job: a pending take whose re-attribution is invented keeps the chapter's saved sentences (#5197)",
+        async () => {
+          const r = await run('main', INVENTED_TAKE, true);
+          expect(r.job.replay.failedByChapterId.get(1)?.code).toBe('attribution-ungrounded');
+          const texts = (JSON.parse(r.edits ?? '{}').sentences as Array<{ text: string }>).map((s) => s.text);
+          expect(texts).toEqual([PRIOR_TEXT]);
+        },
+        60_000,
+      );
+    }
+
     it(
-      `${kind} job: the terminal error names the chapter instead of "not in a chapter"`,
+      `${kind} job: the run ends with a result, not an error (#5197)`,
       async () => {
         const r = await run(kind, INVENTED_TAKE);
-        const terminal = r.events.find((e) => e.kind === 'error');
-        expect(terminal?.code).toBe('attribution-ungrounded');
-        expect(terminal?.message).toContain('chapter "Chapter One"');
-        expect(terminal?.message).not.toMatch(/not in a chapter/i);
+        expect(r.events.some((e) => e.kind === 'result')).toBe(true);
+        expect(r.events.some((e) => e.kind === 'error')).toBe(false);
       },
       60_000,
     );
@@ -10015,6 +10039,157 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
     expect(endings(r.events)).toEqual(['result']);
   }, 60_000);
 
+  describe('#5197 — an ungrounded chapter is skipped, the main run continues', () => {
+    const INVENTED =
+      'The merchant ships of the northern fleet departed under a pale and silent moon.';
+    const threeChapters = () => [1, 2, 3].map((id) => ({ id, body: WORDED[id] }));
+
+    it('(a) records the chapter as failed, stores nothing for it, attributes the next one and sends result', async () => {
+      const book = makeBook('ungrounded-skip', threeChapters());
+      const r = await run(book, {
+        stage2: async (id) => ({ sentences: takeOf(id, id === 2 ? INVENTED : WORDED[id]) }),
+      });
+      expect(r.stage2Calls).toEqual([1, 2, 3]);
+      expect(endings(r.events)).toEqual(['result']);
+      const failed = r.events.filter((e) => e.kind === 'chapter-failed');
+      expect(failed).toHaveLength(1);
+      expect(failed[0]).toMatchObject({ chapterId: 2, code: 'attribution-ungrounded', phase: 'attribution' });
+      expect(r.events.indexOf(failed[0])).toBeLessThan(r.events.findIndex((e) => e.kind === 'result'));
+      expect(hasCurrentTake(r.after, 2)).toBe(false);
+      expect(Object.hasOwn(r.after.chapters, 2)).toBe(false);
+      expect(r.after.failedChapterErrors?.['2']?.code).toBe('attribution-ungrounded');
+      const NEUTRAL = FAILURE_REMEDIATIONS['attribution-ungrounded'].userMessage;
+      expect((failed[0] as unknown as { message: string }).message).toBe(NEUTRAL);
+      expect(r.after.failedChapterErrors?.['2']?.message).toBe(NEUTRAL);
+      expect((failed[0] as unknown as { message: string }).message).not.toMatch(/had before/i);
+      expect(r.after.failedChapterErrors?.['2']?.message).not.toMatch(/had before/i);
+      expect(r.after.confirmReached).toBe(true);
+      const result = r.events.find((e) => e.kind === 'result') as unknown as {
+        response: { sentences: SentenceOutput[] };
+      };
+      expect([...new Set(result.response.sentences.map((s) => s.chapterId))]).toEqual([1, 3]);
+      const edits = readFileSync(manuscriptEditsJsonPath(book.bookDir), 'utf8');
+      expect(edits).toContain(WORDED[3]);
+      expect(edits).not.toContain(INVENTED);
+      expect(r.job.failingPhase).toBeUndefined();
+    });
+
+    describe('a skipped chapter keeps the saved sentences only when they are current', () => {
+      const OLD_TWO = 'Old chapter two text from the manuscript before the re-parse, nowhere in this book.';
+      const seed = (state: Record<string, unknown>) => {
+        const book = makeBook('ungrounded-saved', threeChapters(), state);
+        writeFileSync(
+          join(book.bookDir, '.audiobook', 'manuscript-edits.json'),
+          JSON.stringify({ sentences: [...takeOf(1, WORDED[1]), ...takeOf(2, OLD_TWO), ...takeOf(3, WORDED[3])] }),
+        );
+        return book;
+      };
+      const runSkip = (book: Book) =>
+        run(book, { stage2: async (id) => ({ sentences: takeOf(id, id === 2 ? INVENTED : WORDED[id]) }) });
+      const savedTexts = (book: Book, chapterId: number) =>
+        (JSON.parse(readFileSync(manuscriptEditsJsonPath(book.bookDir), 'utf8')) as { sentences: SentenceOutput[] })
+          .sentences.filter((s) => s.chapterId === chapterId)
+          .map((s) => s.text);
+
+      it('control: an unmarked book carries the saved sentences through the persist', async () => {
+        const book = seed({});
+        const r = await runSkip(book);
+        expect(endings(r.events)).toEqual(['result']);
+        expect(r.after.failedChapterErrors?.['2']?.code).toBe('attribution-ungrounded');
+        expect(savedTexts(book, 2)).toEqual([OLD_TWO]);
+      }, 60_000);
+
+      it('edits keyed to an older chapter list (sentencesPredateChapters) are not carried', async () => {
+        const book = seed({ sentencesPredateChapters: true });
+        const r = await runSkip(book);
+        expect(endings(r.events)).toEqual(['result']);
+        expect(r.after.failedChapterErrors?.['2']?.code).toBe('attribution-ungrounded');
+        expect(savedTexts(book, 2)).toEqual([]);
+        expect(savedTexts(book, 3)).toEqual([WORDED[3]]);
+      }, 60_000);
+
+      it('a corrupt edits file ends the run on the persist and is left as it was', async () => {
+        const book = makeBook('ungrounded-corrupt', threeChapters());
+        const corrupt = '{ "sentences": [';
+        writeFileSync(manuscriptEditsJsonPath(book.bookDir), corrupt);
+        const r = await runSkip(book);
+        expect(endings(r.events)).toHaveLength(1);
+        expect(endings(r.events)[0]).toMatch(/^error:/);
+        expect(readFileSync(manuscriptEditsJsonPath(book.bookDir), 'utf8')).toBe(corrupt);
+      }, 60_000);
+    });
+
+    it('(b) control: any other Phase-1 failure still halts the run', async () => {
+      const book = makeBook('ungrounded-control', threeChapters());
+      const r = await run(book, {
+        stage2: async (id) => {
+          if (id === 2) throw new Error('Phase 1 fails for chapter 2');
+          return { sentences: takeOf(id, WORDED[id]) };
+        },
+      });
+      const ends = endings(r.events);
+      expect(ends).toHaveLength(1);
+      expect(ends[0]).toMatch(/^error:/);
+      expect(r.after.confirmReached).not.toBe(true);
+      expect(r.stage2Calls).not.toContain(3);
+    });
+  });
+  describe('#5197 — a skipped restructure-reset chapter keeps its carried script', () => {
+    it('keeps the carried script in manuscript-edits.json', async () => {
+      const chapters = [1, 2, 3].map((id) => ({ id, body: WORDED[id] }));
+      const book = makeBook('reset-skip', chapters, { castConfirmed: true });
+      const takes = { 1: takeOf(1, WORDED[1]), 2: takeOf(2, WORDED[2]), 3: takeOf(3, WORDED[3]) };
+      writeFileSync(
+        join(book.bookDir, '.audiobook', 'manuscript-edits.json'),
+        JSON.stringify({ sentences: [...takes[1], ...takes[2], ...takes[3]] }),
+      );
+      await saveAnalysisCache(book.manuscriptId, {
+        version: 2,
+        stage1: stage1For(chapters),
+        chapters: takes,
+        takesPersisted: true,
+        confirmReached: true,
+        pendingAttributionChapterIds: [2],
+        restructureResetChapterIds: [2],
+      } as never);
+      const INVENTED_RESET = 'The merchant ships of the northern fleet departed under a pale and silent moon.';
+      const r = await run(book, {
+        stage2: async () => ({ sentences: takeOf(2, INVENTED_RESET) }),
+      });
+      expect(endings(r.events)).toEqual(['result']);
+      const edits = readFileSync(manuscriptEditsJsonPath(book.bookDir), 'utf8');
+      expect(edits).toContain(WORDED[2]);
+      expect(edits).not.toContain(INVENTED_RESET);
+      expect(r.after.pendingAttributionChapterIds).toContain(2);
+      expect(r.after.restructureResetChapterIds).toContain(2);
+    }, 60_000);
+
+    it('control: an ordinary pending chapter with a cached take is still left out of the result', async () => {
+      const chapters = [1, 2, 3].map((id) => ({ id, body: WORDED[id] }));
+      const book = makeBook('pending-skip', chapters, { castConfirmed: true });
+      const takes = { 1: takeOf(1, WORDED[1]), 2: takeOf(2, WORDED[2]), 3: takeOf(3, WORDED[3]) };
+      await saveAnalysisCache(book.manuscriptId, {
+        version: 2,
+        stage1: stage1For(chapters),
+        chapters: takes,
+        takesPersisted: true,
+        confirmReached: true,
+        pendingAttributionChapterIds: [2],
+      } as never);
+      const r = await run(book, {
+        stage2: async () => ({
+          sentences: takeOf(2, 'The merchant ships of the northern fleet departed under a pale and silent moon.'),
+        }),
+      });
+      expect(endings(r.events)).toEqual(['result']);
+      const result = r.events.find((e) => e.kind === 'result') as unknown as {
+        response: { sentences: SentenceOutput[] };
+      };
+      expect([...new Set(result.response.sentences.map((s) => s.chapterId))]).toEqual([1, 3]);
+      expect(r.after.pendingAttributionChapterIds).toContain(2);
+    }, 60_000);
+  });
+
   describe('takesPersisted / confirmReached', () => {
     const one: BookChapter[] = [{ id: 1, body: WORDED[1] }];
 
@@ -10575,6 +10750,72 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
         expect(r.state.analysisProvenance).toBeUndefined();
         expect(r.after.takesPersisted).toBe(false);
         expect(r.after.confirmReached).toBeUndefined();
+      }, 60_000);
+
+      /* #5197 — chapter 3 has no take, and the record says why. */
+      const gapCacheFailedWith = (code: string) => ({
+        ...gapCache(),
+        failedChapterIds: [3],
+        failedChapterErrors: { '3': { code, message: 'm', remediation: 'r', phase: 'attribution' as const } },
+      });
+
+      it('#5197: a Retry reaches Confirm when the only other take-less chapter is attribution-ungrounded', async () => {
+        const book = makeBook('gate-ungrounded', three);
+        await saveAnalysisCache(book.manuscriptId, gapCacheFailedWith('attribution-ungrounded'));
+        const r = await runSubset(book, [2]);
+        expect(endings(r.events)).toEqual(['result']);
+        expect(r.after.confirmReached).toBe(true);
+        expect(r.after.takesPersisted).toBe(true);
+        expect(hasCurrentTake(r.after, 3)).toBe(false);
+        expect(r.after.failedChapterErrors?.['3']?.code).toBe('attribution-ungrounded');
+      }, 60_000);
+
+      it('#5197 control: any other failure record on the take-less chapter still ends resume_required', async () => {
+        const book = makeBook('gate-other-failure', three);
+        await saveAnalysisCache(book.manuscriptId, gapCacheFailedWith('analyzer-timeout'));
+        const r = await runSubset(book, [2]);
+        expect(endings(r.events)).toEqual(['error:resume_required']);
+        expect(r.after.confirmReached).toBeUndefined();
+        expect(r.after.takesPersisted).toBe(false);
+      }, 60_000);
+
+      it('#5197: an ungrounded target is skipped, keeps its prior take, and the subset run carries on to result', async () => {
+        const book = makeBook('gate-skip-ungrounded', three);
+        await saveAnalysisCache(book.manuscriptId, finishedCache(three));
+        let seenJob: AnalysisJob | undefined;
+        const r = await runSubset(book, [1, 2], {
+          stage2: async (id) => ({
+            sentences:
+              id === 1
+                ? takeOf(1, 'The merchant ships of the northern fleet departed under a pale and silent moon.')
+                : takeOf(2, WORDED[2]),
+          }),
+          onEvent: (_ev, job) => {
+            seenJob = job;
+          },
+        });
+        expect(r.stage2Calls).toEqual([1, 2]);
+        expect(r.events.filter((e) => e.kind === 'chapter-failed' && e.chapterId === 1).map((e) => e.code)).toEqual([
+          'attribution-ungrounded',
+        ]);
+        expect(endings(r.events)).toEqual(['result']);
+        expect(r.after.chapters[1]).toEqual(takeOf(1, WORDED[1]));
+        expect(seenJob).toBeDefined();
+        expect(seenJob?.failingPhase).toBeUndefined();
+      }, 60_000);
+
+      it('#5197 control: any other Phase-1 failure still halts the subset run', async () => {
+        const book = makeBook('gate-other-throw', three);
+        await saveAnalysisCache(book.manuscriptId, finishedCache(three));
+        const r = await runSubset(book, [1, 2], {
+          stage2: async (id) => {
+            if (id === 1) throw new Error('boom');
+            return { sentences: takeOf(2, WORDED[2]) };
+          },
+        });
+        expect(endings(r.events)).toHaveLength(1);
+        expect(endings(r.events)[0]).toMatch(/^error:/);
+        expect(r.stage2Calls).toEqual([1]);
       }, 60_000);
 
       it('hint snapshot: a mid-run Exclude is ignored by S14', async () => {

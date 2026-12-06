@@ -1185,14 +1185,10 @@ export function classifyAnalysisFailure(
         : 'Wait a few seconds, then run the analysis again.',
     );
   }
-  /* #5145 — names the chapter; the copy's remediation is per-code. NO `detail`. */
+  /* #5145 / #5197 — one neutral sentence, true on a first analysis and on a re-analysis: the
+     remediation's userMessage is the single source. The chapter is named by the row. NO `detail`. */
   if (err instanceof UngroundedAttributionError) {
-    const chapter = ctx?.chapter;
-    const chapterLabel = chapter ? (chapter.title ? `chapter "${chapter.title}"` : `chapter ${chapter.id}`) : 'a chapter';
-    return withCopy(
-      'attribution-ungrounded',
-      `The analysis returned text that is not in ${chapterLabel}, so it was not saved. Whatever that chapter had before is unchanged.`,
-    );
+    return withCopy('attribution-ungrounded', FAILURE_REMEDIATIONS['attribution-ungrounded'].userMessage);
   }
   if (err instanceof AnalyzerTruncatedError) {
     return withCopy(

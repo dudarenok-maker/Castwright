@@ -3959,14 +3959,6 @@ export function noteReasoningOverflow(
   return true;
 }
 
-/** The chapter the terminal failure names: for an ungrounded take (#5145), the one the error
-    carries (it wins over a swallowed overflow noted for another chapter); otherwise the
-    reasoning overflow's (kept on the job). */
-export function terminalFailureChapter(job: AnalysisJob, err: unknown): { id: number; title?: string } | undefined {
-  if (err instanceof UngroundedAttributionError) return err.chapter;
-  return job.reasoningOverflowChapter;
-}
-
 /** #3084 P20 — the chapter pools' dispatch check. A job marked by a reasoning
     overflow starts no further chapter: this rethrows the recorded overflow, so
     the pool ends through the same terminal handler (classifyAnalysisFailure →
@@ -4688,11 +4680,24 @@ function liveBookDir(job: AnalysisJob): string | null {
    anyway (#5232), so there the copy replaces only takes the cache already holds. A Start fresh passes
    `skip`: it has deleted the edits and cleared the cache. Returns whether the book reached Confirm
    (#3435 O2: cast confirmed, or an authoritative persist since the cache was last cleared; a
-   state.json that belongs to another manuscript counts as not confirmed). */
-async function copySavedEditsIntoCache(job: AnalysisJob, cache: AnalysisCache, logPrefix: string, skip = false): Promise<boolean> {
+   state.json that belongs to another manuscript counts as not confirmed). `loaded`, when given, receives
+   the book dir and the state.json this read saw, so a caller needing the same overlay conditions
+   (#5197) reuses the read rather than taking a second one. */
+type SavedEditsLoad = { dir?: string | null; state?: Awaited<ReturnType<typeof readStateJsonWithRecovery>> | null };
+async function copySavedEditsIntoCache(
+  job: AnalysisJob,
+  cache: AnalysisCache,
+  logPrefix: string,
+  skip = false,
+  loaded?: SavedEditsLoad,
+): Promise<boolean> {
   const manuscriptId = job.manuscriptId;
   const loadDir = liveBookDir(job);
   const loadState = loadDir ? await readStateJsonWithRecovery(stateJsonPath(loadDir)).catch(() => null) : null;
+  if (loaded) {
+    loaded.dir = loadDir;
+    loaded.state = loadState;
+  }
   const reached = reachedConfirm(loadState?.manuscriptId === manuscriptId ? loadState : null, cache);
   if (!skip && cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
     const outcome = await refreshCacheFromSavedEdits(loadState, loadDir, {
@@ -6386,7 +6391,22 @@ async function runMainAnalyzerJobBody(
        the chapter re-analysis does (`copySavedEditsIntoCache`). Never on Start fresh, whose cache
        and edits are gone; after a legacy discard the cache holds no stage1. Every chapter this run
        attributes is replaced by its own take; a cached one is replayed as it now stands. */
-    await copySavedEditsIntoCache(job, cache, '[analysis]', requestedFresh);
+    const savedEditsLoad: SavedEditsLoad = {};
+    await copySavedEditsIntoCache(job, cache, '[analysis]', requestedFresh, savedEditsLoad);
+    /* #5197 — the sentences the book's edits hold at run start, before any roll of this run
+       rewrites the file: a chapter the run skips as ungrounded keeps its own (`keepCarriedTake`).
+       Only under the conditions `copySavedEditsIntoCache` overlays them: a state.json of this
+       manuscript whose edits are not keyed to an older chapter list (`sentencesPredateChapters`,
+       whose marker the persist below clears once the edits land). An unreadable or corrupt file
+       reads as none here: the terminal persist reads it again and refuses the run on it, so no
+       saved sentence is dropped. The state is the one `copySavedEditsIntoCache` just read. */
+    const savedEditsDir = savedEditsLoad.dir;
+    const savedEditsState = savedEditsLoad.state;
+    const savedEditsRead =
+      savedEditsDir && savedEditsState?.manuscriptId === manuscriptId && savedEditsState.sentencesPredateChapters !== true
+        ? await readEditsForHintsCheck(savedEditsDir)
+        : null;
+    const savedEditSentences = (savedEditsRead?.kind === 'ok' ? sentencesOf(savedEditsRead.value) : []) as SentenceOutput[];
 
     /* ── Run start (plan 291, #4031): materialise the prior (shared with the subset
        job). */
@@ -8346,8 +8366,37 @@ async function runMainAnalyzerJobBody(
       sendLiveTick();
     }
 
-    /* #3435 M10 — a chapter body threw (the caller has already set
-       `job.halting`, synchronously). Shared by the pool and the M8d pass. */
+    function logUngroundedSkip(i: number): void {
+      log(
+        1,
+        `Chapter ${i + 1}/${totalChapters} — ⚠ the analysis returned text that is not in this chapter; nothing was saved and the chapter was flagged for retry.`,
+      );
+    }
+
+    /* #5197 — a skipped chapter a merge or split reset (#3506) is in P, but its cached take is
+       the user's script carried through the restructure (owner decision 2026-11-29, as the
+       subset stitch): keep it in this run's result so the terminal persist does not drop it
+       from manuscript-edits.json. Any other skipped chapter carries the sentences
+       manuscript-edits.json held for it at run start (`savedEditSentences`), but that snapshot
+       is only taken when the state belongs to this manuscript and `sentencesPredateChapters` is
+       not set; without it the chapter contributes nothing. The cache take, P, the reset list
+       and the failure record are left as they are. */
+    function keepCarriedTake(chapterId: number): void {
+      if ((cache.restructureResetChapterIds ?? []).includes(chapterId)) {
+        const carried = cachedChapters[chapterId];
+        if (carried) sentencesByChapter.set(chapterId, carried);
+        return;
+      }
+      /* Any other skipped chapter keeps the sentences manuscript-edits.json already holds for
+         it (owner decision 2026-12-06), as read at run start: the failure copy says nothing
+         of the chapter was changed, and the persist rewrites the file from this result. */
+      const saved = savedEditSentences.filter((s) => s.chapterId === chapterId);
+      if (saved.length > 0) sentencesByChapter.set(chapterId, saved);
+    }
+
+    /* #3435 M10 — a chapter body threw (for anything but an ungrounded take,
+       #5197, the caller has already set `job.halting`, synchronously). Shared by
+       the pool and the M8d pass. */
     async function recordChapterBodyFailure(i: number, e: unknown): Promise<void> {
       const failedId = recordRef.chapterHints[i].id;
       /* #3084 P20/F7 — the chapters still running in the other workers
@@ -8368,7 +8417,20 @@ async function runMainAnalyzerJobBody(
          dropped) and the view hears about it. An abort is the user pausing,
          not a failure of the chapter. */
       if (!(e instanceof AnalysisAbortedError)) {
-        job.failingPhase ??= 1;
+        /* #5197 — a skipped ungrounded chapter is not what the run ends on, so
+           it must not choose the model a later terminal failure names. */
+        if (!(e instanceof UngroundedAttributionError)) job.failingPhase ??= 1;
+        /* #5197 — a take thrown on the rolling roster while the chapter's cast
+           record stands (M8c) would leave it with no take, and `recordFailedChapter`
+           keeps the cast record over this one, which Phase 0a's re-cast then clears.
+           Put it in P so M8d re-attributes it on the final roster. */
+        if (
+          e instanceof UngroundedAttributionError &&
+          dispatchedOnFinalRoster.get(i) === false &&
+          cache.failedChapterErrors?.[String(failedId)]?.phase === 'cast'
+        ) {
+          setPendingAttribution(cache, failedId, true);
+        }
         const classified = classifyAnalysisFailure(e, phase1AnalyzerLabel, {
           chapter: { id: failedId, title: recordRef.chapterHints[i].title },
         });
@@ -8422,6 +8484,17 @@ async function runMainAnalyzerJobBody(
           try {
             await runChapterBody(i);
           } catch (e) {
+            /* #5197 (owner decision: skip and continue) — an ungrounded take was
+               thrown before anything of it was stored: record the chapter as
+               failed and take the next one. */
+            if (e instanceof UngroundedAttributionError) {
+              inFlight.delete(i);
+              await recordChapterBodyFailure(i, e);
+              keepCarriedTake(recordRef.chapterHints[i].id);
+              completedSet.add(i);
+              logUngroundedSkip(i);
+              continue;
+            }
             /* #3435 — the halt decision, synchronously and before any await (the
                guarded save below is one), so no chapter in either pool starts
                between here and endJob. The controller is NOT aborted here: a
@@ -8500,6 +8573,18 @@ async function runMainAnalyzerJobBody(
       try {
         await runChapterBody(i);
       } catch (e) {
+        /* #5197 (owner decision: skip and continue) — as in the pool. The first
+           take is still pending and a pending take is never stitched, so drop it
+           from this run's result; the cache take and P stay as they are. */
+        if (e instanceof UngroundedAttributionError) {
+          inFlight.delete(i);
+          sentencesByChapter.delete(ch.id);
+          await recordChapterBodyFailure(i, e);
+          keepCarriedTake(ch.id);
+          completedSet.add(i);
+          logUngroundedSkip(i);
+          continue;
+        }
         job.halting = true;
         inFlight.delete(i);
         await recordChapterBodyFailure(i, e);
@@ -9299,7 +9384,7 @@ async function runMainAnalyzerJobBody(
       detail,
       fixes,
     } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
-      chapter: terminalFailureChapter(job, e),
+      chapter: job.reasoningOverflowChapter,
     });
     /* #3084 F7 — `fixes` travels on the SSE `error` event ONLY. `endJob`'s
        #3004 last-outcome record deliberately stays code+message (nothing on the
@@ -10570,6 +10655,14 @@ async function runSubsetAnalyzerJobBody(
          reaches this job's terminal catch, as a rethrown overflow does. */
       throwIfReasoningOverflowed(job);
       const ch = toRun[idx];
+      const sendChapterProgress = () =>
+        send({
+          kind: 'phase',
+          phaseId: 1,
+          progress: 0.02 + 0.93 * ((idx + 1) / toRun.length),
+          label: PHASES[1].label,
+          model: phase1ModelId,
+        });
       log(1, `Chapter ${ch.id} — ${ch.title}: attributing sentences via ${phase1AnalyzerLabel}…`);
       /* #528 — use the same resilient runner as the main route: coverage guard
          + large-chapter chunking. The subset (Re-analyse) path previously made
@@ -10656,7 +10749,8 @@ async function runSubsetAnalyzerJobBody(
         }));
       } catch (err) {
         /* #3084 P20/F7 — mark the job with the chapter that was calling the
-           model, then rethrow: the subset route has no other catch, so this
+           model, then rethrow (all but an ungrounded take, #5197, which is
+           skipped below): the subset route has no other catch, so this
            reaches the terminal classifyAnalysisFailure call the same way an
            un-marked throw always has. noteReasoningOverflow is a no-op (and
            the chapter is not recorded) for any other error. */
@@ -10667,7 +10761,9 @@ async function runSubsetAnalyzerJobBody(
            user pausing, not a failure of the chapter. The terminal failure names
            the model that made this call. */
         if (!(err instanceof AnalysisAbortedError)) {
-          job.failingPhase ??= 1;
+          /* #5197 — a skipped ungrounded chapter is not what the run ends on, so
+             it must not choose the model a later terminal failure names. */
+          if (!(err instanceof UngroundedAttributionError)) job.failingPhase ??= 1;
           const classified = classifyAnalysisFailure(err, phase1AnalyzerLabel, {
             chapter: { id: ch.id, title: ch.title },
           });
@@ -10682,6 +10778,16 @@ async function runSubsetAnalyzerJobBody(
             remediation: attributionRecord.remediation,
             phase: attributionRecord.phase,
           });
+        }
+        /* #5197 — skip and continue: no take is written, so the chapter keeps
+           whatever it had. */
+        if (err instanceof UngroundedAttributionError) {
+          log(
+            1,
+            `Chapter ${ch.id} — ⚠ the analysis returned text that is not in this chapter; nothing was saved and the chapter was flagged for retry.`,
+          );
+          sendChapterProgress();
+          continue;
         }
         throw err;
       }
@@ -10818,13 +10924,7 @@ async function runSubsetAnalyzerJobBody(
         }
       }
       log(1, `Chapter ${ch.id} done — ${chapterSentences.length.toLocaleString()} sentences.`);
-      send({
-        kind: 'phase',
-        phaseId: 1,
-        progress: 0.02 + 0.93 * ((idx + 1) / toRun.length),
-        label: PHASES[1].label,
-        model: phase1ModelId,
-      });
+      sendChapterProgress();
     }
 
     /* #3084 P20 — the per-chapter dispatch check only fires when a chapter is
@@ -10847,10 +10947,19 @@ async function runSubsetAnalyzerJobBody(
        stale roster. The targets' takes, the per-chapter roll and the interim
        cast.json overlay stay; the next authoritative persist supersedes them.
        A book past Confirm always passes (O2): decision F never demotes it, so
-       its unfinished chapters stay Generate-view rows with Re-analyse. */
+       its unfinished chapters stay Generate-view rows with Re-analyse.
+       #5197 (owner decision, skip and continue): an `attribution-ungrounded`
+       chapter does not hold the book back from Confirm; every other take-less
+       chapter still does. */
     if (!bookReachedConfirm) {
       const targetIds = new Set(toRun.map((c) => c.id));
-      const missing = hints.filter((h) => !h.excluded && !targetIds.has(h.id) && !hasCurrentTake(cache, h.id));
+      const missing = hints.filter(
+        (h) =>
+          !h.excluded &&
+          !targetIds.has(h.id) &&
+          !hasCurrentTake(cache, h.id) &&
+          cache.failedChapterErrors?.[String(h.id)]?.code !== 'attribution-ungrounded',
+      );
       if (missing.length > 0) {
         log(
           1,
@@ -10874,8 +10983,10 @@ async function runSubsetAnalyzerJobBody(
        on a book past Confirm while another chapter is still in P). Whether
        that chapter then reads as unattributed in book-state depends on
        manuscript-edits.json: past Confirm it is omitted when the edits carry
-       its sentences, otherwise it stays listed. The targets left P in the
-       loop above. A chapter a merge or split reset (#3506) is in P but its
+       its sentences, otherwise it stays listed. The targets that completed
+       Phase 1 left P in the loop above; a target skipped as ungrounded
+       (#5197) stays in P, so its prior pending take is deliberately left
+       unstitched. A chapter a merge or split reset (#3506) is in P but its
        take is the user's script carried through the restructure, not one
        made against a non-final roster: it is stitched until it is
        re-analysed (owner decision 2026-11-29), so the persist below does
@@ -11477,7 +11588,7 @@ async function runSubsetAnalyzerJobBody(
       detail,
       fixes,
     } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
-      chapter: terminalFailureChapter(job, e),
+      chapter: job.reasoningOverflowChapter,
     });
     console.error('[analysis-subset] failed', {
       manuscriptId,
