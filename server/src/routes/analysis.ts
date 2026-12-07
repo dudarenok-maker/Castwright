@@ -137,7 +137,12 @@ import { rollManuscriptEdits, type RollSnapshot } from '../workspace/edits-roll.
 import { carryTakeStateFields, carryTitleSynthesized } from '../workspace/chapter-uuid.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { withBookLock } from '../workspace/book-lock.js';
-import { isFsError, isLockAcquisitionTimeout, requestFailureMessage } from '../workspace/file-lock.js';
+import {
+  isFsError,
+  isLockAcquisitionTimeout,
+  isPermanentFsError,
+  requestFailureMessage,
+} from '../workspace/file-lock.js';
 import {
   BookDirUnresolvedError,
   tryResolveVerifiedBookDir,
@@ -4708,6 +4713,10 @@ type SavedEditsLoad = {
   state?: Awaited<ReturnType<typeof readStateJsonWithRecovery>> | null;
   edits?: Awaited<ReturnType<typeof readEditsForHintsCheck>> | null;
 };
+/* #5197 - a fault the user can clear by trying again: a lock timeout or a node fs error that is not a
+   permanent one (`isPermanentFsError`, the split `requestFailureMessageFs` curates by). */
+const retryableFault = (e: unknown): boolean =>
+  isLockAcquisitionTimeout(e) || (isFsError(e) && !isPermanentFsError(e));
 async function copySavedEditsIntoCache(
   job: AnalysisJob,
   cache: AnalysisCache,
@@ -4720,7 +4729,7 @@ async function copySavedEditsIntoCache(
   const loadState = loadDir
     ? await readStateJsonWithRecovery(stateJsonPath(loadDir)).catch((e) => {
         console.error(`${logPrefix} state.json read failed at run start`, e);
-        throw new SavedEditsUnreadableError();
+        throw retryableFault(e) ? new SavedEditsUnreadableError() : e;
       })
     : null;
   const editsRead =
@@ -4744,9 +4753,10 @@ async function copySavedEditsIntoCache(
       ...(reached ? {} : { onlyChaptersWithTakes: true }),
     }).catch((e) => {
       console.error(`${logPrefix} refresh cache from edits failed`, e);
-      /* A file fault means the overlay did not land: refuse, as for an unreadable read above. */
-      if (isFsError(e) || isLockAcquisitionTimeout(e)) throw new SavedEditsUnreadableError();
-      return 'no-edits' as const;
+      /* The overlay did not land: the run is refused either way. A fault a retry can clear reads as
+         the saved edits being unreadable; anything else (a full or read-only disk, a permission
+         refusal, a non-fs error) goes on as it is, so the classifier gives it its own sentence. */
+      throw retryableFault(e) ? new SavedEditsUnreadableError() : e;
     });
     /* `refreshCacheFromSavedEdits` swallows its own read of the edits as "no edits": when the read
        above saw sentences and this answers `no-edits`, that read failed. */

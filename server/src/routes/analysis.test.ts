@@ -46,6 +46,7 @@ import {
 } from './analysis.js';
 import { EMPTY_DEDUP_CONSTRAINTS } from '../analyzer/roster-dedup.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
+import { FS_PERMANENT_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
 import type { Stage2CoverageVerdict } from '../analyzer/stage2-coverage.js';
 import type { CharacterOutput, SentenceOutput, Stage1ChapterOutput, Stage1Output, Stage2ChapterOutput } from '../handoff/schemas.js';
 import type { EngineReport } from '../analyzer/dialogue-structure/types.js';
@@ -250,6 +251,20 @@ vi.mock('../store/analysis-cache.js', async () => {
        the cache a patch wrote (after the write, since the patch is applied inside the
        cache op), exactly as it saw a whole save's cache before. */
     mutateAnalysisCache: async (...args: Parameters<typeof actual.mutateAnalysisCache>) => {
+      /* #5197 — a case sets `__analysis_test_overlay_write_throws` to `{ count, code }` to make the
+         run-start overlay's cache write (`rebuildCacheFromEdits`'s) fail with that node fs code
+         (a plain Error when `code` is empty), as a full or read-only disk would. */
+      const g = globalThis as Record<string, unknown>;
+      const fault = g.__analysis_test_overlay_write_throws as { count: number; code: string } | undefined;
+      if (fault && fault.count > 0 && new Error().stack?.includes('rebuildCacheFromEdits')) {
+        fault.count -= 1;
+        throw fault.code
+          ? Object.assign(new Error(`${fault.code}: injected overlay write fault`), {
+              code: fault.code,
+              syscall: 'write',
+            })
+          : new Error('injected non-fs overlay write fault');
+      }
       const written = await actual.mutateAnalysisCache(...args);
       const hook = (globalThis as Record<string, unknown>).__p286_save_hook as
         | ((c: NonNullable<typeof written>) => void)
@@ -293,7 +308,8 @@ vi.mock('../workspace/state-io.js', async () => {
         new Error().stack?.includes('copySavedEditsIntoCache')
       ) {
         g.__analysis_test_state_read_throws -= 1;
-        throw new Error('EBUSY: resource busy or locked');
+        const code = typeof g.__analysis_test_state_read_code === 'string' ? g.__analysis_test_state_read_code : 'EBUSY';
+        throw Object.assign(new Error(`${code}: injected state.json read fault`), { code, syscall: 'open' });
       }
       return actual.readJsonWithRecovery(...args);
     },
@@ -5261,6 +5277,53 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
             expect(r.edits).toBe(r.priorEdits);
           } finally {
             delete (globalThis as Record<string, unknown>)[flag];
+          }
+        },
+        60_000,
+      );
+    }
+
+    /* #5197 pass 5 — only a fault a retry can clear is "saved edits unreadable, try again": a
+       permanent fs fault (a full or read-only disk, a permission refusal) or a non-fs error is
+       rethrown so the classifier curates it, and never promises a retry. Either way the run is
+       refused and the saved edits are untouched. */
+    const g5197 = globalThis as Record<string, unknown>;
+    const faultCases = [
+      ['EBUSY on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: 'EBUSY' }, 'saved-edits-unreadable'],
+      ['ENOSPC on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: 'ENOSPC' }, 'disk-full'],
+      ['EACCES on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: 'EACCES' }, 'permanent'],
+      ['a non-fs error on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: '' }, 'other'],
+      ['EBUSY on the state.json read', '__analysis_test_state_read_throws', 1, 'saved-edits-unreadable'],
+      ['EACCES on the state.json read', '__analysis_test_state_read_throws', 1, 'permanent', 'EACCES'],
+      ['ENOSPC on the state.json read', '__analysis_test_state_read_throws', 1, 'disk-full', 'ENOSPC'],
+    ] as const;
+    for (const [label, flag, value, expected, readCode] of faultCases as ReadonlyArray<
+      readonly [string, string, unknown, string, string?]
+    >) {
+      it(
+        `${kind} job: ${label} refuses the run with ${expected === 'saved-edits-unreadable' ? 'the retry copy' : 'its own curated copy, no retry promise'} (#5197)`,
+        async () => {
+          g5197[flag] = value;
+          if (readCode) g5197.__analysis_test_state_read_code = readCode;
+          try {
+            const r = await run(kind, INVENTED_TAKE);
+            const errors = r.events.filter((e) => e.kind === 'error');
+            expect(errors).toHaveLength(1);
+            expect(r.events.some((e) => e.kind === 'result')).toBe(false);
+            expect(r.edits).toBe(r.priorEdits);
+            if (expected === 'saved-edits-unreadable') {
+              expect(errors[0].code).toBe('saved-edits-unreadable');
+              return;
+            }
+            expect(errors[0].code).not.toBe('saved-edits-unreadable');
+            expect(String(errors[0].message)).not.toMatch(/try again/i);
+            if (expected === 'disk-full') expect(errors[0].code).toBe('disk-full');
+            if (expected === 'permanent') {
+              expect(String(errors[0].message)).toContain(FS_PERMANENT_FAILURE_REQUEST_ERROR);
+            }
+          } finally {
+            delete g5197[flag];
+            delete g5197.__analysis_test_state_read_code;
           }
         },
         60_000,

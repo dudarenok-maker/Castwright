@@ -246,6 +246,13 @@ export function isFsError(err: unknown): boolean {
   );
 }
 
+/** A node fs error a retry cannot fix (a full disk, a permission or read-only
+ *  refusal) - the class `requestFailureMessageFs` answers with
+ *  `FS_PERMANENT_FAILURE_REQUEST_ERROR`. */
+export function isPermanentFsError(err: unknown): boolean {
+  return isFsError(err) && PERMANENT_FS_CODES.has((err as { code: string }).code);
+}
+
 /** `requestFailureMessage` plus the node fs error class, which answers
  *  `FS_FAILURE_REQUEST_ERROR` (`FS_PERMANENT_FAILURE_REQUEST_ERROR` for a full
  *  disk or a permission refusal; the raw error goes to the log). Used by the
