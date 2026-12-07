@@ -219,8 +219,50 @@ class _PlayerPaneState extends State<PlayerPane> {
     _ensureCurrentPeaks();
   }
 
+  /// #5393: the transport is the user's own action, so when the player holds
+  /// another book (a remount left the car's book loaded) it first activates the
+  /// book this pane shows; play, seek and skip then act on the listed chapters.
+  /// Concurrent calls (a slider drag) share one activation. Returns whether it
+  /// activated. [release] un-finishes the shown book first, for a play (#5110).
+  Future<bool> _activateShownBook({bool release = false}) {
+    final rt = widget.runtime!;
+    if (rt.player.currentBookId == widget.bookId) return Future.value(false);
+    return _activating ??= (() async {
+      if (release) await releaseBookIfFinished(rt.library, rt.api, widget.bookId!);
+      await rt.activateBook(widget.bookId!, title: widget.title);
+      return true;
+    })()
+        .whenComplete(() => _activating = null);
+  }
+
+  Future<bool>? _activating;
+
+  /// Seek to [f] of the duration the control was drawn against ([maxMs]). When
+  /// that was another book's timeline, the fraction is re-applied to the
+  /// chapter the activation loaded.
+  Future<void> _seekFraction(double f, int maxMs) async {
+    final player = widget.runtime!.player;
+    var ms = (f * maxMs).round();
+    if (await _activateShownBook()) {
+      final dur = player.duration;
+      if (dur == null || dur <= Duration.zero) return;
+      ms = (f * dur.inMilliseconds).round();
+    }
+    await player.seekTo(Duration(milliseconds: ms));
+  }
+
+  Future<void> _skip({required bool forward}) async {
+    await _activateShownBook();
+    await widget.runtime!.player.skip(forward: forward);
+  }
+
   Future<void> _togglePlay() async {
     final p = widget.runtime!.player;
+    if (p.currentBookId != widget.bookId) {
+      await _activateShownBook(release: true);
+      await p.play();
+      return;
+    }
     // Decide off the real engine state, not a local flag that can be stale after
     // an out-of-band stop — otherwise the first tap is a silent no-op.
     if (p.playing) {
@@ -420,8 +462,7 @@ class _PlayerPaneState extends State<PlayerPane> {
                             peaks: peaks,
                             progress: progress,
                             onSeek: maxMs > 0
-                                ? (f) => player.seekTo(
-                                    Duration(milliseconds: (f * maxMs).round()))
+                                ? (f) => _seekFraction(f, maxMs)
                                 : null,
                           ),
                         );
@@ -431,8 +472,7 @@ class _PlayerPaneState extends State<PlayerPane> {
                         value: v,
                         max: maxMs > 0 ? maxMs.toDouble() : 1.0,
                         onChanged: maxMs > 0
-                            ? (x) => player
-                                .seekTo(Duration(milliseconds: x.round()))
+                            ? (x) => _seekFraction(x / maxMs, maxMs)
                             : null,
                       );
                     }),
@@ -452,7 +492,7 @@ class _PlayerPaneState extends State<PlayerPane> {
                         IconButton(
                           iconSize: 34,
                           icon: const Icon(Icons.replay_30),
-                          onPressed: () => player.skip(forward: false),
+                          onPressed: () => _skip(forward: false),
                         ),
                         IconButton(
                           key: const Key('player-playpause'),
@@ -464,7 +504,7 @@ class _PlayerPaneState extends State<PlayerPane> {
                         IconButton(
                           iconSize: 34,
                           icon: const Icon(Icons.forward_30),
-                          onPressed: () => player.skip(forward: true),
+                          onPressed: () => _skip(forward: true),
                         ),
                         TextButton(
                           key: const Key('player-speed'),

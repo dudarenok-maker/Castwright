@@ -792,6 +792,66 @@ void main() {
       expect(runtime.player.currentBookId, 'D');
       expect(runtime.player.currentChapterUuid, 'D-u1');
     });
+
+    // Owner decision 2026-12-07 (#5393): in a pane showing a book the player
+    // does not hold, play, seek and skip first activate the shown book.
+    Future<void> crossedPane(WidgetTester tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1000, 800);
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() async {
+        await download('D');
+        await download('A');
+      });
+      final ab = ActiveBook()..select('D', title: 'Book D');
+      await tester.pumpWidget(shellFor(ab));
+      await settleShell(tester);
+      tester.view.physicalSize = const Size(600, 800); // fold
+      await tester.pump();
+      await settleShell(tester);
+      await car(tester);
+      engine.setDuration(const Duration(seconds: 60));
+      tester.view.physicalSize = const Size(1000, 800); // unfold
+      await tester.pump();
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'A');
+      expect(find.byKey(const Key('chapter-D-u1')), findsOneWidget);
+    }
+
+    testWidgets('#5393 transport T1: play in the crossed pane plays the shown book',
+        (tester) async {
+      await crossedPane(tester);
+      await tester.tap(find.byKey(const Key('player-playpause')));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(runtime.player.playing, isTrue);
+    });
+
+    testWidgets('#5393 transport T2: a slider seek in the crossed pane seeks the shown book',
+        (tester) async {
+      await crossedPane(tester);
+      await tester.tap(find.byKey(const Key('player-progress')));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+    });
+
+    testWidgets('#5393 transport T3: a skip in the crossed pane skips the shown book',
+        (tester) async {
+      await crossedPane(tester);
+      await tester.tap(find.byIcon(Icons.forward_30));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+    });
+
+    testWidgets('#5393 transport T4: play on a finished shown book releases it before it plays',
+        (tester) async {
+      await crossedPane(tester);
+      await tester.runAsync(() => lib.markBookFinished('D'));
+      await tester.tap(find.byKey(const Key('player-playpause')));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isFalse);
+    });
   });
 
   // Owner decision 2026-12-06 (#5393): a pane mounted by a layout change shows
