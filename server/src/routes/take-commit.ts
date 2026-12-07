@@ -27,6 +27,7 @@ import {
   takeRevisionId,
   type CommitTakeOptions,
   type CommitTakeResult,
+  type ReviewOutcome,
   type StagedTake,
   type TakeId,
 } from '../workspace/chapter-take.js';
@@ -91,6 +92,19 @@ export function owedRevisionIdField(
   return attempt.entryOwed
     ? { revisionId: takeRevisionId(chapterId, attempt.takeId) }
     : { reviewOutcome: 'none' };
+}
+
+/** The live `chapter_complete` frame's entry id (#5396, owner option (c) part 1).
+    When the commit recorded an A/B entry (`reviewOutcome: 'recorded'`), the frame
+    names it, so a client holding an ordinary preview knows its own entry. Nothing
+    otherwise (`none`, `failed`, or no outcome). */
+export function recordedRevisionIdField(
+  chapterId: number,
+  attempt: CommitAttempt,
+  reviewOutcome: ReviewOutcome | undefined,
+): { revisionId: string } | Record<string, never> {
+  if (reviewOutcome !== 'recorded' || !attempt.takeId) return {};
+  return { revisionId: takeRevisionId(chapterId, attempt.takeId) };
 }
 
 /* Per-chapter no-progress ceiling (2026-06-02 the drowning bell ch52 stall), in
