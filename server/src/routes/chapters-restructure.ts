@@ -600,9 +600,12 @@ async function settleRestructureSlugs(
      none, so the loop below never reaches them. Replay only: no migration. */
   if (includeIds.length > 0 || regroupedIds.length > 0) {
     const current = await readBookStateOrThrow(bookDir);
+    const includeSet = new Set(includeIds);
     const ids = new Set([...includeIds, ...regroupedIds]);
     for (const c of current?.chapters ?? []) {
-      if (ids.has(c.id)) await reconcileSlugForBookWideEntry(book, c.slug, { migrate: false });
+      /* A regrouped slug may be a `drop` slug, which never promotes (R7-3); the plan loop below
+         settles it with the right flag, so this pass is a replay of its journals and nothing more. */
+      if (ids.has(c.id)) await reconcileSlugForBookWideEntry(book, c.slug, { migrate: false, promote: includeSet.has(c.id) });
     }
   }
   /* A replayed journal can change the R8-7 presence set (a landed take, a restored drop), and the
