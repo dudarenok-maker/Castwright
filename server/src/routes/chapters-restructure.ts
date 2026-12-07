@@ -10,7 +10,7 @@
       restructure or server start (#4227).
    3. Replace the in-memory ManuscriptRecord (putManuscript) so subsequent
       analysis / generation calls see the new structure.
-   4. Apply the audio op plan via rewriteChapterSlugs (delete content-
+   4. Apply the audio op plan via the relabel journal (delete content-
       changed chapter audio; rename renumbered-only chapter audio +
       rewrite the embedded chapterId/chapterTitle in segments.json).
    5. Rebuild the analysis cache from the freshly-written manuscript-edits
@@ -47,6 +47,7 @@ import {
   applyRename,
   touchedChapterIds,
   pendingMovesAfterRestructure,
+  pendingDropsFromPlan,
   chapterIdMapByUuid,
   staleTakeClearSlugs,
   carryMergedAwayKeys,
@@ -81,6 +82,7 @@ import {
 import {
   audioDir,
   manuscriptEditsJsonPath,
+  manuscriptHintsJsonPath,
   stateJsonPath,
 } from '../workspace/paths.js';
 import { writeJsonAtomic } from '../workspace/state-io.js';
@@ -107,7 +109,6 @@ import { ensureChapterUuids } from '../workspace/chapter-uuid.js';
 import { getOrHydrateManuscript, putManuscript, type ManuscriptRecord } from '../store/manuscripts.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import { deleteSubsetAnalysisState } from '../store/analysis-state.js';
-import { rewriteChapterSlugs } from '../audio/rewrite-chapter-slugs.js';
 import { parseManuscript } from '../parsers/index.js';
 import { extractorVersionOf } from '../parsers/version.js';
 import { looksLikeTitle, MAX_SUBTITLE_LEN } from '../parsers/text.js';
@@ -115,9 +116,68 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { CHAPTER_AUDIO_EXTS } from '../workspace/chapter-take.js';
+import {
+  classifyReplayFailure,
+  ensureTakeIdentity,
+  hasPreviousAudio,
+  listTakeJournals,
+  reconcileBook,
+  restoreHintsPrior,
+  runRelabelForward,
+  unlinkTakeJournal,
+  writeRelabelJournal,
+  type RelabelJournal,
+  type RelabelPartRef,
+} from '../workspace/chapter-take.js';
+import {
+  chapterAudioExists,
+  isTakeId,
+  livePartPath,
+  mintJournalId,
+  parseBookJournalName,
+  previousPartPath,
+  TAKE_SUFFIXES,
+  takeSuffixPath,
+} from '../workspace/take-fields.js';
+import { reconcileSlugForBookWideEntry, takeEntryRefusalOf, TakeEntryRefusal } from './take-entry-refusal.js';
 
 export const chaptersRestructureRouter = Router();
+
+/** The one 500 a restructure answers when an audio group fails on a move step, whatever the code (R8-2). */
+export const RESTRUCTURE_AUDIO_PENDING_SENTENCE =
+  "The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.";
+
+/* R4-2: 1 s, 2 s, 4 s, then every 5 s, for up to 60 s. */
+const RELABEL_RETRY_HEAD_MS = [1000, 2000, 4000];
+const RELABEL_RETRY_STEP_MS = 5000;
+const RELABEL_RETRY_WINDOW_MS = 60_000;
+
+/* The restructure's background relabel retries (R4-2, #4324). A detached `setTimeout` chain, never
+   inside the request's span (it has returned): each attempt is its own `withBookOp`, running
+   `reconcileBook` book-wide. It stops when no book journal is left or the book is gone; every
+   failure (a lock timeout included) is logged and swallowed, since the next attempt, an entry
+   point or the boot fsck finishes the journal. Timers are `unref()`'d so they never hold the
+   process open at shutdown. */
+function scheduleRelabelRetries(bookId: string, attempt = 0, elapsedMs = 0): void {
+  const delay = attempt < RELABEL_RETRY_HEAD_MS.length ? RELABEL_RETRY_HEAD_MS[attempt]! : RELABEL_RETRY_STEP_MS;
+  if (elapsedMs + delay > RELABEL_RETRY_WINDOW_MS) return;
+  const timer = setTimeout(() => {
+    void (async () => {
+      try {
+        const left = await withBookOp(bookId, async (h) => {
+          const listing = await listTakeJournals(h);
+          await reconcileBook(h, listing, { touches: 'book-wide' });
+          return (await listTakeJournals(h)).otherJournals.some((name) => parseBookJournalName(name) !== null);
+        });
+        if (left === BOOK_GONE || left === false) return;
+      } catch (e) {
+        console.error('[chapters-restructure] a background relabel retry failed', e);
+      }
+      scheduleRelabelRetries(bookId, attempt + 1, elapsedMs + delay);
+    })();
+  }, delay);
+  timer.unref?.();
+}
 
 /* Best-effort: any parse failure leaves the state untouched. Skips the parse
    unless some keyless, non-user-titled chapter has a generic "Chapter N" title.
@@ -293,6 +353,302 @@ async function judgeParsePairing(bookDir: string, record: ManuscriptRecord): Pro
   };
 }
 
+/** One operation's pure transform. `slugsWithTakes` (R8-7) names every slug that has a take on
+    disk (live or previous), so a legacy chapter with a take but no `audioRenderedAt` still
+    moves with its chapter. */
+type RestructureTransform = (
+  state: Parameters<typeof applyMerge>[0],
+  hints: Parameters<typeof applyMerge>[1],
+  sentences: Parameters<typeof applyMerge>[2],
+  advisoryValid: boolean,
+  parseTitles: ReadonlyArray<string | null> | undefined,
+  hintsSource: 'persisted' | 'parse' | undefined,
+  parseChapterCount: number | undefined,
+  slugsWithTakes: ReadonlySet<string>,
+) => RestructureResult;
+
+/** The fixed 500 for a restructure whose slug plan changed between step 0 and its closure
+    (R8-7, R7-9): a title refresh landed in the gap. Nothing was written; a retry re-plans. */
+const RESTRUCTURE_PLAN_CHANGED_ERROR =
+  "This book's chapters changed while the restructure was starting, so nothing was changed. Try again.";
+
+/** `buildAudioOps`' map of which slugs are a `from`, a `to`, a `drop` or a `clearStalePrevious`
+    (spec Restructure, step 0). Sorted and unique, so two plans compare by value. */
+interface SlugPlan {
+  from: string[];
+  to: string[];
+  drop: string[];
+  clearStalePrevious: string[];
+}
+
+function slugPlanOf(
+  result: RestructureResult,
+  oldChapters: BookStateJson['chapters'],
+): SlugPlan {
+  const uniq = (xs: string[]) => [...new Set(xs)].sort();
+  const renames = result.audioOps.flatMap((op) => (op.kind === 'rename' ? [op] : []));
+  return {
+    from: uniq(renames.map((op) => op.from)),
+    to: uniq(renames.map((op) => op.to)),
+    drop: uniq(result.audioOps.flatMap((op) => (op.kind === 'delete' ? [op.from] : []))),
+    clearStalePrevious: staleTakeClearSlugs(result.state.chapters, result.audioOps, oldChapters),
+  };
+}
+
+const samePlan = (a: SlugPlan, b: SlugPlan): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** Every slug of `chapters` with a take on disk: live by §4.2's predicate, or previous (R8-7). */
+function slugsWithTakesOf(bookDir: string, chapters: BookStateJson['chapters']): Set<string> {
+  const root = audioDir(bookDir);
+  const slugs = new Set<string>();
+  for (const c of chapters) {
+    if (chapterAudioExists(root, c.slug) || hasPreviousAudio(root, c.slug)) slugs.add(c.slug);
+  }
+  return slugs;
+}
+
+/** What step 0 read from disk for one slug of the plan, after everything it changed. The
+    relabel journal (a later step) carries these; this step only reads them. */
+interface SlugRead {
+  takeId: string | null;
+  prevTakeId: string | null;
+  /** No live take, a previous one: the only copy. */
+  onlyCopy: boolean;
+}
+
+/** What step 0 hands to the next step. */
+interface Step0 {
+  plan: SlugPlan;
+  reads: Map<string, SlugRead>;
+}
+
+/** What `settleRestructureSlugs` hands the closure: the pairing it judged (the closure reuses it, so
+    the check still runs once per request; `undefined` when it never got that far), and the settled
+    plan (`null` when the plan could not be built). */
+interface Step0Outcome {
+  pairing: ParsePairing | null | undefined;
+  settled: Step0 | null;
+}
+
+async function readTakeIdOf(path: string): Promise<string | null> {
+  try {
+    const parsed = JSON.parse(await readFile(path, 'utf8')) as { takeId?: unknown };
+    return isTakeId(parsed.takeId) ? parsed.takeId : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `manuscript-hints.json` as it is now, its text verbatim (the relabel journal's `hintsPrior`). */
+async function readHintsPrior(
+  bookDir: string,
+): Promise<{ existed: true; content: string } | { existed: false; content: null }> {
+  try {
+    return { existed: true, content: await readFile(manuscriptHintsJsonPath(bookDir), 'utf8') };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    return { existed: false, content: null };
+  }
+}
+
+/** The relabel journal of this restructure's audio ops (spec Restructure, `relabelTakes`): `stage`
+    from the renames that have a take on disk (temp `<from>.relabel-<jid>-<k>`), `drop` from the
+    delete ops (a delete on a slug that is also a rename source is skipped: its files are moving
+    away intact), `clearStalePrevious` from the plan, cursor `planned`, `eventFolder` fixed now.
+    `null` when all three groups are empty: there is no audio to move. The ids and `onlyCopy` are
+    step 0's reads (after everything it changed). */
+function buildRelabelJournal(
+  bookDir: string,
+  result: RestructureResult,
+  settled: Step0,
+  hintsPrior: RelabelJournal['hintsPrior'],
+): RelabelJournal | null {
+  const root = audioDir(bookDir);
+  const jid = mintJournalId();
+  const partsAt = (slug: string) => TAKE_SUFFIXES.filter((suffix) => existsSync(takeSuffixPath(root, slug, suffix)));
+  const renames = result.audioOps.flatMap((op) => (op.kind === 'rename' ? [op] : []));
+  const renameSources = new Set(renames.map((op) => op.from));
+  const stage: RelabelJournal['stage'] = [];
+  for (const op of renames) {
+    const parts = partsAt(op.from);
+    if (parts.length === 0) continue;
+    stage.push({
+      from: op.from,
+      to: op.to,
+      temp: `${op.from}.relabel-${jid}-${stage.length}`,
+      takeId: settled.reads.get(op.from)?.takeId ?? null,
+      prevTakeId: settled.reads.get(op.from)?.prevTakeId ?? null,
+      parts,
+      newChapterId: op.newChapterId,
+      newChapterTitle: op.newChapterTitle,
+    });
+  }
+  const drop: RelabelJournal['drop'] = [];
+  for (const op of result.audioOps) {
+    if (op.kind !== 'delete' || renameSources.has(op.from) || drop.some((d) => d.slug === op.from)) continue;
+    const parts = partsAt(op.from);
+    if (parts.length === 0) continue;
+    drop.push({ slug: op.from, parts, onlyCopy: settled.reads.get(op.from)?.onlyCopy ?? false });
+  }
+  const clearStalePrevious = settled.plan.clearStalePrevious;
+  if (stage.length === 0 && drop.length === 0 && clearStalePrevious.length === 0) return null;
+  return {
+    op: 'relabel',
+    jid,
+    cursor: 'planned',
+    hintsPrior,
+    stage,
+    drop,
+    clearStalePrevious: [...clearStalePrevious],
+    landing: [],
+    lost: [],
+    unreadable: [],
+    eventFolder: `${new Date().toISOString().slice(0, 10)}-${jid}`,
+  };
+}
+
+/** `relabelTakes`' step 0 (spec Restructure, R7-3, R8-3, R6-10). Runs under book-op -> gate and
+    OUTSIDE `book`, except for the short slug-plan read, which takes `book` and releases it. It
+    settles every slug the plan names (book journals first, then each slug's own journals; a
+    `drop` slug never promotes, R7-3) and mints a take id for every chapter with a take, so the
+    ids exist before the restructure's closure. Returns `null` when the plan cannot be built
+    (the closure then refuses or fails the same way, writing nothing). A failed settle throws a
+    `TakeEntryRefusal`. */
+async function settleRestructureSlugs(
+  book: BookHandle,
+  prep: RestructurePrep,
+  manuscriptId: string,
+  transform: RestructureTransform,
+  opKind: 'restructure' | 'exclude',
+  includeIds: readonly number[],
+  regroupedIds: readonly number[],
+): Promise<Step0Outcome> {
+  const { bookDir } = book;
+  /* `judged`: the pairing the first build judged. The second build reuses it, so the hints proof
+     runs once per request and the closure's leaf re-checks the inputs that one check judged (M16). */
+  const buildPlan = (judged?: ParsePairing | null) => withBookLock(book.bookId, async (): Promise<Step0Outcome & { plan?: SlugPlan }> => {
+    const none: Step0Outcome = { pairing: undefined, settled: null };
+    /* The pairing check below reads the edits file an interrupted restructure's journal rewrites
+       (#4227), so the replay precedes it here as it does in the closure (a no-op there). */
+    await replayRestructureEditsJournal(book.bookDir, book.bookId);
+    const record = await getOrHydrateManuscript(manuscriptId);
+    if (!record) return none;
+    const freshState = await readBookStateOrThrow(bookDir);
+    if (!freshState) return none;
+    const advisoryValid = sameFingerprint(prep.fingerprint, await manuscriptFingerprint(bookDir, freshState.manuscriptFile));
+    const legacyParse = advisoryValid ? prep.legacyParse : null;
+    const pairing = judged !== undefined ? judged : await judgeParsePairing(bookDir, record);
+    const unplanned: Step0Outcome = { pairing, settled: null };
+    const editsRead = await readEditsForHintsCheck(bookDir);
+    if (editsRead.kind === 'corrupt' || editsRead.kind === 'unreadable') return unplanned;
+    const edits =
+      editsRead.kind === 'ok' ? (editsRead.value as { sentences?: RestructureSentence[] } | null) : null;
+    const state = legacyParse
+      ? backfillTitleSynthesized(freshState, legacyParse.titles, legacyParse.flags)
+      : freshState;
+    ensureChapterUuids(state);
+    const hintsMispaired =
+      pairing === null
+        ? false
+        : pairing.mode === 'checked'
+          ? !pairing.paired
+          : record.parseTitles !== undefined && !parseTitlesPairWithState(state, record.parseTitles);
+    /* The closure refuses a mispaired book before it transforms: no plan, nothing to settle. */
+    if (opKind !== 'exclude' && hintsMispaired) return unplanned;
+    const alignedHints = record.chapterHints.map((h) => {
+      const sc = state.chapters.find((c) => c.id === h.id);
+      return sc ? { ...h, title: sc.title, excluded: sc.excluded ? true : undefined } : h;
+    });
+    const oldChapters = state.chapters.map((c) => ({ ...c }));
+    const parseChapterCount =
+      record.parseChapterCount ??
+      (record.chapterHints.length > 0 && record.chapterHints.every((h) => h.parseIndex !== undefined)
+        ? record.chapterHints.length
+        : undefined);
+    const slugsWithTakes = slugsWithTakesOf(bookDir, state.chapters);
+    try {
+      const result = transform(
+        state,
+        alignedHints,
+        edits?.sentences ?? [],
+        advisoryValid,
+        pairing?.mode === 'main' ? record.parseTitles : undefined,
+        record.hintsSource,
+        parseChapterCount,
+        slugsWithTakes,
+      );
+      return { pairing, settled: null, plan: slugPlanOf(result, oldChapters) };
+    } catch {
+      /* The closure's own transform answers the same 400 / 409. */
+      return unplanned;
+    }
+  });
+  const first = await buildPlan();
+  if (!first.plan) return { pairing: first.pairing, settled: null };
+  try {
+    await reconcileBook(book, await listTakeJournals(book), { touches: 'book-wide' });
+  } catch (err) {
+    console.warn('[chapters-restructure] the book journals could not be settled:', err);
+    throw takeEntryRefusalOf(err, { bookWide: true });
+  }
+  /* A bulk include's slugs, and a merge's or split's members': a drop journal one still owes (an
+     exclude whose record step failed) rolls forward and writes `excluded: true`, so it settles
+     BEFORE the write or its replay at the next render would re-exclude the chapter. A bulk include
+     turns the chapter back on; a merge or split keeps the first member's (the source's) uuid, which
+     the journal finds its chapter by, so the regrouped chapter would be excluded in its place. The
+     exclude plan names no slug (`audioOps` is empty), and a chapter with no audio gives a merge
+     none, so the loop below never reaches them. Replay only: no migration. */
+  if (includeIds.length > 0 || regroupedIds.length > 0) {
+    const current = await readBookStateOrThrow(bookDir);
+    const ids = new Set([...includeIds, ...regroupedIds]);
+    for (const c of current?.chapters ?? []) {
+      if (ids.has(c.id)) await reconcileSlugForBookWideEntry(book, c.slug, { migrate: false });
+    }
+  }
+  /* A replayed journal can change the R8-7 presence set (a landed take, a restored drop), and the
+     closure plans against the settled disk: plan again, or one request trips the plan-changed 500. */
+  const planned = await buildPlan(first.pairing);
+  const { plan } = planned;
+  if (!plan) return { pairing: planned.pairing, settled: null };
+  const planSlugs = [...new Set([...plan.from, ...plan.to, ...plan.drop, ...plan.clearStalePrevious])].sort();
+  const dropSlugs = new Set(plan.drop);
+  for (const slug of planSlugs) {
+    await reconcileSlugForBookWideEntry(book, slug, { promote: !dropSlugs.has(slug) });
+  }
+  /* Ids for every chapter with a take, not only the planned ones. State is read fresh: step 0's
+     own settling can have stamped a chapter. */
+  const afterState = await readBookStateOrThrow(bookDir);
+  const chapterSlugs = (afterState?.chapters ?? []).map((c) => c.slug);
+  const withTakes = slugsWithTakesOf(bookDir, afterState?.chapters ?? []);
+  for (const slug of chapterSlugs) {
+    if (!withTakes.has(slug)) continue;
+    try {
+      await ensureTakeIdentity(book, slug);
+    } catch (err) {
+      console.warn(`[chapters-restructure] ${slug}: a take id could not be minted:`, err);
+      throw takeEntryRefusalOf(err, { bookWide: true });
+    }
+  }
+  /* Read from disk now, after everything step 0 changed. */
+  const root = audioDir(bookDir);
+  const reads = new Map<string, SlugRead>();
+  for (const slug of planSlugs) {
+    reads.set(slug, {
+      takeId: await readTakeIdOf(livePartPath(root, slug, 'segments')),
+      prevTakeId: await readTakeIdOf(previousPartPath(root, slug, 'segments')),
+      onlyCopy: !chapterAudioExists(root, slug) && hasPreviousAudio(root, slug),
+    });
+  }
+  return { pairing: planned.pairing, settled: { plan, reads } };
+}
+
+/** The route's answer for a refused step 0. `error` is the sentence (the app shows it as is); `code` is the machine name. */
+function takeRefusalResponse(err: TakeEntryRefusal): { status: number; body: unknown } {
+  return err.status === 409
+    ? { status: 409, body: { error: err.sentence, code: 'take_repair_pending' } }
+    : { status: 500, body: { error: err.sentence } };
+}
+
 /** Shared "load → transform → write" body. Runs INSIDE the route's `withBookOp`
     (the lock is taken at the handler, one level only), then takes the
     restructure gate and main's per-book `book` lock itself (#3594), in the
@@ -305,15 +661,7 @@ async function judgeParsePairing(bookDir: string, record: ManuscriptRecord): Pro
 async function applyRestructure(
   book: BookHandle,
   prep: RestructurePrep,
-  transform: (
-    state: Parameters<typeof applyMerge>[0],
-    hints: Parameters<typeof applyMerge>[1],
-    sentences: Parameters<typeof applyMerge>[2],
-    advisoryValid: boolean,
-    parseTitles: ReadonlyArray<string | null> | undefined,
-    hintsSource: 'persisted' | 'parse' | undefined,
-    parseChapterCount: number | undefined,
-  ) => RestructureResult,
+  transform: RestructureTransform,
   /* Every operation but exclude/include refuses a mispaired book up front. Rename
      and refresh-titles rewrite the very titles the pairing check reads, so they
      would hide the mispairing from the next merge (#3791); merge, split and
@@ -324,6 +672,8 @@ async function applyRestructure(
   /* #3506 -- the OLD ids of the chapters whose content the op regroups (merge,
      split): their analysis records are reset, not carried. */
   resetOldIds: readonly number[] = [],
+  /* The ids a bulk include turns back on; their slugs' drop journals settle in step 0. */
+  includeIds: readonly number[] = [],
 ): Promise<{
   status: number;
   body: unknown;
@@ -368,8 +718,17 @@ async function applyRestructure(
     };
   }
   try {
+    /* Step 0 (R8-3): settle every slug the plan names BEFORE the closure, outside `book`. Lock
+       order: book-op -> gate, then `book` is taken and released inside it, then again below. */
+    let step0: Step0Outcome;
+    try {
+      step0 = await settleRestructureSlugs(book, prep, manuscriptId, transform, opKind, includeIds, resetOldIds);
+    } catch (err) {
+      if (err instanceof TakeEntryRefusal) return takeRefusalResponse(err);
+      throw err;
+    }
     return await withBookLock(book.bookId, () =>
-      applyRestructureClaimed(book, prep, manuscriptId, transform, opKind, resetOldIds),
+      applyRestructureClaimed(book, prep, manuscriptId, transform, opKind, resetOldIds, step0),
     );
   } finally {
     endRestructure(manuscriptId);
@@ -380,17 +739,10 @@ async function applyRestructureClaimed(
   book: BookHandle,
   prep: RestructurePrep,
   manuscriptId: string,
-  transform: (
-    state: Parameters<typeof applyMerge>[0],
-    hints: Parameters<typeof applyMerge>[1],
-    sentences: Parameters<typeof applyMerge>[2],
-    advisoryValid: boolean,
-    parseTitles: ReadonlyArray<string | null> | undefined,
-    hintsSource: 'persisted' | 'parse' | undefined,
-    parseChapterCount: number | undefined,
-  ) => RestructureResult,
+  transform: RestructureTransform,
   opKind: 'restructure' | 'exclude',
   resetOldIds: readonly number[],
+  step0: Step0Outcome,
 ): Promise<{
   status: number;
   body: unknown;
@@ -422,13 +774,15 @@ async function applyRestructureClaimed(
 
   /* #3837 -- the parse-fallback pairing check, here under `book` and never
      inside the state-json leaf below (A6). */
-  const pairing = await judgeParsePairing(bookDir, record);
+  const pairing = step0.pairing !== undefined ? step0.pairing : await judgeParsePairing(bookDir, record);
 
   /* #3700 -- state.json is read, transformed and rewritten as one span under
      the per-book state-json lock (leaf: nothing inside takes another lock; this
      function already runs inside the book lock, which is OUTSIDE it), and the
      read is FRESH from disk rather than the resolve-time snapshot, so a
      sibling chapter render's stamp can't be reverted by the renumbered state. */
+  /* The rollback window's journal, once written; `restored` when its hints are back. */
+  let windowJournal: { path: string; restored: boolean } | null = null;
   const outcome = await withStateJsonLock(stateJsonPath(bookDir), async () => {
     // Legacy book: chapters imported before titleSynthesized existed carry no
     // flag. Recognise the app-made ones against a fresh parse (#3628) so every
@@ -498,10 +852,11 @@ async function applyRestructureClaimed(
     // captures a more refined title from a later parser-version refresh,
     // or the user has renamed chapters inline). State titles are the
     // source of truth for slugs and display; hints contribute the body
-    // text only.
+    // text only. `excluded` follows state too: a drop replay writes it there,
+    // and the transform reads it from the hint.
     const alignedHints = record.chapterHints.map((h) => {
       const sc = state.chapters.find((c) => c.id === h.id);
-      return sc ? { ...h, title: sc.title } : h;
+      return sc ? { ...h, title: sc.title, excluded: sc.excluded ? true : undefined } : h;
     });
 
     /* srv-35 -- ensure the OLD chapters carry uuids before the transform so
@@ -564,6 +919,8 @@ async function applyRestructureClaimed(
         pairing?.mode === 'main' ? record.parseTitles : undefined,
         record.hintsSource,
         parseChapterCount,
+        /* Fresh, after step 0's settling (R8-7). */
+        slugsWithTakesOf(bookDir, state.chapters),
       );
     } catch (e) {
       /* #3791 -- nothing is written: this is before the hints/state/edits writes. */
@@ -576,6 +933,14 @@ async function applyRestructureClaimed(
           body: { error: (e as Error).message || 'Invalid restructure operation.' },
         },
       };
+    }
+
+    /* R8-3 -- the closure rebuilt the slug plan from its fresh read. Step 0 settled the slugs
+       of ITS plan; a different plan (a title refresh landed in the gap) names slugs nobody
+       settled, so the restructure fails before it writes anything and a retry re-plans. */
+    if (step0.settled === null || !samePlan(step0.settled.plan, slugPlanOf(result, oldChapters))) {
+      console.warn(`[chapters-restructure] ${manuscriptId}: the slug plan changed after step 0`);
+      return { early: { status: 500, body: { error: RESTRUCTURE_PLAN_CHANGED_ERROR } } };
     }
 
     /* #3837, round 8 decision 2 -- exclude/include. A toggle (the chapter count
@@ -640,30 +1005,23 @@ async function applyRestructureClaimed(
     }
     const hintsWritten =
       bodiesCurrent && aligned && !hintsMispaired && !excludeToggle && !parseCountIdFails;
-    if (hintsWritten) {
-      /* An unreadable previous file just means no previous entry to keep. */
-      const previousFile = await readManuscriptHints(bookDir).catch(() => null);
-      await writeManuscriptHints(
-        bookDir,
-        composeHintsFile(
-          buildHintsEntry({
-            manuscriptId,
-            manuscriptFile: state.manuscriptFile,
-            sourceSha256,
-            hints: result.hints,
-            parseChapterCount,
-            stateChapters: result.state.chapters,
-          }),
-          previousFile,
-          { manuscriptId, manuscriptFile: state.manuscriptFile, chapters: oldChapters },
-          sourceSha256,
-        ),
-      );
-    }
+    /* The relabel journal (spec Restructure, write order): built from step 0's reads and the plan
+       the assertion above proved equal, and written BEFORE the hints, carrying the hints' prior
+       text so a failed state write can put them back. A plain file write: this span is the
+       `state-json` leaf, and nothing inside it takes another lock. */
+    const relabelJournal = buildRelabelJournal(
+      bookDir,
+      result,
+      step0.settled,
+      hintsWritten ? await readHintsPrior(bookDir) : null,
+    );
 
-    // Write order: manuscript-hints.json -> edits journal -> state.json (rotating
-    // backup) -> manuscript-edits.json -> journal cleared -> in-memory hints ->
-    // audio ops -> analysis cache.
+    // Write order: relabel journal -> manuscript-hints.json -> edits journal -> state.json
+    // (rotating backup, stamped with `relabelJid` in the same atomic write) ->
+    // manuscript-edits.json -> edits journal cleared -> in-memory hints -> relabel cursor
+    // `state-landed` and its roll-forward (the audio) -> analysis cache.
+    // The relabel journal's rollback window is the journal plus the hints: a failed state write
+    // restores the hints and removes the journal; once state.json has landed it only rolls forward.
     // An interrupted restructure (a crash, or the edits write throwing) leaves the
     // journal. The next restructure of the book, the next analysis run's registration (`runBookJob`), or the next server start, replays
     // it and redoes the edits rewrite (#4227, workspace/restructure-edits-journal.ts),
@@ -685,17 +1043,64 @@ async function applyRestructureClaimed(
     const remapNonce = randomUUID();
     // #3507 — the edits carry no `[]` take, so a no-text chapter's key follows its chapter (by uuid).
     const carryNoText = restructureIdMapByUuid(oldChapters, result.state.chapters, result.mergedSources);
-    if (editsRead.kind === 'ok') {
-      await writeRestructureEditsJournal(bookDir, {
-        editsSha256: editsRead.sha256,
-        chapters: result.state.chapters.map((c) => ({ id: c.id, uuid: c.uuid! })),
-        remap: result.remap,
-        carryNoText,
-        cacheRemap: { idMap: [...idMap], resetNewIds: [...resetNewIds] },
-        nonce: remapNonce,
+    let stateLanded = false;
+    try {
+      if (relabelJournal) {
+        windowJournal = { path: await writeRelabelJournal(audioDir(bookDir), relabelJournal), restored: false };
+      }
+      if (hintsWritten) {
+        /* An unreadable previous file just means no previous entry to keep. */
+        const previousFile = await readManuscriptHints(bookDir).catch(() => null);
+        await writeManuscriptHints(
+          bookDir,
+          composeHintsFile(
+            buildHintsEntry({
+              manuscriptId,
+              manuscriptFile: state.manuscriptFile,
+              sourceSha256,
+              hints: result.hints,
+              parseChapterCount,
+              stateChapters: result.state.chapters,
+            }),
+            previousFile,
+            { manuscriptId, manuscriptFile: state.manuscriptFile, chapters: oldChapters },
+            sourceSha256,
+          ),
+        );
+      }
+
+      if (editsRead.kind === 'ok') {
+        await writeRestructureEditsJournal(bookDir, {
+          editsSha256: editsRead.sha256,
+          chapters: result.state.chapters.map((c) => ({ id: c.id, uuid: c.uuid! })),
+          remap: result.remap,
+          carryNoText,
+          cacheRemap: { idMap: [...idMap], resetNewIds: [...resetNewIds] },
+          nonce: remapNonce,
+        });
+      }
+      await writeStateJsonAtomic(stateJsonPath(bookDir), {
+        ...result.state,
+        language: result.state.language ?? null,
+        ...(relabelJournal ? { relabelJid: relabelJournal.jid } : {}),
       });
+      stateLanded = true;
+    } catch (err) {
+      /* The state write (or a write before it) failed: restore the hints, as today a failed state
+         write answers having changed nothing the restructure wrote. The journal's own unlink takes
+         `book`, which this `state-json` leaf must not (book -> state-json is the order), so it
+         runs after the span, in the `.catch` below. A hints restore that fails leaves both, and
+         the next `reconcileBook` re-runs the rollback. */
+      if (windowJournal && !stateLanded) {
+        try {
+          if (relabelJournal?.hintsPrior) await restoreHintsPrior(bookDir, relabelJournal.hintsPrior);
+          windowJournal.restored = true;
+        } catch (restoreErr) {
+          console.error('[chapters-restructure] the hints could not be restored; the relabel journal stays:', restoreErr);
+        }
+      }
+      throw err;
     }
-    await writeStateJsonAtomic(stateJsonPath(bookDir), { ...result.state, language: result.state.language ?? null });
     /* A stale record means the manuscript on disk changed, so the kept entry
        does not validate against its sha today. The order is load-bearing: if the
        edit is reverted before a restart the kept entry validates again, and
@@ -708,17 +1113,28 @@ async function applyRestructureClaimed(
     }
     /* #3400 -- merged-away tombstones ride along (the client's save after the
        remap applies the same rule), so a restructure no longer wipes them. */
-    const carriedEmptied = carryEmptiedChapterIds(emptied, result.sentences, carryNoText); // #5319
-    await writeJsonAtomic(editsPath, {
-      sentences: result.sentences,
-      ...(edits?.mergedAwayKeys
-        ? { mergedAwayKeys: carryMergedAwayKeys(edits.mergedAwayKeys, result.remap) }
-        : {}),
-      ...(carriedEmptied ? { emptiedChapterIds: carriedEmptied } : {}),
-    });
-    await clearRestructureEditsJournal(bookDir);
+    /* State has landed: from here the restructure only rolls forward (#4324). A failed edits write is
+       parked, not thrown, so the state that landed is not reported as a closure failure; the edits
+       journal stays (it is what #4227's replay redoes) and the error rethrows after the remaining
+       writes. */
+    let editsParked: { error: unknown } | null = null;
+    try {
+      const carriedEmptied = carryEmptiedChapterIds(emptied, result.sentences, carryNoText); // #5319
+      await writeJsonAtomic(editsPath, {
+        sentences: result.sentences,
+        ...(edits?.mergedAwayKeys
+          ? { mergedAwayKeys: carryMergedAwayKeys(edits.mergedAwayKeys, result.remap) }
+          : {}),
+        ...(carriedEmptied ? { emptiedChapterIds: carriedEmptied } : {}),
+      });
+      await clearRestructureEditsJournal(bookDir);
+    } catch (e) {
+      console.error('[chapters-restructure] the edits write failed after state landed; the edits journal stays', e);
+      editsParked = { error: e };
+    }
     return {
       early: null,
+      editsParked,
       result,
       editsPath,
       oldChapters,
@@ -729,10 +1145,22 @@ async function applyRestructureClaimed(
       resetNewIds,
       remapNonce,
       carryNoText,
+      relabelJournal,
     };
+  }).catch(async (err: unknown) => {
+    /* A failed state write: with the hints back, the journal goes, here under `book` (held by the
+       caller; outside the `state-json` leaf, so no lock is taken out of order). Last, so a crash
+       before it re-runs the rollback. */
+    if (windowJournal?.restored) {
+      await unlinkTakeJournal(book, windowJournal.path).catch((unlinkErr) => {
+        console.error('[chapters-restructure] the relabel journal could not be removed; reconcile will:', unlinkErr);
+      });
+    }
+    throw err;
   });
   if (outcome.early) return outcome.early;
   const {
+    editsParked,
     result,
     editsPath,
     oldChapters,
@@ -743,6 +1171,7 @@ async function applyRestructureClaimed(
     resetNewIds,
     remapNonce,
     carryNoText,
+    relabelJournal,
   } = outcome;
 
   // Update in-memory ManuscriptRecord so the next analysis/generation
@@ -754,21 +1183,42 @@ async function applyRestructureClaimed(
      record is `persisted` and no longer carries the parser's raw titles. */
   const { parseTitles: _parseTitles, ...recordRest } = record;
   const originCount = parseChapterCount !== undefined ? { parseChapterCount } : {};
-  putManuscript(
-    hintsWritten
-      ? { ...recordRest, chapterHints: result.hints, hintsSource: 'persisted', ...originCount }
-      : { ...record, chapterHints: result.hints, ...originCount },
-  );
+  /* The deferred rethrow (CLAUDE.md): every failure after state landed is parked, the remaining
+     writes still run, and the first parked error surfaces last. */
+  const parked: unknown[] = editsParked ? [editsParked.error] : [];
+  let audioParked = false;
+  try {
+    putManuscript(
+      hintsWritten
+        ? { ...recordRest, chapterHints: result.hints, hintsSource: 'persisted', ...originCount }
+        : { ...record, chapterHints: result.hints, ...originCount },
+    );
+  } catch (e) {
+    console.error('[chapters-restructure] the in-memory manuscript record was not replaced', e);
+    parked.push(e);
+  }
 
-  // Apply audio ops (best-effort — errors are surfaced in the response).
-  const audioSummary = await rewriteChapterSlugs(
-    audioDir(bookDir),
-    result.audioOps,
-    staleTakeClearSlugs(result.state.chapters, result.audioOps, oldChapters),
-  );
+  /* The audio: the journal's cursor moves to `state-landed`, then `runRelabelForward` runs its
+     groups (stage, drop, clear-stale-previous, land, metadata, cleanup). Under book-op -> gate ->
+     `book` as the old slug rewrite was; the journal's unlink at `cleanup` re-takes `book`, which
+     is re-entrant here. A failure leaves the journal at its last completed group for the next
+     `reconcileBook`. A move-step failure (any code) is `audioParked`: the answer is one fixed
+     sentence and the background retries run; any other failure is parked and rethrown. */
+  let audioSummary: { lost: RelabelPartRef[]; unreadable: RelabelPartRef[] } = { lost: [], unreadable: [] };
+  if (relabelJournal) {
+    try {
+      const landed: RelabelJournal = { ...relabelJournal, cursor: 'state-landed' };
+      await writeRelabelJournal(audioDir(bookDir), landed);
+      audioSummary = await runRelabelForward(book, landed);
+    } catch (e) {
+      console.error('[chapters-restructure] the audio relabel did not finish; its journal is left for reconcile', e);
+      if (classifyReplayFailure(e) === 'move') audioParked = true;
+      else parked.push(e);
+    }
+  }
 
-  /* Plan 286 / #3704 — a renamed or renumbered chapter's pending entry moves to its new id with its
-     the previous take (`.previous.<ext>`); every other touched chapter's entry no longer pairs with the live take and is
+  /* Plan 286 / #3704 — a renamed or renumbered chapter's pending entry moves to its new id when the relabel plan stages
+     its previous take (R6-9: read from the plan, landed or not); every other touched chapter's entry no longer pairs with the live take and is
      dropped. Best-effort: logged, never in a response (the six handlers
      return raw messages, so a lock-key path must not reach them). A deliberate
      swallow of LockAcquisitionTimeoutError (CLAUDE.md swallow list). An entry
@@ -778,11 +1228,14 @@ async function applyRestructureClaimed(
      (revision_not_found) once the chapter at that id differs (#3400). A legacy
      client-written entry has no stamps and is not covered. */
   try {
-    const touched = touchedChapterIds(oldChapters, result.state.chapters, result.audioOps);
-    const previousMovedFrom = new Set(
-      audioSummary.renamed.filter((r) => CHAPTER_AUDIO_EXTS.some((ext) => r.suffix === `previous.${ext}`)).map((r) => r.from),
-    );
-    const moves = pendingMovesAfterRestructure(oldChapters, result.audioOps, previousMovedFrom);
+    const moves = pendingMovesAfterRestructure(oldChapters, relabelJournal?.stage ?? []);
+    const planDrops = pendingDropsFromPlan(oldChapters, [
+      ...(relabelJournal?.drop.map((d) => d.slug) ?? []),
+      ...(relabelJournal?.clearStalePrevious ?? []),
+    ]);
+    const touched = [
+      ...new Set([...touchedChapterIds(oldChapters, result.state.chapters, result.audioOps), ...planDrops]),
+    ].sort((x, y) => x - y);
     if (touched.length > 0) await reconcilePendingAfterRestructure(bookDir, result.state.chapters, touched, moves);
   } catch (e) {
     console.error('[chapters-restructure] could not reconcile A/B review entries', e);
@@ -807,13 +1260,17 @@ async function applyRestructureClaimed(
   // Plan 290 — called with the result state, which carries the stale-evidence
   // marker forward: while it is set the cache is cleared instead of rebuilt.
   // #3507 — `carryNoText` (computed with the journal) keeps a no-text chapter's `[]` take under its new id.
-  await refreshCacheFromEdits(result.state, editsPath, {
-    mode: 'replace',
-    carryNoText,
-    remap: { idMap, resetNewIds, nonce: remapNonce },
-  }).catch((e) => {
-    console.error('[chapters-restructure] cache rebuild failed', e);
-  });
+  /* A parked edits write skips the rebuild: the cache is left as it is, since the edits file it
+     would read still holds the old sentences (the edits journal's replay rebuilds it). */
+  if (!editsParked) {
+    await refreshCacheFromEdits(result.state, editsPath, {
+      mode: 'replace',
+      carryNoText,
+      remap: { idMap, resetNewIds, nonce: remapNonce },
+    }).catch((e) => {
+      console.error('[chapters-restructure] cache rebuild failed', e);
+    });
+  }
 
   // #3506 — a paused or halted subset run's snapshot lists chapters by their old
   // ids; drop it (the pending set now drives re-analysis). Best-effort.
@@ -821,13 +1278,19 @@ async function applyRestructureClaimed(
     console.error('[chapters-restructure] could not drop the subset analysis snapshot', e);
   });
 
+  if (audioParked) {
+    scheduleRelabelRetries(book.bookId);
+    return { status: 500, body: { error: RESTRUCTURE_AUDIO_PENDING_SENTENCE } };
+  }
+  if (parked.length > 0) throw parked[0];
+
   return {
     status: 200,
     body: {
       chapters: result.state.chapters,
       sentenceRemap: result.remap,
       editsRevisionBefore,
-      audioSummary, // not part of OpenAPI envelope — debug aid only
+      audioSummary, // { lost, unreadable }; not part of OpenAPI envelope — debug aid only
       // Non-fatal advisories: orphan recovery counts, prune-empty
       // counts, generic-title renumber counts. Empty array on clean ops.
       warnings: result.warnings,
@@ -853,8 +1316,8 @@ chaptersRestructureRouter.post(
         applyRestructure(
           book,
           prep,
-          (state, hints, sentences, _advisoryValid, parseTitles) =>
-            applyMerge(state, hints, sentences, op, parseTitles),
+          (state, hints, sentences, _advisoryValid, parseTitles, _source, _count, takes) =>
+            applyMerge(state, hints, sentences, op, parseTitles, takes),
           'restructure',
           op.chapterIds,
         ),
@@ -891,8 +1354,8 @@ chaptersRestructureRouter.post(
         applyRestructure(
           book,
           prep,
-          (state, hints, sentences, _advisoryValid, parseTitles) =>
-            applySplit(state, hints, sentences, op, parseTitles),
+          (state, hints, sentences, _advisoryValid, parseTitles, _source, _count, takes) =>
+            applySplit(state, hints, sentences, op, parseTitles, takes),
           'restructure',
           [op.chapterId],
         ),
@@ -950,7 +1413,7 @@ chaptersRestructureRouter.post(
       }
 
       const result = await withBookOp(req.params.bookId, (book) =>
-        applyRestructure(book, prep, (s, hints, sentences, advisoryValid, _parseTitles, hintsSource, parseChapterCount) =>
+        applyRestructure(book, prep, (s, hints, sentences, advisoryValid, _parseTitles, hintsSource, parseChapterCount, takes) =>
           applyRefreshTitles(s, hints, sentences, {
             parsedTitles: advisoryValid ? parsedTitles : [],
             parsedTitleSynthesized: advisoryValid ? parsedTitleSynthesized : [],
@@ -962,7 +1425,7 @@ chaptersRestructureRouter.post(
             useFirstLine,
             looksLikeTitle,
             maxLen: MAX_SUBTITLE_LEN,
-          }),
+          }, takes),
         ),
       );
       if (result === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
@@ -999,8 +1462,11 @@ chaptersRestructureRouter.post(
         applyRestructure(
           book,
           prep,
-          (state, hints, sentences) => applyExclude(state, hints, sentences, op),
+          (state, hints, sentences, _advisoryValid, _parseTitles, _source, _count, takes) =>
+            applyExclude(state, hints, sentences, op, takes),
           'exclude',
+          [],
+          op.excluded ? [] : op.chapterIds,
         ),
       );
       if (result === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
@@ -1037,8 +1503,8 @@ chaptersRestructureRouter.post(
       const prep = await prepareRestructure(req.params.bookId);
       if ('early' in prep) return res.status(prep.early.status).json(prep.early.body);
       const result = await withBookOp(req.params.bookId, (book) =>
-        applyRestructure(book, prep, (state, hints, sentences) =>
-          applyRename(state, hints, sentences, op),
+        applyRestructure(book, prep, (state, hints, sentences, _advisoryValid, _parseTitles, _source, _count, takes) =>
+          applyRename(state, hints, sentences, op, takes),
         ),
       );
       if (result === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
@@ -1094,8 +1560,8 @@ chaptersRestructureRouter.post(
       const prep = await prepareRestructure(req.params.bookId);
       if ('early' in prep) return res.status(prep.early.status).json(prep.early.body);
       const result = await withBookOp(req.params.bookId, (book) =>
-        applyRestructure(book, prep, (state, hints, sentences, _advisoryValid, parseTitles) =>
-          applyReorder(state, hints, sentences, op, parseTitles),
+        applyRestructure(book, prep, (state, hints, sentences, _advisoryValid, parseTitles, _source, _count, takes) =>
+          applyReorder(state, hints, sentences, op, parseTitles, takes),
         ),
       );
       if (result === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });

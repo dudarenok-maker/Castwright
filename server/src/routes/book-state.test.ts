@@ -12,6 +12,7 @@
    the real router. */
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
+import type { BookStateJson } from '../workspace/scan.js';
 import {
   rmSync,
   mkdirSync,
@@ -19,6 +20,7 @@ import {
   readFileSync,
   existsSync,
   copyFileSync,
+  readdirSync,
 } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -27,6 +29,64 @@ import { fileURLToPath } from 'node:url';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import { expectMatchesAnalysisStateSchema } from '../test-utils/openapi-analysis-state.js';
+
+/* #4324 - exclude fault injection, pass-through unless a test arms it.
+   `holdBookJournal`: a rename of a book journal is refused, as a held file
+   refuses it. `excludeWrite`: thrown once by the `state.json` write that would
+   set `excluded`. `revisionsWrite`: thrown by a `revisions.json` write. */
+const takeFaults = vi.hoisted(() => ({
+  holdBookJournal: false,
+  excludeWrite: null as null | Error,
+  revisionsWrite: null as null | Error,
+}));
+vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/atomic-rename.js')>();
+  return {
+    ...actual,
+    renameWithRetry: async (from: string, to: string) => {
+      if (takeFaults.holdBookJournal && from.includes('.take-journal.relabel.')) {
+        throw Object.assign(new Error(`EBUSY: injected, rename '${from}'`), {
+          code: 'EBUSY',
+          syscall: 'rename',
+          path: from,
+        });
+      }
+      return actual.renameWithRetry(from, to);
+    },
+  };
+});
+vi.mock('../workspace/state-io.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/state-io.js')>();
+  return {
+    ...actual,
+    writeJsonAtomic: async (...args: Parameters<typeof actual.writeJsonAtomic>) => {
+      if (takeFaults.revisionsWrite && String(args[0]).includes('revisions.json')) {
+        throw takeFaults.revisionsWrite;
+      }
+      return actual.writeJsonAtomic(...args);
+    },
+  };
+});
+vi.mock('../workspace/book-state-update.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/book-state-update.js')>();
+  return {
+    ...actual,
+    updateStateAtDir: (...[dir, mutate, opts]: Parameters<typeof actual.updateStateAtDir>) =>
+      actual.updateStateAtDir(
+        dir,
+        async (state) => {
+          const next = await mutate(state);
+          const error = takeFaults.excludeWrite;
+          if (error && next?.chapters.some((c) => c.excluded)) {
+            takeFaults.excludeWrite = null;
+            throw error;
+          }
+          return next;
+        },
+        opts,
+      ),
+  };
+});
 
 const AUTHOR = 'Test Author';
 const SERIES = 'Standalones';
@@ -939,21 +999,242 @@ describe('book-state router — POST /chapters/:chapterId/exclude', () => {
     expect(existsSync(join(audioRoot, `01-dedication.${ext}`))).toBe(false);
   });
 
-  it('R1: an m4a chapter: live audio + segments go; .previous.mp3 and lufs survive (H22, fixed in Phase 4) (#4331)', async () => {
-    seedTwoChapters();
-    const audioRoot = join(bookDir, 'audio');
-    mkdirSync(audioRoot, { recursive: true });
-    for (const n of ['01-dedication.m4a', '01-dedication.segments.json', '01-dedication.previous.mp3', '01-dedication.lufs.json']) {
-      writeFileSync(join(audioRoot, n), '{}');
+  /* #4324 - exclude drops both takes through `dropAllTakes` (OD6, F16). */
+  describe('excluding a chapter that holds takes (#4324)', () => {
+    const SLUG = '01-dedication';
+    const TAKE_ID = 'bbbbbbbbbbbbbbbb';
+    const RENDERED_AT = '2026-02-02T00:00:00.000Z';
+    const TAKE_FIELDS = {
+      duration: '00:20',
+      audioModelKey: 'kokoro-v1',
+      audioEngines: { kokoro: 1 },
+      audioRenderedAt: RENDERED_AT,
+      audioQa: { status: 'ok', reasons: [] },
+      audioTakeId: TAKE_ID,
+    };
+    const M4A = '0000ftypM4A -live';
+    const MP3 = 'ID3-previous';
+    const segments = (takeId: string) =>
+      JSON.stringify({
+        chapterId: 1,
+        durationSec: 20,
+        modelKey: 'kokoro-v1',
+        segments: [],
+        takeId,
+        synthesizedAt: RENDERED_AT,
+      });
+    const liveTake = (): Record<string, string> => ({
+      [`${SLUG}.m4a`]: M4A,
+      [`${SLUG}.segments.json`]: segments(TAKE_ID),
+      [`${SLUG}.peaks.json`]: '{}',
+      [`${SLUG}.lufs.json`]: '{}',
+    });
+    const previousTake = (): Record<string, string> => ({
+      [`${SLUG}.previous.mp3`]: MP3,
+      [`${SLUG}.previous.segments.json`]: segments('aaaaaaaaaaaaaaaa'),
+    });
+
+    const audioRoot = () => join(bookDir, 'audio');
+    const statePath = () => join(bookDir, '.audiobook', 'state.json');
+    const revisionsPath = () => join(bookDir, '.audiobook', 'revisions.json');
+    const readChapter = () => JSON.parse(readFileSync(statePath(), 'utf8')).chapters[0];
+    const pending = () => JSON.parse(readFileSync(revisionsPath(), 'utf8')).pending;
+    const exclude = () =>
+      request(app).post(`/api/books/${bookId}/chapters/1/exclude`).send({ excluded: true });
+
+    function seedTake(onDisk: Record<string, string>): void {
+      seedTwoChapters();
+      const cur = JSON.parse(readFileSync(statePath(), 'utf8'));
+      cur.chapters[0] = { ...cur.chapters[0], uuid: 'uuid-1', ...TAKE_FIELDS };
+      writeFileSync(statePath(), JSON.stringify(cur));
+      rmSync(audioRoot(), { recursive: true, force: true });
+      mkdirSync(audioRoot(), { recursive: true });
+      for (const [name, data] of Object.entries(onDisk)) writeFileSync(join(audioRoot(), name), data);
+      writeFileSync(
+        revisionsPath(),
+        JSON.stringify({
+          schema: 1,
+          fileId: '000000000000001-aaaaaaaa',
+          rev: 1,
+          pending: [
+            {
+              id: `revision:1:${TAKE_ID}`,
+              chapterId: 1,
+              chapterUuid: 'uuid-1',
+              characterId: 'narrator',
+              playable: true,
+              hasPreviousAudio: true,
+              segments: [],
+              origin: 'server',
+              renderedAt: RENDERED_AT,
+              takeId: TAKE_ID,
+              previousTakeId: 'aaaaaaaaaaaaaaaa',
+              previousRenderedAt: RENDERED_AT,
+            },
+          ],
+          dismissed: [],
+          acceptedSelections: {},
+          timeline: {},
+        }),
+      );
     }
-    const res = await request(app)
-      .post(`/api/books/${bookId}/chapters/1/exclude`)
-      .send({ excluded: true });
-    expect(res.status).toBe(200);
-    expect(existsSync(join(audioRoot, '01-dedication.m4a'))).toBe(false);
-    expect(existsSync(join(audioRoot, '01-dedication.segments.json'))).toBe(false);
-    expect(existsSync(join(audioRoot, '01-dedication.previous.mp3'))).toBe(true);
-    expect(existsSync(join(audioRoot, '01-dedication.lufs.json'))).toBe(true);
+
+    const filesInAudio = () =>
+      readdirSync(audioRoot(), { withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => e.name)
+        .sort();
+
+    afterEach(() => {
+      takeFaults.holdBookJournal = false;
+      takeFaults.excludeWrite = null;
+      takeFaults.revisionsWrite = null;
+      vi.restoreAllMocks();
+      rmSync(audioRoot(), { recursive: true, force: true });
+      rmSync(revisionsPath(), { force: true });
+    });
+
+    it('R1: an m4a chapter: both takes, every sidecar, the take fields and the pending entry go (H22) (#4331)', async () => {
+      seedTake({ ...liveTake(), ...previousTake() });
+
+      const res = await exclude();
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ id: 1, title: 'Dedication', slug: SLUG, excluded: true });
+      expect(filesInAudio()).toEqual([]);
+      const chapter = readChapter();
+      expect(chapter.excluded).toBe(true);
+      for (const field of Object.keys(TAKE_FIELDS)) expect(chapter).not.toHaveProperty(field);
+      expect(pending()).toEqual([]);
+    });
+
+    it('quarantines a previous take that is the only copy (F16)', async () => {
+      seedTake(previousTake());
+
+      const res = await exclude();
+
+      expect(res.status).toBe(200);
+      expect(filesInAudio()).toEqual([]);
+      const orphaned = join(audioRoot(), '.orphaned');
+      const folders = readdirSync(orphaned);
+      expect(folders).toHaveLength(1);
+      expect(folders[0]).toMatch(/^\d{4}-\d{2}-\d{2}-[a-z2-7]{16}$/);
+      expect(readFileSync(join(orphaned, folders[0], `${SLUG}.previous.mp3`), 'utf8')).toBe(MP3);
+    });
+
+    it('answers 409 take_repair_pending for a book journal stuck on a move step, and writes nothing', async () => {
+      seedTake(liveTake());
+      /* Unparseable, so it is quarantined: a move step. */
+      writeFileSync(join(audioRoot(), '.take-journal.relabel.aaaaaaaaaaaaaaaa.json'), `{ ${SLUG}`);
+      takeFaults.holdBookJournal = true;
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const before = readFileSync(statePath(), 'utf8');
+
+      const res = await exclude();
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        code: 'take_repair_pending',
+        error:
+          "Some of this chapter's audio files could not be moved into place. Close any other program using the book's folder, and check free disk space and the folder's permissions, then try again.",
+      });
+      expect(readFileSync(statePath(), 'utf8')).toBe(before);
+      expect(existsSync(join(audioRoot(), `${SLUG}.m4a`))).toBe(true);
+    });
+
+    it('an include answers 409 take_repair_pending, not a generic 500, for a journal stuck on a move step', async () => {
+      seedTake(liveTake());
+      writeFileSync(join(audioRoot(), '.take-journal.relabel.aaaaaaaaaaaaaaaa.json'), `{ ${SLUG}`);
+      takeFaults.holdBookJournal = true;
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const before = readFileSync(statePath(), 'utf8');
+
+      const res = await request(app)
+        .post(`/api/books/${bookId}/chapters/1/exclude`)
+        .send({ excluded: false });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        code: 'take_repair_pending',
+        error:
+          "Some of this chapter's audio files could not be moved into place. Close any other program using the book's folder, and check free disk space and the folder's permissions, then try again.",
+      });
+      expect(readFileSync(statePath(), 'utf8')).toBe(before);
+    });
+
+    it('an include settles a drop journal left at installed, so a later replay cannot re-exclude the chapter', async () => {
+      seedTake({});
+      const JID = 'jjjjjjjjjjjjjjjj';
+      const journalName = `${SLUG}.take-journal.${JID}.json`;
+      /* An exclude whose journal advance failed: the chapter is excluded and the
+         drop journal is still at `installed`. */
+      writeFileSync(
+        join(audioRoot(), journalName),
+        JSON.stringify({
+          op: 'drop',
+          jid: JID,
+          phase: 'installed',
+          chapter: { id: 1, slug: SLUG, uuid: 'uuid-1' },
+          eventFolder: `2026-03-03-${JID}`,
+          onlyCopy: false,
+          parts: { live: [], previous: [] },
+          lost: [],
+        }),
+      );
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const res = await request(app)
+        .post(`/api/books/${bookId}/chapters/1/exclude`)
+        .send({ excluded: false });
+
+      expect(res.status).toBe(200);
+      expect(res.body.excluded).toBe(false);
+      expect(existsSync(join(audioRoot(), journalName))).toBe(false);
+      /* The render's chapter-start replay finds nothing left to roll forward. */
+      const bookOp = await import('../workspace/book-op-lock.js');
+      const { reconcileSlug } = await import('../workspace/chapter-take.js');
+      const out = await bookOp.withBookOp(bookId, (handle) => reconcileSlug(handle, SLUG));
+      expect(out).not.toBe(bookOp.BOOK_GONE);
+      expect(readChapter().excluded).toBeUndefined();
+    });
+
+    it('answers a failed state.json write with the curated 500 sentence and no path', async () => {
+      seedTake(liveTake());
+      takeFaults.excludeWrite = Object.assign(
+        new Error(`EACCES: permission denied, open '${statePath()}'`),
+        { code: 'EACCES', syscall: 'open' },
+      );
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { FS_PERMANENT_FAILURE_REQUEST_ERROR } = await import('../workspace/file-lock.js');
+
+      const res = await exclude();
+
+      expect(res.status).toBe(500);
+      expect(res.body.error).not.toContain(workspaceRoot);
+      expect(res.body).toEqual({ error: FS_PERMANENT_FAILURE_REQUEST_ERROR });
+    });
+
+    it('keeps the live ManuscriptRecord in step when a step after the state write fails', async () => {
+      seedTake(liveTake());
+      const { putManuscript, getManuscript } = await import('../store/manuscripts.js');
+      putManuscript({
+        manuscriptId: 'm_test',
+        chapterHints: [{ id: 1, title: 'Dedication' }],
+      } as unknown as Parameters<typeof putManuscript>[0]);
+      takeFaults.revisionsWrite = Object.assign(new Error('EACCES: injected'), {
+        code: 'EACCES',
+        syscall: 'open',
+      });
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const res = await exclude();
+
+      expect(res.status).toBe(500);
+      expect(readChapter().excluded).toBe(true);
+      expect(getManuscript('m_test')?.chapterHints[0].excluded).toBe(true);
+    });
   });
 
   it('400s on a non-boolean excluded payload', async () => {
@@ -2562,6 +2843,32 @@ describe('book-state router — srv-35 stable chapter uuid (plan 190)', () => {
     expect(disk.chapters[0].uuid).toBe('uuid-aaa'); // preserved by id
     expect(disk.chapters[1].uuid).toBe('uuid-bbb');
     expect(disk.chapters[0].title).toBe('Renamed One'); // edit still applied
+  });
+
+  it('keeps relabelJid through a PUT that sends chapters, and through updateStateAtDir (#4324)', async () => {
+    const seeded = JSON.parse(readFileSync(stateFile(), 'utf8'));
+    writeFileSync(stateFile(), JSON.stringify({ ...seeded, relabelJid: 'qrstuvwxyz234567' }));
+    const relabelJid = () => (JSON.parse(readFileSync(stateFile(), 'utf8')) as BookStateJson).relabelJid;
+
+    const res = await request(app)
+      .put(`/api/books/${sBookId}/state`)
+      .set('Content-Type', 'application/json')
+      .send({
+        slice: 'state',
+        patch: {
+          chapters: [
+            { id: 1, title: 'Renamed One', slug: '01-chapter-1' },
+            { id: 2, title: 'Chapter 2', slug: '02-chapter-2' },
+          ],
+        },
+      });
+    expect(res.status).toBe(200);
+    expect(readStateDisk().chapters[0].title).toBe('Renamed One');
+    expect(relabelJid()).toBe('qrstuvwxyz234567');
+
+    const { updateStateAtDir } = await import('../workspace/book-state-update.js');
+    await expect(updateStateAtDir(sBookDir, (state) => ({ ...state, notes: 'touched' }))).resolves.toBe(true);
+    expect(relabelJid()).toBe('qrstuvwxyz234567');
   });
 
   it('PUT slice=state mints a uuid for a genuinely-new chapter', async () => {

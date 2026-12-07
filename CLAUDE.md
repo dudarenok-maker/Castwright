@@ -659,7 +659,7 @@ Design rationale:
   means "look at the holder first, then the rules". **WHICH WRITE the timeout
   came out of decides the outcome — never which handler caught it** (#2295:
   discriminating by handler is what produced that bug, since one handler can
-  cover an authoritative write and a best-effort one at once). FIFTEEN sites fail
+  cover an authoritative write and a best-effort one at once). SIXTEEN sites fail
   loud *by rethrowing into their job's or request's terminal outcome*: the four
   `catch` blocks around identity writes (three best-effort; `cast-merge.ts`'s
   parks every write error since plan 291; plan 291 folded the
@@ -675,12 +675,13 @@ Design rationale:
   the `cast.json` ones). The analysis sites go through `updateStateAtDir`, taken
   after the cast work — the `book` lock does not bound its wait, but the
   `state-json` leaf lock inside it does, so that wrap is live and keeps the
-  write from ever being the silent kind — plus seven take-protocol sites
-  (`server/src/workspace/chapter-take.ts`, #4320 and #4321), each parked and
+  write from ever being the silent kind — plus eight take-protocol sites
+  (`server/src/workspace/chapter-take.ts`, #4320, #4321 and #4324), each parked and
   rethrown after the remaining steps or chapters: `commitTake`'s step-7 take stamp
   (the render's duration/model stamp, moved here from finalize; the review record
   waits for it and the journal keeps both owed); journal replay's stamp (a
-  restore or promotion journal's included) at an entry point that has a terminal
+  restore or promotion journal's included, and a drop journal's `excluded`
+  write, #4324) at an entry point that has a terminal
   outcome (except for a journal whose moves are all done, which a commit's step 0
   and a bundle overwrite, for a chapter it carries, log and supersede, and a
   render's chapter-start span logs and leaves to its commit, because the next
@@ -691,10 +692,12 @@ Design rationale:
   phase (Reject, `restore-unrecorded` and the lone-previous-take promotion;
   #4321), rethrown after cleanup with the journal kept at `stamp`; and that
   promotion's drop of the pending review entry in `revisions.json` (`dropEntry`,
-  #4321), parked the same way. Swallowing at an
+  #4321), parked the same way; and a drop journal's drop of the chapter's
+  pending review entry (`dropAllTakes`, OD6, #4324), parked the same way.
+  Swallowing at an
   identity site would report success with `cast.json` written and the
   retirement lost; swallowing at an authoritative write reported success with
-  `cast.json` and `state.json` never written at all. THIRTEEN handlers swallow it
+  `cast.json` and `state.json` never written at all. FOURTEEN handlers swallow it
   deliberately: `reconcileRejectEdgesOnDisk`
   (`server/src/routes/analysis.ts`), which runs after every retirement has
   landed and writes only cosmetic `notLinkedTo` edges the next persist
@@ -724,11 +727,12 @@ Design rationale:
   an import; and three take-protocol `state.json` stamps (#4320): journal replay
   at the boot fsck (`workspace/fsck-orphan-audio.ts`), which has nothing to fail
   into (its `revisions.json` drop is swallowed there too, as are the stamp and
-  `dropEntry` of a lone-previous-take promotion the fsck runs itself, #4321) and
-  whose journal stays for the next entry point; `ensureTakeIdentity`'s `audioTakeId` mirror, a derived
+  `dropEntry` of a lone-previous-take promotion the fsck runs itself, #4321,
+  and a drop journal's `excluded` write and entry drop, #4324) and
+  whose journal stays for the next entry point; and the restructure's background relabel retries (`routes/chapters-restructure.ts`, R4-2, #4324), whose next attempt, entry point or the boot fsck finishes the journal; `ensureTakeIdentity`'s `audioTakeId` mirror, a derived
   member the next reconcile writes again; and the lazy migration's legacy-reject
   re-stamp in `reconcileSlug`, whose shape persists until a later reconcile
-  succeeds. A SIXTEENTH site fails loud in a
+  succeeds. A SEVENTEENTH site fails loud in a
   different shape and is
   counted separately for that reason: `cast-reject-orphan`'s
   `forgetSupersededId` handler answers its OWN 500 rather than rethrowing,
@@ -804,7 +808,7 @@ Design rationale:
   `generation-chapter-start` (the chapter-start span's end), `chapter-take` ×2
   (`bookTakeFailure` and `runWithRecordStepBudget`), `scan-import-folder` (the
   overwrite's pre-claim replay refusal), `take-entry-refusal` (Accept's,
-  Reject's and restore-unrecorded's take-journal record step) (#4320),
+  Reject's, restore-unrecorded's and exclude's take-journal record step) (#4320),
   `cast-decline-voice-link` ×2, `cast-merge-suggestions` ×2 (dismiss and accept),
   `cast-merge`, `voice-match`, `setup-readiness` (`POST /setup/smoke`'s synth-stage
   catch, whose mkdir / writeFile / encode readFile errors embed a path, #4233),

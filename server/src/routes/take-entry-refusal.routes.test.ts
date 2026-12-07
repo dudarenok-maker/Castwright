@@ -10,6 +10,8 @@ import request from 'supertest';
 
 const fault = vi.hoisted(() => ({
   reconcile: null as null | (() => Error),
+  /** A book-journal settling that fails (a relabel journal stuck on a move step). */
+  book: null as null | (() => Error),
   result: null as null | { promoted: boolean; restored: boolean },
   /** A side effect the settling has, run before it answers (a replay recording an owed review entry). */
   onReconcile: null as null | (() => void),
@@ -19,6 +21,10 @@ vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../workspace/chapter-take.js')>();
   return {
     ...real,
+    reconcileBook: async (...args: Parameters<typeof real.reconcileBook>) => {
+      if (fault.book) throw fault.book();
+      return real.reconcileBook(...args);
+    },
     reconcileSlug: async (...args: Parameters<typeof real.reconcileSlug>) => {
       if (fault.reconcile) throw fault.reconcile();
       fault.onReconcile?.();
@@ -96,6 +102,7 @@ const seed = (pending: unknown[]) =>
 
 beforeEach(() => {
   fault.reconcile = null;
+  fault.book = null;
   fault.result = null;
   fault.onReconcile = null;
 });
@@ -226,5 +233,27 @@ describe('restore-unrecorded when the settling at entry records the owed review 
     } finally {
       writeFileSync(statePath, original);
     }
+  });
+});
+
+/* PR #5429 pass 3: restore-unrecorded runs the book-journal step Accept and Reject run, before it
+   acts on a slug a stuck relabel journal still names. Its audio sits in a relabel temp, so without
+   the step the restore reads "no earlier take" or restores over what the relabel will land. */
+describe('restore-unrecorded on a slug a stuck relabel journal still names', () => {
+  const audio = (name: string) => join(bookDir, 'audio', name);
+  afterAll(() => {
+    for (const n of ['01-one.mp3', '01-one.previous.mp3']) rmSync(audio(n), { force: true });
+  });
+
+  it('answers 409 take_repair_pending and moves nothing', async () => {
+    seed([]);
+    writeFileSync(audio('01-one.mp3'), Buffer.from('live-take'));
+    writeFileSync(audio('01-one.previous.mp3'), Buffer.from('earlier-take'));
+    fault.book = () => new take.TakeMoveStepError('01-one', new Error('EPERM'));
+    const res = await post('chapters/1/audio/previous/restore-unrecorded');
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ error: 'take_repair_pending', message: SENTENCE });
+    expect(readFileSync(audio('01-one.mp3'), 'utf8')).toBe('live-take');
+    expect(readFileSync(audio('01-one.previous.mp3'), 'utf8')).toBe('earlier-take');
   });
 });

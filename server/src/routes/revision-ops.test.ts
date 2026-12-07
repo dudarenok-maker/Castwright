@@ -610,6 +610,74 @@ describe('POST …/revisions/:revisionId/reject', () => {
   });
 });
 
+/* OD7 (#4324) — an export reads the live audio, so Reject (which replaces it)
+   is refused while one is registered. Accept renames only the previous take
+   away and stays allowed. Jobs are registered the real way, `runBookJob`. */
+describe('POST …/revisions/:revisionId while a long job is registered (OD7, #4324)', () => {
+  async function holdJob(kind: 'export' | 'render') {
+    const { runBookJob } = await import('../workspace/book-jobs.js');
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    const reg = await runBookJob(bookId, kind, () => gate);
+    if (typeof reg === 'symbol') throw new Error('test setup: book not found');
+    return async () => {
+      open();
+      await reg.done;
+    };
+  }
+  function seedPair() {
+    writeFileSync(live(), 'LIVE');
+    writeFileSync(prev(), 'PREV');
+    seed([entry(1, 'r1')]);
+  }
+
+  it('Reject answers 409 book_busy during an export; audio and JSON untouched', async () => {
+    seedPair();
+    const before = readFileSync(revisionsPath, 'utf8');
+    const finish = await holdJob('export');
+    try {
+      const res = await reject('r1');
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({
+        error: 'book_busy',
+        code: 'book_busy',
+        message: 'This book is busy (exporting). Wait for it to finish, then bring back the original take.',
+        state: { rev: 3 },
+      });
+      expect(readFileSync(live(), 'utf8')).toBe('LIVE');
+      expect(readFileSync(prev(), 'utf8')).toBe('PREV');
+      expect(readFileSync(revisionsPath, 'utf8')).toBe(before);
+    } finally {
+      await finish();
+    }
+  });
+
+  it('Accept is not refused during an export', async () => {
+    seedPair();
+    const finish = await holdJob('export');
+    try {
+      const res = await accept('r1');
+      expect(res.status).toBe(200);
+      expect(readFileSync(live(), 'utf8')).toBe('LIVE');
+      expect(existsSync(prev())).toBe(false);
+    } finally {
+      await finish();
+    }
+  });
+
+  it('a registered render job does not change Reject: it restores', async () => {
+    seedPair();
+    const finish = await holdJob('render');
+    try {
+      const res = await reject('r1');
+      expect(res.status).toBe(200);
+      expect(readFileSync(live(), 'utf8')).toBe('PREV');
+    } finally {
+      await finish();
+    }
+  });
+});
+
 /* #3400 review pass 1 — accept/reject are serialised per chapter across steps
    its steps. Park the FIRST op's slow unlink, fire the opposing op, let the parked op
    finish: the second op must see the first one's outcome, never act on a

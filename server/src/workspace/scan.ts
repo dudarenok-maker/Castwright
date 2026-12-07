@@ -77,6 +77,10 @@ export interface BookStateJson {
   isStandalone: boolean;
   manuscriptFile: string; // e.g. 'manuscript.epub'
   castConfirmed: boolean;
+  /** The `jid` of the last relabel (restructure) whose chapter map landed,
+      stamped in the same write (R6-5). Never cleared; every writer that spreads
+      the state it read keeps it. */
+  relabelJid?: string;
   chapters: Array<{
     id: number;
     title: string;

@@ -63,6 +63,45 @@ vi.mock('../workspace/revisions-store.js', async (importOriginal) => {
   return { ...real, reconcilePendingAfterRestructure: vi.fn(real.reconcilePendingAfterRestructure) };
 });
 
+/* #4324 step 11: a passthrough over the take module that records `reconcileSlug`'s calls, can fail
+   one slug on a move step (a stuck per-slug journal), and runs a hook after the first
+   `ensureTakeIdentity` of a request (the gap between step 0 and the closure). */
+const takeHooks = vi.hoisted(() => ({
+  faultSlug: null as string | null,
+  faultBook: false,
+  faultEnsure: false,
+  beforeBook: null as null | (() => void),
+  afterEnsure: null as null | (() => void),
+  reconcileCalls: [] as Array<{ slug: string; promote: boolean | undefined; promoted: boolean }>,
+}));
+vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../workspace/chapter-take.js')>();
+  return {
+    ...real,
+    reconcileSlug: async (...args: Parameters<typeof real.reconcileSlug>) => {
+      const slug = args[1];
+      if (takeHooks.faultSlug === slug) throw new real.TakeMoveStepError(slug, new Error('EPERM'));
+      const out = await real.reconcileSlug(...args);
+      takeHooks.reconcileCalls.push({ slug, promote: args[2]?.promote, promoted: out.promoted });
+      return out;
+    },
+    reconcileBook: async (...args: Parameters<typeof real.reconcileBook>) => {
+      if (takeHooks.faultBook) throw new real.TakeMoveStepError('book', new Error('EPERM'));
+      const hook = takeHooks.beforeBook;
+      takeHooks.beforeBook = null;
+      hook?.();
+      return real.reconcileBook(...args);
+    },
+    ensureTakeIdentity: async (...args: Parameters<typeof real.ensureTakeIdentity>) => {
+      if (takeHooks.faultEnsure) throw new real.TakeMoveStepError(args[1], new Error('EPERM'));
+      await real.ensureTakeIdentity(...args);
+      const hook = takeHooks.afterEnsure;
+      takeHooks.afterEnsure = null;
+      hook?.();
+    },
+  };
+});
+
 /* Three short chapters; chapter 1 + 2 have rendered audio, chapter 3
  * doesn't (mirrors a real partially-generated book). */
 const MANUSCRIPT_BODY =
@@ -764,23 +803,28 @@ describe('POST /:bookId/chapters/reorder', () => {
     expect(res.status).toBe(400);
   });
 
-  it('a failing stale-previous delete answers 200 with a path-free audioSummary error (#3704)', async () => {
-    // A directory where chapter One's rename target keeps its `.previous.mp3`: the stale-take clear throws EISDIR,
+  /* #4324 step 11: the entry settles every slug the plan names before it plans, so a
+     `.previous.mp3` that cannot even be read is refused up front (curated and path-free) with
+     nothing written, where it used to surface as an `audioSummary` error after the writes (#3704). */
+  it('a stale-previous the settling cannot read answers the curated path-free 500 and writes nothing (#3704, #4324)', async () => {
+    // A directory where chapter One's rename target keeps its `.previous.mp3`: reading it throws EISDIR,
     // whose message embeds the absolute path of the entry.
     mkdirSync(join(audioRoot, '02-chapter-one.previous.mp3'));
-    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const res = await request(app)
       .post(`/api/books/${bookId}/chapters/reorder`)
       .send({ order: [3, 1, 2] });
-    const errorCalls = err.mock.calls.length; // before mockRestore, which clears mock.calls in vitest 5
-    err.mockRestore();
-    expect(res.status).toBe(200);
-    expect(res.body.audioSummary.errors.length).toBeGreaterThan(0);
+    const warnCalls = warn.mock.calls.length; // before mockRestore, which clears mock.calls in vitest 5
+    warn.mockRestore();
+    expect(res.status).toBe(500);
     expect(res.text).not.toContain(workspaceRoot);
     /* JSON doubles each backslash, so on Windows the raw root never matches the serialised body. */
     expect(res.text).not.toContain(JSON.stringify(workspaceRoot).slice(1, -1));
     expect(res.text).not.toContain('02-chapter-one.previous.mp3');
-    expect(errorCalls).toBeGreaterThan(0); // the raw error reaches the log
+    expect(warnCalls).toBeGreaterThan(0); // the raw error reaches the log
+    const stateAfterRefusal = readFileSync(join(bookDir, '.audiobook', 'state.json'), 'utf8');
+    expect(JSON.parse(stateAfterRefusal).chapters.map((c: { slug: string }) => c.slug)).toEqual(['01-chapter-one', '02-chapter-two', '03-chapter-three']);
+    expect(readState().chapters.map((c) => c.id)).toEqual([1, 2, 3]);
   });
 });
 
@@ -1468,6 +1512,38 @@ describe('plan 70a — renumber generic titles (Part E)', () => {
     expect(st.chapters[1].audioRenderedAt).toBeDefined();
     expect(existsSync(join(audioRoot, '04-chapter-4.mp3'))).toBe(false);
     expect(existsSync(join(audioRoot, '05-chapter-5.mp3'))).toBe(false);
+  });
+
+  it('merge [4,5] with an empty chapter 2 that only state.json excludes: step 0 and the closure plan the same renumber (#4324)', async () => {
+    seedDigitTitledBook();
+    await seedHintsWithEmptyBody(2);
+    writeFileSync(
+      join(bookDir, '.audiobook', 'manuscript-edits.json'),
+      JSON.stringify({
+        sentences: [1, 3, 4, 5].map((c) => ({ id: 1, chapterId: c, characterId: 'narr', text: `s${c}.` })),
+      }),
+    );
+    seedRenderedChapters(['01-chapter-1', '02-chapter-2', '03-chapter-3', '04-chapter-4', '05-chapter-5']);
+    /* Warm the record, then write `excluded` to state.json only: a write the record never saw. The prune pass
+       keeps an empty chapter that is excluded, so step 0's build must copy `excluded` from state for its plan
+       to match the closure's; if it did not, the two would renumber differently and the merge would answer 500. */
+    const { getOrHydrateManuscript } = await import('../store/manuscripts.js');
+    await getOrHydrateManuscript(MANUSCRIPT_ID);
+    const stPath = join(bookDir, '.audiobook', 'state.json');
+    const st = JSON.parse(readFileSync(stPath, 'utf8'));
+    st.chapters[1].excluded = true;
+    writeFileSync(stPath, JSON.stringify(st));
+
+    const res = await request(app)
+      .post(`/api/books/${bookId}/chapters/merge`)
+      .send({ chapterIds: [4, 5] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readState().chapters.map((c) => `${c.slug}:${c.excluded ? 'X' : 'in'}`)).toEqual([
+      '01-chapter-1:in',
+      '02-chapter-2:X',
+      '03-chapter-3:in',
+      '04-chapter-4:in',
+    ]);
   });
 
   it('exclude: chapters retitled only by the generic-title pass keep their audio at the new slug (#3400)', async () => {
@@ -2374,7 +2450,8 @@ describe('#3704 — a renumbered chapter keeps its pending A/B take', () => {
     const inc = await request(app).post(`/api/books/${bookId}/chapters/exclude`).send({ chapterIds: [2], excluded: false });
     renameSync(`${seg}.hidden`, seg);
     expect(inc.status).toBe(200);
-    expect(inc.body.audioSummary.deleted).toEqual([]);
+    /* Nothing was lost (the summary used to list `deleted`; the file check below is the real pin). */
+    expect(inc.body.audioSummary).toEqual({ lost: [], unreadable: [] });
     expect(readFileSync(join(audioRoot, '02-chapter-two.previous.mp3'), 'utf8')).toBe('ORIGINAL-2');
 
     // GET heals the stamp back from the restored segments file, so the entry pairs again.
@@ -3307,5 +3384,336 @@ describe('a restructure takes book-op, then the gate, then the book lock (#3711)
     await queued;
     expect(sawChapters).toBe(2);
     expect(isRestructuring(MANUSCRIPT_ID)).toBe(false);
+  });
+});
+
+/* #4324 step 11 -- the restructure settles every slug its plan names before it plans (R7-3, R8-3,
+   R6-10), and `buildAudioOps`' presence test is `audioRenderedAt` OR a take on disk (R8-7). */
+describe('the restructure settles its slugs first, with the presence test as an OR (#4324)', () => {
+  const statePath = () => join(bookDir, '.audiobook', 'state.json');
+  const hintsPath = () => join(bookDir, '.audiobook', 'manuscript-hints.json');
+  const SENTENCE_CHANGED =
+    "This book's chapters changed while the restructure was starting, so nothing was changed. Try again.";
+
+  /* A legacy book: its chapters carry no render stamp, only takes on disk. */
+  function stripStamps(): void {
+    const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+    for (const c of state.chapters) {
+      delete c.audioModelKey;
+      delete c.audioRenderedAt;
+    }
+    writeFileSync(statePath(), JSON.stringify(state));
+  }
+  function seedPreviousOnly(slug: string): void {
+    rmSync(join(audioRoot, `${slug}.mp3`), { force: true });
+    rmSync(join(audioRoot, `${slug}.segments.json`), { force: true });
+    writeFileSync(join(audioRoot, `${slug}.previous.mp3`), `previous-${slug}`);
+    writeFileSync(
+      join(audioRoot, `${slug}.previous.segments.json`),
+      JSON.stringify({ bookId, chapterId: 0, chapterTitle: 'OLD', durationSec: 5, sampleRate: 24000, modelKey: 'kokoro-v1', synthesizedAt: '2026-01-01T00:00:00.000Z', segments: [] }),
+    );
+  }
+  const segmentsOf = (slug: string) => JSON.parse(readFileSync(join(audioRoot, `${slug}.segments.json`), 'utf8'));
+
+  beforeEach(() => {
+    takeHooks.faultSlug = null;
+    takeHooks.faultBook = false;
+    takeHooks.faultEnsure = false;
+    takeHooks.beforeBook = null;
+    takeHooks.afterEnsure = null;
+    takeHooks.reconcileCalls.length = 0;
+  });
+
+  it('(a) a chapter with a take on disk but no audioRenderedAt moves with its chapter on a reorder', async () => {
+    stripStamps();
+    /* No segments file either: the resolve's backfill (`backfillAudioModelKeysFromSegments`) would
+       re-stamp a take that has them, and this test is about the take that nothing can re-stamp. */
+    for (const slug of ['01-chapter-one', '02-chapter-two']) rmSync(join(audioRoot, `${slug}.segments.json`));
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(existsSync(join(audioRoot, '02-chapter-one.mp3'))).toBe(true);
+    expect(existsSync(join(audioRoot, '01-chapter-two.mp3'))).toBe(true);
+    expect(readFileSync(join(audioRoot, '02-chapter-one.mp3'), 'utf8')).toBe('audio-01-chapter-one');
+  });
+
+  it('(b) a drop slug whose only take is previous is not promoted; a non-drop slug with one is', async () => {
+    stripStamps();
+    seedPreviousOnly('02-chapter-two');
+    const dropped = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [2, 3] });
+    expect(dropped.status, JSON.stringify(dropped.body)).toBe(200);
+    /* The LAST call for the slug is the plan loop's: the merge's settle pass (replay only, no
+       migration) records an earlier one that says nothing about promotion. */
+    const drop = takeHooks.reconcileCalls.filter((c) => c.slug === '02-chapter-two').at(-1);
+    expect(drop).toEqual({ slug: '02-chapter-two', promote: false, promoted: false });
+    expect(existsSync(join(audioRoot, '02-chapter-two.mp3'))).toBe(false);
+    /* The only copy is quarantined, not promoted and then deleted with the drop group. */
+    const orphaned = join(audioRoot, '.orphaned');
+    expect(readdirSync(orphaned, { recursive: true }).map(String).some((f) => f.endsWith('02-chapter-two.previous.mp3'))).toBe(true);
+
+    // The same take under a slug that only moves: step 0 may promote it (R3-5).
+    takeHooks.reconcileCalls.length = 0;
+    seedState();
+    seedManuscriptEdits();
+    stripStamps();
+    rmSync(audioRoot, { recursive: true, force: true });
+    seedAudio('02-chapter-two');
+    seedPreviousOnly('01-chapter-one');
+    rmSync(hintsPath(), { force: true });
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(MANUSCRIPT_ID);
+    const moved = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    const kept = takeHooks.reconcileCalls.find((c) => c.slug === '01-chapter-one');
+    expect(kept?.promote).not.toBe(false);
+    expect(kept?.promoted).toBe(true);
+  });
+
+  it('(c) a per-slug journal stuck on a move step refuses a planned slug and writes nothing; an unplanned slug does not refuse', async () => {
+    stripStamps();
+    takeHooks.faultSlug = '01-chapter-one';
+    const refused = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe('take_repair_pending');
+    expect(refused.body.error).not.toBe('take_repair_pending');
+    // R9-8: a restructure is not about one chapter.
+    expect(refused.body.error).toContain("this book's");
+    expect(refused.body.error).not.toContain("this chapter's");
+    /* The resolve's own backfill stamps state on every request; a second refusal changes nothing more. */
+    const stateBefore = readFileSync(statePath(), 'utf8');
+    const audioBefore = readdirSync(audioRoot).sort();
+    const again = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(again.status).toBe(409);
+    expect(readFileSync(statePath(), 'utf8')).toBe(stateBefore);
+    expect(existsSync(hintsPath())).toBe(false);
+    expect(readdirSync(audioRoot).sort()).toEqual(audioBefore);
+    expect(readState().chapters.map((c) => c.id)).toEqual([1, 2, 3]);
+
+    // Chapter 3 keeps its slug and has no take: the plan does not name it.
+    takeHooks.faultSlug = '03-chapter-three';
+    const fine = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(fine.status, JSON.stringify(fine.body)).toBe(200);
+  });
+
+  it('(c2) a book journal stuck on a move step refuses with the book-wide sentence (R9-8)', async () => {
+    stripStamps();
+    takeHooks.faultBook = true;
+    const refused = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe('take_repair_pending');
+    /* The app shows `error` (api.ts reads only it), so the sentence is there, not the code. */
+    expect(refused.body.error).toContain("this book's");
+    expect(refused.body.error).not.toContain("this chapter's");
+  });
+
+  it('(c3) a book journal replay that lands a take changes the plan; step 0 plans against the settled disk, not the 500', async () => {
+    stripStamps();
+    // Chapter 3 has no take at plan time; a book journal's replay lands one at its slug.
+    takeHooks.beforeBook = () => seedAudio('03-chapter-three');
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [3, 1, 2] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(existsSync(join(audioRoot, '01-chapter-three.mp3'))).toBe(true);
+    expect(existsSync(join(audioRoot, '03-chapter-three.mp3'))).toBe(false);
+  });
+
+  /* An exclude whose journal advance failed: the chapter is excluded and its drop journal sits at `installed`. */
+  const DROP_JID = 'jjjjjjjjjjjjjjjj';
+  const dropJournalPath = () => join(audioRoot, `01-chapter-one.take-journal.${DROP_JID}.json`);
+  /* `stateWritten: false` is what a failed `excludeDroppedChapter` leaves: the journal owes the
+     `excluded: true` write, and state.json does not say it yet. */
+  function plantInstalledDropJournal(stateWritten = true): void {
+    const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+    if (stateWritten) state.chapters[0].excluded = true;
+    /* The journal finds its chapter by this uuid, so the chapter must hold it. */
+    state.chapters[0].uuid = 'uuid-1';
+    writeFileSync(statePath(), JSON.stringify(state));
+    writeFileSync(
+      dropJournalPath(),
+      JSON.stringify({
+        op: 'drop',
+        jid: DROP_JID,
+        phase: 'installed',
+        chapter: { id: 1, slug: '01-chapter-one', uuid: 'uuid-1' },
+        eventFolder: `2026-03-03-${DROP_JID}`,
+        onlyCopy: false,
+        parts: { live: [], previous: [] },
+        lost: [],
+      }),
+    );
+  }
+
+  it('(c4) a bulk include settles a drop journal left at installed, so a later replay cannot re-exclude the chapter', async () => {
+    plantInstalledDropJournal();
+    const res = await request(app).post(`/api/books/${bookId}/chapters/exclude`).send({ chapterIds: [1], excluded: false });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(existsSync(dropJournalPath())).toBe(false);
+    /* The render's chapter-start replay finds nothing left to roll forward. */
+    const bookOp = await import('../workspace/book-op-lock.js');
+    const { reconcileSlug } = await import('../workspace/chapter-take.js');
+    const out = await bookOp.withBookOp(bookId, (handle) => reconcileSlug(handle, '01-chapter-one'));
+    expect(out).not.toBe(bookOp.BOOK_GONE);
+    expect(readState().chapters.find((c) => c.id === 1)?.excluded).toBeFalsy();
+  });
+
+  /* Chapter 1 never rendered: no audio, no stamp, so the merge plan names no slug of its own. */
+  function unrenderChapterOne(): void {
+    for (const f of ['01-chapter-one.mp3', '01-chapter-one.segments.json']) rmSync(join(audioRoot, f), { force: true });
+    const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+    delete state.chapters[0].audioModelKey;
+    delete state.chapters[0].audioRenderedAt;
+    writeFileSync(statePath(), JSON.stringify(state));
+  }
+
+  it('(c4b) a merge settles the drop journal of its first member, so the merged chapter (which keeps that uuid) is not re-excluded', async () => {
+    unrenderChapterOne();
+    plantInstalledDropJournal();
+    const res = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [1, 2] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    /* The real merge gives the merged chapter its first member's uuid, which the journal names. */
+    const merged = readState().chapters.find((c) => c.id === 1);
+    expect((merged as { uuid?: string } | undefined)?.uuid).toBe('uuid-1');
+    expect(existsSync(dropJournalPath())).toBe(false);
+    /* The render's chapter-start replay finds nothing left to roll forward. */
+    const bookOp = await import('../workspace/book-op-lock.js');
+    const { reconcileSlug } = await import('../workspace/chapter-take.js');
+    const out = await bookOp.withBookOp(bookId, (handle) => reconcileSlug(handle, '01-chapter-one'));
+    expect(out).not.toBe(bookOp.BOOK_GONE);
+    expect(readState().chapters.find((c) => c.id === 1)?.excluded).toBeFalsy();
+  });
+
+  const excludedOf = () => readState().chapters.map((c) => (c.excluded ? 'X' : 'in'));
+
+  it('(c4d) a split settles the owed drop of its source, and both halves come out excluded', async () => {
+    unrenderChapterOne();
+    plantInstalledDropJournal(false);
+    const res = await request(app).post(`/api/books/${bookId}/chapters/split`).send({ chapterId: 1, afterSentenceId: 1 });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(existsSync(dropJournalPath())).toBe(false);
+    expect(excludedOf()).toEqual(['X', 'X', 'in', 'in']);
+  });
+
+  it('(c4e) a merge whose members are all excluded, one by an owed drop, stays excluded', async () => {
+    unrenderChapterOne();
+    plantInstalledDropJournal(false);
+    const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+    state.chapters[1].excluded = true;
+    writeFileSync(statePath(), JSON.stringify(state));
+    const res = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [1, 2] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(existsSync(dropJournalPath())).toBe(false);
+    expect(excludedOf()).toEqual(['X', 'in']);
+  });
+
+  it('(c4f) a replay that writes the drop\'s state row while the record is warm leaves the chapter excluded through a reorder, in state and in the record', async () => {
+    unrenderChapterOne();
+    plantInstalledDropJournal(false);
+    const { getOrHydrateManuscript, getManuscript } = await import('../store/manuscripts.js');
+    await getOrHydrateManuscript(MANUSCRIPT_ID);
+    expect(getManuscript(MANUSCRIPT_ID)?.chapterHints.find((h) => h.id === 1)?.excluded).toBeFalsy();
+    const bookOp = await import('../workspace/book-op-lock.js');
+    const { reconcileSlug } = await import('../workspace/chapter-take.js');
+    await bookOp.withBookOp(bookId, (handle) => reconcileSlug(handle, '01-chapter-one'));
+    expect(readState().chapters.find((c) => c.id === 1)?.excluded).toBe(true);
+    /* The replay's state row reaches the live record too, as the exclude route's does (analysis reads it). */
+    expect(getManuscript(MANUSCRIPT_ID)?.chapterHints.find((h) => h.id === 1)?.excluded).toBe(true);
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readState().chapters.map((c) => [c.id, !!c.excluded])).toEqual([[1, false], [2, true], [3, false]]);
+  });
+
+  it('(c4g) a warm record whose hint still says included does not undo a state.json that says excluded, through a reorder', async () => {
+    const { getOrHydrateManuscript } = await import('../store/manuscripts.js');
+    await getOrHydrateManuscript(MANUSCRIPT_ID);
+    /* state.json is the rule for `excluded` (manuscript-hints.ts): a write the record never saw. */
+    const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+    state.chapters[0].excluded = true;
+    writeFileSync(statePath(), JSON.stringify(state));
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readState().chapters.map((c) => [c.id, !!c.excluded])).toEqual([[1, false], [2, true], [3, false]]);
+  });
+
+  it('(c4c) a merge refuses 409 take_repair_pending when the drop journal of a member is stuck, and writes nothing', async () => {
+    unrenderChapterOne();
+    plantInstalledDropJournal();
+    takeHooks.faultSlug = '01-chapter-one';
+    const res = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [1, 2] });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('take_repair_pending');
+    /* The resolve's own backfill stamps state on every request; a second refusal changes nothing more. */
+    const before = readFileSync(statePath(), 'utf8');
+    const again = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [1, 2] });
+    expect(again.status).toBe(409);
+    expect(readFileSync(statePath(), 'utf8')).toBe(before);
+    expect(readState().chapters.map((c) => c.id)).toEqual([1, 2, 3]);
+    expect(existsSync(dropJournalPath())).toBe(true);
+  });
+
+  it('(c5) a bulk include refuses 409 take_repair_pending when the slug\'s journal is stuck, and writes nothing', async () => {
+    plantInstalledDropJournal();
+    takeHooks.faultSlug = '01-chapter-one';
+    const res = await request(app).post(`/api/books/${bookId}/chapters/exclude`).send({ chapterIds: [1], excluded: false });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('take_repair_pending');
+    expect(res.body.error).not.toBe('take_repair_pending');
+    // R9-8: the include settle is part of a restructure, so it answers the book sentence.
+    expect(res.body.error).toContain("this book's");
+    expect(res.body.error).not.toContain("this chapter's");
+    /* The resolve's own backfill stamps state on every request; a second refusal changes nothing more. */
+    const before = readFileSync(statePath(), 'utf8');
+    const again = await request(app).post(`/api/books/${bookId}/chapters/exclude`).send({ chapterIds: [1], excluded: false });
+    expect(again.status).toBe(409);
+    expect(readFileSync(statePath(), 'utf8')).toBe(before);
+    expect(readState().chapters.find((c) => c.id === 1)?.excluded).toBe(true);
+    expect(existsSync(dropJournalPath())).toBe(true);
+  });
+
+  it('(c6) a take id that cannot be minted on a move step refuses with the book-wide sentence (R9-8)', async () => {
+    stripStamps();
+    takeHooks.faultEnsure = true;
+    const refused = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe('take_repair_pending');
+    expect(refused.body.error).toContain("this book's");
+    expect(refused.body.error).not.toContain("this chapter's");
+  });
+
+  it('(d) a title refresh landing between step 0 and the closure answers the fixed 500 and writes nothing', async () => {
+    stripStamps();
+    takeHooks.afterEnsure = () => {
+      const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+      state.chapters[0].title = 'Prologue';
+      writeFileSync(statePath(), JSON.stringify(state));
+    };
+    const editsBefore = readFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), 'utf8');
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: SENTENCE_CHANGED });
+    const state = readState();
+    expect(state.chapters.map((c) => c.id)).toEqual([1, 2, 3]);
+    expect(state.chapters[0].title).toBe('Prologue');
+    expect(readFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), 'utf8')).toBe(editsBefore);
+    expect(existsSync(hintsPath())).toBe(false);
+    expect(existsSync(join(audioRoot, '01-chapter-one.mp3'))).toBe(true);
+    expect(existsSync(join(audioRoot, '02-chapter-one.mp3'))).toBe(false);
+  });
+
+  it('(e) every chapter with a take has its take id minted before the closure runs', async () => {
+    stripStamps();
+    seedAudio('03-chapter-three'); // a take no restructure of this plan moves
+    for (const slug of ['01-chapter-one', '02-chapter-two', '03-chapter-three']) {
+      expect(segmentsOf(slug).takeId).toBeUndefined();
+    }
+    // Fail the restructure AT the closure so the ids are all that is left to look at.
+    takeHooks.afterEnsure = () => {
+      const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+      state.chapters[0].title = 'Prologue';
+      writeFileSync(statePath(), JSON.stringify(state));
+    };
+    // The hook fires after the FIRST id is minted, so the later ones prove the loop ran on.
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(res.status).toBe(500);
+    for (const slug of ['01-chapter-one', '02-chapter-two', '03-chapter-three']) {
+      expect(typeof segmentsOf(slug).takeId, slug).toBe('string');
+    }
   });
 });

@@ -9,9 +9,10 @@
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
-import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
+import { BOOK_GONE, bookJobKinds, withBookOp } from '../workspace/book-op-lock.js';
+import { busySentence } from '../workspace/busy-sentence.js';
 import { acceptTake, rejectTake } from '../workspace/chapter-take.js';
-import { TakeEntryRefusal, reconcileSlugForEntry } from './take-entry-refusal.js';
+import { TakeEntryRefusal, reconcileBookForEntry, reconcileSlugForEntry } from './take-entry-refusal.js';
 import {
   FS_FAILURE_REQUEST_ERROR,
   requestFailureMessage,
@@ -59,6 +60,7 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/accept', async (req: Requ
          wrong-named file, missing take id or stale state members are fixed, and
          a lone previous take is promoted. A failure answers `TakeEntryRefusal`'s
          fixed text (no fs path). */
+      await reconcileBookForEntry(handle, begin.chapter.slug);
       await reconcileSlugForEntry(handle, begin.chapter.slug);
       let result: Awaited<ReturnType<typeof acceptTake>>;
       try {
@@ -117,11 +119,22 @@ revisionOpsRouter.post('/:bookId/revisions/:revisionId/reject', async (req: Requ
           state: toRevisionsState(bookId, begin.file),
         });
       }
+      /* OD7 (#4324) — an export reads the live audio this restore replaces.
+         Export jobs register under book-op, held here, so none can slip in. */
+      if (bookJobKinds(bookId).includes('export')) {
+        return res.status(409).json({
+          error: 'book_busy',
+          code: 'book_busy',
+          message: busySentence(['export'], 'restore-take'),
+          state: toRevisionsState(bookId, begin.file),
+        });
+      }
       /* §6.1 lazy migration BEFORE the restore: fixes a legacy chapter's files
          and mints the previous take its id into `.previous.segments.json`.
          No re-stamp (`restamp: false`): the restore stamps the take it brings
          back. A failure answers `TakeEntryRefusal`'s fixed text (never the fs
          error's own path-bearing message). */
+      await reconcileBookForEntry(handle, begin.chapter.slug);
       const { restored } = await reconcileSlugForEntry(handle, begin.chapter.slug, { restamp: false });
       let result: Awaited<ReturnType<typeof rejectTake>>;
       try {
