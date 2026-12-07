@@ -557,7 +557,7 @@ async function settleRestructureSlugs(
     if (opKind !== 'exclude' && hintsMispaired) return unplanned;
     const alignedHints = record.chapterHints.map((h) => {
       const sc = state.chapters.find((c) => c.id === h.id);
-      return sc ? { ...h, title: sc.title } : h;
+      return sc ? { ...h, title: sc.title, excluded: sc.excluded ? true : undefined } : h;
     });
     const oldChapters = state.chapters.map((c) => ({ ...c }));
     const parseChapterCount =
@@ -600,12 +600,9 @@ async function settleRestructureSlugs(
      none, so the loop below never reaches them. Replay only: no migration. */
   if (includeIds.length > 0 || regroupedIds.length > 0) {
     const current = await readBookStateOrThrow(bookDir);
-    const includeSet = new Set(includeIds);
     const ids = new Set([...includeIds, ...regroupedIds]);
     for (const c of current?.chapters ?? []) {
-      /* A regrouped slug may be a `drop` slug, which never promotes (R7-3); the plan loop below
-         settles it with the right flag, so this pass is a replay of its journals and nothing more. */
-      if (ids.has(c.id)) await reconcileSlugForBookWideEntry(book, c.slug, { migrate: false, promote: includeSet.has(c.id) });
+      if (ids.has(c.id)) await reconcileSlugForBookWideEntry(book, c.slug, { migrate: false });
     }
   }
   /* A replayed journal can change the R8-7 presence set (a landed take, a restored drop), and the
@@ -855,10 +852,11 @@ async function applyRestructureClaimed(
     // captures a more refined title from a later parser-version refresh,
     // or the user has renamed chapters inline). State titles are the
     // source of truth for slugs and display; hints contribute the body
-    // text only.
+    // text only. `excluded` follows state too: a drop replay writes it there,
+    // and the transform reads it from the hint.
     const alignedHints = record.chapterHints.map((h) => {
       const sc = state.chapters.find((c) => c.id === h.id);
-      return sc ? { ...h, title: sc.title } : h;
+      return sc ? { ...h, title: sc.title, excluded: sc.excluded ? true : undefined } : h;
     });
 
     /* srv-35 -- ensure the OLD chapters carry uuids before the transform so

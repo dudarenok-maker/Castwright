@@ -33,6 +33,7 @@ import {
   effectiveAudioModelKey,
   type AudioEngineBreakdown,
 } from '../audio/engine-breakdown.js';
+import { getManuscript, putManuscript } from '../store/manuscripts.js';
 import { formatDuration } from '../audio/format-duration.js';
 import { readEmbeddings, type EmbeddingRow } from '../audio/render-integrity/embeddings-io.js';
 import {
@@ -3694,6 +3695,7 @@ function isDroppedChapter(chapter: DropTakeJournal['chapter'], c: { slug: string
    `excluded: true` and clears `TAKE_STATE_FIELDS`". A chapter the state no
    longer holds (by `isDroppedChapter`) has nothing to write. */
 async function excludeDroppedChapter(handle: AnyBookHandle, dropped: DropTakeJournal['chapter']): Promise<void> {
+  let written: { manuscriptId?: string; chapterId: number } | null = null;
   await updateHandleState(handle, (state) => {
     const idx = state.chapters.findIndex((c) => isDroppedChapter(dropped, c as { slug: string; uuid?: string }));
     if (idx < 0) return null;
@@ -3701,8 +3703,20 @@ async function excludeDroppedChapter(handle: AnyBookHandle, dropped: DropTakeJou
     for (const field of TAKE_STATE_FIELDS) delete chapter[field];
     const chapters = state.chapters.slice();
     chapters[idx] = chapter as unknown as (typeof chapters)[number];
+    written = { manuscriptId: state.manuscriptId, chapterId: state.chapters[idx].id };
     return { ...state, chapters, updatedAt: new Date().toISOString() };
   });
+  /* The exclude route's `propagate()`: analysis reads `chapterHints[].excluded` from the live
+     record, and a restructure builds its hints from it, so the record follows the write.
+     Replaced, never mutated in place (only `putManuscript` moves the version, #3703). */
+  const w = written as { manuscriptId?: string; chapterId: number } | null;
+  const rec = w?.manuscriptId ? getManuscript(w.manuscriptId) : undefined;
+  if (w && rec) {
+    putManuscript({
+      ...rec,
+      chapterHints: rec.chapterHints.map((h) => (h.id === w.chapterId ? { ...h, excluded: true } : h)),
+    });
+  }
 }
 
 /* The drop's pending entry drop, whatever the entry's stamps (OD6). The list

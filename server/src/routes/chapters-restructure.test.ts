@@ -3409,9 +3409,14 @@ describe('the restructure settles its slugs first, with the presence test as an 
     seedPreviousOnly('02-chapter-two');
     const dropped = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [2, 3] });
     expect(dropped.status, JSON.stringify(dropped.body)).toBe(200);
-    const drop = takeHooks.reconcileCalls.find((c) => c.slug === '02-chapter-two');
+    /* The LAST call for the slug is the plan loop's: the merge's settle pass (replay only, no
+       migration) records an earlier one that says nothing about promotion. */
+    const drop = takeHooks.reconcileCalls.filter((c) => c.slug === '02-chapter-two').at(-1);
     expect(drop).toEqual({ slug: '02-chapter-two', promote: false, promoted: false });
     expect(existsSync(join(audioRoot, '02-chapter-two.mp3'))).toBe(false);
+    /* The only copy is quarantined, not promoted and then deleted with the drop group. */
+    const orphaned = join(audioRoot, '.orphaned');
+    expect(readdirSync(orphaned, { recursive: true }).map(String).some((f) => f.endsWith('02-chapter-two.previous.mp3'))).toBe(true);
 
     // The same take under a slug that only moves: step 0 may promote it (R3-5).
     takeHooks.reconcileCalls.length = 0;
@@ -3481,9 +3486,11 @@ describe('the restructure settles its slugs first, with the presence test as an 
   /* An exclude whose journal advance failed: the chapter is excluded and its drop journal sits at `installed`. */
   const DROP_JID = 'jjjjjjjjjjjjjjjj';
   const dropJournalPath = () => join(audioRoot, `01-chapter-one.take-journal.${DROP_JID}.json`);
-  function plantInstalledDropJournal(): void {
+  /* `stateWritten: false` is what a failed `excludeDroppedChapter` leaves: the journal owes the
+     `excluded: true` write, and state.json does not say it yet. */
+  function plantInstalledDropJournal(stateWritten = true): void {
     const state = JSON.parse(readFileSync(statePath(), 'utf8'));
-    state.chapters[0].excluded = true;
+    if (stateWritten) state.chapters[0].excluded = true;
     /* The journal finds its chapter by this uuid, so the chapter must hold it. */
     state.chapters[0].uuid = 'uuid-1';
     writeFileSync(statePath(), JSON.stringify(state));
@@ -3539,6 +3546,58 @@ describe('the restructure settles its slugs first, with the presence test as an 
     const out = await bookOp.withBookOp(bookId, (handle) => reconcileSlug(handle, '01-chapter-one'));
     expect(out).not.toBe(bookOp.BOOK_GONE);
     expect(readState().chapters.find((c) => c.id === 1)?.excluded).toBeFalsy();
+  });
+
+  const excludedOf = () => readState().chapters.map((c) => (c.excluded ? 'X' : 'in'));
+
+  it('(c4d) a split settles the owed drop of its source, and both halves come out excluded', async () => {
+    unrenderChapterOne();
+    plantInstalledDropJournal(false);
+    const res = await request(app).post(`/api/books/${bookId}/chapters/split`).send({ chapterId: 1, afterSentenceId: 1 });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(existsSync(dropJournalPath())).toBe(false);
+    expect(excludedOf()).toEqual(['X', 'X', 'in', 'in']);
+  });
+
+  it('(c4e) a merge whose members are all excluded, one by an owed drop, stays excluded', async () => {
+    unrenderChapterOne();
+    plantInstalledDropJournal(false);
+    const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+    state.chapters[1].excluded = true;
+    writeFileSync(statePath(), JSON.stringify(state));
+    const res = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [1, 2] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(existsSync(dropJournalPath())).toBe(false);
+    expect(excludedOf()).toEqual(['X', 'in']);
+  });
+
+  it('(c4f) a replay that writes the drop\'s state row while the record is warm leaves the chapter excluded through a reorder, in state and in the record', async () => {
+    unrenderChapterOne();
+    plantInstalledDropJournal(false);
+    const { getOrHydrateManuscript, getManuscript } = await import('../store/manuscripts.js');
+    await getOrHydrateManuscript(MANUSCRIPT_ID);
+    expect(getManuscript(MANUSCRIPT_ID)?.chapterHints.find((h) => h.id === 1)?.excluded).toBeFalsy();
+    const bookOp = await import('../workspace/book-op-lock.js');
+    const { reconcileSlug } = await import('../workspace/chapter-take.js');
+    await bookOp.withBookOp(bookId, (handle) => reconcileSlug(handle, '01-chapter-one'));
+    expect(readState().chapters.find((c) => c.id === 1)?.excluded).toBe(true);
+    /* The replay's state row reaches the live record too, as the exclude route's does (analysis reads it). */
+    expect(getManuscript(MANUSCRIPT_ID)?.chapterHints.find((h) => h.id === 1)?.excluded).toBe(true);
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readState().chapters.map((c) => [c.id, !!c.excluded])).toEqual([[1, false], [2, true], [3, false]]);
+  });
+
+  it('(c4g) a warm record whose hint still says included does not undo a state.json that says excluded, through a reorder', async () => {
+    const { getOrHydrateManuscript } = await import('../store/manuscripts.js');
+    await getOrHydrateManuscript(MANUSCRIPT_ID);
+    /* state.json is the rule for `excluded` (manuscript-hints.ts): a write the record never saw. */
+    const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+    state.chapters[0].excluded = true;
+    writeFileSync(statePath(), JSON.stringify(state));
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readState().chapters.map((c) => [c.id, !!c.excluded])).toEqual([[1, false], [2, true], [3, false]]);
   });
 
   it('(c4c) a merge refuses 409 take_repair_pending when the drop journal of a member is stuck, and writes nothing', async () => {

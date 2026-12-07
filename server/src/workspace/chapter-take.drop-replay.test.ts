@@ -429,6 +429,14 @@ describe('replay of a drop journal after a restructure reissued its chapter id',
     expect(holder).not.toHaveProperty('excluded');
     expect(pendingChapters(book)).toContain(CHAPTER_ID);
   });
+
+  it('(g) no chapter holds the journal\'s uuid, and another holds its slug and id: nothing is excluded and that chapter\'s entry is kept', async () => {
+    const book = await installedShapes['both takes discarded']('installed');
+    restructured(book, (cs) => [{ ...cs[0], uuid: 'uuid-y' }, cs[1]]);
+    await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true });
+    expect(chapters(book).map((c) => c.excluded)).toEqual([undefined, undefined]);
+    expect(pendingChapters(book)).toContain(CHAPTER_ID);
+  });
 });
 
 /* ---- schema and supersession ----------------------------------------------- */
