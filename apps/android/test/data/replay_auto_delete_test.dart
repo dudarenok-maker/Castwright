@@ -80,6 +80,10 @@ class _Engine implements AudioEngine {
   Duration _position = Duration.zero;
   Duration? _duration;
 
+  /// When set, loading a file takes the duration this returns for its path
+  /// (null keeps the current one), so books can differ in length.
+  Duration? Function(String path)? durationFor;
+
   @override
   Duration get position => _position;
   @override
@@ -111,7 +115,10 @@ class _Engine implements AudioEngine {
   @override
   Future<void> seek(Duration p) async => _position = p;
   @override
-  Future<void> setFilePath(String path) async => _position = Duration.zero;
+  Future<void> setFilePath(String path) async {
+    _position = Duration.zero;
+    _duration = durationFor?.call(path) ?? _duration;
+  }
   @override
   Future<void> setStreamUrl(String url, {Map<String, String>? headers}) async {}
   @override
@@ -927,6 +934,10 @@ void main() {
       await settleShell(tester);
       await car(tester);
       engine.setDuration(const Duration(seconds: 60));
+      // The shown book D is twice as long as the car's A, so a seek on A's
+      // timeline lands somewhere else than one re-mapped onto D's.
+      engine.durationFor =
+          (path) => path.contains('/books/D/') ? const Duration(seconds: 120) : null;
       tester.view.physicalSize = const Size(1000, 800); // unfold
       await tester.pump();
       await settleShell(tester);
@@ -966,6 +977,10 @@ void main() {
       await tester.tap(find.byKey(const Key('player-progress')));
       await settleShell(tester);
       expect(runtime.player.currentBookId, 'D');
+      // The slider was drawn on A's 60 s; the middle of it is the middle of D's
+      // 120 s (not 30 s, and not left at 0).
+      expect(runtime.player.duration, const Duration(seconds: 120));
+      expect(engine.position.inMilliseconds, closeTo(60000, 1000));
     });
 
     testWidgets('#5393 transport T3: a skip in the crossed pane skips the shown book',
@@ -974,6 +989,8 @@ void main() {
       await tester.tap(find.byIcon(Icons.forward_30));
       await settleShell(tester);
       expect(runtime.player.currentBookId, 'D');
+      // D loads at 0 and the skip moves it 30 s on.
+      expect(engine.position, const Duration(seconds: 30));
     });
 
     testWidgets('#5393 transport T4: play on a finished shown book releases it before it plays',
