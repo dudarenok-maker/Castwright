@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../data/companion_runtime.dart';
+import '../data/playback_store.dart' show PlaybackPoint;
 import '../data/player_controller.dart';
 import '../domain/chapter_scroll.dart';
 import '../domain/listen_progress.dart';
@@ -63,8 +64,42 @@ class _PlayerPaneState extends State<PlayerPane> {
     if (peaks.isNotEmpty && mounted) setState(() => _peaks[uuid] = peaks);
   }
 
+  /// #5393: while the player holds another book (the car's), the pane draws
+  /// the book it lists from its saved resume point, not the player's position.
+  bool get _crossed =>
+      widget.runtime!.player.currentBookId != widget.bookId;
+
+  PlaybackPoint? _shownPoint;
+
+  Future<void> _loadShownPoint() async {
+    final rt = widget.runtime;
+    final id = widget.bookId;
+    if (rt == null || id == null) return;
+    final point = await rt.library.loadPlayback(id);
+    if (mounted) setState(() => _shownPoint = point);
+  }
+
+  /// The chapter the shown book resumes in: its saved one, else the first
+  /// playable one (what `openBook` loads).
+  SyncManifestChapter? _shownChapter() {
+    final saved = _shownPoint;
+    if (saved != null) {
+      final m = _chapters.where((c) => c.uuid == saved.chapterUuid);
+      if (m.isNotEmpty) return m.first;
+    }
+    final playable = _chapters.where((c) => c.hasAudio);
+    if (playable.isNotEmpty) return playable.first;
+    return _chapters.isEmpty ? null : _chapters.first;
+  }
+
+  /// The uuid of the chapter the transport draws.
+  String? _drawnChapterUuid(PlayerController player) =>
+      _crossed ? _shownChapter()?.uuid : player.currentChapterUuid;
+
   void _ensureCurrentPeaks() {
-    final uuid = widget.runtime?.player.currentChapterUuid;
+    final uuid = widget.runtime == null
+        ? null
+        : _drawnChapterUuid(widget.runtime!.player);
     if (uuid == null) return;
     final ch = _chapters.where((c) => c.uuid == uuid);
     if (ch.isNotEmpty) _ensurePeaks(uuid, ch.first.id);
@@ -119,8 +154,10 @@ class _PlayerPaneState extends State<PlayerPane> {
       final chapters = rt.sync.chaptersOf(bookId);
       final finished = await rt.library.finishedChapterUuids(bookId);
       final art = await rt.library.coverThumbPath(bookId);
+      final point = await rt.library.loadPlayback(bookId);
       if (mounted) {
         setState(() {
+          _shownPoint = point;
           _chapters = chapters;
           _finished = finished;
           _ready = true;
@@ -149,6 +186,8 @@ class _PlayerPaneState extends State<PlayerPane> {
         if (mounted) {
           setState(() {});
           _scrollToCurrent(animate: true);
+          // A switch away from this book saves its point; re-read it.
+          if (_crossed) _loadShownPoint().then((_) => _ensureCurrentPeaks());
         }
       }));
       // A chapter that cannot play until it is downloaded (#4991).
@@ -237,17 +276,13 @@ class _PlayerPaneState extends State<PlayerPane> {
 
   Future<bool>? _activating;
 
-  /// Seek to [f] of the duration the control was drawn against ([maxMs]). When
-  /// that was another book's timeline, the fraction is re-applied to the
-  /// chapter the activation loaded.
+  /// Seek to [f] of the duration the control was drawn against ([maxMs]): the
+  /// shown book's resume chapter while the player holds another book, so the
+  /// activation loads that chapter and the seek lands on the same timeline.
   Future<void> _seekFraction(double f, int maxMs) async {
     final player = widget.runtime!.player;
-    var ms = (f * maxMs).round();
-    if (await _activateShownBook()) {
-      final dur = player.duration;
-      if (dur == null || dur <= Duration.zero) return;
-      ms = (f * dur.inMilliseconds).round();
-    }
+    final ms = (f * maxMs).round();
+    await _activateShownBook();
     await player.seekTo(Duration(milliseconds: ms));
   }
 
@@ -289,7 +324,7 @@ class _PlayerPaneState extends State<PlayerPane> {
 
   /// `Ch. <id> · <title>` for the loaded chapter, or empty when none.
   String _currentChapterLabel(PlayerController player) {
-    final uuid = player.currentChapterUuid;
+    final uuid = _drawnChapterUuid(player);
     if (uuid == null) return '';
     final match = _chapters.where((c) => c.uuid == uuid);
     if (match.isEmpty) return '';
@@ -433,11 +468,20 @@ class _PlayerPaneState extends State<PlayerPane> {
         child: StreamBuilder<Duration?>(
           stream: player.durationStream,
           builder: (_, durSnap) {
-            final dur = durSnap.data ?? player.duration ?? Duration.zero;
+            // #5393: crossed, draw the shown book's saved point on its
+            // resume chapter's timeline (--:-- with no seek if that is unknown).
+            final crossed = _crossed;
+            final dur = crossed
+                ? Duration(
+                    milliseconds:
+                        ((_shownChapter()?.durationSec ?? 0) * 1000).round())
+                : durSnap.data ?? player.duration ?? Duration.zero;
             return StreamBuilder<Duration>(
               stream: player.positionStream,
               builder: (_, posSnap) {
-                final pos = posSnap.data ?? Duration.zero;
+                final pos = crossed
+                    ? Duration(milliseconds: _shownPoint?.positionMs ?? 0)
+                    : posSnap.data ?? Duration.zero;
                 final maxMs = dur.inMilliseconds;
                 final v = maxMs > 0
                     ? pos.inMilliseconds.clamp(0, maxMs).toDouble()
@@ -462,7 +506,7 @@ class _PlayerPaneState extends State<PlayerPane> {
                       ),
                     ),
                     Builder(builder: (context) {
-                      final uuid = player.currentChapterUuid;
+                      final uuid = _drawnChapterUuid(player);
                       final peaks = uuid != null ? _peaks[uuid] : null;
                       final progress = maxMs > 0
                           ? pos.inMilliseconds / maxMs

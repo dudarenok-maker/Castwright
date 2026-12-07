@@ -52,7 +52,8 @@ class _Manifest implements ManifestApi {
       details[bookId]!;
 }
 
-SyncManifestBookDetail _detail(String book, {int chapters = 2}) =>
+SyncManifestBookDetail _detail(String book,
+        {int chapters = 2, double? durationSec}) =>
     SyncManifestBookDetail(
       schemaVersion: 1,
       bookId: book,
@@ -64,6 +65,7 @@ SyncManifestBookDetail _detail(String book, {int chapters = 2}) =>
             uuid: '$book-u$n',
             id: n,
             title: 'ch$n',
+            durationSec: durationSec,
             fingerprint: 'fp-$book-$n',
             urlSuffix: 'audio.mp3',
             audioUrl: '/api/books/$book/chapters/$n/audio.mp3',
@@ -158,7 +160,7 @@ void main() {
     final sync = SyncController(
       manifestApi: _Manifest({
         for (final b in ['A', 'B', 'C']) b: _detail(b),
-        'D': _detail('D', chapters: 1),
+        'D': _detail('D', chapters: 1, durationSec: 120),
       }),
       localLibrary: lib,
       chapterDownloader: ChapterDownloader(
@@ -918,7 +920,7 @@ void main() {
 
     // Owner decision 2026-12-07 (#5393): in a pane showing a book the player
     // does not hold, play, seek and skip first activate the shown book.
-    Future<void> crossedPane(WidgetTester tester) async {
+    Future<void> crossedPane(WidgetTester tester, {int? resumeMs}) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(1000, 800);
       addTearDown(tester.view.reset);
@@ -938,6 +940,10 @@ void main() {
       // timeline lands somewhere else than one re-mapped onto D's.
       engine.durationFor =
           (path) => path.contains('/books/D/') ? const Duration(seconds: 120) : null;
+      if (resumeMs != null) {
+        await tester.runAsync(() =>
+            lib.savePlayback('D', 'D-u1', resumeMs, '2026-12-08T10:00:00Z'));
+      }
       tester.view.physicalSize = const Size(1000, 800); // unfold
       await tester.pump();
       await settleShell(tester);
@@ -981,6 +987,39 @@ void main() {
       // 120 s (not 30 s, and not left at 0).
       expect(runtime.player.duration, const Duration(seconds: 120));
       expect(engine.position.inMilliseconds, closeTo(60000, 1000));
+    });
+
+    // Owner ruling 2026-12-08 (#5393): on a crossed pane the slider, position
+    // and duration are the shown book's saved point, never the car's book's.
+    testWidgets(
+        '#5393 transport T6: the crossed pane draws the shown book\'s resume point, and a small scrub leaves a finished book near it and finished',
+        (tester) async {
+      final subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+      addTearDown(() async {
+        for (final s in subs) {
+          await s.cancel();
+        }
+      });
+      await crossedPane(tester, resumeMs: 100000); // D at 100 s of 120 s
+      await tester.runAsync(() => lib.markBookFinished('D'));
+      expect(runtime.player.currentBookId, 'A'); // the car's A, at 6 s of 60 s
+      engine.emitPosition(const Duration(seconds: 6));
+      await tester.pump();
+      expect(tester.widget<Text>(find.byKey(const Key('player-position'))).data,
+          '01:40');
+      final slider =
+          tester.widget<Slider>(find.byKey(const Key('player-progress')));
+      expect(slider.value, 100000);
+      expect(slider.max, 120000);
+      // Drag the thumb 20 px right from where it is drawn.
+      final rect = tester.getRect(find.byKey(const Key('player-progress')));
+      final thumbX =
+          rect.left + 24 + (rect.width - 48) * (slider.value / slider.max);
+      await tester.dragFrom(Offset(thumbX, rect.center.dy), const Offset(20, 0));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(engine.position.inMilliseconds, inInclusiveRange(95000, 112000));
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
     });
 
     testWidgets('#5393 transport T3: a skip in the crossed pane skips the shown book',
