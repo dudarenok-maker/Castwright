@@ -701,6 +701,12 @@ void main() {
   testWidgets('play on a held finished book releases it and keeps its audio',
       (tester) async {
     await tester.runAsync(() => download('D'));
+    final subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+    addTearDown(() async {
+      for (final s in subs) {
+        await s.cancel();
+      }
+    });
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: PlayerPane(runtime: runtime, bookId: 'D', title: 'Book D'),
@@ -712,6 +718,7 @@ void main() {
       await runtime.player.openBook('D', bookTitle: 'Book D');
       await lib.markBookFinished('D');
     });
+    engine.setDuration(const Duration(seconds: 60)); // the window needs a length
 
     await tester.tap(find.byKey(const Key('player-playpause')));
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
@@ -720,6 +727,81 @@ void main() {
     await tester.runAsync(() => download('B'));
     expect(await tester.runAsync(() => fs.exists('/d/books/D/D-u1/audio.mp3')),
         isTrue);
+  });
+
+  // PR #5430 review: a play press follows the controller's finish-window rule
+  // (#5110) like a seek does. Finishes D through the real wiring.
+  group('a play press in the pane of a finished one-chapter book', () {
+    late List<StreamSubscription<String>> subs;
+
+    Future<void> settle(WidgetTester tester) async {
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+    }
+
+    Future<void> tapPlayPause(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('player-playpause')));
+      await settle(tester);
+    }
+
+    Future<void> moveTo(WidgetTester tester, int seconds) async {
+      engine.emitPosition(Duration(seconds: seconds));
+      await settle(tester);
+    }
+
+    // Mounts D, plays it and lets it finish at 55 s of 60 s.
+    Future<void> playUntilFinished(WidgetTester tester) async {
+      await tester.runAsync(() => download('D'));
+      subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+      addTearDown(() async {
+        for (final s in subs) {
+          await s.cancel();
+        }
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: PlayerPane(runtime: runtime, bookId: 'D', title: 'Book D'),
+        ),
+      ));
+      await settle(tester);
+      engine.setDuration(const Duration(seconds: 60));
+      await tapPlayPause(tester);
+      await moveTo(tester, 55);
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue,
+          reason: 'sanity: finished through the real wiring');
+    }
+
+    testWidgets('pause then play inside the finish window keeps it finished to the end',
+        (tester) async {
+      await playUntilFinished(tester);
+      await tapPlayPause(tester); // pause at 55 s
+      expect(runtime.player.playing, isFalse);
+      await tapPlayPause(tester); // resume in the window: not a replay
+      expect(runtime.player.playing, isTrue);
+      await moveTo(tester, 57);
+      await moveTo(tester, 60);
+
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), {'D-u1'});
+      final d = (await tester.runAsync(() => lib.listBooks()))!
+          .firstWhere((b) => b.bookId == 'D');
+      expect(d.hidden, isTrue);
+    });
+
+    testWidgets('play from before the window releases it and it finishes again at the end',
+        (tester) async {
+      await playUntilFinished(tester);
+      await tapPlayPause(tester); // pause
+      engine.emitPosition(const Duration(seconds: 10)); // scrubbed back
+      await tapPlayPause(tester); // replay from 10 s
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isFalse);
+      expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), isEmpty);
+
+      await moveTo(tester, 55); // the near-end guards were reset by the release
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), {'D-u1'});
+    });
   });
 
   // #5393: after a remount shows D while Android Auto plays A, a tap on D's tile
@@ -879,6 +961,12 @@ void main() {
 
     testWidgets('#5393 transport T4: play on a finished shown book releases it before it plays',
         (tester) async {
+      final subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+      addTearDown(() async {
+        for (final s in subs) {
+          await s.cancel();
+        }
+      });
       await crossedPane(tester);
       await tester.runAsync(() => lib.markBookFinished('D'));
       await tester.tap(find.byKey(const Key('player-playpause')));

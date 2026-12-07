@@ -671,6 +671,12 @@ class PlayerController {
     if (!_bookReplayed.isClosed) _bookReplayed.add(book);
   }
 
+  /// A play press resumes from the current position, so it is a replay only
+  /// when that position is before the finish window (#5110): the same rule as a
+  /// seek to it. Pressing play inside the window leaves the book finished.
+  void signalReplayOnPlay() =>
+      _signalReplayIfBeforeFinishWindow(_engine.position);
+
   Future<void> seekTo(Duration position) => _userSeek(position);
 
   /// Live playback position (for the player UI).

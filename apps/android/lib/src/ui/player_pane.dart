@@ -224,12 +224,11 @@ class _PlayerPaneState extends State<PlayerPane> {
   /// another book (a remount left the car's book loaded) it first activates the
   /// book this pane shows; play, seek and skip then act on the listed chapters.
   /// Concurrent calls (a slider drag) share one activation. Returns whether it
-  /// activated. [release] un-finishes the shown book first, for a play (#5110).
-  Future<bool> _activateShownBook({bool release = false}) {
+  /// activated.
+  Future<bool> _activateShownBook() {
     final rt = widget.runtime!;
     if (rt.player.currentBookId == widget.bookId) return Future.value(false);
     return _activating ??= (() async {
-      if (release) await releaseBookIfFinished(rt.library, rt.api, widget.bookId!);
       await rt.activateBook(widget.bookId!, title: widget.title);
       return true;
     })()
@@ -260,7 +259,9 @@ class _PlayerPaneState extends State<PlayerPane> {
   Future<void> _togglePlay() async {
     final p = widget.runtime!.player;
     if (p.currentBookId != widget.bookId) {
-      await _activateShownBook(release: true);
+      await _activateShownBook();
+      // The activation loaded the book at its resume point: the same window rule.
+      p.signalReplayOnPlay();
       await p.play();
       return;
     }
@@ -269,9 +270,9 @@ class _PlayerPaneState extends State<PlayerPane> {
     if (p.playing) {
       await p.pause();
     } else {
-      // A play press on the held, finished book is a replay too (#5110).
-      await releaseBookIfFinished(
-          widget.runtime!.library, widget.runtime!.api, widget.bookId!);
+      // A play press from before the finish window is a replay (#5110); one
+      // inside the window is not, so it leaves a finished book finished.
+      p.signalReplayOnPlay();
       await p.play();
     }
     // _playing updates via playingStream.
