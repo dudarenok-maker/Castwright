@@ -66,6 +66,7 @@ import {
   commitRetrySleep,
   replayCommittedTake,
   owedRevisionIdField,
+  recordedRevisionIdField,
   takeDetailsPendingSentence,
   takeLandedDespiteFailure,
   type CommitAttempt,
@@ -2834,6 +2835,8 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
         audioQa,
         /* Plan 285/286 — present only when finalize was asked to record review state. */
         ...(reviewOutcome === undefined ? {} : { reviewOutcome }),
+        /* #5396 — the A/B entry this commit recorded, so a preview knows its own. */
+        ...recordedRevisionIdField(chapter.id, commitAttempt, reviewOutcome),
         /* Plan 285 — only the chapter actually rendered with `review`; the
            replay loop above never carries it. */
         ...(job.review !== null && job.chapterId === chapter.id ? { reviewChapter: true } : {}),

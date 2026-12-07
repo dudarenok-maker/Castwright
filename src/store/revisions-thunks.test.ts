@@ -107,7 +107,7 @@ describe('revisions thunks (plan 286)', () => {
     releaseB(S('B', 2)); await pB;
     expect(store.getState().ui.revisionOpInFlight).toBe(false);
   });
-  it('revision_gone with a preview on THAT chapter: applies state, closes, clears the preview, one toast', async () => {
+  it('revision_gone with a still-rendering preview on THAT chapter: applies state, closes, KEEPS the preview (it owns no entry yet), one toast', async () => {
     apiMock.acceptRevision.mockRejectedValueOnce(new RevisionOpFailure('gone', 409, 'revision_gone', S('A', 3)));
     const store = makeStore();
     store.dispatch(uiActions.setPreviewRegen(PREVIEW(3)));
@@ -115,8 +115,15 @@ describe('revisions thunks (plan 286)', () => {
     expect(out).toEqual({ ok: false, code: 'revision_gone' });
     expect(store.getState().revisions.rev).toBe(3);
     expect(store.getState().ui.openRevision).toBeNull();
-    expect(store.getState().ui.previewRegen).toBeNull();
+    expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
     expect(toasts(store)).toEqual(['This take was replaced by a newer render']);
+  });
+  it('revision_gone with a COMPLETED preview naming no entry (older server) still cancels it on that chapter', async () => {
+    apiMock.acceptRevision.mockRejectedValueOnce(new RevisionOpFailure('gone', 409, 'revision_gone', S('A', 3)));
+    const store = makeStore();
+    store.dispatch(uiActions.setPreviewRegen({ ...PREVIEW(3), completed: { stubFallback: false } } as never));
+    await store.dispatch(acceptRevisionOp({ bookId: 'A', revisionId: 'r1', chapterId: 3 }));
+    expect(store.getState().ui.previewRegen).toBeNull();
   });
   it('revision_gone leaves an UNRELATED preview (another chapter) alone', async () => {
     apiMock.acceptRevision.mockRejectedValueOnce(new RevisionOpFailure('gone', 409, 'revision_gone', S('A', 3)));
@@ -124,6 +131,40 @@ describe('revisions thunks (plan 286)', () => {
     store.dispatch(uiActions.setPreviewRegen(PREVIEW(7)));
     await store.dispatch(acceptRevisionOp({ bookId: 'A', revisionId: 'r1', chapterId: 3 }));
     expect(store.getState().ui.previewRegen?.previewChapterId).toBe(7);
+  });
+  describe('#5400 — a failed op cancels the preview only when the failed entry is the preview own entry', () => {
+    const OWED = { reviewOutcome: 'recorded' as const, stubFallback: false, owedEntryId: 'rOwed' };
+    const cases = [
+      { name: 'revision_gone (accept)', code: 'revision_gone' as const, status: 409, mock: apiMock.acceptRevision, run: acceptRevisionOp },
+      { name: 'revision_not_found (reject)', code: 'revision_not_found' as const, status: 404, mock: apiMock.rejectRevision, run: rejectRevisionOp },
+    ];
+    for (const c of cases) {
+      it(`${c.name}: a FOREIGN entry failing keeps the preview, closes the player, toasts`, async () => {
+        c.mock.mockRejectedValueOnce(new RevisionOpFailure('x', c.status, c.code, S('A', 3)));
+        const store = makeStore();
+        store.dispatch(uiActions.setPreviewRegen({ ...PREVIEW(3), completed: OWED }));
+        await store.dispatch(c.run({ bookId: 'A', revisionId: 'r1', chapterId: 3 }));
+        expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
+        expect(store.getState().ui.openRevision).toBeNull();
+        expect(toasts(store)).toEqual(['This take was replaced by a newer render']);
+      });
+      it(`${c.name}: the preview's OWN entry failing cancels it`, async () => {
+        c.mock.mockRejectedValueOnce(new RevisionOpFailure('x', c.status, c.code, S('A', 3)));
+        const store = makeStore();
+        store.dispatch(revisionsActions.applyServerState(S('A', 2, ['rOwed'])));
+        store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'rOwed', chapterId: 3 }));
+        store.dispatch(uiActions.setPreviewRegen({ ...PREVIEW(3), completed: OWED }));
+        await store.dispatch(c.run({ bookId: 'A', revisionId: 'rOwed', chapterId: 3 }));
+        expect(store.getState().ui.previewRegen).toBeNull();
+      });
+    }
+    it('a details-pending preview (#5034 shape) is kept when a foreign entry fails', async () => {
+      apiMock.acceptRevision.mockRejectedValueOnce(new RevisionOpFailure('gone', 409, 'revision_gone', S('A', 3)));
+      const store = makeStore();
+      store.dispatch(uiActions.setPreviewRegen({ ...PREVIEW(3), completed: { ...OWED, detailsPending: true } } as never));
+      await store.dispatch(acceptRevisionOp({ bookId: 'A', revisionId: 'r1', chapterId: 3 }));
+      expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
+    });
   });
   it('revision_not_found without a state refetches the active book', async () => {
     apiMock.rejectRevision.mockRejectedValueOnce(new RevisionOpFailure('nf', 404, 'revision_not_found'));
