@@ -52,7 +52,7 @@ import {
   type PreviousAudioFile,
 } from '../workspace/chapter-take.js';
 import { isGenerationActive } from './generation.js';
-import { TakeEntryRefusal, reconcileSlugForEntry } from './take-entry-refusal.js';
+import { TakeEntryRefusal, reconcileBookForEntry, reconcileSlugForEntry } from './take-entry-refusal.js';
 import { isLockAcquisitionTimeout, LOCK_CONTENTION_REQUEST_ERROR } from '../workspace/file-lock.js';
 import { hasPendingForChapter } from '../workspace/revisions-store.js';
 import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
@@ -448,7 +448,10 @@ chapterAudioRouter.post(
         /* §6.1 lazy migration before the pending check, which it can change:
            the replay of a take journal may record the A/B review entry a
            `take_details_pending` render still owed (#5034). A failure answers
-           `TakeEntryRefusal`'s fixed text, never its own message. */
+           `TakeEntryRefusal`'s fixed text, never its own message. The book
+           journals that name the slug go first, as for Accept and Reject: a
+           relabel stuck on a move step still owns it. */
+        await reconcileBookForEntry(located, chapter.slug);
         const settled = await reconcileSlugForEntry(located, chapter.slug, { restamp: false });
         try {
           if (await hasPendingForChapter(located.bookDir, located.state.chapters, chapter.id)) {
