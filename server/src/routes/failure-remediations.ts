@@ -292,6 +292,15 @@ export const FAILURE_REMEDIATIONS = {
       'If something else briefly had the file open, wait a few seconds and run the analysis again. If ' +
       'the file is damaged, re-parse the book or restore its cast from a backup first.',
   },
+  'saved-edits-unreadable': {
+    /* #5197 - an analysis run refused to start because the book's saved edits could not be
+       read right now. Nothing was changed: the edits file is as it was, and no chapter ran.
+       The live message is the error's own fixed sentence; this is the offline Help prose. */
+    userMessage: "Couldn't read this book's saved edits. Try again in a moment.",
+    remediation:
+      "Wait a few seconds (something else may have the book's files open), then run the analysis " +
+      'again. Your saved edits were not changed.',
+  },
   'language-unset': {
     /* #2515 — a chapter was rendered without a book language, so the voice
        engine had no language mapping for the cast. The chapter is skipped

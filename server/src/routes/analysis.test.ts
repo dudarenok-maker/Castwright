@@ -281,6 +281,38 @@ vi.mock('../workspace/state-io.js', async () => {
       }
       return actual.writeJsonAtomic(...args);
     },
+    /* #5197 — a case sets `__analysis_test_state_read_throws` to a count of the run-start overlay's
+       state.json reads (`copySavedEditsIntoCache`'s; other readers retry or swallow) that throw, as a
+       transient EBUSY would. Pass-through otherwise. */
+    readJsonWithRecovery: async (...args: Parameters<typeof actual.readJsonWithRecovery>) => {
+      const g = globalThis as Record<string, unknown>;
+      if (
+        typeof g.__analysis_test_state_read_throws === 'number' &&
+        g.__analysis_test_state_read_throws > 0 &&
+        /[\\/]state\.json$/.test(String(args[0])) &&
+        new Error().stack?.includes('copySavedEditsIntoCache')
+      ) {
+        g.__analysis_test_state_read_throws -= 1;
+        throw new Error('EBUSY: resource busy or locked');
+      }
+      return actual.readJsonWithRecovery(...args);
+    },
+    /* #5197 — a case sets `__analysis_test_overlay_edits_read_throws` to a count of the overlay's own read
+       of manuscript-edits.json (`refreshCacheFromSavedEdits`'s, which answers "no edits" on a fault) that
+       throw. Pass-through otherwise. */
+    readJson: async (...args: Parameters<typeof actual.readJson>) => {
+      const g = globalThis as Record<string, unknown>;
+      if (
+        typeof g.__analysis_test_overlay_edits_read_throws === 'number' &&
+        g.__analysis_test_overlay_edits_read_throws > 0 &&
+        /manuscript-edits\.json$/.test(String(args[0])) &&
+        new Error().stack?.includes('refreshCacheFromSavedEdits')
+      ) {
+        g.__analysis_test_overlay_edits_read_throws -= 1;
+        throw new Error('EBUSY: resource busy or locked');
+      }
+      return actual.readJson(...args);
+    },
   };
 });
 
@@ -5210,6 +5242,31 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
       60_000,
     );
 
+    for (const [label, flag, count] of [
+      ['one unreadable edits read', '__analysis_test_edits_unreadable', 1],
+      ['one thrown state.json read', '__analysis_test_state_read_throws', 1],
+      ['one failed overlay read of the edits', '__analysis_test_overlay_edits_read_throws', 1],
+    ] as const) {
+      it(
+        `${kind} job: ${label} at run start refuses the run and leaves manuscript-edits.json unchanged (#5197)`,
+        async () => {
+          (globalThis as Record<string, unknown>)[flag] = count;
+          try {
+            const r = await run(kind, INVENTED_TAKE);
+            const errors = r.events.filter((e) => e.kind === 'error');
+            expect(errors).toHaveLength(1);
+            expect(errors[0].code).toBe('saved-edits-unreadable');
+            expect(errors[0].message).toBe(FAILURE_REMEDIATIONS['saved-edits-unreadable'].userMessage);
+            expect(r.events.some((e) => e.kind === 'result')).toBe(false);
+            expect(r.edits).toBe(r.priorEdits);
+          } finally {
+            delete (globalThis as Record<string, unknown>)[flag];
+          }
+        },
+        60_000,
+      );
+    }
+
     it(
       `${kind} job (control): a take that is the chapter's own text is saved`,
       async () => {
@@ -10128,21 +10185,35 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
         expect(savedTexts(book, 3)).toEqual([WORDED[3]]);
       }, 60_000);
 
-      it('a transient unreadable edits read at run start halts the run and keeps the saved sentences', async () => {
-        const book = seed({});
-        (globalThis as Record<string, unknown>).__analysis_test_edits_unreadable = 1;
-        try {
-          const r = await runSkip(book);
-          const ends = endings(r.events);
-          expect(ends).toHaveLength(1);
-          expect(ends[0]).toMatch(/^error:/);
-          expect(ends[0]).toBe('error:attribution-ungrounded');
-          expect(r.stage2Calls).not.toContain(3);
-          expect(r.after.failedChapterErrors?.['2']?.code).toBe('attribution-ungrounded');
-          expect(savedTexts(book, 2)).toEqual([OLD_TWO]);
-        } finally {
-          delete (globalThis as Record<string, unknown>).__analysis_test_edits_unreadable;
-        }
+      /* #5197 — a run never starts on a snapshot it could not read: it refuses before any chapter,
+         and manuscript-edits.json is left exactly as it was. */
+      const editsPathOf = (book: Book) => join(book.bookDir, '.audiobook', 'manuscript-edits.json');
+      for (const [label, flag, count] of [
+        ['one unreadable edits read', '__analysis_test_edits_unreadable', 1],
+        ['one thrown state.json read', '__analysis_test_state_read_throws', 1],
+      ] as const) {
+        it(`${label} at run start refuses the run and leaves manuscript-edits.json unchanged`, async () => {
+          const book = seed({});
+          const before = readFileSync(editsPathOf(book));
+          (globalThis as Record<string, unknown>)[flag] = count;
+          try {
+            const r = await runSkip(book);
+            expect(endings(r.events)).toEqual(['error:saved-edits-unreadable']);
+            expect(r.stage2Calls).toEqual([]);
+            const err = r.events.find((e) => e.kind === 'error') as unknown as { message: string };
+            expect(err.message).toBe(FAILURE_REMEDIATIONS['saved-edits-unreadable'].userMessage);
+            expect(readFileSync(editsPathOf(book)).equals(before)).toBe(true);
+          } finally {
+            delete (globalThis as Record<string, unknown>)[flag];
+          }
+        }, 60_000);
+      }
+
+      it('control: with no edits file at all the run goes ahead (an absent file is not a fault)', async () => {
+        const book = makeBook('ungrounded-absent', threeChapters());
+        const r = await runSkip(book);
+        expect(endings(r.events)).toEqual(['result']);
+        expect(r.after.failedChapterErrors?.['2']?.code).toBe('attribution-ungrounded');
       }, 60_000);
 
       it('a corrupt edits file ends the run on the persist and is left as it was', async () => {

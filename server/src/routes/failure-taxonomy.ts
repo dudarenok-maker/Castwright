@@ -114,6 +114,20 @@ export class UngroundedAttributionError extends Error {
   }
 }
 
+/* #5197 — an analysis run refused to start because the book's saved edits
+   (manuscript-edits.json, or the state.json that says whether they apply) could
+   not be read right now (a transient EBUSY / AV scan / sync client). The run
+   would otherwise replay stale cached takes over the user's edits. Thrown before
+   any chapter runs and before manuscript-edits.json is touched. The message is
+   fixed and path-free (it reaches LAN clients over SSE); the cause is logged at
+   the throw site. A file that is simply absent is not this: that run goes ahead. */
+export class SavedEditsUnreadableError extends Error {
+  constructor() {
+    super("Couldn't read this book's saved edits. Try again in a moment.");
+    this.name = 'SavedEditsUnreadableError';
+  }
+}
+
 export type FailureCode =
   | 'vram-spill'
   | 'recycle-storm'
@@ -142,6 +156,7 @@ export type FailureCode =
   | 'cloned-voice-broken'
   | 'lock-contention'
   | 'cast-unreadable'
+  | 'saved-edits-unreadable'
   | 'language-unset'
   | 'auth'
   | 'unknown';
@@ -1188,6 +1203,11 @@ export function classifyAnalysisFailure(
         ? 'Free up disk space or fix the workspace folder permissions, then run the analysis again.'
         : 'Wait a few seconds, then run the analysis again.',
     );
+  }
+  /* #5197 — run start refused: the book's saved edits could not be read. Fixed, path-free
+     message; NO `detail` (the cause is in the server log). */
+  if (err instanceof SavedEditsUnreadableError) {
+    return withCopy('saved-edits-unreadable', err.message);
   }
   /* #5145 / #5197 — one neutral sentence, true on a first analysis and on a re-analysis: the
      remediation's userMessage is the single source. The chapter is named by the row. NO `detail`. */
