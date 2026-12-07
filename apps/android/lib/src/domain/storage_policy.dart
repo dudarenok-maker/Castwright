@@ -54,11 +54,16 @@ class EvictionPlan {
 ///      (freeing its bytes; the row + listen-progress stay);
 ///   2. if still over [capBytes], evict whole books **least-recently-played
 ///      first**, always protecting the [keepRecentBooks] most-recently-played.
+///
+/// Books in [protectedBookIds] (e.g. the one that was just downloaded) never
+/// have their finished chapter files dropped in step 1, so a re-download of a
+/// finished book is not deleted again right after it lands.
 EvictionPlan planStorageEviction({
   required List<BookUsage> books,
   required int capBytes,
   required bool autoDeleteFinished,
   required int keepRecentBooks,
+  Set<String> protectedBookIds = const {},
 }) {
   // Per-book remaining bytes, reduced as we plan finished-file drops.
   final remaining = <String, int>{for (final b in books) b.bookId: b.totalBytes};
@@ -66,6 +71,7 @@ EvictionPlan planStorageEviction({
 
   if (autoDeleteFinished) {
     for (final b in books) {
+      if (protectedBookIds.contains(b.bookId)) continue;
       for (final c in b.chapters) {
         if (c.finished && c.bytes > 0) {
           drops.add(ChapterRef(b.bookId, c.uuid));

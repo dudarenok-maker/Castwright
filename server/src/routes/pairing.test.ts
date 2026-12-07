@@ -101,6 +101,7 @@ vi.mock('../workspace/device-tokens.js', () => {
 
 import { pairSessionRouter, pairRedeemRouter, redeemLimiter } from './pairing.js';
 import { devicesRouter } from './devices.js';
+import { recordForwardedClient } from '../proxy-protocol.js';
 import { _resetPairingSessionsForTests, createPairingSession } from '../workspace/pairing-sessions.js';
 import { mayStartPairingSession, isLanTokenEnforced, isPrivateNetworkRequest } from '../lan-auth.js';
 import { getLanRuntime } from '../lan-runtime.js';
@@ -303,6 +304,30 @@ describe('pairing routes', () => {
     for (let i = 0; i < 5; i++) await request(appWith(pairRedeemRouter)).post('/api/pair/redeem-browser').send({ code: 'WRONGWRONGWRONG1' });
     const res = await request(appWith(pairRedeemRouter)).post('/api/pair/redeem-browser').send({ code: 'WRONGWRONGWRONG1' });
     expect(res.status).toBe(429);
+  });
+
+  it('redeem rate limit is per carried client, not per forwarder', async () => {
+    const app = express();
+    // Test-only stand-in for the PROXY intake: record the carried address on this socket.
+    app.use((req, _res, next) => {
+      const carried = req.get('x-test-carried');
+      if (carried) recordForwardedClient(req.socket, carried);
+      next();
+    });
+    app.use('/api/pair', pairRedeemRouter);
+    const attempt = (carried: string) =>
+      request(app)
+        .post('/api/pair/redeem-browser')
+        .set('x-test-carried', carried)
+        .send({ code: 'WRONGWRONGWRONG1' });
+    try {
+      for (let i = 0; i < 5; i++) await attempt('192.168.1.50');
+      expect((await attempt('192.168.1.50')).status).toBe(429);
+      expect((await attempt('192.168.1.51')).status).not.toBe(429);
+    } finally {
+      redeemLimiter.resetKey(ipKeyGenerator('192.168.1.50'));
+      redeemLimiter.resetKey(ipKeyGenerator('192.168.1.51'));
+    }
   });
 
   // #4824 — the phone QR's code must not be exchangeable for a full-scope

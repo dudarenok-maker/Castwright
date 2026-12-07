@@ -292,6 +292,7 @@ snapshot.
 - **11 — tests that can fail.**
   - Task 17 dispatches the view's actions, because frames are view-only
     (`analysis-stream-middleware.ts:31-35`, `:301-303`), and checks "disabled" in a component test.
+    (Since #5270 the middleware consumes `onCastUpdate` too; the view's handler is unchanged.)
   - Playwright asserts against a mock call log (`.env.e2e:1`; `api.ts:1428-1459`).
   - The mock analysis emits `onCastUpdate`, and the mock busy is keyed by the mock book
     (`api.ts:1662-1751`, `:1672`, `:1737`, `:2524-2526`), with no second run on subscribe.
@@ -1485,6 +1486,7 @@ only).
   (`analysis-stream-middleware.ts:31-35`, `:301-303`). The replay therefore dispatches the view's
   own action for each committed frame in `src/test-fixtures/analysis-cast-update-frames.json`:
   `castActions.replaceLiveRoster(frame.characters)`, exactly as `analysing.tsx:736` does.
+  (Since #5270 the middleware consumes `onCastUpdate` too; the view's handler is unchanged.)
 - It also sets a running snapshot.
 - `api` is mocked to record every request.
 
@@ -1959,24 +1961,60 @@ this archive commit); the PR link is the durable pointer to the merge.
 - Docs chores done in Task 29: plan 278 invariant 9, `archive/281` backing line, `CLAUDE.md`
   recounts, reviewer-brief entry 89, release notes.
 - PR #4023 (`fix/server-3954-keep-prior-id-on-name-join`) was already closed, unmerged.
-- **Post-ship note (#5214, owner decision 2026-12-05): the subset job copies the saved edits into the cache first.**
-  The subset persist writes every chapter's cached take to `manuscript-edits.json`, and a manuscript PUT never
-  updates the cache, so re-analysing one chapter reverted the user's edits to every other chapter back to the
-  cached text. The job now calls `refreshCacheFromSavedEdits` (which runs `refreshCacheFromEdits` in overlay mode,
-  as a render, a splice and a QA repair do; a restructure calls `refreshCacheFromEdits` in `replace` mode) once at run start,
-  after the cache and state are read and before the chapter takes are read, only when ALL of these hold: the cache
-  has stage1 (flow (a)), `state.json` belongs to this manuscript, the saved edits carry sentences, and the book has
-  reached Confirm. The last is because, in normal navigation, nothing saves sentence edits before Confirm, so earlier
-  the saved edits are an analysis's own rolls, an earlier run's or this run's (a reinstall or bundle import keeps them
-  without the cache, which lives in the install), and copying them would give chapters this run never attributed a
-  take that the S14 result gate reads as current. "Normal navigation" is the qualifier: `ReadyRoute`
-  (`src/routes/index.tsx`) builds a ready stage from the URL without checking `castConfirmed`, and the manuscript PUT
-  refuses only while an analysis job is registered, so a user who reaches the manuscript view by URL or browser
-  history on a book that has not reached Confirm can save an edit that a later chapter Retry overwrites. That is
-  unchanged from `main` and belongs with #5232. The re-analysed chapters are replaced by the run's own takes;
-  a chapter with a `chapter_analysis_mismatch` that is not in the request keeps exactly its saved sentences. A main
-  run resumed non-fresh over a cache with current takes has the same revert; that is not fixed here (it needs its own
-  gate on a fresh start, and a state read the main job does not make).
+- **Post-ship note (#5214, #5232; owner decisions 2026-12-05): a job that replays the cache copies the saved edits into it first.**
+  The persist writes every chapter's cached take to `manuscript-edits.json`, and a manuscript PUT never
+  updates the cache, so re-analysing one chapter (#5214), or resuming a whole-book run (#5232), reverted the user's
+  edits to every chapter the run did not redo back to the cached text. Both jobs now call one wrapper,
+  `copySavedEditsIntoCache` (`routes/analysis.ts`), once at run start, after the cache is loaded and (for the main
+  job) after the legacy discard and the load rules, before the chapter takes are read. It reads `state.json` lock-free
+  (as the subset job's load always did) and calls `refreshCacheFromSavedEdits` (which runs `refreshCacheFromEdits` in
+  overlay mode, as a render, a splice and a QA repair do; a restructure calls `refreshCacheFromEdits` in `replace`
+  mode), only when ALL of these hold: the cache has stage1 (the subset's flow (a); a main run with none has nothing to
+  replay), `state.json` belongs to this manuscript, the saved edits carry sentences, and the run is not a Start fresh
+  (which has deleted the edits and cleared the cache, and passes `skip`; after a legacy discard the cache holds no
+  stage1). The wrapper also returns `bookReachedConfirm` (`castConfirmed`, or the cache's `confirmReached`), which the
+  subset job's S14 gate reads. Past Confirm the copy is the whole overlay. Before it, in normal navigation, nothing
+  saves sentence edits, so the saved edits are an analysis's own rolls, an earlier run's or this run's (a reinstall or
+  bundle import keeps them without the cache, which lives in the install), and a whole overlay would give chapters this
+  run never attributed a take that the S14 result gate reads as current (#5214 F). So before Confirm the copy runs with
+  `onlyChaptersWithTakes`, a mode of the same function: the saved edits replace only takes the cache already holds
+  (`hasCurrentTake`: a key that is not pending), and no chapter gains a take or loses one. That also keeps an edit saved
+  by a user who reached the manuscript view by URL or browser history on an unconfirmed book (`ReadyRoute`,
+  `src/routes/index.tsx`, builds a ready stage from the URL without checking `castConfirmed`, and the manuscript PUT
+  refuses only while an analysis job is registered). The chapters a run re-attributes are replaced by the run's own
+  takes, never merged; a cached chapter is replayed as the copy left it (an edited one is persisted with the edits and
+  not re-attributed). A chapter with a `chapter_analysis_mismatch` that is not in the request keeps exactly its saved
+  sentences. A confirmed book whose cache lost chapters the edits still carry now replays them from the edits on a
+  non-fresh main run instead of re-attributing them.
+  Three limits (#5290 pass 1). (1) The replay speaks the saved edits' ids, so a fold bucket the user merged away
+  (R53) comes back in the roster with no line; `persistPlannedCast` does not add a catch-all bucket the user merged
+  away (its `supersededBy` record names it) that the run's sentences give no line, so no empty row appears and R56's
+  render-only record is not displaced. That holds when stage 1 names the bucket too: the plan snapshots (the main job's Phase 0b and the subset job's
+  snapshots, its finalise and its Phase-0a ones) write no placeholder of such a bucket (`mergedAwayBuckets`, the same predicate the persist uses), so a run
+  stopped after its snapshot leaves none for the next job to carry as another run's row (invariant 6 stays as it is). A
+  run-owned placeholder an earlier snapshot left on disk (its history read was degraded, or code from before this fix
+  wrote it) does not count as the cast holding the bucket: a later main job reads it through the cache's `addedRows`,
+  and the overlay's run-owned drop removes it. A bucket the run
+  does give lines is added as before, and so is a line-less first-run fold bucket (R4). (2) One limit on emptied chapters:
+  the mark speaks only once the book has reached Confirm (owner decision 2026-12-06, #5319), and every reader of it
+  agrees: the main job's run-start copy, generation, the book-state GET and export. Before Confirm a chapter the user
+  emptied is still replayed from the cache on a resume, by both jobs, because the before-Confirm copy removes no key,
+  and a chapter of it that is pending (no current take) is re-attributed as before, not skipped; generation, the
+  book-state GET (`unattributedChapterIds`, `noTextChapterIds`) and export treat it as an unattributed chapter, as
+  `resumeRequired` already counts its missing key. Past Confirm, a chapter the user emptied loses
+  its cache key in the overlay; the subset job keeps it empty because it attributes only its targets and its stitch
+  skips the missing key, and the main job keeps it empty since #5319 (owner decision 2026-12-06) fixed it. The
+  manuscript save records the chapter in `manuscript-edits.json` as `emptiedChapterIds`; the analysis persist and
+  interim rolls, the character merge, and the chapter restructure and its journal replay (re-keyed by chapter uuid)
+  carry the mark, and a chapter that has sentences again loses it. The main job skips a marked chapter that has no
+  current take, in its first pass and its pending-chapter pass, only when the run-start copy rebuilt the cache and the
+  book had reached Confirm.
+  Test: `#5232/#5319: a chapter the user emptied stays empty for a subset run and for a non-fresh whole-book run`
+  (`server/src/routes/analysis.single-matcher.test.ts`). Re-analysing the emptied chapter itself brings its sentences
+  back by design.
+  (3) Edits OLDER than a cached take are not limited to the time before Confirm: past it, a re-attributed chapter whose
+  best-effort roll fails, or a run that stops before its persist, leaves older edits that the overlay brings back on the
+  next resume, replaying the chapter as done. Removing it needs a per-chapter roll stamp, a design choice.
 
 ---
 

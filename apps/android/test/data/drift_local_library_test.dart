@@ -44,7 +44,7 @@ void main() {
       await lib.close();
     });
 
-    test('recordChapterMeta preserves the finished flag on re-download', () async {
+    test('recordChapterMeta clears the finished flag on re-download', () async {
       final fs = InMemoryFileStore();
       final lib = makeLib(fs);
       await fs.writeBytes('/data/books/b1/u1/audio.mp3', [1]);
@@ -57,7 +57,20 @@ void main() {
           fingerprint: 'fp1b', urlSuffix: 'audio.mp3', durationSec: 11);
 
       final usage = await lib.bookUsages();
-      expect(usage.single.chapters.single.finished, isTrue);
+      expect(usage.single.chapters.single.finished, isFalse);
+      await lib.close();
+    });
+
+    test('clearBookFinished clears the chapters\' finished flags (replay)', () async {
+      final fs = InMemoryFileStore();
+      final lib = makeLib(fs);
+      await fs.writeBytes('/data/books/b1/u1/audio.mp3', [1]);
+      await lib.recordChapter('b1', 'u1', 'fp1', 'audio.mp3');
+      await lib.markBookFinished('b1');
+      expect((await lib.bookUsages()).single.chapters.single.finished, isTrue);
+
+      await lib.clearBookFinished('b1');
+      expect((await lib.bookUsages()).single.chapters.single.finished, isFalse);
       await lib.close();
     });
 
@@ -198,6 +211,43 @@ void main() {
       // b2 fully gone.
       expect(await fs.exists('/data/books/b2/u9/audio.mp3'), isFalse);
       expect((await lib.syncedBookUpdatedAt()).containsKey('b2'), isFalse);
+      await lib.close();
+    });
+
+    test('a finished book re-downloaded then enforced keeps its audio (auto-delete on)',
+        () async {
+      final fs = InMemoryFileStore();
+      final lib = makeLib(fs);
+      Future<void> download() async {
+        for (final u in ['u1', 'u2']) {
+          await fs.writeBytes('/data/books/A/$u/audio.mp3', [1, 2, 3]);
+          await lib.recordChapterMeta(
+              bookId: 'A', uuid: u, chapterId: u == 'u1' ? 1 : 2, title: u,
+              fingerprint: 'fp$u', urlSuffix: 'audio.mp3');
+        }
+      }
+
+      Future<void> enforce({Set<String> protect = const {}}) async =>
+          lib.applyEviction(planStorageEviction(
+            books: await lib.bookUsages(),
+            capBytes: 1 << 30,
+            autoDeleteFinished: true,
+            keepRecentBooks: 1,
+            protectedBookIds: protect,
+          ));
+
+      await download();
+      await lib.markBookFinished('A');
+      await enforce();
+      expect(await fs.exists('/data/books/A/u1/audio.mp3'), isFalse);
+
+      await lib.clearBookFinished('A'); // user replays
+      await download(); // downloadBook step
+      await enforce(protect: {'A'}); // enforceStorageCap right after it
+
+      expect(await fs.exists('/data/books/A/u1/audio.mp3'), isTrue);
+      expect(await fs.exists('/data/books/A/u2/audio.mp3'), isTrue);
+      expect(await lib.chapterFingerprints('A'), {'u1': 'fpu1', 'u2': 'fpu2'});
       await lib.close();
     });
 
@@ -414,7 +464,7 @@ void main() {
       await lib.close();
     });
 
-    test('isBookFinished returns true after markBookFinished (local-finish path)',
+    test('isBookFinished returns true after markBookFinished (every chapter ticked)',
         () async {
       final lib = makeLib(InMemoryFileStore());
       await lib.upsertBookMeta(
@@ -423,17 +473,91 @@ void main() {
           author: 'A',
           series: '',
           seriesPosition: null);
-      // markBookFinished sets hidden=true but NOT finished (the local-finish
-      // signal that precedes any server pull). isBookFinished must treat hidden
-      // as a finished state.
+      // markBookFinished sets hidden=true and finished=true (the local finish
+      // that precedes any server pull).
+      await lib.recordChapterMeta(
+          bookId: 'b1',
+          uuid: 'u1',
+          chapterId: 1,
+          title: 'One',
+          fingerprint: 'fp',
+          urlSuffix: 'audio.mp3');
       await lib.markBookFinished('b1');
       final b = (await lib.listBooks()).single;
       expect(b.hidden, isTrue,
           reason: 'sanity: markBookFinished sets hidden=true');
-      expect(b.finished, isFalse,
-          reason: 'sanity: markBookFinished does NOT set finished');
+      expect(b.finished, isTrue,
+          reason: 'markBookFinished also sets the book own finished');
       expect(await lib.isBookFinished('b1'), isTrue,
-          reason: 'isBookFinished must return true when hidden=true (local-finish)');
+          reason: 'every chapter ticked finished is a truly finished book');
+      await lib.close();
+    });
+
+    // A book finished offline fails its finished:true POST, and the next pull
+    // writes books.finished=false while every chapter stays ticked: the
+    // all-chapters-ticked branch is what still reads it as finished (#5110).
+    test('isBookFinished is true when a pull overwrites books.finished but every chapter is ticked',
+        () async {
+      final lib = makeLib(InMemoryFileStore());
+      await lib.recordChapterMeta(
+          bookId: 'b1',
+          uuid: 'u1',
+          chapterId: 1,
+          title: 'One',
+          fingerprint: 'fp',
+          urlSuffix: 'audio.mp3');
+      await lib.markBookFinished('b1');
+      await lib.setBookSyncState('b1', finished: false, hidden: false);
+      expect((await lib.listBooks()).single.finished, isFalse,
+          reason: 'sanity: the pull cleared the book own flag');
+      expect(await lib.isBookFinished('b1'), isTrue);
+      await lib.close();
+    });
+
+    // clearBookFinished announces the release so an open pane re-reads its ticks.
+    test('clearBookFinished emits the released book on bookReleased', () async {
+      final lib = makeLib(InMemoryFileStore());
+      final seen = <String>[];
+      final sub = lib.bookReleased.listen(seen.add);
+      await lib.clearBookFinished('b1');
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, ['b1']);
+      await sub.cancel();
+      await lib.close();
+    });
+
+    // A book with no chapter rows (its download removed, then streamed to the
+    // end) must read as finished before the next pull (#5110).
+    test('isBookFinished is true after markBookFinished on a book with no chapter rows',
+        () async {
+      final lib = makeLib(InMemoryFileStore());
+      await lib.markBookFinished('b1');
+      expect(await lib.isBookFinished('b1'), isTrue);
+      await lib.close();
+    });
+
+    // Owner decision 2026-12-06 (#5110): a manual "Remove from Continue
+    // listening" sets hidden on a mid-book book; that is not finished.
+    test('isBookFinished is false for a book only hidden from the shelf',
+        () async {
+      final lib = makeLib(InMemoryFileStore());
+      await lib.recordChapterMeta(
+          bookId: 'b1',
+          uuid: 'u1',
+          chapterId: 1,
+          title: 'One',
+          fingerprint: 'fp',
+          urlSuffix: 'audio.mp3');
+      await lib.recordChapterMeta(
+          bookId: 'b1',
+          uuid: 'u2',
+          chapterId: 2,
+          title: 'Two',
+          fingerprint: 'fp2',
+          urlSuffix: 'audio.mp3');
+      await lib.setChapterFinished('u1', true);
+      await lib.setBookHidden('b1', true);
+      expect(await lib.isBookFinished('b1'), isFalse);
       await lib.close();
     });
 

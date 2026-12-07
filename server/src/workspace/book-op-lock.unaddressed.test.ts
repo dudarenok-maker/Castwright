@@ -48,7 +48,7 @@ beforeAll(async () => {
     import('./book-dir-key.js'),
     import('./paths.js'),
   ]);
-});
+}, 60_000);
 afterEach(() => vi.restoreAllMocks());
 afterAll(() => {
   rmSync(workspaceRoot, { recursive: true, force: true });

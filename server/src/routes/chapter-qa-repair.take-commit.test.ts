@@ -855,7 +855,10 @@ describe('a QA repair commit that cannot run yet, or fails (#4320, D2, D4)', () 
     expect(failed(frames)).toMatchObject({
       errorReason: DETAILS_PENDING,
       code: 'take_details_pending',
+      /* #5034 — a QA repair never asks for a review, so it owes no A/B entry and names none. */
+      reviewOutcome: 'none',
     });
+    expect(failed(frames)).not.toHaveProperty('revisionId');
     expectPathFree(failed(frames)?.errorReason);
     expect(completed(frames)).toBeUndefined();
     expect(liveTakeId()).toBe(commitCalls[0][1].takeId);

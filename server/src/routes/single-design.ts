@@ -15,8 +15,10 @@
    job does; a RE-DESIGN (preview=true) stages a `-preview` sibling and emits
    `preview_ready` WITHOUT persisting — the drawer's A/B compare promotes it.
 
-   Marks the shared `designBusy` registry so a bulk run 409s while this runs
-   (symmetric mutual exclusion); both serialize on `withDesignLock` regardless. */
+   Adds one single-design count to the shared `designBusy` registry, claimed before
+   the start path's first await (#5154), so a bulk run or a re-analysis 409s while
+   this prepares or runs. It releases only its own count (#5182); designs serialize
+   on `withDesignLock` regardless. */
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
@@ -34,7 +36,7 @@ import { applyOverrideToCastFiles, hasClonedSlotAmongMatches } from './voices.js
 import { isLockAcquisitionTimeout, requestFailureMessage, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
-import { markDesignBusy, clearDesignBusy, isDesignBusy } from '../tts/design-lock.js';
+import { markDesignBusy, clearDesignBusy, designBusyKind, isAnalysisBusy } from '../tts/design-lock.js';
 
 export const singleDesignRouter = Router();
 
@@ -61,6 +63,9 @@ export interface SingleJob {
 }
 
 const inFlightByBook = new Map<string, SingleJob>();
+/* Book dirs whose one drawer design is claimed or in flight on this route. Separate from the shared
+   busy flag, which other single designs also count into (#5182). */
+const drawerClaims = new Set<string>();
 const HEARTBEAT_MS = 6000;
 
 /* Progress-token registry: the sidecar POSTs phase progress to the loopback
@@ -99,7 +104,8 @@ function endJob(job: SingleJob, finalEv?: unknown): void {
   }
   job.subscribers.clear();
   if (inFlightByBook.get(job.bookId) === job) inFlightByBook.delete(job.bookId);
-  clearDesignBusy(job.bookDir);
+  drawerClaims.delete(job.bookDir);
+  clearDesignBusy(job.bookDir, 'single');
   for (const [tok, j] of tokenToJob) if (j === job) tokenToJob.delete(tok);
 }
 
@@ -255,6 +261,22 @@ async function runSingleDesign(
   }
 }
 
+/** #5154 — runs a design request with a slot for the claim it holds. A claim still in the slot when
+    `fn` settles (an early return or a throw before the job took it over) is released. */
+async function releasingDesignClaim<T>(
+  fn: (claim: { bookDir: string | null }) => Promise<T>,
+): Promise<T> {
+  const claim: { bookDir: string | null } = { bookDir: null };
+  try {
+    return await fn(claim);
+  } finally {
+    if (claim.bookDir !== null) {
+      drawerClaims.delete(claim.bookDir);
+      clearDesignBusy(claim.bookDir, 'single');
+    }
+  }
+}
+
 singleDesignRouter.post(
   '/:bookId/cast/:characterId/design-voice/stream',
   async (req: Request, res: Response) => {
@@ -274,16 +296,36 @@ singleDesignRouter.post(
        the failure is a plain JSON status. */
     let registered;
     try {
-      registered = await runBookJob(bookId, 'design', async (located) => {
+      registered = await runBookJob(bookId, 'design', (located) => releasingDesignClaim(async (claim) => {
     const { bookDir } = located;
 
-    /* Symmetric mutual exclusion: refuse if a bulk OR another single design owns
-       the book. (Both register in the shared designBusy set.) */
-    if (isDesignBusy(bookDir)) {
+    /* #5181 -- refuse while an analysis (main or subset) runs: both would write cast.json. The
+       reverse direction of #5001, where an analysis start is refused while a design runs. Checked
+       in the same synchronous span as the claim below, before any await and any stream. */
+    if (isAnalysisBusy(bookDir)) {
+      return res.status(409).json({
+        error:
+          'Analysis is running for this book. Wait for it to finish before designing a voice (re-analysis rewrites the cast).',
+      });
+    }
+    /* Refuse while a bulk run owns the book, or while this route already has a drawer design for
+       it. Another single design is not refused: they queue on `withDesignLock` (#5182). */
+    if (designBusyKind(bookDir) === 'bulk') {
+      return res.status(409).json({
+        error:
+          'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before designing a single voice.',
+      });
+    }
+    if (drawerClaims.has(bookDir)) {
       return res.status(409).json({
         error: 'A voice design is already in progress for this book.',
       });
     }
+    /* #5154 -- claim before awaiting: no `await` between the checks above and this claim. The job's
+       `endJob` releases it; until the job takes it over, `releasingDesignClaim` does. */
+    markDesignBusy(bookDir, 'single');
+    drawerClaims.add(bookDir);
+    claim.bookDir = bookDir;
 
     const persona = typeof body.persona === 'string' ? body.persona.trim() : '';
     if (!persona) return res.status(400).json({ error: 'A persona is required to design a voice.' });
@@ -407,7 +449,7 @@ singleDesignRouter.post(
       controller: new AbortController(),
     };
     inFlightByBook.set(bookId, job);
-    markDesignBusy(bookDir, 'single');
+    claim.bookDir = null; // the job owns the claim now
     const subscriber: Subscriber = { send, res, keepAlive };
     job.subscribers.add(subscriber);
     res.on('close', () => {
@@ -418,7 +460,7 @@ singleDesignRouter.post(
     });
 
     await runSingleDesign(job, persona, sampleVoiceId, modelKey, language, seriesInfo ?? undefined);
-      });
+      }));
     } catch (e) {
       console.error('[single-design] job registration failed', e);
       return res.status(500).json({ error: requestFailureMessage(e, 'Could not start the voice design.') });

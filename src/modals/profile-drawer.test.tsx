@@ -28,6 +28,7 @@ import {
 import type { BaseVoice, Character, LibraryBook, Voice } from '../lib/types';
 import type { PromoteQwenVoiceResponse } from '../lib/api';
 import { loadedPair } from '../store/loaded-book-slice.test-helpers';
+import { nextVoicesStamp } from '../store/voices-stamp';
 
 vi.mock('../lib/play-sample-with-auto-load', () => ({
   playSampleWithAutoLoad: vi.fn().mockResolvedValue({ analyzerEvicted: false }),
@@ -95,9 +96,9 @@ const unassignLibraryVoice = vi.fn(
     Promise.resolve<{ cleared: ('qwen' | 'coqui')[] }>({ cleared: ['qwen', 'coqui'] }),
 );
 let listVoiceLibraryResult: unknown[] = [];
-const promoteToLibrary = vi.fn(
-  (_args: { bookId: string; characterId: string; name: string }) =>
-    Promise.resolve({ voiceUuid: 'lib-new', name: 'New' }),
+const listVoiceLibrary = vi.fn(() => Promise.resolve({ voices: listVoiceLibraryResult }));
+const promoteToLibrary = vi.fn((_args: { bookId: string; characterId: string; name: string }) =>
+  Promise.resolve({ voiceUuid: 'lib-new', name: 'New' }),
 );
 vi.mock('../lib/api', () => ({
   api: {
@@ -107,7 +108,7 @@ vi.mock('../lib/api', () => ({
       unassignLibraryVoice(voiceUuid, args),
     promoteToLibrary: (args: { bookId: string; characterId: string; name: string }) =>
       promoteToLibrary(args),
-    listVoiceLibrary: () => Promise.resolve({ voices: listVoiceLibraryResult }),
+    listVoiceLibrary: () => listVoiceLibrary(),
     /* Forward exactly the args received — a 2-arg call stays 2-arg so the
        existing override-write assertions (toHaveBeenCalledWith(id, null))
        keep matching after the optional scope arg landed. */
@@ -132,9 +133,11 @@ interface StoreSetup {
   voices?: Voice[];
   libraryBook?: LibraryBook;
   myVoices?: VoiceLibraryEntry[];
+  /* A failed earlier load: `error` with no entries (#5053). */
+  libraryStatus?: 'error';
 }
 
-function makeStore({ baseVoices, voices, libraryBook, myVoices }: StoreSetup = {}) {
+function makeStore({ baseVoices, voices, libraryBook, myVoices, libraryStatus }: StoreSetup = {}) {
   const store = configureStore({
     reducer: {
       ui: uiSlice.reducer,
@@ -153,12 +156,17 @@ function makeStore({ baseVoices, voices, libraryBook, myVoices }: StoreSetup = {
       loadedBook: loadedPair({ bookId: 'book-1' }),
       voiceLibrary: {
         ...voiceLibrarySlice.getInitialState(),
-        ...(myVoices ? { entries: myVoices } : {}),
+        /* Preloaded entries mean the library has loaded: entries with an
+           `idle` status is a state production never has. */
+        ...(myVoices
+          ? { entries: myVoices, status: 'ready' as const, lastFetchedAt: Date.now() }
+          : {}),
+        ...(libraryStatus ? { status: libraryStatus } : {}),
       },
     },
   });
   if (baseVoices) store.dispatch(voicesActions.hydrateBaseVoices(baseVoices));
-  if (voices) store.dispatch(voicesActions.hydrate({ voices }));
+  if (voices) store.dispatch(voicesActions.hydrate({ voices }, nextVoicesStamp()));
   if (libraryBook) store.dispatch(librarySlice.actions.addBook(libraryBook));
   return store;
 }
@@ -191,6 +199,7 @@ function renderDrawer(
     libraryBook?: LibraryBook;
     onReassignLines?: (characterId: string) => void;
     myVoices?: VoiceLibraryEntry[];
+    libraryStatus?: 'error';
     onSave?: (next: Character, meta: { hadConflict: boolean }) => void;
     onLock?: (character: Character) => void;
     /* Render the drawer from the store's live cast row (as layout.tsx does)
@@ -203,6 +212,7 @@ function renderDrawer(
     voices: extra.voices,
     libraryBook: extra.libraryBook,
     myVoices: extra.myVoices,
+    libraryStatus: extra.libraryStatus,
   });
   if (extra.live) store.dispatch(castActions.setCharacters([character]));
   function LiveCharacter({ children }: { children: (c: Character) => React.ReactElement }) {
@@ -213,27 +223,29 @@ function renderDrawer(
     store,
     ...render(
       <Provider store={store}>
-        <LiveCharacter>{(liveCharacter) => (
-        <ProfileDrawer
-          character={extra.live ? liveCharacter : character}
-          bookId={extra.bookId}
-          voice={extra.voice}
-          onClose={() => {}}
-          onSave={extra.onSave ?? (() => {})}
-          onLock={extra.onLock ?? (() => {})}
-          mergeCandidates={extra.mergeCandidates}
-          mergeCandidatesPrior={extra.mergeCandidatesPrior}
-          onMerge={extra.onMerge}
-          onLinkPrior={extra.onLinkPrior}
-          onUnlinkAlias={extra.onUnlinkAlias}
-          onAddAlias={extra.onAddAlias}
-          onRename={extra.onRename}
-          duplicateOther={extra.duplicateOther}
-          onReviewDuplicate={extra.onReviewDuplicate}
-          renderedFallbackEngine={extra.renderedFallbackEngine}
-          onReassignLines={extra.onReassignLines}
-        />
-        )}</LiveCharacter>
+        <LiveCharacter>
+          {(liveCharacter) => (
+            <ProfileDrawer
+              character={extra.live ? liveCharacter : character}
+              bookId={extra.bookId}
+              voice={extra.voice}
+              onClose={() => {}}
+              onSave={extra.onSave ?? (() => {})}
+              onLock={extra.onLock ?? (() => {})}
+              mergeCandidates={extra.mergeCandidates}
+              mergeCandidatesPrior={extra.mergeCandidatesPrior}
+              onMerge={extra.onMerge}
+              onLinkPrior={extra.onLinkPrior}
+              onUnlinkAlias={extra.onUnlinkAlias}
+              onAddAlias={extra.onAddAlias}
+              onRename={extra.onRename}
+              duplicateOther={extra.duplicateOther}
+              onReviewDuplicate={extra.onReviewDuplicate}
+              renderedFallbackEngine={extra.renderedFallbackEngine}
+              onReassignLines={extra.onReassignLines}
+            />
+          )}
+        </LiveCharacter>
       </Provider>,
     ),
   };
@@ -498,9 +510,7 @@ describe('ProfileDrawer manual continuity link (prior-series optgroup)', () => {
     expect(within(dialog).getByText('From prior books in this series')).toBeInTheDocument();
     /* Both options reachable inside the portalled popover. */
     expect(within(dialog).getByRole('option', { name: /Wren Sparrow/ })).toBeTruthy();
-    expect(
-      within(dialog).getByRole('option', { name: /Hart.*The Hollow Tide/i }),
-    ).toBeTruthy();
+    expect(within(dialog).getByRole('option', { name: /Hart.*The Hollow Tide/i })).toBeTruthy();
   });
 
   it('routes a prior-option pick to onLinkPrior with (sourceId, targetBookId, targetCharacterId) and a "Link" button label', async () => {
@@ -521,7 +531,11 @@ describe('ProfileDrawer manual continuity link (prior-series optgroup)', () => {
     /* Button label flips from "Merge" to "Link" when a prior is selected. */
     fireEvent.click(screen.getByRole('button', { name: /^Link$/i }));
     await Promise.resolve();
-    expect(onLinkPrior).toHaveBeenCalledWith('hartwell-brennan-vale', 'the Hollow Tide_1', 'marlow');
+    expect(onLinkPrior).toHaveBeenCalledWith(
+      'hartwell-brennan-vale',
+      'the Hollow Tide_1',
+      'marlow',
+    );
   });
 
   it('still routes an in-book pick to onMerge when both groups are present', async () => {
@@ -970,9 +984,7 @@ describe('ProfileDrawer model-voice override picker', () => {
        checks `.name` can't tell a verbatim restore from a revert that
        rebuilds `{name}` from scratch — which is exactly what silently drops
        `libraryUuid`/`provenance` and de-marks a consented clone. */
-    const brannState = store
-      .getState()
-      .voices.voices.find((v: Voice) => v.id === 'v_brann');
+    const brannState = store.getState().voices.voices.find((v: Voice) => v.id === 'v_brann');
     expect(brannState?.overrideTtsVoices?.coqui).toEqual({
       name: 'Asya Anara',
       libraryUuid: 'lib-clone-1',
@@ -980,7 +992,7 @@ describe('ProfileDrawer model-voice override picker', () => {
     });
   });
 
-  it('locks the coqui tab and refuses further picks when this character\'s coqui slot is a consented clone (fs-38 Wave 3c Task 26 fix round 1 [F1])', async () => {
+  it("locks the coqui tab and refuses further picks when this character's coqui slot is a consented clone (fs-38 Wave 3c Task 26 fix round 1 [F1])", async () => {
     /* This picker writes the VOICES slice via PUT /api/voices/:id/override;
        the "My voices" panel writes the CAST slice via setOverrideVoiceName.
        Neither invalidates the other — an unguarded pick here would clobber
@@ -1261,7 +1273,12 @@ describe('ProfileDrawer alias chip editing', () => {
   it('gives the Unlink X button a 44px touch target that collapses on fine pointers', () => {
     renderDrawer(charWithAliases, { onUnlinkAlias: vi.fn().mockResolvedValue(undefined) });
     const cls = screen.getByRole('button', { name: 'Unlink Sior' }).className.split(/\s+/);
-    for (const c of ['min-h-[44px]', 'min-w-[44px]', 'fine-pointer:min-h-0', 'fine-pointer:min-w-0']) {
+    for (const c of [
+      'min-h-[44px]',
+      'min-w-[44px]',
+      'fine-pointer:min-h-0',
+      'fine-pointer:min-w-0',
+    ]) {
       expect(cls).toContain(c);
     }
   });
@@ -1277,7 +1294,10 @@ describe('ProfileDrawer alias chip editing', () => {
 
   it('clicking the X opens the dialog; confirming split dispatches onUnlinkAlias', async () => {
     const onUnlinkAlias = vi.fn().mockResolvedValue(undefined);
-    renderDrawer(charWithAliases, { onUnlinkAlias, mergeCandidates: [{ id: 'wren', name: 'Wren' }] as never });
+    renderDrawer(charWithAliases, {
+      onUnlinkAlias,
+      mergeCandidates: [{ id: 'wren', name: 'Wren' }] as never,
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Unlink Garrow' }));
     // Dialog opens; default = split.
     fireEvent.click(await screen.findByRole('button', { name: /continue/i }));
@@ -1288,20 +1308,36 @@ describe('ProfileDrawer alias chip editing', () => {
 
   it('choosing "move to X" dispatches onUnlinkAlias with the move destination', async () => {
     const onUnlinkAlias = vi.fn().mockResolvedValue(undefined);
-    renderDrawer(charWithAliases, { onUnlinkAlias, mergeCandidates: [{ id: 'wren', name: 'Wren' }] as never });
+    renderDrawer(charWithAliases, {
+      onUnlinkAlias,
+      mergeCandidates: [{ id: 'wren', name: 'Wren' }] as never,
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Unlink Garrow' }));
     fireEvent.click(await screen.findByRole('radio', { name: /move/i }));
-    fireEvent.change(screen.getByRole('combobox', { name: /move .* to/i }), { target: { value: 'wren' } });
+    fireEvent.change(screen.getByRole('combobox', { name: /move .* to/i }), {
+      target: { value: 'wren' },
+    });
     fireEvent.click(screen.getByRole('button', { name: /continue/i }));
     await waitFor(() => {
-      expect(onUnlinkAlias).toHaveBeenCalledWith('halloran', 'Garrow', { mode: 'move', targetCharacterId: 'wren' });
+      expect(onUnlinkAlias).toHaveBeenCalledWith('halloran', 'Garrow', {
+        mode: 'move',
+        targetCharacterId: 'wren',
+      });
     });
   });
 
   it('disables the dialog buttons while the unlink is in flight (no double-fire)', async () => {
     let resolveIt!: () => void;
-    const onUnlinkAlias = vi.fn(() => new Promise<void>((r) => { resolveIt = r; }));
-    renderDrawer(charWithAliases, { onUnlinkAlias, mergeCandidates: [{ id: 'wren', name: 'Wren' }] as never });
+    const onUnlinkAlias = vi.fn(
+      () =>
+        new Promise<void>((r) => {
+          resolveIt = r;
+        }),
+    );
+    renderDrawer(charWithAliases, {
+      onUnlinkAlias,
+      mergeCandidates: [{ id: 'wren', name: 'Wren' }] as never,
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Unlink Garrow' }));
     fireEvent.click(await screen.findByRole('button', { name: /continue/i }));
     await waitFor(() => {
@@ -1312,7 +1348,10 @@ describe('ProfileDrawer alias chip editing', () => {
 
   it('surfaces a server error inside the dialog without closing it', async () => {
     const onUnlinkAlias = vi.fn().mockRejectedValue(new Error('Backend exploded'));
-    renderDrawer(charWithAliases, { onUnlinkAlias, mergeCandidates: [{ id: 'wren', name: 'Wren' }] as never });
+    renderDrawer(charWithAliases, {
+      onUnlinkAlias,
+      mergeCandidates: [{ id: 'wren', name: 'Wren' }] as never,
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Unlink Garrow' }));
     fireEvent.click(await screen.findByRole('button', { name: /continue/i }));
     await screen.findByText(/Backend exploded/);
@@ -1352,7 +1391,10 @@ describe('ProfileDrawer alias chip editing', () => {
 
   it('reopens the unlink dialog after Cancel (chip ✕ is not disabled post-cancel)', async () => {
     const onUnlinkAlias = vi.fn().mockResolvedValue(undefined);
-    renderDrawer(charWithAliases, { onUnlinkAlias, mergeCandidates: [{ id: 'wren', name: 'Wren' }] as never });
+    renderDrawer(charWithAliases, {
+      onUnlinkAlias,
+      mergeCandidates: [{ id: 'wren', name: 'Wren' }] as never,
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'Unlink Garrow' }));
     await screen.findByRole('dialog', { name: 'Unlink alias' });
@@ -1492,7 +1534,9 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
        textarea would never reach the cast, so a Save / re-design from it
        would disagree with what redux holds. */
     fetchDesignedPersona.mockClear();
-    fetchDesignedPersona.mockResolvedValue({ instruct: 'A relatable teen girl, clear and earnest' });
+    fetchDesignedPersona.mockResolvedValue({
+      instruct: 'A relatable teen girl, clear and earnest',
+    });
     const seededChar: Character = {
       ...baseChar,
       ttsEngine: 'qwen',
@@ -1500,19 +1544,27 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
       overrideTtsVoices: { qwen: { name: 'qwen-halloran' } },
     };
     const { store } = renderDrawer(seededChar, { live: true, bookId: 'book-1' });
-    act(() => { store.dispatch(manuscriptActions.resetForBook('book-2')); });
+    act(() => {
+      store.dispatch(manuscriptActions.resetForBook('book-2'));
+    });
     await waitFor(() => expect(fetchDesignedPersona).toHaveBeenCalledWith('book-1', 'halloran'));
-    await act(async () => { await Promise.resolve(); });
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect((screen.getByTestId('qwen-persona-text') as HTMLTextAreaElement).value).toBe('');
     expect(store.getState().cast.characters[0].voiceStyle).toBeUndefined();
 
-    act(() => { store.dispatch(manuscriptActions.resetForBook('book-1')); });
+    act(() => {
+      store.dispatch(manuscriptActions.resetForBook('book-1'));
+    });
     await waitFor(() => {
       expect((screen.getByTestId('qwen-persona-text') as HTMLTextAreaElement).value).toBe(
         'A relatable teen girl, clear and earnest',
       );
     });
-    expect(store.getState().cast.characters[0].voiceStyle).toBe('A relatable teen girl, clear and earnest');
+    expect(store.getState().cast.characters[0].voiceStyle).toBe(
+      'A relatable teen girl, clear and earnest',
+    );
     fetchDesignedPersona.mockResolvedValue({ instruct: '' });
   });
 
@@ -1704,7 +1756,15 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     });
     const { store } = renderWithBook(row('halloran', 'Captain Halloran'));
     act(() => {
-      store.dispatch(manuscriptSlice.actions.uploadComplete({ manuscriptId: 'mns_book1', title: 't', format: 'md', wordCount: 1, sourceText: '' } as never));
+      store.dispatch(
+        manuscriptSlice.actions.uploadComplete({
+          manuscriptId: 'mns_book1',
+          title: 't',
+          format: 'md',
+          wordCount: 1,
+          sourceText: '',
+        } as never),
+      );
       store.dispatch(
         castActions.hydrateCharacters([
           row('halloran', 'Captain Halloran'),
@@ -1823,7 +1883,10 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
        the qwen override into the cast slice; the drawer reflects that into its
        local designedVoiceId. No compare modal is ever opened. */
     promoteQwenVoice.mockClear();
-    const { store, dispatchSpy } = renderWithBook({ ...baseChar, voiceStyle: 'a steady adult voice' });
+    const { store, dispatchSpy } = renderWithBook({
+      ...baseChar,
+      voiceStyle: 'a steady adult voice',
+    });
     selectQwen();
     /* No existing voice → the button reads "Design & preview". */
     expect(screen.getByTestId('qwen-design-voice').textContent).toMatch(/Design & preview/i);
@@ -1839,7 +1902,9 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     /* Simulate the middleware completing the first design + persisting the
        override into the cast slice. */
     store.dispatch(castActions.setCharacters([{ ...baseChar }]));
-    store.dispatch(castActions.setQwenOverrideName({ characterId: 'halloran', voiceId: 'qwen-halloran' }));
+    store.dispatch(
+      castActions.setQwenOverrideName({ characterId: 'halloran', voiceId: 'qwen-halloran' }),
+    );
 
     /* The drawer mirrors the new qwen override into its local designedVoiceId
        (designed-confirm) and never opens the compare modal or promotes. */
@@ -1869,9 +1934,7 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     selectQwen();
     fireEvent.click(screen.getByTestId('qwen-design-voice'));
 
-    expect(screen.getByTestId('qwen-design-error')).toHaveTextContent(
-      'cloned voice',
-    );
+    expect(screen.getByTestId('qwen-design-error')).toHaveTextContent('cloned voice');
     /* THE discriminator: pre-fix nothing stops the dispatch — the mock
        cast-design layer has no cast state to refuse it against, so the
        character would be silently "designed" onto Qwen, off its clone. */
@@ -2000,7 +2063,9 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
        into designedVoiceId. Seed that mirror here (no middleware in this store). */
     fireEvent.click(screen.getByTestId('qwen-design-voice'));
     store.dispatch(castActions.setCharacters([char]));
-    store.dispatch(castActions.setQwenOverrideName({ characterId: 'halloran', voiceId: 'qwen-halloran' }));
+    store.dispatch(
+      castActions.setQwenOverrideName({ characterId: 'halloran', voiceId: 'qwen-halloran' }),
+    );
     await waitFor(() => expect(screen.getByTestId('qwen-designed-confirm')).toBeTruthy());
 
     fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
@@ -2030,7 +2095,9 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     selectQwen();
     fireEvent.click(screen.getByTestId('qwen-design-voice'));
     store.dispatch(castActions.setCharacters([char]));
-    store.dispatch(castActions.setQwenOverrideName({ characterId: 'halloran', voiceId: 'qwen-halloran' }));
+    store.dispatch(
+      castActions.setQwenOverrideName({ characterId: 'halloran', voiceId: 'qwen-halloran' }),
+    );
     await waitFor(() => expect(screen.getByTestId('qwen-designed-confirm')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
     await waitFor(() => expect(onSave).toHaveBeenCalled());
@@ -2142,7 +2209,9 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
        it into designedVoiceId and the sample unblocks. */
     fireEvent.click(screen.getByTestId('qwen-design-voice'));
     store.dispatch(castActions.setCharacters([char]));
-    store.dispatch(castActions.setQwenOverrideName({ characterId: 'halloran', voiceId: 'qwen-halloran' }));
+    store.dispatch(
+      castActions.setQwenOverrideName({ characterId: 'halloran', voiceId: 'qwen-halloran' }),
+    );
     await waitFor(() => expect(screen.getByTestId('qwen-designed-confirm')).toBeTruthy());
     const playBtn = screen.getByRole('button', { name: /Play 12s sample/i }) as HTMLButtonElement;
     expect(playBtn.disabled).toBe(false);
@@ -2202,9 +2271,7 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     fireEvent.click(screen.getByRole('button', { name: /Play 12s sample/i }));
 
     await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(playSampleWithAutoLoad).mock.calls[0][0].args.modelKey).toBe(
-      'qwen3-tts-1.7b',
-    );
+    expect(vi.mocked(playSampleWithAutoLoad).mock.calls[0][0].args.modelKey).toBe('qwen3-tts-1.7b');
   });
 });
 
@@ -2226,6 +2293,7 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
     assignLibraryVoice.mockClear();
     unassignLibraryVoice.mockClear();
     promoteToLibrary.mockClear();
+    listVoiceLibrary.mockClear();
   });
 
   it('lists "My voices" entries when Qwen is the effective engine', () => {
@@ -2332,7 +2400,9 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
       { bookId: 'book-1', myVoices: [...myVoicesFixture, cloned], live: true },
     );
     fireEvent.click(screen.getByTestId('profile-drawer-my-voice-clone1'));
-    await waitFor(() => expect(assignLibraryVoice).toHaveBeenCalledWith('clone1', expect.anything()));
+    await waitFor(() =>
+      expect(assignLibraryVoice).toHaveBeenCalledWith('clone1', expect.anything()),
+    );
     await waitFor(() => expect(screen.queryByTestId('profile-drawer-my-voice-clone1')).toBeNull());
     expect(screen.queryByTestId('profile-drawer-save-to-my-voices')).toBeNull();
     expect(screen.queryByTestId('qwen-designed-confirm')).toBeNull();
@@ -2352,7 +2422,9 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
       { bookId: 'book-1', myVoices: [...myVoicesFixture, cloned], live: true },
     );
     fireEvent.click(screen.getByTestId('profile-drawer-my-voice-clone1'));
-    await waitFor(() => expect(screen.getByTestId('profile-drawer-remove-my-voice')).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId('profile-drawer-remove-my-voice')).toBeInTheDocument(),
+    );
     fireEvent.click(screen.getByTestId('profile-drawer-remove-my-voice'));
     await waitFor(() => expect(unassignLibraryVoice).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByTestId('profile-drawer-remove-my-voice')).toBeNull());
@@ -2393,23 +2465,41 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
   });
 
   it.each([
-    ['consent', { consent: { personName: 'Dad', relationship: 'family-with-permission', permittedUse: 'personal', attestedAt: '2026-01-01T00:00:00.000Z', attestedBy: 'me' } }],
-    ['a clonedFrom link', { clonedFrom: 'orig-clone' }],
-  ])('hides "Save to my voices" when the slot says designed but its entry carries %s', (_l, over) => {
-    const relabelled = { ...myVoicesFixture[0], voiceUuid: 'relab2', ...over } as VoiceLibraryEntry;
-    renderDrawer(
+    [
+      'consent',
       {
-        ...baseChar,
-        ttsEngine: 'qwen',
-        overrideTtsVoices: {
-          qwen: { name: 'qwen-relab2', libraryUuid: 'relab2', provenance: 'designed' },
+        consent: {
+          personName: 'Dad',
+          relationship: 'family-with-permission',
+          permittedUse: 'personal',
+          attestedAt: '2026-01-01T00:00:00.000Z',
+          attestedBy: 'me',
         },
       },
-      { bookId: 'book-1', myVoices: [relabelled] },
-    );
-    expect(screen.queryByTestId('profile-drawer-save-to-my-voices')).toBeNull();
-    expect(screen.queryByTestId('qwen-designed-confirm')).toBeNull();
-  });
+    ],
+    ['a clonedFrom link', { clonedFrom: 'orig-clone' }],
+  ])(
+    'hides "Save to my voices" when the slot says designed but its entry carries %s',
+    (_l, over) => {
+      const relabelled = {
+        ...myVoicesFixture[0],
+        voiceUuid: 'relab2',
+        ...over,
+      } as VoiceLibraryEntry;
+      renderDrawer(
+        {
+          ...baseChar,
+          ttsEngine: 'qwen',
+          overrideTtsVoices: {
+            qwen: { name: 'qwen-relab2', libraryUuid: 'relab2', provenance: 'designed' },
+          },
+        },
+        { bookId: 'book-1', myVoices: [relabelled] },
+      );
+      expect(screen.queryByTestId('profile-drawer-save-to-my-voices')).toBeNull();
+      expect(screen.queryByTestId('qwen-designed-confirm')).toBeNull();
+    },
+  );
 
   it('fetches the library when the slot names an entry the store lacks, hiding Save until it loads', async () => {
     listVoiceLibraryResult = [{ ...myVoicesFixture[0], voiceUuid: 'des9' }];
@@ -2431,9 +2521,7 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
   });
 
   it('keeps Save hidden after the fetch when the loaded entry is cloned', async () => {
-    listVoiceLibraryResult = [
-      { ...myVoicesFixture[0], voiceUuid: 'des8', provenance: 'cloned' },
-    ];
+    listVoiceLibraryResult = [{ ...myVoicesFixture[0], voiceUuid: 'des8', provenance: 'cloned' }];
     renderDrawer(
       {
         ...baseChar,
@@ -2447,6 +2535,60 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
     await waitFor(() => expect(listVoiceLibraryResult.length).toBe(1));
     await act(async () => {});
     expect(screen.queryByTestId('profile-drawer-save-to-my-voices')).toBeNull();
+    listVoiceLibraryResult = [];
+  });
+
+  it('loads My voices on mount from an idle store, offering the picker with no slot assignment (#5053)', async () => {
+    listVoiceLibraryResult = [{ ...myVoicesFixture[0], voiceUuid: 'fresh1' }];
+    renderDrawer({ ...baseChar, ttsEngine: 'qwen' }, { bookId: 'book-1' });
+    await waitFor(() =>
+      expect(screen.getByTestId('profile-drawer-my-voice-fresh1')).toBeInTheDocument(),
+    );
+    expect(listVoiceLibrary).toHaveBeenCalledTimes(1);
+    listVoiceLibraryResult = [];
+  });
+
+  it('retries the My voices load once on mount after an earlier failed load (#5053)', async () => {
+    listVoiceLibraryResult = [{ ...myVoicesFixture[0], voiceUuid: 'retry1' }];
+    renderDrawer({ ...baseChar, ttsEngine: 'qwen' }, { bookId: 'book-1', libraryStatus: 'error' });
+    await waitFor(() =>
+      expect(screen.getByTestId('profile-drawer-my-voice-retry1')).toBeInTheDocument(),
+    );
+    expect(listVoiceLibrary).toHaveBeenCalledTimes(1);
+    listVoiceLibraryResult = [];
+  });
+
+  it('does not loop when the retry on mount fails again (#5053)', async () => {
+    listVoiceLibrary.mockRejectedValueOnce(new Error('503'));
+    const { store } = renderDrawer(
+      { ...baseChar, ttsEngine: 'qwen' },
+      { bookId: 'book-1', libraryStatus: 'error' },
+    );
+    await waitFor(() => expect(listVoiceLibrary).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(store.getState().voiceLibrary.status).toBe('error'));
+    await act(async () => {});
+    expect(listVoiceLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not refetch My voices on mount when the library is already ready (#5053)', async () => {
+    renderDrawer(
+      { ...baseChar, ttsEngine: 'qwen' },
+      { bookId: 'book-1', myVoices: myVoicesFixture },
+    );
+    await act(async () => {});
+    expect(listVoiceLibrary).not.toHaveBeenCalled();
+  });
+
+  it('offers a fetched designed entry but not an imported one to a Coqui character (#5053)', async () => {
+    listVoiceLibraryResult = [
+      { ...myVoicesFixture[0], voiceUuid: 'freshC' },
+      { ...myVoicesFixture[0], voiceUuid: 'freshImp', provenance: 'imported' },
+    ];
+    renderDrawer({ ...baseChar, ttsEngine: 'coqui' }, { bookId: 'book-1' });
+    await waitFor(() =>
+      expect(screen.getByTestId('profile-drawer-my-voice-freshC')).toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId('profile-drawer-my-voice-freshImp')).toBeNull();
     listVoiceLibraryResult = [];
   });
 
@@ -2667,7 +2809,7 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
      voice's baked language mismatch as a non-fatal `warning`. The drawer
      must surface it at the point of assignment, not swallow a 200 as
      silent success. */
-  it('#1953 surfaces the server\'s language-mismatch warning after a successful assign', async () => {
+  it("#1953 surfaces the server's language-mismatch warning after a successful assign", async () => {
     assignLibraryVoice.mockResolvedValue({
       updated: 1,
       written: ['qwen'],
@@ -2692,7 +2834,7 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
      intelligibility loss, is the framing difference), and the drawer must
      surface it through the SAME affordance — no separate cloned-only warning
      UI. */
-  it('#1998 surfaces the server\'s cloned-voice language-mismatch warning after a successful assign', async () => {
+  it("#1998 surfaces the server's cloned-voice language-mismatch warning after a successful assign", async () => {
     assignLibraryVoice.mockResolvedValue({
       updated: 1,
       written: ['qwen'],
@@ -2709,10 +2851,7 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
       createdAt: '2026-07-01T09:00:00.000Z',
       updatedAt: '2026-07-01T09:00:00.000Z',
     };
-    renderDrawer(
-      { ...baseChar, ttsEngine: 'qwen' },
-      { bookId: 'book-1', myVoices: [clonedEntry] },
-    );
+    renderDrawer({ ...baseChar, ttsEngine: 'qwen' }, { bookId: 'book-1', myVoices: [clonedEntry] });
 
     fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib-clone-lang'));
 
@@ -2848,9 +2987,7 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
 
     fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
 
-    expect(
-      await screen.findByTestId('profile-drawer-my-voices-error'),
-    ).toHaveTextContent(
+    expect(await screen.findByTestId('profile-drawer-my-voices-error')).toHaveTextContent(
       '"Captain Halloran (library)" has no retained reference clip and its Qwen voice is not ready, so there is nothing to derive it from. Re-clone the voice before assigning it to this character.',
     );
 
@@ -2918,11 +3055,11 @@ describe('ProfileDrawer reused Qwen voice (drawer/table parity)', () => {
   function renderReused() {
     const store = configureStore({
       reducer: {
-      ui: uiSlice.reducer,
-      voices: voicesSlice.reducer,
-      cast: castSlice.reducer,
-      castDesign: castDesignSlice.reducer,
-    },
+        ui: uiSlice.reducer,
+        voices: voicesSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+      },
     });
     /* Put the project on Qwen — the scenario where effectiveEngine falls back
        to the project engine. */
@@ -2980,11 +3117,11 @@ describe('ProfileDrawer reused Qwen voice (drawer/table parity)', () => {
        a preset (Kokoro) must keep the picker. */
     const store = configureStore({
       reducer: {
-      ui: uiSlice.reducer,
-      voices: voicesSlice.reducer,
-      cast: castSlice.reducer,
-      castDesign: castDesignSlice.reducer,
-    },
+        ui: uiSlice.reducer,
+        voices: voicesSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+      },
     });
     store.dispatch(uiSlice.actions.setTtsModelKey('kokoro-v1'));
     render(
@@ -3095,7 +3232,10 @@ describe('ProfileDrawer — fs-60 eligibility-based engine lock', () => {
      "Default (…)" while Save writes the stale engine the user never chose.
      So each case asserts BOTH halves — the displayed value and what Save
      emits — since the invariant is that they agree. */
-  const saveWithoutTouchingPicker = (character: Character, extra: Parameters<typeof renderDrawer>[1]) => {
+  const saveWithoutTouchingPicker = (
+    character: Character,
+    extra: Parameters<typeof renderDrawer>[1],
+  ) => {
     const onSave = vi.fn();
     renderDrawer(character, { ...extra, onSave });
     const shown = (screen.getByLabelText('Voice engine for this character') as HTMLSelectElement)
@@ -3229,7 +3369,9 @@ describe('ProfileDrawer design guard (#3084 W4)', () => {
   }
 
   function selectQwen() {
-    fireEvent.change(screen.getByLabelText('Voice engine for this character'), { target: { value: 'qwen' } });
+    fireEvent.change(screen.getByLabelText('Voice engine for this character'), {
+      target: { value: 'qwen' },
+    });
   }
 
   beforeEach(() => {
@@ -3300,13 +3442,21 @@ describe('ProfileDrawer design guard (#3084 W4)', () => {
       act(() => {
         store.dispatch(
           castDesignActions.beginSingle({
-            bookId: 'book-1', characterId: 'halloran', name: 'Captain Halloran', mode: 'redesign', lastTickAt: 1,
+            bookId: 'book-1',
+            characterId: 'halloran',
+            name: 'Captain Halloran',
+            mode: 'redesign',
+            lastTickAt: 1,
           }),
         );
         store.dispatch(
           castDesignActions.previewReady({
-            bookId: 'book-1', characterId: 'halloran', previewVoiceId: 'qwen-halloran-preview',
-            previewUrl: '/audio/voices/char-halloran-preview.mp3', persona: 'a steady adult voice', lastTickAt: 2,
+            bookId: 'book-1',
+            characterId: 'halloran',
+            previewVoiceId: 'qwen-halloran-preview',
+            previewUrl: '/audio/voices/char-halloran-preview.mp3',
+            persona: 'a steady adult voice',
+            lastTickAt: 2,
           }),
         );
       });
@@ -3334,7 +3484,8 @@ describe('ProfileDrawer design guard (#3084 W4)', () => {
       expect(screen.getByRole('button', { name: 'Pause and design' })).toBeInTheDocument();
       /* Same z-50 layer as the compare panel, so it only stacks above by following it in the DOM. */
       expect(
-        screen.getByTestId('voice-compare-approve').compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+        screen.getByTestId('voice-compare-approve').compareDocumentPosition(title) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(generateVoiceStyle).not.toHaveBeenCalled();
 
@@ -3415,7 +3566,18 @@ describe('the banner shows on the four surfaces while read-only and not otherwis
       store.dispatch(uiSlice.actions.openBook({ id: 'bPaused', status: 'cast_pending' }));
       store.dispatch(castActions.latchAnalysisEra({ bookId: 'bPaused' }));
       /* a run is live: the banner shows */
-      store.dispatch(analysisActions.applyExternalAnalysisSnapshot({ bookId: 'bPaused', manuscriptId: 'm', phaseId: 0, phaseLabel: 'x', phaseProgress: 0, remainingMs: null, lastTickAt: 0, state: 'running' } as never));
+      store.dispatch(
+        analysisActions.applyExternalAnalysisSnapshot({
+          bookId: 'bPaused',
+          manuscriptId: 'm',
+          phaseId: 0,
+          phaseLabel: 'x',
+          phaseProgress: 0,
+          remainingMs: null,
+          lastTickAt: 0,
+          state: 'running',
+        } as never),
+      );
     });
   }
 
@@ -3486,7 +3648,9 @@ describe('the banner shows on the four surfaces while read-only and not otherwis
       expect(s).not.toBeDisabled();
       disabled(s);
       expect(s).toHaveAttribute('aria-describedby');
-      expect(document.getElementById(s.getAttribute('aria-describedby')!)).toHaveTextContent(/paused/i);
+      expect(document.getElementById(s.getAttribute('aria-describedby')!)).toHaveTextContent(
+        /paused/i,
+      );
     }
     /* Save is focusable too (aria-disabled, tooltip on the button itself) */
     expect(save).not.toBeDisabled();
@@ -3535,10 +3699,15 @@ describe('the banner shows on the four surfaces while read-only and not otherwis
     expect(move).toBeChecked();
     fireEvent.click(split);
     expect(split).not.toBeChecked();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Move Hart to' }), { target: { value: 'wren-sparrow' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Move Hart to' }), {
+      target: { value: 'wren-sparrow' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() =>
-      expect(onUnlinkAlias).toHaveBeenCalledWith('hart', 'Hart', { mode: 'move', targetCharacterId: 'wren-sparrow' }),
+      expect(onUnlinkAlias).toHaveBeenCalledWith('hart', 'Hart', {
+        mode: 'move',
+        targetCharacterId: 'wren-sparrow',
+      }),
     );
   });
 
@@ -3562,7 +3731,9 @@ describe('the banner shows on the four surfaces while read-only and not otherwis
     expect(split).not.toHaveAttribute('aria-disabled');
     expect(split).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await waitFor(() => expect(onUnlinkAlias).toHaveBeenCalledWith('hart', 'Hart', { mode: 'split' }));
+    await waitFor(() =>
+      expect(onUnlinkAlias).toHaveBeenCalledWith('hart', 'Hart', { mode: 'split' }),
+    );
   });
 
   it('the same drawer controls are live when the cast is editable', () => {
@@ -3575,7 +3746,9 @@ describe('the banner shows on the four surfaces while read-only and not otherwis
     expect(onSave).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: /^Lock$/ }));
     expect(onLock).toHaveBeenCalledTimes(1);
-    for (const s of Array.from(document.querySelectorAll<HTMLInputElement>('input[type="range"]'))) {
+    for (const s of Array.from(
+      document.querySelectorAll<HTMLInputElement>('input[type="range"]'),
+    )) {
       expect(s).not.toBeDisabled();
     }
   });

@@ -223,11 +223,10 @@ export const SCENES: Scene[] = [
   },
   {
     /* The Drowning Bell's Narrator cast on the cloned voice: the profile
-       drawer's "Voice from My voices" block names it. The drawer reads the
-       library from the store but never fetches it (only the My voices tab
-       does), so a cold deep-link renders the fallback "This voice" — the
-       action visits My voices first, as a user who cloned there would have,
-       then returns to the cast by hash so the store survives. */
+       drawer's "Voice from My voices" block names it. The drawer now fetches
+       the library itself; the action still visits My voices first, as a user
+       who cloned there would have, then returns to the cast by hash, so the
+       capture keeps its existing path. */
     id: 'cast-cloned-voice',
     hash: '#/voices',
     viewports: ['desktop'],

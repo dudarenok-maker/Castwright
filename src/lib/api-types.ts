@@ -1382,7 +1382,9 @@ export interface paths {
          * Start a single-character Qwen voice design (first design or A/B redesign)
          * @description Server-owned, SSE-streamed background job (`server/src/routes/single-
          *     design.ts`), one per book — mutually exclusive with the bulk job via
-         *     the shared `designBusy` registry (both 409 while the other runs).
+         *     the shared `designBusy` registry (both 409 while the other runs), and
+         *     also refused with a 409 while an analysis (main or subset) is running
+         *     for the book (#5181).
          *     `preview: false` (first design) persists the result exactly as the
          *     bulk job does, the instant it completes; `preview: true` (redesign)
          *     stages a `-preview` sibling and emits `preview_ready` WITHOUT
@@ -1395,6 +1397,54 @@ export interface paths {
          *     reload.
          */
         post: operations["streamSingleDesign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/cast/{characterId}/design-voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Design a character's Qwen voice in one request (Re-baseline, emotion variant, A/B compare)
+         * @description Plain JSON counterpart of `design-voice/stream` (`server/src/routes/
+         *     qwen-voice.ts`): a non-preview design re-keys the base voice and writes
+         *     `cast.json`; `emotion` designs a variant slot instead; `preview: true`
+         *     stages a `-preview` sibling for the A/B compare. Refused with a 409
+         *     while an analysis (main or subset) is running for the book, the same
+         *     refusal as the drawer stream (#5181); a script review does not refuse
+         *     it.
+         */
+        post: operations["designVoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/cast/{characterId}/promote-voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep a previewed design (A/B compare) as the character's voice
+         * @description Moves the staged preview design onto the character's stable voice id
+         *     (`server/src/routes/qwen-voice.ts`). Refused with a 409 while an
+         *     analysis (main or subset) is running for the book (#5181).
+         */
+        post: operations["promoteVoice"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5663,7 +5713,8 @@ export interface components {
             reviewChapter?: boolean;
             /**
              * @description Plan 285/286 — only on `chapter_complete` when finalize was asked to
-             *     record A/B review state.
+             *     record A/B review state. On a `take_details_pending` `chapter_failed`
+             *     (#5034), `none` means the saved take owes no review entry.
              */
             reviewOutcome?: components["schemas"]["ReviewOutcome"];
             /**
@@ -5702,6 +5753,18 @@ export interface components {
              *     was lost.
              */
             code?: string;
+            /**
+             * @description Only on `chapter_failed` with `code: take_details_pending` (#5034),
+             *     and only when the saved take owes an A/B review entry (a review
+             *     was asked for and a take became previous). The id of that entry
+             *     (`revision:<chapterId>:<takeId>`), which the commit or a replay
+             *     records; it may already be recorded when the frame is sent. A
+             *     client that holds a preview waits for exactly this entry. A take
+             *     that owes none (a first render, or a render without a review) sends
+             *     no id and says `reviewOutcome: none` instead. An older server sends
+             *     neither; the client then keeps waiting.
+             */
+            revisionId?: string;
             /**
              * @description Only on `warning` — the human-readable advisory text the
              *     frontend surfaces as a toast.
@@ -9136,20 +9199,32 @@ export interface operations {
              *     This code is a 409 only; it never arrives as an SSE event. The other
              *     refusal codes above can also arrive as a terminal SSE `error` event
              *     when the conflict appears after the stream opened.
-             *     `book_busy` (#3436): the book has a RENDER job registered (generation,
+             *     `book_busy` (#3436, #5154): the analysis was not started because the book
+             *     has a RENDER job registered (generation,
              *     a chapter re-record, or an audio-QA repair that writes — the renders that
-             *     rebuild the analysis cache), so the analysis was not started — those renders
-             *     and analysis on one book are mutually exclusive. A splice `remix` (loudness
+             *     rebuild the analysis cache; those renders
+             *     and analysis on one book are mutually exclusive), or because a voice design is live on it (see
+             *     below). A splice `remix` (loudness
              *     fix) and a dry-run QA scan register as `audio-fix`, never refuse an analysis
              *     start, and are never refused by one.
              *     Body `{ error: <curated sentence>, code: book_busy }`. When a render
              *     registers after the stream opened, it arrives instead as a terminal SSE
-             *     `error` event with `code: book_busy` and the sentence in `message`. A
-             *     request that joins a running analysis is never refused. Wait for the
-             *     render to finish, then try again.
+             *     `error` event with `code: book_busy` and the sentence in `message`. So does a
+             *     live "Design full cast" run or single drawer voice design that appears
+             *     after the stream opened (#5154: a folder rename landing during the start's
+             *     awaits moves the book under a live design); there `message` is the
+             *     `design_in_progress` sentence, not a render sentence, so read `message`
+             *     rather than assuming a render. Nothing was registered; the next start meets the
+             *     plain 409 `design_in_progress`. A
+             *     request that joins a running analysis is never refused at entry. If that run
+             *     ended while the join was still awaiting, the join starts nothing (#5154;
+             *     this changes #3004's fall-through for this case only): the stream gets a
+             *     `rejoin-miss` event and ends, and the client's next POST is a plain start.
+             *     Wait for the render to finish, then try again.
              *     `design_in_progress` (#5001): a start is refused while a "Design full cast" run or a single
-             *     voice design from the drawer (`design-voice/stream`) is live for the book (body `{ error: <curated sentence>, code: design_in_progress }`; a 409 only, never
-             *     an SSE event).
+             *     voice design from the drawer (`design-voice/stream`) is live for the book (body `{ error: <curated sentence>, code: design_in_progress }`; as a 409 it is never
+             *     an SSE event: a live design that appears after the stream opened ends the stream
+             *     as a `book_busy` error event, above).
              */
             409: {
                 headers: {
@@ -9237,14 +9312,21 @@ export interface operations {
              *     sentence check, when a chapter's saved sentences are in no chapter of the
              *     book; the sentence names the chapter and says to re-analyse that chapter
              *     rather than re-parse, from the Generate screen (a subset start whose chapter ids include any such chapter proceeds); the body
-             *     also carries `chapterId`, the chapter to re-analyse. `book_busy` (#3436): the book has a RENDER job
+             *     also carries `chapterId`, the chapter to re-analyse. `book_busy` (#3436, #5154): the book has a RENDER job
              *     registered (generation, a chapter re-record or a QA repair that writes; not a
-             *     splice remix or a dry-run scan), so the run was not started (body `{ error: <curated sentence>,
+             *     splice remix or a dry-run scan), or a voice design is live on it, so the run was not started (body `{ error: <curated sentence>,
              *     code: book_busy }`; arrives as a terminal SSE `error` event with
              *     `code: book_busy` and the sentence in `message` when the render registered
-             *     after the stream opened). Nothing was written. `design_in_progress` (#5001): a start is
+             *     after the stream opened, or when a "Design full cast" run or single drawer
+             *     voice design is live on the book after the stream opened (a folder rename
+             *     during the start's awaits; `message` is then the `design_in_progress`
+             *     sentence, so read `message` rather than assuming a render)). A request that
+             *     joined a running subset analysis whose run ended while it awaited starts
+             *     nothing (#5154; changes #3004's fall-through for this case only): the stream
+             *     gets a `rejoin-miss` event and ends, and the next POST is a plain start.
+             *     Nothing was written. `design_in_progress` (#5001): a start is
              *     refused while a "Design full cast" run or a single voice design from the drawer (`design-voice/stream`) is live for the book
-             *     (body `{ error: <curated sentence>, code: design_in_progress }`; a 409 only, never an SSE event).
+             *     (body `{ error: <curated sentence>, code: design_in_progress }`; as a 409 never an SSE event: a design that goes live after the stream opened ends it as a `book_busy` error event, above).
              */
             409: {
                 headers: {
@@ -10627,7 +10709,10 @@ export interface operations {
              *     would silently retarget it off that clone (`code:
              *     'clone_protected'`). The clone-protected refusal happens before
              *     the SSE stream starts, so it is an honest 409 rather than a
-             *     hollow terminal event for a design that never persisted.
+             *     hollow terminal event for a design that never persisted. The start
+             *     is also refused while an analysis (main or subset) is running for
+             *     the book (`code` absent; only ever a 409, never an SSE event;
+             *     refused before any stream opens) (#5181).
              */
             409: {
                 headers: {
@@ -10638,6 +10723,132 @@ export interface operations {
                         error: string;
                         /** @enum {string} */
                         code?: "clone_protected" | "language_unset";
+                    };
+                };
+            };
+        };
+    };
+    designVoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+                characterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    persona?: string;
+                    sampleVoiceId: string;
+                    modelKey: string;
+                    preview?: boolean;
+                    emotion?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The designed voice */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description persona, sampleVoiceId, modelKey or emotion missing/invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Book or character not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description An analysis (main or subset) is running for the book (`code`
+             *     absent; #5181), a design (bulk or single) is in progress (`code`
+             *     absent), the book has no cast on disk yet (`code` absent), the
+             *     book's language is unset (`code: language_unset`), the character's
+             *     base voice is cloned in the series (`code: clone_protected`), or
+             *     the GPU is busy (`code: gpu_busy`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        /** @enum {string} */
+                        code?: "language_unset" | "clone_protected" | "gpu_busy";
+                    };
+                };
+            };
+        };
+    };
+    promoteVoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+                characterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    previewVoiceId: string;
+                    sampleVoiceId: string;
+                    modelKey: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The promoted voice and its audition URL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description previewVoiceId, sampleVoiceId or modelKey missing/invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Book or character not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description An analysis (main or subset) is running for the book (#5181), or
+             *     no staged preview voice exists to promote.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
                     };
                 };
             };
@@ -11238,6 +11449,21 @@ export interface operations {
                          */
                         code?: string;
                         /**
+                         * @description Only on `chapter_failed` with `code: take_details_pending`
+                         *     (#5034), and only when the saved take owes an A/B review
+                         *     entry (a review was asked for and a take became previous).
+                         *     The id of that entry (`revision:<chapterId>:<takeId>`),
+                         *     which the commit or a replay records; it may already be
+                         *     recorded when the frame is sent. A client that holds a
+                         *     preview waits for exactly this entry. Every splice asks
+                         *     for a review, so a splice's frame names `revisionId`
+                         *     whenever the take it saved displaced a previous one; a
+                         *     take that owes none (nothing became previous) sends no
+                         *     id and says `reviewOutcome: none` instead. An older
+                         *     server sends neither; the client then keeps waiting.
+                         */
+                        revisionId?: string;
+                        /**
                          * @description Only on `warning` — the human-readable advisory text. A
                          *     `warning` is non-fatal: the splice still proceeds. Emitted
                          *     when a non-English book's reused DESIGNED voices were
@@ -11349,6 +11575,19 @@ export interface operations {
                          *     the repair as lost.
                          */
                         code?: string;
+                        /**
+                         * @description Only on `chapter_failed` with `code: take_details_pending`
+                         *     (#5034), and only when the saved take owes an A/B review
+                         *     entry (a review was asked for and a take became previous).
+                         *     The id of that entry (`revision:<chapterId>:<takeId>`),
+                         *     which the commit or a replay records; it may already be
+                         *     recorded when the frame is sent. A client that holds a
+                         *     preview waits for exactly this entry. A take that owes
+                         *     none (this stream asks for no review) sends no id and
+                         *     says `reviewOutcome: none` instead. An older server sends
+                         *     neither; the client then keeps waiting.
+                         */
+                        revisionId?: string;
                         /**
                          * @description Only on `warning` — the human-readable advisory text. A
                          *     `warning` is non-fatal: the repair still proceeds. Emitted

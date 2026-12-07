@@ -106,6 +106,7 @@ import {
   type ChapterErrorRecord,
 } from '../store/analysis-cache.js';
 import { refreshCacheFromSavedEdits } from '../store/analysis-cache-rebuild.js';
+import { readEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
 import {
   deleteAnalysisState,
   deleteSubsetAnalysisState,
@@ -206,7 +207,7 @@ import {
   hintsRefusalBody as hintsErrorBody,
 } from '../workspace/restructure.js';
 import { runBookJob, type BookJobLease } from '../workspace/book-jobs.js';
-import { markAnalysisBusy, clearAnalysisBusy, isDesignBusy, designBusyKind, isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
+import { markAnalysisBusy, clearAnalysisBusy, markAnalysisClaim, clearAnalysisClaim, isDesignBusy, designBusyKind, isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
 import { scanSeriesCharactersForBookId } from '../workspace/series-cast-scan.js';
 import { dedupSeriesPrior } from '../workspace/series-prior-dedup.js';
 import {
@@ -4672,6 +4673,59 @@ function liveBookDir(job: AnalysisJob): string | null {
   return getManuscript(job.manuscriptId)?.bookDir ?? job.bookDir;
 }
 
+/* #5214 / #5232 — run start of a job that replays the cache (the chapter re-analysis, a non-fresh
+   whole-book run): the persist writes every chapter's cached take to manuscript-edits.json, and a
+   manuscript PUT never updates the cache, so a chapter the run does not redo would be reverted to its
+   pre-edit text. The saved edits are copied into the cache first, as a render, a splice, a QA repair
+   and a restructure do. Only with a stage1 (without one the run ends `resume_required` or redoes
+   every chapter), and only a state.json of this book can name the excluded chapters whose takes the
+   overlay keeps. A chapter the run re-attributes is replaced by the run's own take afterwards. The edits
+   are one file read and the cache op takes its own lock, so no book lock is needed (generation calls
+   it the same way); `state.json` is read lock-free, as the subset job's load always did.
+   Past Confirm the copy is the whole overlay. Before it, in normal navigation nothing saves sentence
+   edits (the manuscript views open after Confirm), so the saved edits are an analysis's own rolls and
+   may outlive the cache; copying them whole would hand every chapter they carry a take S14 reads as
+   this run's (#5214 F). A manuscript reached by URL or history on an unconfirmed book can save an edit
+   anyway (#5232), so there the copy replaces only takes the cache already holds. A Start fresh passes
+   `skip`: it has deleted the edits and cleared the cache. Returns whether the book reached Confirm
+   (#3435 O2: cast confirmed, or an authoritative persist since the cache was last cleared; a
+   state.json that belongs to another manuscript counts as not confirmed) as `reached`, and as
+   `emptied` the chapters the saved edits mark as emptied by the user (#5319), only when the edits
+   were copied and the book reached Confirm: otherwise the mark does not speak for this cache, and
+   before Confirm the chapter is re-attributed (its pending key survives the overlay copy). */
+async function copySavedEditsIntoCache(
+  job: AnalysisJob,
+  cache: AnalysisCache,
+  logPrefix: string,
+  skip = false,
+): Promise<{ reached: boolean; emptied: ReadonlySet<number> }> {
+  const manuscriptId = job.manuscriptId;
+  const loadDir = liveBookDir(job);
+  const loadState = loadDir ? await readStateJsonWithRecovery(stateJsonPath(loadDir)).catch(() => null) : null;
+  const reached = reachedConfirm(loadState?.manuscriptId === manuscriptId ? loadState : null, cache);
+  let emptied: ReadonlySet<number> = new Set<number>();
+  if (!skip && cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
+    const outcome = await refreshCacheFromSavedEdits(loadState, loadDir, {
+      excludedChapterIds: loadState.chapters.filter((c) => c.excluded).map((c) => c.id),
+      ...(reached ? {} : { onlyChaptersWithTakes: true }),
+    }).catch((e) => {
+      console.error(`${logPrefix} refresh cache from edits failed`, e);
+      return 'no-edits' as const;
+    });
+    if (outcome === 'rebuilt') {
+      cache.chapters = (await loadAnalysisCache(manuscriptId)).chapters;
+      if (reached) {
+        try {
+          emptied = new Set(await readEmptiedChapterIds(loadDir));
+        } catch (e) {
+          console.error(`${logPrefix} read of the emptied-chapter mark failed`, e);
+        }
+      }
+    }
+  }
+  return { reached, emptied };
+}
+
 /* #2196 — resolve a VERIFIED bookDir for this run's cast writes. Runs the
    guard's full identity check against the LIVE bookDir(job) (resolved fresh,
    never a captured record — C2), invalidating + re-hydrating on a miss, and
@@ -4980,16 +5034,18 @@ export function shouldCheckForRejoinMiss(
     `priorOutcome` is omitted rather than fabricated. Exported for unit
     testing — the dispatch route only builds and sends this, it doesn't
     branch on its shape. */
-export function buildRejoinMissEvent(priorOutcome: AnalysisLastOutcome | null): {
+export function buildRejoinMissEvent(priorOutcome: AnalysisLastOutcome | null, started = true): {
   kind: 'rejoin-miss';
   reason: string;
   priorOutcome?: { kind: 'result' | 'error'; code?: string; message?: string; endedAt: number };
 } {
+  /* `started` is false for a join whose run ended (#5154): the stream ends and the next POST starts. */
+  const tail = started ? 'starting fresh' : 'not restarted';
   const reason = priorOutcome
     ? priorOutcome.kind === 'error'
       ? `previous job ended with error (${priorOutcome.code ?? 'unknown'})`
-      : 'previous job completed — starting fresh'
-    : 'no tracked job found for this manuscript — starting fresh';
+      : `previous job completed — ${tail}`
+    : `no tracked job found for this manuscript — ${tail}`;
   return {
     kind: 'rejoin-miss',
     reason,
@@ -5400,7 +5456,61 @@ function designInProgressSentence(bookDir: string): string {
     : 'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before re-analysing.';
 }
 
-analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
+/* #5154 (owner decision 2026-12-04: claim before awaiting) -- one start request's claim on the
+   book's analysing flag. `take` runs in the same synchronous block as the design_in_progress check,
+   so a "Design full cast" start landing in the route's later awaits sees the book as analysing.
+   Keyed on the directory it was taken under, never the job's (the lease may name another; mark and
+   clear must use one key). An in-memory ref count, not a lock: nothing waits on it.
+
+   `release` is once-only. It runs right after the job takes its own mark, and otherwise when the
+   start ends without a job: the handler's `finally`, or -- once `handOver` has passed the claim to
+   the start function, which outlives the handler -- that function's.
+
+   `rekey` moves a held claim to another directory in one synchronous step: a folder rename can land
+   between `take` and the lease, so the start re-keys to the lease's folder as soon as it has one. */
+interface AnalysisStartClaim {
+  take(bookDir: string): void;
+  rekey(bookDir: string): void;
+  release(): void;
+  handOver<A>(start: (arg: A) => Promise<unknown>): (arg: A) => Promise<unknown>;
+}
+
+function withAnalysisStartClaim(
+  handler: (req: Request, res: Response, claim: AnalysisStartClaim) => Promise<unknown>,
+): (req: Request, res: Response) => Promise<void> {
+  return async (req, res) => {
+    let claimedDir: string | null = null;
+    let handedOver = false;
+    const claim: AnalysisStartClaim = {
+      take(bookDir) {
+        markAnalysisClaim(bookDir);
+        claimedDir = bookDir;
+      },
+      rekey(bookDir) {
+        if (claimedDir === null || claimedDir === bookDir) return;
+        markAnalysisClaim(bookDir);
+        clearAnalysisClaim(claimedDir);
+        claimedDir = bookDir;
+      },
+      release() {
+        if (claimedDir === null) return;
+        clearAnalysisClaim(claimedDir);
+        claimedDir = null;
+      },
+      handOver: (start) => (arg) => {
+        handedOver = true;
+        return start(arg).finally(() => claim.release());
+      },
+    };
+    try {
+      await handler(req, res, claim);
+    } finally {
+      if (!handedOver) claim.release();
+    }
+  };
+}
+
+analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, claim) => {
   const manuscriptId = req.params.id;
   /* D2 (#3169) — `requestedModel` / `requestedFresh` used to be parsed much
      further down (right before the Phase 0 analyzer selection), so nothing
@@ -5464,6 +5574,7 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
 
   /* #3829 -- a START (not a join of a live run) on a book with out-of-sync chapter hints is
      refused before the stream opens. Hydrating here is not new work: the later lookup is a hit. */
+  let joinedAtEntry = false;
   {
     const live = inFlightAnalysisByManuscript.get(manuscriptId);
     if (!(live && !live.controller.signal.aborted && !requestedFresh)) {
@@ -5488,6 +5599,14 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
         console.log(`[analysis] refused design_in_progress manuscript=${JSON.stringify(manuscriptId)}`);
         return res.status(409).json({ error: designInProgressSentence(rec.bookDir), code: 'design_in_progress' });
       }
+      /* #5154 -- no `await` between the check above and this claim. */
+      if (rec?.bookDir) claim.take(rec.bookDir);
+    } else {
+      /* #5154 -- a join is not exempt: while it awaits below, the book must not be unclaimed, or a
+         bulk design lands beside the run it joined. The handler's `finally` releases the claim: a
+         join that finds its run ended starts nothing (see `joinedAtEntry` below). */
+      joinedAtEntry = true;
+      if (live.bookDir) claim.take(live.bookDir);
     }
   }
 
@@ -5610,6 +5729,19 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
     joinLive(existing);
     return;
   }
+  /* #5154 (owner decision 2026-12-05; changes #3004's fall-through for this case only) -- a POST that
+     joined a live run at entry and finds it ended during the awaits above does not start a new one.
+     A start here would register beside a single design that started after the joined run ended
+     (the drawer refuses only while an analysis is live, so one can start in that gap), and the
+     headers are flushed, so the #5001 refusal cannot be a plain 409. End the stream with the
+     rejoin-miss event instead: the client's next POST is a plain start and meets the 409 if a design
+     is live. */
+  if (joinedAtEntry) {
+    console.log(`[analysis] join found its run ended, started nothing manuscript=${JSON.stringify(manuscriptId)}`);
+    send(buildRejoinMissEvent(priorOutcome && priorOutcome.manuscriptId === manuscriptId ? priorOutcome : null, false));
+    clearInterval(keepAlive);
+    return res.end();
+  }
   /* 2. #3084 N7 + A3 — only a new job reads saved settings and the installed digests of its
      Ollama targets (bounded 2 s, fail-open). #3192 removed this POST's settings read; the checks
      need the saved endpoints and keys, and the read warms the cache resolveKnob reads for a
@@ -5638,7 +5770,8 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
      book-op); every join / refusal / selection-error return inside it releases the
      token. A record with no `bookId` (an upload not yet on disk) has no folder to
      protect and runs unregistered. */
-  const startMain = async (lease: BookJobLease | null): Promise<unknown> => {
+  const startMain = claim.handOver(async (lease: BookJobLease | null): Promise<unknown> => {
+  if (lease) claim.rekey(lease.bookDir); // #5154 -- a rename may have moved the book since `take`
   /* PR #3714 review pass 6 — run on the record the lease names, read BEFORE the
      re-check below so #3004's window stays `await`-free. */
   const leased = await recordForLease(manuscriptId, record, lease);
@@ -5666,6 +5799,21 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
     if (refusal) {
       console.log(`[analysis] refused ${refusal.error} manuscript=${JSON.stringify(manuscriptId)}`);
       send(refusalFrame(refusal));
+      clearInterval(keepAlive);
+      return res.end();
+    }
+  }
+  /* #5154 (owner decision 2026-12-05, option 1) -- the claim and the early design check are keyed on
+     the directory resolved before the awaits; a folder rename can land during them, so a design may be
+     live on the lease's folder. Check it here, in the same synchronous span as the registration. The
+     headers are flushed, so the refusal is an SSE terminal `error` frame coded `book_busy` (not a
+     rejoin-miss); nothing is registered, and the client's next start meets the plain 409
+     `design_in_progress`. */
+  {
+    const dir = lease?.bookDir ?? leased.bookDir;
+    if (dir && isDesignBusy(dir)) {
+      console.log(`[analysis] refused design_in_progress (late) manuscript=${JSON.stringify(manuscriptId)}`);
+      send({ kind: 'error', code: 'book_busy', message: designInProgressSentence(dir) });
       clearInterval(keepAlive);
       return res.end();
     }
@@ -5765,6 +5913,7 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
   /* #3435 decision A — a writer from here until it leaves (endJob + drain). */
   joinWriters(job);
   if (job.bookDir) markAnalysisBusy(job.bookDir);
+  claim.release(); // #5154 -- after the job's own mark, so the book is never un-claimed in between
   /* #3084 P1 — the endpoints both phases will use (Task 3c.10's `preflight` targets, resolved
      exactly as selection resolves them, per-run phase picks included) stay busy for the whole
      run, gaps between chunk calls included, so TTS eviction does not unload them mid-run. */
@@ -5813,7 +5962,7 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
   /* #3711 — hold the lease until the tracked units have actually drained (NOT the
      drain deadline). A job the runner never ended has nothing left to wait for. */
   if (job.ended) await job.settled;
-  };
+  });
   if (!record.bookId) {
     void startMain(null).catch((e) => console.error('[analysis] main job failed', e));
     return;
@@ -5841,7 +5990,7 @@ analysisRouter.post('/:id/analysis', async (req: Request, res: Response) => {
     return res.end();
   }
   registered.done.catch((e) => console.error('[analysis] main job failed', e));
-});
+}));
 
 export interface MainAnalyzerJobOpts {
   requestedFresh: boolean;
@@ -6251,6 +6400,12 @@ async function runMainAnalyzerJobBody(
     if (applyAnalysisLoadRules(cache, recordRef.chapterHints)) {
       await mutateAnalysisCache(manuscriptId, { fields: cacheFields(cache, PHASE1_RECORD_FIELDS) });
     }
+    /* #5232 — a resume replays the cached chapters, and the persist writes them over
+       manuscript-edits.json: the edits saved since the last run are copied into the cache first, as
+       the chapter re-analysis does (`copySavedEditsIntoCache`). Never on Start fresh, whose cache
+       and edits are gone; after a legacy discard the cache holds no stage1. Every chapter this run
+       attributes is replaced by its own take; a cached one is replayed as it now stands. */
+    const { emptied } = await copySavedEditsIntoCache(job, cache, '[analysis]', requestedFresh);
 
     /* ── Run start (plan 291, #4031): materialise the prior (shared with the subset
        job). */
@@ -7487,7 +7642,7 @@ async function runMainAnalyzerJobBody(
       for (let j = afterIndex + 1; j < record.chapterHints.length; j++) {
         const next = record.chapterHints[j];
         /* #3435 — a pending take still has to run. */
-        if (hasCurrentTake(cache, next.id)) continue;
+        if (hasCurrentTake(cache, next.id) || emptied.has(next.id)) continue;
         chars += next.body.length;
         count += 1;
       }
@@ -7562,6 +7717,11 @@ async function runMainAnalyzerJobBody(
           `Chapter ${i + 1}/${totalChapters} — ${ch.title}: cached (${cached.length.toLocaleString()} sentences), skipping.`,
         );
         sentencesByChapter.set(ch.id, cached);
+        completedSet.add(i);
+      } else if (emptied.has(ch.id)) {
+        /* #5319 — owner decision: "A chapter the user emptied in the manuscript editor stays empty
+           when a whole-book analysis resumes, the same as a chapter re-analysis already does." */
+        log(1, `Chapter ${i + 1}/${totalChapters} — ${ch.title}: emptied in the manuscript editor, skipping.`);
         completedSet.add(i);
       }
     }
@@ -8353,6 +8513,7 @@ async function runMainAnalyzerJobBody(
     for (let i = 0; i < totalChapters; i++) {
       const ch = recordRef.chapterHints[i];
       if (ch.excluded || !(cache.pendingAttributionChapterIds ?? []).includes(ch.id)) continue;
+      if (emptied.has(ch.id)) continue;
       if (abortController.signal.aborted) {
         throw new AnalysisAbortedError('Analysis aborted before re-attributing a pending chapter.');
       }
@@ -9230,7 +9391,7 @@ analysisRouter.post('/:id/analysis/pause', async (req: Request, res: Response) =
    special-casing. The differences are operational: no `fresh` reset,
    no concurrency pool (overkill for a handful of chapters), no Phase 2
    stub (we don't redo voice matching for a subset). */
-analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response) => {
+analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req, res, claim) => {
   const manuscriptId = req.params.id;
   /* D2 (#3169) — this route had no per-click `[analysis]`-prefixed line at
      all (worse than the parent route's old `if (requestedModel)`-guarded
@@ -9281,6 +9442,7 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
 
   /* #3829 -- same refusal as the main POST, for a subset START (a join of a live subset run is
      not one). */
+  let joinedAtEntry = false;
   {
     const live = inFlightSubsetByManuscript.get(manuscriptId);
     if (!(live && !live.controller.signal.aborted)) {
@@ -9308,6 +9470,12 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
         console.log(`[analysis-subset] refused design_in_progress manuscript=${JSON.stringify(manuscriptId)}`);
         return res.status(409).json({ error: designInProgressSentence(rec.bookDir), code: 'design_in_progress' });
       }
+      /* #5154 -- no `await` between the check above and this claim. */
+      if (rec?.bookDir) claim.take(rec.bookDir);
+    } else {
+      /* #5154 -- same as the main POST: a join claims too, and starts nothing if its run ended. */
+      joinedAtEntry = true;
+      if (live.bookDir) claim.take(live.bookDir);
     }
   }
 
@@ -9483,6 +9651,14 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
     joinLive(existing);
     return;
   }
+  /* #5154 (owner decision 2026-12-05) -- same as the main POST: a join whose run ended during the
+     awaits above starts nothing; the stream ends with the rejoin-miss event. */
+  if (joinedAtEntry) {
+    console.log(`[analysis-subset] join found its run ended, started nothing manuscript=${JSON.stringify(manuscriptId)}`);
+    send(buildRejoinMissEvent(null, false));
+    clearInterval(keepAlive);
+    return res.end();
+  }
 
   /* #3141 step 4 — optional per-run phase model picks for the subset retry
      too, never persisted. Empty/absent values are ignored, not rejected. */
@@ -9516,7 +9692,8 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
   /* #3711 — same as the main POST: a registered `analysis` job whose registration
      `await` sits after the awaits above and before the synchronous re-check window in
      `startSubset`; the lease is released when the (sequential) subset run ends. */
-  const startSubset = async (lease: BookJobLease | null): Promise<unknown> => {
+  const startSubset = claim.handOver(async (lease: BookJobLease | null): Promise<unknown> => {
+  if (lease) claim.rekey(lease.bookDir); // #5154 -- a rename may have moved the book since `take`
   /* PR #3714 review pass 6 — same as `startMain`: run on the record the lease
      names, and re-derive the chapters from it, before the `await`-free re-check. */
   const leased = await recordForLease(manuscriptId, record, lease);
@@ -9537,6 +9714,18 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
   if (existing && !existing.controller.signal.aborted) {
     joinLive(existing);
     return;
+  }
+  /* #5154 (owner decision 2026-12-05, option 1) -- same as the main POST: a design live on the
+     lease's folder (a rename landed during the awaits) ends the stream with a `book_busy` error
+     frame and starts nothing, in the same synchronous span as the registration. */
+  {
+    const dir = lease?.bookDir ?? leased.bookDir;
+    if (dir && isDesignBusy(dir)) {
+      console.log(`[analysis-subset] refused design_in_progress (late) manuscript=${JSON.stringify(manuscriptId)}`);
+      send({ kind: 'error', code: 'book_busy', message: designInProgressSentence(dir) });
+      clearInterval(keepAlive);
+      return res.end();
+    }
   }
   /* Plan 118 / #3141 step 1 — resolve cast (Phase 0) and attribution
      (Phase 1) analyzers via the per-phase selector so a saved Advanced
@@ -9613,6 +9802,7 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
   job.runEpoch = beginRunEpoch(manuscriptId);
   inFlightSubsetByManuscript.set(manuscriptId, job);
   if (job.bookDir) markAnalysisBusy(job.bookDir);
+  claim.release(); // #5154 -- after the job's own mark, so the book is never un-claimed in between
   /* #3084 P1 — the endpoints both phases will use (Task 3c.10's `preflight` targets, resolved
      exactly as selection resolves them, per-run phase picks included) stay busy for the whole
      run, gaps between chunk calls included, so TTS eviction does not unload them mid-run. */
@@ -9653,7 +9843,7 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
     allowStage1ShrinkSubset,
   ).catch((e) => console.error('[analysis-subset] subset job rejected', e));
   if (job.ended) await job.settled;
-  };
+  });
   if (!record.bookId) {
     void startSubset(null).catch((e) => console.error('[analysis-subset] subset job failed', e));
     return;
@@ -9681,7 +9871,7 @@ analysisRouter.post('/:id/analysis/chapters', async (req: Request, res: Response
     return res.end();
   }
   registered.done.catch((e) => console.error('[analysis-subset] subset job failed', e));
-});
+}));
 
 /* Detached subset-retry analyzer body. Extracted from the request
    handler in plan 32 D1 so the work survives a client disconnect
@@ -9879,32 +10069,8 @@ async function runSubsetAnalyzerJobBody(
        authoritative persist since the cache was last cleared) always passes
        the result gate, since decision F never demotes it. A state.json that
        belongs to another manuscript (a stale path) counts as not confirmed. */
-    const loadDir = liveBookDir(job);
-    const loadState = loadDir ? await readStateJsonWithRecovery(stateJsonPath(loadDir)).catch(() => null) : null;
-    const bookReachedConfirm = reachedConfirm(loadState?.manuscriptId === manuscriptId ? loadState : null, cache);
+    const { reached: bookReachedConfirm } = await copySavedEditsIntoCache(job, cache, '[analysis-subset]');
     const chapterCast: Record<number, CharacterOutput[]> = cache.chapterCast ?? {};
-    /* #5214 — the persist below writes every chapter's cached take to manuscript-edits.json,
-       and a manuscript PUT never updates the cache, so a chapter this run does not redo would
-       be reverted to its pre-edit text. The saved edits are copied into the cache first, as a
-       render, a splice, a QA repair and a restructure do. Only flow (a) persists (flow (b) has
-       no stage1 and ends `resume_required`), and only a state.json of this book can name the
-       excluded chapters whose takes the overlay keeps. The chapters being re-analysed are
-       replaced by this run's own takes below. The edits are one file read and the cache op
-       takes its own lock, so no book lock is needed (generation calls it the same way).
-       Only a book past Confirm: in normal navigation nothing saves sentence edits before it
-       (the manuscript views open after Confirm), so earlier the saved edits are an analysis's
-       own rolls (an earlier run's, or this run's), and copying them would hand every chapter
-       they carry a take S14 reads as this run's. A manuscript reached by URL or history on an
-       unconfirmed book can save one anyway (#5232). */
-    if (bookReachedConfirm && cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
-      const outcome = await refreshCacheFromSavedEdits(loadState, loadDir, {
-        excludedChapterIds: loadState.chapters.filter((c) => c.excluded).map((c) => c.id),
-      }).catch((e) => {
-        console.error('[analysis-subset] refresh cache from edits failed', e);
-        return 'no-edits' as const;
-      });
-      if (outcome === 'rebuilt') cache.chapters = (await loadAnalysisCache(manuscriptId)).chapters;
-    }
     const cachedChapters = cache.chapters ?? {};
     /* The subset route serves two flows: (a) un-exclude an
        excluded chapter from a finished book (Phase 0a + Phase 1

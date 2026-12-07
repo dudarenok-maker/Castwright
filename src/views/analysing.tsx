@@ -1141,6 +1141,10 @@ export function AnalysingView({
        stream that ends without a `result` drops the row only on this; a chapter
        the server never resolved still has its record, so its row stays. */
     let retryResolved = false;
+    /* #5167 — a subset `result` landed on a book that had not reached Confirm:
+       the server's S14 gate only lets that through once the book is finished,
+       whether or not this view is on screen to route it. */
+    let retryFinishedBook = false;
     /* A per-chapter Retry has no abort signal, so its promise chain can
        settle after the user left, came back through the pill (a new view
        instance), or switched this instance to another book. What decides is
@@ -1250,7 +1254,8 @@ export function AnalysingView({
         /* #3435 (S14) — a subset `result` on a book that has not reached
            Confirm means the book is finished: route to Confirm exactly like a
            main run's result. A cast-confirmed book stays put (decision F). */
-        if (bookFacts?.castConfirmed !== true && !completedRef.current && bookOnScreen()) {
+        retryFinishedBook = bookFacts?.castConfirmed !== true;
+        if (retryFinishedBook && !completedRef.current && bookOnScreen()) {
           completeRun(payload);
           return;
         }
@@ -1375,10 +1380,13 @@ export function AnalysingView({
           setConn('idle');
           return;
         }
-        /* The subset route ends without a `result` event on a gate exit.
-           api.ts throws "no result" in that case — not a real failure. The row
-           drops only if the server said this chapter resolved; otherwise its
-           record is still on the server and the row stays. */
+        /* Since #3435 every subset gate exit ends with a final error frame
+           (`cast_incomplete` / `resume_required` / the failed target's own
+           code), and the soft ones are handled above. What reaches here is a
+           stream that dropped (api.ts throws "no result"), a network error, or
+           a real error code. The row drops only if the server said this
+           chapter resolved; otherwise its record is still on the server and
+           the row stays. */
         if (retryResolved && !retryReFailed) {
           setFailedChapters((prev) => prev.filter((f) => f.chapterId !== chapterId));
         } else if (retryReFailed) {
@@ -1412,12 +1420,26 @@ export function AnalysingView({
           return;
         }
         /* The Retry ran on its own (the main run is never running beside it,
-           #3435). Clear the snapshot so the pill drops out; the cast_incomplete
-           auto-resume effect handles its own next-step decisions. */
-        /* The snapshot may belong to another book now: clear it
+           #3435). On a run the user had paused, put that paused snapshot back
+           so the pill and the cards read paused again (#5167) - unless this
+           Retry's result finished the book (a result on a book not yet past
+           Confirm, whether or not this view routed it). A result on a
+           cast-confirmed book can leave chapters pending (O2), so that one
+           still restores. Otherwise clear the snapshot so the
+           pill drops out; the cast_incomplete auto-resume effect handles its
+           own next-step decisions. */
+        /* The snapshot may belong to another book now: restore or clear it
            only if it is still this Retry's. */
         if (ownsSnapshot()) {
-          dispatch(analysisActions.clearActiveStream());
+          if (
+            priorSnapshot?.state === 'paused' &&
+            priorSnapshot.manuscriptId === manuscriptId &&
+            !retryFinishedBook
+          ) {
+            dispatch(analysisActions.setActiveStream(priorSnapshot));
+          } else {
+            dispatch(analysisActions.clearActiveStream());
+          }
         }
       });
   };

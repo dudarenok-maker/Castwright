@@ -132,13 +132,42 @@ export function newMarkerValue(): string {
   return `mk-${randomBytes(6).toString('hex')}`;
 }
 
+/** The marker goes FIRST: a grammar emits properties in declared order, so it comes before any array. */
 export function withMarker(schema: Record<string, unknown>, marker: string): Record<string, unknown> {
   const properties = {
-    ...((schema.properties as Record<string, unknown> | undefined) ?? {}),
     [MARKER_KEY]: { type: 'string', enum: [marker] },
+    ...((schema.properties as Record<string, unknown> | undefined) ?? {}),
   };
-  const required = [...((schema.required as string[] | undefined) ?? []), MARKER_KEY];
+  const required = [MARKER_KEY, ...((schema.required as string[] | undefined) ?? [])];
   return { ...schema, properties, required };
+}
+
+export const PROBE_MAX_ITEMS = 1;
+
+/* #5048, owner decision 2026-12-05: the probe schema must be one a model can finish. With
+   unbounded arrays a repetition loop under the grammar runs to `length` and no verdict is ever
+   recorded, so every array is capped here (never below its own `minItems`). Probe only: stage
+   runs send their schemas unchanged. */
+export function boundProbeArrays(schema: Record<string, unknown>): Record<string, unknown> {
+  const bound = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(bound);
+    if (node === null || typeof node !== 'object') return node;
+    const out: Record<string, unknown> = { ...(node as Record<string, unknown>) };
+    for (const key of ['properties', '$defs', 'definitions']) {
+      const map = out[key];
+      if (map && typeof map === 'object') out[key] = Object.fromEntries(Object.entries(map).map(([k, v]) => [k, bound(v)]));
+    }
+    for (const key of ['items', 'prefixItems', 'anyOf', 'oneOf', 'allOf', 'additionalProperties']) {
+      if (out[key] !== undefined) out[key] = bound(out[key]);
+    }
+    if ([out.type].flat().includes('array')) {
+      const min = (out.minItems as number | undefined) ?? 0;
+      const max = (out.maxItems as number | undefined) ?? Infinity;
+      out.maxItems = Math.max(min, Math.min(max, PROBE_MAX_ITEMS));
+    }
+    return out;
+  };
+  return bound(schema) as Record<string, unknown>;
 }
 
 /** `enforced` only when the output, after the runner's own extraction and repair chain,
@@ -297,14 +326,20 @@ export class ModelTestControlFailedError extends Error {
   }
 }
 
+/** The inconclusive errors' closing line: a rerun is advised unless the cause repeats (a non-`stop` finish, a request-size refusal). */
+function inconclusiveClosing(opts: { rerunHelps?: boolean }): string {
+  return opts.rerunHelps === false ? 'This does not look transient, so running the test again is unlikely to change it.' : 'Run the test again.';
+}
+
 /** A step's outcome cannot be attributed to the field it changed. Nothing is saved. */
 export class ModelTestInconclusiveError extends Error {
   constructor(
     readonly modelId: string,
     readonly step: StructuredOutputMode,
     detail: string,
+    opts: { rerunHelps?: boolean } = {},
   ) {
-    super(`The ${step} check for ${modelId} was inconclusive (${detail}). Nothing was recorded; any earlier test result is kept. Run the test again.`);
+    super(`The ${step} check for ${modelId} was inconclusive (${detail}). Nothing was recorded; any earlier test result is kept. ${inconclusiveClosing(opts)}`);
     this.name = 'ModelTestInconclusiveError';
   }
 }
@@ -315,9 +350,10 @@ export class ReasoningLevelTestInconclusiveError extends ModelTestInconclusiveEr
     modelId: string,
     readonly level: ReasoningLevel,
     detail: string,
+    opts: { rerunHelps?: boolean } = {},
   ) {
-    super(modelId, 'off', detail);
-    this.message = `The reasoning level "${level}" check for ${modelId} was inconclusive (${detail}). Nothing was recorded; any earlier test result is kept. Run the test again.`;
+    super(modelId, 'off', detail, opts);
+    this.message = `The reasoning level "${level}" check for ${modelId} was inconclusive (${detail}). Nothing was recorded; any earlier test result is kept. ${inconclusiveClosing(opts)}`;
     this.name = 'ReasoningLevelTestInconclusiveError';
   }
 }
@@ -383,7 +419,7 @@ function sendStep(deps: ModelTestDeps, format: ProbeFormat, maxOutputTokens: num
 function formatFor(mode: Exclude<StructuredOutputMode, 'off'>, marker: string, deps: ModelTestDeps): ProbeFormat {
   if (mode === 'json') return { mode: 'json' };
   const largest = largestStageSchema();
-  return { mode: 'schema', name: `castwright_probe_${largest.name}`, schema: deps.adaptSchema(withMarker(largest.schema, marker)).schema };
+  return { mode: 'schema', name: `castwright_probe_${largest.name}`, schema: deps.adaptSchema(withMarker(boundProbeArrays(largest.schema), marker)).schema };
 }
 
 async function modeStep(
@@ -403,12 +439,12 @@ async function modeStep(
     if (err instanceof AnalysisAbortedError) throw err;
     if (isProbeRejected(err)) {
       if (!namesContextOrTokenLimit(providerText(err))) return 'rejected';
-      throw new ModelTestInconclusiveError(modelId, mode, 'the provider refused the request size, not the mode');
+      throw new ModelTestInconclusiveError(modelId, mode, 'the provider refused the request size, not the mode', { rerunHelps: false });
     }
     throw new ModelTestInconclusiveError(modelId, mode, redact(err instanceof Error ? err.message : String(err)).slice(0, 300));
   }
   /* Only a `stop` finish is evidence: a `length` or `blocked` finish says nothing about the mode. */
-  if (result.finish !== 'stop') throw new ModelTestInconclusiveError(modelId, mode, `finish=${result.finish}`);
+  if (result.finish !== 'stop') throw new ModelTestInconclusiveError(modelId, mode, `finish=${result.finish}`, { rerunHelps: false });
   return mode === 'schema' ? classifyMarkerProbe(result.text, marker) : 'accepted';
 }
 
@@ -456,7 +492,7 @@ export async function probeReasoningLevels(
           continue;
         }
         /* P7: a 400 naming a context, token or length limit is about the request size, not the level. */
-        throw new ReasoningLevelTestInconclusiveError(deps.modelId, level, 'the provider refused the request size, not the level');
+        throw new ReasoningLevelTestInconclusiveError(deps.modelId, level, 'the provider refused the request size, not the level', { rerunHelps: false });
       }
       /* P7: a 5xx after the transport's retries, a timeout or an unreachable server proves nothing about
          the level. Inconclusive: nothing is recorded and the route answers 502. */

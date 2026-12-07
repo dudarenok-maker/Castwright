@@ -704,7 +704,8 @@ export type SpliceTick =
       /** Plan 285/286 — present only when finalize was asked to record A/B review state. */
       reviewOutcome?: ReviewOutcome;
     }
-  | { type: 'chapter_failed'; chapterId?: number; errorReason: string };
+  /* #5034 — `code` is `take_details_pending` when the new take is live (#4320). */
+  | { type: 'chapter_failed'; chapterId?: number; errorReason: string; code?: string; revisionId?: string; reviewOutcome?: ReviewOutcome };
 
 export interface SpliceArgs {
   bookId: string;
@@ -749,7 +750,8 @@ export type QaRepairTick =
       /** Plan 285/286 — present only when finalize was asked to record A/B review state. */
       reviewOutcome?: ReviewOutcome;
     }
-  | { type: 'chapter_failed'; chapterId?: number; errorReason: string };
+  /* #5034 — `code` is `take_details_pending` when the new take is live (#4320). */
+  | { type: 'chapter_failed'; chapterId?: number; errorReason: string; code?: string; revisionId?: string; reviewOutcome?: ReviewOutcome };
 
 export interface QaRepairArgs {
   bookId: string;

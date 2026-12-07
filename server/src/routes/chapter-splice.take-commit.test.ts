@@ -748,6 +748,8 @@ describe('a splice commit that cannot run yet, or fails (#4320, D2, D4)', () => 
       errorReason: take.TAKE_REPAIR_PENDING_ERROR,
       code: 'take_repair_pending',
     });
+    /* #5034 — only `take_details_pending` owes an entry. */
+    expect(failed(frames)).not.toHaveProperty('revisionId');
   });
 
   it('answers the fixed sentence when the commit meets conflicting recovery records', async () => {
@@ -771,6 +773,8 @@ describe('a splice commit that cannot run yet, or fails (#4320, D2, D4)', () => 
     expect(failed(frames)).toMatchObject({
       errorReason: DETAILS_PENDING,
       code: 'take_details_pending',
+      /* #5034 — the entry this take owes, so a client waits for exactly that one. */
+      revisionId: `revision:1:${commitCalls[0][1].takeId}`,
     });
     expectPathFree(failed(frames)?.errorReason);
     expect(completed(frames)).toBeUndefined();

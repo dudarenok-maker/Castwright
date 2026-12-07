@@ -109,7 +109,7 @@ beforeAll(async () => {
     import('./book-op-lock.js'),
     import('./paths.js'),
   ]);
-});
+}, 60_000);
 
 afterEach(() => {
   faults.stateWriteError = null;

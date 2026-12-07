@@ -62,8 +62,17 @@ export interface PreviewRegenCtx {
       says whether a 'recorded' completion whose refetch failed twice may
       still open a stub: true only when the completion was seen on its
       own book; false when it finished elsewhere, or once a server entry
-      for the chapter has been seen (Task 21). */
-  completed?: { reviewOutcome?: ReviewOutcome; stubFallback: boolean };
+      for the chapter has been seen (Task 21). `detailsPending` (#5034):
+      the chapter ended `take_details_pending`, so the entry was never
+      written (not "recorded, then resolved"): an empty refetch keeps the
+      preview and looks again on the next arrival. `owedEntryId` is the
+      entry the frame named (`revisionId`): `detailsPending` clears exactly
+      when that entry is seen (on or off book, whichever read brings it),
+      so OD29's drop applies to it afterwards, and it is the only entry
+      the preview opens; an older undecided entry for the chapter is not
+      the owed one. An older server sends no id: `detailsPending` then
+      never clears and the preview is kept (owner ruling (b)). */
+  completed?: { reviewOutcome?: ReviewOutcome; stubFallback: boolean; detailsPending?: boolean; owedEntryId?: string };
 }
 
 export interface UiState {
