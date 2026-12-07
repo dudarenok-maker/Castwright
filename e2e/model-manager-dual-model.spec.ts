@@ -98,6 +98,35 @@ test.describe('Model Manager — dual-model TTS flag', () => {
   });
 });
 
+/* #5127 — the analysis model picker can show, leave and return to Automatic. */
+test.describe('Model Manager — analysis model picker', () => {
+  test('goes Automatic → a model → Automatic, saved each way', async ({ page }) => {
+    await page.goto('/#/models');
+    await waitForRouteReady(page);
+
+    const select = page.getByTestId('account-default-analysis-model');
+    const selected = select.locator('option:checked');
+    const save = page.getByRole('button', { name: /save changes/i });
+    const saved = async () => (await readAccountSlice(page)).defaultAnalysisModel;
+
+    await expect(select).toHaveValue('');
+    await expect(selected).toHaveText(/^Automatic \(/);
+
+    const model = await select.locator('optgroup option').first().getAttribute('value');
+    expect(model).toBeTruthy();
+    await select.selectOption(model!);
+    await save.click();
+    await expect.poll(saved).toBe(model);
+    await expect(select).toHaveValue(model!);
+
+    await select.selectOption('');
+    await save.click();
+    await expect.poll(saved).toBeNull();
+    await expect(select).toHaveValue('');
+    await expect(selected).toHaveText(/^Automatic/);
+  });
+});
+
 test.describe('Model Manager — Qwen install (per-row)', () => {
   test('opens the in-app Qwen3-TTS installer from its inventory row', async ({ page }) => {
     await page.goto('/#/models');

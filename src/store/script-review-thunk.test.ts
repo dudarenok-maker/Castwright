@@ -1250,3 +1250,20 @@ describe('discardReview', () => {
     );
   });
 });
+
+describe('runReviewScript — no chosen model (#5127)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('hands the API an undefined model when the options carry none', async () => {
+    vi.mocked(api.reviewScript).mockResolvedValue({ reviewedChapters: 0, totalOps: 0 });
+    await runReviewScript('b1', {
+      dispatch: vi.fn(),
+      wholeBook: true,
+      sentences: [],
+      characterIds: new Set<string>(),
+      manuscriptId: 'ms-1',
+    });
+    expect(api.reviewScript).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.reviewScript).mock.calls[0][1]?.model).toBeUndefined();
+  });
+});

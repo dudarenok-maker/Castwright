@@ -49,6 +49,7 @@ function bookSkeleton(
     castConfirmed?: boolean;
     chapters?: Array<{ id: number; slug: string; generationState?: 'failed'; excluded?: boolean }>;
     language?: string | null;
+    sentencesPredateChapters?: boolean;
   } = {},
 ) {
   const bookId = makeBookId(AUTHOR, SERIES, title);
@@ -70,6 +71,7 @@ function bookSkeleton(
       isStandalone: true,
       manuscriptFile: 'manuscript.txt',
       castConfirmed: !!opts.castConfirmed,
+      ...(opts.sentencesPredateChapters ? { sentencesPredateChapters: true } : {}),
       chapters: chapters.map((c) => ({
         id: c.id,
         title: `Chapter ${c.id}`,
@@ -870,6 +872,55 @@ describe('scan status — no-text chapters (#3507)', () => {
     );
     expect(b.completedChapters).toBe(1);
     expect(b.status).toBe('generating');
+  });
+});
+
+/* #5319 — a chapter the user emptied has no cache key; once the book has reached
+   Confirm it counts complete with no audio, like a no-text chapter. */
+describe('scan status — emptied chapters (#5319)', () => {
+  it('a confirmed book whose second chapter was emptied is complete, 2/2', async () => {
+    const chapters = [
+      { id: 1, slug: 'emp-1' },
+      { id: 2, slug: 'emp-2' },
+    ];
+    const { bookDir, bookId, audioRoot } = bookSkeleton('Emptied Complete', { castConfirmed: true, chapters });
+    await seedAnalysisCache(`m_${bookId}`, [1]);
+    writeCast(bookDir, [{ id: 'narrator' }]);
+    writeFileSync(join(audioRoot, 'emp-1.mp3'), '');
+    writeFileSync(
+      join(bookDir, '.audiobook', 'manuscript-edits.json'),
+      JSON.stringify({
+        sentences: [{ id: 101, chapterId: 1, characterId: 'narrator', text: 'A line.' }],
+        emptiedChapterIds: [2],
+      }),
+    );
+    const b = (await flatten()).find((x) => x.title === 'Emptied Complete')!;
+    expect(b.completedChapters).toBe(2);
+    expect(b.status).toBe('complete');
+  });
+
+  it('does not count a marked chapter done while the saved edits predate the chapter list', async () => {
+    const chapters = [
+      { id: 1, slug: 'pre-1' },
+      { id: 2, slug: 'pre-2' },
+    ];
+    const { bookDir, bookId, audioRoot } = bookSkeleton('Emptied Predate', {
+      castConfirmed: true,
+      sentencesPredateChapters: true,
+      chapters,
+    });
+    await seedAnalysisCache(`m_${bookId}`, [1]);
+    writeCast(bookDir, [{ id: 'narrator' }]);
+    writeFileSync(join(audioRoot, 'pre-1.mp3'), '');
+    writeFileSync(
+      join(bookDir, '.audiobook', 'manuscript-edits.json'),
+      JSON.stringify({
+        sentences: [{ id: 101, chapterId: 1, characterId: 'narrator', text: 'A line.' }],
+        emptiedChapterIds: [2],
+      }),
+    );
+    const b = (await flatten()).find((x) => x.title === 'Emptied Predate')!;
+    expect(b.completedChapters).toBe(1);
   });
 });
 

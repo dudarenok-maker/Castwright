@@ -26,6 +26,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { configureStore, type Middleware } from '@reduxjs/toolkit';
 import { analysisSlice, analysisActions, type AnalysisStreamSnapshot } from './analysis-slice';
 import { notificationsSlice, notificationsActions } from './notifications-slice';
+import { castSlice, castActions } from './cast-slice';
+import { loadedBookSlice } from './loaded-book-slice';
+import { manuscriptActions } from './manuscript-slice';
+import type { Character } from '../lib/types';
 
 const pauseAnalysisSpy = vi.fn().mockResolvedValue(undefined);
 const analyseManuscriptMock = vi.fn();
@@ -105,6 +109,7 @@ interface CapturedAnalysisCall {
   onSeriesPrior?: (e: { count: number; names: string[] }) => void;
   onHeartbeat?: (e: unknown) => void;
   onWarning?: (w: { code: string; message: string }) => void;
+  onCastUpdate?: (e: { characters: Character[] }) => void;
   resolve: () => void;
   reject: (e: unknown) => void;
 }
@@ -157,6 +162,7 @@ beforeEach(() => {
         onSeriesPrior?: (e: { count: number; names: string[] }) => void;
         onHeartbeat?: (e: unknown) => void;
         onWarning?: (w: { code: string; message: string }) => void;
+        onCastUpdate?: (e: { characters: Character[] }) => void;
       },
     ) => {
       const opts = (kindMarker === 'subset' ? maybeOpts : chapterIdsOrOpts) as {
@@ -166,6 +172,7 @@ beforeEach(() => {
         onSeriesPrior?: (e: { count: number; names: string[] }) => void;
         onHeartbeat?: (e: unknown) => void;
         onWarning?: (w: { code: string; message: string }) => void;
+        onCastUpdate?: (e: { characters: Character[] }) => void;
       };
       const chapterIds = kindMarker === 'subset' ? (chapterIdsOrOpts as number[]) : undefined;
       return new Promise<void>((resolve, reject) => {
@@ -179,6 +186,7 @@ beforeEach(() => {
           onSeriesPrior: opts.onSeriesPrior,
           onHeartbeat: opts.onHeartbeat,
           onWarning: opts.onWarning,
+          onCastUpdate: opts.onCastUpdate,
           resolve: () => resolve(),
           reject: (e: unknown) => reject(e),
         };
@@ -1664,5 +1672,172 @@ describe('analysisStreamMiddleware — liveness query (plan 291, R30)', () => {
     expect(live('b2')).toBe(false);
     store.dispatch(analysisActions.setHalted({ manuscriptId: 'm1', code: 'aborted', message: 'x' }));
     expect(live('b1')).toBe(false);
+  });
+});
+
+describe('analysisStreamMiddleware — live roster frames (#5270)', () => {
+  const row = (id: string, extra: Partial<Character> = {}): Character => ({
+    id,
+    name: id.toUpperCase(),
+    role: 'character',
+    color: 'slate',
+    ...extra,
+  });
+  const seeded = [row('a', { voiceId: 'v-a' }), row('b'), row('c')];
+  const frame = [row('a', { lines: 7 }), row('b', { name: 'B prime' })];
+
+  function buildRosterStore(loadedManuscriptId = 'm1') {
+    const recorded: Array<{ type: string; meta?: unknown }> = [];
+    const recorder: Middleware = () => (next) => (action) => {
+      recorded.push(action as { type: string; meta?: unknown });
+      return next(action);
+    };
+    const store = configureStore({
+      reducer: {
+        analysis: analysisSlice.reducer,
+        notifications: notificationsSlice.reducer,
+        cast: castSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
+        /* The stage names another book, so a bookId read off it would show. */
+        ui: (s: { stage: { kind: string; bookId: string } } = { stage: { kind: 'ready', bookId: 'b-stage' } }) => s,
+      },
+      preloadedState: { loadedBook: { loadedBookId: 'b1', loadedManuscriptId } },
+      middleware: (getDefault) => getDefault().concat(analysisStreamMiddleware, recorder),
+    });
+    store.dispatch(castActions.setCharacters(seeded));
+    recorded.length = 0;
+    return { store, recorded };
+  }
+
+  type RosterStore = ReturnType<typeof buildRosterStore>['store'];
+
+  function openStream(store: RosterStore, snap: AnalysisStreamSnapshot = baseSnapshot) {
+    store.dispatch(analysisActions.setActiveStream(snap));
+    store.dispatch(
+      analysisActions.applyAnalysisSnapshotTick({
+        manuscriptId: snap.manuscriptId,
+        phaseId: 0,
+        phaseProgress: 0.1,
+      }),
+    );
+    return lastCall();
+  }
+
+  const subsetSnapshot: AnalysisStreamSnapshot = {
+    ...baseSnapshot,
+    kind: 'subset',
+    subsetChapterIds: [2],
+  };
+
+  const expectFrameApplied = (store: RosterStore) => {
+    const characters = store.getState().cast.characters;
+    expect(characters.map((c) => c.id)).toEqual(['a', 'b']);
+    expect(characters[0]).toMatchObject({ id: 'a', voiceId: 'v-a', lines: 7 });
+    expect(characters[1]).toMatchObject({ id: 'b', name: 'B prime' });
+  };
+
+  it('(a) a main-run frame replaces the roster and keeps a surviving voice', () => {
+    const { store } = buildRosterStore();
+    const call = openStream(store);
+    expect(call.kind).toBe('main');
+    call.onCastUpdate?.({ characters: frame });
+    expectFrameApplied(store);
+  });
+
+  it('(b) the analysing view’s chapter Retry (no subsetOrigin) replaces the roster the same way', () => {
+    const { store } = buildRosterStore();
+    const call = openStream(store, subsetSnapshot);
+    expect(call.kind).toBe('subset');
+    call.onCastUpdate?.({ characters: frame });
+    expectFrameApplied(store);
+  });
+
+  it.each(['include', 'reanalyse'] as const)(
+    '(b2) a Generate-view %s run delta-merges the frame, so a row only in cast.json survives',
+    (subsetOrigin) => {
+      const { store, recorded } = buildRosterStore();
+      const call = openStream(store, { ...subsetSnapshot, subsetOrigin });
+      expect(call.kind).toBe('subset');
+      recorded.length = 0;
+      call.onCastUpdate?.({ characters: frame });
+      expect(recorded.map((a) => a.type)).toEqual(['cast/mergeCharacters']);
+      expect(recorded[0]?.meta).toEqual({ fromAnalysis: true, bookId: 'b1' });
+      const characters = store.getState().cast.characters;
+      /* `c` is in the confirmed cast but not in the name-only preview frame. */
+      expect(characters.map((c) => c.id)).toEqual(['a', 'b', 'c']);
+      expect(characters[0]).toMatchObject({ id: 'a', voiceId: 'v-a', lines: 7 });
+      expect(characters[1]).toMatchObject({ id: 'b', name: 'B prime' });
+    },
+  );
+
+  it('(c) dispatches cast/replaceLiveRoster naming the snapshot’s book', () => {
+    const { store, recorded } = buildRosterStore();
+    const call = openStream(store);
+    recorded.length = 0;
+    call.onCastUpdate?.({ characters: frame });
+    expect(recorded.map((a) => a.type)).toEqual(['cast/replaceLiveRoster']);
+    expect(recorded[0]?.meta).toEqual({ bookId: 'b1' });
+  });
+
+  it('(d) skips a frame when the cast slice holds another book', () => {
+    const { store, recorded } = buildRosterStore('other');
+    const call = openStream(store);
+    recorded.length = 0;
+    const before = store.getState().cast.characters;
+    call.onCastUpdate?.({ characters: frame });
+    expect(recorded).toEqual([]);
+    expect(store.getState().cast.characters).toBe(before);
+  });
+
+  it.each([
+    ['clearActiveStream', () => analysisActions.clearActiveStream()],
+    ['setHalted', () => analysisActions.setHalted({ manuscriptId: 'm1', code: 'unknown', message: 'x' })],
+    ['setPaused', () => analysisActions.setPaused({ manuscriptId: 'm1' })],
+  ])('(e) drops a frame from the old handle after %s', (_label, end) => {
+    const { store, recorded } = buildRosterStore();
+    const call = openStream(store);
+    store.dispatch(end());
+    recorded.length = 0;
+    const before = store.getState().cast.characters;
+    call.onCastUpdate?.({ characters: frame });
+    expect(recorded).toEqual([]);
+    expect(store.getState().cast.characters).toBe(before);
+  });
+
+  it('(e) after a displacement the old handle’s frame is dropped and the new one applies', () => {
+    /* The slices hold m2, so only the handle guard can drop the old frame ... */
+    const { store, recorded } = buildRosterStore('m1');
+    const old = openStream(store);
+    const next = openStream(store, { ...baseSnapshot, manuscriptId: 'm2', bookId: 'b2' });
+    expect(next).not.toBe(old);
+    recorded.length = 0;
+    const before = store.getState().cast.characters;
+    old.onCastUpdate?.({ characters: frame });
+    expect(recorded).toEqual([]);
+    expect(store.getState().cast.characters).toBe(before);
+    /* ... and the new handle applies once the slices hold its book. */
+    store.dispatch({ type: manuscriptActions.uploadComplete.type, payload: { manuscriptId: 'm2' } });
+    recorded.length = 0;
+    next.onCastUpdate?.({ characters: frame });
+    expect(recorded.map((a) => a.type)).toEqual(['cast/replaceLiveRoster']);
+    expect(recorded[0]?.meta).toEqual({ bookId: 'b2' });
+    expectFrameApplied(store);
+  });
+
+  it('(f) a double delivery is idempotent and the latest frame wins', () => {
+    const { store } = buildRosterStore();
+    const call = openStream(store);
+    call.onCastUpdate?.({ characters: frame });
+    const once = store.getState().cast.characters;
+    call.onCastUpdate?.({ characters: frame });
+    expect(store.getState().cast.characters).toEqual(once);
+
+    const frame2 = [row('a', { lines: 9 }), row('d')];
+    call.onCastUpdate?.({ characters: frame2 });
+    call.onCastUpdate?.({ characters: frame });
+    call.onCastUpdate?.({ characters: frame2 });
+    const characters = store.getState().cast.characters;
+    expect(characters.map((c) => c.id)).toEqual(['a', 'd']);
+    expect(characters[0]).toMatchObject({ voiceId: 'v-a', lines: 9 });
   });
 });

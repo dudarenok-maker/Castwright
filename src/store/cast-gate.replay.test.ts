@@ -2,10 +2,11 @@
    frames the server recorded for a re-analysis (Task 16's fixture) are fed to
    the client's per-book cast gate the way the analysing view feeds them.
 
-   `cast-update` frames are view-only (the stream middleware does not consume
-   them, analysis-stream-middleware.ts), so the replay dispatches the view's own
-   action per committed frame: `replaceLiveRoster(frame.characters, { bookId })`,
-   exactly as `analysing.tsx` does, under a running analysis snapshot.
+   The replay drives the cast gate directly, so it dispatches the action per
+   committed frame: `replaceLiveRoster(frame.characters, { bookId })`, exactly as
+   `analysing.tsx` does, under a running analysis snapshot. The stream
+   middleware's own subscription (#5270) is covered by
+   `src/store/analysis-stream-middleware.test.ts`.
 
    The frames are live-view rosters: they carry no voice and no lock. The
    voiced, locked prior below is therefore TEST-SEEDED, not read from the

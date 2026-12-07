@@ -28,7 +28,8 @@ export interface RunReviewScriptOpts {
   dispatch: AppDispatch;
   wholeBook: boolean;
   chapterId?: number;
-  model: string;
+  /** Absent when no analysis model is chosen: the server resolves it (#5127). */
+  model?: string;
   /** Live sentences for index-mapped planApply (caller passes sentencesRef.current). */
   sentences: ReviewLiveSentence[];
   /** Character IDs present in the cast — passed to planApply's roster set. */
@@ -253,7 +254,7 @@ export async function runReviewScript(bookId: string, opts: RunReviewScriptOpts)
     because the snapshot wasn't ready (`false`), so a caller like
     ToastStack's onRetry can avoid dismissing the toast on a dead-end
     click — see toast-stack.tsx. */
-export function retryReviewScript(bookId: string, args: { wholeBook: boolean; chapterId?: number; model: string }) {
+export function retryReviewScript(bookId: string, args: { wholeBook: boolean; chapterId?: number; model?: string }) {
   return (dispatch: AppDispatch, getState: () => RootState): boolean => {
     const snapshot = snapshotIfReady(getState, bookId);
     if (!snapshot) return false;

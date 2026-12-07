@@ -37,6 +37,8 @@ import {
   getCachedUserSettings,
   USER_SETTINGS_PATH,
   writeUserSettings,
+  normalizeAnalysisModelChoice,
+  OLDER_BUILD_ANALYSIS_MODEL_FILL,
   writeGeminiApiKey,
   writeSetupCompletedAt,
   writeTourCompletedAt,
@@ -51,12 +53,15 @@ import { setMissingWaitMsForTests } from './state-io.js';
 let workspaceRoot: string;
 
 /* A fixture file in the shape production writes (#2639): stamped
-   `schemaVersion: 2`, and with no `sidecarUrl` key when nobody chose one. A
-   fixture meant to be a legacy file spells the factory URL and omits the stamp
-   instead, and says so. */
+   `schemaVersion: 2`, and with no `sidecarUrl` key when nobody chose one. The
+   analysis model likewise (#5127): no key when nobody chose one, and the
+   disk-only marker beside a chosen one. A fixture meant to be a legacy file
+   spells the factory URL and omits the stamp instead, and says so. */
 function settingsFile(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const file: Record<string, unknown> = { ...DEFAULT_USER_SETTINGS, schemaVersion: 2, ...overrides };
   if (file.sidecarUrl === null) delete file.sidecarUrl;
+  if (file.defaultAnalysisModel === null) delete file.defaultAnalysisModel;
+  if (typeof file.defaultAnalysisModel === 'string') file.defaultAnalysisModelChosen = true;
   return file;
 }
 
@@ -135,11 +140,8 @@ describe('analysisEngine default + resolution (Part 0 — local-by-default)', ()
     expect(DEFAULT_USER_SETTINGS.analysisEngine).toBe('local');
   });
 
-  it('DEFAULT_USER_SETTINGS defaults the analysis model to a local Ollama id, in lockstep with the engine', () => {
-    expect(DEFAULT_USER_SETTINGS.defaultAnalysisModel).toBe('qwen3.5:4b');
-    /* Ollama-tag shape (contains ':') so getResolvedOllamaModel keeps it and
-       engineForModelId derives 'local' — the two must never disagree. */
-    expect(DEFAULT_USER_SETTINGS.defaultAnalysisModel).toContain(':');
+  it('DEFAULT_USER_SETTINGS chooses no analysis model (#5127)', () => {
+    expect(DEFAULT_USER_SETTINGS.defaultAnalysisModel).toBeNull();
   });
 
   it('a legacy file MISSING analysisEngine backfills to local via DEFAULT', () => {
@@ -2359,4 +2361,123 @@ describe('primeUserSettingsCacheReadOnly agrees with readUserSettings on what a 
       }
     });
   }
+});
+
+describe('analysis model: "not chosen" is null in memory and an absent key on disk (#5127)', () => {
+  const savedOllamaModel = process.env.OLLAMA_MODEL;
+  const clean = () => {
+    rmSync(USER_SETTINGS_PATH, { force: true });
+    _resetUserSettingsCache();
+  };
+  beforeEach(clean);
+  afterEach(() => {
+    clean();
+    if (savedOllamaModel === undefined) delete process.env.OLLAMA_MODEL;
+    else process.env.OLLAMA_MODEL = savedOllamaModel;
+  });
+
+  const rawFile = () => JSON.parse(readFileSync(USER_SETTINGS_PATH, 'utf8')) as Record<string, unknown>;
+  const reread = async () => {
+    _resetUserSettingsCache();
+    return readUserSettings();
+  };
+
+  const WRITERS: [string, () => Promise<unknown>][] = [
+    ['writeUserSettings', () => writeUserSettings({ displayName: 'Scratch' })],
+    ['writeGeminiApiKey', () => writeGeminiApiKey('k')],
+    ['mutateUserSettings', () => mutateUserSettings(() => ({ displayName: 'Scratch' }))],
+    ['writeUpgradeMeta', () => writeUpgradeMeta({ showWhatsNew: true })],
+    ['writeSetupCompletedAt', () => writeSetupCompletedAt('2026-06-12T00:00:00.000Z')],
+    ['writeTourCompletedAt', () => writeTourCompletedAt('2026-06-12T00:00:00.000Z')],
+  ];
+
+  it.each(WRITERS)('S1: %s with nothing chosen writes neither model key', async (_name, write) => {
+    await write();
+    expect(rawFile()).not.toHaveProperty('defaultAnalysisModel');
+    expect(rawFile()).not.toHaveProperty('defaultAnalysisModelChosen');
+    expect((await reread()).defaultAnalysisModel).toBeNull();
+  });
+
+  it.each(WRITERS)('S2: %s keeps a chosen model and its marker', async (_name, write) => {
+    await writeUserSettings({ defaultAnalysisModel: 'gemma3:12b' });
+    await write();
+    expect(rawFile()).toMatchObject({ defaultAnalysisModel: 'gemma3:12b', defaultAnalysisModelChosen: true });
+  });
+
+  it.each<[string, Record<string, unknown>, string | null]>([
+    ['absent, no marker, local', { analysisEngine: 'local' }, null],
+    ['absent, marker, gemini', { analysisEngine: 'gemini', defaultAnalysisModelChosen: true }, null],
+    ['not a string, marker, local', { analysisEngine: 'local', defaultAnalysisModel: 5, defaultAnalysisModelChosen: true }, null],
+    ['empty string, no marker, openai', { analysisEngine: 'openai', defaultAnalysisModel: '' }, null],
+    ['null, no marker, local', { analysisEngine: 'local', defaultAnalysisModel: null }, null],
+    ['qwen3.5:4b, no marker, local', { analysisEngine: 'local', defaultAnalysisModel: 'qwen3.5:4b' }, null],
+    ['qwen3.5:4b, no marker, engine absent', { defaultAnalysisModel: 'qwen3.5:4b' }, null],
+    ['qwen3.5:4b, marker not true, local', { analysisEngine: 'local', defaultAnalysisModel: 'qwen3.5:4b', defaultAnalysisModelChosen: 'true' }, null],
+    ['qwen3.5:4b, no marker, gemini', { analysisEngine: 'gemini', defaultAnalysisModel: 'qwen3.5:4b' }, 'qwen3.5:4b'],
+    ['qwen3.5:4b, no marker, openai', { analysisEngine: 'openai', defaultAnalysisModel: 'qwen3.5:4b' }, 'qwen3.5:4b'],
+    ['qwen3.5:4b, marker, local', { analysisEngine: 'local', defaultAnalysisModel: 'qwen3.5:4b', defaultAnalysisModelChosen: true }, 'qwen3.5:4b'],
+    ['qwen3.5:4b, marker, engine absent', { defaultAnalysisModel: 'qwen3.5:4b', defaultAnalysisModelChosen: true }, 'qwen3.5:4b'],
+    ['another string, no marker, local', { analysisEngine: 'local', defaultAnalysisModel: 'gemma3:12b' }, 'gemma3:12b'],
+  ])('S3: read table — %s', async (_row, fields, expected) => {
+    writeFileSync(USER_SETTINGS_PATH, JSON.stringify({ schemaVersion: 2, displayName: 'Scratch', ...fields }), 'utf8');
+    const before = readFileSync(USER_SETTINGS_PATH, 'utf8');
+    const settings = await reread();
+    expect(settings.defaultAnalysisModel).toBe(expected);
+    expect(settings.displayName).toBe('Scratch');
+    expect(readFileSync(USER_SETTINGS_PATH, 'utf8')).toBe(before);
+  });
+
+  const OTHER_BUILD_FILE = { defaultAnalysisModel: 'qwen3.5:4b', schemaVersion: 2, displayName: 'Scratch' };
+
+  it('S4: the file another build leaves under engine local reads as nothing chosen', async () => {
+    writeFileSync(USER_SETTINGS_PATH, JSON.stringify(OTHER_BUILD_FILE), 'utf8');
+    const settings = await reread();
+    expect(settings.defaultAnalysisModel).toBeNull();
+    expect(settings.displayName).toBe('Scratch');
+    process.env.OLLAMA_MODEL = 'some:tag';
+    expect(getResolvedOllamaModel()).toBe('some:tag');
+  });
+
+  it('S4g: the same file under engine gemini keeps the model chosen, through a switch to Local', async () => {
+    writeFileSync(USER_SETTINGS_PATH, JSON.stringify({ ...OTHER_BUILD_FILE, analysisEngine: 'gemini' }), 'utf8');
+    expect((await reread()).defaultAnalysisModel).toBe('qwen3.5:4b');
+    await writeUserSettings({ analysisEngine: 'local' });
+    expect((await reread()).defaultAnalysisModel).toBe('qwen3.5:4b');
+    expect(rawFile()).toMatchObject({ defaultAnalysisModelChosen: true });
+  });
+
+  it('S4o: the same file under engine openai keeps the model chosen', async () => {
+    writeFileSync(USER_SETTINGS_PATH, JSON.stringify({ ...OTHER_BUILD_FILE, analysisEngine: 'openai' }), 'utf8');
+    expect((await reread()).defaultAnalysisModel).toBe('qwen3.5:4b');
+  });
+
+  it('S5: clearing a chosen model returns null and removes both keys', async () => {
+    await writeUserSettings({ defaultAnalysisModel: 'gemma3:12b' });
+    const cleared = await writeUserSettings({ defaultAnalysisModel: null });
+    expect(cleared.defaultAnalysisModel).toBeNull();
+    expect(rawFile()).not.toHaveProperty('defaultAnalysisModel');
+    expect(rawFile()).not.toHaveProperty('defaultAnalysisModelChosen');
+  });
+
+  it('S6: the marker stays out of memory', async () => {
+    await writeUserSettings({ defaultAnalysisModel: 'gemma3:12b' });
+    expect(getCachedUserSettings()).not.toHaveProperty('defaultAnalysisModelChosen');
+    await reread();
+    expect(getCachedUserSettings()).not.toHaveProperty('defaultAnalysisModelChosen');
+  });
+
+  it('S7: the fixture helper writes the shape production writes', () => {
+    expect(settingsFile()).not.toHaveProperty('defaultAnalysisModel');
+    expect(settingsFile({ defaultAnalysisModel: 'gemma3:12b' })).toMatchObject({
+      defaultAnalysisModel: 'gemma3:12b',
+      defaultAnalysisModelChosen: true,
+    });
+  });
+
+  it('normalizeAnalysisModelChoice returns its input itself when there is nothing to change', () => {
+    expect(OLDER_BUILD_ANALYSIS_MODEL_FILL).toBe('qwen3.5:4b');
+    for (const raw of [null, undefined, 'x', 7, {}, { defaultAnalysisModel: 'gemma3:12b' }]) {
+      expect(normalizeAnalysisModelChoice(raw)).toBe(raw);
+    }
+  });
 });

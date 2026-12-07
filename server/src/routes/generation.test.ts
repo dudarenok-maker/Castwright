@@ -1739,6 +1739,75 @@ describe('POST /api/books/:bookId/generation — [] takes (plan 287)', () => {
     expect(ticks.at(-1)?.type).toBe('idle');
   });
 
+  /* #5319 — owner decision: a chapter the user emptied (no cache key, marked in the
+     edits) is complete with no audio, exactly like a no-text chapter. */
+  it('skips a chapter the user emptied and counts it done: no failure, no audio', async () => {
+    await cacheModule.saveAnalysisCache(MANUSCRIPT_ID, { chapters: { 2: WORLD } });
+    fsModule.writeFileSync(editsPath, JSON.stringify({ sentences: WORLD, emptiedChapterIds: [1] }));
+    const res = await request(app)
+      .post(`/api/books/${bookId}/generation`)
+      .send({ modelKey: 'gemini-2.5-flash', force: true });
+    expect(res.status).toBe(200);
+    const ticks = parseTicks(res.text);
+
+    expect(ticks.find((t) => t.type === 'chapter_complete' && t.chapterId === 1)).toMatchObject({
+      skippedNoText: true,
+      progress: 1,
+    });
+    expect(ticks.filter((t) => t.type === 'chapter_failed')).toEqual([]);
+    const completes = ticks.filter((t) => t.type === 'chapter_complete');
+    expect(completes.map((t) => [t.chapterId, t.runDone, t.runTotal])).toEqual([
+      [1, 1, 2],
+      [2, 2, 2],
+    ]);
+    const after = await cacheModule.loadAnalysisCache(MANUSCRIPT_ID);
+    expect(Object.hasOwn(after.chapters, 1)).toBe(false);
+  });
+
+  it('counts an untargeted emptied chapter in runDone on a single-chapter run', async () => {
+    await cacheModule.saveAnalysisCache(MANUSCRIPT_ID, { chapters: { 2: WORLD } });
+    fsModule.writeFileSync(editsPath, JSON.stringify({ sentences: WORLD, emptiedChapterIds: [1] }));
+    const res = await request(app)
+      .post(`/api/books/${bookId}/generation`)
+      .send({ modelKey: 'gemini-2.5-flash', force: true, chapterIds: [2] });
+    expect(res.status).toBe(200);
+    const complete = parseTicks(res.text).find((t) => t.type === 'chapter_complete' && t.chapterId === 2);
+    expect(complete).toMatchObject({ runDone: 2, runTotal: 2 });
+  });
+
+  it('does not skip a chapter the user emptied before Confirm: it still fails as an unanalysed chapter (#5319)', async () => {
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const original = fsModule.readFileSync(statePath, 'utf8');
+    fsModule.writeFileSync(statePath, JSON.stringify({ ...JSON.parse(original), castConfirmed: false }));
+    try {
+      await cacheModule.saveAnalysisCache(MANUSCRIPT_ID, { chapters: { 2: WORLD } });
+      fsModule.writeFileSync(editsPath, JSON.stringify({ sentences: WORLD, emptiedChapterIds: [1] }));
+      expect(await chapterOneFailure()).toBe(
+        'No sentences available for this chapter — analysis cache is incomplete.',
+      );
+    } finally {
+      fsModule.writeFileSync(statePath, original);
+    }
+  });
+
+  it('does not skip a marked chapter while the saved edits predate the chapter list (#5319)', async () => {
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const original = fsModule.readFileSync(statePath, 'utf8');
+    fsModule.writeFileSync(
+      statePath,
+      JSON.stringify({ ...JSON.parse(original), sentencesPredateChapters: true }),
+    );
+    try {
+      await cacheModule.saveAnalysisCache(MANUSCRIPT_ID, { chapters: { 2: WORLD } });
+      fsModule.writeFileSync(editsPath, JSON.stringify({ sentences: WORLD, emptiedChapterIds: [1] }));
+      expect(await chapterOneFailure()).toBe(
+        'No sentences available for this chapter — analysis cache is incomplete.',
+      );
+    } finally {
+      fsModule.writeFileSync(statePath, original);
+    }
+  });
+
   it('a [] take with a record fails with "Speaker attribution found no lines in this chapter. Re-analyse it, or exclude it."', async () => {
     await cacheModule.saveAnalysisCache(MANUSCRIPT_ID, {
       chapters: { 1: [], 2: WORLD },

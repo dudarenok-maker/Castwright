@@ -9,6 +9,16 @@ export function normalizeModelTag(tag: string): string {
   return tag.endsWith(':latest') ? tag.slice(0, -':latest'.length) : tag;
 }
 
+/** The model id Ollama reports for a model as typed (#5127): its default namespace and registry
+    dropped, and `:latest` added when the last path segment has no tag (a `:` earlier in the id is
+    a registry port). `normalizeModelTag` goes the other way: it builds a map key and strips
+    `:latest`. Neither is used for the other's job. */
+export function canonicalOllamaModel(model: string): string {
+  const name = model.trim().replace(/^(?:registry\.ollama\.ai\/)?library\//, '');
+  const lastSegment = name.slice(name.lastIndexOf('/') + 1);
+  return lastSegment.includes(':') ? name : `${name}:latest`;
+}
+
 /** N7 — the entry a per-model map holds for an Ollama model, whichever tag form it was saved under.
     The normalised key wins when both forms are present. */
 export function entryForModelTag<T>(map: Readonly<Record<string, T>> | undefined, model: string): T | undefined {

@@ -41,9 +41,22 @@ describe('startPortForwarder', () => {
   }
 
   it('relays bytes in both directions between client and upstream', async () => {
-    // Dummy upstream: an echo server on an ephemeral port. IPv4-pinned for
-    // the same reason as the SECURITY test below (avoid dual-stack ambiguity).
-    const upstream = net.createServer((sock) => sock.pipe(sock));
+    // Dummy upstream: swallows the forwarder's PROXY preamble line, then echoes
+    // the rest, on an ephemeral port. IPv4-pinned for the same reason as the
+    // SECURITY test below (avoid dual-stack ambiguity).
+    const upstream = net.createServer((sock) => {
+      let head = '';
+      const stripPreamble = (chunk: Buffer) => {
+        head += chunk.toString('latin1');
+        const end = head.indexOf('\r\n');
+        if (end === -1) return;
+        sock.off('data', stripPreamble);
+        const rest = head.slice(end + 2);
+        if (rest.length > 0) sock.write(rest, 'latin1');
+        sock.pipe(sock);
+      };
+      sock.on('data', stripPreamble);
+    });
     upstream.listen(0, '127.0.0.1');
     const upstreamPort = await listenAndGetPort(upstream);
 
@@ -94,6 +107,83 @@ describe('startPortForwarder', () => {
 
     await handle.close();
     upstream.close();
+  });
+
+  it("writes a PROXY v1 line carrying the client's address before any client byte", async () => {
+    let collected = '';
+    let sawPayload: () => void;
+    const payloadArrived = new Promise<void>((resolve) => {
+      sawPayload = resolve;
+    });
+    let finished: () => void;
+    const upstreamFinished = new Promise<void>((resolve) => {
+      finished = resolve;
+    });
+    const upstream = net.createServer((sock) => {
+      sock.on('data', (chunk) => {
+        collected += chunk.toString('latin1');
+        if (collected.includes('ping')) sawPayload();
+      });
+      sock.on('error', () => {});
+      sock.once('close', () => finished());
+    });
+    upstream.listen(0, '127.0.0.1');
+    const upstreamPort = await listenAndGetPort(upstream);
+
+    const handle = startPortForwarder(upstreamPort, { listenPort: 0 });
+    const forwarderPort = await listenAndGetPort(handle.server);
+
+    const client = net.connect({
+      port: forwarderPort,
+      host: '127.0.0.1',
+      localAddress: '127.0.0.3',
+    });
+    await new Promise<void>((resolve) => client.once('connect', () => resolve()));
+    const clientPort = client.localPort;
+    client.write('ping');
+    await payloadArrived;
+    client.end();
+    await upstreamFinished;
+
+    expect(collected).toBe(`PROXY TCP4 127.0.0.3 127.0.0.1 ${clientPort} ${forwarderPort}\r\nping`);
+
+    await handle.close();
+    upstream.close();
+  });
+
+  it('drops a client whose address cannot be read', async () => {
+    let accept: ((client: net.Socket) => void) | undefined;
+    const createServerFn = ((handler: (client: net.Socket) => void) => {
+      accept = handler;
+      return net.createServer();
+    }) as unknown as typeof net.createServer;
+    const connectFn = vi.fn();
+    const warn = vi.fn();
+    const handle = startPortForwarder(9999, {
+      listenPort: 0,
+      createServerFn,
+      connectFn: connectFn as unknown as typeof net.connect,
+      warn,
+    });
+    await listenAndGetPort(handle.server);
+
+    const client = Object.assign(new EventEmitter(), {
+      remoteAddress: undefined,
+      destroy: vi.fn(),
+      pipe: vi.fn(),
+    });
+    try {
+      accept!(client as unknown as net.Socket);
+
+      expect(connectFn).not.toHaveBeenCalled();
+      expect(client.destroy).toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        '[lan-port-forwarder] dropped a client whose address could not be read',
+      );
+    } finally {
+      await handle.close();
+    }
   });
 
   it('close() resolves even when a connection is still open through the forwarder (does not hang)', async () => {

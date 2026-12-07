@@ -955,6 +955,13 @@ describe('classifyAnalysisFailure — wave-3 analyzer codes (#3084 PR 3b)', () =
     expect(r.remediation).not.toMatch(/set the analyzer engine to OpenAI-compatible/i);
   });
 
+  it('a none-chosen refusal says no endpoint model is chosen and points at the analysis model or the engine (#5127)', () => {
+    const r = classifyAnalysisFailure(new AnalyzerEndpointMissingError('', 'settings', 'none-chosen'), 'Analyzer');
+    expect(r.code).toBe('analyzer-endpoint-missing');
+    expect(r.userMessage).toBe('The analyzer engine is OpenAI-compatible, but no endpoint model is chosen.');
+    expect(r.remediation).toBe('Pick an endpoint model as the default analysis model (Model Manager, Analysis model), or change the analyzer engine.');
+  });
+
   it.each([
     ['schema', 'may not enforce'],
     ['json', 'constrains the structure'],

@@ -70,6 +70,7 @@ import {
 } from '../workspace/book-op-lock.js';
 import { busySentence } from './book-state.js';
 import { withBookLock } from '../workspace/book-lock.js';
+import { carryEmptiedChapterIds, emptiedChapterIds } from '../workspace/emptied-chapters.js';
 import { beginRestructure, endRestructure } from '../workspace/restructure-gate.js';
 import { reconcilePendingAfterRestructure } from '../workspace/revisions-store.js';
 import {
@@ -470,9 +471,14 @@ async function applyRestructureClaimed(
     if (editsRead.kind === 'corrupt' || editsRead.kind === 'unreadable') throw editsRead.error;
     const edits =
       editsRead.kind === 'ok'
-        ? (editsRead.value as { sentences?: RestructureSentence[]; mergedAwayKeys?: string[] } | null)
+        ? (editsRead.value as {
+            sentences?: RestructureSentence[];
+            mergedAwayKeys?: string[];
+            emptiedChapterIds?: unknown;
+          } | null)
         : null;
     const sentences = edits?.sentences ?? [];
+    const emptied = emptiedChapterIds(edits); // #5319 -- a malformed mark throws before any write
     /* #4227 -- the manuscript slice token of the edits this request read: after its own
        replay, before its own rewrite. A client compares it with the token it learned at
        its last read; a difference means the edits moved under it (a replay in this
@@ -702,11 +708,13 @@ async function applyRestructureClaimed(
     }
     /* #3400 -- merged-away tombstones ride along (the client's save after the
        remap applies the same rule), so a restructure no longer wipes them. */
+    const carriedEmptied = carryEmptiedChapterIds(emptied, result.sentences, carryNoText); // #5319
     await writeJsonAtomic(editsPath, {
       sentences: result.sentences,
       ...(edits?.mergedAwayKeys
         ? { mergedAwayKeys: carryMergedAwayKeys(edits.mergedAwayKeys, result.remap) }
         : {}),
+      ...(carriedEmptied ? { emptiedChapterIds: carriedEmptied } : {}),
     });
     await clearRestructureEditsJournal(bookDir);
     return {

@@ -306,6 +306,35 @@ describe('LibraryView pin button', () => {
     expect(setVoicePin).toHaveBeenCalledTimes(1);
     expect(setVoicePin).toHaveBeenCalledWith(expect.any(String), true);
   });
+
+  /* #5269 — the click must record the PUT as pending and stamp its settle, so
+     a late voice-library hydrate cannot revert the pin. */
+  it('records the PUT as pending and stamps its settle', async () => {
+    let settle!: () => void;
+    setVoicePin.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <LibraryView library={library} />
+      </Provider>,
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: /Pin voice|Unpin voice/i })[0]);
+
+    expect(setVoicePin).toHaveBeenCalledTimes(1);
+    expect(setVoicePin).toHaveBeenCalledWith(expect.any(String), true);
+    const pending = () => Object.values(store.getState().voices.pendingPins);
+    expect(pending()).toHaveLength(1);
+    expect(pending()[0].pinned).toBe(true);
+    expect(pending()[0].settledAt).toBeUndefined();
+
+    await act(async () => settle());
+    expect(pending()[0].settledAt).toEqual(expect.any(Number));
+  });
 });
 
 describe('LibraryView character-card click', () => {

@@ -9,6 +9,7 @@ import {
   accountActions,
   fetchAccountSettings,
   saveAccountSettings,
+  refreshAccountSettings,
   fetchAnalyzerModels,
   selectAnalyzerSplitIsActive,
   selectAnalyzerPhase0Model,
@@ -290,5 +291,55 @@ describe('per-phase analyzer selectors (plan 118)', () => {
   it('selectAnalyzerPhase1MinLag returns the resolved server value', () => {
     expect(selectAnalyzerPhase1MinLag({ ...base, analyzerPhase1MinLagChapters: 10 })).toBe(10);
     expect(selectAnalyzerPhase1MinLag({ ...base, analyzerPhase1MinLagChapters: 4 })).toBe(4);
+  });
+});
+
+describe('a settings response that no longer carries automaticAnalysisModel (#5127)', () => {
+  const holding = () => ({ ...accountSlice.getInitialState(), automaticAnalysisModel: 'x:y' });
+
+  it.each([
+    fetchAccountSettings.fulfilled.type,
+    saveAccountSettings.fulfilled.type,
+    refreshAccountSettings.fulfilled.type,
+  ])('(i) %s removes the key from the slice', (type) => {
+    const next = accountSlice.reducer(holding(), { type, payload: SERVER_FIXTURE });
+    expect(next).not.toHaveProperty('automaticAnalysisModel');
+  });
+});
+
+describe('refreshAccountSettings — the quiet re-read (#5127)', () => {
+  it.each(['idle', 'saving'] as const)(
+    '(ii) pending and rejected leave status %s and error as they were',
+    (status) => {
+      const start = { ...accountSlice.getInitialState(), status, error: 'earlier' };
+      for (const type of [refreshAccountSettings.pending.type, refreshAccountSettings.rejected.type]) {
+        const next = accountSlice.reducer(start, { type, error: { message: 'boom' } });
+        expect(next.status).toBe(status);
+        expect(next.error).toBe('earlier');
+      }
+    },
+  );
+
+  it('(iii) fulfilled updates automaticAnalysisModel, marks hydrated and leaves status and error alone', () => {
+    const start = { ...accountSlice.getInitialState(), status: 'saving' as const, error: 'earlier' };
+    const next = accountSlice.reducer(start, {
+      type: refreshAccountSettings.fulfilled.type,
+      payload: { ...SERVER_FIXTURE, automaticAnalysisModel: 'new:tag' },
+    });
+    expect(next.automaticAnalysisModel).toBe('new:tag');
+    expect(next.hydrated).toBe(true);
+    expect(next.status).toBe('saving');
+    expect(next.error).toBe('earlier');
+  });
+
+  it('warns and rejects when the read fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(api.getUserSettings).mockRejectedValueOnce(new Error('offline'));
+    const store = makeStore();
+    const result = await store.dispatch(refreshAccountSettings());
+    expect(refreshAccountSettings.rejected.match(result)).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('refresh'), expect.any(Error));
+    expect(store.getState().account.status).toBe('idle');
+    warn.mockRestore();
   });
 });

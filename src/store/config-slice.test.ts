@@ -8,6 +8,8 @@ import {
   fetchConfig,
   saveOverride,
   resetKnob,
+  resetGroup,
+  resetAllConfig,
   selectRestartPending,
   selectRestartServerPending,
 } from './config-slice';
@@ -22,10 +24,14 @@ vi.mock('../lib/api', () => ({
     resetPrompt: vi.fn(),
     restartSidecar: vi.fn(),
     cleanupEnvKnobs: vi.fn(),
+    getUserSettings: vi.fn(),
   },
 }));
 
 import { api } from '../lib/api';
+import { accountSlice } from './account-slice';
+import { uiSlice } from './ui-slice';
+import type { UserSettings } from '../lib/types';
 
 /* #2270 — a real registry key standing in for the retired UI-only numeric
    fiction this fixture used to use (this fixture is otherwise
@@ -255,5 +261,68 @@ describe('selectRestartServerPending', () => {
       fetchConfig.fulfilled({ ...MOCK_CONFIG_RESPONSE, values: overriddenValues }, '', undefined),
     );
     expect(selectRestartServerPending(store.getState())).toBe(true);
+  });
+});
+
+/* ── the quiet account refresh (#5127) ──────────────────────────────────── */
+
+describe('config writes re-read the account settings (#5127)', () => {
+  const settings = (automaticAnalysisModel: string) =>
+    ({ defaultAnalysisModel: null, automaticAnalysisModel }) as unknown as UserSettings;
+
+  type Store = ReturnType<typeof makeStore>;
+  const writes = [
+    ['saveOverride', async (s: Store) => void (await s.dispatch(saveOverride({ key: NUM_KEY, value: 16000 }))), 'putConfig'],
+    ['resetKnob', async (s: Store) => void (await s.dispatch(resetKnob(NUM_KEY))), 'resetConfig'],
+    ['resetGroup', async (s: Store) => void (await s.dispatch(resetGroup('tts'))), 'resetConfig'],
+    ['resetAllConfig', async (s: Store) => void (await s.dispatch(resetAllConfig())), 'resetConfig'],
+  ] as const;
+
+  it.each(writes)('%s reads them once after it succeeds', async (_name, write, method) => {
+    vi.mocked(api[method]).mockResolvedValue({ ok: true, applied: [], values: MOCK_VALUES });
+    vi.mocked(api.getUserSettings).mockResolvedValue(settings('a:tag'));
+    const store = makeStore();
+    await write(store);
+    expect(api.getUserSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(writes)('%s does not read them when the write is rejected', async (_name, write, method) => {
+    vi.mocked(api[method]).mockRejectedValue(new Error('refused'));
+    const store = makeStore();
+    await write(store);
+    expect(api.getUserSettings).not.toHaveBeenCalled();
+  });
+
+  function makeFullStore() {
+    return configureStore({
+      reducer: { config: configSlice.reducer, account: accountSlice.reducer, ui: uiSlice.reducer },
+    });
+  }
+
+  it('(f) saveOverride brings the new automatic model into the account slice without touching status', async () => {
+    vi.mocked(api.putConfig).mockResolvedValue({ ok: true, applied: [], values: MOCK_VALUES });
+    vi.mocked(api.getUserSettings).mockResolvedValue(settings('other:tag'));
+    const store = makeFullStore();
+    const before = store.getState().account.status;
+    await store.dispatch(saveOverride({ key: 'analyzer.ollama.model', value: 'other:tag' }));
+    await vi.waitFor(() =>
+      expect(store.getState().account.automaticAnalysisModel).toBe('other:tag'),
+    );
+    expect(store.getState().ui.selectedModel).toBeNull();
+    expect(store.getState().account.status).toBe(before);
+  });
+
+  it('(f) a rejected re-read leaves account.status unchanged', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(api.putConfig).mockResolvedValue({ ok: true, applied: [], values: MOCK_VALUES });
+    vi.mocked(api.getUserSettings).mockRejectedValue(new Error('offline'));
+    const store = makeFullStore();
+    const before = store.getState().account.status;
+    await store.dispatch(saveOverride({ key: 'analyzer.ollama.model', value: 'other:tag' }));
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.getState().account.status).toBe(before);
+    expect(store.getState().config.status).toBe('idle');
+    warn.mockRestore();
   });
 });

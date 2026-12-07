@@ -89,6 +89,7 @@ import {
   commitRenderedTake,
   openBaseReadSpan,
   replayCommittedTake,
+  owedRevisionIdField,
   takeDetailsPendingSentence,
   takeLandedDespiteFailure,
   type CommitAttempt,
@@ -150,8 +151,12 @@ chapterQaRepairRouter.post(
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     const send = (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`);
-    const fail = (errorReason: string, code?: 'take_repair_pending' | 'take_details_pending') => {
-      send({ type: 'chapter_failed', chapterId, errorReason, ...(code ? { code } : {}) });
+    const fail = (
+      errorReason: string,
+      code?: 'take_repair_pending' | 'take_details_pending',
+      extra: { revisionId?: string; reviewOutcome?: 'none' } = {},
+    ) => {
+      send({ type: 'chapter_failed', chapterId, errorReason, ...(code ? { code } : {}), ...extra });
       res.end();
     };
 
@@ -956,7 +961,7 @@ chapterQaRepairRouter.post(
       if (await takeLandedDespiteFailure(bookId, bookDir, chapter.slug, attempt)) {
         takeLanded = true;
         await replayCommittedTake(bookId, bookDir, chapter.slug);
-        return fail(takeDetailsPendingSentence(err), 'take_details_pending');
+        return fail(takeDetailsPendingSentence(err), 'take_details_pending', owedRevisionIdField(chapterId, attempt));
       }
       /* These carry their own curated sentence. */
       if (err instanceof TakeNotCommittedError) return fail(err.message, err.code);
