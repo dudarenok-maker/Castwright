@@ -44,7 +44,8 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '
 
 function defaultEndpointConfigured(): boolean {
   const settings = getCachedUserSettings();
-  const parsed = parseEndpointModelId(settings.defaultAnalysisModel);
+  const model = settings.defaultAnalysisModel;
+  const parsed = model === null ? null : parseEndpointModelId(model);
   return parsed !== null && settings.analyzerEndpoints.some((e) => e.id === parsed.endpointId);
 }
 

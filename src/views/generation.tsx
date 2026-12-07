@@ -150,7 +150,7 @@ import { mismatchedChapterGap } from '../lib/mismatched-chapter-gap';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
 import { useReverseLocalAnalyzerGuard } from '../hooks/use-reverse-local-analyzer-guard';
 import { ANALYSIS_PHASES } from '../data/analysis-phases';
-import { engineForModelId } from '../lib/models';
+import { displayRunModel, engineForModelId } from '../lib/models';
 import { snapshotGpuFor } from '../lib/analyzer-endpoints';
 import { deliverNonStoryOverflowWarning } from '../lib/analysis-warning-toast';
 import {
@@ -463,7 +463,9 @@ export function GenerationView({
   /* Default analyzer engine used by the subset retry below (un-exclude
      path). Read at click time, not memoised, so a model switch between
      un-excludes is reflected on the next retry. */
-  const selectedAnalyzerModelId = useAppSelector((s) => s.ui.selectedModel);
+  const selectedAnalyzerModelId = useAppSelector((s) =>
+    displayRunModel(s.ui.selectedModel, s.account),
+  );
   const analyzerEndpoints = useAppSelector((s) => s.account?.analyzerEndpoints);
   /* Plan 276 — disables "Resume generation" while `startGenerationFlow`'s
      fetchVoiceLibrary round-trip (the clone-readiness pre-check) is in
@@ -788,7 +790,7 @@ export function GenerationView({
        subset retry. Without this, navigating away mid-retry drops the
        AnalysisPill and the middleware can't re-attach to the in-flight
        server job (it tries the main route's map, which is empty).
-       Captured engine: ui.selectedModel — the analyzer that will
+       Captured engine: displayRunModel — the analyzer that will most likely
        handle this subset retry. */
     const engine = engineForModelId(selectedAnalyzerModelId);
     const gpu = snapshotGpuFor([selectedAnalyzerModelId], { analyzerEndpoints: analyzerEndpoints ?? [] });

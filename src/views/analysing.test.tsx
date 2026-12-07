@@ -51,6 +51,7 @@ const unloadAnalyzerSpy = vi.fn();
 const unloadSidecarSpy = vi.fn();
 const getSidecarHealthSpy = vi.fn();
 const getOllamaHealthSpy = vi.fn();
+const getUserSettingsSpy = vi.fn();
 
 vi.mock('../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../lib/api')>('../lib/api');
@@ -86,6 +87,7 @@ vi.mock('../lib/api', async () => {
           ? getDroppedQuotesImpl(bookId)
           : Promise.resolve({ manuscriptId: 'm1', batches: [] }),
       getOllamaHealth: () => getOllamaHealthSpy(),
+      getUserSettings: () => getUserSettingsSpy(),
       getSidecarHealth: () => getSidecarHealthSpy(),
       loadAnalyzer: () => loadAnalyzerSpy(),
       unloadAnalyzer: () => unloadAnalyzerSpy(),
@@ -109,6 +111,10 @@ beforeEach(() => {
   unloadSidecarSpy.mockReset();
   getSidecarHealthSpy.mockReset();
   getOllamaHealthSpy.mockReset();
+  getUserSettingsSpy.mockReset();
+  /* #5127 — the view re-reads the settings on mount. Never settles by default,
+     so a test's own account state stays as it seeded it. */
+  getUserSettingsSpy.mockReturnValue(new Promise(() => {}));
   getSidecarHealthSpy.mockResolvedValue({ status: 'reachable', url: '(test)', modelLoaded: false });
   loadAnalyzerSpy.mockResolvedValue({ status: 'ready' as const });
   unloadAnalyzerSpy.mockResolvedValue({ status: 'unloaded' as const });
@@ -5503,3 +5509,108 @@ describe('AnalysingView — sticky bar chip mirrors the server-reported model (#
   });
 });
 
+
+describe('AnalysingView — the Start gate with nothing chosen (#5127)', () => {
+  function renderWithAutomatic(resident: string[]) {
+    getOllamaHealthSpy.mockResolvedValue({
+      status: 'reachable',
+      url: '(test)',
+      models: resident,
+      expectedModel: 'some:tag',
+      modelPulled: true,
+      resident,
+      modelResident: true,
+    });
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        analysis: analysisSlice.reducer,
+        account: accountSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+      },
+      preloadedState: {
+        account: {
+          ...accountSlice.getInitialState(),
+          defaultAnalysisModel: null,
+          automaticAnalysisModel: 'some:tag',
+        } as ReturnType<typeof accountSlice.getInitialState>,
+      },
+    });
+    render(
+      <Provider store={store}>
+        <AnalysingView manuscriptId="m1" title="t" wordCount={100} onComplete={() => {}} />
+      </Provider>,
+    );
+  }
+
+  it('(c) enables Start when the automatic model is resident', async () => {
+    renderWithAutomatic(['some:tag']);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /start analysis/i })).toBeEnabled(),
+    );
+  });
+
+  it('(c) keeps Start closed when only another model is resident', async () => {
+    renderWithAutomatic(['qwen3.5:4b']);
+    await waitFor(() => expect(getOllamaHealthSpy).toHaveBeenCalled());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    const start = screen.queryByRole('button', { name: /start analysis/i });
+    expect(start === null || (start as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('AnalysingView — re-reads the account settings when it opens (#5127)', () => {
+  it('(d) reads them once on mount, and a failed read leaves the view and account.status as they were', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    getUserSettingsSpy.mockRejectedValue(new Error('offline'));
+    const { store } = renderView();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(getUserSettingsSpy).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('button', { name: /start analysis/i })).toBeInTheDocument();
+    expect(store.getState().account.status).toBe('idle');
+    warn.mockRestore();
+  });
+
+  it('(e) the failure-card select shows a display model that is in no option group', async () => {
+    analyseManuscriptRejection = new Error('boom');
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        analysis: analysisSlice.reducer,
+        account: accountSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+        notifications: notificationsSlice.reducer,
+        manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
+      },
+      preloadedState: {
+        account: {
+          ...accountSlice.getInitialState(),
+          defaultAnalysisModel: null,
+          automaticAnalysisModel: 'gemini-unlisted-exp',
+        } as ReturnType<typeof accountSlice.getInitialState>,
+      },
+    });
+    render(
+      <Provider store={store}>
+        <AnalysingView manuscriptId="m1" title="t" wordCount={100} onComplete={() => {}} />
+      </Provider>,
+    );
+    const start = await screen.findByRole('button', { name: /start analysis/i });
+    await waitFor(() => expect(start).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(start);
+    });
+    await screen.findByText('Analysis failed');
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: /^model/i });
+    expect(select.value).toBe('gemini-unlisted-exp');
+    expect(select.options[0].value).toBe('gemini-unlisted-exp');
+    expect(select.options[0].textContent).toBe('gemini-unlisted-exp');
+  });
+});

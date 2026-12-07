@@ -72,6 +72,7 @@ import {
   type CommitAttempt,
 } from './take-commit.js';
 import { isNoTextChapter, loadAnalysisCache } from '../store/analysis-cache.js';
+import { honouredEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import {
   canonicalModelKeyForEngine,
@@ -1583,6 +1584,15 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     });
   }
   const analysis = await loadAnalysisCache(state.manuscriptId);
+  /* #5319 — owner decision: a chapter the user emptied in the manuscript editor has no
+     cache key, and is complete with no audio like a no-text chapter (#3507). A mark
+     that cannot be read is treated as none, so the chapter fails visibly instead.
+     Before Confirm the mark does not speak: the chapter is re-attributed. */
+  const emptiedIds = await honouredEmptiedChapterIds(state, analysis, bookDir, (e) =>
+    console.error('[generation] read of the emptied-chapter mark failed', e),
+  );
+  const isNoText = (chapterId: number): boolean =>
+    emptiedIds.has(chapterId) || isNoTextChapter(analysis, chapterId);
   if (!analysis.chapters || Object.keys(analysis.chapters).length === 0) {
     send({
       type: 'chapter_failed',
@@ -1890,7 +1900,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
   const runDoneBase = nonExcluded.filter(
     (c) =>
       !targetIdSet.has(c.id) &&
-      (chapterAudioExists(audioRoot, c.slug) || isNoTextChapter(analysis, c.id)),
+      (chapterAudioExists(audioRoot, c.slug) || isNoText(c.id)),
   ).length;
   const job: RunningJob = {
     controller,
@@ -2027,7 +2037,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
       /* #3507 — no narratable text: nothing to render, so skip the chapter and
          count it complete. Nothing is persisted; the predicate is re-derived
          from the analysis cache on every run. */
-      if (isNoTextChapter(analysis, chapter.id)) {
+      if (isNoText(chapter.id)) {
         if (job.currentChapterId === chapter.id) {
           job.currentChapterId = null;
           job.lastProgressTick = null;

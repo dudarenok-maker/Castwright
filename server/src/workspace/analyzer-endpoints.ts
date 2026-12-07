@@ -65,7 +65,7 @@ export interface EndpointState {
     never re-adds the two fields. An earlier draft of this task (written
     against 46e62a34, before #3192) still carried them here; they are removed. */
 export interface EndpointReferenceSource {
-  defaultAnalysisModel: string;
+  defaultAnalysisModel: string | null;
   configOverrides: Record<string, number | boolean | string>;
 }
 

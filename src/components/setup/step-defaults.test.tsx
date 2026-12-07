@@ -104,6 +104,40 @@ describe('StepDefaults', () => {
     expect(select.value).toBe('gemma-4-31b-it');
   });
 
+  /* #5127 — nothing chosen is shown as Automatic, and can be picked again. */
+  it('shows Automatic selected under the frontend defaults', () => {
+    renderStep();
+    const select = screen.getByLabelText(/analysis model/i) as HTMLSelectElement;
+    expect(select.value).toBe('');
+    expect(select.selectedOptions[0].textContent).toMatch(/^Automatic/);
+  });
+
+  it('picking Automatic dispatches a save with defaultAnalysisModel: null', async () => {
+    renderStep();
+    const select = screen.getByLabelText(/analysis model/i) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'gemini-3.1-flash-lite' } });
+    await waitFor(() => {
+      expect(putUserSettingsMock).toHaveBeenCalledWith(
+        expect.objectContaining({ defaultAnalysisModel: 'gemini-3.1-flash-lite' }),
+      );
+    });
+    await waitFor(() => expect(select.value).toBe('gemini-3.1-flash-lite'));
+    fireEvent.change(select, { target: { value: '' } });
+    await waitFor(() => {
+      /* Exact: Automatic names no model, so it leaves the engine alone. */
+      expect(putUserSettingsMock).toHaveBeenLastCalledWith({ defaultAnalysisModel: null });
+    });
+    expect(select.value).toBe('');
+  });
+
+  it('offers no Automatic under a custom endpoint engine, only a disabled placeholder', () => {
+    renderStep({ analysisEngine: 'openai', defaultAnalysisModel: null });
+    const select = screen.getByLabelText(/analysis model/i) as HTMLSelectElement;
+    expect(select.selectedOptions[0].textContent).toBe('Choose an endpoint model');
+    expect(select.selectedOptions[0].disabled).toBe(true);
+    expect(screen.queryByRole('option', { name: /^Automatic/ })).toBeNull();
+  });
+
   it('pre-selects the theme from the account slice defaultThemePreference', () => {
     renderStep({ defaultThemePreference: 'dark' });
     const select = screen.getByLabelText(/theme/i) as HTMLSelectElement;

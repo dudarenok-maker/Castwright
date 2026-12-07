@@ -52,7 +52,7 @@ describe('selectAnalyzer — the configured fallback target (#3084 P30)', () => 
 
   it('#3084 wave 3d review pass 4 (K) — the selection carries the real engine of the target, so a tagless Ollama model ("llama3") is local, not Gemini', () => {
     _setUserSettingsCacheForTest({ analyzerEndpoints: [lab], analyzerEndpointKeys: {}, defaultAnalysisModel: 'openai:lab::qwen3-30b', configOverrides: { 'analyzer.fallback.target': 'local', 'analyzer.ollama.model': 'llama3' } });
-    expect(selectAnalyzer({ model: 'openai:lab::qwen3-30b' })).toMatchObject({ fallbackModel: 'llama3', fallbackEngine: 'local' });
+    expect(selectAnalyzer({ model: 'openai:lab::qwen3-30b' })).toMatchObject({ fallbackModel: 'llama3:latest', fallbackEngine: 'local' });
     process.env.GEMINI_API_KEY = 'k';
     _setUserSettingsCacheForTest({ analyzerEndpoints: [lab], analyzerEndpointKeys: {} });
     expect(selectAnalyzer({ model: 'openai:lab::qwen3-30b' })).toMatchObject({ fallbackEngine: 'gemini' });
@@ -222,5 +222,18 @@ describe('selectAnalyzer — the configured fallback target (#3084 P30)', () => 
     expect(fallbackNames(sel('openai', 'openai:lab::qwen3-30b'), sel('local', 'qwen3.5:4b'))).toEqual({ primary: 'Lab · qwen3-30b', target: 'Ollama (qwen3.5:4b)' });
     expect(fallbackNames(sel('local', 'qwen3.5:4b'), sel('openai', 'openai:lab::qwen3-30b'))).toEqual({ primary: 'qwen3.5:4b', target: 'endpoint Lab (qwen3-30b)' });
     expect(fallbackNames(sel('local', 'qwen3.5:4b'), sel('gemini', 'gemini-3.5-flash-lite')).target).toBe('Gemini (gemini-3.5-flash-lite)');
+  });
+});
+
+describe('selectAnalyzer — the Gemini fallback target keeps the knob model (#5127, plan 301 Task 6)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('G6: a picked Gemini model under engine local does not become the fallback model', () => {
+    process.env.GEMINI_API_KEY = 'k';
+    vi.stubEnv('GEMINI_MODEL', 'gemma-4-31b-it');
+    _setUserSettingsCacheForTest({ analysisEngine: 'local', defaultAnalysisModel: 'gemini-3.1-flash-lite', ...target('gemini') });
+    expect(selectAnalyzer({})).toMatchObject({ engine: 'local', fallbackEngine: 'gemini', fallbackModel: 'gemma-4-31b-it' });
   });
 });

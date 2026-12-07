@@ -1382,7 +1382,9 @@ export interface paths {
          * Start a single-character Qwen voice design (first design or A/B redesign)
          * @description Server-owned, SSE-streamed background job (`server/src/routes/single-
          *     design.ts`), one per book — mutually exclusive with the bulk job via
-         *     the shared `designBusy` registry (both 409 while the other runs).
+         *     the shared `designBusy` registry (both 409 while the other runs), and
+         *     also refused with a 409 while an analysis (main or subset) is running
+         *     for the book (#5181).
          *     `preview: false` (first design) persists the result exactly as the
          *     bulk job does, the instant it completes; `preview: true` (redesign)
          *     stages a `-preview` sibling and emits `preview_ready` WITHOUT
@@ -1395,6 +1397,54 @@ export interface paths {
          *     reload.
          */
         post: operations["streamSingleDesign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/cast/{characterId}/design-voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Design a character's Qwen voice in one request (Re-baseline, emotion variant, A/B compare)
+         * @description Plain JSON counterpart of `design-voice/stream` (`server/src/routes/
+         *     qwen-voice.ts`): a non-preview design re-keys the base voice and writes
+         *     `cast.json`; `emotion` designs a variant slot instead; `preview: true`
+         *     stages a `-preview` sibling for the A/B compare. Refused with a 409
+         *     while an analysis (main or subset) is running for the book, the same
+         *     refusal as the drawer stream (#5181); a script review does not refuse
+         *     it.
+         */
+        post: operations["designVoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/cast/{characterId}/promote-voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep a previewed design (A/B compare) as the character's voice
+         * @description Moves the staged preview design onto the character's stable voice id
+         *     (`server/src/routes/qwen-voice.ts`). Refused with a 409 while an
+         *     analysis (main or subset) is running for the book (#5181).
+         */
+        post: operations["promoteVoice"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4209,12 +4259,22 @@ export interface components {
              */
             displayName: string;
             /**
-             * @description Analysis model id from src/lib/models.ts MODEL_OPTIONS. Used as
-             *     the initial value of ui.selectedModel when a book has no
-             *     persisted analysis-model choice (seed-only; per-book picks win
-             *     after).
+             * @description The analysis model chosen in the Analysis model picker, or null when
+             *     none was chosen. Null means the server resolves the model at run
+             *     time: for the local engine OLLAMA_MODEL, then the
+             *     analyzer.ollama.model Advanced Settings override, then the shipped
+             *     default; for the Gemini engine the analyzer.gemini.model knob. A
+             *     chosen model beats those. Never null while analysisEngine is openai.
+             *     See automaticAnalysisModel.
              */
-            defaultAnalysisModel: string;
+            defaultAnalysisModel: string | null;
+            /**
+             * @description READ-ONLY. The model used when defaultAnalysisModel is null, for the
+             *     saved analysisEngine. Reported whether or not a model is chosen;
+             *     absent when analysisEngine is openai. For display and the residency
+             *     check only: never sent on a request, never stored, ignored on PUT.
+             */
+            readonly automaticAnalysisModel?: string;
             /**
              * @description Frontend engine group from src/lib/tts-models.ts (TtsEngineId).
              *     Used to filter the model dropdown's initial state.
@@ -4294,9 +4354,9 @@ export interface components {
              *     `analyzer.ollama.url` > registry default
              *     `http://localhost:11434`). No longer a stored Account field;
              *     edit it via Advanced Settings, not this endpoint's PUT (which
-             *     now rejects this key with 400). The Ollama *model* tag is not
-             *     stored separately — `defaultAnalysisModel` doubles as the
-             *     Ollama tag when it has Ollama shape (contains ':').
+             *     now rejects this key with 400). The Ollama model tag is the chosen
+             *     `defaultAnalysisModel` when it has Ollama shape (contains ':'),
+             *     otherwise the analyzer.ollama.model knob.
              */
             readonly ollamaUrl: string;
             /**
@@ -4640,7 +4700,7 @@ export interface components {
          */
         UserSettingsPatch: {
             displayName?: string;
-            defaultAnalysisModel?: string;
+            defaultAnalysisModel?: string | null;
             /** @enum {string} */
             defaultTtsEngine?: "local" | "gemini";
             /** @enum {string} */
@@ -10655,7 +10715,10 @@ export interface operations {
              *     would silently retarget it off that clone (`code:
              *     'clone_protected'`). The clone-protected refusal happens before
              *     the SSE stream starts, so it is an honest 409 rather than a
-             *     hollow terminal event for a design that never persisted.
+             *     hollow terminal event for a design that never persisted. The start
+             *     is also refused while an analysis (main or subset) is running for
+             *     the book (`code` absent; only ever a 409, never an SSE event;
+             *     refused before any stream opens) (#5181).
              */
             409: {
                 headers: {
@@ -10666,6 +10729,132 @@ export interface operations {
                         error: string;
                         /** @enum {string} */
                         code?: "clone_protected" | "language_unset";
+                    };
+                };
+            };
+        };
+    };
+    designVoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+                characterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    persona?: string;
+                    sampleVoiceId: string;
+                    modelKey: string;
+                    preview?: boolean;
+                    emotion?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The designed voice */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description persona, sampleVoiceId, modelKey or emotion missing/invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Book or character not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description An analysis (main or subset) is running for the book (`code`
+             *     absent; #5181), a design (bulk or single) is in progress (`code`
+             *     absent), the book has no cast on disk yet (`code` absent), the
+             *     book's language is unset (`code: language_unset`), the character's
+             *     base voice is cloned in the series (`code: clone_protected`), or
+             *     the GPU is busy (`code: gpu_busy`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        /** @enum {string} */
+                        code?: "language_unset" | "clone_protected" | "gpu_busy";
+                    };
+                };
+            };
+        };
+    };
+    promoteVoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+                characterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    previewVoiceId: string;
+                    sampleVoiceId: string;
+                    modelKey: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The promoted voice and its audition URL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description previewVoiceId, sampleVoiceId or modelKey missing/invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Book or character not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description An analysis (main or subset) is running for the book (#5181), or
+             *     no staged preview voice exists to promote.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
                     };
                 };
             };

@@ -357,3 +357,20 @@ describe('analyzer.personaGeneration.engine', () => {
     }
   });
 });
+
+/* #5127 (plan 301 Task 8) — the three analysis-model help texts state the precedence the resolvers apply. */
+describe('analysis model precedence help text', () => {
+  it('analyzer.ollama.model no longer calls itself a last resort and names the tagless-name rule', () => {
+    const help = getKnob('analyzer.ollama.model')!.help;
+    expect(help).not.toContain('last-resort');
+    expect(help).toContain('llama2:latest');
+  });
+
+  it('analyzer.fallback.target no longer says the saved Ollama model always wins', () => {
+    expect(getKnob('analyzer.fallback.target')!.help).not.toContain('the saved Ollama model;');
+  });
+
+  it('analyzer.gemini.model says a Gemini model chosen in the picker applies', () => {
+    expect(getKnob('analyzer.gemini.model')!.help).toContain('chosen in the picker');
+  });
+});

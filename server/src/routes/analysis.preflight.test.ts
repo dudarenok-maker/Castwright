@@ -1,15 +1,21 @@
 /* #3084 P14 — the analysis POSTs run the pre-run checks only when a NEW job is created, and
    every check or selection failure carries a failure code. */
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import express from 'express';
 import request from 'supertest';
 import { putManuscript, removeManuscript, type ChapterHint } from '../store/manuscripts.js';
-import { _resetUserSettingsCache, _setUserSettingsCacheForTest } from '../workspace/user-settings.js';
+import { USER_SETTINGS_PATH, _resetUserSettingsCache, _setUserSettingsCacheForTest, readUserSettings } from '../workspace/user-settings.js';
 import { getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 
-const { selectSpy, selectOverride, digest, bookLookup } = vi.hoisted(() => ({
+const { selectSpy, selectOverride, digest, bookLookup, geminiBuilt } = vi.hoisted(() => ({
   selectSpy: vi.fn(),
-  selectOverride: { fn: null as null | ((opts: unknown) => unknown) },
+  geminiBuilt: vi.fn(),
+  selectOverride: {
+    fn: null as null | ((opts: unknown) => unknown),
+    /* Sees what the real selection returned. */
+    inspect: null as null | ((selection: unknown) => void),
+  },
   /* A3 — every installed-digest read the routes make, answered by hand when `answer` is set. */
   digest: { models: [] as string[], answer: null as null | ((model: string) => Promise<string | undefined>) },
   /* When set, a newly registered job waits on this promise at its first await. */
@@ -22,9 +28,23 @@ vi.mock('../analyzer/select-analyzer.js', async (importOriginal) => {
     selectAnalyzerForPhase: (opts: Parameters<typeof actual.selectAnalyzerForPhase>[0]) => {
       selectSpy(opts);
       if (selectOverride.fn) return selectOverride.fn(opts);
-      return actual.selectAnalyzerForPhase(opts);
+      const selection = actual.selectAnalyzerForPhase(opts);
+      selectOverride.inspect?.(selection);
+      return selection;
     },
   };
+});
+
+/* #5127 decision 10 — counts every Gemini analyzer built. */
+vi.mock('../analyzer/gemini.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../analyzer/gemini.js')>();
+  class CountedGeminiAnalyzer extends actual.GeminiAnalyzer {
+    constructor(...args: ConstructorParameters<typeof actual.GeminiAnalyzer>) {
+      super(...args);
+      geminiBuilt();
+    }
+  }
+  return { ...actual, GeminiAnalyzer: CountedGeminiAnalyzer };
 });
 
 /* #3084 A3 — preflight.ts reads installed digests through this leaf. An unanswered read resolves
@@ -59,6 +79,9 @@ afterEach(() => {
   _resetUserSettingsCache();
   selectSpy.mockReset();
   selectOverride.fn = null;
+  selectOverride.inspect = null;
+  geminiBuilt.mockReset();
+  vi.unstubAllEnvs();
   digest.models.length = 0;
   digest.answer = null;
   bookLookup.held = null;
@@ -159,6 +182,29 @@ describe('POST /api/manuscripts/:id/analysis — pre-run checks (#3084)', () => 
     const res = await request(makeApp()).post('/api/manuscripts/m_preflight/analysis').send({});
     expect(parseSse(res.text)).toContainEqual(expect.objectContaining({ kind: 'error', code: 'analyzer-endpoint-missing' }));
     expect(selectSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST analysis — a saved local model under engine gemini (#5127)', () => {
+  afterEach(() => {
+    if (existsSync(USER_SETTINGS_PATH)) rmSync(USER_SETTINGS_PATH);
+  });
+
+  it('engine gemini with a saved local model and no request model never selects Gemini (owner decision 10 on #5127)', async () => {
+    seedManuscript();
+    vi.stubEnv('GEMINI_API_KEY', 'test-key');
+    writeFileSync(USER_SETTINGS_PATH, JSON.stringify({ analysisEngine: 'gemini', defaultAnalysisModel: 'qwen3.5:4b', schemaVersion: 2 }), 'utf8');
+    _resetUserSettingsCache();
+    await readUserSettings();
+    const selections: Array<{ engine: string; model: string }> = [];
+    selectOverride.inspect = (selection) => {
+      selections.push(selection as { engine: string; model: string });
+      throw new Error('reached selection'); // stop before any analyzer call
+    };
+    await request(makeApp()).post('/api/manuscripts/m_preflight/analysis').send({});
+    expect(selections).toHaveLength(1);
+    expect(selections[0]).toMatchObject({ engine: 'local', model: 'qwen3.5:4b' });
+    expect(geminiBuilt).not.toHaveBeenCalled();
   });
 });
 

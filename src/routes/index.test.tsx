@@ -24,7 +24,7 @@ import { queueSlice } from '../store/queue-slice';
 import { revisionsSlice } from '../store/revisions-slice';
 import { voicesSlice } from '../store/voices-slice';
 import { changeLogSlice } from '../store/change-log-slice';
-import { accountSlice } from '../store/account-slice';
+import { accountSlice, fetchAccountSettings } from '../store/account-slice';
 import { bookMetaSlice, bookMetaActions } from '../store/book-meta-slice';
 import { tourSlice } from '../store/tour-slice';
 import { notificationsActions } from '../store/notifications-slice';
@@ -63,6 +63,8 @@ const completeSetupMock = vi.fn();
 const setChapterExcludedMock = vi.fn();
 const runAnalysisForChaptersMock = vi.fn();
 let analyseResult: unknown = undefined;
+/* What the mocked Ollama probe reports as resident (#5127 tests change it). */
+let ollamaResident: string[] = ['qwen3.5:4b'];
 
 /* #3195 R2 — SetupRoute's onFinish is what the "corruptSettingsFile sync"
    test below exercises; the five-step wizard behind SetupView is pinned by
@@ -119,7 +121,7 @@ vi.mock('../lib/api', () => ({
         models: ['qwen3.5:4b'],
         expectedModel: 'qwen3.5:4b',
         modelPulled: true,
-        resident: ['qwen3.5:4b'],
+        resident: ollamaResident,
         modelResident: true,
       }),
     getSidecarHealth: () => Promise.resolve({ status: 'unreachable', url: '(test)' }),
@@ -254,6 +256,7 @@ const cappedDiskPut = (disk: ReturnType<typeof createBookStateDisk>, cap = 12) =
 beforeEach(() => {
   analyseMock.mockClear();
   analyseResult = undefined;
+  ollamaResident = ['qwen3.5:4b'];
   workspaceChangelogMock.mockReset();
   reparseBookMock.mockReset();
   getLibraryMock.mockReset();
@@ -2448,5 +2451,53 @@ describe('AnalysingRoute — a result loads only into the slices of its own book
     expect(s.cast.characters.map((c: Character) => c.id)).toEqual(['a-villain']);
     expect(s.chapters.currentBookId).toBe('b1');
     expect(s.chapters.chapters.map((c: Chapter) => c.title)).toEqual(['A one']);
+  });
+});
+
+describe('AnalysingRoute — the model on the start request (#5127)', () => {
+  async function startRun(store: ReturnType<typeof makeStore>) {
+    store.dispatch(
+      manuscriptActions.hydrateFromBookState({
+        state: { bookId: 'b1', manuscriptId: 'mns-real', title: 'the Coalfall Commission' } as any,
+        sentences: null,
+        wordCount: 2440,
+        format: 'plaintext',
+      }),
+    );
+    renderAtAnalysing(store);
+    const startBtn = await screen.findByRole('button', { name: /start analysis/i });
+    await waitFor(() => expect(startBtn).toBeEnabled());
+    fireEvent.click(startBtn);
+    await waitFor(() => expect(analyseMock).toHaveBeenCalledTimes(1));
+    return analyseMock.mock.calls[0][1] as { model?: string };
+  }
+
+  it('(a) sends no model when nothing is chosen and there is no per-run pick', async () => {
+    ollamaResident = ['some:tag'];
+    const store = makeStore({
+      preloaded: {
+        account: {
+          ...accountSlice.getInitialState(),
+          defaultAnalysisModel: null,
+          automaticAnalysisModel: 'some:tag',
+        },
+      },
+    });
+    expect(store.getState().ui.selectedModel).toBeNull();
+    const opts = await startRun(store);
+    expect(opts.model).toBeUndefined();
+  });
+
+  it('(a2) an engine-gemini file holding the factory model still sends it, so the run stays local', async () => {
+    const store = makeStore();
+    const { account } = store.getState();
+    store.dispatch(
+      fetchAccountSettings.fulfilled(
+        { ...account, analysisEngine: 'gemini', defaultAnalysisModel: 'qwen3.5:4b' } as never,
+        'req',
+      ),
+    );
+    const opts = await startRun(store);
+    expect(opts.model).toBe('qwen3.5:4b');
   });
 });

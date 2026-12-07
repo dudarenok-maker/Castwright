@@ -6,6 +6,7 @@
 import { createSlice, createAsyncThunk, type PayloadAction } from '@reduxjs/toolkit';
 import type { ConfigGroup, KnobDescriptor, ConfigValues, PromptState } from '../lib/types';
 import { api } from '../lib/api';
+import { refreshAccountSettings } from './account-slice';
 import type { TtsReportedDevices } from '../lib/analyzer-endpoints';
 
 export type ConfigStatus = 'idle' | 'loading' | 'saving' | 'error';
@@ -43,34 +44,42 @@ export const fetchConfig = createAsyncThunk('config/fetch', async () => {
   return api.getConfig();
 });
 
+/* #5127 — each config write below re-reads the account settings after it
+   succeeds: that response carries effective values a knob can change (the
+   automatic analysis model among them). Not awaited, so the write settles on its
+   own. */
 export const saveOverride = createAsyncThunk<
   { applied: string[]; values: ConfigValues },
   { key: string; value: number | boolean | string }
->('config/saveOverride', async ({ key, value }) => {
+>('config/saveOverride', async ({ key, value }, { dispatch }) => {
   const result = await api.putConfig({ [key]: value });
+  void dispatch(refreshAccountSettings());
   return { applied: result.applied, values: result.values };
 });
 
 export const resetKnob = createAsyncThunk<ConfigValues, string>(
   'config/resetKnob',
-  async (key) => {
+  async (key, { dispatch }) => {
     const result = await api.resetConfig({ keys: [key] });
+    void dispatch(refreshAccountSettings());
     return result.values;
   },
 );
 
 export const resetGroup = createAsyncThunk<ConfigValues, string>(
   'config/resetGroup',
-  async (groupId) => {
+  async (groupId, { dispatch }) => {
     const result = await api.resetConfig({ group: groupId });
+    void dispatch(refreshAccountSettings());
     return result.values;
   },
 );
 
 export const resetAllConfig = createAsyncThunk<ConfigValues, void>(
   'config/resetAll',
-  async () => {
+  async (_, { dispatch }) => {
     const result = await api.resetConfig({ all: true });
+    void dispatch(refreshAccountSettings());
     return result.values;
   },
 );

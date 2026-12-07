@@ -31,7 +31,12 @@ import {
   type TransportKind,
 } from './errors.js';
 import { getResolvedAnalysisEngine, getResolvedGeminiApiKey, getCachedUserSettings } from '../workspace/user-settings.js';
-import { getResolvedOllamaUrl, getResolvedOllamaModel } from '../config/ollama-resolved.js';
+import {
+  getResolvedOllamaUrl,
+  getResolvedOllamaModel,
+  getResolvedGeminiAnalysisModel,
+  chosenLocalModelUnderGemini,
+} from '../config/ollama-resolved.js';
 import { configValue } from '../config/resolver.js';
 import { inferEngineFromModelId, parseEndpointModelId, type AnalysisEngine } from './model-id.js';
 import { resolveEndpointApiKey } from '../workspace/analyzer-endpoints.js';
@@ -109,6 +114,11 @@ export function fallbackSwitchKey(primary: Pick<AnalyzerSelection, 'engine' | 'm
 }
 
 export function selectAnalyzer(opts: SelectAnalyzerOptions = {}): AnalyzerSelection {
+  /* #5127 — a local model picked under the Gemini engine runs locally when the request names none. */
+  if (!opts.model && !opts.engine) {
+    const localPick = chosenLocalModelUnderGemini();
+    if (localPick) return selectAnalyzer({ ...opts, model: localPick, modelSource: 'settings' });
+  }
   const engine = opts.engine ?? (opts.model ? inferEngineFromModelId(opts.model) : getResolvedAnalysisEngine());
   /* Plan 49 — read the Gemini API key via the resolver: env wins for CI /
      power users, then falls through to the UI-saved user-settings field.
@@ -118,6 +128,8 @@ export function selectAnalyzer(opts: SelectAnalyzerOptions = {}): AnalyzerSelect
   if (engine === 'openai') {
     const settings = getCachedUserSettings();
     const modelId = opts.model ?? settings.defaultAnalysisModel;
+    /* #5127 — there is no default endpoint, so "nothing chosen" is a refusal of its own. */
+    if (modelId === null) throw new AnalyzerEndpointMissingError('', 'settings', 'none-chosen');
     const parsed = parseEndpointModelId(modelId);
     const endpoint = parsed ? settings.analyzerEndpoints.find((e) => e.id === parsed.endpointId) : undefined;
     /* Refused only when the endpoint is not saved. `modelSource` (3a) keeps an env-named id saying env.
@@ -134,11 +146,12 @@ export function selectAnalyzer(opts: SelectAnalyzerOptions = {}): AnalyzerSelect
        not be swapped silently for getResolvedOllamaModel()'s Ollama default. */
     if (!opts.model) {
       const settings = getCachedUserSettings();
-      const savedEndpoint = parseEndpointModelId(settings.defaultAnalysisModel);
+      const saved = settings.defaultAnalysisModel;
+      const savedEndpoint = typeof saved === 'string' ? parseEndpointModelId(saved) : null;
       /* The refusal stands either way; its copy depends on whether the endpoint is saved. */
       if (savedEndpoint) {
-        const saved = settings.analyzerEndpoints.some((e) => e.id === savedEndpoint.endpointId);
-        throw new AnalyzerEndpointMissingError(savedEndpoint.endpointId, 'settings', saved ? 'engine-mismatch' : 'not-saved');
+        const isSaved = settings.analyzerEndpoints.some((e) => e.id === savedEndpoint.endpointId);
+        throw new AnalyzerEndpointMissingError(savedEndpoint.endpointId, 'settings', isSaved ? 'engine-mismatch' : 'not-saved');
       }
     }
     const ollamaUrl = getResolvedOllamaUrl();
@@ -154,7 +167,7 @@ export function selectAnalyzer(opts: SelectAnalyzerOptions = {}): AnalyzerSelect
         'or in server/.env for CI / power users.',
     );
   }
-  const model = opts.model ?? configValue<string>('analyzer.gemini.model');
+  const model = opts.model ?? getResolvedGeminiAnalysisModel();
   return {
     analyzer: new GeminiAnalyzer({ apiKey, model }),
     engine: 'gemini',

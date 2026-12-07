@@ -61,6 +61,7 @@ import { selectAnalysisBusyForBook } from '../store/analysis-substage-selectors'
 import { formatSubstageDetail } from '../lib/substage-progress-text';
 import { notificationsActions } from '../store/notifications-slice';
 import { rpdWarningFor } from '../lib/script-review-apply';
+import { effectiveAnalysisModel } from '../lib/models';
 import { runReviewScript, hydrateScriptReview, discardReview } from '../store/script-review-thunk';
 import type { Character, Chapter, Sentence, CharColor } from '../lib/types';
 import type { SeriesRosterEntry } from '../lib/api';
@@ -872,12 +873,11 @@ export function ManuscriptView({
      hardcoded 'gemma-4-31b-it' placeholder that shipped from fs-58 Unit-A
      overrode the local engine on every run. Declared up here (before the
      `!currentChapter` guard below) so the hook is unconditional. Optional
-     chain + '' fallthrough: the real store always hydrates a model, so ''
-     only occurs in partial-store tests. An empty model is falsy on the
-     server (`if (opts.model)` in selectAnalyzerForPhase) so it falls through
-     to the resolved default engine (→ local) — same as the main analysis
-     path — and `rpdWarningFor` treats '' as "no cap". */
-  const reviewModel = useAppSelector((s) => s.account?.defaultAnalysisModel) ?? '';
+     chain: partial-store tests omit the slice. With no model chosen none is
+     sent, and the server resolves it (#5127) — same as the main analysis
+     path. The quota warning reads the saved default in effect instead. */
+  const reviewModel = useAppSelector((s) => s.account?.defaultAnalysisModel || undefined);
+  const reviewModelInEffect = useAppSelector((s) => effectiveAnalysisModel(s.account));
 
   /* Defensive guard for the empty-chapters transient (e.g. the manuscript
      slice rehydrating after a reparse, or a stale URL pointing at a book
@@ -960,7 +960,7 @@ export function ManuscriptView({
   /* Non-excluded chapters are the ones a whole-book sweep would actually hit
      (excluded chapters never reach the analyzer). */
   const reviewableChapterCount = chapters.filter((c) => !c.excluded).length;
-  const rpdWarning = rpdWarningFor(reviewableChapterCount, reviewModel);
+  const rpdWarning = rpdWarningFor(reviewableChapterCount, reviewModelInEffect);
 
   async function startNewReview(wholeBook: boolean, explicitChapterId?: number) {
     if (!bookId) return;

@@ -372,3 +372,157 @@ describe('ModelSettingsForm — nullable sidecarUrl wire contract (#2639 task 2)
     expect(save.className).not.toMatch(/text-canvas/);
   });
 });
+
+describe('ModelSettingsForm — Automatic analysis model (#5127, plan 301 Task 3)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getSetupReadiness).mockResolvedValue(readinessWith(PASS));
+    vi.mocked(api.putUserSettings).mockImplementation(
+      async (patch) => ({ ...accountSlice.getInitialState(), ...(patch as object) }) as never,
+    );
+  });
+
+  const LAB_ENDPOINT = {
+    id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'cuda:0', concurrency: 1, requestCeilingMs: 1_800_000,
+    structuredOutput: 'schema', reasoningStyle: 'not_controllable', reasoning: 'model-default', maxOutputTokens: 0, contextTokens: 32768,
+  };
+  const LAB_CATALOG = {
+    groups: [{ kind: 'endpoint', id: 'lab', label: 'Lab', status: 'ok', models: [{ id: 'openai:lab::qwen3', label: 'qwen3', engine: 'openai', model: 'qwen3', structuredOutput: { mode: 'schema', dropped: [], label: 'schema' }, testPlan: { configured: 2, all: 3, attempts: 3 } }] }],
+  };
+
+  function renderAutomatic(account: Record<string, unknown> = {}) {
+    return renderForm({
+      hydrated: true,
+      defaultAnalysisModel: null,
+      automaticAnalysisModel: 'some:tag',
+      analysisEngine: 'local',
+      localAnalyzerModels: [{ name: 'gemma3:12b' }, { name: 'qwen3.5:4b' }],
+      analyzerEndpoints: [LAB_ENDPOINT],
+      analyzerCatalog: LAB_CATALOG,
+      ...account,
+    } as never);
+  }
+
+  const modelSelect = () => screen.getByTestId('account-default-analysis-model') as HTMLSelectElement;
+  const engineSelect = () =>
+    screen.getByRole('option', { name: 'Gemini API (direct)' }).closest('select') as HTMLSelectElement;
+  const saveButton = () => screen.getByRole('button', { name: /save changes/i });
+  const pickModel = (value: string) => fireEvent.change(modelSelect(), { target: { value } });
+  const pickEngine = (value: string) => fireEvent.change(engineSelect(), { target: { value } });
+  const changeSidecarUrl = () =>
+    fireEvent.change(screen.getByTestId('account-sidecar-url'), {
+      target: { value: 'http://localhost:9001' },
+    });
+  async function savedPatch() {
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(vi.mocked(api.putUserSettings)).toHaveBeenCalledTimes(1));
+    return vi.mocked(api.putUserSettings).mock.calls[0][0];
+  }
+
+  it('with nothing chosen the select sits on a first option reading Automatic (<model>)', () => {
+    renderAutomatic();
+    expect(modelSelect().value).toBe('');
+    expect(modelSelect().options[0].value).toBe('');
+    expect(modelSelect().options[0].textContent).toBe('Automatic (some:tag)');
+  });
+
+  it('changing another field and saving sends no defaultAnalysisModel key and no analysisEngine key', async () => {
+    renderAutomatic();
+    changeSidecarUrl();
+    const patch = await savedPatch();
+    expect(patch).toHaveProperty('sidecarUrl', 'http://localhost:9001');
+    expect(patch).not.toHaveProperty('defaultAnalysisModel');
+    expect(patch).not.toHaveProperty('analysisEngine');
+  });
+
+  it('picking a model on the saved engine sends the model and no analysisEngine key', async () => {
+    renderAutomatic();
+    pickModel('gemma3:12b');
+    const patch = await savedPatch();
+    expect(patch).toHaveProperty('defaultAnalysisModel', 'gemma3:12b');
+    expect(patch).not.toHaveProperty('analysisEngine');
+  });
+
+  it('picking a Gemini model under saved engine local sends the model and analysisEngine: gemini', async () => {
+    renderAutomatic();
+    pickModel('gemini-3.5-flash-lite');
+    const patch = await savedPatch();
+    expect(patch).toMatchObject({
+      defaultAnalysisModel: 'gemini-3.5-flash-lite',
+      analysisEngine: 'gemini',
+    });
+  });
+
+  it('changing only the engine select sends analysisEngine and no defaultAnalysisModel key', async () => {
+    renderAutomatic();
+    pickEngine('gemini');
+    const patch = await savedPatch();
+    expect(patch).toHaveProperty('analysisEngine', 'gemini');
+    expect(patch).not.toHaveProperty('defaultAnalysisModel');
+  });
+
+  it('picking Automatic over a stored model is dirty, relabels, and sends null with no analysisEngine key', async () => {
+    renderAutomatic({ defaultAnalysisModel: 'gemma3:12b' });
+    expect(saveButton().className).toMatch(/bg-transparent/);
+    pickModel('');
+    expect(saveButton().className).not.toMatch(/bg-transparent/);
+    const labelBeforeSave = screen.getByTestId('analyzer-default-model-label').textContent;
+    const patch = await savedPatch();
+    expect(patch).toHaveProperty('defaultAnalysisModel', null);
+    expect(patch).not.toHaveProperty('analysisEngine');
+    expect(labelBeforeSave).toBe('Automatic (some:tag)');
+  });
+
+  it('picking Automatic under saved engine gemini leaves the engine alone', async () => {
+    renderAutomatic({ analysisEngine: 'gemini', defaultAnalysisModel: 'gemini-3.5-flash-lite' });
+    pickModel('');
+    expect(engineSelect().value).toBe('gemini');
+    const patch = await savedPatch();
+    expect(patch).toHaveProperty('defaultAnalysisModel', null);
+    expect(patch).not.toHaveProperty('analysisEngine');
+  });
+
+  it('with null and no other change the form is not dirty', () => {
+    renderAutomatic();
+    /* A clean form keeps Save in the ghost variant. */
+    expect(saveButton().className).toMatch(/bg-transparent/);
+  });
+
+  it('an unsaved engine switch to gemini makes the option read plain Automatic', () => {
+    renderAutomatic();
+    pickEngine('gemini');
+    expect(modelSelect().options[0].textContent).toBe('Automatic');
+  });
+
+  it('under openai there is no Automatic option, Save is blocked, and an endpoint pick clears it', async () => {
+    renderAutomatic();
+    expect(screen.queryByTestId('analysis-model-required')).toBeNull();
+    pickEngine('openai');
+    expect(within(modelSelect()).queryByRole('option', { name: /^Automatic/ })).toBeNull();
+    expect(modelSelect().options[0].textContent).toBe('Choose an endpoint model');
+    expect(modelSelect().options[0].disabled).toBe(true);
+    expect(modelSelect().value).toBe('');
+    expect(screen.getByTestId('analysis-model-required').textContent).toBe(
+      'Pick an endpoint model, or change the Analyzer engine.',
+    );
+    expect(saveButton()).toBeDisabled();
+    fireEvent.click(saveButton());
+    expect(api.putUserSettings).not.toHaveBeenCalled();
+
+    pickModel('openai:lab::qwen3');
+    expect(screen.queryByTestId('analysis-model-required')).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Choose an endpoint model' })).toBeNull();
+    expect(saveButton()).toBeEnabled();
+    const patch = await savedPatch();
+    expect(patch).toMatchObject({
+      defaultAnalysisModel: 'openai:lab::qwen3',
+      analysisEngine: 'openai',
+    });
+  });
+
+  it('a chosen qwen3.5:4b under engine gemini is displayed as chosen (decision 10)', () => {
+    renderAutomatic({ analysisEngine: 'gemini', defaultAnalysisModel: 'qwen3.5:4b' });
+    expect(modelSelect().value).toBe('qwen3.5:4b');
+    expect(engineSelect().value).toBe('gemini');
+  });
+});

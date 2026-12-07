@@ -243,6 +243,69 @@ void main() {
     expect(local.single.title, 'B');
   });
 
+  test('OFFLINE: loadLocalLibrary omits a book that was indexed but never downloaded (#5348)',
+      () async {
+    final online = _FakeApi(
+      SyncManifestIndex(
+          schemaVersion: 1,
+          books: [idx('b1', 'B1'), idx('b2', 'B2')],
+          activeBookIds: ['b1', 'b2']),
+      {
+        'b1': SyncManifestBookDetail(
+            schemaVersion: 1, bookId: 'b1', updatedAt: 't',
+            chapters: [ch('b1', 'u1', 1, 'fp1|3', dur: 30)],
+            activeChapterUuids: ['u1']),
+        'b2': SyncManifestBookDetail(
+            schemaVersion: 1, bookId: 'b2', updatedAt: 't',
+            chapters: [ch('b2', 'u2', 1, 'fp2|3', dur: 30)],
+            activeChapterUuids: ['u2']),
+      },
+    );
+    final c = make(online, {'/api/books/b1/chapters/1/audio.mp3': [1, 2, 3]});
+    await c.loadIndex(); // writes a books row for BOTH b1 and b2
+    await c.downloadBook('b1'); // only b1 has audio
+
+    final local = await make(_ThrowingApi(), {}).loadLocalLibrary();
+    expect(local.map((b) => b.bookId).toList(), ['b1']);
+    expect(local.single.downloadState, BookDownloadState.downloaded);
+  });
+
+  test('OFFLINE: loadLocalLibrary omits a book whose audio was all auto-deleted (#5348)',
+      () async {
+    final api = _FakeApi(
+      SyncManifestIndex(schemaVersion: 1, books: [idx('b1', 'B')], activeBookIds: ['b1']),
+      {
+        'b1': SyncManifestBookDetail(
+          schemaVersion: 1, bookId: 'b1', updatedAt: 't',
+          chapters: [ch('b1', 'u1', 1, 'fp1|3'), ch('b1', 'u2', 2, 'fp2|2')],
+          activeChapterUuids: ['u1', 'u2'],
+        ),
+      },
+    );
+    final c = make(api, {
+      '/api/books/b1/chapters/1/audio.mp3': [1, 2, 3],
+      '/api/books/b1/chapters/2/audio.mp3': [4, 5],
+    });
+    await c.downloadBook('b1');
+    expect((await make(_ThrowingApi(), {}).loadLocalLibrary()).single.bookId, 'b1');
+
+    // Finish the book, then auto-delete through the real eviction path.
+    await lib.markBookFinished('b1');
+    await lib.applyEviction(planStorageEviction(
+      books: await lib.bookUsages(),
+      capBytes: 1 << 30,
+      autoDeleteFinished: true,
+      keepRecentBooks: 1,
+      protectedBookIds: const {},
+    ));
+    // Rows remain with empty fingerprints, no audio left.
+    expect(await lib.chapterFingerprints('b1'), {'u1': '', 'u2': ''});
+
+    expect(await make(_ThrowingApi(), {}).loadLocalLibrary(), isEmpty);
+    expect((await c.loadLibrary()).single.downloadState,
+        BookDownloadState.notDownloaded);
+  });
+
   test('loadLibrary reports a book whose audio was all auto-deleted as notDownloaded',
       () async {
     final api = _FakeApi(

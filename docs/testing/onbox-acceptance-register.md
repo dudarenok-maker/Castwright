@@ -59,7 +59,7 @@ A row another lane published to the live view has to be carried by every later p
 | Group | Setup | Rows |
 |---|---|---|
 | **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 48 |
-| **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
+| **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 19 |
@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**75 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**76 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -923,7 +923,7 @@ The sidecar now records a Whisper model that fails to load, answers `/transcribe
 
 ## Group B — local Ollama analyzer only
 
-<!-- next-id: B111 -->
+<!-- next-id: B112 -->
 
 A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a CPU-only sub-case, the only check here that wants the analyzer off the GPU.
 
@@ -1006,6 +1006,25 @@ Recovery (mid-paragraph turn recovery in the structure engine) is on by default 
 **Setup:** A local Ollama analyzer on the owner's default analysis model (passed to the runner as `--model` and recorded), `analyzer.structure.enabled = true`, `allowCloudFallback: false`, no TTS, the owner's library (Calibre and the workspace) on the box. Record the build the run used. No re-imports: the tools write only their reports, captures and text dumps, to a scratch directory outside the workspace, and read the workspace without the scan's self-heal (the runner turns VRAM telemetry off; the stage runner's git-ignored `server/handoff/{inbox,outbox}/ab-*` files are the one other write). Every re-capture uses the same model and the owner's saved analyzer settings as the first capture; the runner refuses another `--model` or a change to the effective value of any `analyzer.*` registry key, the reasoning level, the request payload (recorded as a digest) or the effective stage-2 chunk budget, naming the differing keys. Wall-clock: none for step 1; step 2 is about 1.1 to 2.8 hours per capture round with no swap, about 1.6 to 3.9 hours with the likely first swap (ch7), about 5.3 hours at worst (ch7 and ch1) and about 10.6 hours at worst with the one re-roll (estimated on the 2026-09-05 model). The hand-check needs a person.
 
 **Criteria:** Run sheet [`paragraph-degradation-onbox-acceptance.md`](paragraph-degradation-onbox-acceptance.md) §1 (scan), §2 (capture, measurement, blind hand-check, verdict) and §3 (closing the row); issue [#2254](https://github.com/dudarenok-maker/Castwright/issues/2254).
+
+---
+
+### B111 · The env and Advanced Settings analysis models reach a real run when nothing is chosen ([#5127](https://github.com/dudarenok-maker/Castwright/issues/5127), plan [301](../features/301-analysis-model-precedence.md)) · **local Ollama analyzer, three models on the box; no TTS; a Gemini key for criterion 6 only**
+
+With nothing chosen in the Account view, the analysing view must warm the model the server will actually run, and the run must use it. After this change the browser's expected model for such a run is the server's `automaticAnalysisModel`, while the model actually run is resolved by the server when the request arrives. Unit tests pin each half against mocks; only a real Ollama daemon can show that the Start gate warms the same model the run then uses (the gate reads `/api/ps`, and `/api/chat` must accept the tagless name). Two log lines look alike and only one is evidence: `[analysis] request received … model=…` is printed for every POST, including the stream middleware's body-less subscribe POST, so it prints `(saved/default)` on every run and rejoin whatever the browser did; `[analysis] start manuscript=… engine=… model=…` names the selection the run actually uses. Use the `start` line.
+
+**Owed:**
+
+- 1. `OLLAMA_MODEL=X` in `server/.env`, the Analysis model picker on Automatic. The picker reads `Automatic (X)`. On the analysing view of any small book the analyzer pill warms X and Start becomes enabled. With the browser's network panel open, click Start: the POST that the click itself sends has no `model` key in its JSON body (ignore the later body-less subscribe POST). The server log's `[analysis] start manuscript=…` line names `model="X"`, the phase chip names X after the first phase event, and `ollama ps` lists X. It fails if the Start POST carries a `model`, or if the `start` line names any other model. Do not use the `request received` line as evidence.
+- 2. Remove `OLLAMA_MODEL`, restart, set Advanced Settings → "Ollama model" to X and save. Without reloading the page, open the analysing view: the pill warms X, and a run's `start` line names X.
+- 3. With `OLLAMA_MODEL=X` back, pick "Qwen3.5 4B" in the picker and save. The Start POST carries `"model":"qwen3.5:4b"` and the `start` line names `qwen3.5:4b`.
+- 4. Choose Automatic again and save. The Start POST carries no `model` and the `start` line names X.
+- 5. Set `OLLAMA_MODEL=B` (the bare name) and restart. `ollama list` shows `B:latest`; note what `ollama ps` shows once it is loaded. The picker reads `Automatic (B:latest)`; the analysing view warms it, Start becomes enabled and the run completes its first phase (this is the check that `/api/chat` accepts `B:latest` and that `/api/ps` names the model in a form the gate matches). Repeat with `OLLAMA_MODEL=library/B`: the picker still reads `Automatic (B:latest)` and the run starts the same way. Advanced Settings → "Ollama model" shows whatever was typed there, unchanged.
+- 6. With a Gemini key, drive each check from a request that carries no `model`, because only then does the server resolve the model itself. Script review (`manuscript.tsx`) and the analysing view send the saved pick as a `model`, so they cannot show it. Use the Generate view: un-exclude a chapter that is excluded (`runAnalysisForChapters` sends no `model`; confirm in the network panel that the POST to `/analysis/chapters` has no `model` key). That route logs `[analysis-subset] start manuscript=… engine=… model=…`; read that line, not `request received`. (a) Set the Analyzer engine to Gemini with the picker on Automatic and save. The picker names the `GEMINI_MODEL` model, and the `start` line names it with `engine=gemini`. (b) Pick a different Gemini model and save, then un-exclude another chapter: the `start` line names the picked Gemini model with `engine=gemini`. (c) In Model Manager pick "Qwen3.5 4B": that flips the form's engine to Local, so set the engine back to Gemini before saving. Save, then un-exclude another chapter: the `start` line says `engine=local model="qwen3.5:4b"` and nothing is sent to Gemini. It fails if the POST carries a `model`, or a `start` line names anything else.
+
+**Setup:** A box with Ollama running and three models: `qwen3.5:4b`, one other tagged model (X above), and one created or pulled under a bare name (B above, so Ollama lists it as `B:latest`). No TTS sidecar. A Gemini key for criterion 6 only. Record the build the run used and the `server/.env` values for each step. About an hour.
+
+**Criteria:** This row. There is no per-feature run sheet; plan [301](../features/301-analysis-model-precedence.md) (Task 9) is the design of record. Clears when each criterion is recorded with the Start POST body, the `start` log line and the `ollama ps` output it produced.
 
 ---
 
@@ -1311,7 +1330,7 @@ Every companion token is now `scope: 'companion'` and reaches nine method+path p
 
 **Owed:**
 
-- **Stream an undownloaded chapter** over LAN (row 5). It plays. Run 2026-12-04: **FAIL** ([#5110](https://github.com/dudarenok-maker/Castwright/issues/5110)), the app has no reachable "Stream over LAN" setting.
+- **Stream an undownloaded chapter** over LAN (row 5). It plays. To get one, switch on Stream over LAN (Settings, Sync & downloads) and tap a "Not downloaded" book: it opens into the player and streams ([#5325](https://github.com/dudarenok-maker/Castwright/issues/5325)); a downloaded book with one chapter file removed by hand, the 2026-12-04 control, also works. Run 2026-12-04: **FAIL** ([#5110](https://github.com/dudarenok-maker/Castwright/issues/5110)), the app has no reachable "Stream over LAN" setting.
 - **Position and status round-trip.** The listening position round-trips to the desktop Listen view (rows 6 and 7), the session's listening time shows on the desktop (row 8, `PUT listen-stats`; a miss is silent, so this is its only positive check), and finishing a book updates its shelf status (row 9). Run 2026-12-04: **FAIL** ([#5109](https://github.com/dudarenok-maker/Castwright/issues/5109)), nothing syncs while any book has no desktop `listen-progress` record.
 - **Re-pair once.** The library, stream, waveform and position-and-status checks above work again after one re-pair, not a loop. Run 2026-12-04: **FAIL**, one re-pair held with no loop, but its stream and round-trip checks fail for [#5110](https://github.com/dudarenok-maker/Castwright/issues/5110) and [#5109](https://github.com/dudarenok-maker/Castwright/issues/5109).
 
