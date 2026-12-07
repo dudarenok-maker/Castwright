@@ -4704,7 +4704,9 @@ function liveBookDir(job: AnalysisJob): string | null {
    second one.
    #5197 (owner ruling 2026-12-07) - a run never proceeds on a snapshot it could not read: a state.json read that threw,
    an edits read that failed for any reason but absence, or an overlay that did not land because of a file fault, refuses
-   the run (`SavedEditsUnreadableError`) before any chapter runs, whichever job it is. Without that, the overlay would be
+   the run before any chapter runs, whichever job it is (a fault a retry can clear is `SavedEditsUnreadableError`; a
+   permanent fs fault or a non-fs error is rethrown). Start fresh (`skip`) is the exception: it has already deleted the
+   edits, so a thrown state.json read is not refused and the snapshot is empty. Without that, the overlay would be
    skipped as "no edits" and the persist would revert the user's post-Confirm edits on every chapter the run replays
    (#5232), or drop a skipped chapter's saved sentences. An ABSENT state.json or edits file is not a fault, and a corrupt
    edits file keeps its handling (the persist refuses it). */
@@ -6467,9 +6469,9 @@ async function runMainAnalyzerJobBody(
        manuscript whose edits are not keyed to an older chapter list (`sentencesPredateChapters`,
        whose marker the persist below clears once the edits land). A corrupt file reads as none
        here: the terminal persist refuses the run on it, so no saved sentence is dropped. An
-       UNREADABLE file, or a state.json read that threw, never gets this far: the run is refused
-       at its start (`copySavedEditsIntoCache`, `SavedEditsUnreadableError`), so the snapshot is
-       always one that was read. The edits are the ones `copySavedEditsIntoCache` just read. */
+       UNREADABLE file, or a state.json read that threw, never gets this far except under Start
+       fresh (`skip`): every other run is refused at its start (`copySavedEditsIntoCache`), and
+       Start fresh has deleted the edits, so its empty snapshot is what a clean read gives. The edits are the ones `copySavedEditsIntoCache` just read. */
     const savedEditsRead = savedEditsLoad.edits;
     const savedEditSentences = (savedEditsRead?.kind === 'ok' ? sentencesOf(savedEditsRead.value) : []) as SentenceOutput[];
 
@@ -8460,7 +8462,8 @@ async function runMainAnalyzerJobBody(
       /* Any other skipped chapter keeps the sentences manuscript-edits.json already holds for
          it (owner decision 2026-12-06), as read at run start: the failure copy says nothing
          of the chapter was changed, and the persist rewrites the file from this result. A
-         snapshot that could not be read never reaches here: the run was refused at its start. */
+         snapshot that could not be read reaches here only under Start fresh (`skip`), where the edits were
+         deleted and it is empty; every other run was refused at its start. */
       const saved = savedEditSentences.filter((s) => s.chapterId === chapterId);
       if (saved.length > 0) sentencesByChapter.set(chapterId, saved);
     }
