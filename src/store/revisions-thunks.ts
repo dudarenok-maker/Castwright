@@ -76,8 +76,8 @@ function runOp(bookId: string, revisionId: string, chapterId: number, call: () =
           const preview = getState().ui.previewRegen;
           /* #5400 — cancel the preview only when the failed entry is the preview's own; a foreign entry
              for the same chapter vanishing must not (same rule as revision-player-middleware). A preview
-             still rendering (no `completed`) has recorded no entry, so none is its own. */
-          if (preview?.completed && isPreviewEntry(preview, bookId, { id: revisionId, chapterId })) {
+             still rendering (no `completed`) has recorded no entry, so none is its own (isPreviewEntry). */
+          if (isPreviewEntry(preview, bookId, { id: revisionId, chapterId })) {
             dispatch(uiActions.setPreviewRegen(null));
           }
           toast('warn', REVISION_COPY.gone, 'gone');

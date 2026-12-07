@@ -3407,7 +3407,7 @@ describe('Layout — A/B player routing (plan 286)', () => {
     const store = await mounted([entry('r-a', 3, 'Ay change')]);
     act(() => {
       store.dispatch(castActions.hydrateCharacters([{ id: 'eliza', name: 'Eliza', role: '', color: 'narrator' } as never]));
-      store.dispatch(uiActions.setPreviewRegen({ bookId: 'b1', characterId: 'eliza', previewChapterId: 3, remainingChapterIds: [], reason: 'voice', note: '' }));
+      store.dispatch(uiActions.setPreviewRegen({ bookId: 'b1', characterId: 'eliza', previewChapterId: 3, remainingChapterIds: [], reason: 'voice', note: '', completed: { reviewOutcome: 'recorded', stubFallback: false } }));
       store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r-a', chapterId: 3 }));
     });
     acceptRevisionMock.mockRejectedValueOnce(new RevisionOpFailure('gone', 409, 'revision_gone', S([], 2)));
@@ -3421,7 +3421,7 @@ describe('Layout — A/B player routing (plan 286)', () => {
     const store = await mounted([entry('r-a', 3, 'Ay change')]);
     act(() => {
       store.dispatch(castActions.hydrateCharacters([{ id: 'eliza', name: 'Eliza', role: '', color: 'narrator' } as never]));
-      store.dispatch(uiActions.setPreviewRegen({ bookId: 'b1', characterId: 'eliza', previewChapterId: 3, remainingChapterIds: [], reason: 'voice', note: '' }));
+      store.dispatch(uiActions.setPreviewRegen({ bookId: 'b1', characterId: 'eliza', previewChapterId: 3, remainingChapterIds: [], reason: 'voice', note: '', completed: { reviewOutcome: 'recorded', stubFallback: false } }));
       store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r-a', chapterId: 3 }));
     });
     fireEvent.click(await screen.findByRole('button', { name: /Approve.*regenerate the rest/i }));
@@ -3452,7 +3452,8 @@ describe('Layout — A/B player routing (plan 286)', () => {
     act(() => {
       store.dispatch(castActions.hydrateCharacters([{ id: 'eliza', name: 'Eliza', role: '', color: 'narrator' } as never]));
       store.dispatch(uiActions.setPreviewRegen({ bookId: 'b1', characterId: 'eliza', previewChapterId: 3, remainingChapterIds: [], reason: 'voice', note: '',
-        stub: entry('revision:3:eliza', 3, 'Eliza voice change', { hasPreviousAudio: false }) }));
+        stub: entry('revision:3:eliza', 3, 'Eliza voice change', { hasPreviousAudio: false }),
+        completed: { reviewOutcome: 'none', stubFallback: true } }));
       store.dispatch(uiActions.setOpenRevision({ kind: 'preview-stub' }));
     });
     fireEvent.click(await screen.findByRole('button', { name: /Approve.*regenerate the rest/i }));
@@ -3465,7 +3466,8 @@ describe('Layout — A/B player routing (plan 286)', () => {
     const store = await mounted([]);
     act(() => {
       store.dispatch(uiActions.setPreviewRegen({ bookId: 'b1', characterId: 'eliza', previewChapterId: 3, remainingChapterIds: [], reason: 'voice', note: '',
-        stub: entry('revision:3:eliza', 3, 'Eliza voice change', { hasPreviousAudio: true }) }));
+        stub: entry('revision:3:eliza', 3, 'Eliza voice change', { hasPreviousAudio: true }),
+        completed: { reviewOutcome: 'none', stubFallback: true } }));
       store.dispatch(uiActions.setOpenRevision({ kind: 'preview-stub' }));
     });
     fireEvent.click(await screen.findByRole('button', { name: /Reject.*re-adjust/i }));
@@ -3525,7 +3527,7 @@ describe('Layout — A/B player routing (plan 286)', () => {
     const store = await mounted([entry('r-old', 2, 'Old fix-audio take'), entry('r-prev', 5, 'Preview take')]);
     act(() => {
       store.dispatch(castActions.hydrateCharacters([{ id: 'eliza', name: 'Eliza', role: '', color: 'narrator' } as never]));
-      store.dispatch(uiActions.setPreviewRegen({ bookId: 'b1', characterId: 'eliza', previewChapterId: 5, remainingChapterIds: [], reason: 'voice', note: '' }));
+      store.dispatch(uiActions.setPreviewRegen({ bookId: 'b1', characterId: 'eliza', previewChapterId: 5, remainingChapterIds: [], reason: 'voice', note: '', completed: { reviewOutcome: 'recorded', stubFallback: false } }));
     });
     await openFromStatus(store);
     expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'r-prev', chapterId: 5 });
@@ -3599,6 +3601,40 @@ describe('Layout — A/B player routing (plan 286)', () => {
       await waitFor(() => expect(acceptRevisionMock).toHaveBeenCalledTimes(1));
       await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
       expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4] });
+    });
+    describe('ruling (a) — a preview still rendering (no `completed`) owns no entry of its chapter', () => {
+      const rendering = {
+        bookId: 'b1', characterId: 'eliza', previewChapterId: 3, remainingChapterIds: [4, 5], reason: 'voice' as const, note: '',
+      };
+      async function withOlderEntry() {
+        const store = await mounted([entry('r-old3', 3, 'Older undecided take')]);
+        act(() => {
+          store.dispatch(castActions.hydrateCharacters([{ id: 'eliza', name: 'Eliza', role: '', color: 'narrator' } as never]));
+          store.dispatch(uiActions.setPreviewRegen(rendering));
+        });
+        await openFromStatus(store);
+        expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'r-old3', chapterId: 3 });
+        await screen.findByTestId('revision-diff-player');
+        expect(screen.queryByRole('button', { name: /Approve.*regenerate the rest/i })).toBeNull();
+        return store;
+      }
+      it('Approve of an older entry opened from the pill fans nothing out and keeps the preview', async () => {
+        acceptRevisionMock.mockResolvedValueOnce(S([], 2));
+        const store = await withOlderEntry();
+        fireEvent.click(screen.getByRole('button', { name: /Commit selection/i }));
+        await waitFor(() => expect(acceptRevisionMock).toHaveBeenCalledTimes(1));
+        await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+        expect(store.getState().changeLog.events.some((e) => e.type === 'regenerate')).toBe(false);
+        expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4, 5] });
+      });
+      it('Reject of an older entry opened from the pill keeps the preview', async () => {
+        rejectRevisionMock.mockResolvedValueOnce(S([], 2));
+        const store = await withOlderEntry();
+        fireEvent.click(screen.getByRole('button', { name: /Reject draft/i }));
+        await waitFor(() => expect(rejectRevisionMock).toHaveBeenCalledTimes(1));
+        await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+        expect(store.getState().ui.previewRegen).toMatchObject({ previewChapterId: 3, remainingChapterIds: [4, 5] });
+      });
     });
     it('the owed entry itself is the preview: the pill opens it, Approve fans out', async () => {
       acceptRevisionMock.mockResolvedValueOnce(S([], 2));

@@ -3,6 +3,7 @@ import { isPreviewEntry } from './preview-entry';
 import type { PreviewRegenCtx } from './ui-slice';
 
 const base: PreviewRegenCtx = { bookId: 'A', characterId: 'c', previewChapterId: 3, remainingChapterIds: [4], reason: '', note: '' };
+const recorded: PreviewRegenCtx = { ...base, completed: { reviewOutcome: 'recorded', stubFallback: false } };
 const owing = (owedEntryId: string): PreviewRegenCtx => ({
   ...base,
   completed: { reviewOutcome: 'recorded', stubFallback: false, owedEntryId },
@@ -18,8 +19,12 @@ describe('isPreviewEntry (#5034 / #5400)', () => {
   it('another chapter → false', () => {
     expect(isPreviewEntry(base, 'A', { id: 'r1', chapterId: 4 })).toBe(false);
   });
-  it('no owedEntryId + same book and chapter → true (OD30 chapter match)', () => {
-    expect(isPreviewEntry(base, 'A', { id: 'r1', chapterId: 3 })).toBe(true);
+  it('completed with no owedEntryId + same book and chapter → true (OD30 chapter match)', () => {
+    expect(isPreviewEntry(recorded, 'A', { id: 'r1', chapterId: 3 })).toBe(true);
+  });
+  it('ruling (a) — a preview that has not completed owns no entry of its chapter', () => {
+    expect(isPreviewEntry(base, 'A', { id: 'r1', chapterId: 3 })).toBe(false);
+    expect(isPreviewEntry({ ...base, remainingChapterIds: [4, 5] }, 'A', { id: 'revision:3:old', chapterId: 3 })).toBe(false);
   });
   it('with owedEntryId → true only for that id', () => {
     expect(isPreviewEntry(owing('rOwed'), 'A', { id: 'rOwed', chapterId: 3 })).toBe(true);

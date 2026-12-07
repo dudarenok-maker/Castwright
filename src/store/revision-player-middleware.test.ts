@@ -220,7 +220,7 @@ describe('revisionPlayerMiddleware (plan 286)', () => {
   it('OD30 — a stub opened while the cache already holds an entry for its chapter opens that entry instead, in the same dispatch', () => {
     const store = makeStore();
     store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r1', 3], ['r2', 5], ['r9', 7]]), drift: [] }));
-    store.dispatch(uiActions.setPreviewRegen(preview(7)));
+    store.dispatch(uiActions.setPreviewRegen({ ...preview(7), completed: { reviewOutcome: 'recorded', stubFallback: true } }));
     store.dispatch(uiActions.openPreviewStub({ id: 'revision:7:c', chapterId: 7, characterId: 'c', segments: [] }));
     expect(store.getState().ui.openRevision).toEqual({ kind: 'server', revisionId: 'r9', chapterId: 7 });
     expect(store.getState().ui.previewRegen?.previewChapterId).toBe(7); // preview mode: Approve still fans out (Task 22)
