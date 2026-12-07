@@ -9831,6 +9831,11 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
     const g = globalThis as Record<string, unknown>;
     delete g.__analyzer_device_test_phase1_selection;
     delete g.__analysis_test_state_write_throws;
+    delete g.__analysis_test_state_read_throws;
+    delete g.__analysis_test_state_read_code;
+    delete g.__analysis_test_overlay_edits_read_throws;
+    delete g.__analysis_test_overlay_write_throws;
+    delete g.__analysis_test_edits_unreadable;
     delete g.__p286_save_hook;
     await settleDetachedWrites();
     for (const b of made.splice(0)) {
@@ -10272,6 +10277,22 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
           }
         }, 60_000);
       }
+
+      /* #5197 pass 5 - Start fresh has deleted the edits and has nothing to protect: a state.json
+         read fault there does not refuse the run (and never says the saved edits were "not changed"). */
+      it('Start fresh is not refused by a thrown state.json read', async () => {
+        const book = seed({});
+        (globalThis as Record<string, unknown>).__analysis_test_state_read_throws = 1;
+        try {
+          const r = await run(book, {
+            fresh: true,
+            stage2: async (id) => ({ sentences: takeOf(id, WORDED[id]) }),
+          });
+          expect(endings(r.events)).toEqual(['result']);
+        } finally {
+          delete (globalThis as Record<string, unknown>).__analysis_test_state_read_throws;
+        }
+      }, 60_000);
 
       it('control: with no edits file at all the run goes ahead (an absent file is not a fault)', async () => {
         const book = makeBook('ungrounded-absent', threeChapters());

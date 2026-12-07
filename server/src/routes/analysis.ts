@@ -4729,6 +4729,8 @@ async function copySavedEditsIntoCache(
   const loadState = loadDir
     ? await readStateJsonWithRecovery(stateJsonPath(loadDir)).catch((e) => {
         console.error(`${logPrefix} state.json read failed at run start`, e);
+        /* Start fresh (`skip`) has deleted the edits and has nothing to protect: not a refusal. */
+        if (skip) return null;
         throw retryableFault(e) ? new SavedEditsUnreadableError() : e;
       })
     : null;
