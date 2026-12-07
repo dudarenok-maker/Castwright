@@ -8112,6 +8112,21 @@ async function mockUpgradeState(): Promise<UpgradeStatePayload> {
   return { phase: 'idle', busy: false };
 }
 
+/* #5127 — the mock's answer for what a null defaultAnalysisModel resolves to; openai has none.
+   It does not follow a mock config override. */
+const MOCK_AUTOMATIC_ANALYSIS_MODEL: Partial<Record<UserSettings['analysisEngine'], string>> = {
+  local: 'qwen3.5:4b',
+  gemini: 'gemini-3.5-flash-lite',
+};
+
+/** A copy of the mock settings as the server would answer: automaticAnalysisModel is computed from
+    the stored engine at read time, and the key is absent where that engine has none. */
+function mockSettingsResponse(): UserSettings {
+  const { automaticAnalysisModel: _stale, ...stored } = MOCK_USER_SETTINGS;
+  const automatic = MOCK_AUTOMATIC_ANALYSIS_MODEL[stored.analysisEngine];
+  return automatic ? { ...stored, automaticAnalysisModel: automatic } : stored;
+}
+
 async function mockGetUserSettings(): Promise<UserSettings> {
   await wait(50);
   /* #3084 P31 e2e — a one-shot seed of dropped endpoint entries, consumed on the first settings
@@ -8122,7 +8137,7 @@ async function mockGetUserSettings(): Promise<UserSettings> {
     (MOCK_USER_SETTINGS as { droppedEndpointEntries: UserSettings['droppedEndpointEntries'] }).droppedEndpointEntries = seededDrops;
     delete (globalThis as { __SEED_DROPPED_ENDPOINT_ENTRIES__?: unknown }).__SEED_DROPPED_ENDPOINT_ENTRIES__;
   }
-  return { ...MOCK_USER_SETTINGS };
+  return mockSettingsResponse();
 }
 
 /* Plan 79 — write-probe for the sync-folder Test button. Mock pretends
@@ -8166,7 +8181,7 @@ async function mockPutGeminiKey(key: string | null): Promise<UserSettings> {
     apiKeyStatus: key && key.trim().length > 0 ? 'set' : 'unset',
   };
   Object.assign(MOCK_USER_SETTINGS, next);
-  return { ...MOCK_USER_SETTINGS };
+  return mockSettingsResponse();
 }
 
 /* #3141 step 2 — ollamaUrl and the three analyzer-phase fields moved to
@@ -8301,10 +8316,28 @@ async function mockPutUserSettings(patch: UserSettingsPatch): Promise<UserSettin
       throw new Error(`User settings save failed (400): ${JSON.stringify({ error: 'Invalid user settings.', issues })}`);
     }
   }
+  /* #5127 — a custom endpoint engine has no automatic model, so a save that touches the engine or
+     the model must not leave openai with none. */
+  if (patch.analysisEngine !== undefined || patch.defaultAnalysisModel !== undefined) {
+    const engine = patch.analysisEngine ?? MOCK_USER_SETTINGS.analysisEngine;
+    const model =
+      patch.defaultAnalysisModel !== undefined
+        ? patch.defaultAnalysisModel
+        : MOCK_USER_SETTINGS.defaultAnalysisModel;
+    if (engine === 'openai' && model === null) {
+      throw new Error(
+        `User settings save failed (400): ${JSON.stringify({
+          error: 'Invalid user settings.',
+          issues: [{ path: ['defaultAnalysisModel'], message: 'Automatic is not available for the OpenAI-compatible engine. Pick an endpoint model.' }],
+        })}`,
+      );
+    }
+  }
   /* Strip read-only fields a misbehaving caller might submit so the mock
      path enforces the same invariant as the server. */
   const {
     displayName,
+    analysisEngine,
     defaultAnalysisModel,
     defaultTtsEngine,
     defaultTtsModelKey,
@@ -8322,6 +8355,7 @@ async function mockPutUserSettings(patch: UserSettingsPatch): Promise<UserSettin
     Object.fromEntries(
       Object.entries({
         displayName,
+        analysisEngine,
         defaultAnalysisModel,
         defaultTtsEngine,
         defaultTtsModelKey,
@@ -8356,7 +8390,7 @@ async function mockPutUserSettings(patch: UserSettingsPatch): Promise<UserSettin
   if (patchRecord.configOverrides && typeof patchRecord.configOverrides === 'object') {
     (MOCK_USER_SETTINGS as Record<string, unknown>).configOverrides = patchRecord.configOverrides;
   }
-  return { ...MOCK_USER_SETTINGS };
+  return mockSettingsResponse();
 }
 
 /* #3084 — mock analyzer endpoints. Mirrors the server's defaults and refusals
@@ -8439,7 +8473,7 @@ function mockSettingsWithEndpoints(endpoints: AnalyzerEndpoint[]): UserSettings 
     }),
   );
   Object.assign(MOCK_USER_SETTINGS, { analyzerEndpoints: endpoints, analyzerEndpointKeyStatus: status });
-  return { ...MOCK_USER_SETTINGS };
+  return mockSettingsResponse();
 }
 
 const mockEndpoints = () => MOCK_USER_SETTINGS.analyzerEndpoints ?? [];

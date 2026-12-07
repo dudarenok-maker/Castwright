@@ -7,10 +7,14 @@
    stored reasoning level the rules no longer offer for the model, or one this version does not
    know (P17, N10), before the run's first call. Each target is checked as
    the engine selection will build, so the check never passes a run selection then refuses. */
-import { configValue } from '../config/resolver.js';
 import { getResolvedAnalysisEngine, type UserSettings } from '../workspace/user-settings.js';
 /* #3192 moved both resolvers into this leaf: env → Advanced Settings override → default. */
-import { getResolvedOllamaModel, getResolvedOllamaUrl } from '../config/ollama-resolved.js';
+import {
+  chosenLocalModelUnderGemini,
+  getResolvedGeminiAnalysisModel,
+  getResolvedOllamaModel,
+  getResolvedOllamaUrl,
+} from '../config/ollama-resolved.js';
 import { inferEngineFromModelId, type AnalysisEngine } from './model-id.js';
 /* #3084 P30 — the per-target checks live in capabilities.ts, shared with a fallback target's first call. */
 import { assertAnalyzerTargetUsable } from './capabilities.js';
@@ -26,8 +30,9 @@ export interface PreflightTarget {
 }
 
 function engineDefaultModelId(engine: AnalysisEngine, settings: UserSettings): string {
-  if (engine === 'openai') return settings.defaultAnalysisModel;
-  if (engine === 'gemini') return configValue<string>('analyzer.gemini.model');
+  /* Nothing chosen: an empty id, never a throw (the analysis routes' refusal path is later). */
+  if (engine === 'openai') return settings.defaultAnalysisModel ?? '';
+  if (engine === 'gemini') return getResolvedGeminiAnalysisModel();
   return getResolvedOllamaModel();
 }
 
@@ -46,6 +51,8 @@ export function preflightTargets(
   return phases.map((phase) => {
     const resolved = resolvePhaseModelSelection({ phase, model: requestedModel, phaseModel: requestedPhaseModels[phase] });
     if (resolved.modelId === null) {
+      const localPick = chosenLocalModelUnderGemini();
+      if (localPick) return { modelId: localPick, source: 'settings', engine: 'local' };
       const engine = getResolvedAnalysisEngine();
       return { modelId: engineDefaultModelId(engine, settings), source: 'settings', engine };
     }

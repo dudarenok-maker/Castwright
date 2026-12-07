@@ -174,6 +174,21 @@ describe('PUT /api/config', () => {
     expect(res.status).toBe(400);
   });
 
+  /* #5127, plan 301 Task 5 — the canonical Ollama name is applied where the model is resolved
+     for use; the Advanced Settings field keeps showing what was typed. */
+  it('reports a tagless analyzer.ollama.model override exactly as typed', async () => {
+    vi.stubEnv('OLLAMA_MODEL', undefined);
+    try {
+      const put = await request(app).put('/api/config').send({ 'analyzer.ollama.model': 'llama2' });
+      expect(put.status).toBe(200);
+      expect(put.body.values['analyzer.ollama.model'].effective).toBe('llama2');
+      const res = await request(app).get('/api/config');
+      expect(res.body.values['analyzer.ollama.model'].effective).toBe('llama2');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('PUT applies and reflects override in values', async () => {
     const res = await request(app).put('/api/config').send({ 'analyzer.stage2.minCoverage': 0.5 });
     expect(res.status).toBe(200);

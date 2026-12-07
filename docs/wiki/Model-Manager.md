@@ -57,7 +57,7 @@ models (Ollama)**, and **Speech recognition (ASR)**. Each row shows:
 
 | Knob | What it does | Default | Range |
 |---|---|---|---|
-| Analysis model | Model used to analyze new books | `account.defaultAnalysisModel` | curated list ∪ live Ollama tags |
+| Analysis model | Model used to analyze new books | Automatic (`account.defaultAnalysisModel` is unset): `OLLAMA_MODEL` or `GEMINI_MODEL` for the saved engine, else the Advanced Settings model, else the shipped default; the picker shows which. Not offered for the OpenAI-compatible engine | Automatic ∪ curated list ∪ live Ollama tags |
 | Voice engine | Default TTS engine for new books | `account.defaultTtsEngine` | Kokoro / Qwen3-TTS / Coqui |
 | Voice model | Default voice model, scoped to chosen engine | resolved `defaultTtsModelKey` | engine-dependent |
 

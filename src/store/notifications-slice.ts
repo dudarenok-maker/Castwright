@@ -40,7 +40,7 @@ export interface RetryReview {
   bookId: string;
   wholeBook: boolean;
   chapterId?: number;
-  model: string;
+  model?: string;
 }
 
 export interface Toast {

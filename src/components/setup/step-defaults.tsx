@@ -5,7 +5,11 @@
 
 import { useEffect, useState } from 'react';
 import { TTS_ENGINES, type TtsEngineId } from '../../lib/tts-models';
-import { buildAnalyzerPickerGroups, engineForModelId } from '../../lib/models';
+import {
+  automaticOptionLabel,
+  buildAnalyzerPickerGroups,
+  engineForModelId,
+} from '../../lib/models';
 import type { TtsModelKey } from '../../lib/types';
 import type { ThemePreference } from '../../lib/use-theme';
 import { useAppDispatch, useAppSelector } from '../../store';
@@ -35,7 +39,7 @@ export function StepDefaults({ readiness: _readiness }: Props) {
   const effectiveTtsModelKey = account.resolvedTtsModelKey ?? account.defaultTtsModelKey;
   const [engine, setEngine] = useState<TtsEngineId>(account.defaultTtsEngine);
   const [ttsModel, setTtsModel] = useState<TtsModelKey>(effectiveTtsModelKey);
-  const [analysisModel, setAnalysisModel] = useState<string>(account.defaultAnalysisModel);
+  const [analysisModel, setAnalysisModel] = useState<string>(account.defaultAnalysisModel ?? '');
   const [theme, setTheme] = useState<ThemePreference>(account.defaultThemePreference ?? 'system');
 
   /* Dynamic curated ∪ live-Ollama-tag union for the analysis-model picker, so a
@@ -49,11 +53,17 @@ export function StepDefaults({ readiness: _readiness }: Props) {
   useEffect(() => {
     void dispatch(fetchAnalyzerModels());
   }, [dispatch]);
+  /* #5127 — '' is "not chosen"; null here means the saved engine offers no Automatic. */
+  const automaticLabel = automaticOptionLabel(
+    account.analysisEngine,
+    account,
+    account.analyzerCatalog,
+  );
 
   useEffect(() => {
     setEngine(account.defaultTtsEngine);
     setTtsModel(account.resolvedTtsModelKey ?? account.defaultTtsModelKey);
-    setAnalysisModel(account.defaultAnalysisModel);
+    setAnalysisModel(account.defaultAnalysisModel ?? '');
     setTheme(account.defaultThemePreference ?? 'system');
   }, [
     account.hydrated,
@@ -93,11 +103,16 @@ export function StepDefaults({ readiness: _readiness }: Props) {
   };
 
   const handleAnalysisModelChange = (next: string) => {
+    setAnalysisModel(next);
+    /* #5127 — Automatic names no model, so it clears the choice and leaves the engine alone. */
+    if (!next) {
+      void dispatch(saveAccountSettings({ defaultAnalysisModel: null }));
+      return;
+    }
     // Auto-derive the engine from the shared id grammar — matches
     // engineForModelId in model-id.ts (the server's inferEngineFromModelId).
     // This is what routes generation.
     const engine = engineForModelId(next);
-    setAnalysisModel(next);
     void dispatch(
       saveAccountSettings({
         defaultAnalysisModel: next,
@@ -172,6 +187,15 @@ export function StepDefaults({ readiness: _readiness }: Props) {
             onChange={(e) => handleAnalysisModelChange(e.target.value)}
             className={SELECT_CLS}
           >
+            {automaticLabel !== null ? (
+              <option value="">{automaticLabel}</option>
+            ) : (
+              analysisModel === '' && (
+                <option value="" disabled>
+                  Choose an endpoint model
+                </option>
+              )
+            )}
             {analysisModelGroups.map((g) => (
               <optgroup key={`${g.kind}:${g.id}`} label={g.label}>
                 {g.models.map((m) => (

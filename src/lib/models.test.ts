@@ -8,8 +8,12 @@ import {
   runModelsAllResident,
   MODEL_OPTION_GROUPS,
   MODEL_OPTIONS,
+  effectiveAnalysisModel,
+  displayRunModel,
+  optionsIncludeModel,
+  automaticOptionLabel,
 } from './models';
-import { FRONTEND_ACCOUNT_DEFAULTS } from './account-defaults';
+import { FRONTEND_ACCOUNT_DEFAULTS, FALLBACK_ANALYSIS_MODEL } from './account-defaults';
 
 describe('engineForModelId', () => {
   it('classifies a tag with a colon as local', () => {
@@ -22,13 +26,11 @@ describe('engineForModelId', () => {
 });
 
 describe('Part 5 — fresh-user default coherence (Blocker-1 coupling)', () => {
-  it('the default analysis model is a local `:`-tagged id whose engine derives to local, matching the default engine', () => {
-    const model = FRONTEND_ACCOUNT_DEFAULTS.defaultAnalysisModel;
-    // A Gemini id here would let the Defaults step re-derive analysisEngine=gemini
-    // via engineForModelId on the first save and silently undo the local default.
-    expect(model).toContain(':');
-    expect(engineForModelId(model)).toBe('local');
+  it('a fresh user has no chosen model, the local engine, and a local fallback id', () => {
+    expect(FRONTEND_ACCOUNT_DEFAULTS.defaultAnalysisModel).toBeNull();
     expect(FRONTEND_ACCOUNT_DEFAULTS.analysisEngine).toBe('local');
+    expect(FALLBACK_ANALYSIS_MODEL).toContain(':');
+    expect(engineForModelId(FALLBACK_ANALYSIS_MODEL)).toBe('local');
   });
 });
 
@@ -89,6 +91,11 @@ describe('run-model residency helpers (analysing-view warm targets)', () => {
     expect(isOllamaModelResident('gemma4-e4b-8gb', ['gemma4-e4b-8gb:latest'])).toBe(true);
     expect(isOllamaModelResident('qwen3.5:4b', ['gemma4-e4b-8gb:latest'])).toBe(false);
   });
+  /* #5127, plan 301 Task 5 — the form the server resolves a tagless Ollama name to. */
+  it('reads a :latest name as a local model that is resident under that name', () => {
+    expect(engineForModelId('llama2:latest')).toBe('local');
+    expect(isOllamaModelResident('llama2:latest', ['llama2:latest'])).toBe(true);
+  });
   it('runModelsAllResident keys off the RUN model, not the configured default', () => {
     /* Run executes on gemma; only gemma is resident (qwen default is NOT). The
        analysing view must read this as ready/warm — the #3/#4 fix. */
@@ -115,5 +122,77 @@ describe('MODEL_OPTION_GROUPS (back-compat const)', () => {
   it('still exports a static groups array built from the curated locals', () => {
     expect(MODEL_OPTION_GROUPS[0].engine).toBe('gemini');
     expect(MODEL_OPTION_GROUPS.find((g) => g.engine === 'local')?.models.length).toBeGreaterThan(0);
+  });
+});
+
+describe('effectiveAnalysisModel — the saved default in effect (#5127)', () => {
+  it('is the chosen model when there is one', () => {
+    expect(
+      effectiveAnalysisModel({ defaultAnalysisModel: 'chosen:tag', automaticAnalysisModel: 'auto:tag' }),
+    ).toBe('chosen:tag');
+  });
+  it.each([null, ''])('is the automatic model when the chosen one is %j', (chosen) => {
+    expect(
+      effectiveAnalysisModel({ defaultAnalysisModel: chosen, automaticAnalysisModel: 'auto:tag' }),
+    ).toBe('auto:tag');
+  });
+  it.each([undefined, ''])('is the fallback when nothing is chosen and the automatic model is %j', (auto) => {
+    expect(effectiveAnalysisModel({ defaultAnalysisModel: null, automaticAnalysisModel: auto })).toBe(
+      FALLBACK_ANALYSIS_MODEL,
+    );
+  });
+});
+
+describe('displayRunModel — the model a run will most likely use (#5127)', () => {
+  const account = { defaultAnalysisModel: 'chosen:tag', automaticAnalysisModel: 'auto:tag' };
+  it('is the selected model when there is one', () => {
+    expect(displayRunModel('picked:tag', account)).toBe('picked:tag');
+  });
+  it.each([null, undefined, ''])('is the saved default in effect when the selection is %j', (selected) => {
+    expect(displayRunModel(selected, account)).toBe('chosen:tag');
+    expect(displayRunModel(selected, { ...account, defaultAnalysisModel: null })).toBe('auto:tag');
+    expect(displayRunModel(selected, { defaultAnalysisModel: null })).toBe(FALLBACK_ANALYSIS_MODEL);
+  });
+});
+
+describe('optionsIncludeModel (#5127)', () => {
+  const groups = buildModelOptionGroups([{ id: 'live:tag', label: 'Live', hint: '', engine: 'local' }]);
+  it('is true when any group lists the id', () => {
+    expect(optionsIncludeModel(groups, 'live:tag')).toBe(true);
+    expect(optionsIncludeModel(groups, groups[0].models[0].id)).toBe(true);
+  });
+  it('is false for an id no group lists', () => {
+    expect(optionsIncludeModel(groups, 'other:tag')).toBe(false);
+    expect(optionsIncludeModel([], 'live:tag')).toBe(false);
+  });
+});
+
+describe('automaticOptionLabel (#5127)', () => {
+  it('names the automatic model for local when the engine matches the saved one', () => {
+    const account = { analysisEngine: 'local' as const, automaticAnalysisModel: 'some:tag' };
+    expect(automaticOptionLabel('local', account, null)).toBe('Automatic (some:tag)');
+  });
+
+  it('uses the model label for gemini', () => {
+    const account = {
+      analysisEngine: 'gemini' as const,
+      automaticAnalysisModel: 'gemini-3.5-flash-lite',
+    };
+    const label = MODEL_OPTIONS.filter((m) => m.id === 'gemini-3.5-flash-lite')[0].label;
+    expect(automaticOptionLabel('gemini', account, null)).toBe(`Automatic (${label})`);
+  });
+
+  it('reads plain Automatic when the engine differs from the saved one', () => {
+    const account = { analysisEngine: 'local' as const, automaticAnalysisModel: 'some:tag' };
+    expect(automaticOptionLabel('gemini', account, null)).toBe('Automatic');
+  });
+
+  it('reads plain Automatic when the server reported no automatic model', () => {
+    expect(automaticOptionLabel('local', { analysisEngine: 'local' }, null)).toBe('Automatic');
+  });
+
+  it('offers nothing for the openai engine', () => {
+    const account = { analysisEngine: 'openai' as const, automaticAnalysisModel: 'some:tag' };
+    expect(automaticOptionLabel('openai', account, null)).toBeNull();
   });
 });

@@ -15,11 +15,14 @@ export function catalogEntryFor(id: string, catalog: AnalyzerCatalog | null | un
   return undefined;
 }
 
-/* A Map, not a MODEL_OPTIONS .find() lookup: model-label.guard.test.ts bans that shape. */
-const CURATED_LABELS = new Map(MODEL_OPTIONS.map((m) => [m.id, m.label]));
+/* A Map, not a MODEL_OPTIONS .find() lookup: model-label.guard.test.ts bans that shape.
+   Built on first use: models.ts imports modelLabel (#5127), so MODEL_OPTIONS may not exist
+   yet while this module loads. */
+let curatedLabels: Map<string, string> | undefined;
 
 export function modelLabel(id: string, catalog?: AnalyzerCatalog | null): string {
-  const curated = CURATED_LABELS.get(id);
+  curatedLabels ??= new Map(MODEL_OPTIONS.map((m) => [m.id, m.label]));
+  const curated = curatedLabels.get(id);
   if (curated) return curated;
   /* Endpoint ids first: an endpoint entry's own `label` is the bare model name. */
   const parsed = parseEndpointModelId(id);
