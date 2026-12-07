@@ -1039,8 +1039,9 @@ export const previewChapterComplete = createAction<{
   reviewOutcome?: ReviewOutcome;
   /** #5034 -- the chapter ended `take_details_pending`: the A/B entry may not be recorded yet. */
   detailsPending?: boolean;
-  /** #5034 -- with `detailsPending`: the id of the A/B entry the saved take owes (the frame's
-      `revisionId`); unset from an older server. */
+  /** #5034/#5396 -- the id of the A/B entry the frame named (`revisionId`): with `detailsPending`
+      the entry the saved take owes, and on a `recorded` completion the entry just recorded, so
+      the preview knows its own entry; unset from an older server. */
   owedEntryId?: string;
 }>('chapters/previewChapterComplete');
 

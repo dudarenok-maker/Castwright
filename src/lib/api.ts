@@ -1998,7 +1998,7 @@ function mockStreamGeneration({
          `reviewChapter`; every other completion reports `reviewOutcome: 'none'`
          with no `reviewChapter` key, the same as a real finalize with
          `review: null`. */
-      let reviewFields: { reviewChapter?: true; reviewOutcome?: ReviewOutcome } = {};
+      let reviewFields: { reviewChapter?: true; reviewOutcome?: ReviewOutcome; revisionId?: string } = {};
       if (isComplete) {
         if (active.id === reviewChapterId) {
           const recorded = mockRecordRender(bookId, active.id, {
@@ -2006,7 +2006,9 @@ function mockStreamGeneration({
             oldDuration: active.duration,
             newDuration: active.duration,
           });
-          reviewFields = { reviewChapter: true, reviewOutcome: recorded ? 'recorded' : 'none' };
+          /* #5396 -- like the server, name the recorded entry on the frame. */
+          const recordedId = recorded ? getMockRevisions(bookId).pending.find((p) => p.chapterId === active.id)?.id : undefined;
+          reviewFields = { reviewChapter: true, reviewOutcome: recorded ? 'recorded' : 'none', ...(recordedId ? { revisionId: recordedId } : {}) };
         } else {
           mockRecordRender(bookId, active.id, null);
           reviewFields = { reviewOutcome: 'none' };

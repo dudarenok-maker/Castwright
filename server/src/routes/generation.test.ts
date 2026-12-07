@@ -2907,6 +2907,70 @@ describe('plan 285/286 — commit review plumbing', () => {
     expect(spy.mock.calls[0][2].review).toEqual(REVIEW);
   });
 
+  /** Pre-existing chapter-1 audio, so the render's commit makes a take previous. */
+  const seedChapterOneAudio = async () => {
+    const fs = await import('node:fs');
+    const audioRoot = join(bookDir, 'audio');
+    fs.mkdirSync(audioRoot, { recursive: true });
+    fs.writeFileSync(join(audioRoot, '01-chapter-one.mp3'), 'PRIOR-ch1');
+    fs.writeFileSync(join(audioRoot, '01-chapter-one.segments.json'), '{}');
+  };
+
+  it('#5396 — a live review chapter_complete names the recorded entry; a replayed one carries no revisionId', async () => {
+    const fs = await import('node:fs');
+    const { readRevisions } = await import('../workspace/revisions-store.js');
+    await seedChapterOneAudio();
+    fs.writeFileSync(join(bookDir, 'audio', '02-chapter-two.mp3'), 'DONE-CH2'); // replayed as done
+
+    const res = await request(app)
+      .post(`/api/books/${bookId}/generation`)
+      .send({ modelKey: 'gemini-2.5-flash', force: true, chapterIds: [1], review: REVIEW });
+    expect(res.status).toBe(200);
+    const ticks = parseTicks(res.text);
+    const ch1 = ticks.find((t) => t.type === 'chapter_complete' && t.chapterId === 1);
+    const ch2 = ticks.find((t) => t.type === 'chapter_complete' && t.chapterId === 2);
+    expect(ch1, res.text).toBeTruthy();
+    expect(ch1!.reviewOutcome).toBe('recorded');
+
+    const rev = await readRevisions(bookDir, [
+      { id: 1, slug: '01-chapter-one' },
+      { id: 2, slug: '02-chapter-two' },
+    ]);
+    const pending = rev.pending.filter((p) => p.chapterId === 1);
+    expect(pending).toHaveLength(1);
+    expect(ch1!.revisionId).toBe(pending[0].id);
+    expect(ch1!.revisionId).toMatch(/^revision:1:/);
+
+    expect(ch2, res.text).toBeTruthy();
+    expect(ch2).not.toHaveProperty('revisionId');
+  });
+
+  it('#5396 — no revisionId on a render without review, nor when the outcome is failed', async () => {
+    const take = await import('../workspace/chapter-take.js');
+    const real = (
+      await vi.importActual<typeof import('../workspace/chapter-take.js')>('../workspace/chapter-take.js')
+    ).commitTake;
+    await seedChapterOneAudio();
+    const plain = await request(app)
+      .post(`/api/books/${bookId}/generation`)
+      .send({ modelKey: 'gemini-2.5-flash', force: true, chapterIds: [1] });
+    const none = parseTicks(plain.text).find((t) => t.type === 'chapter_complete' && t.chapterId === 1);
+    expect(none!.reviewOutcome).toBe('none');
+    expect(none).not.toHaveProperty('revisionId');
+
+    await seedChapterOneAudio();
+    vi.mocked(take.commitTake).mockImplementationOnce(async (...args) => {
+      const result = await real(...args);
+      return result.outcome === 'committed' ? { ...result, reviewOutcome: 'failed' as const } : result;
+    });
+    const failed = await request(app)
+      .post(`/api/books/${bookId}/generation`)
+      .send({ modelKey: 'gemini-2.5-flash', force: true, chapterIds: [1], review: REVIEW });
+    const f = parseTicks(failed.text).find((t) => t.type === 'chapter_complete' && t.chapterId === 1);
+    expect(f!.reviewOutcome).toBe('failed');
+    expect(f).not.toHaveProperty('revisionId');
+  });
+
   it('the chapter_complete line carries no reviewChapter without review', async () => {
     const res = await request(app)
       .post(`/api/books/${bookId}/generation`)
