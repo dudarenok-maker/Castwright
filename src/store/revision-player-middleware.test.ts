@@ -24,11 +24,20 @@ describe('revisionPlayerMiddleware (plan 286)', () => {
   it('a server entry vanishing (another tab) closes the player and clears a preview tied to it, with one toast', () => {
     const store = makeStore();
     store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r1', chapterId: 3 }));
-    store.dispatch(uiActions.setPreviewRegen(preview(3)));
+    store.dispatch(uiActions.setPreviewRegen({ ...preview(3), completed: { stubFallback: false } }));
     store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r2', 5]]), drift: [] }));
     expect(store.getState().ui.openRevision).toBeNull();
     expect(store.getState().ui.previewRegen).toBeNull();
     expect(toastMessages(store)).toEqual(['This preview was resolved elsewhere']);
+  });
+  it('a still-rendering preview (no completed) owns no entry: the open entry vanishing with no survivor closes the player but keeps the preview, no toast', () => {
+    const store = makeStore();
+    store.dispatch(uiActions.setOpenRevision({ kind: 'server', revisionId: 'r1', chapterId: 3 }));
+    store.dispatch(uiActions.setPreviewRegen(preview(3)));
+    store.dispatch(revisionsActions.applyPoll({ ...state(2, [['r2', 5]]), drift: [] }));
+    expect(store.getState().ui.openRevision).toBeNull();
+    expect(store.getState().ui.previewRegen?.previewChapterId).toBe(3);
+    expect(toastMessages(store)).toEqual([]);
   });
   it("does not fire during the user's own op (revisionOpInFlight)", () => {
     const store = makeStore();

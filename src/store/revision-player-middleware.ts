@@ -79,10 +79,11 @@ export const revisionPlayerMiddleware: Middleware = (store) => (next) => (action
      older entry for the chapter that vanishes while the player shows it (a poll swaps it for the
      preview's own, in one write) is not the preview's. One that names none is resolved only when no
      entry for its chapter survives. While the owed entry is still awaited (`detailsPending`),
-     nothing the player shows is resolved. */
+     nothing the player shows is resolved. A preview still rendering (no `completed`) has recorded
+     no entry, so nothing the player shows is its own. */
   const own = preview?.completed?.owedEntryId;
   if (
-    preview &&
+    preview?.completed &&
     preview.bookId === active &&
     preview.previewChapterId === open.chapterId &&
     !preview.completed?.detailsPending &&
