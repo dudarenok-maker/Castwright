@@ -3484,6 +3484,8 @@ describe('the restructure settles its slugs first, with the presence test as an 
   function plantInstalledDropJournal(): void {
     const state = JSON.parse(readFileSync(statePath(), 'utf8'));
     state.chapters[0].excluded = true;
+    /* The journal finds its chapter by this uuid, so the chapter must hold it. */
+    state.chapters[0].uuid = 'uuid-1';
     writeFileSync(statePath(), JSON.stringify(state));
     writeFileSync(
       dropJournalPath(),
