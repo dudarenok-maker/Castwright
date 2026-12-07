@@ -10,6 +10,7 @@ import 'package:castwright/src/ui/player_pane.dart';
 import 'package:castwright/src/data/audio_engine.dart';
 import 'package:castwright/src/data/api_client.dart';
 import 'package:castwright/src/data/chapter_downloader.dart';
+import 'package:castwright/src/data/companion_audio_handler.dart';
 import 'package:castwright/src/data/companion_runtime.dart';
 import 'package:castwright/src/data/cover_thumbnails.dart';
 import 'package:castwright/src/data/drift_local_library.dart';
@@ -1201,6 +1202,56 @@ void main() {
     test('a skip-back within the finish window keeps it finished', () async {
       await runtime.player.skip(forward: false); // 55 s - 15 s = 40 s of 60 s
       await settleDb();
+      expect(await lib.isBookFinished('D'), isTrue);
+      expect(await lib.finishedChapterUuids('D'), {'D-u1'});
+    });
+  });
+
+  // PR #5430 review (owner ruling 2026-12-08): a lock-screen, headset or car
+  // `play` goes through CompanionAudioHandler.play() and follows the same
+  // finish-window rule as the pane's play press (#5110).
+  group('an external play press (lock screen, headset, car) on a finished book', () {
+    late List<StreamSubscription<String>> subs;
+    late CompanionAudioHandler handler;
+
+    Future<void> settleDb() =>
+        Future<void>.delayed(const Duration(milliseconds: 100));
+
+    setUp(() async {
+      await download('D');
+      subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+      handler = CompanionAudioHandler()..attach(runtime.player);
+      await runtime.activateBook('D', title: 'Book D');
+      engine.setDuration(const Duration(seconds: 60));
+      await runtime.player.play();
+      engine.emitPosition(const Duration(seconds: 55)); // plays to the end
+      await settleDb();
+      expect(await lib.isBookFinished('D'), isTrue, reason: 'sanity: finished');
+      await runtime.player.pause();
+    });
+
+    tearDown(() async {
+      handler.detach();
+      for (final s in subs) {
+        await s.cancel();
+      }
+    });
+
+    test('play from before the finish window releases it and keeps its audio',
+        () async {
+      engine.emitPosition(const Duration(seconds: 10)); // paused mid-book
+      await handler.play();
+      await settleDb();
+
+      expect(await lib.isBookFinished('D'), isFalse);
+      await download('B');
+      expect(await fs.exists('/d/books/D/D-u1/audio.mp3'), isTrue);
+    });
+
+    test('play inside the finish window leaves it finished', () async {
+      await handler.play();
+      await settleDb();
+
       expect(await lib.isBookFinished('D'), isTrue);
       expect(await lib.finishedChapterUuids('D'), {'D-u1'});
     });

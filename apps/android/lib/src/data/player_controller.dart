@@ -674,7 +674,8 @@ class PlayerController {
   /// A play press resumes from the current position, so it is a replay only
   /// when that position is before the finish window (#5110): the same rule as a
   /// seek to it. Pressing play inside the window leaves the book finished.
-  void signalReplayOnPlay() =>
+  /// [play] applies it, so the pane, the lock screen, a headset and the car all do.
+  void _signalReplayOnPlay() =>
       _signalReplayIfBeforeFinishWindow(_engine.position);
 
   Future<void> seekTo(Duration position) => _userSeek(position);
@@ -683,7 +684,11 @@ class PlayerController {
   Stream<Duration> get positionStream => _engine.positionStream;
   Duration get position => _engine.position;
 
-  Future<void> play() => _engine.play();
+  Future<void> play() {
+    _signalReplayOnPlay();
+    return _engine.play();
+  }
+
   Future<void> pause() async {
     await _engine.pause();
     await saveNow();

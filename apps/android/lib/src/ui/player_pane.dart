@@ -295,8 +295,8 @@ class _PlayerPaneState extends State<PlayerPane> {
     final p = widget.runtime!.player;
     if (p.currentBookId != widget.bookId) {
       await _activateShownBook();
-      // The activation loaded the book at its resume point: the same window rule.
-      p.signalReplayOnPlay();
+      // The activation loaded the book at its resume point; play applies the
+      // finish-window rule from there.
       await p.play();
       return;
     }
@@ -307,7 +307,7 @@ class _PlayerPaneState extends State<PlayerPane> {
     } else {
       // A play press from before the finish window is a replay (#5110); one
       // inside the window is not, so it leaves a finished book finished.
-      p.signalReplayOnPlay();
+      // PlayerController.play applies that rule, as it does for the lock screen.
       await p.play();
     }
     // _playing updates via playingStream.
