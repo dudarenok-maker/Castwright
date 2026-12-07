@@ -30,8 +30,10 @@ class PlayerPane extends StatefulWidget {
   final String title;
 
   /// #5393: false for a pane mounted with no user selection (a layout
-  /// crossing). It then shows its book's chapters but never activates the
-  /// book: the player keeps what it holds and `markPlayed` does not run.
+  /// crossing). It then shows its book's chapters but does not activate the
+  /// book on mount: the player keeps what it holds and `markPlayed` does not
+  /// run. A later chapter tap, play, seek or skip in the pane is the user's own
+  /// and does activate it.
   final bool activateOnMount;
 
   @override

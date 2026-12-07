@@ -213,6 +213,9 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
   /// Layout-aware selection (app-21). The freshly-keyed [PlayerPane] self-activates
   /// its book (engine + persistence + reconcile) in its own `initState`, so selection
   /// here only updates [ActiveBook] and, in single-pane/medium, pushes [PlayerScreen].
+  /// The exception is a two-pane re-tap of the shown book: no new pane mounts, so
+  /// `select` is a no-op and this awaits `activateBook` itself when the player holds
+  /// another book (#5393).
   /// A book with nothing on the phone first needs its detail (`ensureDetail`);
   /// if that throws, the book cannot open and a snackbar says so. A book with
   /// local chapters never waits on the server (ensureDetail falls back to them
