@@ -14,17 +14,20 @@
 import { useAppDispatch, useAppSelector } from '../store';
 import { uiActions } from '../store/ui-slice';
 import { modelLabel } from '../lib/model-label';
+import { effectiveAnalysisModel } from '../lib/models';
 
 export function AnalyzerModelOverrideBadge() {
   const dispatch = useAppDispatch();
   const selectedModel = useAppSelector((s) => s.ui.selectedModel);
   const explicit = useAppSelector((s) => s.ui.selectedModelExplicit);
-  const savedDefault = useAppSelector((s) => s.account?.defaultAnalysisModel ?? '');
+  const savedDefault = useAppSelector((s) => effectiveAnalysisModel(s.account));
+  /* #5127 — a reset restores the chosen model, or null when none was chosen. */
+  const chosenDefault = useAppSelector((s) => s.account?.defaultAnalysisModel ?? null);
   const catalog = useAppSelector((s) => s.account?.analyzerCatalog ?? null);
 
   /* Only when a per-run pick is active AND actually differs from the saved
      default — an explicit pick that matches the default is not an override. */
-  if (!explicit || !savedDefault || selectedModel === savedDefault) return null;
+  if (!explicit || !selectedModel || selectedModel === savedDefault) return null;
 
   return (
     <div
@@ -37,7 +40,7 @@ export function AnalyzerModelOverrideBadge() {
       </span>
       <button
         type="button"
-        onClick={() => dispatch(uiActions.resetSelectedModelToDefault(savedDefault))}
+        onClick={() => dispatch(uiActions.resetSelectedModelToDefault(chosenDefault))}
         className="font-semibold text-magenta hover:underline focus:outline-hidden focus:ring-2 focus:ring-magenta/30 rounded"
       >
         Reset to default

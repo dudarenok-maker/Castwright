@@ -14,13 +14,14 @@ import {
   type ReasoningLevel,
 } from '../../lib/reasoning-levels';
 import { settingsIssueMessages } from '../../lib/settings-issues';
+import { effectiveAnalysisModel } from '../../lib/models';
 import { parseExtraParamsText, payloadSetsOutputCap, type PayloadKind } from '../../lib/extra-params';
 
 const SELECT_CLASS =
   'w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink focus:outline-hidden focus:ring-2 focus:ring-magenta/30 min-h-[44px] fine-pointer:min-h-0';
 export function AnalyzerRequestControls() {
   const dispatch = useAppDispatch();
-  const currentModel = useAppSelector((s) => s.account.defaultAnalysisModel);
+  const currentModel = useAppSelector((s) => effectiveAnalysisModel(s.account));
   const savedOllama = useAppSelector((s) => s.account.analyzerReasoningByEngine?.ollama);
   const savedGemini = useAppSelector((s) => s.account.analyzerReasoningByEngine?.gemini);
   const catalog = useAppSelector((s) => s.account.analyzerCatalog);

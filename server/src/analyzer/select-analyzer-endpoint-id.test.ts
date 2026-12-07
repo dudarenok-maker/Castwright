@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { selectAnalyzer } from './index.js';
 import { selectAnalyzerForPhase } from './select-analyzer.js';
 import { OllamaAnalyzer } from './ollama.js';
@@ -71,6 +71,32 @@ describe('selectAnalyzer — endpoint-shaped model ids (#3084 PR 3a, P23)', () =
     expect(message).toContain('"qwen3.5:4b"');
     expect(message).toContain('not an endpoint model');
     expect(message).not.toMatch(/not configured|deleted/);
+  });
+
+  it('engine local with no model chosen and OLLAMA_MODEL=some:tag selects some:tag (#5127)', () => {
+    vi.stubEnv('OLLAMA_MODEL', 'some:tag');
+    try {
+      _setUserSettingsCacheForTest({ geminiApiKey: null, analysisEngine: 'local', defaultAnalysisModel: null });
+      const sel = selectAnalyzer({});
+      expect(sel.engine).toBe('local');
+      expect(sel.model).toBe('some:tag');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('engine OpenAI-compatible with no model chosen is refused as none-chosen (#5127)', () => {
+    _setUserSettingsCacheForTest({ geminiApiKey: null, analysisEngine: 'openai', defaultAnalysisModel: null });
+    const err = thrown(() => selectAnalyzer({}));
+    expect(err).toBeInstanceOf(AnalyzerEndpointMissingError);
+    expect(err).toMatchObject({ source: 'settings', reason: 'none-chosen' });
+    expect((err as Error).message).toBe('The analyzer engine is OpenAI-compatible, but no endpoint model is chosen.');
+  });
+
+  it('engine OpenAI-compatible with no model chosen still runs a request model that names a saved endpoint (#5127)', () => {
+    const endpoint = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'any', contextTokens: 32768 });
+    _setUserSettingsCacheForTest({ geminiApiKey: null, analyzerEndpoints: [endpoint], analyzerEndpointKeys: {}, analysisEngine: 'openai', defaultAnalysisModel: null });
+    expect(selectAnalyzer({ model: 'openai:lab::m' }).model).toBe('openai:lab::m');
   });
 
   it('still routes an Ollama tag that merely starts with "openai:" to Ollama', () => {

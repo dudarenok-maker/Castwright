@@ -321,3 +321,40 @@ describe('AnalysingView — per-run phase-model picks reach the start request (#
     expect(store.getState().ui.analyzerPhasePicks.m1).toEqual({ phase0: 'gemma-4-31b-it', phase1: undefined });
   });
 });
+
+describe('AnalysingView — a blank phase with nothing chosen (#5127)', () => {
+  it('(b) sends the saved phase-1 model and no phase-0 model', async () => {
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        analysis: analysisSlice.reducer,
+        account: accountSlice.reducer,
+        bookMeta: bookMetaSlice.reducer,
+      },
+      preloadedState: {
+        account: {
+          ...accountSlice.getInitialState(),
+          defaultAnalysisModel: null,
+          /* A cloud automatic model keeps the Ollama residency gate out of this test. */
+          automaticAnalysisModel: 'gemini-2.5-flash',
+          analyzerPhase0Model: null,
+          analyzerPhase1Model: 'gemini-3.1-flash-lite',
+        } as ReturnType<typeof accountSlice.getInitialState>,
+      },
+    });
+    render(
+      <Provider store={store}>
+        <AnalysingView manuscriptId="m1" title="the Coalfall Commission" onComplete={() => {}} />
+      </Provider>,
+    );
+    const startBtn = await screen.findByRole('button', { name: /start analysis/i });
+    await act(async () => {
+      fireEvent.click(startBtn);
+    });
+    await waitFor(() => expect(capturedOpts).toBeDefined());
+    expect(capturedOpts?.phase1Model).toBe('gemini-3.1-flash-lite');
+    expect(capturedOpts?.phase0Model).toBeUndefined();
+    expect(capturedOpts?.model).toBeUndefined();
+  });
+});

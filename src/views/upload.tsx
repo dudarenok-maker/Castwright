@@ -7,7 +7,7 @@ import type { UploadArgs } from '../lib/api';
 import { TAGLINE_SHORT } from '../lib/brand';
 import { AnalysisModelPicker } from '../components/analysis-model-picker';
 import { AnalyzerModelOverrideBadge } from '../components/analyzer-model-override-badge';
-import { buildAnalyzerPickerGroups } from '../lib/models';
+import { buildAnalyzerPickerGroups, displayRunModel } from '../lib/models';
 import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
@@ -37,7 +37,7 @@ export function UploadView() {
   const store = useStore<RootState>();
   const editsLocked = useAppSelector(selectEditsLocked);
   const navigate = useNavigate();
-  const selectedModel = useAppSelector((s) => s.ui.selectedModel);
+  const selectedModel = useAppSelector((s) => displayRunModel(s.ui.selectedModel, s.account));
   /* Dynamic curated ∪ live-Ollama-tag union for the analysis-model picker, so a
      pulled-but-uncurated tag is selectable. Populated by fetchAnalyzerModels on
      mount; empty (offline) falls back to the curated catalog. */

@@ -12,6 +12,7 @@ import { getManuscript, putManuscript, removeManuscript } from '../store/manuscr
 import { AnalyzerEndpointMissingError } from '../analyzer/errors.js';
 import type { Analyzer, AnalyzerSelection } from '../analyzer/index.js';
 import type { Stage1ChapterOutput } from '../handoff/schemas.js';
+import { _resetUserSettingsCache, _setUserSettingsCacheForTest } from '../workspace/user-settings.js';
 
 vi.mock('../analyzer/select-analyzer.js', async () => {
   const actual = await vi.importActual<typeof import('../analyzer/select-analyzer.js')>('../analyzer/select-analyzer.js');
@@ -90,6 +91,29 @@ describe('analysis selection call sites report analyzer-endpoint-missing (#3084 
       expect(error).toMatchObject({ kind: 'error', code: 'analyzer-endpoint-missing' });
       expect(String(error?.message)).toContain('Analyzer endpoint "gone" (from this run\'s model pick) is not configured (it may have been deleted).');
     } finally {
+      removeManuscript(id);
+    }
+  });
+
+  it.each([
+    ['POST /:id/analysis', (id: string) => request(app).post(`/api/manuscripts/${id}/analysis`).send({})],
+    ['POST /:id/analysis/chapters', (id: string) => request(app).post(`/api/manuscripts/${id}/analysis/chapters`).send({ chapterIds: [1] })],
+  ] as const)('engine OpenAI-compatible with no model chosen and no request model sends a coded error frame — %s (#5127)', async (_site, post) => {
+    const id = registerStub();
+    _setUserSettingsCacheForTest({ analysisEngine: 'openai', defaultAnalysisModel: null });
+    const errorLog = vi.spyOn(console, 'error');
+    try {
+      const res = await post(id);
+      expect(res.status).toBe(200);
+      const error = parseSse(res.text).find((e) => e.kind === 'error');
+      expect(error).toMatchObject({ kind: 'error', code: 'analyzer-endpoint-missing' });
+      expect(String(error?.message)).toContain('no endpoint model is chosen');
+      /* preflightTargets must return for this state. Since #5202 a throw there is also sent as a
+         coded frame, so only its log line tells the two apart. */
+      expect(errorLog.mock.calls.filter((c) => String(c[0]).includes('preflight read failed'))).toEqual([]);
+    } finally {
+      errorLog.mockRestore();
+      _resetUserSettingsCache();
       removeManuscript(id);
     }
   });

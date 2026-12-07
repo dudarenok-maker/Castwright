@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="202" data-publish-id="a6dcf70a4125"></div>
+  <div hidden data-published-as="204" data-publish-id="fad8b02d4266"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">75</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">76</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">6</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -210,7 +210,7 @@
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
       <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->48<!-- END GENERATED:glance:A --></td></tr>
-      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->5<!-- END GENERATED:glance:B --></td></tr>
+      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->6<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
       <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->19<!-- END GENERATED:glance:E --></td></tr>
@@ -1025,7 +1025,7 @@
   <!-- B -->
   <section class="group" id="gb">
     <header>
-      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">5 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">6 rows</span></h3>
       <p class="setup">
         A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a
         <strong>CPU-only sub-case</strong>, the only check here that wants the analyzer off the GPU.
@@ -1109,6 +1109,23 @@
         </ul>
         <p>Wall-clock: none for step 1; step 2 about 1.1&#8211;2.8 h per capture round with no swap, about 1.6&#8211;3.9 h with the likely first swap (ch7), about 5.3 h at worst (ch7 and ch1), about 10.6 h at worst with the one re-roll (estimated on the 2026-09-05 model). The hand-check needs a person.</p>
         <p class="src">the owner&#39;s library (Calibre and the workspace) on the box and a local Ollama model, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/2254">#2254</a> &#183; run sheet <code>docs/testing/paragraph-degradation-onbox-acceptance.md</code> &#167;1, &#167;2, &#167;3</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">B111</span><span class="iname">The env and Advanced Settings analysis models reach a real run when nothing is chosen</span><span class="risk">local Ollama analyzer, three models on the box; no TTS; a Gemini key for criterion 6 only</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>With nothing chosen in the Account view, the analysing view must warm the model the server will actually run, and the run must use it. After this change the browser&#39;s expected model for such a run is the server&#39;s <code>automaticAnalysisModel</code>, while the model actually run is resolved by the server when the request arrives. Unit tests pin each half against mocks; only a real Ollama daemon can show that the Start gate warms the same model the run then uses (the gate reads <code>/api/ps</code>, and <code>/api/chat</code> must accept the tagless name). Two log lines look alike and only one is evidence: <code>[analysis] request received … model=…</code> is printed for every POST, including the stream middleware&#39;s body-less subscribe POST, so it prints <code>(saved/default)</code> on every run and rejoin whatever the browser did; <code>[analysis] start manuscript=… engine=… model=…</code> names the selection the run actually uses. Use the <code>start</code> line.</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li>1. <code>OLLAMA_MODEL=X</code> in <code>server/.env</code>, the Analysis model picker on Automatic. The picker reads <code>Automatic (X)</code>. On the analysing view of any small book the analyzer pill warms X and Start becomes enabled. With the browser&#39;s network panel open, click Start: the POST that the click itself sends has no <code>model</code> key in its JSON body (ignore the later body-less subscribe POST). The server log&#39;s <code>[analysis] start manuscript=…</code> line names <code>model="X"</code>, the phase chip names X after the first phase event, and <code>ollama ps</code> lists X. It fails if the Start POST carries a <code>model</code>, or if the <code>start</code> line names any other model. Do not use the <code>request received</code> line as evidence.</li>
+        <li>2. Remove <code>OLLAMA_MODEL</code>, restart, set Advanced Settings → "Ollama model" to X and save. Without reloading the page, open the analysing view: the pill warms X, and a run&#39;s <code>start</code> line names X.</li>
+        <li>3. With <code>OLLAMA_MODEL=X</code> back, pick "Qwen3.5 4B" in the picker and save. The Start POST carries <code>"model":"qwen3.5:4b"</code> and the <code>start</code> line names <code>qwen3.5:4b</code>.</li>
+        <li>4. Choose Automatic again and save. The Start POST carries no <code>model</code> and the <code>start</code> line names X.</li>
+        <li>5. Set <code>OLLAMA_MODEL=B</code> (the bare name) and restart. <code>ollama list</code> shows <code>B:latest</code>; note what <code>ollama ps</code> shows once it is loaded. The picker reads <code>Automatic (B:latest)</code>; the analysing view warms it, Start becomes enabled and the run completes its first phase (this is the check that <code>/api/chat</code> accepts <code>B:latest</code> and that <code>/api/ps</code> names the model in a form the gate matches). Repeat with <code>OLLAMA_MODEL=library/B</code>: the picker still reads <code>Automatic (B:latest)</code> and the run starts the same way. Advanced Settings → "Ollama model" shows whatever was typed there, unchanged.</li>
+        <li>6. With a Gemini key, drive each check from a request that carries no <code>model</code>, because only then does the server resolve the model itself. Script review (<code>manuscript.tsx</code>) and the analysing view send the saved pick as a <code>model</code>, so they cannot show it. Use the Generate view: un-exclude a chapter that is excluded (<code>runAnalysisForChapters</code> sends no <code>model</code>; confirm in the network panel that the POST to <code>/analysis/chapters</code> has no <code>model</code> key). That route logs <code>[analysis-subset] start manuscript=… engine=… model=…</code>; read that line, not <code>request received</code>. (a) Set the Analyzer engine to Gemini with the picker on Automatic and save. The picker names the <code>GEMINI_MODEL</code> model, and the <code>start</code> line names it with <code>engine=gemini</code>. (b) Pick a different Gemini model and save, then un-exclude another chapter: the <code>start</code> line names the picked Gemini model with <code>engine=gemini</code>. (c) In Model Manager pick "Qwen3.5 4B": that flips the form&#39;s engine to Local, so set the engine back to Gemini before saving. Save, then un-exclude another chapter: the <code>start</code> line says <code>engine=local model="qwen3.5:4b"</code> and nothing is sent to Gemini. It fails if the POST carries a <code>model</code>, or a <code>start</code> line names anything else.</li>
+        </ul>
+        <p>Setup: A box with Ollama running and three models: <code>qwen3.5:4b</code>, one other tagged model (X above), and one created or pulled under a bare name (B above, so Ollama lists it as <code>B:latest</code>). No TTS sidecar. A Gemini key for criterion 6 only. Record the build the run used and the <code>server/.env</code> values for each step. About an hour.</p>
+        <p class="src">a real local Ollama daemon with three models, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/5127">#5127</a>, plan 301 &#183; criteria in this row and plan <code>docs/features/301-analysis-model-precedence.md</code> (Task 9)</p>
       </div>
     </details>
   </section>
