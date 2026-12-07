@@ -1209,10 +1209,17 @@ export function classifyAnalysisFailure(
   if (err instanceof SavedEditsUnreadableError) {
     return withCopy('saved-edits-unreadable', err.message);
   }
-  /* #5145 / #5197 — one neutral sentence, true on a first analysis and on a re-analysis: the
-     remediation's userMessage is the single source. The chapter is named by the row. NO `detail`. */
+  /* #5145 / #5197 — names the chapter when the caller has it (the terminal halt, the failed row);
+     without one, the remediation's userMessage is the neutral sentence. Either holds on a first
+     analysis, where the chapter had nothing before. The copy's remediation is per-code. NO `detail`. */
   if (err instanceof UngroundedAttributionError) {
-    return withCopy('attribution-ungrounded', FAILURE_REMEDIATIONS['attribution-ungrounded'].userMessage);
+    const chapter = ctx?.chapter;
+    if (!chapter) return withCopy('attribution-ungrounded', FAILURE_REMEDIATIONS['attribution-ungrounded'].userMessage);
+    const chapterLabel = chapter.title ? `chapter "${chapter.title}"` : `chapter ${chapter.id}`;
+    return withCopy(
+      'attribution-ungrounded',
+      `The analysis returned text that is not in ${chapterLabel}, so it was not saved, and nothing for that chapter was changed.`,
+    );
   }
   if (err instanceof AnalyzerTruncatedError) {
     return withCopy(

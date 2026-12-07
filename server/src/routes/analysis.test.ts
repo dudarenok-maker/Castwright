@@ -10135,9 +10135,10 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
       expect(hasCurrentTake(r.after, 2)).toBe(false);
       expect(Object.hasOwn(r.after.chapters, 2)).toBe(false);
       expect(r.after.failedChapterErrors?.['2']?.code).toBe('attribution-ungrounded');
-      const NEUTRAL = FAILURE_REMEDIATIONS['attribution-ungrounded'].userMessage;
-      expect((failed[0] as unknown as { message: string }).message).toBe(NEUTRAL);
-      expect(r.after.failedChapterErrors?.['2']?.message).toBe(NEUTRAL);
+      const NAMED =
+        /^The analysis returned text that is not in chapter (".+"|2), so it was not saved, and nothing for that chapter was changed\.$/;
+      expect((failed[0] as unknown as { message: string }).message).toMatch(NAMED);
+      expect(r.after.failedChapterErrors?.['2']?.message).toMatch(NAMED);
       expect((failed[0] as unknown as { message: string }).message).not.toMatch(/had before/i);
       expect(r.after.failedChapterErrors?.['2']?.message).not.toMatch(/had before/i);
       expect(r.after.confirmReached).toBe(true);

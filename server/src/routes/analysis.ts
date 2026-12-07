@@ -3961,6 +3961,14 @@ export function noteReasoningOverflow(
   return true;
 }
 
+/** The chapter the terminal failure names: for an ungrounded take (#5145), the one the error
+    carries (it wins over a swallowed overflow noted for another chapter); otherwise the
+    reasoning overflow's (kept on the job). */
+export function terminalFailureChapter(job: AnalysisJob, err: unknown): { id: number; title?: string } | undefined {
+  if (err instanceof UngroundedAttributionError) return err.chapter;
+  return job.reasoningOverflowChapter;
+}
+
 /** #3084 P20 — the chapter pools' dispatch check. A job marked by a reasoning
     overflow starts no further chapter: this rethrows the recorded overflow, so
     the pool ends through the same terminal handler (classifyAnalysisFailure →
@@ -9436,7 +9444,7 @@ async function runMainAnalyzerJobBody(
       detail,
       fixes,
     } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
-      chapter: job.reasoningOverflowChapter,
+      chapter: terminalFailureChapter(job, e),
     });
     /* #3084 F7 — `fixes` travels on the SSE `error` event ONLY. `endJob`'s
        #3004 last-outcome record deliberately stays code+message (nothing on the
@@ -11640,7 +11648,7 @@ async function runSubsetAnalyzerJobBody(
       detail,
       fixes,
     } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
-      chapter: job.reasoningOverflowChapter,
+      chapter: terminalFailureChapter(job, e),
     });
     console.error('[analysis-subset] failed', {
       manuscriptId,
