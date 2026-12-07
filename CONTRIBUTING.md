@@ -462,7 +462,8 @@ The PR title MUST match the [commit-convention subject format](#commit-conventio
 
 A GitHub Actions workflow ([`.github/workflows/pr-title-lint.yml`](.github/workflows/pr-title-lint.yml))
 runs `scripts/validate-commit-msg.mjs` against the title on every `opened` /
-`edited` / `synchronize` / `reopened` event. The check fails with the same help
+`synchronize` / `reopened` event (not on `edited`, so renaming alone does not
+re-run it; the next push does). The check fails with the same help
 block the local `commit-msg` hook prints. GitHub's title and the squash/merge
 commit subject are independent surfaces — the local hook covers commits, this
 workflow covers the PR title.

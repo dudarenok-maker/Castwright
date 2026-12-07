@@ -35,7 +35,7 @@ import {
   type UserSettings,
 } from '../workspace/user-settings.js';
 import { configValue } from '../config/resolver.js';
-import { getResolvedOllamaUrl } from '../config/ollama-resolved.js';
+import { getAutomaticAnalysisModel, getResolvedOllamaUrl } from '../config/ollama-resolved.js';
 import { WORKSPACE_ROOT, WORKSPACE_SOURCE } from '../workspace/paths.js';
 import { endpointKeyStatus, type EndpointKeyStatus } from '../workspace/analyzer-endpoints.js';
 import { fallbackTargetSaveError } from '../analyzer/fallback-target.js';
@@ -81,6 +81,9 @@ interface UserSettingsResponse extends Omit<UserSettings, 'geminiApiKey' | 'anal
   /* #2639 — the voice engine address in effect (getResolvedSidecarUrl), so the
      UI can say what a blank `sidecarUrl` means. Read-only, never stored. */
   resolvedSidecarUrl: string;
+  /* #5127 — what an unchosen analysis model resolves to for the saved engine.
+     Read-only, never stored; absent under the OpenAI-compatible engine. */
+  automaticAnalysisModel?: string;
   /* Read-only, resolver-derived (#3141 step 2) — see RETIRED_ANALYZER_FIELDS. */
   ollamaUrl: string;
   analyzerPhase0Model: string | null;
@@ -103,6 +106,7 @@ export function envDerived(settings: UserSettings, req: Request): UserSettingsRe
   delete rest.schemaVersion; // #2639 — the file's own bookkeeping, not part of the API
   const phase0Model = configValue<string>('analyzer.phase0.model');
   const phase1Model = configValue<string>('analyzer.phase1.model');
+  const automatic = getAutomaticAnalysisModel(settings.analysisEngine);
   return {
     ...(rest as Omit<UserSettings, 'geminiApiKey' | 'analyzerEndpointKeys'>),
     apiKeyStatus: getResolvedGeminiApiKey() ? 'set' : 'unset',
@@ -120,6 +124,7 @@ export function envDerived(settings: UserSettings, req: Request): UserSettingsRe
        picker shows what's saved and a no-op round-trip can't pollute it. */
     resolvedTtsModelKey: getResolvedTtsModelKey(),
     resolvedSidecarUrl: getResolvedSidecarUrl(),
+    ...(automatic !== null ? { automaticAnalysisModel: automatic } : {}),
     /* #3141 step 2 — resolver-derived, read-only (env > Advanced Settings
        override > registry default). Empty phase-model strings surface as
        null to match the pre-step-2 response shape. */
@@ -211,6 +216,19 @@ userSettingsRouter.put('/', async (req: Request, res: Response) => {
        server/src/index.ts is not awaited). A ZodError maps to 400 + issues in the
        catch below, and nothing is written. N7: Ollama keys are written normalised. */
     const stored = await readUserSettings();
+    /* #5127 — Automatic is not available for the OpenAI-compatible engine: refuse a save that touches
+       either field and would leave that engine with no model. Other saves pass. Skipped for an
+       unreadable file, like the check below: `stored` is not what is on disk then. */
+    if (body && typeof body === 'object' && !isUserSettingsFileUnreadable() && ('defaultAnalysisModel' in body || 'analysisEngine' in body)) {
+      const engine = 'analysisEngine' in body ? body.analysisEngine : stored.analysisEngine;
+      const model = 'defaultAnalysisModel' in body ? body.defaultAnalysisModel : stored.defaultAnalysisModel;
+      if (engine === 'openai' && model === null) {
+        return res.status(400).json({
+          error: 'Invalid user settings.',
+          issues: [{ path: ['defaultAnalysisModel'], message: 'Automatic is not available for the OpenAI-compatible engine. Pick an endpoint model.' }],
+        });
+      }
+    }
     /* #3625 — a locked/unreadable file no longer rejects the read: it returns cached or
        default settings and refuses the write. Do not judge against those; let
        writeUserSettings refuse (500) as it does for every other save. */

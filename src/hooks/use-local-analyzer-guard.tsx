@@ -38,7 +38,7 @@ import { useAppDispatch, useAppSelector } from '../store';
 import { selectAnyActiveStream } from '../store/chapters-slice';
 import { haltActiveGeneration } from '../store/queue-thunks';
 import { notificationsActions } from '../store/notifications-slice';
-import { engineForModelId } from '../lib/models';
+import { displayRunModel, engineForModelId } from '../lib/models';
 import { analyzerSharesTtsDevice, endpointForModelId, ttsDeviceKeyFor } from '../lib/analyzer-endpoints';
 import type { TtsModelKey } from '../lib/types';
 import { ConfirmDialog } from '../modals/confirm-dialog';
@@ -50,7 +50,7 @@ interface GuardOptions {
       is about to pause even if the title lookup misses. */
   generatingBookTitle?: string | null;
   /** #3084 — the model about to be called, when it is not the run's selected model
-      (e.g. Settings → Test on one model). Defaults to `ui.selectedModel`. */
+      (e.g. Settings → Test on one model). Defaults to `displayRunModel(ui.selectedModel, account)`. */
   modelId?: string;
   /** #3084 W4 — 'design' guards a voice-design / persona start instead of an analysis start:
       the model about to be called is the persona engine (`analyzer.personaGeneration.engine`),
@@ -76,7 +76,7 @@ export function useLocalAnalyzerGuard({ generatingBookTitle, modelId, purpose = 
   const dispatch = useAppDispatch();
   /* Defensive reads — the design-start callsites (cast view, profile drawer) mount this hook, and
      their tests routinely build stores without the chapters/library slices. Production wires all. */
-  const selectedModel = useAppSelector((s) => s.ui?.selectedModel ?? '');
+  const selectedModel = useAppSelector((s) => displayRunModel(s.ui?.selectedModel, s.account));
   const anyActiveStream = useAppSelector((s) => (s.chapters ? selectAnyActiveStream(s) : false));
   /* A representative generating book for the modal copy (advisory). Stable
      string read so this hook doesn't re-render on every progress tick. */

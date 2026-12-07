@@ -1110,9 +1110,9 @@ export const KNOBS: ConfigKnob[] = [
     env: 'OLLAMA_MODEL',
     group: 'analyzer-models',
     label: 'Ollama model',
-    help: 'Ollama model tag passed to /api/chat as the last-resort fallback. The Model Manager model picker takes precedence when it has Ollama tag shape (contains ":")',
+    help: 'Ollama model tag used for local analysis when no analysis model is chosen in Model Manager (the picker reads "Automatic"). OLLAMA_MODEL beats this setting; a model chosen in the picker beats both. A name without a tag (llama2, library/llama2) is used as the name Ollama reports (llama2:latest).',
     type: 'string',
-    default: 'qwen3.5:4b', // ← OLLAMA_MODEL default in server/.env.example (line 23) + DEFAULT_USER_SETTINGS.defaultAnalysisModel
+    default: 'qwen3.5:4b', // ← the shipped Ollama model: used when nothing is chosen and neither OLLAMA_MODEL nor an override is set
     apply: 'live', risk: 'medium',
   },
   {
@@ -1120,7 +1120,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'GEMINI_MODEL',
     group: 'analyzer-models',
     label: 'Gemini analyzer model',
-    help: 'Gemini model used directly (engine=gemini) or as the fallback when Analyzer fallback is gemini. Ships defaulting to gemini-3.5-flash-lite (500 RPD, comfortably parses a novel). Switch to a gemma-* model (30 RPM / 14,400 RPD, its own free-tier bucket) to avoid the RECITATION content filter that can block copyrighted-book chapters on gemini-* models.',
+    help: 'Gemini model used when the analyzer engine is Gemini and no Gemini model is chosen in Model Manager, and as the fallback when Analyzer fallback is gemini. GEMINI_MODEL beats this setting; a Gemini model chosen in the picker beats both for a Gemini run. Ships defaulting to gemini-3.5-flash-lite (500 RPD, comfortably parses a novel). Switch to a gemma-* model (30 RPM / 14,400 RPD, its own free-tier bucket) to avoid the RECITATION content filter that can block copyrighted-book chapters on gemini-* models.',
     type: 'string',
     // #2179 — analyzer/index.ts, routes/analysis.ts, and run-eval-cli.ts used
     // to read process.env.GEMINI_MODEL directly with a hardcoded
@@ -1140,7 +1140,7 @@ export const KNOBS: ConfigKnob[] = [
     env: 'ANALYZER_FALLBACK_TARGET',
     group: 'analyzer-models',
     label: 'Analyzer fallback',
-    help: 'Where analysis goes, one hop, when the local Ollama daemon or an OpenAI-compatible endpoint is unreachable (connection refused or timed out before a reply). "off": no fallback, the run fails naming the server. "local": the Ollama model a local run uses (the saved Ollama model; when the saved default is an endpoint, OLLAMA_MODEL, else the Advanced Settings analyzer.ollama.model override, else the shipped default). "gemini" (default): the Gemini analyzer model, only when a Gemini API key is set. Or pick an endpoint model. A reply that breaks off mid-stream or a proxy 502 is retried, never a fallback. The fallback is never itself wrapped, a Gemini run never falls back, and persona generation never falls back. Saving a target whose endpoint is missing, or "gemini" with no key, is refused. An install that switched the old Model Manager "Cloud fallback" off reads as "off" until this is set.',
+    help: 'Where analysis goes, one hop, when the local Ollama daemon or an OpenAI-compatible endpoint is unreachable (connection refused or timed out before a reply). "off": no fallback, the run fails naming the server. "local": the Ollama model a local run uses (the Ollama model chosen in Model Manager; when none is chosen, or the chosen model is not an Ollama model, OLLAMA_MODEL, else the Advanced Settings analyzer.ollama.model override, else the shipped default). "gemini" (default): the Gemini analyzer model, only when a Gemini API key is set. Or pick an endpoint model. A reply that breaks off mid-stream or a proxy 502 is retried, never a fallback. The fallback is never itself wrapped, a Gemini run never falls back, and persona generation never falls back. Saving a target whose endpoint is missing, or "gemini" with no key, is refused. An install that switched the old Model Manager "Cloud fallback" off reads as "off" until this is set.',
     type: 'analyzer-engine',
     options: ['off', 'local', 'gemini'],
     /* off | local | gemini | an endpoint model id — the grammar of analyzer/model-id.ts, repeated as a

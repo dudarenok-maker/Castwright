@@ -341,6 +341,17 @@ describe('OllamaAnalyzer — keep_alive policy (per-model seconds)', () => {
     expect(keepAliveFor('llama3.1:8b')).toBe(-1);
   });
 
+  /* #5127, plan 301 Task 5 — the resolver now hands over `llama2:latest` for a knob typed
+     `llama2`; an override saved under the bare key must still be found. */
+  it('finds an override saved under the bare name when asked for its :latest form', async () => {
+    const { keepAliveFor } = await import('./ollama.js');
+    _setUserSettingsCacheForTest({
+      ...DEFAULT_USER_SETTINGS,
+      analyzerKeepAliveByModel: { llama2: 1800 },
+    });
+    expect(keepAliveFor('llama2:latest')).toBe(1800);
+  });
+
   it('clamps RAM-heavy 9B to 0 on CPU even with a positive override', async () => {
     const { keepAliveFor } = await import('./ollama.js');
     _setUserSettingsCacheForTest({

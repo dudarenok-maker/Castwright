@@ -16,7 +16,7 @@ import {
   SettingsSection,
   type SectionNavItem,
 } from './settings/settings-accordion';
-import { buildAnalyzerPickerGroups } from '../lib/models';
+import { automaticOptionLabel, buildAnalyzerPickerGroups } from '../lib/models';
 import { TTS_ENGINES, type TtsEngineId } from '../lib/tts-models';
 import type { ConfigGroup, TtsModelKey, UserSettingsPatch } from '../lib/types';
 import { useAppDispatch, useAppSelector } from '../store';
@@ -143,7 +143,9 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
     void dispatch(fetchAnalyzerModels());
   }, [dispatch]);
 
-  const [defaultAnalysisModel, setDefaultAnalysisModel] = useState(account.defaultAnalysisModel);
+  const [defaultAnalysisModel, setDefaultAnalysisModel] = useState(
+    account.defaultAnalysisModel ?? '',
+  );
   const [defaultTtsEngine, setDefaultTtsEngine] = useState<TtsEngineId>(account.defaultTtsEngine);
   /* Picker shows the EFFECTIVE default (Qwen on a box with Qwen installed), not
      the stored key, so re-selecting a different engine is a real change. */
@@ -176,7 +178,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
   }, []);
 
   useEffect(() => {
-    setDefaultAnalysisModel(account.defaultAnalysisModel);
+    setDefaultAnalysisModel(account.defaultAnalysisModel ?? '');
     setDefaultTtsEngine(account.defaultTtsEngine);
     setDefaultTtsModelKey(account.resolvedTtsModelKey ?? account.defaultTtsModelKey);
     setSidecarUrl(account.sidecarUrl ?? '');
@@ -217,25 +219,32 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
      prefilled value would turn an unrelated save into a choice. */
   const sidecarUrlInvalid = sidecarUrl.trim() !== '' && !isPrivateHostUrl(sidecarUrl);
 
+  /* #5127 — '' is "not chosen". A custom endpoint engine has no default model,
+     so it offers no Automatic option and cannot be saved without a pick. */
+  const automaticLabel = automaticOptionLabel(analysisEngine, account, account.analyzerCatalog);
+  const analysisModelMissing = analysisEngine === 'openai' && defaultAnalysisModel === '';
+  const analysisModelChanged = (defaultAnalysisModel || null) !== account.defaultAnalysisModel;
+  const engineChanged = analysisEngine !== account.analysisEngine;
+
   const dirty = useMemo(() => {
     return (
-      defaultAnalysisModel !== account.defaultAnalysisModel ||
+      analysisModelChanged ||
       defaultTtsEngine !== account.defaultTtsEngine ||
       defaultTtsModelKey !== effectiveTtsModelKey ||
       (sidecarUrl.trim() || null) !== account.sidecarUrl ||
-      analysisEngine !== account.analysisEngine ||
+      engineChanged ||
       dualModelEnabled !== (account.dualModelEnabled ?? false) ||
       generationWorkers !== (account.generationWorkers ?? 1) ||
       autoStartDirty
     );
   }, [
     account,
-    defaultAnalysisModel,
+    analysisModelChanged,
     defaultTtsEngine,
     defaultTtsModelKey,
     effectiveTtsModelKey,
     sidecarUrl,
-    analysisEngine,
+    engineChanged,
     dualModelEnabled,
     generationWorkers,
     autoStartDirty,
@@ -248,9 +257,11 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
   const saveBlocked = !!account.settingsFileUnreadable;
 
   const onSave = async () => {
-    if (sidecarUrlInvalid || saveBlocked) return;
+    if (sidecarUrlInvalid || saveBlocked || analysisModelMissing) return;
     const patch: UserSettingsPatch = {
-      defaultAnalysisModel,
+      /* #5127 — model and engine travel only when changed here, so an unrelated
+         save never makes or unmakes a choice, nor undoes another tab's. */
+      ...(analysisModelChanged ? { defaultAnalysisModel: defaultAnalysisModel || null } : {}),
       defaultTtsEngine,
       defaultTtsModelKey,
       /* Pin the choice only when it differs from the resolved default — saving
@@ -259,7 +270,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
       defaultTtsModelKeyExplicit:
         defaultTtsModelKey !== effectiveTtsModelKey ? true : account.defaultTtsModelKeyExplicit,
       sidecarUrl: sidecarUrl.trim() || null,
-      analysisEngine,
+      ...(engineChanged ? { analysisEngine } : {}),
       autoStartSidecar,
       dualModelEnabled,
       generationWorkers,
@@ -289,10 +300,20 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
               /* Engine follows the id (same grammar as the setup wizard) so an
                  endpoint pick can't be saved under engine 'local'. */
               setDefaultAnalysisModel(e.target.value);
-              setAnalysisEngine(engineForModelId(e.target.value));
+              /* Automatic names no model, so it leaves the engine alone. */
+              if (e.target.value) setAnalysisEngine(engineForModelId(e.target.value));
             }}
             className="w-full px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink focus:outline-hidden focus:ring-2 focus:ring-magenta/30"
           >
+            {automaticLabel !== null ? (
+              <option value="">{automaticLabel}</option>
+            ) : (
+              defaultAnalysisModel === '' && (
+                <option value="" disabled>
+                  Choose an endpoint model
+                </option>
+              )
+            )}
             {analyzerModelGroups.map((g) => (
               <optgroup key={`${g.kind}:${g.id}`} label={g.label}>
                 {g.models.map((m) => (
@@ -303,6 +324,14 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
               </optgroup>
             ))}
           </select>
+          {analysisModelMissing && (
+            <p
+              data-testid="analysis-model-required"
+              className="mt-2 text-xs text-rose-700 bg-rose-50 rounded-full px-3 py-1 inline-block"
+            >
+              Pick an endpoint model, or change the Analyzer engine.
+            </p>
+          )}
         </FieldRow>
         <FieldRow label="Voice engine">
           <select
@@ -355,7 +384,9 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
               <span className="font-semibold">Currently OFF</span> — both phases run on the default
               analysis model (
               <span data-testid="analyzer-default-model-label" className="font-medium text-ink">
-                {[analyzerModelLabel(defaultAnalysisModel, account.analyzerCatalog), ...runLabelSuffixes(catalogEntryFor(defaultAnalysisModel, account.analyzerCatalog))].join(' · ')}
+                {defaultAnalysisModel
+                  ? [analyzerModelLabel(defaultAnalysisModel, account.analyzerCatalog), ...runLabelSuffixes(catalogEntryFor(defaultAnalysisModel, account.analyzerCatalog))].join(' · ')
+                  : (automaticLabel ?? 'Choose an endpoint model')}
               </span>
               ).
             </>
@@ -492,7 +523,7 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
         <ReadOnlyRow
           label="Ollama URL"
           sublabel={
-            'Local Ollama daemon endpoint. The Ollama model tag is whatever you pick above under "Analysis model" — pull it once with `ollama pull <tag>` before first run. Now edited in Advanced Settings.'
+            'Local Ollama daemon endpoint. The Ollama model is the one picked above under "Analysis model", or the server\'s default while that reads Automatic — pull it once with `ollama pull <tag>` before first run. Now edited in Advanced Settings.'
           }
         >
           <AdvancedSettingsValue testId="account-ollama-url" value={account.ollamaUrl} />
@@ -513,10 +544,12 @@ export function ModelSettingsForm({ embedded = false }: { embedded?: boolean } =
 
       <div className="flex items-center gap-4 px-6">
         <PrimaryButton
-          variant={dirty && !sidecarUrlInvalid && !saveBlocked ? 'dark' : 'ghost'}
+          variant={
+            dirty && !sidecarUrlInvalid && !saveBlocked && !analysisModelMissing ? 'dark' : 'ghost'
+          }
           onClick={onSave}
           icon={false}
-          disabled={saveBlocked}
+          disabled={saveBlocked || analysisModelMissing}
         >
           {saving ? 'Saving…' : 'Save changes'}
         </PrimaryButton>

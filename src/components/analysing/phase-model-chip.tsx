@@ -1,4 +1,5 @@
 import { catalogEntryFor, modelLabel, runLabelSuffixes } from '../../lib/model-label';
+import { displayRunModel } from '../../lib/models';
 import { useAppSelector } from '../../store';
 import { selectAnalyzerSplitIsActive, selectAnalyzerPhase1MinLag } from '../../store/account-slice';
 import { selectPhaseModelPick } from '../../store/ui-slice';
@@ -46,8 +47,8 @@ interface PhaseModelChipProps {
    per-phase default and so claimed "Gemma 4 31B" while the run was really on
    the single default model):
      - Split OFF (no per-phase models saved): both phases run the single
-       effective model, so show `ui.selectedModel` (the per-run model, which
-       defaults to `defaultAnalysisModel`).
+       effective model, so show `displayRunModel` (the per-run model, else the
+       saved default in effect).
      - Split ON: show the saved per-phase model. If that phase was left blank
        the server falls through to its own default, which the client can't
        see (it depends on server env) — show an honest "Server default" rather
@@ -77,13 +78,11 @@ export function PhaseModelChip({
         : null,
   );
   /* The model that a single-model run uses for BOTH phases: the per-run pick
-     (ui.selectedModel) which is seeded from, and falls back to, the account
-     default. Defensive read mirroring SeriesPriorPill — some test harnesses
+     (ui.selectedModel), else the saved default in effect (#5127). Defensive
+     read mirroring SeriesPriorPill — some test harnesses
      mount the chip without the ui slice; production always has it. */
-  const effectiveSingleModel = useAppSelector(
-    (s) =>
-      (s as { ui?: { selectedModel?: string } }).ui?.selectedModel ||
-      s.account.defaultAnalysisModel,
+  const effectiveSingleModel = useAppSelector((s) =>
+    displayRunModel((s as { ui?: { selectedModel?: string | null } }).ui?.selectedModel, s.account),
   );
   /* A per-run override (an explicit pick on the analysis-failed card, e.g.
      qwen3.5:4b chosen to dodge a Gemini block) wins over the saved per-phase

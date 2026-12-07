@@ -56,6 +56,20 @@ export const fetchAccountSettings = createAsyncThunk<UserSettings>('account/fetc
   return api.getUserSettings();
 });
 
+/* #5127 (decision 13) — a quiet re-read, after a config write and when the
+   analysing view opens, so the automatic model stays current. Unlike
+   `fetchAccountSettings` it never moves `status` / `error` (either would hide the
+   Account form) and never re-seeds the session TTS model; a failure keeps the
+   values already held. */
+export const refreshAccountSettings = createAsyncThunk<UserSettings>('account/refresh', async () => {
+  try {
+    return await api.getUserSettings();
+  } catch (e) {
+    console.warn('[account] settings refresh failed', e);
+    throw e;
+  }
+});
+
 export const saveAccountSettings = createAsyncThunk<UserSettings, UserSettingsPatch>(
   'account/save',
   async (patch) => {
@@ -172,6 +186,16 @@ export const fetchAnalyzerCatalog = createAsyncThunk(
   async (opts: { refresh?: boolean } | undefined) => api.getAnalyzerModels(opts?.refresh ?? false),
 );
 
+/* #5127 — apply a settings response. `automaticAnalysisModel` is absent under the
+   openai engine, and Object.assign alone cannot remove the one already held. */
+function applySettingsPayload(s: AccountState, payload: UserSettings): void {
+  Object.assign(s, payload);
+  /* The cast drops the generated `readonly` (server-computed on the wire). */
+  if (!('automaticAnalysisModel' in payload)) {
+    delete (s as { automaticAnalysisModel?: string }).automaticAnalysisModel;
+  }
+}
+
 export const accountSlice = createSlice({
   name: 'account',
   initialState,
@@ -182,9 +206,6 @@ export const accountSlice = createSlice({
        re-hydrates the server-derived fields. */
     setDisplayName: (s, a: PayloadAction<string>) => {
       s.displayName = a.payload;
-    },
-    setDefaultAnalysisModel: (s, a: PayloadAction<string>) => {
-      s.defaultAnalysisModel = a.payload;
     },
     setDefaultTtsEngine: (s, a: PayloadAction<UserSettings['defaultTtsEngine']>) => {
       s.defaultTtsEngine = a.payload;
@@ -236,7 +257,7 @@ export const accountSlice = createSlice({
         s.error = null;
       })
       .addCase(fetchAccountSettings.fulfilled, (s, a) => {
-        Object.assign(s, a.payload);
+        applySettingsPayload(s, a.payload);
         s.status = 'idle';
         s.error = null;
         s.hydrated = true;
@@ -245,12 +266,16 @@ export const accountSlice = createSlice({
         s.status = 'error';
         s.error = a.error.message ?? 'Failed to load account settings.';
       })
+      .addCase(refreshAccountSettings.fulfilled, (s, a) => {
+        applySettingsPayload(s, a.payload);
+        s.hydrated = true;
+      })
       .addCase(saveAccountSettings.pending, (s) => {
         s.status = 'saving';
         s.error = null;
       })
       .addCase(saveAccountSettings.fulfilled, (s, a) => {
-        Object.assign(s, a.payload);
+        applySettingsPayload(s, a.payload);
         s.status = 'idle';
         s.error = null;
         s.hydrated = true;
@@ -264,7 +289,7 @@ export const accountSlice = createSlice({
         s.error = null;
       })
       .addCase(saveGeminiApiKey.fulfilled, (s, a) => {
-        Object.assign(s, a.payload);
+        applySettingsPayload(s, a.payload);
         s.status = 'idle';
         s.error = null;
         s.hydrated = true;
@@ -274,7 +299,7 @@ export const accountSlice = createSlice({
         s.error = a.error.message ?? 'Failed to save Gemini API key.';
       })
       .addCase(acknowledgeDroppedEndpointEntries.fulfilled, (s, a) => {
-        Object.assign(s, a.payload);
+        applySettingsPayload(s, a.payload);
       })
       .addCase(fetchAnalyzerModels.fulfilled, (state, action) => {
         state.localAnalyzerModels = action.payload.localTags;
@@ -288,7 +313,7 @@ export const accountSlice = createSlice({
         s.error = null;
       })
       .addMatcher(isAnyOf(...endpointWrites.map((t) => t.fulfilled)), (s, a) => {
-        Object.assign(s, a.payload);
+        applySettingsPayload(s, a.payload);
         s.status = 'idle';
         s.error = null;
         s.hydrated = true;
