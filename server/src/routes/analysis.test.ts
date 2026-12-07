@@ -284,6 +284,26 @@ vi.mock('../workspace/state-io.js', async () => {
   };
 });
 
+/* #5197 — a case sets `__analysis_test_edits_unreadable` to a count of reads of
+   manuscript-edits.json (the run's own) that answer `unreadable`, as a transient EBUSY
+   would. Pass-through otherwise. */
+vi.mock('../workspace/hints-proof-io.js', async () => {
+  const actual = await vi.importActual<typeof import('../workspace/hints-proof-io.js')>(
+    '../workspace/hints-proof-io.js',
+  );
+  return {
+    ...actual,
+    readEditsForHintsCheck: async (...args: Parameters<typeof actual.readEditsForHintsCheck>) => {
+      const g = globalThis as Record<string, unknown>;
+      if (typeof g.__analysis_test_edits_unreadable === 'number' && g.__analysis_test_edits_unreadable > 0) {
+        g.__analysis_test_edits_unreadable -= 1;
+        return { kind: 'unreadable' as const, error: new Error('EBUSY: resource busy or locked') };
+      }
+      return actual.readEditsForHintsCheck(...args);
+    },
+  };
+});
+
 describe('sortEvidence', () => {
   it("sorts each character's evidence by quote length descending", () => {
     const chars: CharacterOutput[] = [
@@ -10106,6 +10126,23 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
         expect(r.after.failedChapterErrors?.['2']?.code).toBe('attribution-ungrounded');
         expect(savedTexts(book, 2)).toEqual([]);
         expect(savedTexts(book, 3)).toEqual([WORDED[3]]);
+      }, 60_000);
+
+      it('a transient unreadable edits read at run start halts the run and keeps the saved sentences', async () => {
+        const book = seed({});
+        (globalThis as Record<string, unknown>).__analysis_test_edits_unreadable = 1;
+        try {
+          const r = await runSkip(book);
+          const ends = endings(r.events);
+          expect(ends).toHaveLength(1);
+          expect(ends[0]).toMatch(/^error:/);
+          expect(ends[0]).toBe('error:attribution-ungrounded');
+          expect(r.stage2Calls).not.toContain(3);
+          expect(r.after.failedChapterErrors?.['2']?.code).toBe('attribution-ungrounded');
+          expect(savedTexts(book, 2)).toEqual([OLD_TWO]);
+        } finally {
+          delete (globalThis as Record<string, unknown>).__analysis_test_edits_unreadable;
+        }
       }, 60_000);
 
       it('a corrupt edits file ends the run on the persist and is left as it was', async () => {

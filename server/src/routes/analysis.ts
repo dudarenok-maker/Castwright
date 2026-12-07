@@ -4681,9 +4681,14 @@ function liveBookDir(job: AnalysisJob): string | null {
    `skip`: it has deleted the edits and cleared the cache. Returns whether the book reached Confirm
    (#3435 O2: cast confirmed, or an authoritative persist since the cache was last cleared; a
    state.json that belongs to another manuscript counts as not confirmed). `loaded`, when given, receives
-   the book dir and the state.json this read saw, so a caller needing the same overlay conditions
+   the book dir and the state.json this read saw (and whether that read threw), so a caller needing the same overlay conditions
    (#5197) reuses the read rather than taking a second one. */
-type SavedEditsLoad = { dir?: string | null; state?: Awaited<ReturnType<typeof readStateJsonWithRecovery>> | null };
+type SavedEditsLoad = {
+  dir?: string | null;
+  state?: Awaited<ReturnType<typeof readStateJsonWithRecovery>> | null;
+  /** The state.json read THREW (not an absent file, which reads as null): what it would have gated is unknown. */
+  stateReadFailed?: boolean;
+};
 async function copySavedEditsIntoCache(
   job: AnalysisJob,
   cache: AnalysisCache,
@@ -4693,10 +4698,17 @@ async function copySavedEditsIntoCache(
 ): Promise<boolean> {
   const manuscriptId = job.manuscriptId;
   const loadDir = liveBookDir(job);
-  const loadState = loadDir ? await readStateJsonWithRecovery(stateJsonPath(loadDir)).catch(() => null) : null;
+  let stateReadFailed = false;
+  const loadState = loadDir
+    ? await readStateJsonWithRecovery(stateJsonPath(loadDir)).catch(() => {
+        stateReadFailed = true;
+        return null;
+      })
+    : null;
   if (loaded) {
     loaded.dir = loadDir;
     loaded.state = loadState;
+    loaded.stateReadFailed = stateReadFailed;
   }
   const reached = reachedConfirm(loadState?.manuscriptId === manuscriptId ? loadState : null, cache);
   if (!skip && cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
@@ -6396,9 +6408,13 @@ async function runMainAnalyzerJobBody(
        rewrites the file: a chapter the run skips as ungrounded keeps its own (`keepCarriedTake`).
        Only under the conditions `copySavedEditsIntoCache` overlays them: a state.json of this
        manuscript whose edits are not keyed to an older chapter list (`sentencesPredateChapters`,
-       whose marker the persist below clears once the edits land). An unreadable or corrupt file
-       reads as none here: the terminal persist reads it again and refuses the run on it, so no
-       saved sentence is dropped. The state is the one `copySavedEditsIntoCache` just read. */
+       whose marker the persist below clears once the edits land). A corrupt file reads as none
+       here: the terminal persist refuses the run on it, so no saved sentence is dropped. An
+       UNREADABLE file, or a state.json read that threw, is not "none": the fault may clear before
+       the persist, which would then rewrite the file without the chapter's sentences. Then the
+       snapshot is unknown (`savedEditsUnknown`) and an ungrounded chapter halts the run, as
+       before #5197, instead of being skipped. The state is the one `copySavedEditsIntoCache`
+       just read. */
     const savedEditsDir = savedEditsLoad.dir;
     const savedEditsState = savedEditsLoad.state;
     const savedEditsRead =
@@ -6406,6 +6422,9 @@ async function runMainAnalyzerJobBody(
         ? await readEditsForHintsCheck(savedEditsDir)
         : null;
     const savedEditSentences = (savedEditsRead?.kind === 'ok' ? sentencesOf(savedEditsRead.value) : []) as SentenceOutput[];
+    const savedEditsUnknown = savedEditsLoad.stateReadFailed === true || savedEditsRead?.kind === 'unreadable';
+    /* #5197 — an ungrounded take is skipped only when the snapshot above is known. */
+    const skipsUngrounded = (e: unknown): boolean => e instanceof UngroundedAttributionError && !savedEditsUnknown;
 
     /* ── Run start (plan 291, #4031): materialise the prior (shared with the subset
        job). */
@@ -8388,7 +8407,8 @@ async function runMainAnalyzerJobBody(
       }
       /* Any other skipped chapter keeps the sentences manuscript-edits.json already holds for
          it (owner decision 2026-12-06), as read at run start: the failure copy says nothing
-         of the chapter was changed, and the persist rewrites the file from this result. */
+         of the chapter was changed, and the persist rewrites the file from this result. A
+         snapshot that could not be read (`savedEditsUnknown`) never reaches here: the run halts. */
       const saved = savedEditSentences.filter((s) => s.chapterId === chapterId);
       if (saved.length > 0) sentencesByChapter.set(chapterId, saved);
     }
@@ -8418,13 +8438,13 @@ async function runMainAnalyzerJobBody(
       if (!(e instanceof AnalysisAbortedError)) {
         /* #5197 — a skipped ungrounded chapter is not what the run ends on, so
            it must not choose the model a later terminal failure names. */
-        if (!(e instanceof UngroundedAttributionError)) job.failingPhase ??= 1;
+        if (!skipsUngrounded(e)) job.failingPhase ??= 1;
         /* #5197 — a take thrown on the rolling roster while the chapter's cast
            record stands (M8c) would leave it with no take, and `recordFailedChapter`
            keeps the cast record over this one, which Phase 0a's re-cast then clears.
            Put it in P so M8d re-attributes it on the final roster. */
         if (
-          e instanceof UngroundedAttributionError &&
+          skipsUngrounded(e) &&
           dispatchedOnFinalRoster.get(i) === false &&
           cache.failedChapterErrors?.[String(failedId)]?.phase === 'cast'
         ) {
@@ -8486,7 +8506,7 @@ async function runMainAnalyzerJobBody(
             /* #5197 (owner decision: skip and continue) — an ungrounded take was
                thrown before anything of it was stored: record the chapter as
                failed and take the next one. */
-            if (e instanceof UngroundedAttributionError) {
+            if (skipsUngrounded(e)) {
               inFlight.delete(i);
               await recordChapterBodyFailure(i, e);
               keepCarriedTake(recordRef.chapterHints[i].id);
@@ -8575,7 +8595,7 @@ async function runMainAnalyzerJobBody(
         /* #5197 (owner decision: skip and continue) — as in the pool. The first
            take is still pending and a pending take is never stitched, so drop it
            from this run's result; the cache take and P stay as they are. */
-        if (e instanceof UngroundedAttributionError) {
+        if (skipsUngrounded(e)) {
           inFlight.delete(i);
           sentencesByChapter.delete(ch.id);
           await recordChapterBodyFailure(i, e);
