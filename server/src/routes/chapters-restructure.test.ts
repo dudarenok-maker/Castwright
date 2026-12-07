@@ -1514,6 +1514,38 @@ describe('plan 70a — renumber generic titles (Part E)', () => {
     expect(existsSync(join(audioRoot, '05-chapter-5.mp3'))).toBe(false);
   });
 
+  it('merge [4,5] with an empty chapter 2 that only state.json excludes: step 0 and the closure plan the same renumber (#4324)', async () => {
+    seedDigitTitledBook();
+    await seedHintsWithEmptyBody(2);
+    writeFileSync(
+      join(bookDir, '.audiobook', 'manuscript-edits.json'),
+      JSON.stringify({
+        sentences: [1, 3, 4, 5].map((c) => ({ id: 1, chapterId: c, characterId: 'narr', text: `s${c}.` })),
+      }),
+    );
+    seedRenderedChapters(['01-chapter-1', '02-chapter-2', '03-chapter-3', '04-chapter-4', '05-chapter-5']);
+    /* Warm the record, then write `excluded` to state.json only: a write the record never saw. The prune pass
+       keeps an empty chapter that is excluded, so step 0's build must copy `excluded` from state for its plan
+       to match the closure's; if it did not, the two would renumber differently and the merge would answer 500. */
+    const { getOrHydrateManuscript } = await import('../store/manuscripts.js');
+    await getOrHydrateManuscript(MANUSCRIPT_ID);
+    const stPath = join(bookDir, '.audiobook', 'state.json');
+    const st = JSON.parse(readFileSync(stPath, 'utf8'));
+    st.chapters[1].excluded = true;
+    writeFileSync(stPath, JSON.stringify(st));
+
+    const res = await request(app)
+      .post(`/api/books/${bookId}/chapters/merge`)
+      .send({ chapterIds: [4, 5] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readState().chapters.map((c) => `${c.slug}:${c.excluded ? 'X' : 'in'}`)).toEqual([
+      '01-chapter-1:in',
+      '02-chapter-2:X',
+      '03-chapter-3:in',
+      '04-chapter-4:in',
+    ]);
+  });
+
   it('exclude: chapters retitled only by the generic-title pass keep their audio at the new slug (#3400)', async () => {
     seedDigitTitledBook();
     const stPath = join(bookDir, '.audiobook', 'state.json');
