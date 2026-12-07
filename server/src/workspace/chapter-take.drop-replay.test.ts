@@ -407,6 +407,40 @@ describe('replay of a drop journal from installed on', () => {
   });
 });
 
+/* ---- a restructure reissued the journal's slug and id (#4324 pass 3) -------- */
+
+/** Rewrites state.json's chapters, as a merge / reorder leaves them. */
+function restructured(book: Seeded, edit: (chapters: Record<string, unknown>[]) => Record<string, unknown>[]): void {
+  const state = JSON.parse(read(statePath(book.bookDir))) as { chapters: Record<string, unknown>[] };
+  state.chapters = edit(state.chapters);
+  writeFileSync(statePath(book.bookDir), JSON.stringify(state));
+}
+
+describe('replay of a drop journal after a restructure reissued its chapter slug / id', () => {
+  it('(g) a merge gave the slug and id to another chapter: that chapter stays included and keeps its entry', async () => {
+    const book = await installedShapes['both takes discarded']('installed');
+    restructured(book, (cs) => [{ ...cs[0], uuid: 'uuid-merged' }, cs[1]]);
+    const before = JSON.stringify(chapters(book));
+    await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true });
+    expect(JSON.stringify(chapters(book))).toBe(before);
+    expect(pendingChapters(book)).toContain(CHAPTER_ID);
+    expect(chapterFiles(book)).toEqual({});
+  });
+
+  it('(h) a reorder gave the id to another chapter: its pending entry is kept, the dropped chapter is excluded', async () => {
+    const book = await installedShapes['both takes discarded']('installed');
+    restructured(book, (cs) => [
+      { ...cs[0], id: 9, slug: 'ch-09' },
+      { ...cs[1], id: CHAPTER_ID, slug: 'ch-xx', uuid: 'uuid-x' },
+    ]);
+    await expect(replay(book)).resolves.toEqual({ result: 'rolled-forward', gone: true });
+    const [moved, holder] = chapters(book);
+    expect(moved.excluded).toBe(true);
+    expect(holder).not.toHaveProperty('excluded');
+    expect(pendingChapters(book)).toContain(CHAPTER_ID);
+  });
+});
+
 /* ---- schema and supersession ----------------------------------------------- */
 
 describe('a drop journal', () => {

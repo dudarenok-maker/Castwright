@@ -3680,12 +3680,20 @@ async function rollBackDrop(
   return { result: 'rolled-back', gone: true };
 }
 
+/* The chapter a drop journal is about. A restructure reissues slugs and ids (a
+   merge, a split, a reorder, the prune), so a journal that recorded the chapter's
+   `uuid` finds it by that alone: another chapter that now holds the slug or id
+   is not it. An older journal with no uuid falls back to its slug. */
+function isDroppedChapter(chapter: DropTakeJournal['chapter'], c: { slug: string; uuid?: string }): boolean {
+  return chapter.uuid ? c.uuid === chapter.uuid : c.slug === chapter.slug;
+}
+
 /* The drop journal's `state` row: "the one `state.json` write that sets
    `excluded: true` and clears `TAKE_STATE_FIELDS`". A chapter the state no
-   longer holds has nothing to write. */
-async function excludeDroppedChapter(handle: AnyBookHandle, slug: string): Promise<void> {
+   longer holds (by `isDroppedChapter`) has nothing to write. */
+async function excludeDroppedChapter(handle: AnyBookHandle, dropped: DropTakeJournal['chapter']): Promise<void> {
   await updateHandleState(handle, (state) => {
-    const idx = state.chapters.findIndex((c) => c.slug === slug);
+    const idx = state.chapters.findIndex((c) => isDroppedChapter(dropped, c as { slug: string; uuid?: string }));
     if (idx < 0) return null;
     const chapter: Record<string, unknown> = { ...state.chapters[idx], excluded: true };
     for (const field of TAKE_STATE_FIELDS) delete chapter[field];
@@ -3702,8 +3710,13 @@ async function excludeDroppedChapter(handle: AnyBookHandle, slug: string): Promi
    file and so is never removed. */
 async function dropChapterEntry(handle: AnyBookHandle, chapter: DropTakeJournal['chapter']): Promise<void> {
   const chapters = await chapterRefs(handle.bookDir, chapter);
-  const others = chapters.filter((c) => c.id !== chapter.id);
-  await dropPendingForChapter(handle.bookDir, others, chapter.id);
+  /* The id the chapter holds NOW: a reorder may have given its old id to another
+     chapter, whose entry is not this drop's to remove. */
+  const held = chapter.uuid ? chapters.find((c) => c.uuid === chapter.uuid) : undefined;
+  if (chapter.uuid && !held) return;
+  const id = held ? held.id : chapter.id;
+  const others = chapters.filter((c) => c.id !== id);
+  await dropPendingForChapter(handle.bookDir, others, id);
 }
 
 /* A drop whose moves have all landed, from the first step its journal owes, for
@@ -3725,7 +3738,7 @@ async function finishDroppedTake(
   let recorded = true;
   if (journal.phase === 'installed' || journal.phase === 'state') {
     try {
-      await excludeDroppedChapter(handle, slug);
+      await excludeDroppedChapter(handle, journal.chapter);
       journal.phase = 'dropEntry';
       await writeTakeJournal(handle, slug, journal);
     } catch (err) {
@@ -3800,7 +3813,7 @@ export async function dropAllTakes(
       console.warn(`[take] ${slug}: excluding a chapter with no take; a step failed:`, err);
       parked.push(err);
     };
-    await excludeDroppedChapter(handle, slug).catch(park);
+    await excludeDroppedChapter(handle, chapter).catch(park);
     await dropChapterEntry(handle, chapter).catch(park);
     if (parked.length > 0) throw parked[0];
     return 'dropped';
