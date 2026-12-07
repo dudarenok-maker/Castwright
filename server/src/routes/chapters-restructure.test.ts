@@ -3515,6 +3515,48 @@ describe('the restructure settles its slugs first, with the presence test as an 
     expect(readState().chapters.find((c) => c.id === 1)?.excluded).toBeFalsy();
   });
 
+  /* Chapter 1 never rendered: no audio, no stamp, so the merge plan names no slug of its own. */
+  function unrenderChapterOne(): void {
+    for (const f of ['01-chapter-one.mp3', '01-chapter-one.segments.json']) rmSync(join(audioRoot, f), { force: true });
+    const state = JSON.parse(readFileSync(statePath(), 'utf8'));
+    delete state.chapters[0].audioModelKey;
+    delete state.chapters[0].audioRenderedAt;
+    writeFileSync(statePath(), JSON.stringify(state));
+  }
+
+  it('(c4b) a merge settles the drop journal of its first member, so the merged chapter (which keeps that uuid) is not re-excluded', async () => {
+    unrenderChapterOne();
+    plantInstalledDropJournal();
+    const res = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [1, 2] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    /* The real merge gives the merged chapter its first member's uuid, which the journal names. */
+    const merged = readState().chapters.find((c) => c.id === 1);
+    expect((merged as { uuid?: string } | undefined)?.uuid).toBe('uuid-1');
+    expect(existsSync(dropJournalPath())).toBe(false);
+    /* The render's chapter-start replay finds nothing left to roll forward. */
+    const bookOp = await import('../workspace/book-op-lock.js');
+    const { reconcileSlug } = await import('../workspace/chapter-take.js');
+    const out = await bookOp.withBookOp(bookId, (handle) => reconcileSlug(handle, '01-chapter-one'));
+    expect(out).not.toBe(bookOp.BOOK_GONE);
+    expect(readState().chapters.find((c) => c.id === 1)?.excluded).toBeFalsy();
+  });
+
+  it('(c4c) a merge refuses 409 take_repair_pending when the drop journal of a member is stuck, and writes nothing', async () => {
+    unrenderChapterOne();
+    plantInstalledDropJournal();
+    takeHooks.faultSlug = '01-chapter-one';
+    const res = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [1, 2] });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('take_repair_pending');
+    /* The resolve's own backfill stamps state on every request; a second refusal changes nothing more. */
+    const before = readFileSync(statePath(), 'utf8');
+    const again = await request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [1, 2] });
+    expect(again.status).toBe(409);
+    expect(readFileSync(statePath(), 'utf8')).toBe(before);
+    expect(readState().chapters.map((c) => c.id)).toEqual([1, 2, 3]);
+    expect(existsSync(dropJournalPath())).toBe(true);
+  });
+
   it('(c5) a bulk include refuses 409 take_repair_pending when the slug\'s journal is stuck, and writes nothing', async () => {
     plantInstalledDropJournal();
     takeHooks.faultSlug = '01-chapter-one';

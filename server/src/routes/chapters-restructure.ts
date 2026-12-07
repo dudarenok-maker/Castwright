@@ -521,6 +521,7 @@ async function settleRestructureSlugs(
   transform: RestructureTransform,
   opKind: 'restructure' | 'exclude',
   includeIds: readonly number[],
+  regroupedIds: readonly number[],
 ): Promise<Step0Outcome> {
   const { bookDir } = book;
   /* `judged`: the pairing the first build judged. The second build reuses it, so the hints proof
@@ -590,13 +591,16 @@ async function settleRestructureSlugs(
     console.warn('[chapters-restructure] the book journals could not be settled:', err);
     throw takeEntryRefusalOf(err, { bookWide: true });
   }
-  /* A bulk include's slugs: a drop journal one still owes (an exclude whose record step failed)
-     rolls forward and writes `excluded: true`, so it settles BEFORE the include writes or its
-     replay at the next render would re-exclude the chapter. The exclude plan names no slug
-     (`audioOps` is empty), so the loop below never reaches them. Replay only: no migration. */
-  if (includeIds.length > 0) {
+  /* A bulk include's slugs, and a merge's or split's members': a drop journal one still owes (an
+     exclude whose record step failed) rolls forward and writes `excluded: true`, so it settles
+     BEFORE the write or its replay at the next render would re-exclude the chapter. A bulk include
+     turns the chapter back on; a merge or split keeps the first member's (the source's) uuid, which
+     the journal finds its chapter by, so the regrouped chapter would be excluded in its place. The
+     exclude plan names no slug (`audioOps` is empty), and a chapter with no audio gives a merge
+     none, so the loop below never reaches them. Replay only: no migration. */
+  if (includeIds.length > 0 || regroupedIds.length > 0) {
     const current = await readBookStateOrThrow(bookDir);
-    const ids = new Set(includeIds);
+    const ids = new Set([...includeIds, ...regroupedIds]);
     for (const c of current?.chapters ?? []) {
       if (ids.has(c.id)) await reconcileSlugForBookWideEntry(book, c.slug, { migrate: false });
     }
@@ -718,7 +722,7 @@ async function applyRestructure(
        order: book-op -> gate, then `book` is taken and released inside it, then again below. */
     let step0: Step0Outcome;
     try {
-      step0 = await settleRestructureSlugs(book, prep, manuscriptId, transform, opKind, includeIds);
+      step0 = await settleRestructureSlugs(book, prep, manuscriptId, transform, opKind, includeIds, resetOldIds);
     } catch (err) {
       if (err instanceof TakeEntryRefusal) return takeRefusalResponse(err);
       throw err;

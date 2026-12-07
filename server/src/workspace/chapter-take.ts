@@ -3681,9 +3681,11 @@ async function rollBackDrop(
 }
 
 /* The chapter a drop journal is about. A restructure reissues slugs and ids (a
-   merge, a split, a reorder, the prune), so a journal that recorded the chapter's
+   reorder, a rename, the prune), so a journal that recorded the chapter's
    `uuid` finds it by that alone: another chapter that now holds the slug or id
-   is not it. An older journal with no uuid falls back to its slug. */
+   is not it. An older journal with no uuid falls back to its slug. A merge or a
+   split is NOT covered: the survivor keeps the first member's uuid, so its
+   restructure settles the members' drop journals first (`settleRestructureSlugs`). */
 function isDroppedChapter(chapter: DropTakeJournal['chapter'], c: { slug: string; uuid?: string }): boolean {
   return chapter.uuid ? c.uuid === chapter.uuid : c.slug === chapter.slug;
 }
