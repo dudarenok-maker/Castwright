@@ -1827,6 +1827,32 @@ describe('POST /api/books/:bookId/generation — [] takes (plan 287)', () => {
       'No sentences available for this chapter — analysis cache is incomplete.',
     );
   });
+
+  it('a chapter with no key and an attribution-ungrounded record fails with the ungrounded reason (#5197)', async () => {
+    await cacheModule.saveAnalysisCache(MANUSCRIPT_ID, {
+      chapters: { 2: WORLD },
+      failedChapterIds: [1],
+      failedChapterErrors: {
+        '1': { code: 'attribution-ungrounded', message: 'm', remediation: 'r', phase: 'attribution' },
+      },
+    });
+    expect(await chapterOneFailure()).toBe(
+      "This chapter's analysis was not saved because the model returned text that is not in the chapter. Re-analyse it, or exclude it.",
+    );
+  });
+
+  it('no key with a record for another code keeps the "analysis cache is incomplete" copy', async () => {
+    await cacheModule.saveAnalysisCache(MANUSCRIPT_ID, {
+      chapters: { 2: WORLD },
+      failedChapterIds: [1],
+      failedChapterErrors: {
+        '1': { code: 'analyzer-timeout', message: 'm', remediation: 'r', phase: 'attribution' },
+      },
+    });
+    expect(await chapterOneFailure()).toBe(
+      'No sentences available for this chapter — analysis cache is incomplete.',
+    );
+  });
 });
 
 /* ── Queue-sole concurrency — one POST = one chapter ──────────────────────

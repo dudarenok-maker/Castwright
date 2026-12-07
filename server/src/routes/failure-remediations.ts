@@ -165,10 +165,10 @@ export const FAILURE_REMEDIATIONS = {
   'attribution-ungrounded': {
     /* #5145 — the model returned sentences that are not in the chapter at all
        (seen on a one-line chapter), so the take was thrown away rather than
-       saved; whatever the chapter had before is untouched. */
+       saved. The sentence must hold on a first analysis too, where the chapter
+       had nothing before (#5197). */
     userMessage:
-      "The analysis returned text that is not in this chapter, so it was not saved. Whatever the chapter " +
-      'had before is unchanged.',
+      'The analysis returned text that is not in this chapter, so it was not saved, and nothing for this chapter was changed.',
     remediation:
       'Click Retry on this chapter. If it happens again, try a different or larger analyzer model, and ' +
       "check that the chapter's text came through the upload correctly.",
@@ -291,6 +291,15 @@ export const FAILURE_REMEDIATIONS = {
     remediation:
       'If something else briefly had the file open, wait a few seconds and run the analysis again. If ' +
       'the file is damaged, re-parse the book or restore its cast from a backup first.',
+  },
+  'saved-edits-unreadable': {
+    /* #5197 - an analysis run refused to start because the book's saved edits could not be
+       read right now. Nothing was changed: the edits file is as it was, and no chapter ran.
+       The live message is the error's own fixed sentence; this is the offline Help prose. */
+    userMessage: "Couldn't read this book's saved edits. Try again in a moment.",
+    remediation:
+      "Wait a few seconds (something else may have the book's files open), then run the analysis " +
+      'again. Your saved edits were not changed.',
   },
   'language-unset': {
     /* #2515 — a chapter was rendered without a book language, so the voice
