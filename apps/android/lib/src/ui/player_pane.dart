@@ -204,11 +204,10 @@ class _PlayerPaneState extends State<PlayerPane> {
     final rt = widget.runtime!;
     // The pane is already open (no new _prepare) and a one-chapter book emits
     // no backward replay signal, so a tap on a finished book releases it here.
-    // Only when the player still holds this pane's book (Android Auto may have
-    // moved on); the release is gated before any activation (#5110).
-    if (rt.player.currentBookId == widget.bookId) {
-      await releaseBookIfFinished(rt.library, rt.api, widget.bookId!);
-    }
+    // The tap plays this pane's book (activating it when the player holds
+    // another), so it is a replay either way, and it releases before activation
+    // (#5110).
+    await releaseBookIfFinished(rt.library, rt.api, widget.bookId!);
     // #5393: the tap is the user's own, so it activates this pane's book when
     // the player holds another; playChapter ignores a chapter outside its playlist.
     if (rt.player.currentBookId != widget.bookId) {
@@ -268,6 +267,9 @@ class _PlayerPaneState extends State<PlayerPane> {
     if (p.playing) {
       await p.pause();
     } else {
+      // A play press on the held, finished book is a replay too (#5110).
+      await releaseBookIfFinished(
+          widget.runtime!.library, widget.runtime!.api, widget.bookId!);
       await p.play();
     }
     // _playing updates via playingStream.

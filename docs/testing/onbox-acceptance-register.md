@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 6 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**76 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**77 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -1396,7 +1396,7 @@ The tests drive the shell with a simulated window-size change and call the Andro
 - **Setup.** Pair the device with the server on the LAN and download two books: a one-chapter book D and a second book A.
 - **The car's book keeps playing.** Unfolded (two-pane), tap D and let it play to the end, so it is finished and leaves Continue listening. Fold the device. From Android Auto, start A and let it play a few seconds, then pause it from the car. Unfold the device. The player (the car screen and the phone's media notification) still shows A at the same chapter and position; the right-hand pane lists D's chapter; nothing switched to D.
 - **D stays finished.** After the unfold, Continue listening still does not show D, and D's chapter keeps its finished tick.
-- **A tap still switches.** Tap D's tile in the library (the book already shown): the player switches to D. Repeat the fold and car steps, unfold, and tap one of D's chapters instead: the player switches to D and plays that chapter.
+- **A tap still switches.** Tap D's tile in the library (the book already shown): the player switches to D. Repeat the fold and car steps, unfold, and tap one of D's chapters instead: the player switches to D and plays that chapter. Either tap also releases D: it returns to Continue listening and its chapter loses its finished tick. After the chapter tap, download a third book: D's audio is still on the device.
 
 **Setup:** A foldable Android phone or tablet, or the Android Studio foldable emulator, running the companion build from this branch (`npm run apk:companion`), paired with the LAN server (HTTPS); Android Auto through a car or the Desktop Head Unit; no GPU.
 

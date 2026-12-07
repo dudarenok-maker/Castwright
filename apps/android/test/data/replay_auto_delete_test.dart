@@ -661,8 +661,9 @@ void main() {
   });
 
   // The pane's book is not the one the player holds (Android Auto moved on):
-  // tapping its chapter activates the book (#5393) but must not un-finish it.
-  testWidgets('a chapter tap in a pane whose book is not loaded activates it without releasing it',
+  // tapping its chapter activates and plays the book (#5393), a user replay, so
+  // it un-finishes the book and Auto-delete keeps the audio being played.
+  testWidgets('a chapter tap in a pane whose book is not loaded releases it and keeps its audio',
       (tester) async {
     await tester.runAsync(() async {
       await download('D');
@@ -684,8 +685,41 @@ void main() {
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
 
     expect(runtime.player.currentBookId, 'D');
-    expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
-    expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), {'D-u1'});
+    expect(await tester.runAsync(() => lib.isBookFinished('D')), isFalse);
+    expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), isEmpty);
+    final d = (await tester.runAsync(() => lib.listBooks()))!
+        .firstWhere((b) => b.bookId == 'D');
+    expect(d.hidden, isFalse);
+
+    await tester.runAsync(() => download('B'));
+    expect(await tester.runAsync(() => fs.exists('/d/books/D/D-u1/audio.mp3')),
+        isTrue,
+        reason: 'the chapter being played is not freed by Auto-delete');
+  });
+
+  // A play press on the held, finished book is a replay as well (#5110).
+  testWidgets('play on a held finished book releases it and keeps its audio',
+      (tester) async {
+    await tester.runAsync(() => download('D'));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: PlayerPane(runtime: runtime, bookId: 'D', title: 'Book D'),
+      ),
+    ));
+    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await runtime.player.openBook('D', bookTitle: 'Book D');
+      await lib.markBookFinished('D');
+    });
+
+    await tester.tap(find.byKey(const Key('player-playpause')));
+    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+
+    expect(await tester.runAsync(() => lib.isBookFinished('D')), isFalse);
+    await tester.runAsync(() => download('B'));
+    expect(await tester.runAsync(() => fs.exists('/d/books/D/D-u1/audio.mp3')),
+        isTrue);
   });
 
   // #5393: after a remount shows D while Android Auto plays A, a tap on D's tile
