@@ -943,6 +943,23 @@ void main() {
       expect(runtime.player.playing, isTrue);
     });
 
+    testWidgets(
+        '#5393 transport T5: the button shows the shown book, not the car\'s playing book',
+        (tester) async {
+      await crossedPane(tester);
+      expect(runtime.player.currentBookId, 'A');
+      expect(runtime.player.playing, isTrue);
+      expect(find.byIcon(Icons.play_circle), findsOneWidget);
+      expect(find.byIcon(Icons.pause_circle), findsNothing);
+      await tester.tap(find.byKey(const Key('player-playpause')));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(runtime.player.playing, isTrue);
+      // The player now holds the shown book: the icon follows it to pause.
+      expect(find.byIcon(Icons.pause_circle), findsOneWidget);
+      expect(find.byIcon(Icons.play_circle), findsNothing);
+    });
+
     testWidgets('#5393 transport T2: a slider seek in the crossed pane seeks the shown book',
         (tester) async {
       await crossedPane(tester);

@@ -278,6 +278,13 @@ class _PlayerPaneState extends State<PlayerPane> {
     // _playing updates via playingStream.
   }
 
+  /// #5393: the transport shows the state of the book this pane lists. While the
+  /// player holds another book (the car's) the engine's playing flag is that
+  /// book's, and a press plays this one, so the button reads play. A book switch
+  /// emits on nowPlayingStream, which rebuilds the pane.
+  bool get _shownPlaying =>
+      _playing && widget.runtime!.player.currentBookId == widget.bookId;
+
   bool _isFinished(String uuid) => _finished.contains(uuid);
 
   /// `Ch. <id> · <title>` for the loaded chapter, or empty when none.
@@ -346,7 +353,7 @@ class _PlayerPaneState extends State<PlayerPane> {
                         ? Text(formatDuration(c.durationSec))
                         : null,
                     trailing: current
-                        ? Icon(_playing ? Icons.volume_up : Icons.pause,
+                        ? Icon(_shownPlaying ? Icons.volume_up : Icons.pause,
                             color: Theme.of(context).colorScheme.primary)
                         : (finished
                             ? Icon(Icons.check_circle,
@@ -502,8 +509,9 @@ class _PlayerPaneState extends State<PlayerPane> {
                         IconButton(
                           key: const Key('player-playpause'),
                           iconSize: 52,
-                          icon: Icon(
-                              _playing ? Icons.pause_circle : Icons.play_circle),
+                          icon: Icon(_shownPlaying
+                              ? Icons.pause_circle
+                              : Icons.play_circle),
                           onPressed: _togglePlay,
                         ),
                         IconButton(
