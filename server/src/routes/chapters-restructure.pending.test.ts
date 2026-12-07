@@ -142,6 +142,7 @@ beforeAll(async () => {
   const { chaptersRestructureRouter } = await import('./chapters-restructure.js');
   const { bookStateRouter } = await import('./book-state.js');
   const { revisionOpsRouter } = await import('./revision-ops.js');
+  const { chapterAudioRouter } = await import('./chapter-audio.js');
   const { makeBookId } = await import('../workspace/paths.js');
   bookId = makeBookId(AUTHOR, SERIES, TITLE);
   cachePath = join(CACHE_DIR, `${MANUSCRIPT_ID}.json`);
@@ -154,6 +155,7 @@ beforeAll(async () => {
   app.use('/api/books', bookStateRouter);
   app.use('/api/books', chaptersRestructureRouter);
   app.use('/api/books', revisionOpsRouter);
+  app.use('/api/books', chapterAudioRouter);
 });
 
 afterAll(() => {
@@ -244,6 +246,23 @@ describe('the pending-entry reconcile reads the relabel plan (R6-9, #4324 step 1
     const rej = await reject('r1');
     expect(rej.status, JSON.stringify(rej.body)).toBe(409);
     expect(rej.body).toMatchObject({ error: 'take_repair_pending', code: 'take_repair_pending' });
+    hooks.holdLand = null;
+  });
+
+  it('(e) while the journal is stuck, restore-unrecorded on a moved chapter answers 409 take_repair_pending', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    seedState();
+    seedAudio();
+    seedRevisions([]);
+    hooks.holdLand = 'EBUSY';
+    const res = await post('reorder', { order: [2, 1, 3, 4, 5] });
+    expect(res.status).toBe(500);
+    expect(journalFiles()).toHaveLength(1);
+    /* Chapter 1 is the old chapter 2 under `01-chapter-1`, a slug the stuck relabel names. */
+    const rest = await request(app).post(`/api/books/${bookId}/chapters/1/audio/previous/restore-unrecorded`).send({});
+    expect(rest.status, JSON.stringify(rest.body)).toBe(409);
+    expect(rest.body).toMatchObject({ error: 'take_repair_pending' });
+    expect(journalFiles()).toHaveLength(1);
     hooks.holdLand = null;
   });
 });
