@@ -18,7 +18,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@google/genai": "^3.6.1",
+    "@google/genai": "^3.7.0",
     "@lingo-reader/mobi-parser": "^0.4.7",
     "@types/yazl": "^3.3.1",
     "cookie": "^2.0.2",
@@ -29,7 +29,7 @@
     "franc": "^6.2.0",
     "multer": "^2.5.0",
     "nanoid": "^6.0.2",
-    "openai": "^7.66.0",
+    "openai": "^7.69.0",
     "pdf-parse": "^2.4.5",
     "sharp": "^0.35.6",
     "undici": "^8.14.0",
