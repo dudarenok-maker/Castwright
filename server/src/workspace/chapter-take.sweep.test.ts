@@ -197,6 +197,8 @@ const sweep = (book: Seeded, slug = SLUG) =>
 const reconcileBook = (book: Seeded, touches: readonly string[] | 'book-wide' = 'book-wide') =>
   inSpan(book, async (h) => take.reconcileBook(h, await take.listTakeJournals(h), { touches }));
 
+const without = (all: Record<string, string>, name: string): Record<string, string> =>
+  Object.fromEntries(Object.entries(all).filter(([k]) => k !== name));
 const fsError = (code: string): Error => Object.assign(new Error(`injected ${code}`), { code });
 
 function writeRealMp3(path: string, sec: number): void {
@@ -364,6 +366,62 @@ describe('the sweep, through reconcileSlug', () => {
     expect(quarantined(book)).toEqual([loose]);
   });
 
+  it('leaves the temps, discards and previous segments a present, valid relabel journal names', async () => {
+    const book = seedBook();
+    const named = [
+      `${SLUG}.relabel-${ID}-0.mp3`,
+      `${SLUG}.discard-${ID}.drop.mp3`,
+      `${SLUG}.discard-${ID}.drop.previous.mp3`,
+      `${SLUG}.discard-${ID}.stale.previous.segments.json`,
+      /* Still to be staged: its audio has already gone to the temp name. */
+      `${SLUG}.previous.segments.json`,
+    ];
+    const loose = `${SLUG}.discard-${JID}.stale.previous.mp3`;
+    put(book, ...named, loose);
+    await take.writeRelabelJournal(book.audio, {
+      op: 'relabel',
+      jid: ID,
+      cursor: 'state-landed',
+      hintsPrior: null,
+      stage: [
+        {
+          from: SLUG,
+          to: 'ch-2',
+          temp: `${SLUG}.relabel-${ID}-0`,
+          takeId: null,
+          prevTakeId: null,
+          parts: ['mp3', 'previous.segments.json'],
+          newChapterId: 2,
+          newChapterTitle: 'Two',
+        },
+      ],
+      drop: [],
+      clearStalePrevious: [],
+      landing: [],
+      lost: [],
+      unreadable: [],
+    });
+
+    await sweep(book);
+
+    for (const name of named) expect(has(book, name), name).toBe(true);
+    expect(quarantined(book)).toEqual([loose]);
+  });
+
+  it('leaves the discards of a book journal that cannot be read', async () => {
+    const book = seedBook();
+    const discard = `${SLUG}.discard-${ID}.drop.mp3`;
+    const journalName = `.take-journal.relabel.${ID}.json`;
+    put(book, discard, `${SLUG}.previous.segments.json`);
+    writeFileSync(join(book.audio, journalName), '{}');
+    faults.read = (path) => (path.endsWith(journalName) ? fsError('EBUSY') : undefined);
+
+    await sweep(book);
+
+    expect(has(book, discard)).toBe(true);
+    expect(has(book, `${SLUG}.previous.segments.json`)).toBe(true);
+  });
+
   it("touches only the swept slug's files, and no live, previous or sidecar file", async () => {
     const book = seedBook([SLUG, OTHER]);
     const keep = [`${SLUG}.mp3`, `${SLUG}.previous.mp3`, `${SLUG}.peaks.json`];
@@ -490,6 +548,7 @@ describe('reconcileBook', () => {
   it.each([
     ['bytes that do not parse', '{ torn'],
     ['JSON that is not an object', '[1, 2]'],
+    ['an object that fails the schema', '{"phase":"stage"}'],
   ])('quarantines a book journal of %s with the temp names it was moving, in its own event folder', async (_l, body) => {
     const book = seedBook([SLUG, OTHER]);
     const moving = [`${SLUG}.relabel-${JID}-0.mp3`, `${OTHER}.relabel-${JID}-1.segments.json`];
@@ -507,15 +566,65 @@ describe('reconcileBook', () => {
     expect(has(book, unrelated)).toBe(true);
   });
 
-  it('leaves a book journal that parses to an object (its replay is Phase 4)', async () => {
+  /* One slug per group, so each is what brings the journal into scope. */
+  const validRelabel = () =>
+    JSON.stringify({
+      op: 'relabel',
+      jid: JID,
+      cursor: 'planned',
+      hintsPrior: null,
+      stage: [
+        {
+          from: SLUG,
+          to: 'ch-2',
+          temp: `${SLUG}.relabel-${JID}-0`,
+          takeId: null,
+          prevTakeId: null,
+          parts: ['mp3'],
+          newChapterId: 2,
+          newChapterTitle: 'Two',
+        },
+      ],
+      drop: [{ slug: 'ch-3', parts: [], onlyCopy: false }],
+      clearStalePrevious: ['ch-4'],
+      landing: [],
+      lost: [],
+      unreadable: [],
+    });
+
+  it('rolls back a valid relabel journal whose state never landed, and leaves its temp file', async () => {
     const book = seedBook();
     put(book, `${SLUG}.relabel-${JID}-0.mp3`);
-    writeFileSync(join(book.audio, BOOK_JOURNAL), '{"phase":"stage"}');
+    writeFileSync(join(book.audio, BOOK_JOURNAL), validRelabel());
     const before = files(book);
 
     await reconcileBook(book);
 
-    expect(files(book)).toEqual(before);
+    expect(has(book, BOOK_JOURNAL)).toBe(false);
+    expect(files(book)).toEqual(without(before, BOOK_JOURNAL));
+  });
+
+  it.each([
+    ['from', SLUG],
+    ['to', 'ch-2'],
+    ['drop', 'ch-3'],
+    ['clearStalePrevious', 'ch-4'],
+  ])('a valid relabel journal is in scope for its %s slug', async (_group, slug) => {
+    const book = seedBook();
+    writeFileSync(join(book.audio, BOOK_JOURNAL), validRelabel());
+
+    await reconcileBook(book, [slug]);
+
+    expect(has(book, BOOK_JOURNAL)).toBe(false);
+  });
+
+  it('a valid relabel journal is out of scope for a slug it does not list', async () => {
+    const book = seedBook();
+    writeFileSync(join(book.audio, BOOK_JOURNAL), validRelabel());
+
+    await reconcileBook(book, [OTHER]);
+
+    expect(has(book, BOOK_JOURNAL)).toBe(true);
   });
 
   it('a book journal that cannot be read throws and stays where it is', async () => {

@@ -18,7 +18,7 @@ const BUSY_PHRASE: Record<BookJobKind, string> = {
 
 export function busySentence(
   kinds: BookJobKind[],
-  action: 'rename' | 'delete' | 'reparse' | 'replace' | 'restructure' | 'exclude' | 'include' | 'render' | 'analyse' | 'restore' | 'cast-save' | 'manuscript-save',
+  action: 'rename' | 'delete' | 'reparse' | 'replace' | 'restructure' | 'exclude' | 'include' | 'render' | 'analyse' | 'restore' | 'restore-take' | 'cast-save' | 'manuscript-save',
 ): string {
   if (action === 'rename' && kinds.every((k) => k === 'analysis')) {
     return 'Analysis is running for this book. Wait for it to finish before renaming it — a rename mid-analysis would split the book across two folders.';
@@ -60,6 +60,10 @@ export function busySentence(
      the analysis cache under a job that may still be saving it. */
   if (action === 'restore') {
     return `This book is busy (${what}). Stop it or wait for it to finish, then restore the backup.`;
+  }
+  /* OD7 (#4324) — Reject and restore-unrecorded replace live audio an export is reading. */
+  if (action === 'restore-take') {
+    return `This book is busy (${what}). Wait for it to finish, then bring back the original take.`;
   }
   /* #4031 — a whole-slice cast PUT is refused while an analysis runs. */
   if (action === 'cast-save') {

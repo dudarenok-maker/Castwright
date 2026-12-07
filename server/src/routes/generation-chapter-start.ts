@@ -3,11 +3,16 @@
    startTakeId"; R3-1, R5-4, R8-2, E10, E12, E14).
 
    Before any synthesis, one short book-op span replays the chapter's journals,
-   mints the live take's id and reads it. The render hands that id to its commit,
-   which keeps the take it names as the previous one when another render of the
-   chapter committed meanwhile. */
+   re-reads `excluded` (E17, R11-4), mints the live take's id and reads it. The
+   render hands that id to its commit, which keeps the take it names as the
+   previous one when another render of the chapter committed meanwhile. */
 
-import { BOOK_GONE, withBookOpRetry, type BookHandle } from '../workspace/book-op-lock.js';
+import {
+  BOOK_GONE,
+  readBookStateOrThrow,
+  withBookOpRetry,
+  type BookHandle,
+} from '../workspace/book-op-lock.js';
 import {
   TAKE_JOURNAL_CONFLICT_ERROR,
   TAKE_REPAIR_PENDING_ERROR,
@@ -33,7 +38,9 @@ export type ChapterStart =
      its id could not be minted or read. */
   | { ready: true; startTakeId: TakeId | null }
   /* The chapter fails before synthesis, with this curated, path-free sentence. */
-  | { ready: false; errorReason: string; code?: 'take_repair_pending' };
+  | { ready: false; errorReason: string; code?: 'take_repair_pending' }
+  /* The replay left the chapter excluded: not rendered, and not a failure. */
+  | { ready: false; skipped: true };
 
 /* True when the next commit supersedes every journal naming `slug`, so nothing
    they still owe can cost the render. A journal that cannot be read throws. */
@@ -61,6 +68,30 @@ async function replayChapterJournals(book: BookHandle, slug: string): Promise<vo
       `[generation] ${slug}: a repair is unfinished; the render goes on and the commit will supersede it:`,
       err,
     );
+  }
+}
+
+/* Read after the replay: a drop journal it rolled forward has set `excluded`
+   since the caller chose its chapters. */
+async function isExcluded(book: BookHandle, slug: string): Promise<boolean> {
+  const state = await readBookStateOrThrow(book.bookDir);
+  return state?.chapters.find((c) => c.slug === slug)?.excluded === true;
+}
+
+/* E17: a replay that rolled a drop forward excluded the chapter before it parked
+   on the entry drop, so the failure answers a chapter that is skipped, not failed.
+   A state that cannot be read leaves the failure as it was. */
+async function skippedIfExcluded(
+  bookDir: string,
+  slug: string,
+): Promise<{ ready: false; skipped: true } | null> {
+  try {
+    const state = await readBookStateOrThrow(bookDir);
+    return state?.chapters.find((c) => c.slug === slug)?.excluded === true
+      ? { ready: false, skipped: true }
+      : null;
+  } catch {
+    return null;
   }
 }
 
@@ -99,8 +130,9 @@ export async function openChapterStartSpan(input: {
         /* A pre-entry acquisition timeout is retried, as the registration's is
            (`runBookJob`): `openSpan` throws it past the record-step budget. */
         withBookOpRetry(bookId, run, { backfill: false, hintDir: bookDir }),
-      async (book) => {
+      async (book): Promise<{ skipped: true } | { startTakeId: TakeId | null }> => {
         await replayChapterJournals(book, slug);
+        if (await isExcluded(book, slug)) return { skipped: true };
         return { startTakeId: await readStartTakeId(book, slug) };
       },
       {
@@ -113,10 +145,13 @@ export async function openChapterStartSpan(input: {
     signal.throwIfAborted();
     if (result === BOOK_GONE) return { ready: false, errorReason: 'Book not found.' };
     if ('startTakeId' in result) return { ready: true, startTakeId: result.startTakeId };
-    return { ready: false, errorReason: result.message };
+    if ('skipped' in result) return { ready: false, skipped: true };
+    return (await skippedIfExcluded(bookDir, slug)) ?? { ready: false, errorReason: result.message };
   } catch (err) {
     if ((err as { name?: string } | null)?.name === 'AbortError') throw err;
     console.warn(`[generation] ${slug}: the chapter cannot start:`, err);
+    const skipped = await skippedIfExcluded(bookDir, slug);
+    if (skipped) return skipped;
     switch (classifyReplayFailure(err)) {
       case 'move':
         return { ready: false, errorReason: TAKE_REPAIR_PENDING_ERROR, code: 'take_repair_pending' };

@@ -10,6 +10,7 @@ import { join, sep } from 'node:path';
 import type {
   AcceptTakeJournal,
   AnyTakeJournal,
+  RelabelJournal,
   RestoreTakeJournal,
   TakeJournal,
 } from './chapter-take.js';
@@ -632,5 +633,134 @@ describe('unlinkTakeJournal takes book (R7-1, R8-4)', () => {
     expect(keyBefore).toBe(canonical);
     expect(keyAfter).toBe(canonical);
     expect(existsSync(path)).toBe(false);
+  });
+});
+
+/* ---- the relabel book journal's file layer (#4324, §5.A "Restructure") ------ */
+
+/** A relabel journal with every group filled. */
+function relabelJournal(): RelabelJournal {
+  return {
+    op: 'relabel',
+    jid: JID,
+    cursor: 'land',
+    hintsPrior: { existed: true, content: '{"schema":1,"entries":[]}' },
+    stage: [
+      {
+        from: 'ch-01',
+        to: 'ch-02',
+        temp: `ch-01.relabel-${JID}-0`,
+        takeId: 'cccccccccccccccc',
+        prevTakeId: 'dddddddddddddddd',
+        parts: ['mp3', 'segments.json', 'previous.mp3'],
+        newChapterId: 2,
+        newChapterTitle: 'Two',
+      },
+      {
+        from: 'ch-02',
+        to: 'ch-03',
+        temp: `ch-02.relabel-${JID}-1`,
+        takeId: null,
+        prevTakeId: null,
+        parts: ['m4a'],
+        newChapterId: 3,
+        newChapterTitle: 'Three',
+      },
+    ],
+    drop: [{ slug: 'ch-03', parts: ['ogg', 'previous.segments.json'], onlyCopy: false }],
+    clearStalePrevious: ['ch-04'],
+    landing: [0, 1],
+    lost: [{ slug: 'ch-01', part: 'peaks.json' }],
+    unreadable: [{ slug: 'ch-02', part: 'render-integrity.json' }],
+  };
+}
+
+describe('the relabel book journal', () => {
+  const NAME = `.take-journal.relabel.${JID}.json`;
+
+  it('round-trips a journal with every group filled', async () => {
+    const book = seedBook();
+    const path = await take.writeRelabelJournal(book.audio, relabelJournal());
+
+    expect(path).toBe(join(book.audio, NAME));
+    expect(readdirSync(book.audio)).toEqual([NAME]);
+    await expect(take.readRelabelJournal(path)).resolves.toEqual({ kind: 'ok', journal: relabelJournal() });
+  });
+
+  it('round-trips a planned journal with no prior hints, and reads one behind a BOM', async () => {
+    const book = seedBook();
+    const planned: RelabelJournal = {
+      ...relabelJournal(),
+      cursor: 'planned',
+      hintsPrior: { existed: false, content: null },
+      landing: [],
+      lost: [],
+      unreadable: [],
+    };
+    const path = await take.writeRelabelJournal(book.audio, planned);
+    await expect(take.readRelabelJournal(path)).resolves.toEqual({ kind: 'ok', journal: planned });
+
+    writeFileSync(path, `\uFEFF${JSON.stringify({ ...planned, hintsPrior: null })}`);
+    await expect(take.readRelabelJournal(path)).resolves.toMatchObject({ kind: 'ok' });
+  });
+
+  const base = relabelJournal();
+  const stage0 = (over: Record<string, unknown>) => ({ ...base, stage: [{ ...base.stage[0], ...over }, base.stage[1]] });
+  const { cursor: _cursor, ...noCursor } = base;
+  const invalid: [string, unknown, string][] = [
+    ['a missing cursor', noCursor, '"cursor"'],
+    ['an unknown cursor value', { ...base, cursor: 'rolled' }, '"cursor"'],
+    ['a temp not matching its from', stage0({ temp: `ch-09.relabel-${JID}-0` }), '"temp"'],
+    ['a temp not matching the jid', stage0({ temp: `ch-01.relabel-${OTHER_JID}-0` }), '"temp"'],
+    ['a temp not matching its index', stage0({ temp: `ch-01.relabel-${JID}-1` }), '"temp"'],
+    ['a duplicate to', stage0({ to: 'ch-03' }), 'duplicate "to"'],
+    ['another op', { ...base, op: 'drop' }, '"op"'],
+    ['a jid that is no journal id', { ...base, jid: 'short' }, '"jid"'],
+    ['a from that is a path', stage0({ from: '../ch-01', temp: `../ch-01.relabel-${JID}-0` }), '"stage"'],
+    ['an unknown part', stage0({ parts: ['wav'] }), '"stage"'],
+    ['a drop without onlyCopy', { ...base, drop: [{ slug: 'ch-03', parts: [] }] }, '"drop"'],
+    ['a clearStalePrevious that is a path', { ...base, clearStalePrevious: ['a/b'] }, '"clearStalePrevious"'],
+    ['a landing index outside stage', { ...base, landing: [2] }, '"landing"'],
+    ['a lost entry without a part', { ...base, lost: [{ slug: 'ch-01' }] }, '"lost"'],
+    ['an unreadable list that is missing', { ...base, unreadable: undefined }, '"unreadable"'],
+    ['prior hints that existed with no content', { ...base, hintsPrior: { existed: true, content: null } }, '"hintsPrior"'],
+    ['a parsed object that is no journal', { phase: 'stage' }, '"op"'],
+    ['JSON that is not an object', [1, 2], 'not a JSON object'],
+  ];
+
+  it.each(invalid)('reads %s as unparseable, and refuses to write it', async (_label, value, why) => {
+    const book = seedBook();
+    const path = join(book.audio, NAME);
+    await expect(take.writeRelabelJournal(book.audio, value as RelabelJournal)).rejects.toThrow(why);
+    expect(readdirSync(book.audio)).toEqual([]);
+
+    writeFileSync(path, JSON.stringify(value));
+    const read = await take.readRelabelJournal(path);
+    expect(read).toMatchObject({ kind: 'unparseable', reason: expect.stringContaining(why) });
+  });
+
+  it('reads torn bytes, and a name that disagrees with the jid, as unparseable', async () => {
+    const book = seedBook();
+    const path = join(book.audio, NAME);
+    writeFileSync(path, '{ torn');
+    await expect(take.readRelabelJournal(path)).resolves.toMatchObject({ kind: 'unparseable' });
+
+    const other = join(book.audio, `.take-journal.relabel.${OTHER_JID}.json`);
+    writeFileSync(other, JSON.stringify(relabelJournal()));
+    await expect(take.readRelabelJournal(other)).resolves.toMatchObject({
+      kind: 'unparseable',
+      reason: expect.stringContaining('file name'),
+    });
+  });
+
+  it('reads an absent journal as missing, and propagates any other read error', async () => {
+    const book = seedBook();
+    const path = join(book.audio, NAME);
+    await expect(take.readRelabelJournal(path)).resolves.toEqual({ kind: 'missing' });
+
+    await take.writeRelabelJournal(book.audio, relabelJournal());
+    faults.read = { path, error: Object.assign(new Error('injected EBUSY'), { code: 'EBUSY' }) };
+    await expect(take.readRelabelJournal(path)).rejects.toMatchObject({ code: 'EBUSY' });
+    faults.read = null;
   });
 });

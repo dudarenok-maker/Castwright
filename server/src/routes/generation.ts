@@ -66,6 +66,7 @@ import {
   commitRetrySleep,
   replayCommittedTake,
   owedRevisionIdField,
+  recordedRevisionIdField,
   takeDetailsPendingSentence,
   takeLandedDespiteFailure,
   type CommitAttempt,
@@ -2059,13 +2060,20 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
       }
       /* Plan 287 decision C — say why the chapter produced no audio. A `[]` take
          that reaches here has a failure record: attribution ran and found no
-         lines. No own key at all is the incomplete-cache case. */
+         lines. No own key at all is the incomplete-cache case, except (#5197,
+         owner decision) when the record says the analysis was ungrounded: then
+         name that cause and what to do about it. */
+      const ungrounded =
+        !Object.hasOwn(analysis.chapters, chapter.id) &&
+        analysis.failedChapterErrors?.[String(chapter.id)]?.code === 'attribution-ungrounded';
       broadcast(job, {
         type: 'chapter_failed',
         chapterId: chapter.id,
-        errorReason: Object.hasOwn(analysis.chapters, chapter.id)
-          ? 'Speaker attribution found no lines in this chapter. Re-analyse it, or exclude it.'
-          : 'No sentences available for this chapter — analysis cache is incomplete.',
+        errorReason: ungrounded
+          ? "This chapter's analysis was not saved because the model returned text that is not in the chapter. Re-analyse it, or exclude it."
+          : Object.hasOwn(analysis.chapters, chapter.id)
+            ? 'Speaker attribution found no lines in this chapter. Re-analyse it, or exclude it.'
+            : 'No sentences available for this chapter — analysis cache is incomplete.',
       });
       return;
     }
@@ -2138,15 +2146,6 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     const QA_CHARS_PER_SEC = 14;
     const totalChars = sentences.reduce((sum, s) => sum + (s.text?.length ?? 0), 0);
     const expectedSec = totalChars > 0 ? totalChars / QA_CHARS_PER_SEC : null;
-    const initialTick = {
-      chapterId: chapter.id,
-      characterId: null,
-      progress: 0.01,
-      currentLine: 0,
-      totalLines,
-    };
-    job.lastProgressTick = initialTick;
-    broadcast(job, { type: 'progress', ...initialTick });
 
     /* Per-chapter no-progress watchdog (2026-06-02 the drowning bell ch52). A
        chapter-scoped controller chained to the job controller: a pause /
@@ -2211,8 +2210,30 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
         signal: chapterCtrl.signal,
         sleep: commitRetrySleep,
       });
-      if (!start.ready) throw new TakeNotCommittedError(start.errorReason, start.code);
+      if (!start.ready) {
+        if (!('skipped' in start)) throw new TakeNotCommittedError(start.errorReason, start.code);
+        /* #4324 (E17, R11-4) — the replay excluded the chapter after it was
+           selected. As for one excluded at selection: no frame, no queue-entry
+           mark, no attempted marker or scoring, and not a failure. */
+        job.runInProgress.delete(chapter.id);
+        job.currentChapterId = null;
+        console.info(
+          `[generation] chapter ${chapter.id} "${chapter.title ?? ''}" is excluded after the ` +
+            'chapter-start replay: skipped',
+        );
+        return;
+      }
       bumpProgress();
+      /* The first frame of the chapter, only once it is known to render. */
+      const initialTick = {
+        chapterId: chapter.id,
+        characterId: null,
+        progress: 0.01,
+        currentLine: 0,
+        totalLines,
+      };
+      job.lastProgressTick = initialTick;
+      broadcast(job, { type: 'progress', ...initialTick });
 
       const renderBody = async (chapterSignal: AbortSignal): Promise<void> => {
       /* Build the spoken chapter-title phrase from chapter.id + chapter.title.
@@ -2821,6 +2842,8 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
         audioQa,
         /* Plan 285/286 — present only when finalize was asked to record review state. */
         ...(reviewOutcome === undefined ? {} : { reviewOutcome }),
+        /* #5396 — the A/B entry this commit recorded, so a preview knows its own. */
+        ...recordedRevisionIdField(chapter.id, commitAttempt, reviewOutcome),
         /* Plan 285 — only the chapter actually rendered with `review`; the
            replay loop above never carries it. */
         ...(job.review !== null && job.chapterId === chapter.id ? { reviewChapter: true } : {}),

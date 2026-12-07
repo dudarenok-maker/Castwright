@@ -22,6 +22,7 @@ const hooks = vi.hoisted(() => ({
   /* node:fs/promises. */
   renameFault: null as null | ((from: string, to: string) => Error | undefined),
   readFault: null as null | ((path: string) => Error | undefined),
+  unlinkFault: null as null | ((path: string) => Error | undefined),
   renames: [] as Array<[string, string]>,
   journals: [] as Array<Record<string, unknown>>,
   stateLockDepth: 0,
@@ -61,7 +62,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     if (error) throw error;
     return actual.readFile(...args);
   }) as typeof actual.readFile;
-  return { ...actual, rename, readFile, default: { ...actual, rename, readFile } };
+  const unlink = (async (...args: Parameters<typeof actual.unlink>) => {
+    const error = hooks.unlinkFault?.(String(args[0]));
+    if (error) throw error;
+    await actual.unlink(...args);
+  }) as typeof actual.unlink;
+  return { ...actual, rename, readFile, unlink, default: { ...actual, rename, readFile, unlink } };
 });
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -156,6 +162,7 @@ afterEach(() => {
   hooks.moveFault = null;
   hooks.renameFault = null;
   hooks.readFault = null;
+  hooks.unlinkFault = null;
   hooks.beforeReplace = null;
   hooks.beforeCarried = null;
   hooks.afterCarried = null;
@@ -609,6 +616,176 @@ describe('bundle overwrite: pending journals are replayed before the path claim 
     };
     await expect(overwrite(book)).rejects.toBeInstanceOf(importer.BundleConflictError);
     expect(journalNames(book)).toEqual([]);
+    expectNothingSwapped(book);
+  });
+});
+
+/* ---- a carried drop journal (E14) ------------------------------------------ */
+
+describe('bundle overwrite: a carried drop journal (E14, #4324)', () => {
+  /** Fail every `state.json` write that would exclude chapter 1: the drop's own
+      write, and no write of the bundle's state or of its take's stamp. */
+  function failExcludeWrites(book: Book): void {
+    hooks.moveFault = (from, to) => {
+      if (to !== paths.stateJsonPath(book.dir) || !from.includes('.tmp-')) return undefined;
+      const next = JSON.parse(readFileSync(from, 'utf8')) as { chapters: Array<{ excluded?: boolean }> };
+      return next.chapters[0].excluded
+        ? Object.assign(new Error('EBUSY: exclude'), { code: 'EBUSY', syscall: 'rename' })
+        : undefined;
+    };
+  }
+
+  const heldAt = (marker: string) => (path: string) =>
+    path.includes(marker)
+      ? Object.assign(new Error('EISDIR: held'), { code: 'EISDIR', syscall: 'unlink' })
+      : undefined;
+
+  /** A real `dropAllTakes` of chapter 1 whose `state.json` write fails and whose
+      discards cannot be unlinked: its journal stays at `installed`. Both faults
+      are left armed. */
+  async function stuckDrop(book: Book): Promise<{ jid: string; discards: string[] }> {
+    failExcludeWrites(book);
+    hooks.unlinkFault = heldAt('.discard-');
+    await expect(lock.withBookOp(book.bookId, (h) => take.dropAllTakes(h, ONE, 1))).rejects.toThrow(
+      'EBUSY: exclude',
+    );
+    const [name] = journalNames(book);
+    const journal = JSON.parse(read(book, name)) as { op: string; phase: string; jid: string };
+    expect(journal).toMatchObject({ op: 'drop', phase: 'installed' });
+    const discards = audioNames(book).filter((n) => n.includes(`.discard-${journal.jid}.`));
+    expect(discards.length).toBeGreaterThan(0);
+    hooks.journals.length = 0;
+    return { jid: journal.jid, discards };
+  }
+
+  const pendingFile = () =>
+    json({ pending: [{ id: 'r', chapterId: 1, characterId: 'narrator', origin: 'server' }], drift: [] });
+  const pendingOf = (book: Book) =>
+    (JSON.parse(readFileSync(paths.revisionsJsonPath(book.dir), 'utf8')) as { pending: unknown[] }).pending;
+  const takeFiles = (book: Book) => audioNames(book).filter((n) => n !== '.orphaned');
+
+  it.each([
+    ['both takes', false],
+    ['an only copy', true],
+  ])(
+    'supersedes a drop journal stuck on its state write (%s): the bundle decides excluded',
+    async (_label, onlyCopy) => {
+      const book = seedBook();
+      /* The live sidecars stay: they are what an only-copy drop discards. */
+      if (onlyCopy) rmSync(join(book.audio, `${ONE}.mp3`));
+      const { jid, discards } = await stuckDrop(book);
+      writeFileSync(paths.revisionsJsonPath(book.dir), pendingFile());
+      /* The discards stay held through the pre-claim replay only. */
+      hooks.afterCarried = async () => {
+        hooks.unlinkFault = null;
+      };
+
+      await overwrite(book);
+
+      expect(hooks.journals[0]).toMatchObject({ op: 'replace', supersedes: [{ jid, dropEntry: true }] });
+      expect((hooks.journals[0].supersedes as Array<{ discards: string[] }>)[0].discards.sort()).toEqual(
+        discards,
+      );
+      expect(takeFiles(book)).toEqual([`${ONE}.m4a`, `${ONE}.segments.json`]);
+      expect(chapterOne(book).excluded).toBeUndefined();
+      expect(chapterOne(book)).toMatchObject({ duration: '02:05', audioTakeId: BUNDLE_ID });
+      expect(pendingOf(book)).toEqual([]);
+      if (onlyCopy) {
+        const [folder] = readdirSync(join(book.audio, '.orphaned'));
+        expect(folder).toContain(jid);
+        expect(readdirSync(join(book.audio, '.orphaned', folder))).toContain(`${ONE}.previous.mp3`);
+      }
+    },
+  );
+
+  it('does not replay the superseded drop after the swap, when its write would now succeed', async () => {
+    const book = seedBook();
+    await stuckDrop(book);
+    hooks.afterCarried = async () => {
+      hooks.unlinkFault = null;
+      hooks.moveFault = null;
+    };
+    await overwrite(book);
+    expect(chapterOne(book).excluded).toBeUndefined();
+    expectBundleInstalled(book);
+  });
+
+  /** A drop stopped mid-`discard`: the live audio has moved, nothing else has. */
+  function plantMidDiscardDrop(book: Book): void {
+    const bytes = readFileSync(join(book.audio, `${ONE}.mp3`));
+    writeFileSync(join(book.audio, `${ONE}.discard-${JID}.live.mp3`), bytes);
+    rmSync(join(book.audio, `${ONE}.mp3`));
+    writeFileSync(
+      join(book.audio, `${ONE}.take-journal.${JID}.json`),
+      json({
+        op: 'drop',
+        jid: JID,
+        phase: 'discard',
+        chapter: { id: 1, slug: ONE },
+        eventFolder: `2026-01-01-${JID}`,
+        onlyCopy: false,
+        parts: { live: [{ part: 'audio', ext: 'mp3', size: bytes.length }], previous: [] },
+        lost: [],
+      }),
+    );
+  }
+
+  it('rolls a carried drop journal before installed back, then imports over the restored takes', async () => {
+    const book = seedBook();
+    plantMidDiscardDrop(book);
+    let replayed: { journals: string[]; live: string } | null = null;
+    hooks.afterCarried = async () => {
+      replayed = { journals: journalNames(book), live: read(book, `${ONE}.mp3`) };
+    };
+    await overwrite(book);
+    expect(replayed).toEqual({ journals: [], live: mp3('local').toString() });
+    expect(chapterOne(book).excluded).toBeUndefined();
+    expectBundleInstalled(book);
+  });
+
+  it('rolls back, and does not supersede, a drop journal before installed that the replace finds', async () => {
+    const book = seedBook();
+    hooks.beforeReplace = async () => plantMidDiscardDrop(book);
+    await overwrite(book);
+    expect(hooks.journals.find((j) => j.op === 'replace')).toMatchObject({ supersedes: [] });
+    expectBundleInstalled(book);
+  });
+
+  it('never supersedes a drop journal before installed: a rollback that cannot unlink it refuses', async () => {
+    const book = seedBook();
+    plantMidDiscardDrop(book);
+    hooks.unlinkFault = heldAt('.take-journal.');
+    await expect(overwrite(book)).rejects.toMatchObject({ name: 'BookTakesError' });
+    expectNothingSwapped(book);
+  });
+
+  it('still refuses a carried Accept journal stuck on its record, and swaps nothing', async () => {
+    const book = seedBook();
+    writeFileSync(paths.revisionsJsonPath(book.dir), pendingFile());
+    writeFileSync(
+      join(book.audio, `${ONE}.take-journal.${JID}.json`),
+      json({
+        op: 'accept',
+        jid: JID,
+        phase: 'installed',
+        chapter: { id: 1, slug: ONE },
+        liveTakeId: LOCAL_ID,
+        prevTakeId: PREV_ID,
+        parts: { previous: [] },
+        revisionId: 'r',
+        selection: {},
+        lost: [],
+      }),
+    );
+    hooks.readFault = (path) =>
+      path === paths.revisionsJsonPath(book.dir)
+        ? Object.assign(new Error('EBUSY: revisions'), { code: 'EBUSY', syscall: 'open' })
+        : undefined;
+    await expect(overwrite(book)).rejects.toMatchObject({
+      name: 'BookTakesError',
+      message: fileLock.FS_FAILURE_REQUEST_ERROR,
+    });
+    expect(journalNames(book)).toHaveLength(1);
     expectNothingSwapped(book);
   });
 });

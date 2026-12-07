@@ -13,6 +13,7 @@ import {
   findPreviousAudio,
   healTakeFields,
   isTakeId,
+  journalNamedSlugs,
   liveAudioFiles,
   liveAudioPath,
   liveTakeParts,
@@ -299,6 +300,38 @@ describe('T9 healTakeFields', () => {
     const out = healTakeFields(fresh, derived, none);
     expect(out).not.toBe(fresh);
     expect(fresh).toEqual({ slug: 's', duration: '00:00' });
+  });
+});
+
+describe('journalNamedSlugs reads a relabel book journal (#4324)', () => {
+  const JID = 'qrstuvwxyz234567';
+  const NAME = `.take-journal.relabel.${JID}.json`;
+  const relabel = {
+    op: 'relabel',
+    jid: JID,
+    stage: [{ from: 'a-from', to: 'a-to' }],
+    drop: [{ slug: 'a-drop' }],
+    clearStalePrevious: ['a-stale'],
+  };
+
+  it('names every from, to, drop and clearStalePrevious slug, beside the per-slug journals', () => {
+    writeFileSync(join(root, NAME), `\uFEFF${JSON.stringify(relabel)}`);
+    writeFileSync(join(root, `b.take-journal.${JID}.json`), JSON.stringify({ chapter: { slug: 'b' } }));
+    expect(journalNamedSlugs(root)).toEqual(new Set(['a-from', 'a-to', 'a-drop', 'a-stale', 'b']));
+  });
+
+  it.each([
+    ['unparseable bytes', '{ torn'],
+    ['null', 'null'],
+    ['another op', JSON.stringify({ ...relabel, op: 'drop' })],
+    ['a jid that disagrees with the name', JSON.stringify({ ...relabel, jid: 'abcdefghijklmnop' })],
+    ['no clearStalePrevious list', JSON.stringify({ ...relabel, clearStalePrevious: undefined })],
+    ['a stage entry without a to', JSON.stringify({ ...relabel, stage: [{ from: 'a' }] })],
+    ['a null drop entry', JSON.stringify({ ...relabel, drop: [null] })],
+    ['a clearStalePrevious member that is no string', JSON.stringify({ ...relabel, clearStalePrevious: [1] })],
+  ])('skips the whole book for %s', (_label, body) => {
+    writeFileSync(join(root, NAME), body);
+    expect(journalNamedSlugs(root)).toBe('skip-book');
   });
 });
 

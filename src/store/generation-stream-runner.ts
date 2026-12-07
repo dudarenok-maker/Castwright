@@ -425,7 +425,9 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
          with it (open the entry, build a stub, or just toast); no refetch
          fires here. */
       if (ev.reviewChapter === true) {
-        dispatch(previewChapterComplete({ bookId, chapterId: ev.chapterId, reviewOutcome: ev.reviewOutcome }));
+        /* #5396 -- a recorded completion names its own A/B entry (`revisionId`); carry it so the preview
+           knows which entry is its own. */
+        dispatch(previewChapterComplete({ bookId, chapterId: ev.chapterId, reviewOutcome: ev.reviewOutcome, ...(ev.reviewOutcome === 'recorded' && ev.revisionId ? { owedEntryId: ev.revisionId } : {}) }));
       }
     } else if (ev.type === 'chapter_failed' && ev.chapterId != null && isTakeDetailsPending(ev)) {
       /* #5034 -- the new take is live and only its details are still owed: not a failure. No

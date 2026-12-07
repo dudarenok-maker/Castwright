@@ -20,8 +20,8 @@ describe('help categories', () => {
     expect(IDS.size).toBe(HELP_CATEGORIES.length);
     expect(HELP_CATEGORIES.every((c) => c.label.length > 0)).toBe(true);
   });
-  it('has exactly 57 items (30 failures + 27 topics)', () => {
-    expect(HELP_FAILURE_ENTRIES.length + HELP_TOPICS.length).toBe(57);
+  it('has exactly 58 items (31 failures + 27 topics)', () => {
+    expect(HELP_FAILURE_ENTRIES.length + HELP_TOPICS.length).toBe(58);
   });
   it('includes the clone-your-own-voice topic under Voices & languages', () => {
     const topic = HELP_TOPICS.find((t) => t.id === 'clone-your-own-voice');

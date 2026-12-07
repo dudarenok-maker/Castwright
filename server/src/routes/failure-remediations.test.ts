@@ -24,6 +24,16 @@ describe('FAILURE_REMEDIATIONS.cloned-voice-broken (#1979)', () => {
   });
 });
 
+describe('FAILURE_REMEDIATIONS.attribution-ungrounded (#5197)', () => {
+  it('says one neutral sentence that holds on a first analysis and on a re-analysis', () => {
+    const { userMessage } = FAILURE_REMEDIATIONS['attribution-ungrounded'];
+    expect(userMessage).toBe(
+      'The analysis returned text that is not in this chapter, so it was not saved, and nothing for this chapter was changed.',
+    );
+    expect(userMessage).not.toMatch(/had before/i);
+  });
+});
+
 /* ANALYZER env var was retired as the engine selector on 2026-07-15; engine
    selection moved to per-account settings in Model Manager. Remediation text
    must not reference the dead ANALYZER= path. */

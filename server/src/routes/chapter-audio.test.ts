@@ -56,6 +56,9 @@ let bookDir: string;
 let audioRoot: string;
 let app: Express;
 let bookId: string;
+/* Bound once beside the router: a later `vi.resetModules()` would hand a fresh
+   import its own, empty job registry. */
+let runBookJob: typeof import('../workspace/book-jobs.js').runBookJob;
 
 beforeAll(async () => {
   workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-chapter-audio-test-'));
@@ -68,6 +71,7 @@ beforeAll(async () => {
      `vi.mock`s, which a `Promise.all` of dynamic imports races (#2083). */
   const { chapterAudioRouter } = await import('./chapter-audio.js');
   const { makeBookId } = await import('../workspace/paths.js');
+  runBookJob = (await import('../workspace/book-jobs.js')).runBookJob;
   bookId = makeBookId(AUTHOR, SERIES, TITLE);
 
   bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);
@@ -773,6 +777,32 @@ describe('chapter-audio router', () => {
           const res = await request(app).post(RU());
           expect(res.status).toBe(204);
         } finally { warn.mockRestore(); writeChapterSegments(DEFAULT_SEGMENTS); }
+      });
+      it('409 book_busy during an export (OD7, #4324); both takes untouched', async () => {
+        resetAudio(); writeMp3(); writePreviousMp3();
+        const livePath = join(audioRoot, `${SLUG}.mp3`);
+        const prevPath = join(audioRoot, `${SLUG}.previous.mp3`);
+        const liveBefore = readFileSync(livePath);
+        const prevBefore = readFileSync(prevPath);
+        let open!: () => void;
+        const gate = new Promise<void>((r) => (open = r));
+        const reg = await runBookJob(bookId, 'export', () => gate);
+        if (typeof reg === 'symbol') throw new Error('test setup: book not found');
+        try {
+          const res = await request(app).post(RU());
+          expect(res.status).toBe(409);
+          expect(res.body).toEqual({
+            error: 'book_busy',
+            code: 'book_busy',
+            message: 'This book is busy (exporting). Wait for it to finish, then bring back the original take.',
+          });
+          expect(readFileSync(livePath).equals(liveBefore)).toBe(true);
+          expect(readFileSync(prevPath).equals(prevBefore)).toBe(true);
+          expect(existsSync(revisionsFile())).toBe(false);
+        } finally {
+          open();
+          await reg.done;
+        }
       });
       it('404 no_previous_audio when nothing was preserved', async () => {
         resetAudio(); writeMp3();

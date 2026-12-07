@@ -936,6 +936,197 @@ describe('runMainAnalyzerJob — pending takes in pipelined mode (plan 287 T5)',
     }
   });
 
+  it('pipelined: an ungrounded M8d re-attribution is skipped (#5197): the run sends result without that chapter, the cache keeps the first take and it stays in P', async () => {
+    const manuscriptId = `test-m8d-ungrounded-${Date.now()}`;
+    registerStubManuscript(manuscriptId, 2);
+    process.env.ANALYZER_OLLAMA_CONCURRENCY = '2';
+    const { saveAnalysisCache } = await import('../store/analysis-cache.js');
+    await saveAnalysisCache(manuscriptId, {
+      version: 2,
+      chapters: {},
+      chapterCast: { 1: [] },
+      failedChapterIds: [1],
+      failedChapterErrors: { '1': { code: 'analyzer-timeout', message: 'm', remediation: 'r', phase: 'cast' } },
+    });
+    const { fixture, phase0Analyzer, phase1Analyzer } = makePipelineFixture();
+    const INVENTED = 'The merchant ships of the northern fleet departed under a pale and silent moon.';
+    let ch1Calls = 0;
+    const countingPhase1: Analyzer = {
+      ...phase1Analyzer,
+      runStage2Chapter: async (m, id, p, call) => {
+        const out = await phase1Analyzer.runStage2Chapter(m, id, p, call);
+        if (id !== 1) return out;
+        ch1Calls += 1;
+        return ch1Calls === 1 ? out : { sentences: [{ ...out.sentences[0], text: INVENTED }] };
+      },
+    };
+    fixture.holdPhase0.set(1, () => {});
+    setPipelinedMode({
+      pipelined: true,
+      phase1Selection: buildSpyAnalyzerSelection(countingPhase1, 'gemini-3.1-flash-lite'),
+      minLag: 0,
+    });
+    const job = buildStubJob(manuscriptId);
+    const events: Array<{ kind: string; response?: { sentences: Array<{ chapterId: number; text: string }> } }> = [];
+    const keepAlive = setInterval(() => {}, 1);
+    clearInterval(keepAlive);
+    job.subscribers.add({
+      send: (p: unknown) => events.push(p as (typeof events)[number]),
+      res: { end: () => {} } as never,
+      keepAlive,
+    });
+    try {
+      const recordRef = (await import('../store/manuscripts.js')).getManuscript(manuscriptId);
+      const run = runMainAnalyzerJob(job, recordRef as never, buildSpyAnalyzerSelection(phase0Analyzer, 'gemma-4-31b-it'), {
+        requestedFresh: false,
+        allowStage1Shrink: true,
+        requestedModel: undefined,
+      });
+      await fixture.whenDispatched(1, 1);
+      await new Promise((r) => setTimeout(r, 200));
+      await fixture.whenDispatched(0, 1);
+      fixture.releasePhase0(1);
+      await run;
+      /* Control: the first take really was made before the re-cast landed. */
+      expect(ch1Calls).toBe(2);
+      const result = events.find((e) => e.kind === 'result');
+      expect(result, `ended with ${JSON.stringify(events.filter((e) => e.kind === 'error'))}`).toBeDefined();
+      expect(result!.response!.sentences.filter((s) => s.chapterId === 1)).toEqual([]);
+      const cache = await cacheOf(manuscriptId);
+      expect(cache.chapters[1]?.map((s) => s.text)).toEqual(['Chapter 1 body.']);
+      expect(cache.pendingAttributionChapterIds).toContain(1);
+      expect(cache.failedChapterErrors?.['1']?.code).toBe('attribution-ungrounded');
+    } finally {
+      removeManuscript(manuscriptId);
+      await clearAnalysisCache(manuscriptId);
+    }
+  });
+
+  it('pipelined: an ungrounded FIRST take on the rolling roster is not lost (#5197): the chapter goes into P and M8d re-attributes it on the final roster', async () => {
+    const manuscriptId = `test-first-take-ungrounded-${Date.now()}`;
+    registerStubManuscript(manuscriptId, 2);
+    process.env.ANALYZER_OLLAMA_CONCURRENCY = '2';
+    const { saveAnalysisCache } = await import('../store/analysis-cache.js');
+    await saveAnalysisCache(manuscriptId, {
+      version: 2,
+      chapters: {},
+      chapterCast: { 1: [] },
+      failedChapterIds: [1],
+      failedChapterErrors: { '1': { code: 'analyzer-timeout', message: 'm', remediation: 'r', phase: 'cast' } },
+    });
+    const { fixture, phase0Analyzer, phase1Analyzer } = makePipelineFixture();
+    const INVENTED = 'The merchant ships of the northern fleet departed under a pale and silent moon.';
+    let ch1Calls = 0;
+    const countingPhase1: Analyzer = {
+      ...phase1Analyzer,
+      runStage2Chapter: async (m, id, p, call) => {
+        const out = await phase1Analyzer.runStage2Chapter(m, id, p, call);
+        if (id !== 1) return out;
+        ch1Calls += 1;
+        return ch1Calls === 1 ? { sentences: [{ ...out.sentences[0], text: INVENTED }] } : out;
+      },
+    };
+    fixture.holdPhase0.set(1, () => {});
+    setPipelinedMode({
+      pipelined: true,
+      phase1Selection: buildSpyAnalyzerSelection(countingPhase1, 'gemini-3.1-flash-lite'),
+      minLag: 0,
+    });
+    const job = buildStubJob(manuscriptId);
+    const events: Array<{ kind: string; response?: { sentences: Array<{ chapterId: number; text: string }> } }> = [];
+    const keepAlive = setInterval(() => {}, 1);
+    clearInterval(keepAlive);
+    job.subscribers.add({
+      send: (p: unknown) => events.push(p as (typeof events)[number]),
+      res: { end: () => {} } as never,
+      keepAlive,
+    });
+    try {
+      const recordRef = (await import('../store/manuscripts.js')).getManuscript(manuscriptId);
+      const run = runMainAnalyzerJob(job, recordRef as never, buildSpyAnalyzerSelection(phase0Analyzer, 'gemma-4-31b-it'), {
+        requestedFresh: false,
+        allowStage1Shrink: true,
+        requestedModel: undefined,
+      });
+      await fixture.whenDispatched(1, 1);
+      await new Promise((r) => setTimeout(r, 200));
+      await fixture.whenDispatched(0, 1);
+      fixture.releasePhase0(1);
+      await run;
+      /* The first (rolling-roster) take was thrown, the M8d pass made the second. */
+      expect(ch1Calls).toBe(2);
+      const result = events.find((e) => e.kind === 'result');
+      expect(result, `ended with ${JSON.stringify(events.filter((e) => e.kind === 'error'))}`).toBeDefined();
+      expect(result!.response!.sentences.filter((s) => s.chapterId === 1).map((s) => s.text)).toEqual(['Chapter 1 body.']);
+      const cache = await cacheOf(manuscriptId);
+      expect(cache.chapters[1]?.map((s) => s.text)).toEqual(['Chapter 1 body.']);
+      expect(cache.pendingAttributionChapterIds ?? []).not.toContain(1);
+      /* The stub's coverage verdict flags every chapter, so a record may remain; it is not the ungrounded one. */
+      expect(cache.failedChapterErrors?.['1']?.code).not.toBe('attribution-ungrounded');
+    } finally {
+      removeManuscript(manuscriptId);
+      await clearAnalysisCache(manuscriptId);
+    }
+  });
+
+  it('pipelined: an ungrounded first take then an ungrounded M8d take ends recorded attribution-ungrounded, in P (#5197)', async () => {
+    const manuscriptId = `test-both-takes-ungrounded-${Date.now()}`;
+    registerStubManuscript(manuscriptId, 2);
+    process.env.ANALYZER_OLLAMA_CONCURRENCY = '2';
+    const { saveAnalysisCache } = await import('../store/analysis-cache.js');
+    await saveAnalysisCache(manuscriptId, {
+      version: 2,
+      chapters: {},
+      chapterCast: { 1: [] },
+      failedChapterIds: [1],
+      failedChapterErrors: { '1': { code: 'analyzer-timeout', message: 'm', remediation: 'r', phase: 'cast' } },
+    });
+    const { fixture, phase0Analyzer, phase1Analyzer } = makePipelineFixture();
+    const INVENTED = 'The merchant ships of the northern fleet departed under a pale and silent moon.';
+    const alwaysInvented: Analyzer = {
+      ...phase1Analyzer,
+      runStage2Chapter: async (m, id, p, call) => {
+        const out = await phase1Analyzer.runStage2Chapter(m, id, p, call);
+        return id === 1 ? { sentences: [{ ...out.sentences[0], text: INVENTED }] } : out;
+      },
+    };
+    fixture.holdPhase0.set(1, () => {});
+    setPipelinedMode({
+      pipelined: true,
+      phase1Selection: buildSpyAnalyzerSelection(alwaysInvented, 'gemini-3.1-flash-lite'),
+      minLag: 0,
+    });
+    const job = buildStubJob(manuscriptId);
+    const events: Array<{ kind: string }> = [];
+    const keepAlive = setInterval(() => {}, 1);
+    clearInterval(keepAlive);
+    job.subscribers.add({
+      send: (p: unknown) => events.push(p as (typeof events)[number]),
+      res: { end: () => {} } as never,
+      keepAlive,
+    });
+    try {
+      const recordRef = (await import('../store/manuscripts.js')).getManuscript(manuscriptId);
+      const run = runMainAnalyzerJob(job, recordRef as never, buildSpyAnalyzerSelection(phase0Analyzer, 'gemma-4-31b-it'), {
+        requestedFresh: false,
+        allowStage1Shrink: true,
+        requestedModel: undefined,
+      });
+      await fixture.whenDispatched(1, 1);
+      await new Promise((r) => setTimeout(r, 200));
+      await fixture.whenDispatched(0, 1);
+      fixture.releasePhase0(1);
+      await run;
+      const cache = await cacheOf(manuscriptId);
+      expect(cache.failedChapterIds).toContain(1);
+      expect(cache.failedChapterErrors?.['1']?.code).toBe('attribution-ungrounded');
+      expect(cache.pendingAttributionChapterIds).toContain(1);
+    } finally {
+      removeManuscript(manuscriptId);
+      await clearAnalysisCache(manuscriptId);
+    }
+  });
+
   /* #3435 final review M1 — the pool checks for a recorded reasoning overflow
      before each chapter it dispatches; the M8d pass must too, or an overflow
      recorded by the first pending chapter's re-attribution (an escalation

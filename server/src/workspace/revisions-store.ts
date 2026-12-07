@@ -400,7 +400,7 @@ export async function dropPendingForChapter(
     (a leaf, like the rest of the module). `moves` re-keys an entry to its chapter's new id (the
     chapter was renamed or renumbered and its previous take moved with it); `drop` removes the
     entries of every other touched chapter. The move is applied to the RAW entries, before
-    normalisation: rewriteChapterSlugs has already moved the previous take to the new slug, so
+    normalisation: the relabel plan stages the previous take to the new slug (landed or parked), so
     normalising first would probe the old slug and lose a legacy entry. No write when nothing
     matches. */
 export async function reconcilePendingAfterRestructure(

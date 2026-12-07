@@ -119,15 +119,15 @@ import {
   carryServerOwnedChapterFields,
 } from '../workspace/chapter-uuid.js';
 import {
-  CHAPTER_AUDIO_EXTS,
   TakeRepairPendingError,
   bookTakeFailure,
   chapterAudioExists,
+  dropAllTakes,
   listTakeJournals,
-  liveAudioPath,
   livePartPath,
   reconcileBook,
 } from '../workspace/chapter-take.js';
+import { TakeEntryRefusal, reconcileBookForEntry, reconcileSlugForEntry, takeEntryRefusalOf } from './take-entry-refusal.js';
 import {
   putManuscript,
   getManuscript,
@@ -2376,10 +2376,14 @@ bookStateRouter.post(
    - Propagates the flag into the in-memory ManuscriptRecord so the
      next analysis / generation request honours it without a hydrate
      round-trip.
-   - When excluded becomes true: deletes the chapter's audio file +
-     segments.json so the library card's completed-chapters count
-     reconciles immediately and a future un-exclude can re-synthesize
-     cleanly.
+   - When excluded becomes true: `dropAllTakes` drops both takes, every
+     live sidecar, the take fields and the pending A/B entry (#4324), so the
+     library card's completed-chapters count reconciles immediately and a
+     future un-exclude can re-synthesize cleanly. A previous take that is the
+     only copy is quarantined under `audio/.orphaned/`.
+
+   Take failures: 409 take_repair_pending for a refused move step, otherwise
+   500 with a fixed or fs-curated sentence.
 
    Refusals (409 book_busy): an exclude while ANY long job is registered (#3774);
    an include while an ANALYSIS job is registered (#3436). Any other job kind
@@ -2428,74 +2432,96 @@ bookStateRouter.post(
         if (idx === -1) return { status: 404, body: { error: 'Chapter not found.' } };
 
         let current = state.chapters[idx];
-        let updated = { ...current, excluded: excluded ? true : undefined };
-
-        /* Write state.json first so a crash mid-call leaves the user's
-         choice on disk; audio cleanup is best-effort below. #3700 — the toggle
-         is applied to a fresh read inside the state-json lock, not the
-         resolve-time snapshot, so a sibling render's stamp isn't reverted. */
-        /* #3625 — the chapter can vanish (a restructure) while this waits on the
-           lock: then nothing is written and the answer is 404, not a 200 built
-           from the stale resolve-time state. #3400 — the read -> write holds the
-           book lock (book-op -> book -> state-json), so a writer that takes only
-           `book` (the scan heals) serialises with it. */
-        let chapterGone = false;
-        const persisted = await withBookLock(book.bookId, () => updateStateJsonLocked(stateJsonPath(bookDir), (fresh) => {
-          const i = fresh.chapters.findIndex((c) => c.id === chapterId);
-          if (i === -1) {
-            chapterGone = true;
-            return null;
-          }
-          current = fresh.chapters[i];
-          updated = { ...current, excluded: excluded ? true : undefined };
-          return {
-            ...fresh,
-            chapters: fresh.chapters.map((c, j) => (j === i ? updated : c)),
-            updatedAt: new Date().toISOString(),
-          };
-        }));
-        /* #3700 review pass 2 — absent: the book moved/was deleted out of process
-           after we resolved it. Nothing was written, so answer 404 and touch
-           neither the live ManuscriptRecord nor the audio below. */
-        if (!persisted) return { status: 404, body: { error: 'Book not found.' } };
-        if (chapterGone) return { status: 404, body: { error: 'Chapter not found.' } };
+        let updated: typeof current = { ...current, excluded: excluded ? true : undefined };
 
         /* Propagate to the live ManuscriptRecord if it's loaded. The
          analysis route reads chapterHints directly from this; without
          the propagation we'd have to wait for a server restart or a
          book-state GET to pick up the change. */
-        if (state.manuscriptId) {
+        const propagate = (): void => {
+          if (!state.manuscriptId) return;
           const rec = getManuscript(state.manuscriptId);
-          if (rec) {
-            /* Replace, never mutate in place: only `putManuscript` moves the
-               version a cold hydrate checks before it caches (#3703). */
-            putManuscript({
-              ...rec,
-              chapterHints: rec.chapterHints.map((h) =>
-                h.id === chapterId ? { ...h, excluded: excluded ? true : undefined } : h,
-              ),
-            });
+          if (!rec) return;
+          /* Replace, never mutate in place: only `putManuscript` moves the
+             version a cold hydrate checks before it caches (#3703). */
+          putManuscript({
+            ...rec,
+            chapterHints: rec.chapterHints.map((h) =>
+              h.id === chapterId ? { ...h, excluded: excluded ? true : undefined } : h,
+            ),
+          });
+        };
+        const freshChapter = async () =>
+          (await readBookStateOrThrow(bookDir))?.chapters.find((c) => c.id === chapterId);
+
+        if (excluded) {
+          /* #4324 (OD6, F16) - both takes, every live sidecar, the take fields
+             and the pending entry go; a previous take that is the only copy is
+             quarantined. `dropAllTakes` makes the `state.json` write itself. */
+          try {
+            if ((await dropAllTakes(book, current.slug, chapterId)) === 'gone') {
+              return { status: 404, body: { error: 'Chapter not found.' } };
+            }
+          } catch (err) {
+            console.warn(`[book-state] ${current.slug}: the chapter's takes could not be dropped:`, err);
+            /* A step after the state write can fail: the record still follows disk. */
+            const onDisk = await freshChapter().catch(() => undefined);
+            if (onDisk?.excluded) propagate();
+            const { status, sentence } = takeEntryRefusalOf(err);
+            return status === 409
+              ? { status, body: { error: sentence, code: 'take_repair_pending' } }
+              : { status, body: { error: sentence } };
           }
+          const fresh = await freshChapter();
+          if (!fresh) return { status: 404, body: { error: 'Chapter not found.' } };
+          updated = fresh;
+        } else {
+          /* #4324 — a drop journal the slug still owes (an exclude whose record
+             step failed) rolls forward and writes `excluded: true`; it settles
+             BEFORE this include, or its replay at the next render, fsck or
+             Accept would re-exclude the chapter. Replay only: no migration. */
+          try {
+            await reconcileBookForEntry(book, current.slug);
+            await reconcileSlugForEntry(book, current.slug, { migrate: false });
+          } catch (err) {
+            /* The helpers already throw a classified `TakeEntryRefusal`; classifying
+               it again would read it as a record step and answer the generic 500. */
+            const { status, sentence } = err instanceof TakeEntryRefusal ? err : takeEntryRefusalOf(err);
+            return status === 409
+              ? { status, body: { error: sentence, code: 'take_repair_pending' } }
+              : { status, body: { error: sentence } };
+          }
+          /* #3700 — the toggle is applied to a fresh read inside the state-json
+             lock, not the resolve-time snapshot, so a sibling render's stamp
+             isn't reverted. */
+          /* #3625 — the chapter can vanish (a restructure) while this waits on the
+             lock: then nothing is written and the answer is 404, not a 200 built
+             from the stale resolve-time state. #3400 — the read -> write holds the
+             book lock (book-op -> book -> state-json), so a writer that takes only
+             `book` (the scan heals) serialises with it. */
+          let chapterGone = false;
+          const persisted = await withBookLock(book.bookId, () => updateStateJsonLocked(stateJsonPath(bookDir), (fresh) => {
+            const i = fresh.chapters.findIndex((c) => c.id === chapterId);
+            if (i === -1) {
+              chapterGone = true;
+              return null;
+            }
+            current = fresh.chapters[i];
+            updated = { ...current, excluded: excluded ? true : undefined };
+            return {
+              ...fresh,
+              chapters: fresh.chapters.map((c, j) => (j === i ? updated : c)),
+              updatedAt: new Date().toISOString(),
+            };
+          }));
+          /* #3700 review pass 2 — absent: the book moved/was deleted out of process
+             after we resolved it. Nothing was written, so answer 404 and leave the
+             live ManuscriptRecord alone. */
+          if (!persisted) return { status: 404, body: { error: 'Book not found.' } };
+          if (chapterGone) return { status: 404, body: { error: 'Chapter not found.' } };
         }
 
-        /* When newly excluded, delete the chapter's audio + segments so the
-         library / chapter list don't keep counting it as "done". The user
-         can re-include later; audio regenerates from the (still-cached)
-         sentence attribution. */
-        if (excluded) {
-          const audioRoot = audioDir(bookDir);
-          const segmentsPath = livePartPath(audioRoot, current.slug, 'segments');
-          const audioCandidates = CHAPTER_AUDIO_EXTS.map((ext) =>
-            liveAudioPath(audioRoot, current.slug, ext),
-          );
-          for (const p of [segmentsPath, ...audioCandidates]) {
-            if (existsSync(p)) {
-              await rm(p, { force: true }).catch(() => {
-                /* best effort */
-              });
-            }
-          }
-        }
+        propagate();
 
         return {
           status: 200,

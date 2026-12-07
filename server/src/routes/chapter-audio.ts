@@ -40,7 +40,8 @@ import { existsSync } from 'node:fs';
 import { audioDir } from '../workspace/paths.js';
 import { readJson } from '../workspace/state-io.js';
 import { findBookByBookId } from '../workspace/scan.js';
-import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
+import { BOOK_GONE, bookJobKinds, withBookOp } from '../workspace/book-op-lock.js';
+import { busySentence } from '../workspace/busy-sentence.js';
 import {
   findChapterAudio,
   findPreviousAudio,
@@ -51,7 +52,7 @@ import {
   type PreviousAudioFile,
 } from '../workspace/chapter-take.js';
 import { isGenerationActive } from './generation.js';
-import { TakeEntryRefusal, reconcileSlugForEntry } from './take-entry-refusal.js';
+import { TakeEntryRefusal, reconcileBookForEntry, reconcileSlugForEntry } from './take-entry-refusal.js';
 import { isLockAcquisitionTimeout, LOCK_CONTENTION_REQUEST_ERROR } from '../workspace/file-lock.js';
 import { hasPendingForChapter } from '../workspace/revisions-store.js';
 import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
@@ -436,15 +437,21 @@ chapterAudioRouter.post(
     /* #3711 — lock order: book-op -> revisions. The pending check and the audio
        step run in the folder resolved under the lock, even with a rename queued
        behind. */
-    let outcome: 'restored' | 'none' | 'not-found' | 'has-revision' | 'revisions-unreadable';
+    let outcome: 'restored' | 'none' | 'not-found' | 'has-revision' | 'revisions-unreadable' | 'exporting';
     try {
       const done = await withBookOp(req.params.bookId, async (located) => {
+        /* OD7 (#4324) — an export reads the live audio this restore replaces.
+           Export jobs register under book-op, held here, so none can slip in. */
+        if (bookJobKinds(req.params.bookId).includes('export')) return 'exporting' as const;
         const chapter = located.state.chapters.find((c) => c.id === chapterId);
         if (!chapter) return 'not-found' as const;
         /* §6.1 lazy migration before the pending check, which it can change:
            the replay of a take journal may record the A/B review entry a
            `take_details_pending` render still owed (#5034). A failure answers
-           `TakeEntryRefusal`'s fixed text, never its own message. */
+           `TakeEntryRefusal`'s fixed text, never its own message. The book
+           journals that name the slug go first, as for Accept and Reject: a
+           relabel stuck on a move step still owns it. */
+        await reconcileBookForEntry(located, chapter.slug);
         const settled = await reconcileSlugForEntry(located, chapter.slug, { restamp: false });
         try {
           if (await hasPendingForChapter(located.bookDir, located.state.chapters, chapter.id)) {
@@ -472,6 +479,9 @@ chapterAudioRouter.post(
         return res.status(500).json({ error: 'lock_contention', message: LOCK_CONTENTION_REQUEST_ERROR });
       }
       return res.status(500).json({ error: 'restore_failed', message: "Couldn't restore the earlier take — try Reject again." });
+    }
+    if (outcome === 'exporting') {
+      return res.status(409).json({ error: 'book_busy', code: 'book_busy', message: busySentence(['export'], 'restore-take') });
     }
     if (outcome === 'not-found') return res.status(404).json({ error: 'not_found', message: 'Chapter audio not found.' });
     if (outcome === 'has-revision') {

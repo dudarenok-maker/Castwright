@@ -676,10 +676,13 @@ export interface paths {
          * Toggle the excluded flag on a single chapter
          * @description Updates state.json atomically and propagates the flag into the
          *     in-memory ManuscriptRecord so subsequent analysis/generation
-         *     passes honour it. When `excluded` becomes true, any existing
-         *     audio output for the chapter is deleted; when it becomes false
-         *     the chapter is eligible for analysis-subset + audio generation
-         *     again.
+         *     passes honour it. When `excluded` becomes true, both of the
+         *     chapter's takes, their sidecars, the take fields in state.json
+         *     and the pending A/B entry are dropped (a previous take that is
+         *     the only copy is quarantined under `audio/.orphaned/`); when it
+         *     becomes false a drop the chapter still owes (an exclude whose
+         *     record step failed) is finished first, then the chapter is
+         *     eligible for analysis-subset + audio generation again.
          */
         post: operations["setChapterExcluded"];
         delete?: never;
@@ -3881,11 +3884,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description 409 body of the chapter-restructure routes (merge, split, reorder, bulk exclude, rename, refresh-titles). `analysis_running`: an analysis job holds the book (or a restructure already claimed it). `book_busy` (#3774): ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book. `hints_out_of_sync` (#3791, #3837): the manuscript hints do not pair with state.json. Merge, split and reorder refuse a different chapter count or ids. For hints from a fresh parse, every restructure (merge, split, reorder, rename, refresh-titles) also refuses a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). Rename and refresh-titles do not check count or ids. Bulk exclude refuses only a prune (an empty chapter dropped, changing the count) on a parse-fallback book that does not pair, count and ids included; a pure toggle is never refused. Re-parse the book first. `chapter_analysis_mismatch` (#5145): the same sentence check refused a chapter whose saved sentences are in no chapter of the book (not a shifted chapter list); the sentence names the chapter and says to re-analyse that chapter from the Generate screen instead of re-parsing (Start fresh also rebuilds it, but redoes every chapter's sentences) and `chapterId` is that chapter. `error` is a curated sentence with no filesystem path. */
+        /** @description 409 body of the chapter-restructure routes (merge, split, reorder, bulk exclude, rename, refresh-titles). `analysis_running`: an analysis job holds the book (or a restructure already claimed it). `book_busy` (#3774): ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book. `hints_out_of_sync` (#3791, #3837): the manuscript hints do not pair with state.json. Merge, split and reorder refuse a different chapter count or ids. For hints from a fresh parse, every restructure (merge, split, reorder, rename, refresh-titles) also refuses a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). Rename and refresh-titles do not check count or ids. Bulk exclude refuses only a prune (an empty chapter dropped, changing the count) on a parse-fallback book that does not pair, count and ids included; a pure toggle is never refused. Re-parse the book first. `chapter_analysis_mismatch` (#5145): the same sentence check refused a chapter whose saved sentences are in no chapter of the book (not a shifted chapter list); the sentence names the chapter and says to re-analyse that chapter from the Generate screen instead of re-parsing (Start fresh also rebuilds it, but redoes every chapter's sentences) and `chapterId` is that chapter. `error` is a curated sentence with no filesystem path. `take_repair_pending` (#4324): some of the book's audio files could not be moved into place, so nothing was written; `error` is a fixed, path-free sentence to show as is (close any program using the book's folder, check free disk space and the folder's permissions, and retry). */
         RestructureConflictError: {
             error: string;
             /** @enum {string} */
-            code: "analysis_running" | "book_busy" | "hints_out_of_sync" | "chapter_analysis_mismatch";
+            code: "analysis_running" | "book_busy" | "hints_out_of_sync" | "chapter_analysis_mismatch" | "take_repair_pending";
             /** @description Present only on `chapter_analysis_mismatch` (#5145): the id of the chapter named in `error`, the one to re-analyse. */
             chapterId?: number;
         };
@@ -5762,7 +5765,13 @@ export interface components {
              *     client that holds a preview waits for exactly this entry. A take
              *     that owes none (a first render, or a render without a review) sends
              *     no id and says `reviewOutcome: none` instead. An older server sends
-             *     neither; the client then keeps waiting.
+             *     neither; the client then keeps waiting. Also on a live
+             *     `chapter_complete` whose `reviewOutcome` is `recorded` (#5396):
+             *     the id of the entry the commit just recorded
+             *     (`revision:<chapterId>:<takeId>`); a client holding a preview
+             *     treats that entry as the preview's own. Never on a replayed or
+             *     no-text `chapter_complete`, nor with `reviewOutcome` `none` or
+             *     `failed`.
              */
             revisionId?: string;
             /**
@@ -6618,10 +6627,12 @@ export interface components {
              *     `not_found`, `revision_not_found`, `chapter_busy`,
              *     `no_previous_audio`, `has_revision`, `live_audio_missing`,
              *     `revision_gone`, `lock_contention`, `restore_failed`, `moved`
-             *     (410, legacy routes only), `take_repair_pending` — or, on an
+             *     (410, legacy routes only), `take_repair_pending`, `book_busy` — or, on an
              *     unexpected 500, the curated failure message.
              */
             error: string;
+            /** @description Repeats `error` on `book_busy` and on the `take_repair_pending` of Accept and Reject. */
+            code?: string;
             message?: string;
             state?: components["schemas"]["RevisionsState"];
         };
@@ -6873,7 +6884,7 @@ export interface components {
          *     catch-all for an unmapped error (the raw message is surfaced verbatim).
          * @enum {string}
          */
-        FailureCode: "vram-spill" | "sidecar-unreachable" | "analyzer-rate-limit" | "oom" | "disk-full" | "model-not-loaded" | "synth-timeout" | "xtts-speaker-desync" | "cuda-poisoned" | "auth" | "unknown" | "recycle-storm" | "analyzer-daily-quota" | "analyzer-truncated" | "analyzer-unreachable" | "analyzer-content-blocked" | "analyzer-timeout" | "analyzer-reasoning-overflow" | "attribution-incomplete" | "attribution-collapse" | "attribution-ungrounded" | "gpu-acceleration-unavailable" | "voice-not-designed" | "cloned-voice-broken" | "lock-contention" | "cast-unreadable" | "language-unset" | "analyzer-request-rejected" | "analyzer-invalid-output" | "analyzer-endpoint-missing";
+        FailureCode: "vram-spill" | "sidecar-unreachable" | "analyzer-rate-limit" | "oom" | "disk-full" | "model-not-loaded" | "synth-timeout" | "xtts-speaker-desync" | "cuda-poisoned" | "auth" | "unknown" | "recycle-storm" | "analyzer-daily-quota" | "analyzer-truncated" | "analyzer-unreachable" | "analyzer-content-blocked" | "analyzer-timeout" | "analyzer-reasoning-overflow" | "attribution-incomplete" | "attribution-collapse" | "attribution-ungrounded" | "gpu-acceleration-unavailable" | "voice-not-designed" | "cloned-voice-broken" | "lock-contention" | "cast-unreadable" | "saved-edits-unreadable" | "language-unset" | "analyzer-request-rejected" | "analyzer-invalid-output" | "analyzer-endpoint-missing";
         /**
          * @description srv-27 — advisory post-synthesis audio QA verdict for a rendered
          *     chapter. ADVISORY only: a `suspect` status drives a badge but never
@@ -9390,7 +9401,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Body `{ error, code: book_busy }` is a curated sentence naming what is running; stop it or wait for it to finish. Nothing was written in either case and no audio was deleted. An exclude (`excluded: true`) is refused while ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book (#3774). An include (`excluded: false`) is refused only while an ANALYSIS job (main or subset, live or still stopping) is registered (#3436), because it rewrites the chapter hints that run reads; any other job kind still lets an include through. */
+            /** @description Body `{ error, code: book_busy }` is a curated sentence naming what is running; stop it or wait for it to finish. Nothing was written in either case and no audio was deleted. An exclude (`excluded: true`) is refused while ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book (#3774). An include (`excluded: false`) is refused only while an ANALYSIS job (main or subset, live or still stopping) is registered (#3436), because it rewrites the chapter hints that run reads; any other job kind still lets an include through. Also, on an exclude or an include (which first finishes a drop journal the chapter still owes), `{ error, code: take_repair_pending }` (#4324): some of the chapter's audio files could not be moved into place. `error` is a fixed, path-free sentence to show as is; close any program using the book's folder, check free disk space and the folder's permissions, and retry. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9399,7 +9410,19 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code: "book_busy";
+                        code: "book_busy" | "take_repair_pending";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description `{ error }`: a fixed or fs-curated, path-free sentence. On an exclude, a step after the `state.json` write can fail, leaving the chapter excluded. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
                     };
                 };
             };
@@ -9461,6 +9484,17 @@ export interface operations {
                     "application/json": components["schemas"]["RestructureConflictError"];
                 };
             };
+            /** @description A fixed or fs-curated, path-free `{ error }`. When the chapters changed but an audio move step was refused (any error code) the sentence is exactly: 'The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.' (#4324); the server retries in the background for up to 60 s. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
         };
     };
     mergeChapters: {
@@ -9513,6 +9547,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestructureConflictError"];
+                };
+            };
+            /** @description A fixed or fs-curated, path-free `{ error }`. When the chapters changed but an audio move step was refused (any error code) the sentence is exactly: 'The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.' (#4324); the server retries in the background for up to 60 s. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
                 };
             };
         };
@@ -9570,6 +9615,17 @@ export interface operations {
                     "application/json": components["schemas"]["RestructureConflictError"];
                 };
             };
+            /** @description A fixed or fs-curated, path-free `{ error }`. When the chapters changed but an audio move step was refused (any error code) the sentence is exactly: 'The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.' (#4324); the server retries in the background for up to 60 s. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
         };
     };
     reorderChapters: {
@@ -9622,6 +9678,17 @@ export interface operations {
                     "application/json": components["schemas"]["RestructureConflictError"];
                 };
             };
+            /** @description A fixed or fs-curated, path-free `{ error }`. When the chapters changed but an audio move step was refused (any error code) the sentence is exactly: 'The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.' (#4324); the server retries in the background for up to 60 s. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
         };
     };
     excludeChapters: {
@@ -9665,13 +9732,24 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3837) when the manuscript hints of the book came from a fresh parse and the pass would prune an empty chapter (changing the chapter count) while the hints do not pair with state.json: a different chapter count or ids; or a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A pure exclude/include toggle is never refused. For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
+            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3837) when the manuscript hints of the book came from a fresh parse and the pass would prune an empty chapter (changing the chapter count) while the hints do not pair with state.json: a different chapter count or ids; or a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A pure exclude/include toggle is never refused. Also, on a bulk include (`excluded: false`), `{ error, code: take_repair_pending }` (#4324): a drop journal a chapter still owes could not be finished first, so nothing was written; close any program using the book's folder, check free disk space and permissions, and retry. For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["RestructureConflictError"];
+                };
+            };
+            /** @description A fixed or fs-curated, path-free `{ error }`. When the chapters changed but an audio move step was refused (any error code) the sentence is exactly: 'The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.' (#4324); the server retries in the background for up to 60 s. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
                 };
             };
         };
@@ -9717,6 +9795,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestructureConflictError"];
+                };
+            };
+            /** @description A fixed or fs-curated, path-free `{ error }`. When the chapters changed but an audio move step was refused (any error code) the sentence is exactly: 'The chapters were changed, but some audio files could not be moved into place. Castwright will keep trying for a minute. If that does not work, close any other program using the book's folder, and check free disk space and the folder's permissions. Castwright finishes the move the next time one of these chapters is rendered or its take is changed, or when it restarts.' (#4324); the server retries in the background for up to 60 s. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
                 };
             };
         };
@@ -11891,7 +11980,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `chapter_busy`, `has_revision`, or `take_repair_pending` (#4320: a pending chapter-take journal has audio files that cannot be moved into place; `message` says what to do). */
+            /** @description `chapter_busy`, `has_revision`, `book_busy` (OD7, #4324: an export is running for the book; `code` is `book_busy` too and `message` says to wait; nothing was restored), or `take_repair_pending` (#4320: a pending chapter-take journal has audio files that cannot be moved into place; `message` says what to do). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12955,7 +13044,7 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionOpError"];
                 };
             };
-            /** @description `chapter_busy`, `no_previous_audio` or `revision_gone`; the body carries the current state. Also `take_repair_pending` (#4320, no state): a pending chapter-take journal has audio files that cannot be moved into place; nothing was restored. */
+            /** @description `chapter_busy`, `book_busy` (OD7, #4324: an export is running for the book; `code` is `book_busy` too and `message` says to wait; nothing was restored), `no_previous_audio` or `revision_gone`; the body carries the current state. Also `take_repair_pending` (#4320, no state): a pending chapter-take journal has audio files that cannot be moved into place; nothing was restored. */
             409: {
                 headers: {
                     [name: string]: unknown;

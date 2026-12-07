@@ -9,7 +9,14 @@
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { ApiError } from '@google/genai';
-import { classifyFailure, classifyAnalysisError, classifyAnalysisFailure, analyzerSelectionErrorEvent } from './failure-taxonomy.js';
+import {
+  classifyFailure,
+  classifyAnalysisError,
+  classifyAnalysisFailure,
+  analyzerSelectionErrorEvent,
+  SavedEditsUnreadableError,
+  UngroundedAttributionError,
+} from './failure-taxonomy.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 import { NoCapacityError } from '../tts/tts-errors.js';
 import { DailyQuotaExhaustedError } from '../analyzer/rate-limit.js';
@@ -431,6 +438,39 @@ describe('analysis-side codes (spec A2)', () => {
   });
 });
 
+describe('#5197 — the ungrounded-take message', () => {
+  const err = new UngroundedAttributionError({ id: 1, title: 'Chapter One' });
+  it('names the chapter by title when the caller has it', () => {
+    const r = classifyAnalysisFailure(err, 'Gemini (gemini-3.1-flash-lite)', {
+      chapter: { id: 1, title: 'Chapter One' },
+    });
+    expect(r.code).toBe('attribution-ungrounded');
+    expect(r.userMessage).toBe(
+      'The analysis returned text that is not in chapter "Chapter One", so it was not saved, and nothing for that chapter was changed.',
+    );
+    expect(r.userMessage).not.toMatch(/had before/i);
+  });
+  it('names the chapter by id when it has no title', () => {
+    const r = classifyAnalysisFailure(err, 'Gemini (gemini-3.1-flash-lite)', { chapter: { id: 7 } });
+    expect(r.userMessage).toContain('not in chapter 7,');
+  });
+  it('falls back to the neutral remediation userMessage when no chapter is given', () => {
+    const r = classifyAnalysisFailure(err, 'Gemini (gemini-3.1-flash-lite)');
+    expect(r.userMessage).toBe(FAILURE_REMEDIATIONS['attribution-ungrounded'].userMessage);
+  });
+});
+
+describe('#5197 — an unreadable saved-edits snapshot refuses the run', () => {
+  it('classifyAnalysisFailure maps SavedEditsUnreadableError to its own code with the curated, path-free copy', () => {
+    const r = classifyAnalysisFailure(new SavedEditsUnreadableError(), 'Gemini (gemini-3.1-flash-lite)');
+    expect(r.code).toBe('saved-edits-unreadable');
+    expect(r.userMessage).toBe("Couldn't read this book's saved edits. Try again in a moment.");
+    expect(r.userMessage).toBe(FAILURE_REMEDIATIONS['saved-edits-unreadable'].userMessage);
+    expect(r.remediation).toBe(FAILURE_REMEDIATIONS['saved-edits-unreadable'].remediation);
+    expect(r.detail).toBeUndefined();
+  });
+});
+
 describe('failure-remediations copy module (fe-29/fs-19 shared copy)', () => {
   it('has exactly one entry per FailureCode', () => {
     expect(Object.keys(FAILURE_REMEDIATIONS).sort()).toEqual(
@@ -450,6 +490,7 @@ describe('failure-remediations copy module (fe-29/fs-19 shared copy)', () => {
         'attribution-ungrounded',
         'auth',
         'cast-unreadable',
+        'saved-edits-unreadable',
         'cloned-voice-broken',
         'cuda-poisoned',
         'disk-full',

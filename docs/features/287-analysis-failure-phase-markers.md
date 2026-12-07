@@ -27,7 +27,7 @@ owner: null
 
 - **User:**
   - A Retry that fails stays failed, on screen and after reload.
-  - A Retry never produces a "finished" book that is missing chapters, and no book reaches the confirm screen without its results saved.
+  - A Retry never produces a "finished" book that is missing chapters, and no book reaches the confirm screen without its results saved. *Amended 2026-12-06:* one exception is made: an `attribution-ungrounded` chapter does not hold a book back from Confirm (#5197, owner decision 2026-12-06).
   - While an analysis is running, Retry, Re-analyse and Include are greyed out with "Pause the analysis first", on every device; a device that did not know is told why instead of failing silently.
   - Stopping or a failure stops the analysis's model calls at once, so a halted run never keeps a local model busy.
   - A finished or confirmed book stays finished when a per-chapter Retry, Re-analyse or Include is interrupted; the chapter shows on its Generate-view row with Re-analyse, whatever its generation state, and a Re-analyse there saves normally.
@@ -58,7 +58,7 @@ owner: null
 ## Invariants to preserve
 
 1. **Cast-failure marker:** a cast failure writes `chapterCast[id] = []` (`analysis.ts:4717`, `:7376`), and a cast success sets the cast and clears the id synchronously (`:4759`, `:7322`).
-2. **The main run's result** is reached only with every non-excluded chapter in `sentencesByChapter`: each is replayed (`:5262-5276`) or in `taskIndices` (`:5305-5309`), and any task failure is terminal (`:5850-5866`).
+2. **The main run's result** is reached only with every non-excluded chapter in `sentencesByChapter`: each is replayed (`:5262-5276`) or in `taskIndices` (`:5305-5309`), and any task failure is terminal (`:5850-5866`). *Amended 2026-12-06 (#5197):* the one exception is a chapter skipped because its take was ungrounded (`UngroundedAttributionError`): the result is reached without it, it is recorded as failed and the run continues. Any OTHER task failure is still terminal. *Final behaviour (#5197, owner rulings 2026-12-07):* the skip happens only on a snapshot of the saved edits that was read; a run whose saved edits cannot be read (a state.json read that threw, or a manuscript-edits.json read that failed for any reason but absence) is refused at its start with `saved-edits-unreadable`, in both jobs, before any chapter runs and with manuscript-edits.json not changed (the run start may already have normalised cast.json and written the cache; Start fresh is excluded: it has deleted the edits, so a state.json read fault does not refuse it). Only a fault a retry can clear (a lock timeout, a non-permanent fs error) is reported as `saved-edits-unreadable`; a permanent fs fault (ENOSPC, EACCES, EROFS) or a non-fs error is rethrown and classified on its own, the run refused all the same: ENOSPC ends `disk-full`, EACCES and EROFS the permanent-fault sentence, and a non-fs error ends `unknown` with the classifier's curated fallback (a Windows permission refusal is EPERM, which is transient and gets the retry copy). An absent state.json or edits file is not a fault, and a corrupt edits file keeps its handling (the persist refuses it). So the skipped chapter always keeps its saved sentences, and no ungrounded take reaches the terminal halt.
 3. **The overflow terminal** carries `fixes`; the middleware's persistent overflow toast (`analysis-stream-middleware.ts`, the `HALTED_TYPE` hook) is unchanged.
 4. **Cold boot** never surfaces a halted or paused pill for a cast-confirmed book (`src/lib/analysis-pill-gate.ts:15-21`).
 5. **The interim-write lock contract** (#1981): interim cast.json writes take the cast lock and re-read under it (`writePlanSnapshot` in `workspace/analysis-cast-io.ts`; plan 291 replaced the `castBase.writeChecked` merge base).
@@ -421,6 +421,8 @@ Frontend (`src/views/analysing.test.tsx`, `src/store/analysis-stream-middleware.
 | Decision F: `an interrupted Re-analyse on a castConfirmed book (S11) leaves the library status unchanged and lists the chapter in unattributedChapterIds or failedChapterErrors` | same + `book-state.test.ts` (**slow**) | — |
 | **O2:** `on a castConfirmed book with another chapter lacking a current take, a Re-analyse of ch2 sends result and persists (state.json, cast.json, edits); the other chapter stays in unattributedChapterIds` | `analysis.test.ts` | `resume_required`, nothing persisted |
 | O2 control: `on a book that has not reached Confirm, the same Retry still ends resume_required` | same | — |
+| Added 2026-12-06 (#5197): `#5197: a Retry reaches Confirm when the only other take-less chapter is attribution-ungrounded` | `analysis.test.ts` | `resume_required` |
+| Added 2026-12-06 (#5197) control: `#5197 control: any other failure record on the take-less chapter still ends resume_required` | same | — |
 | Hint snapshot: a mid-run Exclude is ignored by S14 | same | live hints read |
 | Main run on a confirmed book keeps designed voice fields (invariant 6) | `analysis.test.ts` | — (control) |
 | `GET book-state: stage1Ready, resumeRequired, unattributedChapterIds` (no stage1 / pending / complete / reached Confirm → resumeRequired false). Amended (PR #3505 gate pass 1): past Confirm, a chapter whose sentences are in manuscript-edits.json (pending included) is omitted unless it has a failure record | `book-state.test.ts` (**slow**) | fields absent |
@@ -462,6 +464,8 @@ Frontend:
 - Arm `castIncomplete` from every book-state refresh → `castIncomplete is never armed by a refresh` goes red.
 - Return `resumeRequired` without the `!reachedConfirm` clause → the book-state "reached Confirm → resumeRequired false" case goes red.
 - Drop the `reachedConfirm` relaxation from S14 → the O2 test goes red.
+- Added 2026-12-06 (#5197): remove the `attribution-ungrounded` clause from S14 → the #5197 exception test goes red.
+- Added 2026-12-06 (#5197): widen that clause to any failure record → the #5197 control goes red.
 - Render the Generate-view Re-analyse only for `done` rows again → the queued / generation-failed row test goes red.
 
 **Accept:** a subset run never sends or persists a `result` for an unfinished book, and an unfinished book says so after any reload. Shippable.
