@@ -3618,33 +3618,44 @@ paths:
         '404':
           description: No library entry with that voiceUuid
         '409':
-          description: Voice is assigned to one or more confirmed casts; retry with confirm=1
+          description: |
+            Voice is assigned to one or more confirmed casts; retry with confirm=1 (`{ usage }`).
+            Or (#5426) `{ error, code: scan_blind }`: a book folder could not be listed, so the server
+            could not tell whether a book still uses the voice and refused the delete before erasing
+            anything. `error` is a fixed sentence that carries no path. The failure is transient and
+            the request is safe to repeat: there is nothing to do but retry.
           content:
             application/json:
               schema:
-                type: object
-                required: [usage]
-                properties:
-                  usage:
-                    type: array
-                    items:
-                      type: object
-                      required: [bookId, bookTitle, characterId, characterName]
-                      properties:
-                        bookId: { type: string }
-                        bookTitle: { type: string }
-                        characterId: { type: string }
-                        characterName: { type: string }
-                        viaCopy:
+                oneOf:
+                  - type: object
+                    required: [usage]
+                    properties:
+                      usage:
+                        type: array
+                        items:
                           type: object
-                          required: [voiceUuid, name]
-                          description: |
-                            Present when the book uses a saved copy of this (cloned) voice rather
-                            than the voice itself. Deleting the clone also revokes and erases its
-                            linked copies (#4952), so these books are named here too.
+                          required: [bookId, bookTitle, characterId, characterName]
                           properties:
-                            voiceUuid: { type: string }
-                            name: { type: string }
+                            bookId: { type: string }
+                            bookTitle: { type: string }
+                            characterId: { type: string }
+                            characterName: { type: string }
+                            viaCopy:
+                              type: object
+                              required: [voiceUuid, name]
+                              description: |
+                                Present when the book uses a saved copy of this (cloned) voice rather
+                                than the voice itself. Deleting the clone also revokes and erases its
+                                linked copies (#4952), so these books are named here too.
+                              properties:
+                                voiceUuid: { type: string }
+                                name: { type: string }
+                  - type: object
+                    required: [error, code]
+                    properties:
+                      error: { type: string }
+                      code: { type: string, enum: [scan_blind] }
 
   /api/voice-library/{voiceUuid}/engines/{engine}/retry:
     post:

@@ -8,13 +8,13 @@
    `state.castConfirmed`), but reads far less: no voice aggregation, no
    sample-cache lookups, just a scan for the matching `libraryUuid`. */
 
-import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOOKS_ROOT, castJsonPath, stateJsonPath } from './paths.js';
 import { readJson, writeJsonAtomic } from './state-io.js';
 import { withCastLock } from './cast-lock.js';
 import { withBookOp } from './book-op-lock.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
+import { listDirsStrict } from './scan-blind.js';
 import type { BookStateJson } from './scan.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 
@@ -29,28 +29,25 @@ interface CastJson {
   characters?: CastCharacter[];
 }
 
-function listDirs(path: string): string[] {
-  if (!existsSync(path)) return [];
-  try {
-    return readdirSync(path, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
-      .map((d) => d.name);
-  } catch {
-    return [];
-  }
-}
-
 /* Walk every confirmed book's cast.json, yielding (bookDir, state, cast)
    for the ones that actually have characters. Shared by the scan below and
-   `clearLibraryVoiceReferences` so both agree on which books are in scope. */
+   `clearLibraryVoiceReferences` so both agree on which books are in scope.
+
+   #5426 (owner decision 2026-12-08: fail closed on writes) -- both callers
+   feed the DELETE route, so the walk lists with `listDirsStrict` and THROWS a
+   `ScanBlindError` when a library folder cannot be listed, rather than
+   treating it as empty. A lenient walk would report a voice unused because the
+   one book using it sat in a folder the server could not see, and the route
+   would erase the voice under that book's cast: a delete is never decided on a
+   partial view. Only the library root not existing is an empty library. */
 async function* walkConfirmedCasts(): AsyncGenerator<{
   bookDir: string;
   state: BookStateJson;
   cast: CastJson;
 }> {
-  for (const authorName of listDirs(BOOKS_ROOT)) {
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
+  for (const authorName of listDirsStrict(BOOKS_ROOT)) {
+    for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
+      for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
         if (!state || !state.castConfirmed) continue;

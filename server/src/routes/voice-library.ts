@@ -43,6 +43,7 @@ import {
 } from '../tts/clone-engines.js';
 import { runVoiceDesign } from '../tts/design-voice-core.js';
 import { scanLibraryVoiceUsage, clearLibraryVoiceReferences } from '../workspace/voice-library-usage.js';
+import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 import { castJsonPath, qwenVoiceSidecarPath, qwenVoiceWavPath } from '../workspace/paths.js';
 import { markBaseRedesigned, qwenVoicePtPath } from './qwen-voice.js';
 import { stampKeyVoiceId } from '../workspace/variant-base-rev.js';
@@ -2437,6 +2438,10 @@ voiceLibraryRouter.delete('/:voiceUuid', async (req: Request, res: Response) => 
       }),
     );
   } catch (e) {
+    /* #5426 -- a library folder the usage scan (or the confirmed clear) could
+       not list: the scan runs before the erase, so nothing was erased. A
+       retryable 409 with the fixed, path-free message, never a 500. */
+    if (refuseIfScanBlind(e, res)) return;
     console.error('[voice-library] delete failed', e);
     /* #2260 FINAL ROUND (B2) — the deepest lock nesting in the codebase (N+1
        acquisitions for N confirmed books, see the route comment above), so this

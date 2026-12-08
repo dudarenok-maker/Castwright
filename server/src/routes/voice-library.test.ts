@@ -51,8 +51,17 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
   return { ...actual, default: { ...actual, rename, rm }, rename, rm };
 });
+/* #5426 — passthrough wrapper so a DELETE test can make one directory listing
+   throw (an EPERM on a book folder the usage scan cannot see into).
+   scan-blind.ts binds `readdirSync` at its own module load, so a runtime spy
+   could not reach it. Same idiom as voices.test.ts. */
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return { ...actual, readdirSync: vi.fn(actual.readdirSync) };
+});
 import { castJsonPath } from '../workspace/paths.js';
 import { readJson } from '../workspace/state-io.js';
+import { SCAN_BLIND_MESSAGE } from '../workspace/scan-blind.js';
 
 /* #1981 — minimal local shape for the cast.json read in the race test below.
    `CastJson` in ./voice-library.ts is not exported (route-file-local); this
@@ -1489,6 +1498,89 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
     expect(existsSync(artifacts.ptPath)).toBe(false);
     expect(existsSync(artifacts.jsonPath)).toBe(false);
     expect(existsSync(artifacts.samplePath)).toBe(false);
+  });
+
+  /* #5426 (owner decision 2026-12-08: fail closed on writes) — the usage scan
+     decides whether the delete needs a confirm. A book folder it cannot list
+     used to read as "no books there": the voice looked unused and was erased
+     with no confirm, under a book whose cast still pointed at it. */
+  describe('a book folder the usage scan cannot list (#5426)', () => {
+    /* Make listing exactly `dirPath` throw through the hoisted `node:fs`
+       passthrough; `fired()` is the positive control, `undo()` restores. */
+    async function failListingOf(dirPath: string, code: string) {
+      const fs = await import('node:fs');
+      const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+      let fired = false;
+      vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+        if (String(p) === dirPath) {
+          fired = true;
+          throw Object.assign(new Error(`${code}: injected listing failure, scandir`), { code });
+        }
+        return real.readdirSync(p, o);
+      }) as unknown as typeof fs.readdirSync);
+      return {
+        undo: async () => {
+          vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+        },
+        fired: () => fired,
+      };
+    }
+
+    it('answers the retryable 409 scan_blind, erases nothing and keeps the cast reference; succeeds with confirm once listable', async () => {
+      const artifacts = await seedFullVoiceArtifacts('blind-1');
+      const bookDir = writeBookOnDisk(dir, 'Gamma Author', 'Gamma Series', 'Gamma Book', 'gamma-book', [
+        {
+          id: 'char-marlow',
+          name: 'Marlow',
+          overrideTtsVoices: { qwen: { name: 'qwen-blind-1', libraryUuid: 'blind-1' } },
+        },
+      ]);
+      const castBefore = readFileSync(paths.castJsonPath(bookDir), 'utf8');
+
+      const { undo, fired } = await failListingOf(join(paths.BOOKS_ROOT, 'Gamma Author'), 'EPERM');
+      try {
+        for (const url of ['/api/voice-library/blind-1', '/api/voice-library/blind-1?confirm=1']) {
+          const res = await request(app).delete(url);
+          expect(res.status).toBe(409);
+          expect(res.body).toEqual({ error: SCAN_BLIND_MESSAGE, code: 'scan_blind' });
+          expect(JSON.stringify(res.body)).not.toContain(dir);
+          // Nothing erased: the entry and every artifact are still on disk.
+          expect(await vl.readEntry('blind-1')).not.toBeNull();
+          expect(existsSync(artifacts.entryDir)).toBe(true);
+          expect(existsSync(artifacts.ptPath)).toBe(true);
+          expect(existsSync(artifacts.jsonPath)).toBe(true);
+          expect(existsSync(artifacts.samplePath)).toBe(true);
+          // The cast still references the voice (bytes unchanged).
+          expect(readFileSync(paths.castJsonPath(bookDir), 'utf8')).toBe(castBefore);
+        }
+        expect(fired()).toBe(true);
+      } finally {
+        await undo();
+      }
+
+      // Once the folder lists again, the confirmed delete goes through.
+      const ok = await request(app).delete('/api/voice-library/blind-1?confirm=1');
+      expect(ok.status).toBe(200);
+      expect(ok.body).toEqual({ deleted: true });
+      expect(existsSync(artifacts.entryDir)).toBe(false);
+      const cast = JSON.parse(readFileSync(paths.castJsonPath(bookDir), 'utf8')) as {
+        characters: Array<{ overrideTtsVoices?: { qwen?: unknown } }>;
+      };
+      expect(cast.characters[0].overrideTtsVoices?.qwen).toBeUndefined();
+    });
+
+    it('control: a voice used in no book, with no fault, still deletes with 200', async () => {
+      const artifacts = await seedFullVoiceArtifacts('blind-control');
+      writeBookOnDisk(dir, 'Gamma Author', 'Gamma Series', 'Gamma Book', 'gamma-book', [
+        { id: 'char-other', name: 'Other', overrideTtsVoices: { qwen: { name: 'unrelated' } } },
+      ]);
+
+      const res = await request(app).delete('/api/voice-library/blind-control');
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ deleted: true });
+      expect(existsSync(artifacts.entryDir)).toBe(false);
+    });
   });
 
   /* Wave 3b2, Task 3 — DELETE now routes through purgeCloneArtifacts, which

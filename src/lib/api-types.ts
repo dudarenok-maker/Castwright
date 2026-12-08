@@ -12320,7 +12320,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Voice is assigned to one or more confirmed casts; retry with confirm=1 */
+            /**
+             * @description Voice is assigned to one or more confirmed casts; retry with confirm=1 (`{ usage }`).
+             *     Or (#5426) `{ error, code: scan_blind }`: a book folder could not be listed, so the server
+             *     could not tell whether a book still uses the voice and refused the delete before erasing
+             *     anything. `error` is a fixed sentence that carries no path. The failure is transient and
+             *     the request is safe to repeat: there is nothing to do but retry.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12342,6 +12348,10 @@ export interface operations {
                                 name: string;
                             };
                         }[];
+                    } | {
+                        error: string;
+                        /** @enum {string} */
+                        code: "scan_blind";
                     };
                 };
             };

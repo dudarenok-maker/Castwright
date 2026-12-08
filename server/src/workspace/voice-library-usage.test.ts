@@ -20,6 +20,15 @@ vi.mock('./state-io.js', async (importOriginal) => {
   return { ...actual, readJson: vi.fn(actual.readJson) };
 });
 
+/* #5426 — passthrough wrapper so a test can make one directory listing throw
+   (an EPERM on a book folder the walk cannot see into). scan-blind.ts binds
+   `readdirSync` at its own module load, so a runtime spy could not reach it.
+   Same idiom as routes/voices.test.ts. */
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return { ...actual, readdirSync: vi.fn(actual.readdirSync) };
+});
+
 let dir: string;
 let usageMod: typeof import('./voice-library-usage.js');
 
@@ -55,6 +64,34 @@ function writeBookOnDisk(
   writeFileSync(join(bookDir, 'manuscript.txt'), 'placeholder');
   writeFileSync(join(bookDir, '.audiobook', 'cast.json'), JSON.stringify({ characters }));
   return bookDir;
+}
+
+/* #5426 — make listing exactly `dirPath` throw an fs error with `code` through
+   the hoisted `node:fs` passthrough above; every other listing still reaches
+   the real `readdirSync`. `fired()` is the positive control (the fault was
+   actually reached); `undo()` restores the passthrough. Mirrors
+   routes/voices.test.ts's `failListingOf`. */
+async function failListingOf(dirPath: string, code: string) {
+  const fs = await import('node:fs');
+  const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+  let fired = false;
+  vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+    if (String(p) === dirPath) {
+      fired = true;
+      throw Object.assign(new Error(`${code}: injected listing failure, scandir`), { code });
+    }
+    return real.readdirSync(p, o);
+  }) as unknown as typeof fs.readdirSync);
+  return {
+    undo: async () => {
+      vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+    },
+    fired: () => fired,
+  };
+}
+
+function castBytes(workspace: string, author: string, series: string, title: string): string {
+  return readFileSync(join(workspace, 'books', author, series, title, '.audiobook', 'cast.json'), 'utf8');
 }
 
 function readCastFromDisk(workspace: string, author: string, series: string, title: string) {
@@ -177,6 +214,90 @@ describe('clearLibraryVoiceReferences', () => {
     expect((cast.characters[0].overrideTtsVoices as Record<string, unknown>).qwen).toEqual({
       name: 'unrelated',
     });
+  });
+});
+
+/* #5426 (owner decision 2026-12-08: fail closed on writes) — the walker feeds
+   the DELETE route's "is this voice still used?" decision and its confirmed
+   clear, so a book folder it cannot list must fail the walk with a
+   `ScanBlindError`, never read as "no books there". */
+describe('#5426 — a book folder the walk cannot list', () => {
+  const VOICE_UUID = 'lib-uuid-blind';
+  const marlow = {
+    id: 'char-marlow',
+    name: 'Marlow',
+    overrideTtsVoices: { qwen: { name: 'qwen-lib-blind', libraryUuid: VOICE_UUID } },
+  };
+
+  it('scan and clear both reject with ScanBlindError on an unlistable author folder; no cast.json changes; both succeed after', async () => {
+    const { ScanBlindError, SCAN_BLIND_MESSAGE } = await import('./scan-blind.js');
+    writeBookOnDisk(dir, 'Gamma Author', 'Gamma Series', 'Gamma Book', 'gamma-book', [marlow]);
+    const before = castBytes(dir, 'Gamma Author', 'Gamma Series', 'Gamma Book');
+
+    const { undo, fired } = await failListingOf(join(dir, 'books', 'Gamma Author'), 'EPERM');
+    try {
+      const scanErr = await usageMod.scanLibraryVoiceUsage(VOICE_UUID).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(scanErr).toBeInstanceOf(ScanBlindError);
+      expect((scanErr as Error).message).toBe(SCAN_BLIND_MESSAGE);
+      expect((scanErr as Error).message).not.toContain(dir);
+
+      const clearErr = await usageMod.clearLibraryVoiceReferences(VOICE_UUID).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(clearErr).toBeInstanceOf(ScanBlindError);
+      expect((clearErr as Error).message).toBe(SCAN_BLIND_MESSAGE);
+      expect((clearErr as Error).message).not.toContain(dir);
+
+      expect(fired()).toBe(true);
+      expect(castBytes(dir, 'Gamma Author', 'Gamma Series', 'Gamma Book')).toBe(before);
+    } finally {
+      await undo();
+    }
+
+    expect(await usageMod.scanLibraryVoiceUsage(VOICE_UUID)).toEqual([
+      { bookId: 'gamma-book', bookTitle: 'Gamma Book', characterId: 'char-marlow', characterName: 'Marlow' },
+    ]);
+    await usageMod.clearLibraryVoiceReferences(VOICE_UUID);
+    const cast = readCastFromDisk(dir, 'Gamma Author', 'Gamma Series', 'Gamma Book');
+    expect((cast.characters[0].overrideTtsVoices as Record<string, unknown>).qwen).toBeUndefined();
+  });
+
+  it('a fault on a SECOND author folder: the scan rejects first, so the first author\'s book is never rewritten; the clear alone also rejects', async () => {
+    const { ScanBlindError } = await import('./scan-blind.js');
+    writeBookOnDisk(dir, 'Alpha Author', 'Alpha Series', 'Alpha Book', 'alpha-book', [marlow]);
+    writeBookOnDisk(dir, 'Beta Author', 'Beta Series', 'Beta Book', 'beta-book', [marlow]);
+    const alphaBefore = castBytes(dir, 'Alpha Author', 'Alpha Series', 'Alpha Book');
+    const betaBefore = castBytes(dir, 'Beta Author', 'Beta Series', 'Beta Book');
+
+    const { undo, fired } = await failListingOf(join(dir, 'books', 'Beta Author'), 'EPERM');
+    try {
+      /* The DELETE route's order: scan first, and clear only once the scan
+         came back whole. The scan's rejection stops it before any write. */
+      let cleared = false;
+      const routeOrder = usageMod.scanLibraryVoiceUsage(VOICE_UUID).then(async () => {
+        cleared = true;
+        await usageMod.clearLibraryVoiceReferences(VOICE_UUID);
+      });
+      await expect(routeOrder).rejects.toBeInstanceOf(ScanBlindError);
+      expect(fired()).toBe(true);
+      expect(cleared).toBe(false);
+      expect(castBytes(dir, 'Alpha Author', 'Alpha Series', 'Alpha Book')).toBe(alphaBefore);
+      expect(castBytes(dir, 'Beta Author', 'Beta Series', 'Beta Book')).toBe(betaBefore);
+
+      // Called directly (not the route's order), the clear still refuses.
+      await expect(usageMod.clearLibraryVoiceReferences(VOICE_UUID)).rejects.toBeInstanceOf(ScanBlindError);
+    } finally {
+      await undo();
+    }
+  });
+
+  it('a workspace with no books folder yet is an empty library, not a blind spot', async () => {
+    expect(await usageMod.scanLibraryVoiceUsage(VOICE_UUID)).toEqual([]);
+    await expect(usageMod.clearLibraryVoiceReferences(VOICE_UUID)).resolves.toBeUndefined();
   });
 });
 
