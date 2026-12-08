@@ -212,7 +212,7 @@ export async function rebuildCacheFromEdits(
   });
 }
 
-/** Rebuild the cache from manuscript-edits.json unless those edits predate the chapter list, or (overlay) carry no sentence object. */
+/** Rebuild the cache from manuscript-edits.json unless those edits predate the chapter list, or (overlay) carry no sentence with a numeric `chapterId`. */
 export async function refreshCacheFromEdits(
   state: Pick<BookStateJson, 'manuscriptId' | 'sentencesPredateChapters'>,
   editsPath: string,
@@ -226,11 +226,12 @@ export async function refreshCacheFromEdits(
     return 'skipped';
   }
   /* The overlay lays the edits' sentences over the cache and drops every cached take they do not
-     carry, so edits with no sentence object (`[]`, or only hand-edited non-object entries, #5437)
+     carry, so edits with no sentence (an entry counts only when it is an object with a finite numeric
+     `chapterId`, see `chapterSentencesOf`: `[]`, `[null]`, `[{}]`, `[[]]` and a string `chapterId` do not, #5437)
      would empty the cache: left alone, for every overlay caller whatever its own guard reads. */
   if ((opts.mode ?? 'overlay') === 'overlay') {
-    /* A fault on this read propagates, as the rebuild's own read does: swallowed, it would read as "no
-       sentences" and let the caller go on with edits it could not read (#5197). */
+    /* A fault on this read propagates and refuses the run, as the rebuild's own read does: swallowed, it
+       would read as "no sentences" and let the caller go on with edits it could not read (#5197). */
     const edits = await readJson<EditsFile>(editsPath);
     if (chapterSentencesOf(edits).length === 0) return 'skipped';
   }
@@ -238,7 +239,7 @@ export async function refreshCacheFromEdits(
   return 'rebuilt';
 }
 
-/** `refreshCacheFromEdits` over a book's saved edits, but only when they carry sentence objects: with none
+/** `refreshCacheFromEdits` over a book's saved edits, but only when they carry a sentence (an object with a numeric `chapterId`; `[]`, `[null]`, `[{}]` do not): with none
     the overlay would drop every cached take (generation and the subset job both guard this way). */
 export async function refreshCacheFromSavedEdits(
   state: Pick<BookStateJson, 'manuscriptId' | 'sentencesPredateChapters'>,
