@@ -46,6 +46,7 @@ import type { SentenceOutput } from '../handoff/schemas.js';
 import type { BookStateJson } from '../workspace/scan.js';
 import { readJson } from '../workspace/state-io.js';
 import { manuscriptEditsJsonPath } from '../workspace/paths.js';
+import { sentencesOf } from '../workspace/hints-proof-io.js';
 import {
   ANALYSIS_CACHE_VERSION,
   clearAnalysisCache,
@@ -119,6 +120,13 @@ function rebuildOnce(
   };
 }
 
+/* The edits' sentences the cache can hold: an object with a numeric `chapterId`. `sentencesOf` is shared
+   with checks that read other fields, so the stricter filter lives here; `[{}]` and `[[]]` (#5437) are
+   no sentences, not a chapter keyed `undefined`. */
+export function chapterSentencesOf(edits: unknown): SentenceOutput[] {
+  return sentencesOf(edits).filter((s) => Number.isFinite(s.chapterId)) as SentenceOutput[];
+}
+
 export async function rebuildCacheFromEdits(
   manuscriptId: string,
   editsPath: string,
@@ -126,7 +134,7 @@ export async function rebuildCacheFromEdits(
 ): Promise<void> {
   const mode = opts.mode ?? 'overlay';
   const edits = await readJson<EditsFile>(editsPath);
-  const sentences = edits?.sentences ?? [];
+  const sentences = chapterSentencesOf(edits);
   if (sentences.length === 0 && mode === 'replace') {
     if (opts.remap) {
       // #3506 — no takes to rebuild, but the prior cache may hold chapter-keyed
@@ -204,7 +212,7 @@ export async function rebuildCacheFromEdits(
   });
 }
 
-/** Rebuild the cache from manuscript-edits.json unless those edits predate the chapter list. */
+/** Rebuild the cache from manuscript-edits.json unless those edits predate the chapter list, or (overlay) carry no sentence with a numeric `chapterId`. */
 export async function refreshCacheFromEdits(
   state: Pick<BookStateJson, 'manuscriptId' | 'sentencesPredateChapters'>,
   editsPath: string,
@@ -217,11 +225,21 @@ export async function refreshCacheFromEdits(
     }
     return 'skipped';
   }
+  /* The overlay lays the edits' sentences over the cache and drops every cached take they do not
+     carry, so edits with no sentence (an entry counts only when it is an object with a finite numeric
+     `chapterId`, see `chapterSentencesOf`: `[]`, `[null]`, `[{}]`, `[[]]` and a string `chapterId` do not, #5437)
+     would empty the cache: left alone, for every overlay caller whatever its own guard reads. */
+  if ((opts.mode ?? 'overlay') === 'overlay') {
+    /* A fault on this read propagates and refuses the run, as the rebuild's own read does: swallowed, it
+       would read as "no sentences" and let the caller go on with edits it could not read (#5197). */
+    const edits = await readJson<EditsFile>(editsPath);
+    if (chapterSentencesOf(edits).length === 0) return 'skipped';
+  }
   await rebuildCacheFromEdits(state.manuscriptId, editsPath, opts);
   return 'rebuilt';
 }
 
-/** `refreshCacheFromEdits` over a book's saved edits, but only when they carry sentences: with none
+/** `refreshCacheFromEdits` over a book's saved edits, but only when they carry a sentence (an object with a numeric `chapterId`; `[]`, `[null]`, `[{}]` do not): with none
     the overlay would drop every cached take (generation and the subset job both guard this way). */
 export async function refreshCacheFromSavedEdits(
   state: Pick<BookStateJson, 'manuscriptId' | 'sentencesPredateChapters'>,
@@ -230,6 +248,6 @@ export async function refreshCacheFromSavedEdits(
 ): Promise<'rebuilt' | 'cleared' | 'skipped' | 'no-edits'> {
   const editsPath = manuscriptEditsJsonPath(bookDir);
   const saved = await readJson<EditsFile>(editsPath).catch(() => null);
-  if (!Array.isArray(saved?.sentences) || saved.sentences.length === 0) return 'no-edits';
+  if (chapterSentencesOf(saved).length === 0) return 'no-edits';
   return refreshCacheFromEdits(state, editsPath, opts);
 }
