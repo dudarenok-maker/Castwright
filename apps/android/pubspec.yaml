@@ -41,7 +41,7 @@ dependencies:
   cupertino_icons: ^1.0.8
 
   # srv-20 pairing (app-2) — SHA-256 of the server CA for cert-fingerprint pinning.
-  crypto: ^3.0.6
+  crypto: ^3.0.8
 
   # app-2 — persist the paired-server connection (url/token/fingerprint).
   # 10.x ships 16 KB-page-aligned native libs (datastore_shared_counter).
@@ -50,7 +50,7 @@ dependencies:
   path_provider: ^2.1.5
   flutter_foreground_task: ^11.0.3
   drift: ^2.33.0
-  drift_flutter: ^0.3.0 # pulls sqlite3_flutter_libs 0.6.0+eol (latest)
+  drift_flutter: ^0.3.1 # pulls sqlite3_flutter_libs 0.6.0+eol (latest)
   image: ^4.9.1
   just_audio: ^0.10.5
   audio_service: ^0.18.18
@@ -63,14 +63,14 @@ dependencies:
   # so the car browse tree can push a "children changed" refresh to Android Auto.
   # Already resolved transitively via audio_service; pinned here as a direct dep.
   rxdart: ^0.28.0
-  connectivity_plus: 7.1.1
+  connectivity_plus: 7.3.2
   # app-2 — scan the server pairing QR. zxing-cpp (flutter_zxing) could not decode
   # the QR on a real Android 16 device (confirmed 2026-06-11: valid QR, native lib
   # bundled, still 0 decodes). Decode a STILL image with Google ML Kit instead —
   # never the live-camera widget whose ML Kit lifecycle NPE'd on API 36. app_links
   # receives the future https://castwright.ai/pair App Link (deep-link readiness).
-  image_picker: ^1.2.2
-  app_links: ^7.1.1
+  image_picker: ^1.2.4
+  app_links: ^7.2.2
   mobile_scanner: ^7.5.0
 
 dev_dependencies:
