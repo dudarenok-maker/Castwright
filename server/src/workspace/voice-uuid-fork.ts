@@ -433,11 +433,13 @@ export function mustSeparateOnDesign(row: MarkedRow, scan: VoiceScan): boolean {
   return declined.some((id) => scan.holderBookIds.has(id));
 }
 
-/* #4026 — the directories under `path`, or null when it cannot be listed (a
-   missing `path` is an empty list). The orphan-variant sweep fails closed on a
-   library it cannot see whole; listDirs' silent [] would hide a book. */
+/* #4026 — the directories under `path`, or null when it cannot be listed. Only
+   the library root not existing is an empty list; a folder missing BELOW the root
+   was pruned or moved after its parent was listed, so it is null (scan-blind.ts's
+   rule, #5426). The orphan-variant sweep fails closed on a library it cannot see
+   whole; listDirs' silent [] would hide a book. */
 function listDirsOrNull(path: string): string[] | null {
-  if (!existsSync(path)) return [];
+  if (path === BOOKS_ROOT && !existsSync(path)) return [];
   try {
     return readdirSync(path, { withFileTypes: true })
       .filter((d) => d.isDirectory())

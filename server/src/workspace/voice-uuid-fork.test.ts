@@ -14,14 +14,14 @@ vi.mock('node:fs', async (importOriginal) => {
 
 /* Make listing exactly `dirPath` throw an EPERM; `fired()` is the positive
    control, `undo()` restores the passthrough. */
-async function failListingOf(dirPath: string) {
+async function failListingOf(dirPath: string, code = 'EPERM') {
   const fs = await import('node:fs');
   const real = await vi.importActual<typeof import('node:fs')>('node:fs');
   let fired = false;
   vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
     if (resolve(String(p)) === resolve(dirPath)) {
       fired = true;
-      throw Object.assign(new Error('EPERM: injected listing failure, scandir'), { code: 'EPERM' });
+      throw Object.assign(new Error(`${code}: injected listing failure, scandir`), { code });
     }
     return real.readdirSync(p, o);
   }) as unknown as typeof fs.readdirSync);
@@ -315,6 +315,39 @@ describe('namedQwenVoices (#3992 P10-2, #4026)', () => {
     expect(n).toContain('qwen-w__angry'); // no uuid: the legacy key is the render key
     expect(n).not.toContain('qwen-v__angry'); // a uuid row never reads its legacy key
     expect(n).not.toContain(`qwen-${U}__sad`); // no sad slot
+  });
+  it('is null when a series folder is pruned after its author folder was listed (#5426), not an empty library', async () => {
+    reset();
+    book('One', ONE_ID, [{ id: 'c', voiceId: 'v', voiceUuid: U }]);
+    const { undo, fired } = await failListingOf(join(root, 'books', 'Author', 'Series'), 'ENOENT');
+    try {
+      expect(await namedQwenVoices()).toBeNull();
+      expect(fired()).toBe(true);
+    } finally {
+      undo();
+    }
+  });
+  it('is null for a series folder that no longer exists, and an empty set when the books root does not exist yet (#5426)', async () => {
+    reset();
+    mkdirSync(join(root, 'books', 'Author', 'Series'), { recursive: true });
+    const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const fs = await import('node:fs');
+    /* The author folder lists a series that is gone by the time it is listed. */
+    vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+      const names = real.readdirSync(p, o) as unknown[];
+      if (resolve(String(p)) === resolve(join(root, 'books', 'Author'))) {
+        rmSync(join(root, 'books', 'Author', 'Series'), { recursive: true, force: true });
+      }
+      return names;
+    }) as unknown as typeof fs.readdirSync);
+    try {
+      expect(await namedQwenVoices()).toBeNull();
+    } finally {
+      vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+    }
+    rmSync(join(root, 'books'), { recursive: true, force: true });
+    expect(await namedQwenVoices()).toEqual(new Set());
+    reset();
   });
   it('is null when a book cannot be read', async () => {
     reset();

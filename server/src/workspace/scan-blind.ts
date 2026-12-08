@@ -21,12 +21,24 @@
    The message does not claim "nothing was changed": a walk that writes as it
    goes can fail after earlier writes.
 
-   A leaf module: it imports `node:fs` and `./paths.js` only (plus a
-   type-only `express` import, erased at build). */
+   Listing is only half of it: these walks list the author and series levels
+   and then READ each listed book's state.json, so a book folder moved between
+   the listing and the read (or into a folder the walk already passed, or not
+   yet listed) would drop out as "no such book". `beginMoveGuard` and
+   `assertBookDirStillThere` close that: the walk fails closed when a book move
+   (`moveBookFolder`, the only in-app mover, #5425) is in flight as it starts or
+   began while it walked, and when a listed book folder is gone by the time it
+   is read. A folder moved outside the server (Explorer, a sync client) raises
+   no epoch and is still not detected.
 
-import { readdirSync } from 'node:fs';
+   A small module: it imports `node:fs`, `./paths.js` and the move counters of
+   `./book-op-lock.js` (which imports nothing from here), plus a type-only
+   `express` import, erased at build. */
+
+import { existsSync, readdirSync } from 'node:fs';
 import type { Response } from 'express';
 import { BOOKS_ROOT } from './paths.js';
+import { bookMoveState } from './book-op-lock.js';
 
 export const SCAN_BLIND_MESSAGE =
   'The voice library could not be read in full just now. Try again in a moment.';
@@ -55,6 +67,26 @@ export function listDirsStrict(path: string): string[] {
     if (path === BOOKS_ROOT && (e as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw new ScanBlindError(`cannot list ${path}`, { cause: e });
   }
+}
+
+/* Call before a walk starts; call the returned function after it has walked
+   everything. Throws `ScanBlindError` when a book move is already in flight, and
+   the returned function throws when a move began since (#5425: the epoch rose),
+   because a book moved mid-walk may sit in a folder the walk already passed. */
+export function beginMoveGuard(): () => void {
+  const before = bookMoveState();
+  if (before.inFlight > 0) throw new ScanBlindError('a book move is in flight');
+  return () => {
+    if (bookMoveState().epoch !== before.epoch) throw new ScanBlindError('a book was moved during the scan');
+  };
+}
+
+/* For a walk that found no readable state.json in a listed book folder: a
+   folder that is gone by now was moved or pruned after its parent was listed,
+   which is blind, not "not a book". Only a state.json missing inside a folder
+   that still exists is a genuine non-book. */
+export function assertBookDirStillThere(bookDir: string): void {
+  if (!existsSync(bookDir)) throw new ScanBlindError(`${bookDir} vanished mid-scan`);
 }
 
 /* The JSON routes' shared refusal (#5426 step 4 on): a `ScanBlindError` is a

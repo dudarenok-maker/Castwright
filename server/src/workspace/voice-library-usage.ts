@@ -14,7 +14,7 @@ import { readJson, writeJsonAtomic } from './state-io.js';
 import { withCastLock } from './cast-lock.js';
 import { withBookOp } from './book-op-lock.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
-import { listDirsStrict } from './scan-blind.js';
+import { assertBookDirStillThere, beginMoveGuard, listDirsStrict } from './scan-blind.js';
 import type { BookStateJson } from './scan.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 
@@ -39,17 +39,23 @@ interface CastJson {
    treating it as empty. A lenient walk would report a voice unused because the
    one book using it sat in a folder the server could not see, and the route
    would erase the voice under that book's cast: a delete is never decided on a
-   partial view. Only the library root not existing is an empty library. */
+   partial view. Only the library root not existing is an empty library. It also
+   fails closed on a book move in flight or begun during the walk, and on a
+   listed book folder gone by the time its state.json is read: the walk lists
+   only the author and series levels, so a book moved mid-walk could drop out
+   (see scan-blind.ts). */
 async function* walkConfirmedCasts(): AsyncGenerator<{
   bookDir: string;
   state: BookStateJson;
   cast: CastJson;
 }> {
+  const finishMoveGuard = beginMoveGuard();
   for (const authorName of listDirsStrict(BOOKS_ROOT)) {
     for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        if (!state) assertBookDirStillThere(bookDir);
         if (!state || !state.castConfirmed) continue;
         const cast = await readJson<CastJson>(castJsonPath(bookDir));
         if (!cast?.characters?.length) continue;
@@ -57,6 +63,7 @@ async function* walkConfirmedCasts(): AsyncGenerator<{
       }
     }
   }
+  finishMoveGuard();
 }
 
 function referencesVoice(character: CastCharacter, voiceUuid: string): boolean {

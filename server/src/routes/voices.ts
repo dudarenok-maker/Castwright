@@ -45,7 +45,13 @@ import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js
 import { BOOK_GONE, bookMoveState, withBookOp } from '../workspace/book-op-lock.js';
 import { requestFailureMessageFs, withKeyLock } from '../workspace/file-lock.js';
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
-import { ScanBlindError, listDirsStrict, refuseIfScanBlind } from '../workspace/scan-blind.js';
+import {
+  ScanBlindError,
+  assertBookDirStillThere,
+  beginMoveGuard,
+  listDirsStrict,
+  refuseIfScanBlind,
+} from '../workspace/scan-blind.js';
 import {
   resolveVoiceAssignment,
   qwenStorageKey,
@@ -749,11 +755,13 @@ export async function hasClonedSlotAmongMatches(
     return false;
   }
 
+  const finishMoveGuard = beginMoveGuard();
   for (const authorName of listDirsStrict(BOOKS_ROOT)) {
     for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        if (!state) assertBookDirStillThere(bookDir);
         if (!state || !state.castConfirmed) continue;
         if (seriesFilter) {
           if (state.isStandalone === true) continue;
@@ -768,6 +776,7 @@ export async function hasClonedSlotAmongMatches(
       }
     }
   }
+  finishMoveGuard();
   return false;
 }
 
@@ -798,12 +807,14 @@ export async function findClonedVoiceIdsAmongMatches(
   excludeBookDir?: string,
 ): Promise<Set<string>> {
   const cloned = new Set<string>();
+  const finishMoveGuard = beginMoveGuard();
   for (const authorName of listDirsStrict(BOOKS_ROOT)) {
     for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         if (excludeBookDir && bookDir === excludeBookDir) continue;
         const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        if (!state) assertBookDirStillThere(bookDir);
         if (!state || !state.castConfirmed) continue;
         if (seriesFilter) {
           if (state.isStandalone === true) continue;
@@ -817,6 +828,7 @@ export async function findClonedVoiceIdsAmongMatches(
       }
     }
   }
+  finishMoveGuard();
   return cloned;
 }
 
@@ -1030,7 +1042,11 @@ function assertBooksTreeListable(): void {
    written; the walk's own listings are strict too, so a folder that goes bad
    mid-walk throws instead of being skipped (earlier books may then already
    hold the write; every `mutate` is idempotent, so a retry is safe). The
-   single-book branch (`onlyBookDir`, no `seriesFilter`) lists nothing. */
+   single-book branch (`onlyBookDir`, no `seriesFilter`) lists nothing. It also
+   throws when a book move is in flight as the walk starts or began during it,
+   and when a listed book folder is gone by the time its state.json is read: the
+   walk lists only the author and series levels, so a book moved mid-walk would
+   otherwise be silently left out of the write (scan-blind.ts, #5425). */
 export async function forEachMatchingCastCharacter(
   voiceId: string,
   seriesFilter: { author: string; series: string } | undefined,
@@ -1096,6 +1112,7 @@ export async function forEachMatchingCastCharacter(
   /* #5426 -- fail closed on a folder the walk cannot list, BEFORE the first
      write: a strict listing pass over the whole tree, so an unlistable folder
      already there when the request arrives throws with nothing written. */
+  const finishMoveGuard = beginMoveGuard();
   assertBooksTreeListable();
   let updated = 0;
   /* #3711 -- books already handled, by their RESOLVED folder: a sibling that
@@ -1115,6 +1132,7 @@ export async function forEachMatchingCastCharacter(
       for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        if (!state) assertBookDirStillThere(bookDir);
         if (!state || !state.castConfirmed) continue;
         if (seriesFilter) {
           if (state.isStandalone === true) continue;
@@ -1176,6 +1194,7 @@ export async function forEachMatchingCastCharacter(
       }
     }
   }
+  finishMoveGuard();
   return updated;
 }
 

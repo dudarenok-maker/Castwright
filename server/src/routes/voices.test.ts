@@ -7,7 +7,7 @@
    voice catalog resolves deterministically. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
@@ -3552,5 +3552,115 @@ describe('PUT /api/voices/:voiceId/override — a retryable 409 when a library f
     /* (d) Retryable: with the folder listable again the identical request succeeds. */
     const retry = await request(app).put(`/api/voices/${PROBE_VOICE_ID}/override`).send(body);
     expect(retry.status).toBe(204);
+  });
+});
+
+/* #5426 -- these walks list the author and series levels and then READ each
+   listed book's state.json. A book folder renamed between the listing and the
+   read reads as "no state.json" and used to drop out silently: the clone it
+   carries went unseen and the write skipped it. Each walk must refuse instead. */
+describe('a book folder renamed between the listing and the read fails the strict walks closed (#5426)', () => {
+  const MOVER_AUTHOR = 'Isolde Vanishwater';
+  const MOVER_SERIES = 'Standalones';
+  const MOVER_TITLE = 'Moving Day';
+  const PROBE_VOICE_ID = 'scan-blind-moved-probe';
+  let moverDir: string;
+
+  beforeEach(() => {
+    moverDir = writeBookOnDisk(workspaceRoot, MOVER_AUTHOR, MOVER_SERIES, MOVER_TITLE, 'book-moved-probe', [
+      {
+        id: 'narrator',
+        name: 'Narrator',
+        voiceId: PROBE_VOICE_ID,
+        overrideTtsVoices: { coqui: { name: 'clone-z', provenance: 'cloned' } },
+      },
+    ]);
+  });
+
+  afterEach(() => {
+    rmSync(join(workspaceRoot, 'books', MOVER_AUTHOR), { recursive: true, force: true });
+  });
+
+  /* After the walk lists the series folder, rename the book folder out from
+     under it: its state.json read then finds nothing. `fired()` is the control. */
+  async function renameBookAfterListing() {
+    const fs = await import('node:fs');
+    const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const seriesDir = join(workspaceRoot, 'books', MOVER_AUTHOR, MOVER_SERIES);
+    let fired = false;
+    vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+      const names = real.readdirSync(p, o);
+      if (String(p) === seriesDir && !fired) {
+        fired = true;
+        renameSync(moverDir, join(seriesDir, 'Moved Away'));
+      }
+      return names;
+    }) as unknown as typeof fs.readdirSync);
+    return {
+      undo: () => vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync),
+      fired: () => fired,
+    };
+  }
+
+  it('hasClonedSlotAmongMatches rejects with ScanBlindError instead of answering "no clone"', async () => {
+    const { ScanBlindError } = await import('../workspace/scan-blind.js');
+    const { undo, fired } = await renameBookAfterListing();
+    try {
+      await expect(hasClonedSlotAmongMatches(PROBE_VOICE_ID, undefined)).rejects.toBeInstanceOf(ScanBlindError);
+      expect(fired()).toBe(true);
+    } finally {
+      undo();
+    }
+  });
+
+  it('findClonedVoiceIdsAmongMatches rejects with ScanBlindError instead of answering "no clones"', async () => {
+    const { ScanBlindError } = await import('../workspace/scan-blind.js');
+    const { undo, fired } = await renameBookAfterListing();
+    try {
+      await expect(findClonedVoiceIdsAmongMatches(undefined)).rejects.toBeInstanceOf(ScanBlindError);
+      expect(fired()).toBe(true);
+    } finally {
+      undo();
+    }
+  });
+
+  it('forEachMatchingCastCharacter (via applyOverrideToCastFiles) rejects instead of skipping the book', async () => {
+    const { ScanBlindError } = await import('../workspace/scan-blind.js');
+    const { undo, fired } = await renameBookAfterListing();
+    try {
+      await expect(
+        applyOverrideToCastFiles(PROBE_VOICE_ID, { engine: 'coqui', name: 'other' }),
+      ).rejects.toBeInstanceOf(ScanBlindError);
+      expect(fired()).toBe(true);
+    } finally {
+      undo();
+    }
+  });
+
+  it('a book move in flight as the walk starts fails it closed; a finished one does not', async () => {
+    const { ScanBlindError } = await import('../workspace/scan-blind.js');
+    const lock = await import('../workspace/book-op-lock.js');
+    const { withBookLock } = await import('../workspace/book-lock.js');
+    const bookId = 'book-moved-probe';
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const parked = withBookLock(bookId, () => gate);
+    const move = lock.withBookOp(bookId, (b) =>
+      lock.moveBookFolder(b, join(workspaceRoot, 'books', MOVER_AUTHOR, MOVER_SERIES, 'Moved Away'), (fresh) => fresh),
+    );
+    try {
+      await vi.waitFor(() => expect(lock.bookMoveState().inFlight).toBe(1));
+      await expect(hasClonedSlotAmongMatches(PROBE_VOICE_ID, undefined)).rejects.toBeInstanceOf(ScanBlindError);
+      await expect(findClonedVoiceIdsAmongMatches(undefined)).rejects.toBeInstanceOf(ScanBlindError);
+    } finally {
+      release();
+      await move.catch(() => undefined);
+      await parked;
+    }
+    expect(lock.bookMoveState().inFlight).toBe(0);
+    /* Control: the move is over, so the walk is whole again and sees the clone. */
+    await expect(hasClonedSlotAmongMatches(PROBE_VOICE_ID, undefined)).resolves.toBe(true);
   });
 });
