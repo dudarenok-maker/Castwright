@@ -332,6 +332,17 @@ vi.mock('../workspace/state-io.js', async () => {
         g.__analysis_test_overlay_edits_read_throws -= 1;
         throw new Error('EBUSY: resource busy or locked');
       }
+      /* #5437 — likewise the overlay refresh's second read (`refreshCacheFromEdits`'s), the one a fault on
+         which must not read as "no sentences". */
+      if (
+        typeof g.__analysis_test_overlay_second_read_throws === 'number' &&
+        g.__analysis_test_overlay_second_read_throws > 0 &&
+        /manuscript-edits\.json$/.test(String(args[0])) &&
+        new Error().stack?.includes('refreshCacheFromEdits')
+      ) {
+        g.__analysis_test_overlay_second_read_throws -= 1;
+        throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY', syscall: 'open' });
+      }
       return actual.readJson(...args);
     },
   };
@@ -5267,6 +5278,7 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
       ['one unreadable edits read', '__analysis_test_edits_unreadable', 1],
       ['one thrown state.json read', '__analysis_test_state_read_throws', 1],
       ['one failed overlay read of the edits', '__analysis_test_overlay_edits_read_throws', 1],
+      ['one failed second overlay read of the edits', '__analysis_test_overlay_second_read_throws', 1],
     ] as const) {
       it(
         `${kind} job: ${label} at run start refuses the run and leaves manuscript-edits.json unchanged (#5197)`,
@@ -9875,6 +9887,7 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
     delete g.__analysis_test_state_read_throws;
     delete g.__analysis_test_state_read_code;
     delete g.__analysis_test_overlay_edits_read_throws;
+    delete g.__analysis_test_overlay_second_read_throws;
     delete g.__analysis_test_overlay_write_throws;
     delete g.__analysis_test_edits_unreadable;
     delete g.__p286_save_hook;

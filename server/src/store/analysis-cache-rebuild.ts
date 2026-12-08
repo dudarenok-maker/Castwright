@@ -229,7 +229,9 @@ export async function refreshCacheFromEdits(
      carry, so edits with no sentence object (`[]`, or only hand-edited non-object entries, #5437)
      would empty the cache: left alone, for every overlay caller whatever its own guard reads. */
   if ((opts.mode ?? 'overlay') === 'overlay') {
-    const edits = await readJson<EditsFile>(editsPath).catch(() => null);
+    /* A fault on this read propagates, as the rebuild's own read does: swallowed, it would read as "no
+       sentences" and let the caller go on with edits it could not read (#5197). */
+    const edits = await readJson<EditsFile>(editsPath);
     if (chapterSentencesOf(edits).length === 0) return 'skipped';
   }
   await rebuildCacheFromEdits(state.manuscriptId, editsPath, opts);
