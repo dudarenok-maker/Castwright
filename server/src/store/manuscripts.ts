@@ -136,8 +136,9 @@ export function removeManuscript(id: string): void {
    The hydrate caches its record only when no put or remove landed on the id
    while it was reading (PR #3714 review pass 6). If one did, what it read may
    be the superseded manuscript: it takes the record the writer stored, or
-   reads again once. A second invalidation in a row answers whatever the store
-   holds, never the record read before it. */
+   reads again once. A second invalidation in a row reads a third time and
+   answers that read (or the record a writer stored), never the one read before
+   the invalidation. */
 export async function getOrHydrateManuscript(
   manuscriptId: string,
 ): Promise<ManuscriptRecord | undefined> {
@@ -150,7 +151,16 @@ export async function getOrHydrateManuscript(
     if (record) store.set(manuscriptId, record);
     return record;
   }
-  return store.get(manuscriptId);
+  /* Invalidated twice in a row: answering the store alone would be undefined
+     for a cold record, which a caller reads as "not on disk" (a 404, #5439).
+     Read once more and answer what that read finds, caching it only if nothing
+     moved the id meanwhile. */
+  const version = versions.get(manuscriptId) ?? 0;
+  const record = await hydrateFromDisk(manuscriptId);
+  const stored = store.get(manuscriptId);
+  if (stored) return stored;
+  if (record && (versions.get(manuscriptId) ?? 0) === version) store.set(manuscriptId, record);
+  return record;
 }
 
 async function hydrateFromDisk(manuscriptId: string): Promise<ManuscriptRecord | undefined> {
