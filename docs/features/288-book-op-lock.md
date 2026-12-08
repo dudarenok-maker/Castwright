@@ -144,6 +144,15 @@ mid-rename); only the locked resolves heal, and they apply the same lazy `audioM
    - writes `next` to the new `state.json`.
 6. Runs `rmdir` on the old series and author directories, still inside the claim.
 
+`book-op-lock.ts` also exports **`bookMoveState()`** (#5425): a plain module counter, with no lock and no
+new lock class. Inside the path claim, before any fs change, `trackMove` raises its `epoch` once per move
+that begins (a move refused afterwards, `BookPathTakenError` say, still counts) and holds `inFlight`, the
+number of moves not yet ended. Since `moveBookFolder` is the only mover (guard G1), a lock-free reader can
+tell whether a move overlapped its walk: the voices unpin ownership scan (`anyCastOwnsBareVoiceId`) keeps
+the bare id when a move is in flight as it starts or the `epoch` changed by its end, which is why the scan
+needs no book-op. Tests: the three `bookMoveState:` cases in `book-op-lock.test.ts`, and the four `(#5425)`
+unpin cases in `voices.test.ts`.
+
 **`removeBookFolder(book)`**:
 1. Refuses with `BookBusyError` first.
 2. Runs `rm(dir, {recursive})` under `withStateJsonLock(dir)`.
