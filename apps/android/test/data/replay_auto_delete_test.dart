@@ -79,6 +79,7 @@ SyncManifestBookDetail _detail(String book,
 class _Engine implements AudioEngine {
   final _pos = StreamController<Duration>.broadcast();
   final _playingCtl = StreamController<bool>.broadcast();
+  final _completion = StreamController<void>.broadcast();
   bool _playing = false;
   Duration _position = Duration.zero;
   Duration? _duration;
@@ -96,7 +97,7 @@ class _Engine implements AudioEngine {
   @override
   Stream<Duration?> get durationStream => const Stream.empty();
   @override
-  Stream<void> get completionStream => const Stream.empty();
+  Stream<void> get completionStream => _completion.stream;
   @override
   Stream<Object> get errorStream => const Stream.empty();
   @override
@@ -135,6 +136,7 @@ class _Engine implements AudioEngine {
   }
 
   void setDuration(Duration d) => _duration = d;
+  void complete() => _completion.add(null);
   void emitPosition(Duration p) {
     _position = p;
     _pos.add(p);
@@ -1254,6 +1256,36 @@ void main() {
 
       expect(await lib.isBookFinished('D'), isTrue);
       expect(await lib.finishedChapterUuids('D'), {'D-u1'});
+    });
+  });
+
+  // PR #5430 review: an internal load plays without the replay rule, so a
+  // finished book's auto-advance is not a replay (_loadIndex keeps it out of
+  // the signal for the same reason).
+  group('an auto-advance in a finished book', () {
+    late List<StreamSubscription<String>> subs;
+
+    tearDown(() async {
+      for (final s in subs) {
+        await s.cancel();
+      }
+    });
+
+    test('stays finished and keeps its ticks', () async {
+      await download('A');
+      subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+      await runtime.activateBook('A', title: 'Book A');
+      engine.setDuration(const Duration(seconds: 60));
+      await runtime.player.play();
+      // The index sync marks A finished (finished on another device).
+      await lib.markBookFinished('A');
+
+      engine.complete(); // chapter 1 ends; the controller advances to chapter 2
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      expect(runtime.player.currentChapterUuid, 'A-u2');
+      expect(await lib.isBookFinished('A'), isTrue);
+      expect(await lib.finishedChapterUuids('A'), {'A-u1'});
     });
   });
 }

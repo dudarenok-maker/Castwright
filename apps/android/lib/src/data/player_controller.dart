@@ -358,12 +358,14 @@ class PlayerController {
   }
 
   /// Load a chapter and, if it loaded, play it. The play is part of the tracked
-  /// load, so a pull waiting on it already finds the engine playing.
+  /// load, so a pull waiting on it already finds the engine playing. It plays
+  /// through the engine, not [play]: an internal load is no play press, so an
+  /// auto-advance is not a replay (#5110).
   Future<void> _loadAndPlay(int index, {bool userInitiated = false}) =>
       _trackLoad(() async {
         final loaded =
             await _pickIndex(index, userInitiated: userInitiated);
-        if (loaded) await play();
+        if (loaded) await _engine.play();
       });
 
   /// Run a chapter load that a pull did not start, visibly to
@@ -674,7 +676,8 @@ class PlayerController {
   /// A play press resumes from the current position, so it is a replay only
   /// when that position is before the finish window (#5110): the same rule as a
   /// seek to it. Pressing play inside the window leaves the book finished.
-  /// [play] applies it, so the pane, the lock screen, a headset and the car all do.
+  /// [play] applies it, so the pane, the lock screen, a headset and the car all
+  /// do; the internal chapter loads play without it ([_loadAndPlay]).
   void _signalReplayOnPlay() =>
       _signalReplayIfBeforeFinishWindow(_engine.position);
 
