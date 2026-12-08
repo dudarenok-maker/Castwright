@@ -397,6 +397,32 @@ export async function peekBook(
    (`{ ...book }`, which keeps `held: true`) or a hand-built object is refused. */
 const liveHandles = new WeakSet<BookHandle>();
 
+/* ---- book-folder move footprint (#5425) ---------------------------------------- */
+
+/* `moveBookFolder` is the only mover of a book folder (guard G1), so these see
+   every move. `epoch` rises once per move that begins -- inside the path claim,
+   before any fs change -- and a move that then fails (BookPathTakenError, say)
+   still counts: deliberately conservative. `inFlight` is the number of moves
+   between that point and their end. Plain module state; no lock. */
+let bookMoveEpoch = 0;
+let bookMovesInFlight = 0;
+
+/** Snapshot of the book-folder move counters: a reader that saw the same
+ *  `epoch` before and after, with `inFlight` 0 both times, overlapped no move. */
+export function bookMoveState(): { epoch: number; inFlight: number } {
+  return { epoch: bookMoveEpoch, inFlight: bookMovesInFlight };
+}
+
+async function trackMove<T>(fn: () => Promise<T>): Promise<T> {
+  bookMoveEpoch++;
+  bookMovesInFlight++;
+  try {
+    return await fn();
+  } finally {
+    bookMovesInFlight--;
+  }
+}
+
 function makeHandle(bookId: string, resolved: { bookDir: string; state: BookStateJson }): BookHandle {
   const book: BookHandle = { bookId, ...resolved, held: true };
   liveHandles.add(book);
@@ -632,7 +658,7 @@ export async function moveBookFolder(
     throw new Error('moveBookFolder: newDir is not under the books root');
   }
   const oldDir = book.bookDir;
-  return withBookPathClaim(() =>
+  return withBookPathClaim(() => trackMove(() =>
     withBookLock(book.bookId, () =>
     withStateJsonLock(stateJsonPath(oldDir), async () => {
       /* A read failure here would put the raw fs error (with its absolute
@@ -676,7 +702,7 @@ export async function moveBookFolder(
       await rmdir(dirname(oldSeriesDir)).catch(() => undefined);
       return next;
     }),
-    ),
+    )),
   );
 }
 
