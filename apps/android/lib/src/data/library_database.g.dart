@@ -295,9 +295,11 @@ class Book extends DataClass implements Insertable<Book> {
   /// book stays fully in the library.
   final bool hidden;
 
-  /// Server-derived/explicit "finished" pulled from the sync-manifest index —
-  /// drives shelf exclusion (book left the Continue-listening shelf). Distinct
-  /// from per-chapter Chapters.finished. Cleared locally only on genuine replay.
+  /// "Finished": pulled from the sync-manifest index, and also set locally by
+  /// markBookFinished (so a book with no chapter rows still reads as finished
+  /// before the next pull). Drives shelf exclusion (book left the
+  /// Continue-listening shelf). Distinct from per-chapter Chapters.finished.
+  /// Cleared locally only on genuine replay.
   final bool finished;
   const Book({
     required this.bookId,
@@ -2194,7 +2196,16 @@ class $$BooksTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$BooksTable, Book>(table),
+                  BaseReferences<_$LibraryDatabase, $BooksTable, Book>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -2487,7 +2498,16 @@ class $$ChaptersTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$ChaptersTable, Chapter>(table),
+                  BaseReferences<_$LibraryDatabase, $ChaptersTable, Chapter>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -2669,7 +2689,16 @@ class $$PlaybackTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$PlaybackTable, PlaybackData>(table),
+                  BaseReferences<
+                    _$LibraryDatabase,
+                    $PlaybackTable,
+                    PlaybackData
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -2859,7 +2888,18 @@ class $$ListenStatsBufferTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$ListenStatsBufferTable, ListenStatsBufferData>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$LibraryDatabase,
+                    $ListenStatsBufferTable,
+                    ListenStatsBufferData
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
