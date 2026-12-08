@@ -2050,10 +2050,21 @@ paths:
         '404':
           description: Book not found
         '409':
-          description: A series book was repaired (#3713) and the request lacks the current `X-Repair-Epoch`; nothing was written.
+          description: |
+            A series book was repaired (#3713) and the request lacks the current `X-Repair-Epoch`; nothing was written.
+            Or (#5426) `{ error, code: scan_blind }`: a library folder could not be listed, so the server could not
+            see every book in the series and refused the write. `error` is a fixed sentence that carries no path.
+            The failure is transient and the request is safe to repeat: there is nothing to do but retry.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/BookRepairedReloadError' }
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/BookRepairedReloadError' }
+                  - type: object
+                    required: [error, code]
+                    properties:
+                      error: { type: string }
+                      code: { type: string, enum: [scan_blind] }
 
   /api/books/{bookId}/cast/design:
     post:

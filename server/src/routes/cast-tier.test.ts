@@ -4,13 +4,21 @@
    'v_wren'. Verifies the endpoint writes ttsModelKey series-wide and 404s
    for unknown books. */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import express, { type Express } from 'express';
 import request from 'supertest';
+
+/* #5426 -- passthrough wrapper so one test can make a directory listing throw
+   (an EPERM on a folder the series walk cannot see into). scan-blind.ts binds
+   `readdirSync` at its own module load, so a runtime spy could not reach it. */
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return { ...actual, readdirSync: vi.fn(actual.readdirSync) };
+});
 
 const AUTHOR = 'Vera Castlen';
 const SERIES = 'The Iron Shore';
@@ -56,6 +64,46 @@ function writeBookOnDisk(
   writeFileSync(join(bookDir, 'manuscript.txt'), 'placeholder');
   writeFileSync(join(bookDir, '.audiobook', 'cast.json'), JSON.stringify({ characters }));
   return bookDir;
+}
+
+/* #5426 -- make the series walk's STRICT listing of exactly `dirPath` throw an
+   fs error with `code`. Only a listing made through `listDirsStrict` (the
+   walker in applyTierToCastFiles) is faulted: the route's book lookups
+   (peekBook, findAuthorSeriesForBookId) list the same author folder before the
+   walk, and failing them would answer 404/500 before the code under test runs.
+   `fired()` is the positive control; `undo()` restores the passthrough. */
+async function failStrictListingOf(dirPath: string, code: string) {
+  const fs = await import('node:fs');
+  const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+  let fired = false;
+  vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+    if (String(p) === dirPath && (new Error().stack ?? '').includes('listDirsStrict')) {
+      fired = true;
+      throw Object.assign(new Error(`${code}: injected listing failure, scandir`), { code });
+    }
+    return real.readdirSync(p, o);
+  }) as unknown as typeof fs.readdirSync);
+  return {
+    undo: () => {
+      vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+    },
+    fired: () => fired,
+  };
+}
+
+/* Every cast.json under the workspace, path -> raw bytes. */
+async function snapshotCastFiles(root: string): Promise<Map<string, string>> {
+  const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+  const out = new Map<string, string>();
+  const walk = (dir: string) => {
+    for (const d of real.readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, d.name);
+      if (d.isDirectory()) walk(p);
+      else if (d.name === 'cast.json') out.set(p, real.readFileSync(p, 'utf8'));
+    }
+  };
+  walk(root);
+  return out;
 }
 
 function readCastFromDisk(workspace: string, author: string, series: string, title: string) {
@@ -219,5 +267,72 @@ describe('POST /api/books/:bookId/cast/tier', () => {
       .post('/api/books/no-such-book/cast/tier')
       .send({ voiceId: 'v_wren', ttsModelKey: 'qwen3-tts-1.7b' });
     expect(res.status).toBe(404);
+  });
+});
+
+describe('POST /api/books/:bookId/cast/tier -- a library folder it cannot list (#5426)', () => {
+  it('answers a path-free retryable 409 for a series book and writes nothing', async () => {
+    const { SCAN_BLIND_MESSAGE } = await import('../workspace/scan-blind.js');
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const before = await snapshotCastFiles(workspaceRoot);
+    expect(before.size).toBeGreaterThanOrEqual(3);
+    const { undo, fired } = await failStrictListingOf(join(workspaceRoot, 'books', AUTHOR), 'EPERM');
+    let res: request.Response;
+    try {
+      res = await request(app)
+        .post(`/api/books/${bookAId}/cast/tier`)
+        .send({ voiceId: 'v_wren', ttsModelKey: 'qwen3-tts-1.7b' });
+      /* Positive control: the injected fault was actually reached. */
+      expect(fired()).toBe(true);
+    } finally {
+      undo();
+      errSpy.mockRestore();
+    }
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: SCAN_BLIND_MESSAGE, code: 'scan_blind' });
+    expect(res.text).not.toContain(workspaceRoot);
+    expect(res.text).not.toContain(AUTHOR);
+    /* Nothing was written: every cast.json is byte-identical. */
+    expect(await snapshotCastFiles(workspaceRoot)).toEqual(before);
+
+    /* Retryable: with the folder listable again the same request succeeds. */
+    const retry = await request(app)
+      .post(`/api/books/${bookAId}/cast/tier`)
+      .send({ voiceId: 'v_wren', ttsModelKey: 'qwen3-tts-1.7b' });
+    expect(retry.status).toBe(200);
+    expect(retry.body.updated).toBeGreaterThanOrEqual(1);
+    expect(readCastFromDisk(workspaceRoot, AUTHOR, SERIES, BOOK_A).characters[0].ttsModelKey).toBe(
+      'qwen3-tts-1.7b',
+    );
+    expect(readCastFromDisk(workspaceRoot, AUTHOR, SERIES, BOOK_B).characters[0].ttsModelKey).toBe(
+      'qwen3-tts-1.7b',
+    );
+
+    /* Cleanup */
+    await request(app)
+      .post(`/api/books/${bookAId}/cast/tier`)
+      .send({ voiceId: 'v_wren', ttsModelKey: null });
+  });
+
+  it('still writes a standalone book with the fault armed (its branch lists nothing)', async () => {
+    const paths = await import('../workspace/paths.js');
+    const standId = paths.makeBookId(AUTHOR, 'Standalones', 'Solo Blind');
+    writeBookOnDisk(workspaceRoot, AUTHOR, 'Standalones', 'Solo Blind', standId, [
+      { id: 'char-solo', name: 'Solo', voiceId: 'v_solo_blind', ttsEngine: 'qwen' },
+    ], true);
+    const { undo } = await failStrictListingOf(join(workspaceRoot, 'books', AUTHOR), 'EPERM');
+    let res: request.Response;
+    try {
+      res = await request(app)
+        .post(`/api/books/${standId}/cast/tier`)
+        .send({ voiceId: 'v_solo_blind', ttsModelKey: 'qwen3-tts-1.7b' });
+    } finally {
+      undo();
+    }
+    expect(res.status).toBe(200);
+    expect(res.body.updated).toBe(1);
+    expect(
+      readCastFromDisk(workspaceRoot, AUTHOR, 'Standalones', 'Solo Blind').characters[0].ttsModelKey,
+    ).toBe('qwen3-tts-1.7b');
   });
 });

@@ -10599,13 +10599,22 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A series book was repaired (#3713) and the request lacks the current `X-Repair-Epoch`; nothing was written. */
+            /**
+             * @description A series book was repaired (#3713) and the request lacks the current `X-Repair-Epoch`; nothing was written.
+             *     Or (#5426) `{ error, code: scan_blind }`: a library folder could not be listed, so the server could not
+             *     see every book in the series and refused the write. `error` is a fixed sentence that carries no path.
+             *     The failure is transient and the request is safe to repeat: there is nothing to do but retry.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookRepairedReloadError"];
+                    "application/json": components["schemas"]["BookRepairedReloadError"] | {
+                        error: string;
+                        /** @enum {string} */
+                        code: "scan_blind";
+                    };
                 };
             };
         };
