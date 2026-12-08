@@ -120,6 +120,13 @@ function rebuildOnce(
   };
 }
 
+/* The edits' sentences the cache can hold: an object with a numeric `chapterId`. `sentencesOf` is shared
+   with checks that read other fields, so the stricter filter lives here; `[{}]` and `[[]]` (#5437) are
+   no sentences, not a chapter keyed `undefined`. */
+function chapterSentencesOf(edits: unknown): SentenceOutput[] {
+  return sentencesOf(edits).filter((s) => Number.isFinite(s.chapterId)) as SentenceOutput[];
+}
+
 export async function rebuildCacheFromEdits(
   manuscriptId: string,
   editsPath: string,
@@ -127,7 +134,7 @@ export async function rebuildCacheFromEdits(
 ): Promise<void> {
   const mode = opts.mode ?? 'overlay';
   const edits = await readJson<EditsFile>(editsPath);
-  const sentences = sentencesOf(edits) as SentenceOutput[];
+  const sentences = chapterSentencesOf(edits);
   if (sentences.length === 0 && mode === 'replace') {
     if (opts.remap) {
       // #3506 — no takes to rebuild, but the prior cache may hold chapter-keyed
@@ -223,7 +230,7 @@ export async function refreshCacheFromEdits(
      would empty the cache: left alone, for every overlay caller whatever its own guard reads. */
   if ((opts.mode ?? 'overlay') === 'overlay') {
     const edits = await readJson<EditsFile>(editsPath).catch(() => null);
-    if (sentencesOf(edits).length === 0) return 'skipped';
+    if (chapterSentencesOf(edits).length === 0) return 'skipped';
   }
   await rebuildCacheFromEdits(state.manuscriptId, editsPath, opts);
   return 'rebuilt';
@@ -238,6 +245,6 @@ export async function refreshCacheFromSavedEdits(
 ): Promise<'rebuilt' | 'cleared' | 'skipped' | 'no-edits'> {
   const editsPath = manuscriptEditsJsonPath(bookDir);
   const saved = await readJson<EditsFile>(editsPath).catch(() => null);
-  if (sentencesOf(saved).length === 0) return 'no-edits';
+  if (chapterSentencesOf(saved).length === 0) return 'no-edits';
   return refreshCacheFromEdits(state, editsPath, opts);
 }

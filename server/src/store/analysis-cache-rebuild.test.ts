@@ -529,6 +529,31 @@ describe('a non-object entry in the saved edits (#5437)', () => {
     }
   });
 
+  it('an entry without a numeric chapterId ([{}], [[]]) counts as no sentence in every path and keeps the cache', async () => {
+    await seed();
+    const before = readFileSync(cachePath(manuscriptId));
+
+    for (const entry of [{}, [], { chapterId: '1' }, { chapterId: null }]) {
+      const body = { sentences: [entry] };
+      expect(await refreshCacheFromSavedEdits({ manuscriptId }, savedEdits(body), {})).toBe('no-edits');
+      writeFileSync(editsPath, JSON.stringify(body));
+      expect(await refreshCacheFromEdits({ manuscriptId }, editsPath, { excludedChapterIds: [] })).toBe('skipped');
+      expect(readFileSync(cachePath(manuscriptId)).equals(before)).toBe(true);
+    }
+
+    // Beside a real sentence it is dropped, not grouped under an "undefined" chapter key.
+    writeFileSync(editsPath, JSON.stringify({ sentences: [{}, [], s(1, 1, 'edited-1')] }));
+    await rebuildCacheFromEdits(manuscriptId, editsPath);
+    expect(Object.keys((await loadAnalysisCache(manuscriptId)).chapters)).toEqual(['1']);
+  });
+
+  it('rebuildCacheFromEdits (replace) treats [{}] like [] and clears the cache', async () => {
+    await seed();
+    writeFileSync(editsPath, JSON.stringify({ sentences: [{}] }));
+    await rebuildCacheFromEdits(manuscriptId, editsPath, { mode: 'replace' });
+    expect((await loadAnalysisCache(manuscriptId)).chapters).toEqual({});
+  });
+
   it('refreshCacheFromEdits (replace) over [null] still clears, like []', async () => {
     await seed();
     writeFileSync(editsPath, JSON.stringify({ sentences: [null] }));
