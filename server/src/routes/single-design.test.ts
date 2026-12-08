@@ -89,6 +89,36 @@ vi.mock('./voices.js', async (orig) => {
   };
 });
 
+/* #5426 -- passthrough wrapper so one test can make a directory listing throw
+   (an EPERM on a folder the clone gate cannot see into). scan-blind.ts binds
+   `readdirSync` at its own module load, so a runtime spy could not reach it. */
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return { ...actual, readdirSync: vi.fn(actual.readdirSync) };
+});
+
+/* #5426 -- make the STRICT listing (`listDirsStrict`, the clone gate's walker) of exactly `dirPath`
+   throw an fs error with `code`. The route's book lookups (findAuthorSeriesForBookId) list the same
+   author folder leniently before the gate, so only a strict listing is faulted. `fired()` is the
+   positive control; `undo()` restores the passthrough. */
+async function failStrictListingOf(dirPath: string, code: string) {
+  const fs = await import('node:fs');
+  const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+  let fired = false;
+  vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+    if (String(p) === dirPath && (new Error().stack ?? '').includes('listDirsStrict')) {
+      fired = true;
+      throw Object.assign(new Error(`${code}: injected listing failure, scandir`), { code });
+    }
+    return real.readdirSync(p, o);
+  }) as unknown as typeof fs.readdirSync);
+  return {
+    undo: () => {
+      vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+    },
+    fired: () => fired,
+  };
+}
 
 const AUTHOR = 'Test Author';
 const SERIES = 'Test Series';
@@ -766,6 +796,70 @@ describe('single-design job — pre-try cast-read leak (#3171)', () => {
     expect(res.status).toBe(500);
     expect(res.body.error).toBe(LOCK_CONTENTION_REQUEST_ERROR);
     expect(JSON.stringify(res.body)).not.toContain('real-name');
+    expect(designLock.isDesignBusy(bookDir)).toBe(false);
+  });
+});
+
+describe('single-design job -- a library folder it cannot list (#5426)', () => {
+  it('pre-stream: answers a path-free retryable 409, starts no design, and releases the claim', async () => {
+    const { SCAN_BLIND_MESSAGE } = await import('../workspace/scan-blind.js');
+    const qwenMod = await import('./qwen-voice.js');
+    const designSpy = vi.mocked(qwenMod.designQwenVoiceForCharacter);
+    designSpy.mockClear();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { undo, fired } = await failStrictListingOf(join(workspaceRoot, 'books', AUTHOR), 'EPERM');
+    let res: request.Response;
+    try {
+      res = await request(app)
+        .post(`/api/books/${BOOK_ID}/cast/c1/design-voice/stream`)
+        .send({ persona: 'a warm voice', sampleVoiceId: 'char-c1', modelKey: 'qwen3-tts-0.6b' });
+      /* Positive control: the injected fault was actually reached (the confirmed series book's gate). */
+      expect(fired()).toBe(true);
+    } finally {
+      undo();
+      errSpy.mockRestore();
+    }
+    expect(res.status).toBe(409);
+    expect(res.headers['content-type']).not.toMatch(/text\/event-stream/);
+    expect(res.body).toEqual({ error: SCAN_BLIND_MESSAGE, code: 'scan_blind' });
+    expect(res.text).not.toContain(workspaceRoot);
+    expect(res.text).not.toContain(AUTHOR);
+    /* No design job started: the core never ran and nothing was persisted. */
+    expect(designSpy).not.toHaveBeenCalled();
+    expect(applyOverrideStub).not.toHaveBeenCalled();
+    expect.soft(designLock.isDesignBusy(bookDir)).toBe(false);
+
+    /* Retryable: the claim was released, so the identical request is not refused as "already in
+       progress" -- it proceeds to the stream. */
+    const retry = await request(app)
+      .post(`/api/books/${BOOK_ID}/cast/c1/design-voice/stream`)
+      .send({ persona: 'a warm voice', sampleVoiceId: 'char-c1', modelKey: 'qwen3-tts-0.6b' });
+    expect(retry.body?.error).not.toBe('A voice design is already in progress for this book.');
+    expect(retry.status).toBe(200);
+    expect(collectSse(retry).some((e) => e.type === 'designed')).toBe(true);
+  });
+
+  it('landing: a ScanBlindError from the persist step ends the stream with design_failed and the fixed message', async () => {
+    const { SCAN_BLIND_MESSAGE, ScanBlindError } = await import('../workspace/scan-blind.js');
+    applyOverrideStub.mockRejectedValueOnce(
+      new ScanBlindError('cannot list C:\\Users\\real-name\\books\\Some Author'),
+    );
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let res: request.Response;
+    try {
+      res = await request(app)
+        .post(`/api/books/${BOOK_ID}/cast/c1/design-voice/stream`)
+        .send({ persona: 'a warm voice', sampleVoiceId: 'char-c1', modelKey: 'qwen3-tts-0.6b' });
+    } finally {
+      errSpy.mockRestore();
+    }
+    expect(res.status).toBe(200);
+    const events = collectSse(res);
+    const err = events.find((e) => e.type === 'error');
+    expect(err).toMatchObject({ code: 'design_failed' });
+    expect(err?.message).toBe(SCAN_BLIND_MESSAGE);
+    expect(res.text).not.toContain('real-name');
+    expect(events.some((e) => e.type === 'designed')).toBe(false);
     expect(designLock.isDesignBusy(bookDir)).toBe(false);
   });
 });

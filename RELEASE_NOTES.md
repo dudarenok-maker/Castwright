@@ -55,6 +55,7 @@
 - **Help answers "Can I use my own voice?"** Open Help, then Voices & languages. Only Qwen3-TTS and Coqui XTTS can perform a clone; Kokoro and Gemini voices can't.
 - **Two corrections about 1.15.0.** The notes told you to press Repair on an existing Coqui install; a working install shows no Repair button, and Castwright now adds what was missing for you. They also said revoking a clone erases everything built from it and that clones work on both engines: it erases the recording and the voice built from it, and only Qwen3-TTS and Coqui XTTS can clone.
 - **Pins stay put.** A pin you just set no longer jumps back when your voice library finishes reloading, an old pin comes off when you unpin it unless another voice uses it, and an unpin no longer drops a pin while a book is moved. The Voices page no longer shows a drag handle that did nothing.
+- **Changing a voice no longer carries on when a book folder can't be read.** If a book folder is locked by another program or is being moved while you save, design or delete a voice, Castwright now stops and asks you to try again in a moment, instead of changing only the books it could reach. Deleting a voice from My voices no longer removes one that a book it couldn't read still uses.
 - **The profile drawer's header is readable again in dark mode.** It blurs what scrolls beneath it.
 
 **Analysis and your cast**

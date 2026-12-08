@@ -9,6 +9,8 @@
    Body:  { voiceId: string, ttsModelKey: 'qwen3-tts-1.7b' | null }
    Response: { updated: number }. A series with a repaired book (#3713) is refused whole (409
    book_repaired_reload) on a request without the current repair epoch, before anything is written.
+   A series walk that cannot list a library folder (#5426) is refused with a retryable 409
+   { error, code: 'scan_blind' }.
 
    Mounted at /api/books in app.ts, so the handler path is RELATIVE
    (/:bookId/cast/tier). */
@@ -18,6 +20,7 @@ import type { Request, Response } from '../http.js';
 import { BOOK_GONE, peekBook, withBookOp } from '../workspace/book-op-lock.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
+import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 import { applyTierToCastFiles } from './voices.js';
 
 export const castTierRouter = Router();
@@ -58,10 +61,19 @@ castTierRouter.post('/:bookId/cast/tier', async (req: Request, res: Response) =>
 
   const seriesInfo = await findAuthorSeriesForBookId(bookId);
   if (await refuseGatedSeriesFanOut(seriesInfo ?? undefined, req, res)) return;
-  const updated = await applyTierToCastFiles(
-    voiceId.trim(),
-    ttsModelKey as 'qwen3-tts-1.7b' | null,
-    seriesInfo ?? undefined,
-  );
+  /* #5426 -- the series walk lists every library folder and rejects with a
+     ScanBlindError when one cannot be listed (fail closed on writes): answer
+     the retryable 409. Any other failure keeps its old path. */
+  let updated: number;
+  try {
+    updated = await applyTierToCastFiles(
+      voiceId.trim(),
+      ttsModelKey as 'qwen3-tts-1.7b' | null,
+      seriesInfo ?? undefined,
+    );
+  } catch (e) {
+    if (refuseIfScanBlind(e, res)) return;
+    throw e;
+  }
   return res.json({ updated });
 });

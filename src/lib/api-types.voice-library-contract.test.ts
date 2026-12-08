@@ -30,7 +30,7 @@
 
 import { afterEach, describe, expect, it, expectTypeOf, vi } from 'vitest';
 import type { paths } from './api-types';
-import { api } from './api';
+import { api, VoiceLibraryScanBlindError } from './api';
 import type { VoiceLibraryPatch } from './api';
 
 type DeleteEntryOk =
@@ -94,6 +94,35 @@ describe('openapi: DELETE /api/voice-library/{voiceUuid} — deleted is a real b
     expect('deleted' in result && result.artifactPurgeFailedPaths).toEqual([
       'voices/xtts/xtts-abc.pt',
     ]);
+  });
+});
+
+describe('openapi: DELETE /:voiceUuid scan_blind 409 (#5426)', () => {
+  it('throws a typed scan-blind error instead of returning the body as a usage report', async () => {
+    const message = 'A library folder could not be read. Try again.';
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(JSON.stringify({ error: message, code: 'scan_blind' }), { status: 409 }),
+        ),
+    );
+
+    const err = (await api.deleteVoiceLibrary('lib-1').catch((e: Error) => e)) as Error & {
+      code?: string;
+    };
+    expect(err).toBeInstanceOf(VoiceLibraryScanBlindError);
+    expect(err.code).toBe('scan_blind');
+    expect(err.message).toBe(message);
+  });
+
+  it('still returns the usage report on the consent 409', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ usage: [] }), { status: 409 })),
+    );
+    await expect(api.deleteVoiceLibrary('lib-1')).resolves.toEqual({ usage: [] });
   });
 });
 

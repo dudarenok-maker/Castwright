@@ -39,6 +39,7 @@ import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { dropStaleVariants } from './variant-base-rev.js';
+import { ScanBlindError, assertBookDirStillThere, beginMoveGuard } from './scan-blind.js';
 
 interface CastRow {
   id: string;
@@ -52,17 +53,6 @@ interface CastRow {
 
 interface CastFile {
   characters?: CastRow[];
-}
-
-function listDirs(path: string): string[] {
-  if (!existsSync(path)) return [];
-  try {
-    return readdirSync(path, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
-      .map((d) => d.name);
-  } catch {
-    return [];
-  }
 }
 
 /* A failure whose message is a fixed, path-free sentence telling the user a retry
@@ -148,19 +138,38 @@ interface OtherBook {
 /* Every OTHER book's readable cast, with its bookId: one bounded pass over the
    library. A book whose cast.json OR state.json cannot be read is not in `books`
    (without its bookId no link can be matched to it) and is reported in
-   `unreadableDirs` so each caller decides what not knowing means. */
+   `unreadableDirs` so each caller decides what not knowing means. #5426 — a
+   library folder it cannot list hides every book inside it. With `failClosed` (the
+   voice scan, whose result decides a separation, a link or a clone gate) that
+   throws `ScanBlindError`, so the route answers the owner's retryable 409
+   `scan_blind`; without it (the read-only share planner) the folder is reported in
+   `unreadableDirs` and in `unreadable` as `known: false` with no rows. */
 async function loadOtherBooks(
   selfDir: string,
+  failClosed = false,
 ): Promise<{ books: OtherBook[]; unreadableDirs: string[]; unreadable: UnreadableBook[] }> {
   const out: OtherBook[] = [];
   const unreadableDirs: string[] = [];
   const unreadable: UnreadableBook[] = [];
-  for (const authorName of listDirs(BOOKS_ROOT)) {
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
+  /* The children of `folder`, or null after recording it as unreadable. */
+  const listOrRecord = (folder: string): string[] | null => {
+    const names = listDirsOrNull(folder);
+    if (names === null) {
+      if (failClosed) throw new ScanBlindError(`cannot list ${folder}`);
+      unreadableDirs.push(resolve(folder));
+      unreadable.push({ dir: resolve(folder), known: false });
+    }
+    return names;
+  };
+  for (const authorName of listOrRecord(BOOKS_ROOT) ?? []) {
+    for (const seriesName of listOrRecord(join(BOOKS_ROOT, authorName)) ?? []) {
+      for (const titleName of listOrRecord(join(BOOKS_ROOT, authorName, seriesName)) ?? []) {
         const dir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         if (resolve(dir) === selfDir) continue;
         const cast = await readOtherBookCast<CastFile>(dir);
+        /* A book folder renamed or pruned since its series was listed reads as no
+           cast: blind, not "no characters" (fail-closed scan only). */
+        if (failClosed && !(cast === UNREADABLE) && !cast?.characters?.length) assertBookDirStillThere(dir);
         if (cast === UNREADABLE) {
           unreadableDirs.push(resolve(dir));
           /* F1 — its state.json may still say which book and series it is. */
@@ -319,7 +328,9 @@ export async function scanVoiceHolders(
   fromBookId?: string,
 ): Promise<VoiceScan> {
   const selfDir = resolve(bookDir);
-  const { books, unreadableDirs, unreadable } = await loadOtherBooks(selfDir);
+  /* #5426 — a book moved while the walk ran may sit in a folder it already passed. */
+  const endMoveGuard = beginMoveGuard();
+  const { books, unreadableDirs, unreadable } = await loadOtherBooks(selfDir, true);
   const declined = new Set([...(character.declinedVoiceFrom ?? []), ...(fromBookId ? [fromBookId] : [])]);
   const followers = await chainFollowers(selfDir, character, holds, books, declined);
   /* F1 (owner decision: refuse while unreadable) — every link is series-scoped
@@ -360,6 +371,7 @@ export async function scanVoiceHolders(
       if (b.bookId) holderBookIds.add(b.bookId);
     }
   }
+  endMoveGuard();
   return { followers, heldElsewhere, holderBookIds, unreadableDirs, chainUnreadable, unreadableMayHold, stranded };
 }
 
@@ -376,6 +388,8 @@ export async function legacyKeyHolderBookIds(
   linkId: string,
   seriesFilter?: { author: string; series: string },
 ): Promise<string[]> {
+  /* #5426 — planning only, so it stays lenient: an unlistable folder is logged
+     (listDirsOrNull) and its books are simply not offered the share. */
   const { books } = await loadOtherBooks(resolve(bookDir));
   const holds = holdsLegacyKey(linkId);
   const inScope = (b: OtherBook): boolean =>
@@ -430,11 +444,13 @@ export function mustSeparateOnDesign(row: MarkedRow, scan: VoiceScan): boolean {
   return declined.some((id) => scan.holderBookIds.has(id));
 }
 
-/* #4026 — the directories under `path`, or null when it cannot be listed (a
-   missing `path` is an empty list). The orphan-variant sweep fails closed on a
-   library it cannot see whole; listDirs' silent [] would hide a book. */
+/* #4026 — the directories under `path`, or null when it cannot be listed. Only
+   the library root not existing is an empty list; a folder missing BELOW the root
+   was pruned or moved after its parent was listed, so it is null (scan-blind.ts's
+   rule, #5426). The orphan-variant sweep fails closed on a library it cannot see
+   whole; listDirs' silent [] would hide a book. */
 function listDirsOrNull(path: string): string[] | null {
-  if (!existsSync(path)) return [];
+  if (path === BOOKS_ROOT && !existsSync(path)) return [];
   try {
     return readdirSync(path, { withFileTypes: true })
       .filter((d) => d.isDirectory())
@@ -478,6 +494,14 @@ async function readCastRowsForVariants(dir: string): Promise<NonNullable<Variant
    Scans every book under BOOKS_ROOT, takes no lock, writes nothing. */
 export async function namedQwenVoices(): Promise<Set<string> | null> {
   const named = new Set<string>();
+  /* #5426 — a book moved while the walk ran may sit in a folder it already passed,
+     and the caller deletes what this set does not name: null, like any blind spot. */
+  let endMoveGuard: () => void;
+  try {
+    endMoveGuard = beginMoveGuard();
+  } catch {
+    return null;
+  }
   const authors = listDirsOrNull(BOOKS_ROOT);
   if (!authors) return null;
   for (const authorName of authors) {
@@ -487,8 +511,10 @@ export async function namedQwenVoices(): Promise<Set<string> | null> {
       const titles = listDirsOrNull(join(BOOKS_ROOT, authorName, seriesName));
       if (!titles) return null;
       for (const titleName of titles) {
-        const cast = await readCastRowsForVariants(join(BOOKS_ROOT, authorName, seriesName, titleName));
+        const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
+        const cast = await readCastRowsForVariants(bookDir);
         if (cast === UNREADABLE) return null;
+        if (!existsSync(bookDir)) return null; // renamed or pruned since its series was listed
         /* #4040 — a stale variant slot (its base was redesigned) names nothing:
            the render no longer uses it, so its files go too. */
         for (const y of await dropStaleVariants(cast)) {
@@ -505,6 +531,11 @@ export async function namedQwenVoices(): Promise<Set<string> | null> {
         }
       }
     }
+  }
+  try {
+    endMoveGuard();
+  } catch {
+    return null;
   }
   return named;
 }

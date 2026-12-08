@@ -45,6 +45,14 @@ import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js
 import { BOOK_GONE, bookMoveState, withBookOp } from '../workspace/book-op-lock.js';
 import { requestFailureMessageFs, withKeyLock } from '../workspace/file-lock.js';
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
+import { newWalkTrack, refuseIfMoveHidAnyBook } from '../workspace/move-relist.js';
+import {
+  ScanBlindError,
+  assertBookDirStillThere,
+  beginMoveGuard,
+  listDirsStrict,
+  refuseIfScanBlind,
+} from '../workspace/scan-blind.js';
 import {
   resolveVoiceAssignment,
   qwenStorageKey,
@@ -202,13 +210,20 @@ function isNarratorId(id: string, name?: string): boolean {
   return (name ?? '').toLowerCase() === 'narrator';
 }
 
+/* Lenient on purpose: its only caller is aggregateVoices (GET /api/voices),
+   which only DISPLAYS the Voices list, so a folder it cannot list is skipped
+   and logged rather than failing the whole list. Anything that gates a delete,
+   an overwrite or an ownership decision must use `listDirsStrict` from
+   workspace/scan-blind.ts instead (owner decision on #5426: fail closed on
+   writes, stay lenient and log for display-only callers). */
 function listDirs(path: string): string[] {
   if (!existsSync(path)) return [];
   try {
     return readdirSync(path, { withFileTypes: true })
       .filter((d) => d.isDirectory())
       .map((d) => d.name);
-  } catch {
+  } catch (e) {
+    console.warn(`[voices] the Voices list skipped a folder it could not list: ${path}`, e);
     return [];
   }
 }
@@ -234,21 +249,11 @@ async function loadVoicesMeta(): Promise<VoicesMetaJson> {
    (moveBookFolder, the only in-app mover) is in flight as it starts, or when
    one began while it walked (bookMoveState's epoch changed, #5425). Residual
    gap: a folder moved outside the server (Explorer, a sync client) during the
-   scan raises no epoch and is still not detected. */
-class ScanBlindError extends Error {}
-
-function listDirsStrict(path: string): string[] {
-  try {
-    return readdirSync(path, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
-      .map((d) => d.name);
-  } catch (e) {
-    /* The library root not existing is an empty library, not a blind spot. */
-    if (path === BOOKS_ROOT && (e as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw new ScanBlindError(`cannot list ${path}`, { cause: e });
-  }
-}
-
+   scan raises no epoch and is still not detected.
+   `ScanBlindError` and `listDirsStrict` live in ../workspace/scan-blind.ts
+   (#5426). The error's message is deliberately fixed and path-free (it can
+   reach HTTP bodies and SSE events on other callers); the folder it could not
+   see is on `.detail`, which the log line below prints. */
 async function anyCastOwnsBareVoiceId(bare: string): Promise<boolean> {
   try {
     const before = bookMoveState();
@@ -703,6 +708,10 @@ voicesRouter.put('/:voiceId/pin', async (req: Request, res: Response) => {
    implemented by reusing forEachMatchingCastCharacter itself (which always
    persists, even for a no-op mutate) — a validation pass must not touch disk.
 
+   Throws `ScanBlindError` (#5426) when a library folder in the walk cannot be
+   listed, so a caller gating a write refuses rather than proceeds over a
+   clone it could not see.
+
    `otherThanEngine` serves ONLY voices.ts's own SET-branch asymmetry (a SET
    pins `ttsEngine` to the incoming engine, so a clone on a DIFFERENT
    clone-capable engine would go inert — see the SET branch below); every
@@ -747,11 +756,13 @@ export async function hasClonedSlotAmongMatches(
     return false;
   }
 
-  for (const authorName of listDirs(BOOKS_ROOT)) {
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
+  const finishMoveGuard = beginMoveGuard();
+  for (const authorName of listDirsStrict(BOOKS_ROOT)) {
+    for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
+      for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        if (!state) assertBookDirStillThere(bookDir);
         if (!state || !state.castConfirmed) continue;
         if (seriesFilter) {
           if (state.isStandalone === true) continue;
@@ -766,6 +777,7 @@ export async function hasClonedSlotAmongMatches(
       }
     }
   }
+  finishMoveGuard();
   return false;
 }
 
@@ -788,18 +800,22 @@ async function separatedDesignedUuid(
    than re-walking the whole workspace once per character — the latter is
    an O(characters × books) cost on a hot read path. `excludeBookDir` drops
    one specific book from consideration (used to answer "cloned on some
-   OTHER linked book", excluding the caller's own). */
+   OTHER linked book", excluding the caller's own). Throws `ScanBlindError`
+   (#5426) when a library folder cannot be listed: the display caller
+   (book-state's badge) catches it, the bulk-design gate lets it end the job. */
 export async function findClonedVoiceIdsAmongMatches(
   seriesFilter?: { author: string; series: string },
   excludeBookDir?: string,
 ): Promise<Set<string>> {
   const cloned = new Set<string>();
-  for (const authorName of listDirs(BOOKS_ROOT)) {
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
+  const finishMoveGuard = beginMoveGuard();
+  for (const authorName of listDirsStrict(BOOKS_ROOT)) {
+    for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
+      for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         if (excludeBookDir && bookDir === excludeBookDir) continue;
         const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        if (!state) assertBookDirStillThere(bookDir);
         if (!state || !state.castConfirmed) continue;
         if (seriesFilter) {
           if (state.isStandalone === true) continue;
@@ -813,6 +829,7 @@ export async function findClonedVoiceIdsAmongMatches(
       }
     }
   }
+  finishMoveGuard();
   return cloned;
 }
 
@@ -964,6 +981,8 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
     if (await refuseGatedSeriesFanOut(seriesFilter, req, res)) return;
     return respond(await apply(seriesFilter, undefined));
   } catch (e) {
+    /* #5426 -- a library folder the walk could not list: a retryable 409, not a 500. */
+    if (refuseIfScanBlind(e, res)) return;
     console.error('[voices] override failed', e);
     /* #2260 FINAL ROUND (B2) — `applyOverrideToCastFiles` →
        `forEachMatchingCastCharacter` takes one `withCastLock` per matching book,
@@ -993,6 +1012,18 @@ function parseOverrideField(
   return { engine: v.engine, name: v.name.trim() };
 }
 
+/* #5426 -- the pre-pass of `forEachMatchingCastCharacter`'s multi-book walk:
+   list the library's three levels strictly and discard the result. It exists
+   only to throw `ScanBlindError` before any write when a folder cannot be
+   listed. */
+function assertBooksTreeListable(): void {
+  for (const authorName of listDirsStrict(BOOKS_ROOT)) {
+    for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
+      listDirsStrict(join(BOOKS_ROOT, authorName, seriesName));
+    }
+  }
+}
+
 /* Walk every confirmed cast.json (series-scoped when `seriesFilter` is given,
    workspace-wide otherwise) and apply `mutate` to each character whose linked
    identity (`voiceId ?? id`) matches `voiceId`, persisting only the books that
@@ -1004,7 +1035,22 @@ function parseOverrideField(
    (e.g. a clone-consent skip) signals that by returning the SAME object it
    was given (reference equality), which this walker excludes from the count;
    any other returned object — including a same-content copy — counts as an
-   update. */
+   update.
+
+   Throws `ScanBlindError` (#5426, fail closed on writes) when a library folder
+   cannot be listed: a strict listing pass runs before the first write, so a
+   folder that is already unlistable when the call starts throws with NOTHING
+   written; the walk's own listings are strict too, so a folder that goes bad
+   mid-walk throws instead of being skipped (earlier books may then already
+   hold the write; every `mutate` is idempotent, so a retry is safe). The
+   single-book branch (`onlyBookDir`, no `seriesFilter`) lists nothing. It also
+   throws when a book move is in flight as the walk starts, and when a listed
+   book folder is gone by the time its state.json is read. A move that began
+   DURING the walk refuses only if it hid a book from the write: the walk lists
+   the author and series levels once, so a confirmed, in-scope folder that no
+   per-book step wrote (or ruled out of scope on its fresh state, #3711) is
+   re-listed after the walk and refused; a move that began while that re-list
+   ran refuses too (scan-blind.ts, #5425). */
 export async function forEachMatchingCastCharacter(
   voiceId: string,
   seriesFilter: { author: string; series: string } | undefined,
@@ -1067,8 +1113,15 @@ export async function forEachMatchingCastCharacter(
       return updated;
     });
   }
+  /* #5426 -- fail closed on a folder the walk cannot list, BEFORE the first
+     write: a strict listing pass over the whole tree, so an unlistable folder
+     already there when the request arrives throws with nothing written. */
+  beginMoveGuard();
+  const startEpoch = bookMoveState().epoch;
+  assertBooksTreeListable();
   let updated = 0;
-  /* #3711 -- books already handled, by their RESOLVED folder: a sibling that
+  /* #3711 -- books already handled, by their RESOLVED folder (and the bookId decided
+     there, since a path can change hands mid-walk, PR #5487 pass 3): a sibling that
      moved, between the lock-free scan and its own step, INTO a directory the
      walk has yet to reach is written once (where it lives now) and skipped when
      the walk gets there, while the twins of a duplicated bookId resolve to
@@ -1077,12 +1130,18 @@ export async function forEachMatchingCastCharacter(
      directory AFTER its step is reached again and written a second time: every
      `mutate` is idempotent, so the file ends the same, but `updated` counts that
      book twice. */
-  const seen = new Set<string>();
-  for (const authorName of listDirs(BOOKS_ROOT)) {
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
+  const seen = new Map<string, string>();
+  /* What the re-list may skip (#5426): see workspace/move-relist.ts. Filled by the
+     book-op steps (and the no-bookId branch), never from the lock-free scan. */
+  const track = newWalkTrack();
+  /* Strict here too (#5426): a folder that goes bad between the pre-pass and
+     the walk throws instead of being skipped. */
+  for (const authorName of listDirsStrict(BOOKS_ROOT)) {
+    for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
+      for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+        if (!state) assertBookDirStillThere(bookDir);
         if (!state || !state.castConfirmed) continue;
         if (seriesFilter) {
           if (state.isStandalone === true) continue;
@@ -1119,6 +1178,7 @@ export async function forEachMatchingCastCharacter(
              resolver, so no route can move it: it still receives the write, under
              its cast lock alone (#3711, no book-op to take). */
           updated += await writeBook(bookDir);
+          track.handled.set(resolve(bookDir), null);
           continue;
         }
         /* The book's write runs under ITS OWN book-op (one at a time, never
@@ -1128,15 +1188,19 @@ export async function forEachMatchingCastCharacter(
         const bookUpdated = await withBookOp(
           state.bookId,
           async (b) => {
-            if (seen.has(b.bookDir)) return 0;
-            seen.add(b.bookDir);
+            /* Decided on the fresh state, whichever way it goes below. */
+            track.handled.set(resolve(b.bookDir), b.bookId);
+            if (seen.get(b.bookDir) === b.bookId) return 0;
+            seen.set(b.bookDir, b.bookId);
             if (!b.state.castConfirmed) return 0;
             if (seriesFilter) {
               if (b.state.isStandalone === true) return 0;
               if (b.state.author !== seriesFilter.author || b.state.series !== seriesFilter.series)
                 return 0;
             }
-            return writeBook(b.bookDir);
+            const written = await writeBook(b.bookDir);
+            track.handledIds.add(b.bookId);
+            return written;
           },
           { hintDir: bookDir },
         );
@@ -1144,6 +1208,13 @@ export async function forEachMatchingCastCharacter(
       }
     }
   }
+  /* A book move began during the walk: refuse only if it hid an in-scope, confirmed
+     book from the write (workspace/move-relist.ts). */
+  await refuseIfMoveHidAnyBook(startEpoch, track, (state) => {
+    if (!seriesFilter) return true;
+    if (state.isStandalone === true) return false;
+    return state.author === seriesFilter.author && state.series === seriesFilter.series;
+  });
   return updated;
 }
 

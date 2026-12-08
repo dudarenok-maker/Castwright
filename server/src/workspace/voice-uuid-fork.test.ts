@@ -1,7 +1,44 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+
+/* #5426 — passthrough wrapper so a test can make one directory listing throw
+   (an EPERM on a folder the scan cannot see into). voice-uuid-fork.ts binds
+   `readdirSync` at its own module load, so a runtime spy could not reach it.
+   Every other listing reaches the real `readdirSync`. */
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return { ...actual, readdirSync: vi.fn(actual.readdirSync) };
+});
+
+/* #5426 — passthrough wrapper over the book-move counters so a test can raise the
+   epoch (or the in-flight count) mid-walk without running a real move. */
+vi.mock('./book-op-lock.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./book-op-lock.js')>();
+  return { ...actual, bookMoveState: vi.fn(actual.bookMoveState) };
+});
+
+/* Make listing exactly `dirPath` throw an EPERM; `fired()` is the positive
+   control, `undo()` restores the passthrough. */
+async function failListingOf(dirPath: string, code = 'EPERM') {
+  const fs = await import('node:fs');
+  const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+  let fired = false;
+  vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+    if (resolve(String(p)) === resolve(dirPath)) {
+      fired = true;
+      throw Object.assign(new Error(`${code}: injected listing failure, scandir`), { code });
+    }
+    return real.readdirSync(p, o);
+  }) as unknown as typeof fs.readdirSync);
+  return {
+    undo: () => {
+      vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+    },
+    fired: () => fired,
+  };
+}
 
 type Mod = typeof import('./voice-uuid-fork.js');
 let root: string;
@@ -12,6 +49,8 @@ let holdsUuid: Mod['holdsUuid'];
 let holdsLegacyKey: Mod['holdsLegacyKey'];
 let voiceHeldBy: Mod['voiceHeldBy'];
 let namedQwenVoices: Mod['namedQwenVoices'];
+let legacyKeyHolderBookIds: Mod['legacyKeyHolderBookIds'];
+let ScanBlindError: typeof import('./scan-blind.js').ScanBlindError;
 
 const U = 'uuid-shared';
 const ONE_ID = 'book-one-id';
@@ -49,7 +88,9 @@ beforeAll(async () => {
     holdsLegacyKey,
     voiceHeldBy,
     namedQwenVoices,
+    legacyKeyHolderBookIds,
   } = await import('./voice-uuid-fork.js'));
+  ({ ScanBlindError } = await import('./scan-blind.js'));
 });
 afterAll(() => {
   delete process.env.WORKSPACE_DIR;
@@ -162,6 +203,56 @@ describe('scanVoiceHolders (#3992)', () => {
     expect(s.unreadableDirs).toEqual([resolve(one)]);
     expect(s.heldElsewhere).toBe(false);
   });
+
+  /* #5426 — a library folder the scan cannot list hides the books inside it, so
+     the scan fails closed (ScanBlindError, the routes' retryable 409) rather than
+     report it and let a decline separate. */
+  describe.each([
+    ['an author folder', () => join(root, 'books', 'Other Author')],
+    ['a series folder', () => join(root, 'books', 'Author', 'Other Series')],
+  ])('%s it cannot list makes the scan refuse', (_label, folderOf) => {
+    it('scan throws ScanBlindError (path-free message, folder in detail); after undo it scans again', async () => {
+      reset();
+      book('One', ONE_ID, [{ id: 'c', voiceUuid: 'uuid-own' }]);
+      const two = book('Two', TWO_ID, [{ id: 'c', voiceUuid: U }]);
+      const folder = folderOf();
+      mkdirSync(join(folder, 'Hidden', 'Three'), { recursive: true });
+      /* control: no fault, nobody else holds U */
+      const clean = await scan(two, { id: 'c' }, holdsUuid(U));
+      expect(clean.unreadableDirs).toEqual([]);
+      expect(onDecline({ voiceUuid: U }, clean, ONE_ID)).toBe(false);
+      const fault = await failListingOf(folder);
+      try {
+        const err = await scan(two, { id: 'c' }, holdsUuid(U)).catch((e: unknown) => e);
+        expect(fault.fired()).toBe(true);
+        expect(err).toBeInstanceOf(ScanBlindError);
+        expect((err as Error).message).not.toContain(folder);
+        expect((err as InstanceType<typeof ScanBlindError>).detail).toContain(folder);
+      } finally {
+        fault.undo();
+      }
+      const after = await scan(two, { id: 'c' }, holdsUuid(U));
+      expect(after.unreadableDirs).toEqual([]);
+    });
+
+    it('legacyKeyHolderBookIds stays lenient: returns without throwing and logs the folder', async () => {
+      reset();
+      const one = book('One', ONE_ID, [{ id: 'c', voiceId: 'v' }]);
+      book('Two', TWO_ID, [{ id: 'c', voiceId: 'v' }]);
+      const folder = folderOf();
+      mkdirSync(join(folder, 'Hidden', 'Three'), { recursive: true });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const fault = await failListingOf(folder);
+      try {
+        expect(await legacyKeyHolderBookIds(one, 'v')).toEqual([TWO_ID]);
+        expect(fault.fired()).toBe(true);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(folder));
+      } finally {
+        fault.undo();
+        warn.mockRestore();
+      }
+    });
+  });
 });
 
 describe('mustSeparateOnDecline (#3992 — the decline-time invariant)', () => {
@@ -235,11 +326,133 @@ describe('namedQwenVoices (#3992 P10-2, #4026)', () => {
     expect(n).not.toContain('qwen-v__angry'); // a uuid row never reads its legacy key
     expect(n).not.toContain(`qwen-${U}__sad`); // no sad slot
   });
+  it('is null when a series folder is pruned after its author folder was listed (#5426), not an empty library', async () => {
+    reset();
+    book('One', ONE_ID, [{ id: 'c', voiceId: 'v', voiceUuid: U }]);
+    const { undo, fired } = await failListingOf(join(root, 'books', 'Author', 'Series'), 'ENOENT');
+    try {
+      expect(await namedQwenVoices()).toBeNull();
+      expect(fired()).toBe(true);
+    } finally {
+      undo();
+    }
+  });
+  it('is null for a series folder that no longer exists, and an empty set when the books root does not exist yet (#5426)', async () => {
+    reset();
+    mkdirSync(join(root, 'books', 'Author', 'Series'), { recursive: true });
+    const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const fs = await import('node:fs');
+    /* The author folder lists a series that is gone by the time it is listed. */
+    vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+      const names = real.readdirSync(p, o) as unknown[];
+      if (resolve(String(p)) === resolve(join(root, 'books', 'Author'))) {
+        rmSync(join(root, 'books', 'Author', 'Series'), { recursive: true, force: true });
+      }
+      return names;
+    }) as unknown as typeof fs.readdirSync);
+    try {
+      expect(await namedQwenVoices()).toBeNull();
+    } finally {
+      vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+    }
+    rmSync(join(root, 'books'), { recursive: true, force: true });
+    expect(await namedQwenVoices()).toEqual(new Set());
+    reset();
+  });
   it('is null when a book cannot be read', async () => {
     reset();
     const dir = book('One', ONE_ID, [{ id: 'c', voiceId: 'v', voiceUuid: U }]);
     expect(await names()).toEqual([`qwen-${U}`]);
     tornCast(dir);
     expect(await namedQwenVoices()).toBeNull();
+  });
+});
+
+/* #5426 — a book folder moved while the voice walks run. A move is not an
+   unlistable folder: the walk listed the series, then the book is gone (renamed)
+   or sits where the walk will never look, and it would drop out as "no such
+   book". scanVoiceHolders (decides a separation / link) refuses; namedQwenVoices
+   (decides a delete) is null; legacyKeyHolderBookIds (planning) stays lenient. */
+describe('a book moved during the walk (#5426)', () => {
+  /* After the walk lists `listedDir`, run `fn` once (a rename of a book folder). */
+  async function afterListing(listedDir: string, fn: () => void) {
+    const fs = await import('node:fs');
+    const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+    let fired = false;
+    vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+      const names = real.readdirSync(p, o);
+      if (resolve(String(p)) === resolve(listedDir) && !fired) {
+        fired = true;
+        fn();
+      }
+      return names;
+    }) as unknown as typeof fs.readdirSync);
+    return {
+      undo: () => vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync),
+      fired: () => fired,
+    };
+  }
+  const seriesDir = () => join(root, 'books', 'Author', 'Series');
+
+  it('a book renamed between the series listing and its read: scan refuses, namedQwenVoices is null, both work after', async () => {
+    reset();
+    const one = book('One', ONE_ID, [{ id: 'c', voiceUuid: U }]);
+    const two = book('Two', TWO_ID, [{ id: 'c', voiceUuid: U }]);
+    const moved = join(seriesDir(), 'Two-moved');
+    const { undo, fired } = await afterListing(seriesDir(), () => renameSync(two, moved));
+    try {
+      const err = await scan(one, { id: 'c' }, holdsUuid(U)).catch((e: unknown) => e);
+      expect(fired()).toBe(true);
+      expect(err).toBeInstanceOf(ScanBlindError);
+    } finally {
+      undo();
+    }
+    renameSync(moved, two);
+    const { undo: undo2, fired: fired2 } = await afterListing(seriesDir(), () => renameSync(two, moved));
+    try {
+      expect(await namedQwenVoices()).toBeNull();
+      expect(fired2()).toBe(true);
+    } finally {
+      undo2();
+    }
+    renameSync(moved, two);
+    expect((await scan(one, { id: 'c' }, holdsUuid(U))).heldElsewhere).toBe(true);
+    expect(await namedQwenVoices()).toContain(`qwen-${U}`);
+  });
+
+  it('legacyKeyHolderBookIds stays lenient for a renamed book: it returns without throwing', async () => {
+    reset();
+    const one = book('One', ONE_ID, [{ id: 'c', voiceId: 'v' }]);
+    const two = book('Two', TWO_ID, [{ id: 'c', voiceId: 'v' }]);
+    const { undo, fired } = await afterListing(seriesDir(), () => renameSync(two, join(seriesDir(), 'Two-moved')));
+    try {
+      expect(await legacyKeyHolderBookIds(one, 'v')).toEqual([]);
+      expect(fired()).toBe(true);
+    } finally {
+      undo();
+    }
+  });
+
+  it('a move in flight as the walk starts, or begun during it, refuses scan and nulls namedQwenVoices', async () => {
+    reset();
+    const one = book('One', ONE_ID, [{ id: 'c', voiceUuid: U }]);
+    book('Two', TWO_ID, [{ id: 'c', voiceUuid: U }]);
+    const lock = await import('./book-op-lock.js');
+    const actual = await vi.importActual<typeof import('./book-op-lock.js')>('./book-op-lock.js');
+    const state = vi.mocked(lock.bookMoveState);
+    try {
+      state.mockImplementation(() => ({ epoch: 0, inFlight: 1 }));
+      await expect(scan(one, { id: 'c' }, holdsUuid(U))).rejects.toBeInstanceOf(ScanBlindError);
+      expect(await namedQwenVoices()).toBeNull();
+      let epoch = 0;
+      state.mockImplementation(() => ({ epoch: epoch++, inFlight: 0 }));
+      await expect(scan(one, { id: 'c' }, holdsUuid(U))).rejects.toBeInstanceOf(ScanBlindError);
+      epoch = 0;
+      expect(await namedQwenVoices()).toBeNull();
+    } finally {
+      state.mockImplementation(actual.bookMoveState);
+    }
+    expect((await scan(one, { id: 'c' }, holdsUuid(U))).heldElsewhere).toBe(true);
+    expect(await namedQwenVoices()).toContain(`qwen-${U}`);
   });
 });

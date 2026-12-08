@@ -2339,6 +2339,9 @@ async function realGetBaseVoices(): Promise<{ voices: BaseVoice[] }> {
    affected books). */
 export interface VoiceOverrideRefusedError {
   error: string;
+  /* #5426: `scan_blind` marks the transient "a library folder could not be
+     listed, retry" 409; absent on the consented-clone refusals. */
+  code?: 'scan_blind';
   skipped?: Array<{ bookDir: string; characterId: string; reason: string }>;
 }
 
@@ -10556,6 +10559,19 @@ async function realRetryCloneEngine(
   return res.json();
 }
 
+/* #5426: the delete route's transient `{ error, code: 'scan_blind' }` 409 (a
+   library folder could not be listed, so usage could not be proven). Thrown
+   rather than returned so it is never mistaken for the `{ usage }` consent
+   409; `message` is the server's own retry sentence. */
+export class VoiceLibraryScanBlindError extends Error {
+  readonly status = 409;
+  readonly code = 'scan_blind' as const;
+  constructor(message: string) {
+    super(message);
+    this.name = 'VoiceLibraryScanBlindError';
+  }
+}
+
 async function realDeleteVoiceLibrary(
   voiceUuid: string,
   opts?: { confirm?: boolean },
@@ -10564,7 +10580,11 @@ async function realDeleteVoiceLibrary(
   const res = await fetch(`/api/voice-library/${encodeURIComponent(voiceUuid)}${qs}`, {
     method: 'DELETE',
   });
-  if (res.status === 409) return res.json();
+  if (res.status === 409) {
+    const body = await res.json();
+    if (body?.code === 'scan_blind') throw new VoiceLibraryScanBlindError(body.error);
+    return body;
+  }
   if (!res.ok)
     throw new Error(
       `Voice library delete failed (${res.status}): ${(await res.text()) || res.statusText}`,

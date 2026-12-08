@@ -41,6 +41,7 @@ import type { CharacterOutput } from '../handoff/schemas.js';
 import type { TtsEngine } from '../tts/index.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { holdsUuid, RetryableForkError, scanVoiceHolders, voiceHeldBy, type LinkFollower } from '../workspace/voice-uuid-fork.js';
+import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 
 export const castLinkPriorRouter = Router();
 
@@ -298,7 +299,14 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
     };
     let followers: LinkFollower[] = [];
     /* Decided inside the locks, on a fresh scan that leaves the target book out. */
-    const scan = wantsAdopt && declineCleared ? await scanVoiceHolders(sourceLocated.bookDir, source, voiceHeldBy(source), targetBookId) : undefined;
+    let scan: Awaited<ReturnType<typeof scanVoiceHolders>> | undefined;
+    try {
+      scan = wantsAdopt && declineCleared ? await scanVoiceHolders(sourceLocated.bookDir, source, voiceHeldBy(source), targetBookId) : undefined;
+    } catch (e) {
+      /* #5426 — a library folder it cannot list hides books that may hold the voice: a retryable 409, nothing written. */
+      if (refuseIfScanBlind(e, res)) return;
+      throw e;
+    }
     const adopt = wantsAdopt;
     if (adopt && declineCleared && sourceUuid && scan) {
       const key = (fs: LinkFollower[]) => fs.map((f) => `${f.bookId}|${f.characterId}`).sort().join('\n');
