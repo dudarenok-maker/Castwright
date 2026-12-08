@@ -97,6 +97,15 @@ export class AnalysisPersistError extends Error {
   }
 }
 
+/* #5438 -- a full disk (ENOSPC) during an analysis run. The failure code stays `disk-full`
+   (shared with generation), but FAILURE_REMEDIATIONS['disk-full'] speaks of chapter audio and
+   retrying the chapter, which does not fit an analysis. Fixed, path-free copy that reads right
+   both for a run that could not start and for a chapter whose analysis could not be saved. */
+export const ANALYSIS_DISK_FULL_MESSAGE =
+  'The workspace volume is out of disk space, so the analysis could not write its files.';
+export const ANALYSIS_DISK_FULL_REMEDIATION =
+  'Free up disk space on the workspace volume (delete old exports, or move the workspace to a larger drive), then run the analysis again.';
+
 /* #5145 — a chapter's best stage-2 take held text that is not the chapter's own
    (`Stage2CoverageVerdict.ungrounded`), so it was not saved. Thrown by
    `attributeChapterStage2` BEFORE anything of the take is written, so both
@@ -1477,6 +1486,12 @@ export function classifyAnalysisFailure(
   /* Not an API envelope — give the signature table a chance (catches the
      connection-refused / fetch-failed family) before the unknown fallback. */
   const scanned = classifyAnalysisError(err);
+  /* #5438 -- the disk-full code is shared with generation, but its catalogue copy is written
+     for chapter audio ("retry the chapter"). Analysis gets its own fixed, path-free copy; NO
+     `detail` (the raw error, which names the absolute path, stays in the server log). */
+  if (scanned.code === 'disk-full') {
+    return withCopy('disk-full', ANALYSIS_DISK_FULL_MESSAGE, undefined, ANALYSIS_DISK_FULL_REMEDIATION);
+  }
   if (scanned.code !== 'unknown') {
     return { code: scanned.code, userMessage: scanned.userMessage, remediation: scanned.remediation };
   }

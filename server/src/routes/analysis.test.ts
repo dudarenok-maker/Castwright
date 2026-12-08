@@ -46,6 +46,7 @@ import {
 } from './analysis.js';
 import { EMPTY_DEDUP_CONSTRAINTS } from '../analyzer/roster-dedup.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
+import { ANALYSIS_DISK_FULL_MESSAGE, ANALYSIS_DISK_FULL_REMEDIATION } from './failure-taxonomy.js';
 import { FS_PERMANENT_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
 import type { Stage2CoverageVerdict } from '../analyzer/stage2-coverage.js';
 import type { CharacterOutput, SentenceOutput, Stage1ChapterOutput, Stage1Output, Stage2ChapterOutput } from '../handoff/schemas.js';
@@ -5317,7 +5318,12 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
             }
             expect(errors[0].code).not.toBe('saved-edits-unreadable');
             expect(String(errors[0].message)).not.toMatch(/try again/i);
-            if (expected === 'disk-full') expect(errors[0].code).toBe('disk-full');
+            if (expected === 'disk-full') {
+              expect(errors[0].code).toBe('disk-full');
+              /* #5438 -- the analysis copy, not generation's "chapter audio ... retry the chapter". */
+              expect(errors[0].message).toBe(ANALYSIS_DISK_FULL_MESSAGE);
+              expect(errors[0].remediation).toBe(ANALYSIS_DISK_FULL_REMEDIATION);
+            }
             if (expected === 'permanent') {
               expect(String(errors[0].message)).toContain(FS_PERMANENT_FAILURE_REQUEST_ERROR);
             }

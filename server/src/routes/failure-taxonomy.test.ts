@@ -16,6 +16,8 @@ import {
   analyzerSelectionErrorEvent,
   SavedEditsUnreadableError,
   UngroundedAttributionError,
+  ANALYSIS_DISK_FULL_MESSAGE,
+  ANALYSIS_DISK_FULL_REMEDIATION,
 } from './failure-taxonomy.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 import { NoCapacityError } from '../tts/tts-errors.js';
@@ -1780,5 +1782,49 @@ describe('classifyAnalysisError / classifyAnalysisFailure -- an fs error is clas
 
   it('a genuine quota message (no fs path) still classifies as a rate limit', () => {
     expect(classifyAnalysisError(new Error('quota exceeded')).code).toBe('analyzer-rate-limit');
+  });
+});
+
+/* #5438 -- a full disk during an analysis run keeps the shared `disk-full` code but gets copy that
+   fits an analysis (no "chapter audio", no "retry the chapter"); generation keeps its own copy. */
+describe('classifyAnalysisFailure - a full disk during an analysis run (#5438)', () => {
+  const fsEnospc = () =>
+    Object.assign(
+      new Error("ENOSPC: no space left on device, write 'C:\\Users\\x\\books\\A\\.audiobook\\manuscript-edits.json.tmp'"),
+      {
+        code: 'ENOSPC',
+        syscall: 'write',
+        path: 'C:\\Users\\x\\books\\A\\.audiobook\\manuscript-edits.json.tmp',
+      },
+    );
+  const cases: ReadonlyArray<readonly [string, () => Error]> = [
+    ['a node fs ENOSPC', fsEnospc],
+    ['a message-only ENOSPC (the signature path)', () => new Error('ENOSPC: no space left on device')],
+  ];
+
+  for (const [label, make] of cases) {
+    it(`${label} classifies as disk-full with the analysis copy`, () => {
+      const f = classifyAnalysisFailure(make(), 'Gemini (gemini-3.1-flash-lite)');
+      expect(f.code).toBe('disk-full');
+      expect(f.userMessage).toBe(ANALYSIS_DISK_FULL_MESSAGE);
+      expect(f.remediation).toBe(ANALYSIS_DISK_FULL_REMEDIATION);
+      expect(f.detail).toBeUndefined();
+    });
+
+    it(`${label}: the copy never speaks of chapter audio or retrying the chapter, and names no path`, () => {
+      const f = classifyAnalysisFailure(make(), 'Gemini (gemini-3.1-flash-lite)');
+      for (const text of [f.userMessage, f.remediation]) {
+        expect(text).not.toMatch(/chapter audio/i);
+        expect(text).not.toMatch(/retry the chapter|click retry/i);
+        expect(text).not.toMatch(/\\|\.audiobook|Users/);
+      }
+    });
+  }
+
+  it('control: generation (classifyFailure) still shows the generation disk-full copy', () => {
+    const g = classifyFailure(fsEnospc());
+    expect(g.code).toBe('disk-full');
+    expect(g.userMessage).toBe(FAILURE_REMEDIATIONS['disk-full'].userMessage);
+    expect(g.remediation).toBe(FAILURE_REMEDIATIONS['disk-full'].remediation);
   });
 });
