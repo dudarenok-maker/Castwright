@@ -112,6 +112,29 @@ function writeBookOnDisk(
   return bookDir;
 }
 
+/* #5426 — make listing exactly `dirPath` throw an fs error with `code` (EPERM,
+   ENOENT, ...) through the hoisted `node:fs` passthrough above; every other
+   listing still reaches the real `readdirSync`. `fired()` is the positive
+   control (the fault was actually reached); `undo()` restores the passthrough. */
+async function failListingOf(dirPath: string, code: string) {
+  const fs = await import('node:fs');
+  const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+  let fired = false;
+  vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+    if (String(p) === dirPath) {
+      fired = true;
+      throw Object.assign(new Error(`${code}: injected listing failure, scandir`), { code });
+    }
+    return real.readdirSync(p, o);
+  }) as unknown as typeof fs.readdirSync);
+  return {
+    undo: async () => {
+      vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+    },
+    fired: () => fired,
+  };
+}
+
 function readCastFromDisk(workspace: string, author: string, series: string, title: string) {
   const path = join(workspace, 'books', author, series, title, '.audiobook', 'cast.json');
   return JSON.parse(readFileSync(path, 'utf8')) as { characters: Array<Record<string, unknown>> };
@@ -1237,25 +1260,7 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
   describe.each([
     [
       'a folder it cannot list (EPERM)',
-      async () => {
-        const fs = await import('node:fs');
-        const real = await vi.importActual<typeof import('node:fs')>('node:fs');
-        const authorDir = join(workspaceRoot, 'books', 'Gamma Author');
-        let fired = false;
-        vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
-          if (String(p) === authorDir) {
-            fired = true;
-            throw Object.assign(new Error('EPERM: operation not permitted, scandir'), { code: 'EPERM' });
-          }
-          return real.readdirSync(p, o);
-        }) as unknown as typeof fs.readdirSync);
-        return {
-          undo: async () => {
-            vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
-          },
-          fired: () => fired,
-        };
-      },
+      async () => failListingOf(join(workspaceRoot, 'books', 'Gamma Author'), 'EPERM'),
     ],
     [
       'a book folder that vanishes between the listing and its cast read',
@@ -2730,6 +2735,79 @@ describe('hasClonedSlotAmongMatches — onlyBookDir scope (found under review)',
   it('with no seriesFilter but an onlyBookDir, scopes the scan to that one book — a clone in an unrelated standalone book sharing the same bare id must not cause a false refusal', async () => {
     const result = await hasClonedSlotAmongMatches('narrator', undefined, undefined, bookOneDir);
     expect(result).toBe(false);
+  });
+});
+
+describe('hasClonedSlotAmongMatches — fails closed on a folder it cannot list (#5426)', () => {
+  /* Own fixture: one confirmed book whose only character carries a consented
+     clone on a voiceId no other fixture uses, so the walk has to reach this
+     book to answer, and an unlistable folder above it HIDES the clone (the
+     harm: today the gated write would go ahead over it). */
+  const BLIND_AUTHOR = 'Wendeline Strachan';
+  const BLIND_SERIES = 'The Glass Orchard';
+  const BLIND_TITLE = 'First Frost';
+  const PROBE_VOICE_ID = 'scan-blind-probe';
+
+  beforeEach(() => {
+    writeBookOnDisk(workspaceRoot, BLIND_AUTHOR, BLIND_SERIES, BLIND_TITLE, 'book-scan-blind', [
+      {
+        id: 'narrator',
+        name: 'Narrator',
+        voiceId: PROBE_VOICE_ID,
+        overrideTtsVoices: { coqui: { name: 'clone-x', provenance: 'cloned' } },
+      },
+    ]);
+  });
+
+  afterEach(() => {
+    rmSync(join(workspaceRoot, 'books', BLIND_AUTHOR), { recursive: true, force: true });
+  });
+
+  describe.each([
+    ['the books root', () => join(workspaceRoot, 'books')],
+    ['an author folder', () => join(workspaceRoot, 'books', BLIND_AUTHOR)],
+    ['a series folder', () => join(workspaceRoot, 'books', BLIND_AUTHOR, BLIND_SERIES)],
+  ])('an EPERM listing %s', (_label, dirOf) => {
+    it('rejects with a path-free ScanBlindError instead of answering "no clone"', async () => {
+      const { SCAN_BLIND_MESSAGE, ScanBlindError } = await import('../workspace/scan-blind.js');
+      const { undo, fired } = await failListingOf(dirOf(), 'EPERM');
+      let caught: unknown;
+      try {
+        await expect(hasClonedSlotAmongMatches(PROBE_VOICE_ID, undefined)).rejects.toBeInstanceOf(ScanBlindError);
+        caught = await hasClonedSlotAmongMatches(PROBE_VOICE_ID, undefined).catch((e: unknown) => e);
+        /* Positive control: the injected fault was actually reached. */
+        expect(fired()).toBe(true);
+      } finally {
+        await undo();
+      }
+      const e = caught as InstanceType<typeof ScanBlindError>;
+      expect(e.message).toBe(SCAN_BLIND_MESSAGE);
+      expect(e.message).not.toContain(workspaceRoot);
+      expect(e.detail).toBe(`cannot list ${dirOf()}`);
+      /* Control: with the folder listable again the same call sees the clone. */
+      await expect(hasClonedSlotAmongMatches(PROBE_VOICE_ID, undefined)).resolves.toBe(true);
+    });
+  });
+
+  it('rejects on ENOENT below the books root (a series folder pruned after its author folder was listed)', async () => {
+    const { ScanBlindError } = await import('../workspace/scan-blind.js');
+    const { undo, fired } = await failListingOf(join(workspaceRoot, 'books', BLIND_AUTHOR, BLIND_SERIES), 'ENOENT');
+    try {
+      await expect(hasClonedSlotAmongMatches(PROBE_VOICE_ID, undefined)).rejects.toBeInstanceOf(ScanBlindError);
+      expect(fired()).toBe(true);
+    } finally {
+      await undo();
+    }
+  });
+
+  it('resolves false on ENOENT at the books root itself (an empty library is not a blind spot)', async () => {
+    const { undo, fired } = await failListingOf(join(workspaceRoot, 'books'), 'ENOENT');
+    try {
+      await expect(hasClonedSlotAmongMatches(PROBE_VOICE_ID, undefined)).resolves.toBe(false);
+      expect(fired()).toBe(true);
+    } finally {
+      await undo();
+    }
   });
 });
 

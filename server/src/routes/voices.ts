@@ -45,6 +45,7 @@ import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import { requestFailureMessageFs, withKeyLock } from '../workspace/file-lock.js';
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
+import { ScanBlindError, listDirsStrict } from '../workspace/scan-blind.js';
 import {
   resolveVoiceAssignment,
   qwenStorageKey,
@@ -229,21 +230,11 @@ async function loadVoicesMeta(): Promise<VoicesMetaJson> {
    listed book folder that is gone by the time it is read all count as owning
    the id. Only a cast file missing inside a book folder that still exists is
    a genuine "no cast". Known gap: a book moved into a folder the walk has
-   already passed (or never listed) mid-scan is not seen. */
-class ScanBlindError extends Error {}
-
-function listDirsStrict(path: string): string[] {
-  try {
-    return readdirSync(path, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
-      .map((d) => d.name);
-  } catch (e) {
-    /* The library root not existing is an empty library, not a blind spot. */
-    if (path === BOOKS_ROOT && (e as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw new ScanBlindError(`cannot list ${path}`, { cause: e });
-  }
-}
-
+   already passed (or never listed) mid-scan is not seen.
+   `ScanBlindError` and `listDirsStrict` live in ../workspace/scan-blind.ts
+   (#5426). The error's message is deliberately fixed and path-free (it can
+   reach HTTP bodies and SSE events on other callers); the folder it could not
+   see is on `.detail`, which the log line below prints. */
 async function anyCastOwnsBareVoiceId(bare: string): Promise<boolean> {
   try {
     for (const authorName of listDirsStrict(BOOKS_ROOT)) {
@@ -695,6 +686,10 @@ voicesRouter.put('/:voiceId/pin', async (req: Request, res: Response) => {
    implemented by reusing forEachMatchingCastCharacter itself (which always
    persists, even for a no-op mutate) — a validation pass must not touch disk.
 
+   Throws `ScanBlindError` (#5426) when a library folder in the walk cannot be
+   listed, so a caller gating a write refuses rather than proceeds over a
+   clone it could not see.
+
    `otherThanEngine` serves ONLY voices.ts's own SET-branch asymmetry (a SET
    pins `ttsEngine` to the incoming engine, so a clone on a DIFFERENT
    clone-capable engine would go inert — see the SET branch below); every
@@ -739,9 +734,9 @@ export async function hasClonedSlotAmongMatches(
     return false;
   }
 
-  for (const authorName of listDirs(BOOKS_ROOT)) {
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
+  for (const authorName of listDirsStrict(BOOKS_ROOT)) {
+    for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
+      for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
         if (!state || !state.castConfirmed) continue;
