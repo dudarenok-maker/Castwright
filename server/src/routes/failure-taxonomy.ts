@@ -68,6 +68,7 @@ import {
   FS_PERMANENT_FAILURE_REQUEST_ERROR,
   isFsError,
   isLockAcquisitionTimeout,
+  isPermanentFsError,
   LOCK_CONTENTION_REQUEST_ERROR,
   requestFailureMessageFs,
 } from '../workspace/file-lock.js';
@@ -105,6 +106,11 @@ export const ANALYSIS_DISK_FULL_MESSAGE =
   'The workspace volume is out of disk space, so the analysis could not write its files.';
 export const ANALYSIS_DISK_FULL_REMEDIATION =
   'Free up disk space on the workspace volume (delete old exports, or move the workspace to a larger drive), then run the analysis again.';
+/* #5438 -- the remediation for a permanent fs refusal (EACCES / EROFS) during an analysis:
+   shared by `AnalysisPersistError`'s permanent branch and the raw-fs tail of
+   `classifyAnalysisFailure`, so one sentence has one copy. Retrying cannot clear it. */
+export const ANALYSIS_PERMANENT_FS_REMEDIATION =
+  'Free up disk space or fix the workspace folder permissions, then run the analysis again.';
 
 /* #5145 — a chapter's best stage-2 take held text that is not the chapter's own
    (`Stage2CoverageVerdict.ungrounded`), so it was not saved. Thrown by
@@ -1209,7 +1215,7 @@ export function classifyAnalysisFailure(
       err.message,
       undefined,
       err.permanent
-        ? 'Free up disk space or fix the workspace folder permissions, then run the analysis again.'
+        ? ANALYSIS_PERMANENT_FS_REMEDIATION
         : 'Wait a few seconds, then run the analysis again.',
     );
   }
@@ -1494,6 +1500,18 @@ export function classifyAnalysisFailure(
   }
   if (scanned.code !== 'unknown') {
     return { code: scanned.code, userMessage: scanned.userMessage, remediation: scanned.remediation };
+  }
+  /* #5438 -- a permanent fs refusal (EACCES / EROFS; ENOSPC is `disk-full` above) keeps its
+     permanent-fault sentence but gets a remediation that fits: `unknown`'s "Click Retry on
+     this chapter" cannot clear a read-only or locked-down workspace, and at run start there
+     is no chapter. EBUSY / EPERM are transient and keep `unknown`'s copy below. */
+  if (isPermanentFsError(err)) {
+    return withCopy(
+      'unknown',
+      requestFailureMessageFs(err, raw || 'Analysis failed.'),
+      undefined,
+      ANALYSIS_PERMANENT_FS_REMEDIATION,
+    );
   }
   /* #4236 -- an unmapped node fs error (EBUSY / EPERM) embeds the absolute path. */
   return withCopy('unknown', requestFailureMessageFs(err, raw || 'Analysis failed.'));

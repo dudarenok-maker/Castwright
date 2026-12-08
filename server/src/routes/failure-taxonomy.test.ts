@@ -18,7 +18,10 @@ import {
   UngroundedAttributionError,
   ANALYSIS_DISK_FULL_MESSAGE,
   ANALYSIS_DISK_FULL_REMEDIATION,
+  ANALYSIS_PERMANENT_FS_REMEDIATION,
+  AnalysisPersistError,
 } from './failure-taxonomy.js';
+import { FS_FAILURE_REQUEST_ERROR, FS_PERMANENT_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 import { NoCapacityError } from '../tts/tts-errors.js';
 import { DailyQuotaExhaustedError } from '../analyzer/rate-limit.js';
@@ -1826,5 +1829,55 @@ describe('classifyAnalysisFailure - a full disk during an analysis run (#5438)',
     expect(g.code).toBe('disk-full');
     expect(g.userMessage).toBe(FAILURE_REMEDIATIONS['disk-full'].userMessage);
     expect(g.remediation).toBe(FAILURE_REMEDIATIONS['disk-full'].remediation);
+  });
+});
+
+/* #5438 -- a read-only or locked-down workspace (EACCES / EROFS) during an analysis run keeps the
+   permanent-fault sentence, but its "What to do" line is the analysis's permanent remediation, not
+   `unknown`'s "Click Retry on this chapter" (retrying cannot clear a permanent fault). */
+describe('classifyAnalysisFailure - a permanent fs refusal gets the permanent remediation (#5438)', () => {
+  const SECRET_PATH = 'C:\\Users\\x\\books\\A\\.audiobook\\manuscript-edits.json';
+  const fsErr = (code: string) =>
+    Object.assign(new Error(`${code}: refused, open '${SECRET_PATH}'`), {
+      code,
+      syscall: 'open',
+      path: SECRET_PATH,
+    });
+  let quiet: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    quiet.mockRestore();
+  });
+
+  it.each(['EACCES', 'EROFS'])('%s: permanent sentence, permanent remediation, no path, no detail', (code) => {
+    const f = classifyAnalysisFailure(fsErr(code), 'Gemini (gemini-3.1-flash-lite)');
+    expect(f.code).toBe('unknown');
+    expect(f.userMessage).toBe(FS_PERMANENT_FAILURE_REQUEST_ERROR);
+    expect(f.remediation).toBe(ANALYSIS_PERMANENT_FS_REMEDIATION);
+    expect(f.remediation).not.toMatch(/retry on this chapter/i);
+    expect(`${f.userMessage} ${f.remediation}`).not.toMatch(/\\|\.audiobook|Users|manuscript-edits/);
+    expect(f.detail).toBeUndefined();
+  });
+
+  it.each(['EBUSY', 'EPERM'])('control: transient %s keeps the fs sentence and unknown remediation', (code) => {
+    const f = classifyAnalysisFailure(fsErr(code), 'Gemini (gemini-3.1-flash-lite)');
+    expect(f.code).toBe('unknown');
+    expect(f.userMessage).toBe(FS_FAILURE_REQUEST_ERROR);
+    expect(f.remediation).toBe(FAILURE_REMEDIATIONS.unknown.remediation);
+  });
+
+  it('control: a plain non-fs error keeps unknown remediation', () => {
+    const f = classifyAnalysisFailure(new Error('boom'), 'Gemini (gemini-3.1-flash-lite)');
+    expect(f.code).toBe('unknown');
+    expect(f.remediation).toBe(FAILURE_REMEDIATIONS.unknown.remediation);
+  });
+
+  it('control: AnalysisPersistError keeps its permanent and transient remediations', () => {
+    const permanent = classifyAnalysisFailure(new AnalysisPersistError(fsErr('EACCES')), 'gemini');
+    const transient = classifyAnalysisFailure(new AnalysisPersistError(fsErr('EBUSY')), 'gemini');
+    expect(permanent.remediation).toBe(ANALYSIS_PERMANENT_FS_REMEDIATION);
+    expect(transient.remediation).toMatch(/^Wait a few seconds/);
   });
 });
