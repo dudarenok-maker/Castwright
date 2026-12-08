@@ -1112,7 +1112,8 @@ export async function forEachMatchingCastCharacter(
   /* #5426 -- fail closed on a folder the walk cannot list, BEFORE the first
      write: a strict listing pass over the whole tree, so an unlistable folder
      already there when the request arrives throws with nothing written. */
-  const finishMoveGuard = beginMoveGuard();
+  beginMoveGuard();
+  const startEpoch = bookMoveState().epoch;
   assertBooksTreeListable();
   let updated = 0;
   /* #3711 -- books already handled, by their RESOLVED folder: a sibling that
@@ -1125,6 +1126,9 @@ export async function forEachMatchingCastCharacter(
      `mutate` is idempotent, so the file ends the same, but `updated` counts that
      book twice. */
   const seen = new Set<string>();
+  /* Every in-scope book folder the walk reached or resolved to (#5426). */
+  const handled = new Set<string>();
+  const handledIds = new Set<string>();
   /* Strict here too (#5426): a folder that goes bad between the pre-pass and
      the walk throws instead of being skipped. */
   for (const authorName of listDirsStrict(BOOKS_ROOT)) {
@@ -1139,6 +1143,8 @@ export async function forEachMatchingCastCharacter(
           if (state.author !== seriesFilter.author || state.series !== seriesFilter.series)
             continue;
         }
+        handled.add(resolve(bookDir));
+        if (state.bookId) handledIds.add(state.bookId);
         /* The per-book cast.json read-through-write, under that book's cast lock. Its
            caller holds the book's book-op (a book with an id) or nothing (one without). */
         const writeBook = (dir: string): Promise<number> =>
@@ -1178,6 +1184,7 @@ export async function forEachMatchingCastCharacter(
         const bookUpdated = await withBookOp(
           state.bookId,
           async (b) => {
+            handled.add(resolve(b.bookDir));
             if (seen.has(b.bookDir)) return 0;
             seen.add(b.bookDir);
             if (!b.state.castConfirmed) return 0;
@@ -1194,7 +1201,28 @@ export async function forEachMatchingCastCharacter(
       }
     }
   }
-  finishMoveGuard();
+  /* A book move began during the walk. A book the walk resolved under its own
+     book-op was handled on its fresh state (moved out of scope = skipped, #3711),
+     so only an in-scope book folder the walk never reached is blind (#5426). */
+  if (bookMoveState().epoch !== startEpoch) {
+    for (const authorName of listDirsStrict(BOOKS_ROOT)) {
+      for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
+        for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
+          const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
+          if (handled.has(resolve(bookDir))) continue;
+          const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+          if (!state) assertBookDirStillThere(bookDir);
+          if (!state || !state.castConfirmed) continue;
+          if (state.bookId && handledIds.has(state.bookId)) continue;
+          if (seriesFilter) {
+            if (state.isStandalone === true) continue;
+            if (state.author !== seriesFilter.author || state.series !== seriesFilter.series) continue;
+          }
+          throw new ScanBlindError(`${bookDir} was moved into the walk's blind spot`);
+        }
+      }
+    }
+  }
   return updated;
 }
 
