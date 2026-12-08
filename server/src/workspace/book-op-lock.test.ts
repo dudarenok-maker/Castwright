@@ -523,6 +523,65 @@ describe('sanctioned movers', () => {
     expect(existsSync(bookDir)).toBe(true);
   });
 
+  /* #5425: the move footprint the unpin ownership scan reads. */
+  it('bookMoveState: a successful move raises epoch and leaves nothing in flight', async () => {
+    const { bookId } = seedBook('CountA', 'CountS', 'Before');
+    const newDir = join(paths.BOOKS_ROOT, 'CountA', 'CountS', 'After');
+    const before = lock.bookMoveState();
+    await lock.withBookOp(bookId, async (b) => {
+      await lock.moveBookFolder(b, newDir, (f) => ({ ...f, title: 'After' }));
+    });
+    const after = lock.bookMoveState();
+    expect(after.inFlight).toBe(0);
+    expect(after.epoch).toBeGreaterThan(before.epoch);
+  });
+
+  it('bookMoveState: a move parked mid-flight counts as in flight until it ends', async () => {
+    const { bookId } = seedBook('ParkA', 'ParkS', 'Parked');
+    const newDir = join(paths.BOOKS_ROOT, 'ParkA', 'ParkS', 'Parked2');
+    const reached = deferred();
+    const release = deferred();
+    let inFlightInBuildNext = -1;
+    const move = lock.withBookOp(bookId, async (b) => {
+      /* Armed only now (withBookOp's own resolve reads state.json too): parks
+         the move's state.json read, which runs inside the path claim and the
+         move tracking, right before buildNext. */
+      faults.readGate = {
+        path: join(b.bookDir, '.audiobook', 'state.json'),
+        reached: reached.resolve,
+        release: release.promise,
+      };
+      await lock.moveBookFolder(b, newDir, (f) => {
+        inFlightInBuildNext = lock.bookMoveState().inFlight;
+        return f;
+      });
+    });
+    await reached.promise;
+    try {
+      expect(lock.bookMoveState().inFlight).toBe(1);
+    } finally {
+      /* Always let the move finish: a parked move holds the path claim. */
+      release.resolve();
+      await move;
+    }
+    expect(inFlightInBuildNext).toBe(1);
+    expect(lock.bookMoveState().inFlight).toBe(0);
+  });
+
+  it('bookMoveState: a move refused with BookPathTakenError still raises epoch, nothing left in flight', async () => {
+    const { bookId } = seedBook('TakenA', 'TakenS', 'Mover');
+    const taken = seedBook('TakenA', 'TakenS', 'Taken');
+    const before = lock.bookMoveState();
+    await lock.withBookOp(bookId, async (b) => {
+      await expect(lock.moveBookFolder(b, taken.bookDir, (f) => f)).rejects.toBeInstanceOf(
+        lock.BookPathTakenError,
+      );
+    });
+    const after = lock.bookMoveState();
+    expect(after.epoch).toBeGreaterThan(before.epoch);
+    expect(after.inFlight).toBe(0);
+  });
+
   it('moveBookFolder maps EPERM from the rename to BookFolderInUseError (no path in the message), state untouched', async () => {
     const { bookId, bookDir } = seedBook('A', 'S', 'Locked');
     faults.renameError = Object.assign(new Error(`EPERM: operation not permitted, rename '${bookDir}'`), {

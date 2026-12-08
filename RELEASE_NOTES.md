@@ -127,6 +127,7 @@
 - **Your cast keeps filling in when you leave the analysing screen.** While a book was being analysed, switching to another screen stopped new characters from reaching the Cast screen, so the list could be left part-filled. The Cast screen now keeps up with the analysis once you have left the analysing screen. (#5270)
 - **A pin you just set no longer jumps back.** If your voice library finished reloading just after you pinned or unpinned a voice on the Voices page, your change could undo itself until the next reload. Castwright now keeps your choice until a reload that started after it was saved confirms it. (#5269)
 - **Old pins now come off when you unpin them.** A voice you pinned a while back could stay pinned after you unpinned it, and show up pinned again on the next reload. Unpinning now clears it, unless another voice still uses that same pin, and a pin you set again straight afterwards stays set. (#5269)
+- **An unpin no longer drops a pin while a book is being moved.** If you unpinned an old pin at the same moment the book that still uses it was being moved to another author or series, Castwright could remove a pin it should have kept. It now keeps the pin, and you can unpin it again once the move has finished. A folder you move yourself in Explorer or with a sync client while the unpin runs is not caught. (#5425)
 - **An excluded chapter can no longer reappear in an analysis.** In rare timing, a chapter you excluded could still be treated as included until the server restarted; it now stays excluded. (#5439)
 
 # Castwright 1.15.0
