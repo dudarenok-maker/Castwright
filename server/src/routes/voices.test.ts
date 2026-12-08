@@ -1382,6 +1382,15 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
      stays behind in Gamma Author/Standalones so the source folder is not pruned
      (the pruned case is the test above). Each fault is parked on a gate the
      test resolves: no wall-clock ordering. */
+  /* The fault fires on the first cast read under Alpha Author, not on whichever
+     book the walk reaches first: readdirSync order is not promised (ext4 hashes
+     it), and a Gamma-first walk would otherwise have the move empty Gamma's own
+     folder under it and pass via the older "vanished mid-scan" branch with no
+     fix at all. Alpha-first is the order the fault needs; a walk that reads
+     Gamma first never fires, so the `moved === 1` control fails loudly. */
+  const isAlphaCastRead = (path: string) =>
+    path.endsWith('cast.json') && path.startsWith(join(workspaceRoot, 'books', ALPHA_AUTHOR));
+
   async function seedGammaMoveFixture() {
     const [{ voicesMetaPath, makeBookId }, actual, stateIo, lock] = await Promise.all([
       import('../workspace/paths.js'),
@@ -1440,7 +1449,7 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
     const fx = await seedGammaMoveFixture();
     let moved = 0;
     vi.mocked(fx.stateIo.readJson).mockImplementation(async (path: string) => {
-      if (moved === 0 && path.endsWith('cast.json')) {
+      if (moved === 0 && isAlphaCastRead(path)) {
         moved++;
         await fx.moveGamma(toAuthor);
       }
@@ -1487,7 +1496,7 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
     /* Without the in-flight check the scan walks on: its first cast read lets
        the parked move finish into a folder the walk never listed. */
     vi.mocked(fx.stateIo.readJson).mockImplementation(async (path: string) => {
-      if (unparkedFromScan === 0 && path.endsWith('cast.json')) {
+      if (unparkedFromScan === 0 && isAlphaCastRead(path)) {
         unparkedFromScan++;
         releaseMove();
         await move;
