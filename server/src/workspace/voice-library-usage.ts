@@ -8,13 +8,14 @@
    `state.castConfirmed`), but reads far less: no voice aggregation, no
    sample-cache lookups, just a scan for the matching `libraryUuid`. */
 
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { BOOKS_ROOT, castJsonPath, stateJsonPath } from './paths.js';
 import { readJson, writeJsonAtomic } from './state-io.js';
 import { withCastLock } from './cast-lock.js';
-import { withBookOp } from './book-op-lock.js';
+import { bookMoveState, withBookOp } from './book-op-lock.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
 import { assertBookDirStillThere, beginMoveGuard, listDirsStrict } from './scan-blind.js';
+import { newWalkTrack, refuseIfMoveHidAnyBook, type WalkTrack } from './move-relist.js';
 import type { BookStateJson } from './scan.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 
@@ -43,13 +44,18 @@ interface CastJson {
    fails closed on a book move in flight or begun during the walk, and on a
    listed book folder gone by the time its state.json is read: the walk lists
    only the author and series levels, so a book moved mid-walk could drop out
-   (see scan-blind.ts). */
-async function* walkConfirmedCasts(): AsyncGenerator<{
+   (see scan-blind.ts). A read-only scan refuses on ANY move that began during
+   the walk. A caller that takes each book's book-op inside the walk passes its
+   `track` instead (#5426): a rename queued behind one book's step is expected
+   there, so the walk refuses only when a move hid a confirmed book it never
+   handled (move-relist.ts). */
+async function* walkConfirmedCasts(track?: WalkTrack): AsyncGenerator<{
   bookDir: string;
   state: BookStateJson;
   cast: CastJson;
 }> {
   const finishMoveGuard = beginMoveGuard();
+  const startEpoch = bookMoveState().epoch;
   for (const authorName of listDirsStrict(BOOKS_ROOT)) {
     for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
@@ -63,7 +69,8 @@ async function* walkConfirmedCasts(): AsyncGenerator<{
       }
     }
   }
-  finishMoveGuard();
+  if (track) await refuseIfMoveHidAnyBook(startEpoch, track, () => true);
+  else finishMoveGuard();
 }
 
 function referencesVoice(character: CastCharacter, voiceUuid: string): boolean {
@@ -156,20 +163,24 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
      write (PR #3714 review pass 1). A book that moves into a later folder AFTER
      its step is reached and cleared again -- harmless, the clear is idempotent. */
   const seen = new Set<string>();
-  for await (const { bookDir, state } of walkConfirmedCasts()) {
+  const track = newWalkTrack();
+  for await (const { bookDir, state } of walkConfirmedCasts(track)) {
     if (!state.bookId) {
       /* No bookId: the resolver can never match this book, so no route can move
          it -- it still gets the write, under its cast lock alone. */
       await clearBook(bookDir);
+      track.handled.add(resolve(bookDir));
       continue;
     }
     await withBookOp(
       state.bookId,
       async (b) => {
+        track.handled.add(resolve(b.bookDir));
         if (seen.has(b.bookDir)) return;
         seen.add(b.bookDir);
         if (!b.state.castConfirmed) return;
         await clearBook(b.bookDir);
+        track.handledIds.add(b.bookId);
       },
       { hintDir: bookDir },
     );

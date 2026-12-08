@@ -389,6 +389,10 @@ describe('#5426 — a book folder moved during the walk', () => {
        Aaa series it has already listed past. It is neither listed nor "gone"
        (its folder still exists, now where the walk will never look). */
     writeBookOnDisk(dir, 'Aaa', 'S1', 'Other', 'aaa-other', [hero]);
+    /* An unconfirmed sibling keeps Zzz/S2 from being pruned when BookZ leaves, so
+       the refusal below comes from the move counter and not from the walk's own
+       listing of the vanished folder failing. */
+    writeBookOnDisk(dir, 'Zzz', 'S2', 'Sibling', 'zzz-sibling', [], false);
     const stateIo = await import('./state-io.js');
     const actual = await vi.importActual<typeof import('./state-io.js')>('./state-io.js');
     let moved = 0;

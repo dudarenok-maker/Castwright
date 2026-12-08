@@ -1,15 +1,28 @@
-/* #5426 PR #5487 review pass 2 -- the fan-out's re-list (forEachMatchingCastCharacter,
-   run when a book move began during the walk) must refuse for a confirmed,
-   in-scope book that no per-book step actually wrote or ruled out-of-scope.
-   Three holes, each a REAL `moveBookFolder` fired right after one of the walk's
-   own lock-free state.json reads (`afterRead`), so the move lands where the walk
-   is in the middle of looking:
+/* #5426 PR #5487 review passes 2-3 -- the move counter in the cast walks of
+   routes/voices.ts. A REAL `moveBookFolder` is fired from a hook on the walk's
+   own lock-free state.json read (`onRead`, keyed on the exact path being read),
+   so the move lands where the walk is in the middle of looking.
+
+   ORDER INDEPENDENCE. The walks list the library with `readdirSync`, whose order
+   is the platform's (NTFS and ext4 differ), and production does not sort. So no
+   test here names a folder by where it would sort: three authors are seeded and
+   their roles (first / second / third walked) are read back from the very
+   listing the walk will use (`listed`), and every hook is keyed on a path built
+   from those roles. The same tests pass with `readdirSync` reversed.
+
+   fan-out (`forEachMatchingCastCharacter`) re-list:
      1. a sibling moved OUT of the series (skipped, #3711) and then back;
      2. a second move during the re-list itself, into a folder it already listed;
-     3. duplicate-bookId twins (#3714), one moved into an already-listed folder. */
+     3. duplicate-bookId twins (#3714), one moved into an already-listed folder;
+     4. a plain move into an already-listed folder;
+     5. a written book that moved on afterwards is NOT refused (handledIds);
+     6. duplicate twins both written + an unrelated move is NOT refused (handled);
+     7. a confirmed book with no bookId + an unrelated move is NOT refused;
+     8. a move in flight as the walk starts refuses; a vanished listed folder refuses.
+   The two clone scans carry the same epoch guard (9, 10). */
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,33 +30,40 @@ interface Hook {
   path: string;
   nth: number;
   seen: number;
-  fn: () => Promise<void>;
+  when: 'before' | 'after';
+  fn: () => Promise<void> | void;
 }
 const hooks = vi.hoisted(() => [] as Hook[]);
 
 vi.mock('../workspace/state-migrate.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/state-migrate.js')>();
+  const fire = async (path: string, when: 'before' | 'after') => {
+    for (const h of hooks) {
+      if (h.path !== path || h.when !== when) continue;
+      h.seen += 1;
+      if (h.seen === h.nth) await h.fn();
+    }
+  };
   return {
     ...actual,
     readStateJsonWithRecovery: async (path: string) => {
+      await fire(path, 'before');
       const out = await actual.readStateJsonWithRecovery(path);
-      for (const h of hooks) {
-        if (h.path !== path) continue;
-        h.seen += 1;
-        if (h.seen === h.nth) await h.fn();
-      }
+      await fire(path, 'after');
       return out;
     },
   };
 });
 
 const VOICE_ID = 'voice-1';
+const CLONED = { coqui: { name: 'clone-z', provenance: 'cloned' } };
 
 let workspaceRoot: string;
 let paths: typeof import('../workspace/paths.js');
 let bookOp: typeof import('../workspace/book-op-lock.js');
 let voices: typeof import('./voices.js');
 let scanBlind: typeof import('../workspace/scan-blind.js');
+let bookLock: typeof import('../workspace/book-lock.js');
 
 beforeAll(async () => {
   workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-fanout-relist-'));
@@ -53,6 +73,7 @@ beforeAll(async () => {
   bookOp = await import('../workspace/book-op-lock.js');
   voices = await import('./voices.js');
   scanBlind = await import('../workspace/scan-blind.js');
+  bookLock = await import('../workspace/book-lock.js');
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -70,21 +91,55 @@ afterEach(() => {
   bookOp.__duplicateBookIdsForTest().clear();
 });
 
-function seed(author: string, series: string, title: string, bookId: string, castConfirmed: boolean): string {
+function seed(
+  author: string,
+  series: string,
+  title: string,
+  bookId: string | null,
+  castConfirmed: boolean,
+  slots?: object,
+): string {
   const dir = join(paths.BOOKS_ROOT, author, series, title);
   mkdirSync(join(dir, '.audiobook'), { recursive: true });
   writeFileSync(
     paths.stateJsonPath(dir),
-    JSON.stringify({ bookId, title, author, series, isStandalone: false, castConfirmed, chapters: [], language: 'en' }),
+    JSON.stringify({
+      ...(bookId ? { bookId } : {}),
+      title,
+      author,
+      series,
+      isStandalone: false,
+      castConfirmed,
+      chapters: [],
+      language: 'en',
+    }),
   );
   writeFileSync(
     paths.castJsonPath(dir),
-    JSON.stringify({ characters: [{ id: 'alice', name: 'Alice', voiceId: VOICE_ID }] }),
+    JSON.stringify({
+      characters: [{ id: 'alice', name: 'Alice', voiceId: VOICE_ID, ...(slots ? { overrideTtsVoices: slots } : {}) }],
+    }),
   );
   return dir;
 }
 
-/* The real mover, from `from` to `to`, rewriting the book's author/series/title. */
+/* The listing order the walk will see, from the same `readdirSync`. */
+const listed = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+
+/* Three authors (first / second / third WALKED), each with one unconfirmed
+   book `K` in series `S`. The confirmed `X` sits in series `S2` of the author
+   that is `xAt`-th walked, with an unconfirmed sibling `Y` that keeps `S2` from
+   being pruned when X leaves. */
+function threeAuthors(xAt: 1 | 2 = 2, xSlots?: object) {
+  for (const a of ['Au1', 'Au2', 'Au3']) seed(a, 'S', 'K', `${a}__s__k`.toLowerCase(), false);
+  const [a0, a1, a2] = listed(paths.BOOKS_ROOT);
+  const home = xAt === 1 ? a1 : a2;
+  const x = seed(home, 'S2', 'X', 'x-book', true, xSlots);
+  seed(home, 'S2', 'Y', 'y-book', false);
+  const k = (a: string) => join(paths.BOOKS_ROOT, a, 'S', 'K');
+  return { a0, a1, a2, x, k0: k(a0), k1: k(a1), k2: k(a2) };
+}
+
 const moveBook = (bookId: string, from: string, to: [string, string, string]) => async () => {
   await bookOp.withBookOp(
     bookId,
@@ -99,21 +154,29 @@ const moveBook = (bookId: string, from: string, to: [string, string, string]) =>
   );
 };
 
-const onRead = (path: string, nth: number, fn: () => Promise<void>) => hooks.push({ path, nth, seen: 0, fn });
+const onRead = (path: string, nth: number, fn: () => Promise<void> | void, when: 'before' | 'after' = 'after') =>
+  hooks.push({ path, nth, seen: 0, when, fn });
+const onReadOf = (dir: string, nth: number, fn: () => Promise<void> | void, when: 'before' | 'after' = 'after') =>
+  onRead(paths.stateJsonPath(dir), nth, fn, when);
 const fired = () => hooks.every((h) => h.seen >= h.nth);
 const touched = (c: object) => ({ ...c, touched: true });
 const wasWritten = (dir: string): boolean =>
   (JSON.parse(readFileSync(paths.castJsonPath(dir), 'utf8')) as { characters: Array<{ touched?: boolean }> })
     .characters[0].touched === true;
+const at = (...p: string[]) => join(paths.BOOKS_ROOT, ...p);
 
 describe('forEachMatchingCastCharacter re-list: a confirmed, in-scope book no step wrote is refused', () => {
   it('1. a sibling moved out of the series (skipped) and back before the walk ends', async () => {
-    const b = seed('Au', 'S', 'B1', 'au__s__b1', true);
-    const c = seed('Au', 'S', 'C1', 'au__s__c1', true);
-    /* Out: right after the walk's lock-free read of B1, before its book-op step. */
-    onRead(paths.stateJsonPath(b), 1, moveBook('au__s__b1', b, ['Au', 'T', 'B1']));
-    /* Back: right after the walk's read of C1, once B1's step has skipped it. */
-    onRead(paths.stateJsonPath(c), 1, moveBook('au__s__b1', join(paths.BOOKS_ROOT, 'Au', 'T', 'B1'), ['Au', 'S', 'B1']));
+    /* B is the book in the MIDDLE of its series' listing, so one read follows its
+       step whichever way the platform lists. */
+    for (const t of ['T1', 'T2', 'T3']) seed('Au', 'S', t, `au__s__${t}`, true);
+    const [, mid, last] = listed(at('Au', 'S'));
+    const b = at('Au', 'S', mid);
+    const bId = `au__s__${mid}`;
+    /* Out: right after the walk's lock-free read of B, before its book-op step. */
+    onReadOf(b, 1, moveBook(bId, b, ['Au', 'T', mid]));
+    /* Back: right after the walk's read of the book after it, once B's step has skipped it. */
+    onReadOf(at('Au', 'S', last), 1, moveBook(bId, at('Au', 'T', mid), ['Au', 'S', mid]));
 
     await expect(
       voices.forEachMatchingCastCharacter(VOICE_ID, { author: 'Au', series: 'S' }, touched as never),
@@ -123,36 +186,157 @@ describe('forEachMatchingCastCharacter re-list: a confirmed, in-scope book no st
   });
 
   it('2. a second move during the re-list, into a folder the re-list already listed', async () => {
-    const k = seed('A00', 'S0', 'K', 'a00__s0__k', false);
-    const p = seed('Aaa', 'S1', 'P', 'aaa__s1__p', false);
-    const x = seed('Zzz', 'S2', 'X', 'zzz__s2__x', true);
-    seed('Zzz', 'S2', 'Y', 'zzz__s2__y', false); // keeps Zzz/S2 from being pruned
-    /* The main walk is in Aaa/S1 (titles already listed): X jumps in. */
-    onRead(paths.stateJsonPath(p), 1, moveBook('zzz__s2__x', x, ['Aaa', 'S1', 'X']));
-    /* The re-list's second read of K (A00/S0 is already listed): X jumps in there. */
-    onRead(paths.stateJsonPath(k), 2, moveBook('zzz__s2__x', join(paths.BOOKS_ROOT, 'Aaa', 'S1', 'X'), ['A00', 'S0', 'X']));
+    const { a0, a1, x, k0, k1 } = threeAuthors();
+    /* The main walk is in the second author's series (its titles already listed): X jumps in. */
+    onReadOf(k1, 1, moveBook('x-book', x, [a1, 'S', 'X']));
+    /* The re-list's first read is K of the first author, whose series it has just listed:
+       X (not yet reached) jumps into it. */
+    onReadOf(k0, 2, moveBook('x-book', at(a1, 'S', 'X'), [a0, 'S', 'X2']));
 
     await expect(
       voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never),
     ).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
     expect(fired()).toBe(true);
-    expect(wasWritten(join(paths.BOOKS_ROOT, 'A00', 'S0', 'X'))).toBe(false);
+    expect(wasWritten(at(a0, 'S', 'X2'))).toBe(false);
   });
 
   it('3. duplicate-bookId twins: the moved twin is not skipped because the other twin was written', async () => {
     const id = 'dup__twin';
-    const p = seed('Aaa', 'S1', 'P', 'aaa__s1__p', false);
-    const t1 = seed('Mmm', 'S', 'T', id, true);
-    seed('Mmm', 'S', 'Q', 'mmm__s__q', false); // keeps Mmm/S from being pruned
-    const t2 = seed('Zzz', 'S', 'T', id, true);
-    /* The main walk is in Aaa/S1 (already listed): the Mmm twin jumps in. */
-    onRead(paths.stateJsonPath(p), 1, moveBook(id, t1, ['Aaa', 'S1', 'T']));
+    for (const a of ['Au1', 'Au2', 'Au3']) seed(a, 'S', 'P', `${a}__p`.toLowerCase(), false);
+    const [a0, a1, a2] = listed(paths.BOOKS_ROOT);
+    const t1 = seed(a1, 'S', 'T', id, true);
+    const t2 = seed(a2, 'S', 'T', id, true);
+    /* The main walk is in the first author's series (already listed): the second author's twin jumps in. */
+    onReadOf(at(a0, 'S', 'P'), 1, moveBook(id, t1, [a0, 'S', 'T']));
 
     await expect(
       voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never),
     ).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
     expect(fired()).toBe(true);
     expect(wasWritten(t2)).toBe(true); // the twin the walk reached later was written
-    expect(wasWritten(join(paths.BOOKS_ROOT, 'Aaa', 'S1', 'T'))).toBe(false);
+    expect(wasWritten(at(a0, 'S', 'T'))).toBe(false);
+  });
+
+  it('4. a book moved into a folder the walk had already listed is refused, never silently skipped', async () => {
+    const { a0, a1, x, k1 } = threeAuthors();
+    onReadOf(k1, 1, moveBook('x-book', x, [a0, 'S', 'X']));
+
+    await expect(
+      voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never),
+    ).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
+    expect(wasWritten(at(a0, 'S', 'X'))).toBe(false);
+    expect(a1).not.toBe(a0);
+  });
+});
+
+describe('forEachMatchingCastCharacter re-list: a mid-walk move that hid no book is NOT refused', () => {
+  it('5. a book written by its step and moved on afterwards is skipped by its bookId', async () => {
+    /* X is walked (second author) and written; the move comes while the third author is read. */
+    const { a0, x, k2 } = threeAuthors(1);
+    onReadOf(k2, 1, moveBook('x-book', x, [a0, 'S', 'X']));
+
+    await expect(voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never)).resolves.toBe(1);
+    expect(fired()).toBe(true);
+    expect(wasWritten(at(a0, 'S', 'X'))).toBe(true);
+  });
+
+  it('6. duplicate-bookId twins both written, then an unrelated move: not refused', async () => {
+    const id = 'dup__twin';
+    for (const a of ['Au1', 'Au2', 'Au3']) seed(a, 'S', 'P', `${a}__p`.toLowerCase(), false);
+    const [a0, a1, a2] = listed(paths.BOOKS_ROOT);
+    const t1 = seed(a1, 'S', 'T', id, true);
+    const t2 = seed(a2, 'S', 'T', id, true);
+    /* An unconfirmed book moves while the second twin is read: the epoch rises, nothing is hidden. */
+    onReadOf(t2, 1, moveBook(`${a0}__p`.toLowerCase(), at(a0, 'S', 'P'), [a0, 'S', 'P2']));
+
+    await expect(voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never)).resolves.toBe(2);
+    expect(fired()).toBe(true);
+    expect(wasWritten(t1)).toBe(true);
+    expect(wasWritten(t2)).toBe(true);
+  });
+
+  it('7. a confirmed book with no bookId, then an unrelated move: not refused', async () => {
+    for (const a of ['Au1', 'Au2', 'Au3']) seed(a, 'S', 'P', `${a}__p`.toLowerCase(), false);
+    const [a0, a1] = listed(paths.BOOKS_ROOT);
+    const legacy = seed(a1, 'S', 'L', null, true);
+    onReadOf(legacy, 1, moveBook(`${a0}__p`.toLowerCase(), at(a0, 'S', 'P'), [a0, 'S', 'P2']));
+
+    await expect(voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never)).resolves.toBe(1);
+    expect(fired()).toBe(true);
+    expect(wasWritten(legacy)).toBe(true);
+  });
+});
+
+describe('forEachMatchingCastCharacter: the walk refuses on its own guards', () => {
+  it('8a. a book move in flight as the walk starts refuses it, with nothing written', async () => {
+    const { x } = threeAuthors();
+    /* An unconfirmed book is mid-move: the mover is parked on the book lock after it counted itself in flight. */
+    const mover = seed('Au1', 'S', 'M', 'mover-book', false);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const parked = bookLock.withBookLock('mover-book', () => gate);
+    const moving = bookOp.withBookOp('mover-book', (b) =>
+      bookOp.moveBookFolder(b, at('Au1', 'S', 'M2'), (f) => f),
+    );
+    try {
+      await vi.waitFor(() => expect(bookOp.bookMoveState().inFlight).toBe(1));
+      await expect(
+        voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never),
+      ).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    } finally {
+      release();
+      await moving.catch(() => undefined);
+      await parked;
+    }
+    expect(wasWritten(x)).toBe(false);
+    expect(mover).toBeTruthy();
+  });
+
+  it('8b. a listed book folder gone when its state.json is read refuses (no epoch involved)', async () => {
+    const { x } = threeAuthors();
+    /* A raw rename (Explorer-style), just before the walk reads X: no move counter rises. */
+    onReadOf(x, 1, () => renameSync(x, `${x}-gone`), 'before');
+
+    await expect(
+      voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never),
+    ).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
+  });
+
+  it('8c. a listed folder gone during the re-list refuses', async () => {
+    const { a0, a1, k0 } = threeAuthors();
+    /* An unconfirmed book moves during the main walk, so the re-list runs; its read of the
+       first author's K is then preceded by a raw rename of the second author's K. */
+    onReadOf(join(paths.BOOKS_ROOT, a1, 'S', 'K'), 1, moveBook(`${a0}__s__k`.toLowerCase(), k0, [a0, 'S', 'K2']));
+    const vanish = join(paths.BOOKS_ROOT, a1, 'S', 'K');
+    onReadOf(vanish, 2, () => renameSync(vanish, `${vanish}-gone`), 'before');
+
+    await expect(
+      voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never),
+    ).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
+  });
+});
+
+describe('the two clone scans refuse when a move hid a book from the walk', () => {
+  it('9. hasClonedSlotAmongMatches: control answers true; a book moved into a listed folder refuses', async () => {
+    const { a0, x, k1 } = threeAuthors(2, CLONED);
+    await expect(voices.hasClonedSlotAmongMatches(VOICE_ID, undefined)).resolves.toBe(true);
+    onReadOf(k1, 1, moveBook('x-book', x, [a0, 'S', 'X']));
+    await expect(voices.hasClonedSlotAmongMatches(VOICE_ID, undefined)).rejects.toBeInstanceOf(
+      scanBlind.ScanBlindError,
+    );
+    expect(fired()).toBe(true);
+  });
+
+  it('10. findClonedVoiceIdsAmongMatches: control finds the clone; a book moved into a listed folder refuses', async () => {
+    const { a0, x, k1 } = threeAuthors(2, CLONED);
+    expect([...(await voices.findClonedVoiceIdsAmongMatches(undefined))]).toEqual([VOICE_ID]);
+    onReadOf(k1, 1, moveBook('x-book', x, [a0, 'S', 'X']));
+    await expect(voices.findClonedVoiceIdsAmongMatches(undefined)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
   });
 });

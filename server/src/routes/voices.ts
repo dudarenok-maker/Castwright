@@ -45,6 +45,7 @@ import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js
 import { BOOK_GONE, bookMoveState, withBookOp } from '../workspace/book-op-lock.js';
 import { requestFailureMessageFs, withKeyLock } from '../workspace/file-lock.js';
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
+import { newWalkTrack, refuseIfMoveHidAnyBook } from '../workspace/move-relist.js';
 import {
   ScanBlindError,
   assertBookDirStillThere,
@@ -1129,12 +1130,9 @@ export async function forEachMatchingCastCharacter(
      `mutate` is idempotent, so the file ends the same, but `updated` counts that
      book twice. */
   const seen = new Set<string>();
-  /* What the re-list may skip (#5426): a folder (resolved) whose book-op step
-     decided it, writing it or re-reading it and finding it out of scope; and the
-     bookIds a step WROTE, which stay written wherever the book moved afterwards.
-     Neither is filled from the lock-free scan, which decides nothing. */
-  const handled = new Set<string>();
-  const handledIds = new Set<string>();
+  /* What the re-list may skip (#5426): see workspace/move-relist.ts. Filled by the
+     book-op steps (and the no-bookId branch), never from the lock-free scan. */
+  const track = newWalkTrack();
   /* Strict here too (#5426): a folder that goes bad between the pre-pass and
      the walk throws instead of being skipped. */
   for (const authorName of listDirsStrict(BOOKS_ROOT)) {
@@ -1179,6 +1177,7 @@ export async function forEachMatchingCastCharacter(
              resolver, so no route can move it: it still receives the write, under
              its cast lock alone (#3711, no book-op to take). */
           updated += await writeBook(bookDir);
+          track.handled.add(resolve(bookDir));
           continue;
         }
         /* The book's write runs under ITS OWN book-op (one at a time, never
@@ -1189,7 +1188,7 @@ export async function forEachMatchingCastCharacter(
           state.bookId,
           async (b) => {
             /* Decided on the fresh state, whichever way it goes below. */
-            handled.add(resolve(b.bookDir));
+            track.handled.add(resolve(b.bookDir));
             if (seen.has(b.bookDir)) return 0;
             seen.add(b.bookDir);
             if (!b.state.castConfirmed) return 0;
@@ -1199,7 +1198,7 @@ export async function forEachMatchingCastCharacter(
                 return 0;
             }
             const written = await writeBook(b.bookDir);
-            handledIds.add(b.bookId);
+            track.handledIds.add(b.bookId);
             return written;
           },
           { hintDir: bookDir },
@@ -1208,43 +1207,13 @@ export async function forEachMatchingCastCharacter(
       }
     }
   }
-  /* A book move began during the walk. Only a folder a book-op step decided is
-     skipped (a sibling moved out of scope was skipped on its fresh state, #3711),
-     so an in-scope, confirmed folder no step wrote is blind (#5426). A written
-     book that moved on afterwards is skipped by its bookId, but never when more
-     than one folder holds that id (#3714): the write reached only one twin. */
-  if (bookMoveState().epoch !== startEpoch) {
-    const relistEpoch = bookMoveState().epoch;
-    const found: Array<{ bookDir: string; state: NonNullable<Awaited<ReturnType<typeof readStateJsonWithRecovery>>> }> = [];
-    const idHolders = new Map<string, number>();
-    for (const authorName of listDirsStrict(BOOKS_ROOT)) {
-      for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
-        for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
-          const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
-          const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
-          if (!state) {
-            if (!handled.has(resolve(bookDir))) assertBookDirStillThere(bookDir);
-            continue;
-          }
-          if (state.bookId) idHolders.set(state.bookId, (idHolders.get(state.bookId) ?? 0) + 1);
-          found.push({ bookDir, state });
-        }
-      }
-    }
-    for (const { bookDir, state } of found) {
-      if (handled.has(resolve(bookDir)) || !state.castConfirmed) continue;
-      if (state.bookId && handledIds.has(state.bookId) && idHolders.get(state.bookId) === 1) continue;
-      if (seriesFilter) {
-        if (state.isStandalone === true) continue;
-        if (state.author !== seriesFilter.author || state.series !== seriesFilter.series) continue;
-      }
-      throw new ScanBlindError(`${bookDir} was moved into the walk's blind spot`);
-    }
-    /* A second move while the re-list looked can land in a folder it had passed. */
-    if (bookMoveState().epoch !== relistEpoch) {
-      throw new ScanBlindError('a book was moved while the re-list ran');
-    }
-  }
+  /* A book move began during the walk: refuse only if it hid an in-scope, confirmed
+     book from the write (workspace/move-relist.ts). */
+  await refuseIfMoveHidAnyBook(startEpoch, track, (state) => {
+    if (!seriesFilter) return true;
+    if (state.isStandalone === true) return false;
+    return state.author === seriesFilter.author && state.series === seriesFilter.series;
+  });
   return updated;
 }
 

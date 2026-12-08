@@ -3582,15 +3582,19 @@ describe('a book folder renamed between the listing and the read fails the stric
   });
 
   /* After the walk lists the series folder, rename the book folder out from
-     under it: its state.json read then finds nothing. `fired()` is the control. */
-  async function renameBookAfterListing() {
+     under it: its state.json read then finds nothing. `fired()` is the control.
+     `nth` picks which listing of the series folder triggers it: the fan-out lists
+     it twice (its pre-pass, then the walk itself), so only the second can race
+     the walk's own state.json read. */
+  async function renameBookAfterListing(nth = 1) {
     const fs = await import('node:fs');
     const real = await vi.importActual<typeof import('node:fs')>('node:fs');
     const seriesDir = join(workspaceRoot, 'books', MOVER_AUTHOR, MOVER_SERIES);
+    let listings = 0;
     let fired = false;
     vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
       const names = real.readdirSync(p, o);
-      if (String(p) === seriesDir && !fired) {
+      if (String(p) === seriesDir && ++listings === nth) {
         fired = true;
         renameSync(moverDir, join(seriesDir, 'Moved Away'));
       }
@@ -3624,12 +3628,13 @@ describe('a book folder renamed between the listing and the read fails the stric
     }
   });
 
-  it('forEachMatchingCastCharacter (via applyOverrideToCastFiles) rejects instead of skipping the book', async () => {
+  it('forEachMatchingCastCharacter, called directly, rejects instead of skipping the renamed book', async () => {
     const { ScanBlindError } = await import('../workspace/scan-blind.js');
-    const { undo, fired } = await renameBookAfterListing();
+    const { forEachMatchingCastCharacter } = await import('./voices.js');
+    const { undo, fired } = await renameBookAfterListing(2);
     try {
       await expect(
-        applyOverrideToCastFiles(PROBE_VOICE_ID, { engine: 'coqui', name: 'other' }),
+        forEachMatchingCastCharacter(PROBE_VOICE_ID, undefined, (c) => ({ ...c })),
       ).rejects.toBeInstanceOf(ScanBlindError);
       expect(fired()).toBe(true);
     } finally {
@@ -3637,7 +3642,7 @@ describe('a book folder renamed between the listing and the read fails the stric
     }
   });
 
-  it('a book move in flight as the walk starts fails it closed; a finished one does not', async () => {
+  it('a book move in flight as the two clone scans start fails them closed; a finished one does not', async () => {
     const { ScanBlindError } = await import('../workspace/scan-blind.js');
     const lock = await import('../workspace/book-op-lock.js');
     const { withBookLock } = await import('../workspace/book-lock.js');
