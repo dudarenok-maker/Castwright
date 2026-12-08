@@ -2945,6 +2945,8 @@ qwenVoiceRouter.post(
         });
         if (carried) body.previewVoiceId = carried;
       } catch (e) {
+        /* #5426 — the separation's scan could not list a library folder: a retryable 409. */
+        if (refuseIfScanBlind(e, res)) return;
         if (e instanceof RetryableForkError) return res.status(500).json({ error: requestFailureMessageFs(e, e.message) });
         if (e instanceof CharacterGoneError) return res.status(404).json({ error: e.message });
         throw e;

@@ -39,6 +39,7 @@ import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { dropStaleVariants } from './variant-base-rev.js';
+import { ScanBlindError } from './scan-blind.js';
 
 interface CastRow {
   id: string;
@@ -138,11 +139,14 @@ interface OtherBook {
    library. A book whose cast.json OR state.json cannot be read is not in `books`
    (without its bookId no link can be matched to it) and is reported in
    `unreadableDirs` so each caller decides what not knowing means. #5426 — a
-   library folder it cannot list is reported the same way (in `unreadableDirs`,
-   and in `unreadable` as `known: false` with no rows): the books inside it are
-   unknown, so a caller that separates on not knowing separates. */
+   library folder it cannot list hides every book inside it. With `failClosed` (the
+   voice scan, whose result decides a separation, a link or a clone gate) that
+   throws `ScanBlindError`, so the route answers the owner's retryable 409
+   `scan_blind`; without it (the read-only share planner) the folder is reported in
+   `unreadableDirs` and in `unreadable` as `known: false` with no rows. */
 async function loadOtherBooks(
   selfDir: string,
+  failClosed = false,
 ): Promise<{ books: OtherBook[]; unreadableDirs: string[]; unreadable: UnreadableBook[] }> {
   const out: OtherBook[] = [];
   const unreadableDirs: string[] = [];
@@ -151,6 +155,7 @@ async function loadOtherBooks(
   const listOrRecord = (folder: string): string[] | null => {
     const names = listDirsOrNull(folder);
     if (names === null) {
+      if (failClosed) throw new ScanBlindError(`cannot list ${folder}`);
       unreadableDirs.push(resolve(folder));
       unreadable.push({ dir: resolve(folder), known: false });
     }
@@ -320,7 +325,7 @@ export async function scanVoiceHolders(
   fromBookId?: string,
 ): Promise<VoiceScan> {
   const selfDir = resolve(bookDir);
-  const { books, unreadableDirs, unreadable } = await loadOtherBooks(selfDir);
+  const { books, unreadableDirs, unreadable } = await loadOtherBooks(selfDir, true);
   const declined = new Set([...(character.declinedVoiceFrom ?? []), ...(fromBookId ? [fromBookId] : [])]);
   const followers = await chainFollowers(selfDir, character, holds, books, declined);
   /* F1 (owner decision: refuse while unreadable) — every link is series-scoped

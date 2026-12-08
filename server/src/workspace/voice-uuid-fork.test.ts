@@ -43,6 +43,7 @@ let holdsLegacyKey: Mod['holdsLegacyKey'];
 let voiceHeldBy: Mod['voiceHeldBy'];
 let namedQwenVoices: Mod['namedQwenVoices'];
 let legacyKeyHolderBookIds: Mod['legacyKeyHolderBookIds'];
+let ScanBlindError: typeof import('./scan-blind.js').ScanBlindError;
 
 const U = 'uuid-shared';
 const ONE_ID = 'book-one-id';
@@ -82,6 +83,7 @@ beforeAll(async () => {
     namedQwenVoices,
     legacyKeyHolderBookIds,
   } = await import('./voice-uuid-fork.js'));
+  ({ ScanBlindError } = await import('./scan-blind.js'));
 });
 afterAll(() => {
   delete process.env.WORKSPACE_DIR;
@@ -196,12 +198,13 @@ describe('scanVoiceHolders (#3992)', () => {
   });
 
   /* #5426 — a library folder the scan cannot list hides the books inside it, so
-     it is reported like an unreadable book and a decline separates (copies). */
+     the scan fails closed (ScanBlindError, the routes' retryable 409) rather than
+     report it and let a decline separate. */
   describe.each([
     ['an author folder', () => join(root, 'books', 'Other Author')],
     ['a series folder', () => join(root, 'books', 'Author', 'Other Series')],
-  ])('%s it cannot list is reported as unreadable', (_label, folderOf) => {
-    it('scan reports it, unreadableMayHold is set and a decline separates; after undo it is gone', async () => {
+  ])('%s it cannot list makes the scan refuse', (_label, folderOf) => {
+    it('scan throws ScanBlindError (path-free message, folder in detail); after undo it scans again', async () => {
       reset();
       book('One', ONE_ID, [{ id: 'c', voiceUuid: 'uuid-own' }]);
       const two = book('Two', TWO_ID, [{ id: 'c', voiceUuid: U }]);
@@ -213,11 +216,11 @@ describe('scanVoiceHolders (#3992)', () => {
       expect(onDecline({ voiceUuid: U }, clean, ONE_ID)).toBe(false);
       const fault = await failListingOf(folder);
       try {
-        const s = await scan(two, { id: 'c' }, holdsUuid(U));
+        const err = await scan(two, { id: 'c' }, holdsUuid(U)).catch((e: unknown) => e);
         expect(fault.fired()).toBe(true);
-        expect(s.unreadableDirs).toContain(resolve(folder));
-        expect(s.unreadableMayHold).toBe(true);
-        expect(onDecline({ voiceUuid: U }, s, ONE_ID)).toBe(true);
+        expect(err).toBeInstanceOf(ScanBlindError);
+        expect((err as Error).message).not.toContain(folder);
+        expect((err as InstanceType<typeof ScanBlindError>).detail).toContain(folder);
       } finally {
         fault.undo();
       }
