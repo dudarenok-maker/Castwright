@@ -46,6 +46,7 @@ import type { SentenceOutput } from '../handoff/schemas.js';
 import type { BookStateJson } from '../workspace/scan.js';
 import { readJson } from '../workspace/state-io.js';
 import { manuscriptEditsJsonPath } from '../workspace/paths.js';
+import { sentencesOf } from '../workspace/hints-proof-io.js';
 import {
   ANALYSIS_CACHE_VERSION,
   clearAnalysisCache,
@@ -126,7 +127,7 @@ export async function rebuildCacheFromEdits(
 ): Promise<void> {
   const mode = opts.mode ?? 'overlay';
   const edits = await readJson<EditsFile>(editsPath);
-  const sentences = edits?.sentences ?? [];
+  const sentences = sentencesOf(edits) as SentenceOutput[];
   if (sentences.length === 0 && mode === 'replace') {
     if (opts.remap) {
       // #3506 — no takes to rebuild, but the prior cache may hold chapter-keyed
@@ -221,7 +222,7 @@ export async function refreshCacheFromEdits(
   return 'rebuilt';
 }
 
-/** `refreshCacheFromEdits` over a book's saved edits, but only when they carry sentences: with none
+/** `refreshCacheFromEdits` over a book's saved edits, but only when they carry sentence objects: with none
     the overlay would drop every cached take (generation and the subset job both guard this way). */
 export async function refreshCacheFromSavedEdits(
   state: Pick<BookStateJson, 'manuscriptId' | 'sentencesPredateChapters'>,
@@ -230,6 +231,6 @@ export async function refreshCacheFromSavedEdits(
 ): Promise<'rebuilt' | 'cleared' | 'skipped' | 'no-edits'> {
   const editsPath = manuscriptEditsJsonPath(bookDir);
   const saved = await readJson<EditsFile>(editsPath).catch(() => null);
-  if (!Array.isArray(saved?.sentences) || saved.sentences.length === 0) return 'no-edits';
+  if (sentencesOf(saved).length === 0) return 'no-edits';
   return refreshCacheFromEdits(state, editsPath, opts);
 }
