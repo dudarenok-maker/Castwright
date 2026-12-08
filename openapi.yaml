@@ -972,8 +972,8 @@ paths:
             Body `{ error: <curated sentence>, code: book_busy }`. When a render
             registers after the stream opened, it arrives instead as a terminal SSE
             `error` event with `code: book_busy` and the sentence in `message`. So does a
-            live "Design full cast" run or single drawer voice design that appears
-            after the stream opened (#5154: a folder rename landing during the start's
+            live "Design full cast" run or single voice design (drawer or REST
+            `design-voice`, #5182) that appears after the stream opened (#5154: a folder rename landing during the start's
             awaits moves the book under a live design); there `message` is the
             `design_in_progress` sentence, not a render sentence, so read `message`
             rather than assuming a render. Nothing was registered; the next start meets the
@@ -984,7 +984,10 @@ paths:
             `rejoin-miss` event and ends, and the client's next POST is a plain start.
             Wait for the render to finish, then try again.
             `design_in_progress` (#5001): a start is refused while a "Design full cast" run or a single
-            voice design from the drawer (`design-voice/stream`) is live for the book (body `{ error: <curated sentence>, code: design_in_progress }`; as a 409 it is never
+            voice design is live for the book. Both single-design routes count themselves into that
+            state for their whole run: the drawer (`design-voice/stream`) and the REST
+            `POST /api/books/{bookId}/cast/{characterId}/design-voice` (#5182); it is a count of live
+            single designs and clears when the last one ends (body `{ error: <curated sentence>, code: design_in_progress }`; as a 409 it is never
             an SSE event: a live design that appears after the stream opened ends the stream
             as a `book_busy` error event, above).
           content:
@@ -1086,15 +1089,18 @@ paths:
             splice remix or a dry-run scan), or a voice design is live on it, so the run was not started (body `{ error: <curated sentence>,
             code: book_busy }`; arrives as a terminal SSE `error` event with
             `code: book_busy` and the sentence in `message` when the render registered
-            after the stream opened, or when a "Design full cast" run or single drawer
-            voice design is live on the book after the stream opened (a folder rename
+            after the stream opened, or when a "Design full cast" run or single voice
+            design (drawer or REST `design-voice`, #5182) is live on the book after the stream opened (a folder rename
             during the start's awaits; `message` is then the `design_in_progress`
             sentence, so read `message` rather than assuming a render)). A request that
             joined a running subset analysis whose run ended while it awaited starts
             nothing (#5154; changes #3004's fall-through for this case only): the stream
             gets a `rejoin-miss` event and ends, and the next POST is a plain start.
             Nothing was written. `design_in_progress` (#5001): a start is
-            refused while a "Design full cast" run or a single voice design from the drawer (`design-voice/stream`) is live for the book
+            refused while a "Design full cast" run or a single voice design is live for the book; both
+            single-design routes count themselves into that state for their whole run, the drawer
+            (`design-voice/stream`) and the REST `POST /api/books/{bookId}/cast/{characterId}/design-voice`
+            (#5182), as a count of live single designs that clears when the last one ends
             (body `{ error: <curated sentence>, code: design_in_progress }`; as a 409 never an SSE event: a design that goes live after the stream opened ends it as a `book_busy` error event, above).
           content:
             application/json:
@@ -2133,10 +2139,12 @@ paths:
         '409':
           description: |
             Start path only: analysis is running for this book (re-analysis
-            rewrites the cast), OR a single-character design already owns the
-            book's shared `designBusy` registry (mirrors `POST .../design-
-            voice/stream`'s own 409 for the reverse case — the two design
-            surfaces are mutually exclusive).
+            rewrites the cast), OR a single-character design is live in the
+            book's shared `designBusy` registry. Both single-design routes count
+            themselves into it for their whole run: the drawer
+            (`design-voice/stream`) and the REST `POST .../design-voice`
+            (#5182). Mirrors those routes' own 409 for the reverse case — bulk
+            and single designs are mutually exclusive.
           content:
             application/json:
               schema:
@@ -2195,6 +2203,12 @@ paths:
         the shared `designBusy` registry (both 409 while the other runs), and
         also refused with a 409 while an analysis (main or subset) is running
         for the book (#5181).
+        Both single-design routes, this drawer stream and the REST
+        `POST .../design-voice`, count themselves into that registry as live
+        single designs for their whole run (#5182), so a bulk start and an
+        analysis start 409 while any of them runs. Single designs do not
+        refuse each other: they queue behind each other on the per-book
+        design lock. Only one drawer design runs per book at a time.
         `preview: false` (first design) persists the result exactly as the
         bulk job does, the instant it completes; `preview: true` (redesign)
         stages a `-preview` sibling and emits `preview_ready` WITHOUT
@@ -2237,8 +2251,10 @@ paths:
           description: Book or character not found
         '409':
           description: |
-            A design (bulk or single) is already in progress for this book
-            (`code` absent), OR — fs-38 Wave 3c — this character already
+            A "Design full cast" run or another drawer design is already in
+            progress for this book (`code` absent; a live REST `design-voice`
+            design does not refuse it, the two queue on the design lock,
+            #5182), OR — fs-38 Wave 3c — this character already
             carries a cloned voice on another engine and a non-preview design
             would silently retarget it off that clone (`code:
             'clone_protected'`). The clone-protected refusal happens before
@@ -2270,8 +2286,13 @@ paths:
         `cast.json`; `emotion` designs a variant slot instead; `preview: true`
         stages a `-preview` sibling for the A/B compare. Refused with a 409
         while an analysis (main or subset) is running for the book, the same
-        refusal as the drawer stream (#5181); a script review does not refuse
-        it.
+        refusal as the drawer stream (#5181, #5182); a script review does not
+        refuse it. It counts itself as one live single design in the book's
+        shared `designBusy` registry for its whole run, released on every exit
+        (#5182), so a "Design full cast" start and an analysis start (main or
+        subset) are refused with their 409 while it runs. It is not refused
+        by another single design (drawer or REST): single designs queue
+        behind each other on the per-book design lock.
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: characterId, required: true, schema: { type: string } }
@@ -2301,8 +2322,8 @@ paths:
         '409':
           description: |
             An analysis (main or subset) is running for the book (`code`
-            absent; #5181), a design (bulk or single) is in progress (`code`
-            absent), the book has no cast on disk yet (`code` absent), the
+            absent; #5181), a "Design full cast" run is in progress (`code`
+            absent; a live single design does not refuse it, #5182), the book has no cast on disk yet (`code` absent), the
             book's language is unset (`code: language_unset`), the character's
             base voice is cloned in the series (`code: clone_protected`), the
             GPU is busy (`code: gpu_busy`), or (#5426) a library folder could not

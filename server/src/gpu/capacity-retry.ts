@@ -41,7 +41,7 @@ import {
 } from './active-generation-gate.js';
 import { getKnob } from '../config/registry.js';
 import { configValue, resolveKnob } from '../config/resolver.js';
-import { isAnyAnalyzerRunBusy, isAnyDesignBusy } from '../tts/design-lock.js';
+import { isAnyAnalyzerRunBusy, isAnyBulkDesignBusy } from '../tts/design-lock.js';
 import { getCachedUserSettings } from '../workspace/user-settings.js';
 
 /* Bounded poll for the no-capacity retry loop. GPU_CAPACITY_POLL_MS is the
@@ -253,7 +253,7 @@ export function __resetForeignCooldownForTest(): void {
    script review (isAnyAnalyzerRunBusy — what keepAliveFor pins Ollama on between calls), or a bulk
    voice-design job (cast-design persona generation runs the analyzer LLM under the design-busy mark). */
 function defaultIsAnalyzerJobBusy(): boolean {
-  return isAnyAnalyzerRunBusy() || isAnyDesignBusy();
+  return isAnyAnalyzerRunBusy() || isAnyBulkDesignBusy();
 }
 
 /* The "Expected analyzer GPU" setting (`analyzer.ollama.expectedDevice`, a bare index like "0")
@@ -286,7 +286,8 @@ export interface CapacityRetryOpts {
   now?: () => number;
   /** #4995 — injected "is an analysis JOB running" check (whole-job state, NOT the per-call
       in-flight counter, which reads idle between two chunk calls of a live analysis). Defaults to
-      `isAnyAnalyzerRunBusy() || isAnyDesignBusy()` (analysis, script review, bulk voice design). */
+      `isAnyAnalyzerRunBusy() || isAnyBulkDesignBusy()` (analysis, script review, bulk voice design;
+      a single design never calls the analyzer, so it does not count). */
   isAnalysisJobBusy?: () => boolean;
   /** #4995 — injected Ollama residency read; defaults to `readOllamaResidency`. */
   readOllamaResidency?: () => Promise<{ totalVramMb: number }>;

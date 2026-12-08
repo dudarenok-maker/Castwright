@@ -33,7 +33,7 @@ import {
   effectiveAudioModelKey,
   type AudioEngineBreakdown,
 } from '../audio/engine-breakdown.js';
-import { getManuscript, putManuscript } from '../store/manuscripts.js';
+import { getManuscript, putManuscript, removeManuscript } from '../store/manuscripts.js';
 import { formatDuration } from '../audio/format-duration.js';
 import { readEmbeddings, type EmbeddingRow } from '../audio/render-integrity/embeddings-io.js';
 import {
@@ -3708,7 +3708,9 @@ async function excludeDroppedChapter(handle: AnyBookHandle, dropped: DropTakeJou
   });
   /* The exclude route's `propagate()`: analysis reads `chapterHints[].excluded` from the live
      record, and a restructure builds its hints from it, so the record follows the write.
-     Replaced, never mutated in place (only `putManuscript` moves the version, #3703). */
+     Replaced, never mutated in place (only `putManuscript` and `removeManuscript` move the
+     version, #3703). A cold record is evicted instead, so a hydrate that read state.json
+     before this write re-reads rather than caching the old `excluded` (#5439). */
   const w = written as { manuscriptId?: string; chapterId: number } | null;
   const rec = w?.manuscriptId ? getManuscript(w.manuscriptId) : undefined;
   if (w && rec) {
@@ -3716,6 +3718,8 @@ async function excludeDroppedChapter(handle: AnyBookHandle, dropped: DropTakeJou
       ...rec,
       chapterHints: rec.chapterHints.map((h) => (h.id === w.chapterId ? { ...h, excluded: true } : h)),
     });
+  } else if (w?.manuscriptId) {
+    removeManuscript(w.manuscriptId);
   }
 }
 

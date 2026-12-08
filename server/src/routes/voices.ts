@@ -42,7 +42,7 @@ import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
-import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
+import { BOOK_GONE, bookMoveState, withBookOp } from '../workspace/book-op-lock.js';
 import { requestFailureMessageFs, withKeyLock } from '../workspace/file-lock.js';
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
 import { ScanBlindError, listDirsStrict, refuseIfScanBlind } from '../workspace/scan-blind.js';
@@ -236,14 +236,21 @@ async function loadVoicesMeta(): Promise<VoicesMetaJson> {
    included, below the library root), a cast.json that cannot be read, or a
    listed book folder that is gone by the time it is read all count as owning
    the id. Only a cast file missing inside a book folder that still exists is
-   a genuine "no cast". Known gap: a book moved into a folder the walk has
-   already passed (or never listed) mid-scan is not seen.
+   a genuine "no cast". Each directory level is listed once, so a book moved
+   mid-scan into a folder the walk has already passed (or never listed) would
+   not be seen: the scan therefore also fails closed when a book move
+   (moveBookFolder, the only in-app mover) is in flight as it starts, or when
+   one began while it walked (bookMoveState's epoch changed, #5425). Residual
+   gap: a folder moved outside the server (Explorer, a sync client) during the
+   scan raises no epoch and is still not detected.
    `ScanBlindError` and `listDirsStrict` live in ../workspace/scan-blind.ts
    (#5426). The error's message is deliberately fixed and path-free (it can
    reach HTTP bodies and SSE events on other callers); the folder it could not
    see is on `.detail`, which the log line below prints. */
 async function anyCastOwnsBareVoiceId(bare: string): Promise<boolean> {
   try {
+    const before = bookMoveState();
+    if (before.inFlight > 0) throw new ScanBlindError('a book move is in flight');
     for (const authorName of listDirsStrict(BOOKS_ROOT)) {
       for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
         for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
@@ -257,6 +264,7 @@ async function anyCastOwnsBareVoiceId(bare: string): Promise<boolean> {
         }
       }
     }
+    if (bookMoveState().epoch !== before.epoch) throw new ScanBlindError('a book was moved during the scan');
     return false;
   } catch (e) {
     console.error('[voices] unpin keeping bare id: ownership scan could not see every cast', e);
