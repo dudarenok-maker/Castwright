@@ -33,9 +33,12 @@ import 'package:castwright/src/domain/sync_manifest.dart';
 // another book. Drives the real download path (SyncController.downloadBook) and
 // CompanionRuntime.enforceStorageCap against a real DriftLocalLibrary.
 
-class _NoopProgressApi implements ListenProgressApi {
+class _ProgressApi implements ListenProgressApi {
+  /// What the server answers per book; unset books have no remote point.
+  final Map<String, RemoteProgress> remote = {};
   @override
-  Future<RemoteProgress?> getListenProgress(String bookId) async => null;
+  Future<RemoteProgress?> getListenProgress(String bookId) async =>
+      remote[bookId];
   @override
   Future<void> putListenProgress(String bookId,
       {required int chapterId,
@@ -148,6 +151,8 @@ void main() {
   late InMemoryFileStore fs;
   late DriftLocalLibrary lib;
   late CompanionRuntime runtime;
+  late _Manifest manifest;
+  late _ProgressApi progressApi;
 
   setUp(() {
     engine = _Engine();
@@ -160,11 +165,13 @@ void main() {
       caPem: 'pem',
     );
     final api = ApiClient(connection, send: demoHttpSend(offline: true));
+    manifest = _Manifest({
+      for (final b in ['A', 'B', 'C']) b: _detail(b),
+      'D': _detail('D', chapters: 1, durationSec: 120),
+    });
+    progressApi = _ProgressApi();
     final sync = SyncController(
-      manifestApi: _Manifest({
-        for (final b in ['A', 'B', 'C']) b: _detail(b),
-        'D': _detail('D', chapters: 1, durationSec: 120),
-      }),
+      manifestApi: manifest,
       localLibrary: lib,
       chapterDownloader: ChapterDownloader(
         (url, headers) async =>
@@ -175,16 +182,17 @@ void main() {
       urlResolver: (p) => Uri.parse('https://s$p'),
       peaksFetcher: (b, c) async => const [],
     );
+    final player = PlayerController(
+      audioEngine: engine,
+      playbackStore: lib,
+      playlistLoader: (b) async => sync.playlistFor(b),
+      clock: () => DateTime.fromMillisecondsSinceEpoch(0),
+    );
     runtime = CompanionRuntime.forDemo(
       api: api,
       library: lib,
       sync: sync,
-      player: PlayerController(
-        audioEngine: engine,
-        playbackStore: lib,
-        playlistLoader: (b) async => sync.playlistFor(b),
-        clock: () => DateTime.fromMillisecondsSinceEpoch(0),
-      ),
+      player: player,
       thumbnails: ThumbnailCache(
         fs: fs,
         store: lib,
@@ -195,9 +203,10 @@ void main() {
       settings: AppSettings.defaults
           .copyWith(autoDeleteFinished: true, keepRecentBooks: 1),
       resumeSync: ResumeSyncService(
-        progressApi: _NoopProgressApi(),
+        progressApi: progressApi,
         playbackStore: lib,
         chapterIdResolver: (b, u) async => null,
+        onPulled: player.applyPulledResume,
       ),
       sleepTimer: SleepTimer(onExpire: () {}),
     );
@@ -986,8 +995,8 @@ void main() {
       await tester.tap(find.byKey(const Key('player-progress')));
       await settleShell(tester);
       expect(runtime.player.currentBookId, 'D');
-      // The slider was drawn on A's 60 s; the middle of it is the middle of D's
-      // 120 s (not 30 s, and not left at 0).
+      // The slider is drawn on D's 120 s (the shown book's, not A's 60 s); its
+      // middle is 60 s (not 30 s, and not left at 0).
       expect(runtime.player.duration, const Duration(seconds: 120));
       expect(engine.position.inMilliseconds, closeTo(60000, 1000));
     });
@@ -1023,6 +1032,94 @@ void main() {
       expect(runtime.player.currentBookId, 'D');
       expect(engine.position.inMilliseconds, inInclusiveRange(95000, 112000));
       expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+    });
+
+    // Review pass 4 (#5393): a scrub acts on the chapter the pane drew. D has
+    // three chapters, finished, with its local point at D-u1 @30 s; the car's A
+    // is paused. A pull that moves D's point under the pane must neither move D
+    // to a chapter the pane never showed nor un-finish it.
+    group('#5393 crossed-pane scrub when the saved point of the shown book changes', () {
+      Future<void> crossedFinishedD(WidgetTester tester) async {
+        manifest.details['D'] = _detail('D', chapters: 3, durationSec: 120);
+        final subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+        addTearDown(() async {
+          for (final s in subs) {
+            await s.cancel();
+          }
+        });
+        await crossedPane(tester, resumeMs: 30000); // D-u1 @30 s of 120 s
+        await tester.runAsync(() => lib.markBookFinished('D'));
+        await tester.runAsync(() => runtime.player.pause()); // the car's A
+        expect(runtime.player.currentBookId, 'A');
+        engine.emitPosition(const Duration(seconds: 6));
+        await tester.pump();
+      }
+
+      // The server's newer point for D, as a pull would store it.
+      void serverPoint(String uuid, int id, double sec) =>
+          progressApi.remote['D'] = RemoteProgress(
+              chapterUuid: uuid,
+              chapterId: id,
+              currentSec: sec,
+              updatedAt: '2026-12-08T11:00:00Z');
+
+      Future<void> dragThumb(WidgetTester tester) async {
+        final slider =
+            tester.widget<Slider>(find.byKey(const Key('player-progress')));
+        final rect = tester.getRect(find.byKey(const Key('player-progress')));
+        final thumbX =
+            rect.left + 24 + (rect.width - 48) * (slider.value / slider.max);
+        await tester.dragFrom(
+            Offset(thumbX, rect.center.dy), const Offset(20, 0));
+        await settleShell(tester);
+      }
+
+      testWidgets('S0: with no pull a small drag lands near the drawn point on the drawn chapter',
+          (tester) async {
+        await crossedFinishedD(tester);
+        expect(tester.widget<Text>(find.byKey(const Key('player-position'))).data,
+            '00:30');
+        await dragThumb(tester);
+        expect(runtime.player.currentBookId, 'D');
+        expect(runtime.player.currentChapterUuid, 'D-u1');
+        // 34 s of D-u1 is before the finish window, so the seek releases D (the
+        // seek rule); S1 and S2 are the ones where D must stay finished.
+        expect(engine.position.inMilliseconds, inInclusiveRange(25000, 45000));
+      });
+
+      testWidgets('S1: the activation pull moved D on, so the drag is dropped and D keeps its real place and stays finished',
+          (tester) async {
+        await crossedFinishedD(tester);
+        serverPoint('D-u3', 3, 115); // pulled by the activation's syncBook
+        await dragThumb(tester);
+        expect(runtime.player.currentBookId, 'D');
+        expect(runtime.player.currentChapterUuid, 'D-u3');
+        expect(engine.position.inMilliseconds, closeTo(115000, 1000));
+        final saved = await tester.runAsync(() => lib.loadPlayback('D'));
+        expect(saved!.chapterUuid, 'D-u3');
+        expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      });
+
+      testWidgets('S2: a pull that writes D while the pane is crossed redraws it, and a drag lands on the real place and keeps D finished',
+          (tester) async {
+        await crossedFinishedD(tester);
+        serverPoint('D-u3', 3, 100); // what syncAll's pull writes
+        await tester.runAsync(() => runtime.resumeSync.syncBook('D'));
+        await settleShell(tester);
+        expect(runtime.player.currentBookId, 'A'); // nothing activated D
+        expect(tester.widget<Text>(find.byKey(const Key('player-position'))).data,
+            '01:40');
+        expect(
+            tester
+                .widget<Text>(find.byKey(const Key('player-current-chapter')))
+                .data,
+            contains('ch3'));
+        await dragThumb(tester);
+        expect(runtime.player.currentBookId, 'D');
+        expect(runtime.player.currentChapterUuid, 'D-u3');
+        expect(engine.position.inMilliseconds, inInclusiveRange(95000, 112000));
+        expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      });
     });
 
     testWidgets('#5393 transport T3: a skip in the crossed pane skips the shown book',

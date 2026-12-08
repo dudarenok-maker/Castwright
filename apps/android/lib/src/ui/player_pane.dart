@@ -190,6 +190,13 @@ class _PlayerPaneState extends State<PlayerPane> {
           if (_crossed) _loadShownPoint().then((_) => _ensureCurrentPeaks());
         }
       }));
+      // A pull writes the shown book's row while the player holds another
+      // book, which emits nothing above; re-read it so the drawn point is real.
+      _subs.add(rt.library.playbackSaved.listen((id) {
+        if (mounted && id == bookId && _crossed) {
+          _loadShownPoint().then((_) => _ensureCurrentPeaks());
+        }
+      }));
       // A chapter that cannot play until it is downloaded (#4991).
       _subs.add(rt.player.needsDownloadStream.listen((_) {
         if (!mounted) return;
@@ -282,7 +289,12 @@ class _PlayerPaneState extends State<PlayerPane> {
   Future<void> _seekFraction(double f, int maxMs) async {
     final player = widget.runtime!.player;
     final ms = (f * maxMs).round();
+    final drawn = _drawnChapterUuid(player);
     await _activateShownBook();
+    // The activation's own pull can load another chapter than the drawn one;
+    // the seek no longer means anything there, so leave the book at its real
+    // place and let the pane redraw it.
+    if (player.currentChapterUuid != drawn) return;
     await player.seekTo(Duration(milliseconds: ms));
   }
 
