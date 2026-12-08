@@ -340,3 +340,84 @@ describe('the two clone scans refuse when a move hid a book from the walk', () =
     expect(fired()).toBe(true);
   });
 });
+
+/* PR #5487 review pass 3. */
+async function writtenOrRefused(): Promise<'written' | 'refused'> {
+  try {
+    await voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never);
+    return 'written';
+  } catch (e) {
+    expect(e).toBeInstanceOf(scanBlind.ScanBlindError);
+    return 'refused';
+  }
+}
+
+describe('forEachMatchingCastCharacter: a folder that changed hands is not read as already handled (pass 3 A)', () => {
+  it('11a. through the step: W written, W renamed away, X renamed onto its folder before X is reached', async () => {
+    const { a0, a2 } = threeAuthors();
+    const w = seed(a0, 'S', 'W', 'w-book', true);
+    const x = seed(a2, 'S', 'X', 'xx-book', true);
+    onReadOf(x, 1, async () => {
+      await moveBook('w-book', w, [a0, 'S', 'W2'])();
+      await moveBook('xx-book', x, [a0, 'S', 'W'])();
+    });
+
+    const outcome = await writtenOrRefused();
+    expect(fired()).toBe(true);
+    if (outcome === 'written') expect(wasWritten(at(a0, 'S', 'W'))).toBe(true);
+    expect(wasWritten(at(a0, 'S', 'W2'))).toBe(true);
+  });
+
+  it('11b. through the re-list: Q written and renamed away, C (never stepped) renamed onto its folder', async () => {
+    const { a0, a2, k1 } = threeAuthors();
+    const q = seed(a0, 'S', 'Q', 'q-book', true);
+    const c = seed(a2, 'S', 'C', 'c-book', true);
+    onReadOf(k1, 1, async () => {
+      await moveBook('q-book', q, [a0, 'S', 'Q2'])();
+      await moveBook('c-book', c, [a0, 'S', 'Q'])();
+    });
+
+    const outcome = await writtenOrRefused();
+    expect(fired()).toBe(true);
+    expect(outcome).toBe('refused');
+  });
+});
+
+describe('forEachMatchingCastCharacter: a move counted before the re-list but landing during it (pass 3 B)', () => {
+  it('12. a parked second move of the hidden book lands in a folder the re-list already listed', async () => {
+    const { a0, a1, x, k0, k1 } = threeAuthors();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let parked: Promise<void> | undefined;
+    let moving: Promise<unknown> | undefined;
+    onReadOf(k1, 1, async () => {
+      await moveBook('x-book', x, [a1, 'S', 'X'])();
+      parked = bookLock.withBookLock('x-book', () => gate);
+      moving = bookOp.withBookOp(
+        'x-book',
+        (b) => bookOp.moveBookFolder(b, at(a0, 'S', 'X2'), (f) => ({ ...f, author: a0, series: 'S', title: 'X2' })),
+        { hintDir: at(a1, 'S', 'X') },
+      );
+      await vi.waitFor(() => expect(bookOp.bookMoveState().inFlight).toBe(1));
+      setTimeout(() => release(), 30);
+    });
+    /* The re-list's read of the first author's K (its series is already listed): the parked move lands. */
+    onReadOf(k0, 2, async () => {
+      release();
+      await moving?.catch(() => undefined);
+    });
+
+    try {
+      await expect(
+        voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never),
+      ).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    } finally {
+      release();
+      await moving?.catch(() => undefined);
+      await parked;
+    }
+    expect(wasWritten(at(a0, 'S', 'X2'))).toBe(false);
+  });
+});

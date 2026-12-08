@@ -156,28 +156,29 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
      and the scope (still a confirmed cast) re-checked on the fresh state, so a
      book deleted since the walk saw it is skipped; a rename queued behind this
      write lands after it. Books already written are remembered by their
-     RESOLVED folder, not their bookId: a book that moved, between the
-     lock-free scan and its step, into a folder the walk has yet to reach
-     resolves to the folder already written and is skipped there, while the
+     RESOLVED folder AND bookId (a path can change hands, pass 3 of PR #5487): a
+     book that moved, between the lock-free scan and its step, into a folder the
+     walk has yet to reach resolves to the folder already written and is skipped
+     there, while the
      twins of a duplicated bookId resolve to different folders and both get the
      write (PR #3714 review pass 1). A book that moves into a later folder AFTER
      its step is reached and cleared again -- harmless, the clear is idempotent. */
-  const seen = new Set<string>();
+  const seen = new Map<string, string>();
   const track = newWalkTrack();
   for await (const { bookDir, state } of walkConfirmedCasts(track)) {
     if (!state.bookId) {
       /* No bookId: the resolver can never match this book, so no route can move
          it -- it still gets the write, under its cast lock alone. */
       await clearBook(bookDir);
-      track.handled.add(resolve(bookDir));
+      track.handled.set(resolve(bookDir), null);
       continue;
     }
     await withBookOp(
       state.bookId,
       async (b) => {
-        track.handled.add(resolve(b.bookDir));
-        if (seen.has(b.bookDir)) return;
-        seen.add(b.bookDir);
+        track.handled.set(resolve(b.bookDir), b.bookId);
+        if (seen.get(b.bookDir) === b.bookId) return;
+        seen.set(b.bookDir, b.bookId);
         if (!b.state.castConfirmed) return;
         await clearBook(b.bookDir);
         track.handledIds.add(b.bookId);

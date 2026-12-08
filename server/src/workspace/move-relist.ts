@@ -10,14 +10,21 @@
    book moved into a folder it already passed is never reached. So when the epoch
    rose, the library is listed again and refused only if a confirmed, in-scope
    folder was left unhandled:
-     - `handled` -- folders (resolved) whose book-op step DECIDED them, writing
-       the book or re-reading its fresh state and ruling it out of scope; a book
-       with no bookId (no route can move it) is added by the walker itself;
+     - `handled` -- folder (resolved) -> the bookId whose book-op step DECIDED it
+       there (null: a book with no bookId, which no route can move and the walker
+       adds itself), by writing the book or re-reading its fresh state and ruling
+       it out of scope. A folder counts as handled only for THAT book: a path
+       changes hands when one book is renamed away and another onto it;
      - `handledIds` -- the bookIds a step WROTE, which stay written wherever the
        book moved afterwards. Never used when more than one folder holds the id
        (#3714): the write reached only one twin.
    A move that began while the re-list ran refuses too: it may have landed in a
-   folder the re-list had already listed.
+   folder the re-list had already listed. So does a move still in flight when the
+   re-list would start, so the re-list first waits (bounded) for those to land --
+   the counter's contract is the same epoch AND `inFlight` 0 at both ends. The
+   wait holds no book-op or other lock of ours (the walk has released its last
+   step), so a move can always finish; if one does not within the bound the walk
+   refuses.
 
    Imports only leaf modules (paths, the move counters, the state reader and the
    scan-blind helpers), so both walkers can depend on it without a cycle. */
@@ -30,12 +37,23 @@ import { assertBookDirStillThere, listDirsStrict, ScanBlindError } from './scan-
 import type { BookStateJson } from './scan.js';
 
 export interface WalkTrack {
-  handled: Set<string>;
+  handled: Map<string, string | null>;
   handledIds: Set<string>;
 }
 
+/* How long the re-list waits for moves counted in flight to land. Mutable for tests. */
+export const relistSettleBudget = { ms: 5000, pollMs: 10 };
+
+async function waitForMovesToSettle(): Promise<void> {
+  const deadline = Date.now() + relistSettleBudget.ms;
+  while (bookMoveState().inFlight > 0) {
+    if (Date.now() >= deadline) throw new ScanBlindError('a book move did not finish before the re-list');
+    await new Promise((r) => setTimeout(r, relistSettleBudget.pollMs));
+  }
+}
+
 export function newWalkTrack(): WalkTrack {
-  return { handled: new Set(), handledIds: new Set() };
+  return { handled: new Map(), handledIds: new Set() };
 }
 
 /* Call after the walk, with the epoch read right after `beginMoveGuard()`.
@@ -46,6 +64,7 @@ export async function refuseIfMoveHidAnyBook(
   inScope: (state: BookStateJson) => boolean,
 ): Promise<void> {
   if (bookMoveState().epoch === startEpoch) return;
+  await waitForMovesToSettle();
   const relistEpoch = bookMoveState().epoch;
   const found: Array<{ bookDir: string; state: BookStateJson }> = [];
   const idHolders = new Map<string, number>();
@@ -64,13 +83,15 @@ export async function refuseIfMoveHidAnyBook(
     }
   }
   for (const { bookDir, state } of found) {
-    if (track.handled.has(resolve(bookDir)) || !state.castConfirmed) continue;
+    const decidedAt = resolve(bookDir);
+    if (track.handled.get(decidedAt) === (state.bookId ?? null) || !state.castConfirmed) continue;
     if (state.bookId && track.handledIds.has(state.bookId) && idHolders.get(state.bookId) === 1) continue;
     if (!inScope(state)) continue;
     throw new ScanBlindError(`${bookDir} was moved into the walk's blind spot`);
   }
   /* A second move while the re-list looked can land in a folder it had passed. */
-  if (bookMoveState().epoch !== relistEpoch) {
+  const after = bookMoveState();
+  if (after.epoch !== relistEpoch || after.inFlight > 0) {
     throw new ScanBlindError('a book was moved while the re-list ran');
   }
 }

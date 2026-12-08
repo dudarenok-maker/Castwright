@@ -47,6 +47,8 @@ let paths: typeof import('./paths.js');
 let bookOp: typeof import('./book-op-lock.js');
 let usage: typeof import('./voice-library-usage.js');
 let scanBlind: typeof import('./scan-blind.js');
+let bookLock: typeof import('./book-lock.js');
+let relist: typeof import('./move-relist.js');
 
 beforeAll(async () => {
   workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-usage-move-'));
@@ -56,6 +58,8 @@ beforeAll(async () => {
   bookOp = await import('./book-op-lock.js');
   usage = await import('./voice-library-usage.js');
   scanBlind = await import('./scan-blind.js');
+  bookLock = await import('./book-lock.js');
+  relist = await import('./move-relist.js');
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -186,5 +190,127 @@ describe('scanLibraryVoiceUsage: a book moved into a folder the walk had listed 
 
     await expect(usage.scanLibraryVoiceUsage(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
     expect(fired()).toBe(true);
+  });
+});
+
+/* PR #5487 review pass 3 (A): a folder is "handled" for the BOOK decided there, so a
+   path that changes hands (one book renamed away, another renamed onto its old
+   folder) is never mistaken for the book already written. The call either
+   refuses or clears every book -- never returns with one left behind. */
+async function clearedOrRefused(): Promise<'cleared' | 'refused'> {
+  try {
+    await usage.clearLibraryVoiceReferences(UUID);
+    return 'cleared';
+  } catch (e) {
+    expect(e).toBeInstanceOf(scanBlind.ScanBlindError);
+    return 'refused';
+  }
+}
+
+describe('DELETE clearing: a folder that changed hands is not read as already handled (pass 3 A)', () => {
+  it('A1. through the step: W cleared, W renamed away, X renamed onto its folder before X is reached', async () => {
+    const t = threeBooks(false, false);
+    const w = seed(t.a0, 'S', 'W', 'w-book', true, true);
+    const x = seed(t.a2, 'S', 'X', 'x-book', true, true);
+    seed(t.a2, 'S', 'Z', 'z-book', false, false);
+    /* Right after the walk's lock-free read of X: W (already cleared) leaves, X takes its path. */
+    onRead(x, 1, async () => {
+      await moveBook('w-book', w, [t.a0, 'S', 'W2'])();
+      await moveBook('x-book', x, [t.a0, 'S', 'W'])();
+      /* The walk reads X's cast.json at its old path next (it is yielded, then stepped):
+         leave one there so X still reaches its book-op step. */
+      mkdirSync(join(x, '.audiobook'), { recursive: true });
+      writeFileSync(paths.castJsonPath(x), JSON.stringify({ characters: [{ id: 'hero', name: 'Hero' }] }));
+    });
+
+    const outcome = await clearedOrRefused();
+    expect(fired()).toBe(true);
+    if (outcome === 'cleared') expect(usesVoice(at(t.a0, 'S', 'W'))).toBe(false);
+    expect(usesVoice(at(t.a0, 'S', 'W2'))).toBe(false);
+  });
+
+  it('A2. through the re-list: B cleared and renamed away, C (never stepped) renamed onto its folder', async () => {
+    const t = threeBooks(false, false);
+    const b = seed(t.a0, 'S', 'Q', 'q-book', true, true);
+    const c = seed(t.a2, 'S', 'C', 'c-book', true, true);
+    seed(t.a2, 'S', 'Z', 'z-book', false, false);
+    /* While the second author's book is read (the third author's series is not listed yet). */
+    onRead(t.b(t.a1), 1, async () => {
+      await moveBook('q-book', b, [t.a0, 'S', 'Q2'])();
+      await moveBook('c-book', c, [t.a0, 'S', 'Q'])();
+    });
+
+    const outcome = await clearedOrRefused();
+    expect(fired()).toBe(true);
+    if (outcome === 'cleared') expect(usesVoice(at(t.a0, 'S', 'Q'))).toBe(false);
+    expect(outcome).toBe('refused');
+  });
+});
+
+describe('DELETE clearing: a move counted before the re-list but landing during it (pass 3 B)', () => {
+  it('B1. a parked second move of the hidden book lands in a folder the re-list already listed', async () => {
+    const t = hiddenBook();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let parked: Promise<void> | undefined;
+    let moving: Promise<unknown> | undefined;
+    /* While the walk reads the second author's book: X jumps into a listed folder, then
+       starts a SECOND move that counts itself and parks on X's book lock. */
+    onRead(t.b(t.a1), 1, async () => {
+      await moveBook('x-book', t.x, [t.a1, 'S', 'X'])();
+      parked = bookLock.withBookLock('x-book', () => gate);
+      moving = bookOp.withBookOp(
+        'x-book',
+        (b) => bookOp.moveBookFolder(b, at(t.a0, 'S', 'X2'), (f) => ({ ...f, author: t.a0, series: 'S', title: 'X2' })),
+        { hintDir: at(t.a1, 'S', 'X') },
+      );
+      await vi.waitFor(() => expect(bookOp.bookMoveState().inFlight).toBe(1));
+      setTimeout(() => release(), 30);
+    });
+    /* The re-list's read of the first author's book (its series is already listed): the parked move lands. */
+    onRead(t.b(t.a0), 2, async () => {
+      release();
+      await moving?.catch(() => undefined);
+    });
+
+    try {
+      await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    } finally {
+      release();
+      await moving?.catch(() => undefined);
+      await parked;
+    }
+    expect(usesVoice(at(t.a0, 'S', 'X2'))).toBe(true);
+  });
+
+  it('B2. a move that never finishes: the re-list gives up with a refusal after its bound', async () => {
+    const t = hiddenBook();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let parked: Promise<void> | undefined;
+    let moving: Promise<unknown> | undefined;
+    onRead(t.b(t.a1), 1, async () => {
+      parked = bookLock.withBookLock('y-book', () => gate);
+      moving = bookOp.withBookOp(
+        'y-book',
+        (b) => bookOp.moveBookFolder(b, at(t.a0, 'S', 'Y2'), (f) => ({ ...f, author: t.a0, series: 'S', title: 'Y2' })),
+        { hintDir: at(t.a2, 'S2', 'Y') },
+      );
+      await vi.waitFor(() => expect(bookOp.bookMoveState().inFlight).toBe(1));
+    });
+    const budget = relist.relistSettleBudget.ms;
+    relist.relistSettleBudget.ms = 60;
+    try {
+      await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    } finally {
+      relist.relistSettleBudget.ms = budget;
+      release();
+      await moving?.catch(() => undefined);
+      await parked;
+    }
   });
 });

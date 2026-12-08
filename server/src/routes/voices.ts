@@ -1120,7 +1120,8 @@ export async function forEachMatchingCastCharacter(
   const startEpoch = bookMoveState().epoch;
   assertBooksTreeListable();
   let updated = 0;
-  /* #3711 -- books already handled, by their RESOLVED folder: a sibling that
+  /* #3711 -- books already handled, by their RESOLVED folder (and the bookId decided
+     there, since a path can change hands mid-walk, PR #5487 pass 3): a sibling that
      moved, between the lock-free scan and its own step, INTO a directory the
      walk has yet to reach is written once (where it lives now) and skipped when
      the walk gets there, while the twins of a duplicated bookId resolve to
@@ -1129,7 +1130,7 @@ export async function forEachMatchingCastCharacter(
      directory AFTER its step is reached again and written a second time: every
      `mutate` is idempotent, so the file ends the same, but `updated` counts that
      book twice. */
-  const seen = new Set<string>();
+  const seen = new Map<string, string>();
   /* What the re-list may skip (#5426): see workspace/move-relist.ts. Filled by the
      book-op steps (and the no-bookId branch), never from the lock-free scan. */
   const track = newWalkTrack();
@@ -1177,7 +1178,7 @@ export async function forEachMatchingCastCharacter(
              resolver, so no route can move it: it still receives the write, under
              its cast lock alone (#3711, no book-op to take). */
           updated += await writeBook(bookDir);
-          track.handled.add(resolve(bookDir));
+          track.handled.set(resolve(bookDir), null);
           continue;
         }
         /* The book's write runs under ITS OWN book-op (one at a time, never
@@ -1188,9 +1189,9 @@ export async function forEachMatchingCastCharacter(
           state.bookId,
           async (b) => {
             /* Decided on the fresh state, whichever way it goes below. */
-            track.handled.add(resolve(b.bookDir));
-            if (seen.has(b.bookDir)) return 0;
-            seen.add(b.bookDir);
+            track.handled.set(resolve(b.bookDir), b.bookId);
+            if (seen.get(b.bookDir) === b.bookId) return 0;
+            seen.set(b.bookDir, b.bookId);
             if (!b.state.castConfirmed) return 0;
             if (seriesFilter) {
               if (b.state.isStandalone === true) return 0;
