@@ -34,6 +34,11 @@ owner: null
 5. Analysis-side signatures are `source: 'analysis'` — the generation scan never
    sees them and its match ORDER is byte-identical to the pre-split table.
 6. `failure-remediations.ts` imports nothing (the frontend bundles it directly).
+7. The analysis classifier (`classifyAnalysisFailure`) carries its own copy for
+   `disk-full` (`ANALYSIS_DISK_FULL_MESSAGE` / `ANALYSIS_DISK_FULL_REMEDIATION`)
+   and for a permanent fs fault (`ANALYSIS_PERMANENT_FS_REMEDIATION`), because
+   the `disk-full` entry in `failure-remediations.ts` is written for audio
+   generation and Help. The code is shared; the copy is not (#5438).
 
 ## Test plan
 
