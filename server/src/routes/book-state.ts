@@ -132,6 +132,7 @@ import {
   putManuscript,
   getManuscript,
   getOrHydrateManuscript,
+  removeManuscript,
   type ManuscriptRecord,
   withParseOrigin,
 } from '../store/manuscripts.js';
@@ -2441,9 +2442,16 @@ bookStateRouter.post(
         const propagate = (): void => {
           if (!state.manuscriptId) return;
           const rec = getManuscript(state.manuscriptId);
-          if (!rec) return;
-          /* Replace, never mutate in place: only `putManuscript` moves the
-             version a cold hydrate checks before it caches (#3703). */
+          /* A cold record is evicted, not skipped: the eviction moves the
+             version, so a hydrate that read state.json before this write
+             re-reads instead of caching the old `excluded` (#5439). */
+          if (!rec) {
+            removeManuscript(state.manuscriptId);
+            return;
+          }
+          /* Replace, never mutate in place: only `putManuscript` and
+             `removeManuscript` move the version a cold hydrate checks before
+             it caches (#3703). */
           putManuscript({
             ...rec,
             chapterHints: rec.chapterHints.map((h) =>

@@ -16,7 +16,12 @@ import {
   analyzerSelectionErrorEvent,
   SavedEditsUnreadableError,
   UngroundedAttributionError,
+  ANALYSIS_DISK_FULL_MESSAGE,
+  ANALYSIS_DISK_FULL_REMEDIATION,
+  ANALYSIS_PERMANENT_FS_REMEDIATION,
+  AnalysisPersistError,
 } from './failure-taxonomy.js';
+import { FS_FAILURE_REQUEST_ERROR, FS_PERMANENT_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
 import { NoCapacityError } from '../tts/tts-errors.js';
 import { DailyQuotaExhaustedError } from '../analyzer/rate-limit.js';
@@ -1780,5 +1785,123 @@ describe('classifyAnalysisError / classifyAnalysisFailure -- an fs error is clas
 
   it('a genuine quota message (no fs path) still classifies as a rate limit', () => {
     expect(classifyAnalysisError(new Error('quota exceeded')).code).toBe('analyzer-rate-limit');
+  });
+});
+
+/* #5438 -- a full disk during an analysis run keeps the shared `disk-full` code but gets copy that
+   fits an analysis (no "chapter audio", no "retry the chapter"); generation keeps its own copy. */
+describe('classifyAnalysisFailure - a full disk during an analysis run (#5438)', () => {
+  const fsEnospc = () =>
+    Object.assign(
+      new Error("ENOSPC: no space left on device, write 'C:\\Users\\x\\books\\A\\.audiobook\\manuscript-edits.json.tmp'"),
+      {
+        code: 'ENOSPC',
+        syscall: 'write',
+        path: 'C:\\Users\\x\\books\\A\\.audiobook\\manuscript-edits.json.tmp',
+      },
+    );
+  const cases: ReadonlyArray<readonly [string, () => Error]> = [
+    ['a node fs ENOSPC', fsEnospc],
+    /* A pathless FileHandle error still carries `code` and `syscall`, so it is an fs error. */
+    [
+      'a pathless fs ENOSPC (FileHandle write)',
+      () => Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC', syscall: 'write' }),
+    ],
+  ];
+
+  for (const [label, make] of cases) {
+    it(`${label} classifies as disk-full with the analysis copy`, () => {
+      const f = classifyAnalysisFailure(make(), 'Gemini (gemini-3.1-flash-lite)');
+      expect(f.code).toBe('disk-full');
+      expect(f.userMessage).toBe(ANALYSIS_DISK_FULL_MESSAGE);
+      expect(f.remediation).toBe(ANALYSIS_DISK_FULL_REMEDIATION);
+      expect(f.detail).toBeUndefined();
+    });
+
+    it(`${label}: the copy never speaks of chapter audio or retrying the chapter, and names no path`, () => {
+      const f = classifyAnalysisFailure(make(), 'Gemini (gemini-3.1-flash-lite)');
+      for (const text of [f.userMessage, f.remediation]) {
+        expect(text).not.toMatch(/chapter audio/i);
+        expect(text).not.toMatch(/retry the chapter|click retry/i);
+        expect(text).not.toMatch(/\\|\.audiobook|Users/);
+      }
+    });
+  }
+
+  /* A provider's own full disk (here an Ollama box, possibly another machine) is not the workspace
+     volume: it matches the message-only signature but is no fs error, so it must not get the
+     "workspace volume" copy. It keeps the signature's own copy, as before #5438. */
+  it('a provider body that merely says "no space left on device" does not get the workspace copy', () => {
+    const body =
+      '{"error":"llama runner process has terminated: error extracting payload: write /tmp/ollama123/runners/x: no space left on device"}';
+    const err = new AnalyzerHttpError(
+      'ollama',
+      500,
+      body,
+      'Ollama http://192.168.1.20:11434/api/chat returned 500 Internal Server Error: ' + body,
+    );
+    const f = classifyAnalysisFailure(err, 'Ollama (llama3)');
+    expect(f.userMessage).not.toBe(ANALYSIS_DISK_FULL_MESSAGE);
+    expect(f.remediation).not.toBe(ANALYSIS_DISK_FULL_REMEDIATION);
+    expect(f.code).toBe('disk-full');
+    expect(f.userMessage).toBe(FAILURE_REMEDIATIONS['disk-full'].userMessage);
+    expect(f.remediation).toBe(FAILURE_REMEDIATIONS['disk-full'].remediation);
+  });
+
+  it('control: generation (classifyFailure) still shows the generation disk-full copy', () => {
+    const g = classifyFailure(fsEnospc());
+    expect(g.code).toBe('disk-full');
+    expect(g.userMessage).toBe(FAILURE_REMEDIATIONS['disk-full'].userMessage);
+    expect(g.remediation).toBe(FAILURE_REMEDIATIONS['disk-full'].remediation);
+  });
+});
+
+/* #5438 -- a read-only or locked-down workspace (EACCES / EROFS) during an analysis run keeps the
+   permanent-fault sentence, but its "What to do" line is the analysis's permanent remediation, not
+   `unknown`'s "Click Retry on this chapter" (retrying cannot clear a permanent fault). */
+describe('classifyAnalysisFailure - a permanent fs refusal gets the permanent remediation (#5438)', () => {
+  const SECRET_PATH = 'C:\\Users\\x\\books\\A\\.audiobook\\manuscript-edits.json';
+  const fsErr = (code: string) =>
+    Object.assign(new Error(`${code}: refused, open '${SECRET_PATH}'`), {
+      code,
+      syscall: 'open',
+      path: SECRET_PATH,
+    });
+  let quiet: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    quiet.mockRestore();
+  });
+
+  it.each(['EACCES', 'EROFS'])('%s: permanent sentence, permanent remediation, no path, no detail', (code) => {
+    const f = classifyAnalysisFailure(fsErr(code), 'Gemini (gemini-3.1-flash-lite)');
+    expect(f.code).toBe('unknown');
+    expect(f.userMessage).toBe(FS_PERMANENT_FAILURE_REQUEST_ERROR);
+    expect(f.remediation).toBe(ANALYSIS_PERMANENT_FS_REMEDIATION);
+    expect(f.remediation).not.toMatch(/retry on this chapter/i);
+    expect(`${f.userMessage} ${f.remediation}`).not.toMatch(/\\|\.audiobook|Users|manuscript-edits/);
+    expect(f.detail).toBeUndefined();
+  });
+
+  it.each(['EBUSY', 'EPERM'])('control: transient %s keeps the fs sentence and unknown remediation', (code) => {
+    const f = classifyAnalysisFailure(fsErr(code), 'Gemini (gemini-3.1-flash-lite)');
+    expect(f.code).toBe('unknown');
+    expect(f.userMessage).toBe(FS_FAILURE_REQUEST_ERROR);
+    expect(f.remediation).toBe(FAILURE_REMEDIATIONS.unknown.remediation);
+  });
+
+  it('control: a plain non-fs error keeps unknown remediation', () => {
+    const f = classifyAnalysisFailure(new Error('boom'), 'Gemini (gemini-3.1-flash-lite)');
+    expect(f.code).toBe('unknown');
+    expect(f.remediation).toBe(FAILURE_REMEDIATIONS.unknown.remediation);
+  });
+
+  it('control: AnalysisPersistError keeps its permanent and transient remediations', () => {
+    const permanent = classifyAnalysisFailure(new AnalysisPersistError(fsErr('EACCES')), 'gemini');
+    const transient = classifyAnalysisFailure(new AnalysisPersistError(fsErr('EBUSY')), 'gemini');
+    expect(permanent.remediation).toBe(ANALYSIS_PERMANENT_FS_REMEDIATION);
+    expect(transient.remediation).toMatch(/^Wait a few seconds/);
   });
 });

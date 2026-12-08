@@ -213,6 +213,9 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
   /// Layout-aware selection (app-21). The freshly-keyed [PlayerPane] self-activates
   /// its book (engine + persistence + reconcile) in its own `initState`, so selection
   /// here only updates [ActiveBook] and, in single-pane/medium, pushes [PlayerScreen].
+  /// The exception is a two-pane re-tap of the shown book: no new pane mounts, so
+  /// `select` is a no-op and this awaits `activateBook` itself when the player holds
+  /// another book (#5393).
   /// A book with nothing on the phone first needs its detail (`ensureDetail`);
   /// if that throws, the book cannot open and a snackbar says so. A book with
   /// local chapters never waits on the server (ensureDetail falls back to them
@@ -256,10 +259,17 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
     if (!mounted) return;
     await releaseBookIfFinished(rt.library, rt.api, bookId);
     if (!mounted) return;
+    final reselect = _activeBook.bookId == bookId;
     _activeBook.select(bookId, title: title);
     final twoPane = libraryLayoutFor(
             windowSizeClassFor(MediaQuery.of(context).size.width)) ==
         LibraryLayout.twoPane;
+    // #5393: re-selecting the shown book is the user's tap, so it activates a
+    // book the player does not hold (select is a no-op for the same id).
+    if (twoPane && reselect && rt.player.currentBookId != bookId) {
+      await rt.activateBook(bookId, title: title);
+      if (!mounted) return;
+    }
     if (!twoPane) {
       Navigator.of(context)
           .push(MaterialPageRoute(
