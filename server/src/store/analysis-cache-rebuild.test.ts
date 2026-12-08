@@ -473,3 +473,103 @@ describe('rebuildCacheFromEdits onlyChaptersWithTakes', () => {
     expect(cache.chapters[1][0].text).toBe('edited-1');
   });
 });
+
+/* #5437 — a hand-edited `sentences` entry that is not an object is dropped, the same way
+   `sentencesOf` drops it, instead of throwing a TypeError or laying zero sentences over the cache. */
+describe('a non-object entry in the saved edits (#5437)', () => {
+  const s = (id: number, chapterId: number, text: string) => ({ id, chapterId, characterId: 'narr', text });
+  const seed = () =>
+    saveAnalysisCache(manuscriptId, { chapters: { 1: [s(1, 1, 'cached-1')], 2: [s(1, 2, 'cached-2')] } });
+  const savedEdits = (body: unknown) => {
+    const bookDir = join(tmp, 'book');
+    mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
+    writeFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), JSON.stringify(body));
+    return bookDir;
+  };
+
+  it('rebuildCacheFromEdits (overlay) skips a null entry and keeps the real one', async () => {
+    await seed();
+    writeFileSync(editsPath, JSON.stringify({ sentences: [null, s(1, 1, 'edited-1')] }));
+
+    await expect(rebuildCacheFromEdits(manuscriptId, editsPath)).resolves.toBeUndefined();
+    const cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapters[1].map((x) => x.text)).toEqual(['edited-1']);
+  });
+
+  it('rebuildCacheFromEdits (replace) treats [null] like [] and clears the cache', async () => {
+    await seed();
+    writeFileSync(editsPath, JSON.stringify({ sentences: [null] }));
+
+    await expect(rebuildCacheFromEdits(manuscriptId, editsPath, { mode: 'replace' })).resolves.toBeUndefined();
+    const cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapters).toEqual({});
+  });
+
+  it('refreshCacheFromSavedEdits returns no-edits for only non-object entries and leaves the cache byte-identical', async () => {
+    await seed();
+    const before = readFileSync(cachePath(manuscriptId));
+
+    expect(await refreshCacheFromSavedEdits({ manuscriptId }, savedEdits({ sentences: [null] }), {})).toBe('no-edits');
+    expect(readFileSync(cachePath(manuscriptId)).equals(before)).toBe(true);
+
+    expect(await refreshCacheFromSavedEdits({ manuscriptId }, savedEdits({ sentences: [null, 7, 'x'] }), {})).toBe(
+      'no-edits',
+    );
+    expect(readFileSync(cachePath(manuscriptId)).equals(before)).toBe(true);
+  });
+
+  it('refreshCacheFromEdits (overlay) over [null] or [] skips and leaves the cache byte-identical, as the Generate, re-record and QA-repair guards need', async () => {
+    await seed();
+    const before = readFileSync(cachePath(manuscriptId));
+
+    for (const body of [{ sentences: [null] }, { sentences: [null, 7, 'x'] }, { sentences: [] }]) {
+      writeFileSync(editsPath, JSON.stringify(body));
+      expect(await refreshCacheFromEdits({ manuscriptId }, editsPath, { excludedChapterIds: [] })).toBe('skipped');
+      expect(readFileSync(cachePath(manuscriptId)).equals(before)).toBe(true);
+    }
+  });
+
+  it('an entry without a numeric chapterId ([{}], [[]]) counts as no sentence in every path and keeps the cache', async () => {
+    await seed();
+    const before = readFileSync(cachePath(manuscriptId));
+
+    for (const entry of [{}, [], { chapterId: '1' }, { chapterId: null }]) {
+      const body = { sentences: [entry] };
+      expect(await refreshCacheFromSavedEdits({ manuscriptId }, savedEdits(body), {})).toBe('no-edits');
+      writeFileSync(editsPath, JSON.stringify(body));
+      expect(await refreshCacheFromEdits({ manuscriptId }, editsPath, { excludedChapterIds: [] })).toBe('skipped');
+      expect(readFileSync(cachePath(manuscriptId)).equals(before)).toBe(true);
+    }
+
+    // Beside a real sentence it is dropped, not grouped under an "undefined" chapter key.
+    writeFileSync(editsPath, JSON.stringify({ sentences: [{}, [], s(1, 1, 'edited-1')] }));
+    await rebuildCacheFromEdits(manuscriptId, editsPath);
+    expect(Object.keys((await loadAnalysisCache(manuscriptId)).chapters)).toEqual(['1']);
+  });
+
+  it('rebuildCacheFromEdits (replace) treats [{}] like [] and clears the cache', async () => {
+    await seed();
+    writeFileSync(editsPath, JSON.stringify({ sentences: [{}] }));
+    await rebuildCacheFromEdits(manuscriptId, editsPath, { mode: 'replace' });
+    expect((await loadAnalysisCache(manuscriptId)).chapters).toEqual({});
+  });
+
+  it('refreshCacheFromEdits (replace) over [null] still clears, like []', async () => {
+    await seed();
+    writeFileSync(editsPath, JSON.stringify({ sentences: [null] }));
+
+    expect(await refreshCacheFromEdits({ manuscriptId }, editsPath, { mode: 'replace' })).toBe('rebuilt');
+    expect((await loadAnalysisCache(manuscriptId)).chapters).toEqual({});
+  });
+
+  it('refreshCacheFromSavedEdits rebuilds from the object entries and applies the overlay rule', async () => {
+    await seed();
+
+    expect(
+      await refreshCacheFromSavedEdits({ manuscriptId }, savedEdits({ sentences: [null, s(1, 1, 'edited-1')] }), {}),
+    ).toBe('rebuilt');
+    const cache = await loadAnalysisCache(manuscriptId);
+    expect(cache.chapters[1].map((x) => x.text)).toEqual(['edited-1']);
+    expect(Object.hasOwn(cache.chapters, 2)).toBe(false);
+  });
+});

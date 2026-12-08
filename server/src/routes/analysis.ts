@@ -105,7 +105,7 @@ import {
   type CachePatch,
   type ChapterErrorRecord,
 } from '../store/analysis-cache.js';
-import { refreshCacheFromSavedEdits } from '../store/analysis-cache-rebuild.js';
+import { chapterSentencesOf, refreshCacheFromSavedEdits } from '../store/analysis-cache-rebuild.js';
 import { readEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
 import {
   deleteAnalysisState,
@@ -4764,7 +4764,7 @@ async function copySavedEditsIntoCache(
     });
     /* `refreshCacheFromSavedEdits` swallows its own read of the edits as "no edits": when the read
        above saw sentences and this answers `no-edits`, that read failed. */
-    if (outcome === 'no-edits' && editsRead?.kind === 'ok' && sentencesOf(editsRead.value).length > 0) {
+    if (outcome === 'no-edits' && editsRead?.kind === 'ok' && chapterSentencesOf(editsRead.value).length > 0) {
       console.error(`${logPrefix} manuscript-edits.json read failed during the overlay`);
       throw new SavedEditsUnreadableError();
     }

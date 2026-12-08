@@ -558,10 +558,10 @@ describe('POST /api/books/:bookId/cast/:characterId/design-voice', () => {
     expect(res.body.error).not.toMatch(/returned 500/);
   });
 
-  /* #5001 — the 409 names the design that is actually live. */
+  /* #5001 — the 409 names the design that is actually live. #5182 (option b): only a bulk
+     design refuses this route now; a live single design does not (see below). */
   describe.each([
     ['bulk', /"Design full cast" run is in progress/],
-    ['single', /single voice design is in progress/],
   ] as const)('409s while a %s design is live', (kind, sentence) => {
     it('answers the sentence for that kind and never reaches the sidecar', async () => {
       const { markDesignBusy, clearDesignBusy } = await import('../tts/design-lock.js');
@@ -578,6 +578,24 @@ describe('POST /api/books/:bookId/cast/:characterId/design-voice', () => {
         clearDesignBusy(bookDir);
       }
     });
+  });
+
+  /* #5182 (owner option b) — single designs queue behind each other on withDesignLock, so a live
+     single design no longer refuses this route: it proceeds to the sidecar. */
+  it('is not refused while a single design is live (proceeds to the sidecar)', async () => {
+    const { markDesignBusy, clearDesignBusy, designBusyKind } = await import('../tts/design-lock.js');
+    const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, BOOK);
+    markDesignBusy(bookDir, 'single');
+    try {
+      const res = await request(app)
+        .post(`/api/books/${bookId}/cast/maerin/design-voice`)
+        .send(designBody);
+      expect(res.status).toBe(200);
+      expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/qwen/design-voice'))).toBe(true);
+      expect(designBusyKind(bookDir)).toBe('single'); // the other design's count is left alone
+    } finally {
+      clearDesignBusy(bookDir);
+    }
   });
 
   it('404s for an unknown bookId', async () => {

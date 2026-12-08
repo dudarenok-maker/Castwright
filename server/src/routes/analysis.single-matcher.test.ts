@@ -5793,6 +5793,29 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       expect(textsOf(b, 1)).not.toContain(EDITED);
     });
 
+    it('#5197/#5437: a transient fault on the overlay refresh\'s own read of the edits refuses the run and keeps the edit', async () => {
+      const b = seed(PRIORS());
+      expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
+      await editChapter(b, 3, EDITED);
+      const actual = vi.mocked(stateIo.readJson).getMockImplementation()!;
+      let thrown = 0;
+      vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
+        if (thrown === 0 && /manuscript-edits\.json$/.test(path) && new Error().stack?.includes('refreshCacheFromEdits')) {
+          thrown += 1;
+          throw Object.assign(new Error('EBUSY: injected edits read fault'), { code: 'EBUSY', syscall: 'open' });
+        }
+        return actual(path);
+      });
+      try {
+        const events = await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER);
+        expect(thrown).toBe(1);
+        expect(done(events)).toBe(false);
+      } finally {
+        vi.mocked(stateIo.readJson).mockImplementation(actual);
+      }
+      expect(textsOf(b, 3).every((t) => t === EDITED)).toBe(true);
+    });
+
     it('#5232: Start fresh copies nothing: the old edit does not come back and every chapter is attributed', async () => {
       const b = seed(PRIORS());
       expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);

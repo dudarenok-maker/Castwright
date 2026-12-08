@@ -46,6 +46,11 @@ import {
 } from './analysis.js';
 import { EMPTY_DEDUP_CONSTRAINTS } from '../analyzer/roster-dedup.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
+import {
+  ANALYSIS_DISK_FULL_MESSAGE,
+  ANALYSIS_DISK_FULL_REMEDIATION,
+  ANALYSIS_PERMANENT_FS_REMEDIATION,
+} from './failure-taxonomy.js';
 import { FS_PERMANENT_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
 import type { Stage2CoverageVerdict } from '../analyzer/stage2-coverage.js';
 import type { CharacterOutput, SentenceOutput, Stage1ChapterOutput, Stage1Output, Stage2ChapterOutput } from '../handoff/schemas.js';
@@ -326,6 +331,17 @@ vi.mock('../workspace/state-io.js', async () => {
       ) {
         g.__analysis_test_overlay_edits_read_throws -= 1;
         throw new Error('EBUSY: resource busy or locked');
+      }
+      /* #5437 — likewise the overlay refresh's second read (`refreshCacheFromEdits`'s), the one a fault on
+         which must not read as "no sentences". */
+      if (
+        typeof g.__analysis_test_overlay_second_read_throws === 'number' &&
+        g.__analysis_test_overlay_second_read_throws > 0 &&
+        /manuscript-edits\.json$/.test(String(args[0])) &&
+        new Error().stack?.includes('refreshCacheFromEdits')
+      ) {
+        g.__analysis_test_overlay_second_read_throws -= 1;
+        throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY', syscall: 'open' });
       }
       return actual.readJson(...args);
     },
@@ -5103,7 +5119,7 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
 
   /* A book with one tiny chapter that already has a saved analysis: the prior sentence in
      the cache's chapter take AND in manuscript-edits.json, as after a successful run. */
-  async function seed(kind: 'main' | 'subset', pendingTake = false): Promise<{
+  async function seed(kind: 'main' | 'subset', pendingTake = false, editsFile?: string): Promise<{
     manuscriptId: string;
     bookDir: string;
     priorEdits: string;
@@ -5130,7 +5146,7 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
         updatedAt: new Date().toISOString(),
       }),
     );
-    const priorEdits = JSON.stringify({ sentences: sentencesOf([PRIOR_TEXT]) });
+    const priorEdits = editsFile ?? JSON.stringify({ sentences: sentencesOf([PRIOR_TEXT]) });
     writeFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), priorEdits);
     putManuscript({
       manuscriptId,
@@ -5156,8 +5172,8 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
     return { manuscriptId, bookDir, priorEdits };
   }
 
-  async function run(kind: 'main' | 'subset', takeTexts: string[], pendingTake = false) {
-    const { manuscriptId, bookDir, priorEdits } = await seed(kind, pendingTake);
+  async function run(kind: 'main' | 'subset', takeTexts: string[], pendingTake = false, editsFile?: string) {
+    const { manuscriptId, bookDir, priorEdits } = await seed(kind, pendingTake, editsFile);
     const originalRetries = process.env.STAGE2_COVERAGE_RETRIES;
     process.env.STAGE2_COVERAGE_RETRIES = '0';
     const selection: AnalyzerSelection = {
@@ -5262,6 +5278,7 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
       ['one unreadable edits read', '__analysis_test_edits_unreadable', 1],
       ['one thrown state.json read', '__analysis_test_state_read_throws', 1],
       ['one failed overlay read of the edits', '__analysis_test_overlay_edits_read_throws', 1],
+      ['one failed second overlay read of the edits', '__analysis_test_overlay_second_read_throws', 1],
     ] as const) {
       it(
         `${kind} job: ${label} at run start refuses the run and leaves manuscript-edits.json unchanged (#5197)`,
@@ -5292,6 +5309,7 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
       ['EBUSY on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: 'EBUSY' }, 'saved-edits-unreadable'],
       ['ENOSPC on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: 'ENOSPC' }, 'disk-full'],
       ['EACCES on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: 'EACCES' }, 'permanent'],
+      ['EROFS on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: 'EROFS' }, 'permanent'],
       ['a non-fs error on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: '' }, 'other'],
       ['EBUSY on the state.json read', '__analysis_test_state_read_throws', 1, 'saved-edits-unreadable'],
       ['EACCES on the state.json read', '__analysis_test_state_read_throws', 1, 'permanent', 'EACCES'],
@@ -5317,14 +5335,57 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
             }
             expect(errors[0].code).not.toBe('saved-edits-unreadable');
             expect(String(errors[0].message)).not.toMatch(/try again/i);
-            if (expected === 'disk-full') expect(errors[0].code).toBe('disk-full');
+            if (expected === 'disk-full') {
+              expect(errors[0].code).toBe('disk-full');
+              /* #5438 -- the analysis copy, not generation's "chapter audio ... retry the chapter". */
+              expect(errors[0].message).toBe(ANALYSIS_DISK_FULL_MESSAGE);
+              expect(errors[0].remediation).toBe(ANALYSIS_DISK_FULL_REMEDIATION);
+            }
             if (expected === 'permanent') {
               expect(String(errors[0].message)).toContain(FS_PERMANENT_FAILURE_REQUEST_ERROR);
+              /* #5438 -- a permanent fault's "What to do" is the analysis's permanent
+                 remediation, never `unknown`'s "Click Retry on this chapter". */
+              expect(errors[0].remediation).toBe(ANALYSIS_PERMANENT_FS_REMEDIATION);
+              expect(String(errors[0].remediation)).not.toMatch(/retry on this chapter/i);
             }
           } finally {
             delete g5197[flag];
             delete g5197.__analysis_test_state_read_code;
           }
+        },
+        60_000,
+      );
+    }
+
+    /* #5437 — a `null` entry in the saved edits' sentences no longer ends the run with a raw
+       TypeError ("Cannot read properties of null (reading 'chapterId')"): the file reads as
+       carrying the sentences it has, and the run goes on to its normal ending. */
+    for (const [label, editsFile] of [
+      ['saved edits whose only entry is null do not refuse the run', JSON.stringify({ sentences: [null] })],
+      [
+        'a null entry beside a real saved sentence does not refuse the run',
+        JSON.stringify({ sentences: [null, ...sentencesOf([PRIOR_TEXT])] }),
+      ],
+      /* An entry with no numeric `chapterId` is no sentence to the overlay, so its `no-edits` is not a
+         failed read: the run is not refused with "Try again" (a retry would never clear it). */
+      ['saved edits whose only entry is {} do not refuse the run', JSON.stringify({ sentences: [{}] })],
+      ['saved edits whose only entry is [] do not refuse the run', JSON.stringify({ sentences: [[]] })],
+      [
+        'saved edits whose only entry has a string chapterId do not refuse the run',
+        JSON.stringify({ sentences: [{ chapterId: '1', text: 'x' }] }),
+      ],
+    ] as const) {
+      it(
+        `${kind} job: ${label} (#5437)`,
+        async () => {
+          const r = await run(kind, [TINY_BODY], false, editsFile);
+          const errors = r.events.filter((e) => e.kind === 'error');
+          expect(errors.map((e) => e.message)).toEqual([]);
+          expect(r.events.some((e) => e.kind === 'error')).toBe(false);
+          expect(r.events.some((e) => e.kind === 'result')).toBe(true);
+          expect(r.cacheChapter1).toEqual([TINY_BODY]);
+          const saved = JSON.parse(r.edits ?? '{}').sentences as unknown[];
+          expect(saved.every((s) => typeof s === 'object' && s !== null)).toBe(true);
         },
         60_000,
       );
@@ -9834,6 +9895,7 @@ describe('runMainAnalyzerJob — current takes (plan 287 T5)', () => {
     delete g.__analysis_test_state_read_throws;
     delete g.__analysis_test_state_read_code;
     delete g.__analysis_test_overlay_edits_read_throws;
+    delete g.__analysis_test_overlay_second_read_throws;
     delete g.__analysis_test_overlay_write_throws;
     delete g.__analysis_test_edits_unreadable;
     delete g.__p286_save_hook;
