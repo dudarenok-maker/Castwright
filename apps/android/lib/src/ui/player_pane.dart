@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../data/companion_runtime.dart';
+import '../data/playback_store.dart' show PlaybackPoint;
 import '../data/player_controller.dart';
 import '../domain/chapter_scroll.dart';
 import '../domain/listen_progress.dart';
@@ -12,7 +13,8 @@ import '../domain/sync_manifest.dart';
 import 'waveform_bar.dart';
 
 /// Reusable player body: chapter list + cover header + transport, keyed by the
-/// active book. Self-activates its book (idempotent) and loads per-book view
+/// active book. Self-activates its book (idempotent) unless [activateOnMount]
+/// is false, and loads per-book view
 /// state in [initState]; shows an empty state when [runtime]/[bookId] is null
 /// (two-pane, no selection yet). Callers pass `key: ValueKey(bookId)`.
 class PlayerPane extends StatefulWidget {
@@ -21,11 +23,19 @@ class PlayerPane extends StatefulWidget {
     required this.runtime,
     required this.bookId,
     required this.title,
+    this.activateOnMount = true,
   });
 
   final CompanionRuntime? runtime;
   final String? bookId;
   final String title;
+
+  /// #5393: false for a pane mounted with no user selection (a layout
+  /// crossing). It then shows its book's chapters but does not activate the
+  /// book on mount: the player keeps what it holds and `markPlayed` does not
+  /// run. A later chapter tap, play, seek or skip in the pane is the user's own
+  /// and does activate it.
+  final bool activateOnMount;
 
   @override
   State<PlayerPane> createState() => _PlayerPaneState();
@@ -54,8 +64,42 @@ class _PlayerPaneState extends State<PlayerPane> {
     if (peaks.isNotEmpty && mounted) setState(() => _peaks[uuid] = peaks);
   }
 
+  /// #5393: while the player holds another book (the car's), the pane draws
+  /// the book it lists from its saved resume point, not the player's position.
+  bool get _crossed =>
+      widget.runtime!.player.currentBookId != widget.bookId;
+
+  PlaybackPoint? _shownPoint;
+
+  Future<void> _loadShownPoint() async {
+    final rt = widget.runtime;
+    final id = widget.bookId;
+    if (rt == null || id == null) return;
+    final point = await rt.library.loadPlayback(id);
+    if (mounted) setState(() => _shownPoint = point);
+  }
+
+  /// The chapter the shown book resumes in: its saved one, else the first
+  /// playable one (what `openBook` loads).
+  SyncManifestChapter? _shownChapter() {
+    final saved = _shownPoint;
+    if (saved != null) {
+      final m = _chapters.where((c) => c.uuid == saved.chapterUuid);
+      if (m.isNotEmpty) return m.first;
+    }
+    final playable = _chapters.where((c) => c.hasAudio);
+    if (playable.isNotEmpty) return playable.first;
+    return _chapters.isEmpty ? null : _chapters.first;
+  }
+
+  /// The uuid of the chapter the transport draws.
+  String? _drawnChapterUuid(PlayerController player) =>
+      _crossed ? _shownChapter()?.uuid : player.currentChapterUuid;
+
   void _ensureCurrentPeaks() {
-    final uuid = widget.runtime?.player.currentChapterUuid;
+    final uuid = widget.runtime == null
+        ? null
+        : _drawnChapterUuid(widget.runtime!.player);
     if (uuid == null) return;
     final ch = _chapters.where((c) => c.uuid == uuid);
     if (ch.isNotEmpty) _ensurePeaks(uuid, ch.first.id);
@@ -98,8 +142,10 @@ class _PlayerPaneState extends State<PlayerPane> {
       // owns ensureDetail/pull-resume/markPlayed/openBook-or-switchBook.
       // A pane also mounts with no user action (rotating or unfolding across
       // the two-pane breakpoint), so the loaded book is left alone here: its
-      // release is the library's selection (#5110).
-      if (rt.player.currentBookId != bookId) {
+      // release is the library's selection (#5110). A non-activating mount
+      // (#5393, activateOnMount false) skips it too: the player keeps what it
+      // holds and markPlayed does not run.
+      if (widget.activateOnMount && rt.player.currentBookId != bookId) {
         await rt.activateBook(bookId, title: widget.title);
       }
       // ensureDetail is idempotent and the view load needs it regardless of
@@ -108,8 +154,10 @@ class _PlayerPaneState extends State<PlayerPane> {
       final chapters = rt.sync.chaptersOf(bookId);
       final finished = await rt.library.finishedChapterUuids(bookId);
       final art = await rt.library.coverThumbPath(bookId);
+      final point = await rt.library.loadPlayback(bookId);
       if (mounted) {
         setState(() {
+          _shownPoint = point;
           _chapters = chapters;
           _finished = finished;
           _ready = true;
@@ -138,6 +186,15 @@ class _PlayerPaneState extends State<PlayerPane> {
         if (mounted) {
           setState(() {});
           _scrollToCurrent(animate: true);
+          // A switch away from this book saves its point; re-read it.
+          if (_crossed) _loadShownPoint().then((_) => _ensureCurrentPeaks());
+        }
+      }));
+      // A pull writes the shown book's row while the player holds another
+      // book, which emits nothing above; re-read it so the drawn point is real.
+      _subs.add(rt.library.playbackSaved.listen((id) {
+        if (mounted && id == bookId && _crossed) {
+          _loadShownPoint().then((_) => _ensureCurrentPeaks());
         }
       }));
       // A chapter that cannot play until it is downloaded (#4991).
@@ -195,33 +252,91 @@ class _PlayerPaneState extends State<PlayerPane> {
     final rt = widget.runtime!;
     // The pane is already open (no new _prepare) and a one-chapter book emits
     // no backward replay signal, so a tap on a finished book releases it here.
-    // Only when the player still holds this pane's book: playChapter does
-    // nothing for a chapter of another book (Android Auto may have moved on).
-    if (rt.player.currentBookId == widget.bookId) {
-      await releaseBookIfFinished(rt.library, rt.api, widget.bookId!);
+    // The tap plays this pane's book (activating it when the player holds
+    // another), so it is a replay either way, and it releases before activation
+    // (#5110).
+    await releaseBookIfFinished(rt.library, rt.api, widget.bookId!);
+    // #5393: the tap is the user's own, so it activates this pane's book when
+    // the player holds another; playChapter ignores a chapter outside its playlist.
+    if (rt.player.currentBookId != widget.bookId) {
+      await rt.activateBook(widget.bookId!, title: widget.title);
     }
     await rt.player.playChapter(uuid);
     // _playing follows playingStream; no optimistic flip.
     _ensureCurrentPeaks();
   }
 
+  /// #5393: the transport is the user's own action, so when the player holds
+  /// another book (a remount left the car's book loaded) it first activates the
+  /// book this pane shows; play, seek and skip then act on the listed chapters.
+  /// Concurrent calls (a slider drag) share one activation. Returns whether it
+  /// activated.
+  Future<bool> _activateShownBook() {
+    final rt = widget.runtime!;
+    if (rt.player.currentBookId == widget.bookId) return Future.value(false);
+    return _activating ??= (() async {
+      await rt.activateBook(widget.bookId!, title: widget.title);
+      return true;
+    })()
+        .whenComplete(() => _activating = null);
+  }
+
+  Future<bool>? _activating;
+
+  /// Seek to [f] of the duration the control was drawn against ([maxMs]): the
+  /// shown book's resume chapter while the player holds another book, so the
+  /// activation loads that chapter and the seek lands on the same timeline.
+  Future<void> _seekFraction(double f, int maxMs) async {
+    final player = widget.runtime!.player;
+    final ms = (f * maxMs).round();
+    final drawn = _drawnChapterUuid(player);
+    await _activateShownBook();
+    // The activation's own pull can load another chapter than the drawn one;
+    // the seek no longer means anything there, so leave the book at its real
+    // place and let the pane redraw it.
+    if (player.currentChapterUuid != drawn) return;
+    await player.seekTo(Duration(milliseconds: ms));
+  }
+
+  Future<void> _skip({required bool forward}) async {
+    await _activateShownBook();
+    await widget.runtime!.player.skip(forward: forward);
+  }
+
   Future<void> _togglePlay() async {
     final p = widget.runtime!.player;
+    if (p.currentBookId != widget.bookId) {
+      await _activateShownBook();
+      // The activation loaded the book at its resume point; play applies the
+      // finish-window rule from there.
+      await p.play();
+      return;
+    }
     // Decide off the real engine state, not a local flag that can be stale after
     // an out-of-band stop — otherwise the first tap is a silent no-op.
     if (p.playing) {
       await p.pause();
     } else {
+      // A play press from before the finish window is a replay (#5110); one
+      // inside the window is not, so it leaves a finished book finished.
+      // PlayerController.play applies that rule, as it does for the lock screen.
       await p.play();
     }
     // _playing updates via playingStream.
   }
 
+  /// #5393: the transport shows the state of the book this pane lists. While the
+  /// player holds another book (the car's) the engine's playing flag is that
+  /// book's, and a press plays this one, so the button reads play. A book switch
+  /// emits on nowPlayingStream, which rebuilds the pane.
+  bool get _shownPlaying =>
+      _playing && widget.runtime!.player.currentBookId == widget.bookId;
+
   bool _isFinished(String uuid) => _finished.contains(uuid);
 
   /// `Ch. <id> · <title>` for the loaded chapter, or empty when none.
   String _currentChapterLabel(PlayerController player) {
-    final uuid = player.currentChapterUuid;
+    final uuid = _drawnChapterUuid(player);
     if (uuid == null) return '';
     final match = _chapters.where((c) => c.uuid == uuid);
     if (match.isEmpty) return '';
@@ -285,7 +400,7 @@ class _PlayerPaneState extends State<PlayerPane> {
                         ? Text(formatDuration(c.durationSec))
                         : null,
                     trailing: current
-                        ? Icon(_playing ? Icons.volume_up : Icons.pause,
+                        ? Icon(_shownPlaying ? Icons.volume_up : Icons.pause,
                             color: Theme.of(context).colorScheme.primary)
                         : (finished
                             ? Icon(Icons.check_circle,
@@ -365,11 +480,20 @@ class _PlayerPaneState extends State<PlayerPane> {
         child: StreamBuilder<Duration?>(
           stream: player.durationStream,
           builder: (_, durSnap) {
-            final dur = durSnap.data ?? player.duration ?? Duration.zero;
+            // #5393: crossed, draw the shown book's saved point on its
+            // resume chapter's timeline (--:-- with no seek if that is unknown).
+            final crossed = _crossed;
+            final dur = crossed
+                ? Duration(
+                    milliseconds:
+                        ((_shownChapter()?.durationSec ?? 0) * 1000).round())
+                : durSnap.data ?? player.duration ?? Duration.zero;
             return StreamBuilder<Duration>(
               stream: player.positionStream,
               builder: (_, posSnap) {
-                final pos = posSnap.data ?? Duration.zero;
+                final pos = crossed
+                    ? Duration(milliseconds: _shownPoint?.positionMs ?? 0)
+                    : posSnap.data ?? Duration.zero;
                 final maxMs = dur.inMilliseconds;
                 final v = maxMs > 0
                     ? pos.inMilliseconds.clamp(0, maxMs).toDouble()
@@ -394,7 +518,7 @@ class _PlayerPaneState extends State<PlayerPane> {
                       ),
                     ),
                     Builder(builder: (context) {
-                      final uuid = player.currentChapterUuid;
+                      final uuid = _drawnChapterUuid(player);
                       final peaks = uuid != null ? _peaks[uuid] : null;
                       final progress = maxMs > 0
                           ? pos.inMilliseconds / maxMs
@@ -406,8 +530,7 @@ class _PlayerPaneState extends State<PlayerPane> {
                             peaks: peaks,
                             progress: progress,
                             onSeek: maxMs > 0
-                                ? (f) => player.seekTo(
-                                    Duration(milliseconds: (f * maxMs).round()))
+                                ? (f) => _seekFraction(f, maxMs)
                                 : null,
                           ),
                         );
@@ -417,8 +540,7 @@ class _PlayerPaneState extends State<PlayerPane> {
                         value: v,
                         max: maxMs > 0 ? maxMs.toDouble() : 1.0,
                         onChanged: maxMs > 0
-                            ? (x) => player
-                                .seekTo(Duration(milliseconds: x.round()))
+                            ? (x) => _seekFraction(x / maxMs, maxMs)
                             : null,
                       );
                     }),
@@ -438,19 +560,20 @@ class _PlayerPaneState extends State<PlayerPane> {
                         IconButton(
                           iconSize: 34,
                           icon: const Icon(Icons.replay_30),
-                          onPressed: () => player.skip(forward: false),
+                          onPressed: () => _skip(forward: false),
                         ),
                         IconButton(
                           key: const Key('player-playpause'),
                           iconSize: 52,
-                          icon: Icon(
-                              _playing ? Icons.pause_circle : Icons.play_circle),
+                          icon: Icon(_shownPlaying
+                              ? Icons.pause_circle
+                              : Icons.play_circle),
                           onPressed: _togglePlay,
                         ),
                         IconButton(
                           iconSize: 34,
                           icon: const Icon(Icons.forward_30),
-                          onPressed: () => player.skip(forward: true),
+                          onPressed: () => _skip(forward: true),
                         ),
                         TextButton(
                           key: const Key('player-speed'),

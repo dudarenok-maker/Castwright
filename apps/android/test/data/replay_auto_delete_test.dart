@@ -10,6 +10,7 @@ import 'package:castwright/src/ui/player_pane.dart';
 import 'package:castwright/src/data/audio_engine.dart';
 import 'package:castwright/src/data/api_client.dart';
 import 'package:castwright/src/data/chapter_downloader.dart';
+import 'package:castwright/src/data/companion_audio_handler.dart';
 import 'package:castwright/src/data/companion_runtime.dart';
 import 'package:castwright/src/data/cover_thumbnails.dart';
 import 'package:castwright/src/data/drift_local_library.dart';
@@ -32,9 +33,12 @@ import 'package:castwright/src/domain/sync_manifest.dart';
 // another book. Drives the real download path (SyncController.downloadBook) and
 // CompanionRuntime.enforceStorageCap against a real DriftLocalLibrary.
 
-class _NoopProgressApi implements ListenProgressApi {
+class _ProgressApi implements ListenProgressApi {
+  /// What the server answers per book; unset books have no remote point.
+  final Map<String, RemoteProgress> remote = {};
   @override
-  Future<RemoteProgress?> getListenProgress(String bookId) async => null;
+  Future<RemoteProgress?> getListenProgress(String bookId) async =>
+      remote[bookId];
   @override
   Future<void> putListenProgress(String bookId,
       {required int chapterId,
@@ -52,7 +56,8 @@ class _Manifest implements ManifestApi {
       details[bookId]!;
 }
 
-SyncManifestBookDetail _detail(String book, {int chapters = 2}) =>
+SyncManifestBookDetail _detail(String book,
+        {int chapters = 2, double? durationSec}) =>
     SyncManifestBookDetail(
       schemaVersion: 1,
       bookId: book,
@@ -64,6 +69,7 @@ SyncManifestBookDetail _detail(String book, {int chapters = 2}) =>
             uuid: '$book-u$n',
             id: n,
             title: 'ch$n',
+            durationSec: durationSec,
             fingerprint: 'fp-$book-$n',
             urlSuffix: 'audio.mp3',
             audioUrl: '/api/books/$book/chapters/$n/audio.mp3',
@@ -76,9 +82,14 @@ SyncManifestBookDetail _detail(String book, {int chapters = 2}) =>
 class _Engine implements AudioEngine {
   final _pos = StreamController<Duration>.broadcast();
   final _playingCtl = StreamController<bool>.broadcast();
+  final _completion = StreamController<void>.broadcast();
   bool _playing = false;
   Duration _position = Duration.zero;
   Duration? _duration;
+
+  /// When set, loading a file takes the duration this returns for its path
+  /// (null keeps the current one), so books can differ in length.
+  Duration? Function(String path)? durationFor;
 
   @override
   Duration get position => _position;
@@ -89,7 +100,7 @@ class _Engine implements AudioEngine {
   @override
   Stream<Duration?> get durationStream => const Stream.empty();
   @override
-  Stream<void> get completionStream => const Stream.empty();
+  Stream<void> get completionStream => _completion.stream;
   @override
   Stream<Object> get errorStream => const Stream.empty();
   @override
@@ -111,7 +122,10 @@ class _Engine implements AudioEngine {
   @override
   Future<void> seek(Duration p) async => _position = p;
   @override
-  Future<void> setFilePath(String path) async => _position = Duration.zero;
+  Future<void> setFilePath(String path) async {
+    _position = Duration.zero;
+    _duration = durationFor?.call(path) ?? _duration;
+  }
   @override
   Future<void> setStreamUrl(String url, {Map<String, String>? headers}) async {}
   @override
@@ -125,6 +139,7 @@ class _Engine implements AudioEngine {
   }
 
   void setDuration(Duration d) => _duration = d;
+  void complete() => _completion.add(null);
   void emitPosition(Duration p) {
     _position = p;
     _pos.add(p);
@@ -136,6 +151,8 @@ void main() {
   late InMemoryFileStore fs;
   late DriftLocalLibrary lib;
   late CompanionRuntime runtime;
+  late _Manifest manifest;
+  late _ProgressApi progressApi;
 
   setUp(() {
     engine = _Engine();
@@ -148,11 +165,13 @@ void main() {
       caPem: 'pem',
     );
     final api = ApiClient(connection, send: demoHttpSend(offline: true));
+    manifest = _Manifest({
+      for (final b in ['A', 'B', 'C']) b: _detail(b),
+      'D': _detail('D', chapters: 1, durationSec: 120),
+    });
+    progressApi = _ProgressApi();
     final sync = SyncController(
-      manifestApi: _Manifest({
-        for (final b in ['A', 'B', 'C']) b: _detail(b),
-        'D': _detail('D', chapters: 1),
-      }),
+      manifestApi: manifest,
       localLibrary: lib,
       chapterDownloader: ChapterDownloader(
         (url, headers) async =>
@@ -163,16 +182,17 @@ void main() {
       urlResolver: (p) => Uri.parse('https://s$p'),
       peaksFetcher: (b, c) async => const [],
     );
+    final player = PlayerController(
+      audioEngine: engine,
+      playbackStore: lib,
+      playlistLoader: (b) async => sync.playlistFor(b),
+      clock: () => DateTime.fromMillisecondsSinceEpoch(0),
+    );
     runtime = CompanionRuntime.forDemo(
       api: api,
       library: lib,
       sync: sync,
-      player: PlayerController(
-        audioEngine: engine,
-        playbackStore: lib,
-        playlistLoader: (b) async => sync.playlistFor(b),
-        clock: () => DateTime.fromMillisecondsSinceEpoch(0),
-      ),
+      player: player,
       thumbnails: ThumbnailCache(
         fs: fs,
         store: lib,
@@ -183,9 +203,10 @@ void main() {
       settings: AppSettings.defaults
           .copyWith(autoDeleteFinished: true, keepRecentBooks: 1),
       resumeSync: ResumeSyncService(
-        progressApi: _NoopProgressApi(),
+        progressApi: progressApi,
         playbackStore: lib,
         chapterIdResolver: (b, u) async => null,
+        onPulled: player.applyPulledResume,
       ),
       sleepTimer: SleepTimer(onExpire: () {}),
     );
@@ -380,10 +401,10 @@ void main() {
     expect(await tester.runAsync(() => lib.isBookFinished('D')), isFalse);
   });
 
-  // Fold, Android Auto starts another book, unfold: the remounted pane switches
-  // the player back to the active book with no user action, and must leave it
-  // finished (a release also POSTs finished:false, so a kept flag means no POST).
-  testWidgets('fold, Android Auto plays another book, unfold keeps a finished book finished',
+  // Fold, Android Auto starts another book, unfold: the remounted pane shows the
+  // active book but must not switch the player back to it (owner decision on
+  // #5393, option (b)), and must leave it finished and hidden.
+  testWidgets('fold, Android Auto plays another book, unfold keeps the car\'s book playing and D finished and hidden',
       (tester) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = const Size(1000, 800);
@@ -420,15 +441,115 @@ void main() {
     tester.view.physicalSize = const Size(1000, 800); // unfold
     await tester.pump();
     await settle();
-    expect(runtime.player.currentBookId, 'D');
+    expect(runtime.player.currentBookId, 'A');
+    expect(runtime.player.currentChapterUuid, 'A-u1');
+    expect(find.byKey(const Key('chapter-D-u1')), findsOneWidget);
 
     expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), {'D-u1'});
     expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
     final d = (await tester.runAsync(() => lib.listBooks()))!
         .firstWhere((b) => b.bookId == 'D');
-    // (The pane's pre-existing player switch runs markPlayed, which clears
-    // `hidden`; `finished` still keeps D off the Continue-listening shelf.)
+    // Owner decision on #5393 (option b): the remount does not activate D, so
+    // markPlayed never runs and `hidden` stays set alongside `finished`.
+    expect(d.hidden, isTrue);
     expect(d.finished, isTrue);
+  });
+
+  Widget shellFor(ActiveBook ab) => MaterialApp(
+        home: Scaffold(
+          body: AdaptiveLibraryShell(
+              runtime: runtime, activeBook: ab, libraryPane: const SizedBox()),
+        ),
+      );
+  Future<void> settleShell(WidgetTester tester) async {
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+  }
+
+  // (T2) A selection made in two-pane still activates its book.
+  testWidgets('a selection in two-pane activates its book', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1000, 800);
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await download('D');
+      await download('A');
+      await download('B');
+    });
+    final ab = ActiveBook();
+    await tester.pumpWidget(shellFor(ab));
+    await settleShell(tester);
+    ab.select('D', title: 'Book D');
+    await tester.pump();
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'D');
+    await tester.runAsync(
+        () => carPlay(runtime.player, lib, runtime.api)('A', 'A-u1'));
+    expect(runtime.player.currentBookId, 'A');
+    ab.select('B', title: 'Book B');
+    await tester.pump();
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'B');
+  });
+
+  // (T3) A selection made single-pane, then an unfold: no activation.
+  testWidgets('a selection made single-pane, then an unfold, leaves the car\'s book playing',
+      (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(600, 800);
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await download('D');
+      await download('A');
+    });
+    final ab = ActiveBook();
+    await tester.pumpWidget(shellFor(ab));
+    await settleShell(tester);
+    ab.select('D', title: 'Book D');
+    await tester.runAsync(() => runtime.activateBook('D', title: 'Book D'));
+    await tester.runAsync(
+        () => carPlay(runtime.player, lib, runtime.api)('A', 'A-u1'));
+    tester.view.physicalSize = const Size(1000, 800); // unfold
+    await tester.pump();
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'A');
+    expect(find.byKey(const Key('chapter-D-u1')), findsOneWidget);
+  });
+
+  // (T4) After a crossing, a new selection activates, including a return to
+  // the crossed book.
+  testWidgets('after a crossing, a new selection activates, including a return to the crossed book',
+      (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1000, 800);
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await download('D');
+      await download('A');
+      await download('B');
+    });
+    final ab = ActiveBook()..select('D', title: 'Book D');
+    await tester.pumpWidget(shellFor(ab));
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'D');
+    tester.view.physicalSize = const Size(600, 800); // fold
+    await tester.pump();
+    await settleShell(tester);
+    await tester.runAsync(
+        () => carPlay(runtime.player, lib, runtime.api)('A', 'A-u1'));
+    tester.view.physicalSize = const Size(1000, 800); // unfold
+    await tester.pump();
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'A');
+    ab.select('B', title: 'Book B');
+    await tester.pump();
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'B');
+    ab.select('D', title: 'Book D');
+    await tester.pump();
+    await settleShell(tester);
+    expect(runtime.player.currentBookId, 'D');
   });
 
   // The pane keeps the ticks it read at mount; a release in place must refresh them.
@@ -561,8 +682,9 @@ void main() {
   });
 
   // The pane's book is not the one the player holds (Android Auto moved on):
-  // tapping its chapter plays nothing, so it must not un-finish the book.
-  testWidgets('a chapter tap in a pane whose book is not loaded does not release it',
+  // tapping its chapter activates and plays the book (#5393), a user replay, so
+  // it un-finishes the book and Auto-delete keeps the audio being played.
+  testWidgets('a chapter tap in a pane whose book is not loaded releases it and keeps its audio',
       (tester) async {
     await tester.runAsync(() async {
       await download('D');
@@ -583,8 +705,514 @@ void main() {
     await tester.tap(find.text('ch1'));
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
 
-    expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
-    expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), {'D-u1'});
+    expect(runtime.player.currentBookId, 'D');
+    expect(await tester.runAsync(() => lib.isBookFinished('D')), isFalse);
+    expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), isEmpty);
+    final d = (await tester.runAsync(() => lib.listBooks()))!
+        .firstWhere((b) => b.bookId == 'D');
+    expect(d.hidden, isFalse);
+
+    await tester.runAsync(() => download('B'));
+    expect(await tester.runAsync(() => fs.exists('/d/books/D/D-u1/audio.mp3')),
+        isTrue,
+        reason: 'the chapter being played is not freed by Auto-delete');
+  });
+
+  // A play press on the held, finished book is a replay as well (#5110).
+  testWidgets('play on a held finished book releases it and keeps its audio',
+      (tester) async {
+    await tester.runAsync(() => download('D'));
+    final subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+    addTearDown(() async {
+      for (final s in subs) {
+        await s.cancel();
+      }
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: PlayerPane(runtime: runtime, bookId: 'D', title: 'Book D'),
+      ),
+    ));
+    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await runtime.player.openBook('D', bookTitle: 'Book D');
+      await lib.markBookFinished('D');
+    });
+    engine.setDuration(const Duration(seconds: 60)); // the window needs a length
+
+    await tester.tap(find.byKey(const Key('player-playpause')));
+    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+
+    expect(await tester.runAsync(() => lib.isBookFinished('D')), isFalse);
+    await tester.runAsync(() => download('B'));
+    expect(await tester.runAsync(() => fs.exists('/d/books/D/D-u1/audio.mp3')),
+        isTrue);
+  });
+
+  // PR #5430 review: a play press follows the controller's finish-window rule
+  // (#5110) like a seek does. Finishes D through the real wiring.
+  group('a play press in the pane of a finished one-chapter book', () {
+    late List<StreamSubscription<String>> subs;
+
+    Future<void> settle(WidgetTester tester) async {
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+    }
+
+    Future<void> tapPlayPause(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('player-playpause')));
+      await settle(tester);
+    }
+
+    Future<void> moveTo(WidgetTester tester, int seconds) async {
+      engine.emitPosition(Duration(seconds: seconds));
+      await settle(tester);
+    }
+
+    // Mounts D, plays it and lets it finish at 55 s of 60 s.
+    Future<void> playUntilFinished(WidgetTester tester) async {
+      await tester.runAsync(() => download('D'));
+      subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+      addTearDown(() async {
+        for (final s in subs) {
+          await s.cancel();
+        }
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: PlayerPane(runtime: runtime, bookId: 'D', title: 'Book D'),
+        ),
+      ));
+      await settle(tester);
+      engine.setDuration(const Duration(seconds: 60));
+      await tapPlayPause(tester);
+      await moveTo(tester, 55);
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue,
+          reason: 'sanity: finished through the real wiring');
+    }
+
+    testWidgets('pause then play inside the finish window keeps it finished to the end',
+        (tester) async {
+      await playUntilFinished(tester);
+      await tapPlayPause(tester); // pause at 55 s
+      expect(runtime.player.playing, isFalse);
+      await tapPlayPause(tester); // resume in the window: not a replay
+      expect(runtime.player.playing, isTrue);
+      await moveTo(tester, 57);
+      await moveTo(tester, 60);
+
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), {'D-u1'});
+      final d = (await tester.runAsync(() => lib.listBooks()))!
+          .firstWhere((b) => b.bookId == 'D');
+      expect(d.hidden, isTrue);
+    });
+
+    testWidgets('play from before the window releases it and it finishes again at the end',
+        (tester) async {
+      await playUntilFinished(tester);
+      await tapPlayPause(tester); // pause
+      engine.emitPosition(const Duration(seconds: 10)); // scrubbed back
+      await tapPlayPause(tester); // replay from 10 s
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isFalse);
+      expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), isEmpty);
+
+      await moveTo(tester, 55); // the near-end guards were reset by the release
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      expect(await tester.runAsync(() => lib.finishedChapterUuids('D')), {'D-u1'});
+    });
+  });
+
+  // #5393: after a remount shows D while Android Auto plays A, a tap on D's tile
+  // or chapter is the user's own action and must switch the player to D.
+  group('#5393 tap on the shown book', () {
+    Future<void> pumpLibrary(WidgetTester tester, Size size) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() async {
+        await download('D');
+        await download('A');
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: LibraryHomeScreen(
+          runtime: runtime,
+          server: const PairedServer(
+              url: 'https://studio.local:8443', token: 't', caFingerprint: 'f'),
+          onUnpair: () async {},
+        ),
+      ));
+      await waitForTile(tester, 'D');
+    }
+
+    Future<void> settle(WidgetTester tester) async {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pump();
+    }
+
+    Future<void> tapD(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('book-D')));
+      await settle(tester);
+    }
+
+    Future<void> car(WidgetTester tester) async {
+      await tester.runAsync(
+          () => carPlay(runtime.player, lib, runtime.api)('A', 'A-u1'));
+      expect(runtime.player.currentBookId, 'A');
+    }
+
+    testWidgets('#5393 tap R1: tile re-tap after an unfold activates the shown book',
+        (tester) async {
+      await pumpLibrary(tester, const Size(1000, 800));
+      await tapD(tester);
+      expect(runtime.player.currentBookId, 'D');
+      tester.view.physicalSize = const Size(600, 800); // fold
+      await tester.pump();
+      await settle(tester);
+      await car(tester);
+      tester.view.physicalSize = const Size(1000, 800); // unfold
+      await tester.pump();
+      await settle(tester);
+      expect(runtime.player.currentBookId, 'A');
+      await tapD(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(find.byKey(const Key('chapter-D-u1')), findsOneWidget);
+    });
+
+    testWidgets('#5393 tap R2: tile re-tap with no fold activates the shown book',
+        (tester) async {
+      await pumpLibrary(tester, const Size(1000, 800));
+      await tapD(tester);
+      expect(runtime.player.currentBookId, 'D');
+      await car(tester);
+      await tapD(tester);
+      expect(runtime.player.currentBookId, 'D');
+    });
+
+    testWidgets('#5393 tap R3: tile re-tap of the book already playing is a no-op',
+        (tester) async {
+      await pumpLibrary(tester, const Size(1000, 800));
+      await tapD(tester);
+      expect(runtime.player.currentBookId, 'D');
+      final chapter = runtime.player.currentChapterUuid;
+      await tapD(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(runtime.player.currentChapterUuid, chapter);
+    });
+
+    testWidgets('#5393 tap C1: chapter tap after an unfold activates the shown book and plays it',
+        (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1000, 800);
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() async {
+        await download('D');
+        await download('A');
+      });
+      final ab = ActiveBook()..select('D', title: 'Book D');
+      await tester.pumpWidget(shellFor(ab));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      tester.view.physicalSize = const Size(600, 800); // fold
+      await tester.pump();
+      await settleShell(tester);
+      await car(tester);
+      tester.view.physicalSize = const Size(1000, 800); // unfold
+      await tester.pump();
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'A');
+      await tester.tap(find.byKey(const Key('chapter-D-u1')));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(runtime.player.currentChapterUuid, 'D-u1');
+    });
+
+    // Owner decision 2026-12-07 (#5393): in a pane showing a book the player
+    // does not hold, play, seek and skip first activate the shown book.
+    Future<void> crossedPane(WidgetTester tester, {int? resumeMs}) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1000, 800);
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() async {
+        await download('D');
+        await download('A');
+      });
+      final ab = ActiveBook()..select('D', title: 'Book D');
+      await tester.pumpWidget(shellFor(ab));
+      await settleShell(tester);
+      tester.view.physicalSize = const Size(600, 800); // fold
+      await tester.pump();
+      await settleShell(tester);
+      await car(tester);
+      engine.setDuration(const Duration(seconds: 60));
+      // The shown book D is twice as long as the car's A, so a seek on A's
+      // timeline lands somewhere else than one re-mapped onto D's.
+      engine.durationFor =
+          (path) => path.contains('/books/D/') ? const Duration(seconds: 120) : null;
+      if (resumeMs != null) {
+        await tester.runAsync(() =>
+            lib.savePlayback('D', 'D-u1', resumeMs, '2026-12-08T10:00:00Z'));
+      }
+      tester.view.physicalSize = const Size(1000, 800); // unfold
+      await tester.pump();
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'A');
+      expect(find.byKey(const Key('chapter-D-u1')), findsOneWidget);
+    }
+
+    testWidgets('#5393 transport T1: play in the crossed pane plays the shown book',
+        (tester) async {
+      await crossedPane(tester);
+      await tester.tap(find.byKey(const Key('player-playpause')));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(runtime.player.playing, isTrue);
+    });
+
+    testWidgets(
+        '#5393 transport T5: the button shows the shown book, not the car\'s playing book',
+        (tester) async {
+      await crossedPane(tester);
+      expect(runtime.player.currentBookId, 'A');
+      expect(runtime.player.playing, isTrue);
+      expect(find.byIcon(Icons.play_circle), findsOneWidget);
+      expect(find.byIcon(Icons.pause_circle), findsNothing);
+      await tester.tap(find.byKey(const Key('player-playpause')));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(runtime.player.playing, isTrue);
+      // The player now holds the shown book: the icon follows it to pause.
+      expect(find.byIcon(Icons.pause_circle), findsOneWidget);
+      expect(find.byIcon(Icons.play_circle), findsNothing);
+    });
+
+    testWidgets('#5393 transport T2: a slider seek in the crossed pane seeks the shown book',
+        (tester) async {
+      await crossedPane(tester);
+      await tester.tap(find.byKey(const Key('player-progress')));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      // The slider is drawn on D's 120 s (the shown book's, not A's 60 s); its
+      // middle is 60 s (not 30 s, and not left at 0).
+      expect(runtime.player.duration, const Duration(seconds: 120));
+      expect(engine.position.inMilliseconds, closeTo(60000, 1000));
+    });
+
+    // Owner ruling 2026-12-08 (#5393): on a crossed pane the slider, position
+    // and duration are the shown book's saved point, never the car's book's.
+    testWidgets(
+        '#5393 transport T6: the crossed pane draws the shown book\'s resume point, and a small scrub leaves a finished book near it and finished',
+        (tester) async {
+      final subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+      addTearDown(() async {
+        for (final s in subs) {
+          await s.cancel();
+        }
+      });
+      await crossedPane(tester, resumeMs: 100000); // D at 100 s of 120 s
+      await tester.runAsync(() => lib.markBookFinished('D'));
+      expect(runtime.player.currentBookId, 'A'); // the car's A, at 6 s of 60 s
+      engine.emitPosition(const Duration(seconds: 6));
+      await tester.pump();
+      expect(tester.widget<Text>(find.byKey(const Key('player-position'))).data,
+          '01:40');
+      final slider =
+          tester.widget<Slider>(find.byKey(const Key('player-progress')));
+      expect(slider.value, 100000);
+      expect(slider.max, 120000);
+      // Drag the thumb 20 px right from where it is drawn.
+      final rect = tester.getRect(find.byKey(const Key('player-progress')));
+      final thumbX =
+          rect.left + 24 + (rect.width - 48) * (slider.value / slider.max);
+      await tester.dragFrom(Offset(thumbX, rect.center.dy), const Offset(20, 0));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(engine.position.inMilliseconds, inInclusiveRange(95000, 112000));
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+    });
+
+    // Review pass 4 (#5393): a scrub acts on the chapter the pane drew. D has
+    // three chapters, finished, with its local point at D-u1 @30 s; the car's A
+    // is paused. A pull that moves D's point under the pane must neither move D
+    // to a chapter the pane never showed nor un-finish it.
+    group('#5393 crossed-pane scrub when the saved point of the shown book changes', () {
+      Future<void> crossedFinishedD(WidgetTester tester) async {
+        manifest.details['D'] = _detail('D', chapters: 3, durationSec: 120);
+        final subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+        addTearDown(() async {
+          for (final s in subs) {
+            await s.cancel();
+          }
+        });
+        await crossedPane(tester, resumeMs: 30000); // D-u1 @30 s of 120 s
+        await tester.runAsync(() => lib.markBookFinished('D'));
+        await tester.runAsync(() => runtime.player.pause()); // the car's A
+        expect(runtime.player.currentBookId, 'A');
+        engine.emitPosition(const Duration(seconds: 6));
+        await tester.pump();
+      }
+
+      // The server's newer point for D, as a pull would store it.
+      void serverPoint(String uuid, int id, double sec) =>
+          progressApi.remote['D'] = RemoteProgress(
+              chapterUuid: uuid,
+              chapterId: id,
+              currentSec: sec,
+              updatedAt: '2026-12-08T11:00:00Z');
+
+      Future<void> dragThumb(WidgetTester tester) async {
+        final slider =
+            tester.widget<Slider>(find.byKey(const Key('player-progress')));
+        final rect = tester.getRect(find.byKey(const Key('player-progress')));
+        final thumbX =
+            rect.left + 24 + (rect.width - 48) * (slider.value / slider.max);
+        await tester.dragFrom(
+            Offset(thumbX, rect.center.dy), const Offset(20, 0));
+        await settleShell(tester);
+      }
+
+      testWidgets('S0: with no pull a small drag lands near the drawn point on the drawn chapter',
+          (tester) async {
+        await crossedFinishedD(tester);
+        expect(tester.widget<Text>(find.byKey(const Key('player-position'))).data,
+            '00:30');
+        await dragThumb(tester);
+        expect(runtime.player.currentBookId, 'D');
+        expect(runtime.player.currentChapterUuid, 'D-u1');
+        // 34 s of D-u1 is before the finish window, so the seek releases D (the
+        // seek rule); S1 and S2 are the ones where D must stay finished.
+        expect(engine.position.inMilliseconds, inInclusiveRange(25000, 45000));
+      });
+
+      testWidgets('S1: the activation pull moved D on, so the drag is dropped and D keeps its real place and stays finished',
+          (tester) async {
+        await crossedFinishedD(tester);
+        serverPoint('D-u3', 3, 115); // pulled by the activation's syncBook
+        await dragThumb(tester);
+        expect(runtime.player.currentBookId, 'D');
+        expect(runtime.player.currentChapterUuid, 'D-u3');
+        expect(engine.position.inMilliseconds, closeTo(115000, 1000));
+        final saved = await tester.runAsync(() => lib.loadPlayback('D'));
+        expect(saved!.chapterUuid, 'D-u3');
+        expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      });
+
+      testWidgets('S2: a pull that writes D while the pane is crossed redraws it, and a drag lands on the real place and keeps D finished',
+          (tester) async {
+        await crossedFinishedD(tester);
+        serverPoint('D-u3', 3, 100); // what syncAll's pull writes
+        await tester.runAsync(() => runtime.resumeSync.syncBook('D'));
+        await settleShell(tester);
+        expect(runtime.player.currentBookId, 'A'); // nothing activated D
+        expect(tester.widget<Text>(find.byKey(const Key('player-position'))).data,
+            '01:40');
+        expect(
+            tester
+                .widget<Text>(find.byKey(const Key('player-current-chapter')))
+                .data,
+            contains('ch3'));
+        await dragThumb(tester);
+        expect(runtime.player.currentBookId, 'D');
+        expect(runtime.player.currentChapterUuid, 'D-u3');
+        expect(engine.position.inMilliseconds, inInclusiveRange(95000, 112000));
+        expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      });
+    });
+
+    testWidgets('#5393 transport T3: a skip in the crossed pane skips the shown book',
+        (tester) async {
+      await crossedPane(tester);
+      await tester.tap(find.byIcon(Icons.forward_30));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      // D loads at 0 and the skip moves it 30 s on.
+      expect(engine.position, const Duration(seconds: 30));
+    });
+
+    testWidgets('#5393 transport T4: play on a finished shown book releases it before it plays',
+        (tester) async {
+      final subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+      addTearDown(() async {
+        for (final s in subs) {
+          await s.cancel();
+        }
+      });
+      await crossedPane(tester);
+      await tester.runAsync(() => lib.markBookFinished('D'));
+      await tester.tap(find.byKey(const Key('player-playpause')));
+      await settleShell(tester);
+      expect(runtime.player.currentBookId, 'D');
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isFalse);
+    });
+  });
+
+  // Owner decision 2026-12-06 (#5393): a pane mounted by a layout change shows
+  // its book without activating it.
+  group('a pane mounted without activation (#5393)', () {
+    Future<void> pumpPane(WidgetTester tester, {bool? activateOnMount}) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: activateOnMount == null
+              ? PlayerPane(runtime: runtime, bookId: 'D', title: 'Book D')
+              : PlayerPane(
+                  runtime: runtime,
+                  bookId: 'D',
+                  title: 'Book D',
+                  activateOnMount: activateOnMount),
+        ),
+      ));
+      await tester
+          .runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+      await tester.pump();
+    }
+
+    Future<void> androidAutoPlaysA(WidgetTester tester) async {
+      await tester.runAsync(() async {
+        await download('D');
+        await download('A');
+        await runtime.activateBook('A', title: 'Book A');
+        await runtime.player.playChapter('A-u1');
+        await lib.markBookFinished('D');
+      });
+    }
+
+    testWidgets('shows its book, leaves the player and the flags alone',
+        (tester) async {
+      await androidAutoPlaysA(tester);
+      await pumpPane(tester, activateOnMount: false);
+
+      expect(runtime.player.currentBookId, 'A');
+      expect(runtime.player.currentChapterUuid, 'A-u1');
+      expect(find.byKey(const Key('chapter-D-u1')), findsOneWidget);
+      expect(find.byKey(const Key('player-error')), findsNothing);
+      final d = await tester.runAsync(() async =>
+          (await lib.listBooks()).firstWhere((b) => b.bookId == 'D'));
+      expect(d!.hidden, isTrue);
+      expect(d.finished, isTrue);
+      expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      expect(await tester.runAsync(() => lib.finishedChapterUuids('D')),
+          {'D-u1'});
+    });
+
+    testWidgets('the default still activates its book', (tester) async {
+      await androidAutoPlaysA(tester);
+      await pumpPane(tester);
+
+      expect(runtime.player.currentBookId, 'D');
+    });
+
+    testWidgets('with nothing loaded it shows the book and loads nothing',
+        (tester) async {
+      await tester.runAsync(() => download('D'));
+      expect(runtime.player.currentBookId, isNull);
+      await pumpPane(tester, activateOnMount: false);
+
+      expect(runtime.player.currentBookId, isNull);
+      expect(find.byKey(const Key('chapter-D-u1')), findsOneWidget);
+    });
   });
 
   // Owner decision 2026-12-06 (#5110): a user seek in a finished book to a point
@@ -675,6 +1303,89 @@ void main() {
       await settleDb();
       expect(await lib.isBookFinished('D'), isTrue);
       expect(await lib.finishedChapterUuids('D'), {'D-u1'});
+    });
+  });
+
+  // PR #5430 review (owner ruling 2026-12-08): a lock-screen, headset or car
+  // `play` goes through CompanionAudioHandler.play() and follows the same
+  // finish-window rule as the pane's play press (#5110).
+  group('an external play press (lock screen, headset, car) on a finished book', () {
+    late List<StreamSubscription<String>> subs;
+    late CompanionAudioHandler handler;
+
+    Future<void> settleDb() =>
+        Future<void>.delayed(const Duration(milliseconds: 100));
+
+    setUp(() async {
+      await download('D');
+      subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+      handler = CompanionAudioHandler()..attach(runtime.player);
+      await runtime.activateBook('D', title: 'Book D');
+      engine.setDuration(const Duration(seconds: 60));
+      await runtime.player.play();
+      engine.emitPosition(const Duration(seconds: 55)); // plays to the end
+      await settleDb();
+      expect(await lib.isBookFinished('D'), isTrue, reason: 'sanity: finished');
+      await runtime.player.pause();
+    });
+
+    tearDown(() async {
+      handler.detach();
+      for (final s in subs) {
+        await s.cancel();
+      }
+    });
+
+    test('play from before the finish window releases it and keeps its audio',
+        () async {
+      engine.emitPosition(const Duration(seconds: 10)); // paused mid-book
+      await handler.play();
+      await settleDb();
+
+      expect(await lib.isBookFinished('D'), isFalse);
+      await download('B');
+      expect(await fs.exists('/d/books/D/D-u1/audio.mp3'), isTrue);
+    });
+
+    test('play inside the finish window leaves it finished', () async {
+      await handler.play();
+      await settleDb();
+
+      expect(await lib.isBookFinished('D'), isTrue);
+      expect(await lib.finishedChapterUuids('D'), {'D-u1'});
+    });
+  });
+
+  // PR #5430 review: an internal load plays without the replay rule, so a
+  // finished book's auto-advance is not a replay (_loadIndex keeps it out of
+  // the signal for the same reason).
+  group('an auto-advance in a finished book', () {
+    late List<StreamSubscription<String>> subs;
+
+    tearDown(() async {
+      for (final s in subs) {
+        await s.cancel();
+      }
+    });
+
+    test('stays finished and keeps its ticks', () async {
+      await download('A');
+      subs = wireFinishedTracking(runtime.player, lib, runtime.api);
+      await runtime.activateBook('A', title: 'Book A');
+      engine.setDuration(const Duration(seconds: 60));
+      // Through the engine: a PlayerController.play() at 0 s is itself a
+      // replay press and would wipe the ticks markBookFinished writes next.
+      await engine.play();
+      // The index sync marks A finished (finished on another device).
+      await lib.markBookFinished('A');
+      expect(await lib.finishedChapterUuids('A'), {'A-u1', 'A-u2'});
+
+      engine.complete(); // chapter 1 ends; the controller advances to chapter 2
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      expect(runtime.player.currentChapterUuid, 'A-u2');
+      expect(await lib.isBookFinished('A'), isTrue);
+      expect(await lib.finishedChapterUuids('A'), {'A-u1', 'A-u2'});
     });
   });
 }

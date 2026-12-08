@@ -46,6 +46,11 @@ import {
 } from './analysis.js';
 import { EMPTY_DEDUP_CONSTRAINTS } from '../analyzer/roster-dedup.js';
 import { FAILURE_REMEDIATIONS } from './failure-remediations.js';
+import {
+  ANALYSIS_DISK_FULL_MESSAGE,
+  ANALYSIS_DISK_FULL_REMEDIATION,
+  ANALYSIS_PERMANENT_FS_REMEDIATION,
+} from './failure-taxonomy.js';
 import { FS_PERMANENT_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
 import type { Stage2CoverageVerdict } from '../analyzer/stage2-coverage.js';
 import type { CharacterOutput, SentenceOutput, Stage1ChapterOutput, Stage1Output, Stage2ChapterOutput } from '../handoff/schemas.js';
@@ -5292,6 +5297,7 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
       ['EBUSY on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: 'EBUSY' }, 'saved-edits-unreadable'],
       ['ENOSPC on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: 'ENOSPC' }, 'disk-full'],
       ['EACCES on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: 'EACCES' }, 'permanent'],
+      ['EROFS on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: 'EROFS' }, 'permanent'],
       ['a non-fs error on the overlay write', '__analysis_test_overlay_write_throws', { count: 1, code: '' }, 'other'],
       ['EBUSY on the state.json read', '__analysis_test_state_read_throws', 1, 'saved-edits-unreadable'],
       ['EACCES on the state.json read', '__analysis_test_state_read_throws', 1, 'permanent', 'EACCES'],
@@ -5317,9 +5323,18 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
             }
             expect(errors[0].code).not.toBe('saved-edits-unreadable');
             expect(String(errors[0].message)).not.toMatch(/try again/i);
-            if (expected === 'disk-full') expect(errors[0].code).toBe('disk-full');
+            if (expected === 'disk-full') {
+              expect(errors[0].code).toBe('disk-full');
+              /* #5438 -- the analysis copy, not generation's "chapter audio ... retry the chapter". */
+              expect(errors[0].message).toBe(ANALYSIS_DISK_FULL_MESSAGE);
+              expect(errors[0].remediation).toBe(ANALYSIS_DISK_FULL_REMEDIATION);
+            }
             if (expected === 'permanent') {
               expect(String(errors[0].message)).toContain(FS_PERMANENT_FAILURE_REQUEST_ERROR);
+              /* #5438 -- a permanent fault's "What to do" is the analysis's permanent
+                 remediation, never `unknown`'s "Click Retry on this chapter". */
+              expect(errors[0].remediation).toBe(ANALYSIS_PERMANENT_FS_REMEDIATION);
+              expect(String(errors[0].remediation)).not.toMatch(/retry on this chapter/i);
             }
           } finally {
             delete g5197[flag];

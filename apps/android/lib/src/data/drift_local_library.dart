@@ -79,10 +79,16 @@ class DriftLocalLibrary implements LocalLibrary, PlaybackStore, ThumbnailStore {
   /// A book whose finished state was just cleared by [clearBookFinished].
   Stream<String> get bookReleased => _released.stream;
 
+  final _playbackSaved = StreamController<String>.broadcast();
+
+  /// A book whose resume point was just written by [savePlayback].
+  Stream<String> get playbackSaved => _playbackSaved.stream;
+
   Future<void> close() async {
     // Not awaited: a broadcast close completes only once its listeners have
     // seen the done event, which a fake-async widget test never delivers.
     unawaited(_released.close());
+    unawaited(_playbackSaved.close());
     await _db.close();
   }
 
@@ -470,6 +476,7 @@ class DriftLocalLibrary implements LocalLibrary, PlaybackStore, ThumbnailStore {
           positionMs: Value(positionMs),
           updatedAt: Value(isoNow),
         ));
+    if (!_playbackSaved.isClosed) _playbackSaved.add(bookId);
   }
 
   @override
