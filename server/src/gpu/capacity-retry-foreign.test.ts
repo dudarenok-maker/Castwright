@@ -544,6 +544,14 @@ describe('analyzer-job gate (default) — script review and voice design count a
     expect(evict).not.toHaveBeenCalled();
   });
 
+  it('a SINGLE voice design (REST route; never calls the analyzer) does NOT block the Ollama unload', async () => {
+    const evict = await evicted(() => {
+      markDesignBusy('b', 'single');
+      return () => clearDesignBusy('b', 'single');
+    });
+    expect(evict).toHaveBeenCalledTimes(1);
+  });
+
   it('with nothing running the default gate lets it through', async () => {
     const evict = await evicted(() => () => {});
     expect(evict).toHaveBeenCalledTimes(1);
