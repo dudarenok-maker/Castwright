@@ -45,7 +45,7 @@ import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import { requestFailureMessageFs, withKeyLock } from '../workspace/file-lock.js';
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
-import { ScanBlindError, listDirsStrict } from '../workspace/scan-blind.js';
+import { ScanBlindError, listDirsStrict, refuseIfScanBlind } from '../workspace/scan-blind.js';
 import {
   resolveVoiceAssignment,
   qwenStorageKey,
@@ -953,6 +953,8 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
     if (await refuseGatedSeriesFanOut(seriesFilter, req, res)) return;
     return respond(await apply(seriesFilter, undefined));
   } catch (e) {
+    /* #5426 -- a library folder the walk could not list: a retryable 409, not a 500. */
+    if (refuseIfScanBlind(e, res)) return;
     console.error('[voices] override failed', e);
     /* #2260 FINAL ROUND (B2) — `applyOverrideToCastFiles` →
        `forEachMatchingCastCharacter` takes one `withCastLock` per matching book,

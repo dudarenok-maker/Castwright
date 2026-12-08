@@ -21,9 +21,11 @@
    The message does not claim "nothing was changed": a walk that writes as it
    goes can fail after earlier writes.
 
-   A leaf module: it imports `node:fs` and `./paths.js` only. */
+   A leaf module: it imports `node:fs` and `./paths.js` only (plus a
+   type-only `express` import, erased at build). */
 
 import { readdirSync } from 'node:fs';
+import type { Response } from 'express';
 import { BOOKS_ROOT } from './paths.js';
 
 export const SCAN_BLIND_MESSAGE =
@@ -53,4 +55,17 @@ export function listDirsStrict(path: string): string[] {
     if (path === BOOKS_ROOT && (e as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw new ScanBlindError(`cannot list ${path}`, { cause: e });
   }
+}
+
+/* The JSON routes' shared refusal (#5426 step 4 on): a `ScanBlindError` is a
+   transient "could not see every book", not a server bug, and the request is
+   safe to repeat, so the owner's rule answers a retryable 409 with the fixed,
+   path-free message and `code: 'scan_blind'`. The folder (`.detail`) goes to
+   the server log only. Returns `true` when it answered, so a catch can
+   `if (refuseIfScanBlind(e, res)) return;` before its own fallback. */
+export function refuseIfScanBlind(e: unknown, res: Response): boolean {
+  if (!(e instanceof ScanBlindError)) return false;
+  console.error('[scan-blind] refused: a library folder could not be listed', e);
+  res.status(409).json({ error: SCAN_BLIND_MESSAGE, code: 'scan_blind' });
+  return true;
 }

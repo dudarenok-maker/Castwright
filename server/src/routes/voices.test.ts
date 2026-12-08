@@ -7,7 +7,7 @@
    voice catalog resolves deterministically. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
@@ -3240,5 +3240,88 @@ describe('applyOverrideToCastFiles — series-wide veto (v2)', () => {
     } finally {
       spy.mockImplementation(actual.readJson);
     }
+  });
+});
+
+describe('PUT /api/voices/:voiceId/override — a retryable 409 when a library folder cannot be listed (#5426)', () => {
+  /* Own fixture: two confirmed books sharing a voiceId no other fixture uses,
+     in two author folders. The fault is armed on the LATER author folder; the
+     series-scope request names the EARLIER author's book, so its series still
+     resolves while the walk behind the write goes blind. */
+  const EARLY_AUTHOR = 'Aaliyah Overridewater';
+  const LATE_AUTHOR = 'Zoltan Overridewater';
+  const BLIND_SERIES = 'The Blind Reach';
+  const EARLY_TITLE = 'Early Reach';
+  const LATE_TITLE = 'Late Reach';
+  const PROBE_VOICE_ID = 'scan-blind-override-route-probe';
+  let earlyBookId: string;
+
+  const lateAuthorDir = () => join(workspaceRoot, 'books', LATE_AUTHOR);
+
+  /* Every cast.json under the workspace, keyed by path, as raw bytes. */
+  function snapshotAllCasts(): Map<string, Buffer> {
+    const out = new Map<string, Buffer>();
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, entry.name);
+        if (entry.isDirectory()) walk(p);
+        else if (entry.name === 'cast.json') out.set(p, readFileSync(p));
+      }
+    };
+    walk(join(workspaceRoot, 'books'));
+    return out;
+  }
+
+  beforeEach(async () => {
+    const paths = await import('../workspace/paths.js');
+    earlyBookId = paths.makeBookId(EARLY_AUTHOR, BLIND_SERIES, EARLY_TITLE);
+    const lateBookId = paths.makeBookId(LATE_AUTHOR, BLIND_SERIES, LATE_TITLE);
+    const character = { id: 'narrator', name: 'Narrator', voiceId: PROBE_VOICE_ID };
+    writeBookOnDisk(workspaceRoot, EARLY_AUTHOR, BLIND_SERIES, EARLY_TITLE, earlyBookId, [character]);
+    writeBookOnDisk(workspaceRoot, LATE_AUTHOR, BLIND_SERIES, LATE_TITLE, lateBookId, [character]);
+  });
+
+  afterEach(() => {
+    rmSync(join(workspaceRoot, 'books', EARLY_AUTHOR), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books', LATE_AUTHOR), { recursive: true, force: true });
+  });
+
+  it.each([
+    ['(a) a workspace-scope SET', () => ({ override: { engine: 'qwen', name: 'x' } })],
+    ['(b) a workspace-scope CLEAR', () => ({ override: null })],
+    [
+      '(c) a series-scope SET',
+      () => ({ override: { engine: 'qwen', name: 'x' }, scope: 'series', bookId: earlyBookId }),
+    ],
+  ])('%s answers 409 scan_blind, leaks no path, writes nothing, and (d) succeeds on retry', async (_label, makeBody) => {
+    const { SCAN_BLIND_MESSAGE } = await import('../workspace/scan-blind.js');
+    const body = makeBody();
+    const before = snapshotAllCasts();
+    expect(before.size).toBeGreaterThanOrEqual(2);
+    const silence = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { undo, fired } = await failListingOf(lateAuthorDir(), 'EPERM');
+    let res: request.Response;
+    try {
+      res = await request(app).put(`/api/voices/${PROBE_VOICE_ID}/override`).send(body);
+      /* Positive control: the injected fault was actually reached. */
+      expect(fired()).toBe(true);
+    } finally {
+      await undo();
+      silence.mockRestore();
+    }
+    expect(res.status).toBe(409);
+    expect(res.body).toStrictEqual({ error: SCAN_BLIND_MESSAGE, code: 'scan_blind' });
+    const serialised = JSON.stringify(res.body);
+    expect(serialised).not.toContain(workspaceRoot);
+    expect(serialised).not.toContain(JSON.stringify(workspaceRoot).slice(1, -1));
+    expect(serialised).not.toContain(workspaceRoot.replace(/\\/g, '/'));
+    /* Nothing written: every cast.json under the workspace is byte-identical. */
+    const after = snapshotAllCasts();
+    expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
+    for (const [p, bytes] of before) expect(after.get(p)!.equals(bytes)).toBe(true);
+
+    /* (d) Retryable: with the folder listable again the identical request succeeds. */
+    const retry = await request(app).put(`/api/voices/${PROBE_VOICE_ID}/override`).send(body);
+    expect(retry.status).toBe(204);
   });
 });

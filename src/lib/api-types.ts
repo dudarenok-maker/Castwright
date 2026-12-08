@@ -12134,7 +12134,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Refused entirely — a consented cloned voice exists on this linked character somewhere in the series (or, for a SET, on a different clone-capable engine). No book was written. */
+            /** @description Refused entirely — a consented cloned voice exists on this linked character somewhere in the series (or, for a SET, on a different clone-capable engine). No book was written. Or (#5426) `{ error, code: scan_blind }`: a library folder could not be listed, so the server could not see every book and refused the write. `error` is a fixed sentence that carries no path. The failure is transient and the request is safe to repeat: there is nothing to do but retry. For a fan-out the write may have been partly applied only if the failure came mid-walk, and repeating it finishes it. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12142,6 +12142,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         error: string;
+                        /**
+                         * @description Present only on the scan-blind refusal (#5426).
+                         * @enum {string}
+                         */
+                        code?: "scan_blind";
                         skipped?: {
                             /** @description Book folder that was skipped. Non-loopback requests receive the home directory collapsed to `~`; a path not under the home directory is unchanged. */
                             bookDir: string;
