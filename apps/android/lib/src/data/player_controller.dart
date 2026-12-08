@@ -227,7 +227,8 @@ class PlayerController {
   /// (where `prev >= 0`), so the initial `openBook` restore (prev = -1) and
   /// every forward auto-advance (`newIndex >= prev`) are both excluded. Also
   /// fires on a user seek to a point before the book's finish window
-  /// ([_signalReplayIfBeforeFinishWindow]).
+  /// ([_signalReplayIfBeforeFinishWindow]) and on a play press from before it
+  /// (`play()`, user presses only: an internal load plays through the engine).
   final StreamController<String> _bookReplayed =
       StreamController<String>.broadcast();
   Stream<String> get bookReplayedStream => _bookReplayed.stream;
@@ -358,12 +359,14 @@ class PlayerController {
   }
 
   /// Load a chapter and, if it loaded, play it. The play is part of the tracked
-  /// load, so a pull waiting on it already finds the engine playing.
+  /// load, so a pull waiting on it already finds the engine playing. It plays
+  /// through the engine, not [play]: an internal load is no play press, so an
+  /// auto-advance is not a replay (#5110).
   Future<void> _loadAndPlay(int index, {bool userInitiated = false}) =>
       _trackLoad(() async {
         final loaded =
             await _pickIndex(index, userInitiated: userInitiated);
-        if (loaded) await play();
+        if (loaded) await _engine.play();
       });
 
   /// Run a chapter load that a pull did not start, visibly to
@@ -671,13 +674,25 @@ class PlayerController {
     if (!_bookReplayed.isClosed) _bookReplayed.add(book);
   }
 
+  /// A play press resumes from the current position, so it is a replay only
+  /// when that position is before the finish window (#5110): the same rule as a
+  /// seek to it. Pressing play inside the window leaves the book finished.
+  /// [play] applies it, so the pane, the lock screen, a headset and the car all
+  /// do; the internal chapter loads play without it ([_loadAndPlay]).
+  void _signalReplayOnPlay() =>
+      _signalReplayIfBeforeFinishWindow(_engine.position);
+
   Future<void> seekTo(Duration position) => _userSeek(position);
 
   /// Live playback position (for the player UI).
   Stream<Duration> get positionStream => _engine.positionStream;
   Duration get position => _engine.position;
 
-  Future<void> play() => _engine.play();
+  Future<void> play() {
+    _signalReplayOnPlay();
+    return _engine.play();
+  }
+
   Future<void> pause() async {
     await _engine.pause();
     await saveNow();
