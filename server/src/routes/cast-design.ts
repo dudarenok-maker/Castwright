@@ -68,6 +68,7 @@ import {
 } from './voices.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
+import { ScanBlindError } from '../workspace/scan-blind.js';
 import { personaSharesGpu, generateVoiceStylePersona } from '../analyzer/voice-style.js';
 import {
   AnalysisAbortedError,
@@ -449,6 +450,28 @@ async function runDesignJob(
       : seriesClonedVoiceIds
         ? seriesClonedVoiceIds.has(character.voiceId ?? character.id)
         : hasClonedSlotAmongMatches(character.voiceId ?? character.id, scanSeries, undefined, job.bookDir);
+  /* #5426 -- the gate above runs outside the per-character try below, and a library folder it
+     cannot list rejects with a `ScanBlindError`: that must fail THIS character (nothing written for
+     it, the fixed path-free message), not escape into the run's outer backstop and end the job. It
+     is returned, not thrown, so the call sites keep their short-circuit conditions. */
+  const clonedGate = async (character: CastCharacter): Promise<boolean | ScanBlindError> => {
+    try {
+      return await clonedOnLinkedBook(character);
+    } catch (e) {
+      if (e instanceof ScanBlindError) return e;
+      throw e;
+    }
+  };
+  const failBlindGate = (characterId: string, character: CastCharacter, e: ScanBlindError): void => {
+    const reason = itemFailureReason(e, requestFailureMessageFs(e, e.message));
+    job.failures.push({ characterId, name: character.name ?? characterId, error: reason });
+    broadcast(job, {
+      type: 'character_failed',
+      characterId,
+      name: character.name ?? characterId,
+      errorReason: reason,
+    });
+  };
 
   for (const task of tasks) {
     if (job.controller.signal.aborted) break;
@@ -499,10 +522,12 @@ async function runDesignJob(
          anything is written, scoped to the rows on the new uuid (#4069), and
          reports through the same `clonedSkips` channel; the write-time check in
          applyOverrideToCastFiles below stays as the residual-window backstop. */
-      if (
-        characterHasClonedSlot(character) ||
-        (!hasDeclineMarker(character) && (await clonedOnLinkedBook(character)))
-      ) {
+      const baseGate = characterHasClonedSlot(character) || hasDeclineMarker(character) ? null : await clonedGate(character);
+      if (baseGate instanceof ScanBlindError) {
+        failBlindGate(characterId, character, baseGate);
+        continue;
+      }
+      if (characterHasClonedSlot(character) || baseGate === true) {
         job.skipped += 1;
         job.clonedSkips.push({ characterId, name: character.name ?? characterId });
         broadcast(job, {
@@ -533,7 +558,12 @@ async function runDesignJob(
       /* #2006 Task 8 — upgraded to the same series-wide fresh check the base
          branch above uses (GATE 2 fix-lane-1b): a clone on a linked sibling
          book must refuse this character too, not just a clone on this book. */
-      if (characterHasClonedSlot(character) || (await clonedOnLinkedBook(character))) {
+      const variantGate = characterHasClonedSlot(character) ? null : await clonedGate(character);
+      if (variantGate instanceof ScanBlindError) {
+        failBlindGate(characterId, character, variantGate);
+        continue;
+      }
+      if (characterHasClonedSlot(character) || variantGate === true) {
         job.skipped += 1;
         job.clonedSkips.push({ characterId, name: character.name ?? characterId });
         broadcast(job, {

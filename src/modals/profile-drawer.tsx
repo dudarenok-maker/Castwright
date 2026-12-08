@@ -2322,20 +2322,28 @@ export function ProfileDrawer({
                   )
                   .catch((err: unknown) => {
                     /* The open book's own save (onSave below) stands either
-                       way. Every 409 that reaches this catch is a consented-clone
-                       refusal (#4104): the route's other 409, book_repaired_reload,
+                       way. A 409 is either a consented-clone refusal (#4104)
+                       or the transient scan_blind refusal (#5426: a library
+                       folder could not be listed; retrying works), told apart
+                       by body.code. The route's third 409, book_repaired_reload,
                        never gets here, since repairFetch reloads the page and
                        its promise never settles. A refusal leaves the whole
                        series write undone, so say so. Any other failure is told
                        too, rather than swallowed. A toast, not drawer state, since Save
                        closes the drawer. */
-                    const refused = (err as { status?: number } | null)?.status === 409;
+                    const status = (err as { status?: number } | null)?.status;
+                    const scanBlind =
+                      status === 409 &&
+                      (err as { body?: { code?: string } } | null)?.body?.code === 'scan_blind';
+                    const refused = status === 409 && !scanBlind;
                     dispatch(
                       notificationsActions.pushToast({
                         kind: refused ? 'info' : 'error',
-                        message: refused
-                          ? 'Saved for this book only. Another book in the series uses a cloned voice for this character, so the rest of the series was left as it was.'
-                          : 'Saved for this book, but the voice could not be applied to the rest of the series.',
+                        message: scanBlind
+                          ? `Saved for this book only. ${(err as Error).message}`
+                          : refused
+                            ? 'Saved for this book only. Another book in the series uses a cloned voice for this character, so the rest of the series was left as it was.'
+                            : 'Saved for this book, but the voice could not be applied to the rest of the series.',
                         dedupeKey: `series-voice-override-${character.id}`,
                       }),
                     );

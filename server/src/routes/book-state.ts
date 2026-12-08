@@ -801,7 +801,7 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
       ? await findClonedVoiceIdsAmongMatches(seriesInfo, bookDir).catch((err) => {
           console.warn(
             `[book-state] clonedElsewhereInSeries scan failed for ${req.params.bookId}:`,
-            (err as Error).message,
+            err,
           );
           return new Set<string>();
         })

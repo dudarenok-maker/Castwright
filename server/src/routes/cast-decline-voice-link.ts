@@ -50,6 +50,7 @@ import { castJsonPath } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLocks } from '../workspace/cast-lock.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
+import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
 import { CharacterGoneError, separationPlan, separateVoiceLocked } from './qwen-voice.js';
 
@@ -129,6 +130,8 @@ castDeclineVoiceLinkRouter.post(
       if (e instanceof CharacterGoneError) {
         return res.status(404).json({ error: `Character "${characterId}" not found.` });
       }
+      /* #5426 — the voice scan could not list a library folder: a retryable 409, nothing written. */
+      if (refuseIfScanBlind(e, res)) return;
       console.error('[cast-decline-voice-link] failed', e);
       /* A fixed, path-free sentence that says a retry can work. */
       if (e instanceof RetryableForkError) return res.status(500).json({ error: requestFailureMessageFs(e, e.message) });

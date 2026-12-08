@@ -10616,13 +10616,22 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A series book was repaired (#3713) and the request lacks the current `X-Repair-Epoch`; nothing was written. */
+            /**
+             * @description A series book was repaired (#3713) and the request lacks the current `X-Repair-Epoch`; nothing was written.
+             *     Or (#5426) `{ error, code: scan_blind }`: a library folder could not be listed, so the server could not
+             *     see every book in the series and refused the write. `error` is a fixed sentence that carries no path.
+             *     The failure is transient and the request is safe to repeat: there is nothing to do but retry.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookRepairedReloadError"];
+                    "application/json": components["schemas"]["BookRepairedReloadError"] | {
+                        error: string;
+                        /** @enum {string} */
+                        code: "scan_blind";
+                    };
                 };
             };
         };
@@ -10822,7 +10831,11 @@ export interface operations {
              *     hollow terminal event for a design that never persisted. The start
              *     is also refused while an analysis (main or subset) is running for
              *     the book (`code` absent; only ever a 409, never an SSE event;
-             *     refused before any stream opens) (#5181).
+             *     refused before any stream opens) (#5181). A first design whose
+             *     series-wide clone check cannot list a library folder is refused
+             *     before any stream opens with `{ error, code: scan_blind }` (#5426):
+             *     `error` is a fixed, path-free sentence and nothing was designed or
+             *     written, so the request is safe to retry.
              */
             409: {
                 headers: {
@@ -10888,8 +10901,11 @@ export interface operations {
              *     absent; #5181), a "Design full cast" run is in progress (`code`
              *     absent; a live single design does not refuse it, #5182), the book has no cast on disk yet (`code` absent), the
              *     book's language is unset (`code: language_unset`), the character's
-             *     base voice is cloned in the series (`code: clone_protected`), or
-             *     the GPU is busy (`code: gpu_busy`).
+             *     base voice is cloned in the series (`code: clone_protected`), the
+             *     GPU is busy (`code: gpu_busy`), or (#5426) a library folder could not
+             *     be listed by the variant clone check, the uuid step's series mint or
+             *     the variant fan-out (`code: scan_blind`): `error` is a fixed, path-free
+             *     sentence and the request is safe to retry.
              */
             409: {
                 headers: {
@@ -12155,7 +12171,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Refused entirely — a consented cloned voice exists on this linked character somewhere in the series (or, for a SET, on a different clone-capable engine). No book was written. */
+            /** @description Refused entirely — a consented cloned voice exists on this linked character somewhere in the series (or, for a SET, on a different clone-capable engine). No book was written. Or (#5426) `{ error, code: scan_blind }`: a library folder could not be listed, so the server could not see every book and refused the write. `error` is a fixed sentence that carries no path. The failure is transient and the request is safe to repeat: there is nothing to do but retry. For a fan-out the write may have been partly applied only if the failure came mid-walk, and repeating it finishes it. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12163,6 +12179,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         error: string;
+                        /**
+                         * @description Present only on the scan-blind refusal (#5426).
+                         * @enum {string}
+                         */
+                        code?: "scan_blind";
                         skipped?: {
                             /** @description Book folder that was skipped. Non-loopback requests receive the home directory collapsed to `~`; a path not under the home directory is unchanged. */
                             bookDir: string;
@@ -12320,7 +12341,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Voice is assigned to one or more confirmed casts; retry with confirm=1 */
+            /**
+             * @description Voice is assigned to one or more confirmed casts; retry with confirm=1 (`{ usage }`).
+             *     Or (#5426) `{ error, code: scan_blind }`: a book folder could not be listed, so the server
+             *     could not tell whether a book still uses the voice and refused the delete before erasing
+             *     anything. `error` is a fixed sentence that carries no path. The failure is transient and
+             *     the request is safe to repeat: there is nothing to do but retry.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12342,6 +12369,10 @@ export interface operations {
                                 name: string;
                             };
                         }[];
+                    } | {
+                        error: string;
+                        /** @enum {string} */
+                        code: "scan_blind";
                     };
                 };
             };
