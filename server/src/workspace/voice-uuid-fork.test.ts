@@ -1,7 +1,37 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+
+/* #5426 — passthrough wrapper so a test can make one directory listing throw
+   (an EPERM on a folder the scan cannot see into). voice-uuid-fork.ts binds
+   `readdirSync` at its own module load, so a runtime spy could not reach it.
+   Every other listing reaches the real `readdirSync`. */
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return { ...actual, readdirSync: vi.fn(actual.readdirSync) };
+});
+
+/* Make listing exactly `dirPath` throw an EPERM; `fired()` is the positive
+   control, `undo()` restores the passthrough. */
+async function failListingOf(dirPath: string) {
+  const fs = await import('node:fs');
+  const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+  let fired = false;
+  vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+    if (resolve(String(p)) === resolve(dirPath)) {
+      fired = true;
+      throw Object.assign(new Error('EPERM: injected listing failure, scandir'), { code: 'EPERM' });
+    }
+    return real.readdirSync(p, o);
+  }) as unknown as typeof fs.readdirSync);
+  return {
+    undo: () => {
+      vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+    },
+    fired: () => fired,
+  };
+}
 
 type Mod = typeof import('./voice-uuid-fork.js');
 let root: string;
@@ -12,6 +42,7 @@ let holdsUuid: Mod['holdsUuid'];
 let holdsLegacyKey: Mod['holdsLegacyKey'];
 let voiceHeldBy: Mod['voiceHeldBy'];
 let namedQwenVoices: Mod['namedQwenVoices'];
+let legacyKeyHolderBookIds: Mod['legacyKeyHolderBookIds'];
 
 const U = 'uuid-shared';
 const ONE_ID = 'book-one-id';
@@ -49,6 +80,7 @@ beforeAll(async () => {
     holdsLegacyKey,
     voiceHeldBy,
     namedQwenVoices,
+    legacyKeyHolderBookIds,
   } = await import('./voice-uuid-fork.js'));
 });
 afterAll(() => {
@@ -161,6 +193,55 @@ describe('scanVoiceHolders (#3992)', () => {
     const s = await scan(two, { id: 'c' }, holdsUuid(U));
     expect(s.unreadableDirs).toEqual([resolve(one)]);
     expect(s.heldElsewhere).toBe(false);
+  });
+
+  /* #5426 — a library folder the scan cannot list hides the books inside it, so
+     it is reported like an unreadable book and a decline separates (copies). */
+  describe.each([
+    ['an author folder', () => join(root, 'books', 'Other Author')],
+    ['a series folder', () => join(root, 'books', 'Author', 'Other Series')],
+  ])('%s it cannot list is reported as unreadable', (_label, folderOf) => {
+    it('scan reports it, unreadableMayHold is set and a decline separates; after undo it is gone', async () => {
+      reset();
+      book('One', ONE_ID, [{ id: 'c', voiceUuid: 'uuid-own' }]);
+      const two = book('Two', TWO_ID, [{ id: 'c', voiceUuid: U }]);
+      const folder = folderOf();
+      mkdirSync(join(folder, 'Hidden', 'Three'), { recursive: true });
+      /* control: no fault, nobody else holds U */
+      const clean = await scan(two, { id: 'c' }, holdsUuid(U));
+      expect(clean.unreadableDirs).toEqual([]);
+      expect(onDecline({ voiceUuid: U }, clean, ONE_ID)).toBe(false);
+      const fault = await failListingOf(folder);
+      try {
+        const s = await scan(two, { id: 'c' }, holdsUuid(U));
+        expect(fault.fired()).toBe(true);
+        expect(s.unreadableDirs).toContain(resolve(folder));
+        expect(s.unreadableMayHold).toBe(true);
+        expect(onDecline({ voiceUuid: U }, s, ONE_ID)).toBe(true);
+      } finally {
+        fault.undo();
+      }
+      const after = await scan(two, { id: 'c' }, holdsUuid(U));
+      expect(after.unreadableDirs).toEqual([]);
+    });
+
+    it('legacyKeyHolderBookIds stays lenient: returns without throwing and logs the folder', async () => {
+      reset();
+      const one = book('One', ONE_ID, [{ id: 'c', voiceId: 'v' }]);
+      book('Two', TWO_ID, [{ id: 'c', voiceId: 'v' }]);
+      const folder = folderOf();
+      mkdirSync(join(folder, 'Hidden', 'Three'), { recursive: true });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const fault = await failListingOf(folder);
+      try {
+        expect(await legacyKeyHolderBookIds(one, 'v')).toEqual([TWO_ID]);
+        expect(fault.fired()).toBe(true);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(folder));
+      } finally {
+        fault.undo();
+        warn.mockRestore();
+      }
+    });
   });
 });
 

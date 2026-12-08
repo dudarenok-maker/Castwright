@@ -54,17 +54,6 @@ interface CastFile {
   characters?: CastRow[];
 }
 
-function listDirs(path: string): string[] {
-  if (!existsSync(path)) return [];
-  try {
-    return readdirSync(path, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
-      .map((d) => d.name);
-  } catch {
-    return [];
-  }
-}
-
 /* A failure whose message is a fixed, path-free sentence telling the user a retry
    can work (a book was unreadable or changed under a separation). Routes answer
    its message instead of their generic one. */
@@ -148,16 +137,28 @@ interface OtherBook {
 /* Every OTHER book's readable cast, with its bookId: one bounded pass over the
    library. A book whose cast.json OR state.json cannot be read is not in `books`
    (without its bookId no link can be matched to it) and is reported in
-   `unreadableDirs` so each caller decides what not knowing means. */
+   `unreadableDirs` so each caller decides what not knowing means. #5426 — a
+   library folder it cannot list is reported the same way (in `unreadableDirs`,
+   and in `unreadable` as `known: false` with no rows): the books inside it are
+   unknown, so a caller that separates on not knowing separates. */
 async function loadOtherBooks(
   selfDir: string,
 ): Promise<{ books: OtherBook[]; unreadableDirs: string[]; unreadable: UnreadableBook[] }> {
   const out: OtherBook[] = [];
   const unreadableDirs: string[] = [];
   const unreadable: UnreadableBook[] = [];
-  for (const authorName of listDirs(BOOKS_ROOT)) {
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
+  /* The children of `folder`, or null after recording it as unreadable. */
+  const listOrRecord = (folder: string): string[] | null => {
+    const names = listDirsOrNull(folder);
+    if (names === null) {
+      unreadableDirs.push(resolve(folder));
+      unreadable.push({ dir: resolve(folder), known: false });
+    }
+    return names;
+  };
+  for (const authorName of listOrRecord(BOOKS_ROOT) ?? []) {
+    for (const seriesName of listOrRecord(join(BOOKS_ROOT, authorName)) ?? []) {
+      for (const titleName of listOrRecord(join(BOOKS_ROOT, authorName, seriesName)) ?? []) {
         const dir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         if (resolve(dir) === selfDir) continue;
         const cast = await readOtherBookCast<CastFile>(dir);
@@ -376,6 +377,8 @@ export async function legacyKeyHolderBookIds(
   linkId: string,
   seriesFilter?: { author: string; series: string },
 ): Promise<string[]> {
+  /* #5426 — planning only, so it stays lenient: an unlistable folder is logged
+     (listDirsOrNull) and its books are simply not offered the share. */
   const { books } = await loadOtherBooks(resolve(bookDir));
   const holds = holdsLegacyKey(linkId);
   const inScope = (b: OtherBook): boolean =>
