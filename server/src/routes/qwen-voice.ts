@@ -110,6 +110,7 @@ import {
 } from '../tts/design-voice-core.js';
 import type { DesignLivenessResult } from '../tts/design-voice-core.js';
 import { httpStatusForSidecarError } from './sidecar-error-status.js';
+import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 export { SidecarDesignError, evaluateDesignLiveness };
 export type { DesignLivenessResult };
 
@@ -2683,6 +2684,12 @@ qwenVoiceRouter.post(
       return res.status(200).json({ voiceId, url, voiceUuid });
     } catch (e) {
       if (e instanceof CharacterGoneError) return res.status(404).json({ error: e.message });
+      /* #5426 — the uuid step's series mint walk and persistEmotionVariant's series
+         re-check and fan-out (and the landing's re-check, for a caller passing
+         refuseIfSeriesCloned) can each find a library folder they cannot list: a
+         retryable 409 with the fixed, path-free message, not the sidecar mapping's
+         502. */
+      if (refuseIfScanBlind(e, res)) return;
       /* A fixed, path-free sentence that says a retry can work (a book that was
          unreadable or changed during a separation): the user is told so instead of
          the generic message. */
@@ -2725,6 +2732,9 @@ qwenVoiceRouter.post(
       await registered.done;
     } catch (e) {
       console.error('[qwen-voice] design-voice failed', e);
+      /* #5426 — the variant pre-gate runs outside the inner try, so its ScanBlindError
+         surfaces here: the same retryable 409, not a 500. */
+      if (!res.headersSent && refuseIfScanBlind(e, res)) return;
       if (!res.headersSent) {
         res.status(500).json({ error: requestFailureMessageFs(e, 'Voice design failed.') });
       }

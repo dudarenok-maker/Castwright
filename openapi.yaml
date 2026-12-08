@@ -2304,8 +2304,11 @@ paths:
             absent; #5181), a design (bulk or single) is in progress (`code`
             absent), the book has no cast on disk yet (`code` absent), the
             book's language is unset (`code: language_unset`), the character's
-            base voice is cloned in the series (`code: clone_protected`), or
-            the GPU is busy (`code: gpu_busy`).
+            base voice is cloned in the series (`code: clone_protected`), the
+            GPU is busy (`code: gpu_busy`), or (#5426) a library folder could not
+            be listed by the variant clone check, the uuid step's series mint or
+            the variant fan-out (`code: scan_blind`): `error` is a fixed, path-free
+            sentence and the request is safe to retry.
           content:
             application/json:
               schema:
