@@ -518,6 +518,25 @@ describe('a non-object entry in the saved edits (#5437)', () => {
     expect(readFileSync(cachePath(manuscriptId)).equals(before)).toBe(true);
   });
 
+  it('refreshCacheFromEdits (overlay) over [null] or [] skips and leaves the cache byte-identical, as the Generate, re-record and QA-repair guards need', async () => {
+    await seed();
+    const before = readFileSync(cachePath(manuscriptId));
+
+    for (const body of [{ sentences: [null] }, { sentences: [null, 7, 'x'] }, { sentences: [] }]) {
+      writeFileSync(editsPath, JSON.stringify(body));
+      expect(await refreshCacheFromEdits({ manuscriptId }, editsPath, { excludedChapterIds: [] })).toBe('skipped');
+      expect(readFileSync(cachePath(manuscriptId)).equals(before)).toBe(true);
+    }
+  });
+
+  it('refreshCacheFromEdits (replace) over [null] still clears, like []', async () => {
+    await seed();
+    writeFileSync(editsPath, JSON.stringify({ sentences: [null] }));
+
+    expect(await refreshCacheFromEdits({ manuscriptId }, editsPath, { mode: 'replace' })).toBe('rebuilt');
+    expect((await loadAnalysisCache(manuscriptId)).chapters).toEqual({});
+  });
+
   it('refreshCacheFromSavedEdits rebuilds from the object entries and applies the overlay rule', async () => {
     await seed();
 

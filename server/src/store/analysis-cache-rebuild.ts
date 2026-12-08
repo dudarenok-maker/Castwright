@@ -205,7 +205,7 @@ export async function rebuildCacheFromEdits(
   });
 }
 
-/** Rebuild the cache from manuscript-edits.json unless those edits predate the chapter list. */
+/** Rebuild the cache from manuscript-edits.json unless those edits predate the chapter list, or (overlay) carry no sentence object. */
 export async function refreshCacheFromEdits(
   state: Pick<BookStateJson, 'manuscriptId' | 'sentencesPredateChapters'>,
   editsPath: string,
@@ -217,6 +217,13 @@ export async function refreshCacheFromEdits(
       return 'cleared';
     }
     return 'skipped';
+  }
+  /* The overlay lays the edits' sentences over the cache and drops every cached take they do not
+     carry, so edits with no sentence object (`[]`, or only hand-edited non-object entries, #5437)
+     would empty the cache: left alone, for every overlay caller whatever its own guard reads. */
+  if ((opts.mode ?? 'overlay') === 'overlay') {
+    const edits = await readJson<EditsFile>(editsPath).catch(() => null);
+    if (sentencesOf(edits).length === 0) return 'skipped';
   }
   await rebuildCacheFromEdits(state.manuscriptId, editsPath, opts);
   return 'rebuilt';
