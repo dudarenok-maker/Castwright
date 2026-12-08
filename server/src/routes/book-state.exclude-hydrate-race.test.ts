@@ -10,6 +10,8 @@
      H2 -- a cold include (the route) lands while a hydrate is parsing.
      H3 -- the drop's own write (`dropAllTakes` -> `excludeDroppedChapter`,
            no route `propagate()`) lands while a hydrate is parsing.
+     H4 -- a warm record is replaced on an exclude, not evicted.
+     H5 -- a cold exclude then include leaves a hydrate true to disk.
 
    The parse of the seeded manuscript is gated so each race is deterministic. */
 
@@ -205,5 +207,33 @@ describe('an exclude written while the record is cold survives a racing hydrate'
     expect(hintExcluded(first)).toBe(true);
     expect(hintExcluded(cached)).toBe(true);
     expect(hintExcluded(next)).toBe(true);
+  });
+
+  it('H4: a warm record is replaced, not evicted, by an exclude', async () => {
+    seed('h4');
+    const warm = await store.getOrHydrateManuscript(manuscriptId);
+    expect(warm).toBeDefined();
+    const res = await request(app).post(`/api/books/${bookId}/chapters/2/exclude`).send({ excluded: true });
+    expect(res.status).toBe(200);
+    const after = store.getManuscript(manuscriptId);
+    expect(after).toBeDefined();
+    expect(after?.sourceText).toBe(warm?.sourceText);
+    const others = (rec: Rec) => rec?.chapterHints.filter((h) => h.id !== 2);
+    expect(others(after)).toEqual(others(warm));
+    expect(hintExcluded(after)).toBe(true);
+  });
+
+  it('H5: a cold exclude then include leaves the record true to disk', async () => {
+    seed('h5');
+    expect(store.getManuscript(manuscriptId)).toBeUndefined(); // the premise: cold
+    const ex = await request(app).post(`/api/books/${bookId}/chapters/2/exclude`).send({ excluded: true });
+    expect(ex.status).toBe(200);
+    expect(store.getManuscript(manuscriptId)).toBeUndefined(); // still cold
+    const inc = await request(app).post(`/api/books/${bookId}/chapters/2/exclude`).send({ excluded: false });
+    expect(inc.status).toBe(200);
+    expect(diskExcluded()).toBe(false);
+    const rec = await store.getOrHydrateManuscript(manuscriptId);
+    expect(rec).toBeDefined();
+    expect(hintExcluded(rec)).toBe(false);
   });
 });
