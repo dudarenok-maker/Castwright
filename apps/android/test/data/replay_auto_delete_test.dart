@@ -1373,16 +1373,19 @@ void main() {
       subs = wireFinishedTracking(runtime.player, lib, runtime.api);
       await runtime.activateBook('A', title: 'Book A');
       engine.setDuration(const Duration(seconds: 60));
-      await runtime.player.play();
+      // Through the engine: a PlayerController.play() at 0 s is itself a
+      // replay press and would wipe the ticks markBookFinished writes next.
+      await engine.play();
       // The index sync marks A finished (finished on another device).
       await lib.markBookFinished('A');
+      expect(await lib.finishedChapterUuids('A'), {'A-u1', 'A-u2'});
 
       engine.complete(); // chapter 1 ends; the controller advances to chapter 2
       await Future<void>.delayed(const Duration(milliseconds: 200));
 
       expect(runtime.player.currentChapterUuid, 'A-u2');
       expect(await lib.isBookFinished('A'), isTrue);
-      expect(await lib.finishedChapterUuids('A'), {'A-u1'});
+      expect(await lib.finishedChapterUuids('A'), {'A-u1', 'A-u2'});
     });
   });
 }

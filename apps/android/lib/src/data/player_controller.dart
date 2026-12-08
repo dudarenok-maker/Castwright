@@ -227,7 +227,8 @@ class PlayerController {
   /// (where `prev >= 0`), so the initial `openBook` restore (prev = -1) and
   /// every forward auto-advance (`newIndex >= prev`) are both excluded. Also
   /// fires on a user seek to a point before the book's finish window
-  /// ([_signalReplayIfBeforeFinishWindow]).
+  /// ([_signalReplayIfBeforeFinishWindow]) and on a play press from before it
+  /// (`play()`, user presses only: an internal load plays through the engine).
   final StreamController<String> _bookReplayed =
       StreamController<String>.broadcast();
   Stream<String> get bookReplayedStream => _bookReplayed.stream;
