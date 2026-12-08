@@ -39,7 +39,7 @@ import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { dropStaleVariants } from './variant-base-rev.js';
-import { ScanBlindError } from './scan-blind.js';
+import { ScanBlindError, assertBookDirStillThere, beginMoveGuard } from './scan-blind.js';
 
 interface CastRow {
   id: string;
@@ -167,6 +167,9 @@ async function loadOtherBooks(
         const dir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         if (resolve(dir) === selfDir) continue;
         const cast = await readOtherBookCast<CastFile>(dir);
+        /* A book folder renamed or pruned since its series was listed reads as no
+           cast: blind, not "no characters" (fail-closed scan only). */
+        if (failClosed && !(cast === UNREADABLE) && !cast?.characters?.length) assertBookDirStillThere(dir);
         if (cast === UNREADABLE) {
           unreadableDirs.push(resolve(dir));
           /* F1 — its state.json may still say which book and series it is. */
@@ -325,6 +328,8 @@ export async function scanVoiceHolders(
   fromBookId?: string,
 ): Promise<VoiceScan> {
   const selfDir = resolve(bookDir);
+  /* #5426 — a book moved while the walk ran may sit in a folder it already passed. */
+  const endMoveGuard = beginMoveGuard();
   const { books, unreadableDirs, unreadable } = await loadOtherBooks(selfDir, true);
   const declined = new Set([...(character.declinedVoiceFrom ?? []), ...(fromBookId ? [fromBookId] : [])]);
   const followers = await chainFollowers(selfDir, character, holds, books, declined);
@@ -366,6 +371,7 @@ export async function scanVoiceHolders(
       if (b.bookId) holderBookIds.add(b.bookId);
     }
   }
+  endMoveGuard();
   return { followers, heldElsewhere, holderBookIds, unreadableDirs, chainUnreadable, unreadableMayHold, stranded };
 }
 
@@ -488,6 +494,14 @@ async function readCastRowsForVariants(dir: string): Promise<NonNullable<Variant
    Scans every book under BOOKS_ROOT, takes no lock, writes nothing. */
 export async function namedQwenVoices(): Promise<Set<string> | null> {
   const named = new Set<string>();
+  /* #5426 — a book moved while the walk ran may sit in a folder it already passed,
+     and the caller deletes what this set does not name: null, like any blind spot. */
+  let endMoveGuard: () => void;
+  try {
+    endMoveGuard = beginMoveGuard();
+  } catch {
+    return null;
+  }
   const authors = listDirsOrNull(BOOKS_ROOT);
   if (!authors) return null;
   for (const authorName of authors) {
@@ -497,8 +511,10 @@ export async function namedQwenVoices(): Promise<Set<string> | null> {
       const titles = listDirsOrNull(join(BOOKS_ROOT, authorName, seriesName));
       if (!titles) return null;
       for (const titleName of titles) {
-        const cast = await readCastRowsForVariants(join(BOOKS_ROOT, authorName, seriesName, titleName));
+        const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
+        const cast = await readCastRowsForVariants(bookDir);
         if (cast === UNREADABLE) return null;
+        if (!existsSync(bookDir)) return null; // renamed or pruned since its series was listed
         /* #4040 — a stale variant slot (its base was redesigned) names nothing:
            the render no longer uses it, so its files go too. */
         for (const y of await dropStaleVariants(cast)) {
@@ -515,6 +531,11 @@ export async function namedQwenVoices(): Promise<Set<string> | null> {
         }
       }
     }
+  }
+  try {
+    endMoveGuard();
+  } catch {
+    return null;
   }
   return named;
 }

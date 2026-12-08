@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -10,6 +10,13 @@ import { join, resolve } from 'node:path';
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
   return { ...actual, readdirSync: vi.fn(actual.readdirSync) };
+});
+
+/* #5426 — passthrough wrapper over the book-move counters so a test can raise the
+   epoch (or the in-flight count) mid-walk without running a real move. */
+vi.mock('./book-op-lock.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./book-op-lock.js')>();
+  return { ...actual, bookMoveState: vi.fn(actual.bookMoveState) };
 });
 
 /* Make listing exactly `dirPath` throw an EPERM; `fired()` is the positive
@@ -358,5 +365,94 @@ describe('namedQwenVoices (#3992 P10-2, #4026)', () => {
     expect(await names()).toEqual([`qwen-${U}`]);
     tornCast(dir);
     expect(await namedQwenVoices()).toBeNull();
+  });
+});
+
+/* #5426 — a book folder moved while the voice walks run. A move is not an
+   unlistable folder: the walk listed the series, then the book is gone (renamed)
+   or sits where the walk will never look, and it would drop out as "no such
+   book". scanVoiceHolders (decides a separation / link) refuses; namedQwenVoices
+   (decides a delete) is null; legacyKeyHolderBookIds (planning) stays lenient. */
+describe('a book moved during the walk (#5426)', () => {
+  /* After the walk lists `listedDir`, run `fn` once (a rename of a book folder). */
+  async function afterListing(listedDir: string, fn: () => void) {
+    const fs = await import('node:fs');
+    const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+    let fired = false;
+    vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+      const names = real.readdirSync(p, o);
+      if (resolve(String(p)) === resolve(listedDir) && !fired) {
+        fired = true;
+        fn();
+      }
+      return names;
+    }) as unknown as typeof fs.readdirSync);
+    return {
+      undo: () => vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync),
+      fired: () => fired,
+    };
+  }
+  const seriesDir = () => join(root, 'books', 'Author', 'Series');
+
+  it('a book renamed between the series listing and its read: scan refuses, namedQwenVoices is null, both work after', async () => {
+    reset();
+    const one = book('One', ONE_ID, [{ id: 'c', voiceUuid: U }]);
+    const two = book('Two', TWO_ID, [{ id: 'c', voiceUuid: U }]);
+    const moved = join(seriesDir(), 'Two-moved');
+    const { undo, fired } = await afterListing(seriesDir(), () => renameSync(two, moved));
+    try {
+      const err = await scan(one, { id: 'c' }, holdsUuid(U)).catch((e: unknown) => e);
+      expect(fired()).toBe(true);
+      expect(err).toBeInstanceOf(ScanBlindError);
+    } finally {
+      undo();
+    }
+    renameSync(moved, two);
+    const { undo: undo2, fired: fired2 } = await afterListing(seriesDir(), () => renameSync(two, moved));
+    try {
+      expect(await namedQwenVoices()).toBeNull();
+      expect(fired2()).toBe(true);
+    } finally {
+      undo2();
+    }
+    renameSync(moved, two);
+    expect((await scan(one, { id: 'c' }, holdsUuid(U))).heldElsewhere).toBe(true);
+    expect(await namedQwenVoices()).toContain(`qwen-${U}`);
+  });
+
+  it('legacyKeyHolderBookIds stays lenient for a renamed book: it returns without throwing', async () => {
+    reset();
+    const one = book('One', ONE_ID, [{ id: 'c', voiceId: 'v' }]);
+    const two = book('Two', TWO_ID, [{ id: 'c', voiceId: 'v' }]);
+    const { undo, fired } = await afterListing(seriesDir(), () => renameSync(two, join(seriesDir(), 'Two-moved')));
+    try {
+      expect(await legacyKeyHolderBookIds(one, 'v')).toEqual([]);
+      expect(fired()).toBe(true);
+    } finally {
+      undo();
+    }
+  });
+
+  it('a move in flight as the walk starts, or begun during it, refuses scan and nulls namedQwenVoices', async () => {
+    reset();
+    const one = book('One', ONE_ID, [{ id: 'c', voiceUuid: U }]);
+    book('Two', TWO_ID, [{ id: 'c', voiceUuid: U }]);
+    const lock = await import('./book-op-lock.js');
+    const actual = await vi.importActual<typeof import('./book-op-lock.js')>('./book-op-lock.js');
+    const state = vi.mocked(lock.bookMoveState);
+    try {
+      state.mockImplementation(() => ({ epoch: 0, inFlight: 1 }));
+      await expect(scan(one, { id: 'c' }, holdsUuid(U))).rejects.toBeInstanceOf(ScanBlindError);
+      expect(await namedQwenVoices()).toBeNull();
+      let epoch = 0;
+      state.mockImplementation(() => ({ epoch: epoch++, inFlight: 0 }));
+      await expect(scan(one, { id: 'c' }, holdsUuid(U))).rejects.toBeInstanceOf(ScanBlindError);
+      epoch = 0;
+      expect(await namedQwenVoices()).toBeNull();
+    } finally {
+      state.mockImplementation(actual.bookMoveState);
+    }
+    expect((await scan(one, { id: 'c' }, holdsUuid(U))).heldElsewhere).toBe(true);
+    expect(await namedQwenVoices()).toContain(`qwen-${U}`);
   });
 });
