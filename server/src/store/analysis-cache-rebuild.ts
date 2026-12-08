@@ -123,7 +123,7 @@ function rebuildOnce(
 /* The edits' sentences the cache can hold: an object with a numeric `chapterId`. `sentencesOf` is shared
    with checks that read other fields, so the stricter filter lives here; `[{}]` and `[[]]` (#5437) are
    no sentences, not a chapter keyed `undefined`. */
-function chapterSentencesOf(edits: unknown): SentenceOutput[] {
+export function chapterSentencesOf(edits: unknown): SentenceOutput[] {
   return sentencesOf(edits).filter((s) => Number.isFinite(s.chapterId)) as SentenceOutput[];
 }
 

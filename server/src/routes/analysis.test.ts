@@ -5366,6 +5366,14 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
         'a null entry beside a real saved sentence does not refuse the run',
         JSON.stringify({ sentences: [null, ...sentencesOf([PRIOR_TEXT])] }),
       ],
+      /* An entry with no numeric `chapterId` is no sentence to the overlay, so its `no-edits` is not a
+         failed read: the run is not refused with "Try again" (a retry would never clear it). */
+      ['saved edits whose only entry is {} do not refuse the run', JSON.stringify({ sentences: [{}] })],
+      ['saved edits whose only entry is [] do not refuse the run', JSON.stringify({ sentences: [[]] })],
+      [
+        'saved edits whose only entry has a string chapterId do not refuse the run',
+        JSON.stringify({ sentences: [{ chapterId: '1', text: 'x' }] }),
+      ],
     ] as const) {
       it(
         `${kind} job: ${label} (#5437)`,
