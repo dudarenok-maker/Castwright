@@ -66,7 +66,7 @@ import { isFsError, isLockAcquisitionTimeout, requestFailureMessage, requestFail
 import { EMOTIONS, type Emotion } from '../handoff/schemas.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { isTtsModelKey, TTS_MODEL_LABELS, type TtsModelKey } from '../tts/index.js';
-import { withDesignLock, isDesignBusy, designBusyKind, isAnalysisBusy } from '../tts/design-lock.js';
+import { withDesignLock, designBusyKind, isAnalysisBusy, markDesignBusy, clearDesignBusy } from '../tts/design-lock.js';
 import { buildHintFromCast, toVoiceLike, type CastCharacter } from '../tts/synthesise-chapter.js';
 import { forEachMatchingCastCharacter, hasClonedSlotAmongMatches } from './voices.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
@@ -2484,16 +2484,20 @@ qwenVoiceRouter.post(
     /* Mutual exclusion: a bulk "Design full cast" run owns the book's designs
        (serializing via the per-book lock). Refuse a competing single design so
        a drawer click can't fight the bulk run for the same voiceId. */
-    if (isDesignBusy(bookDir)) {
-      /* #5001 — name the design that is actually live: a drawer design (single)
-         has no "Design full cast" run to cancel. */
+    if (designBusyKind(bookDir) === 'bulk') {
       return res.status(409).json({
         error:
-          designBusyKind(bookDir) === 'single'
-            ? 'A single voice design is in progress for this book. Wait for it to finish before designing another voice.'
-            : 'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before designing a single voice.',
+          'A "Design full cast" run is in progress for this book. Wait for it to finish (or cancel it) before designing a single voice.',
       });
     }
+    /* #5182, owner option (b) -- this design counts itself as one live single design for its whole
+       run, so a bulk "Design full cast" start or a re-analysis start refuses (409) while it runs.
+       Another single design is NOT refused: single designs keep queueing behind each other on
+       `withDesignLock`. The claim is taken in the same synchronous span as the checks above (no
+       await in between) and released exactly once, by the `finally`, on every exit. The registry is
+       an in-memory count, not a lock: it adds no lock class. */
+    markDesignBusy(bookDir, 'single');
+    try {
     /* fs-2 — design the voice in the BOOK's language. The sidecar bakes this
        into the cached voice manifest, and for a DESIGNED voice that manifest
        language is what every later synth speaks. A Russian book therefore
@@ -2714,6 +2718,11 @@ qwenVoiceRouter.post(
       return res.status(status).json({
         error: requestFailureMessageFs(e, (e as Error).message || 'Voice design failed.'),
       });
+    }
+    } finally {
+      /* #5182 -- release this design's one count (never the kind-less clear: that would drop
+         every other live single design's claim too). */
+      clearDesignBusy(bookDir, 'single');
     }
       });
     } catch (e) {

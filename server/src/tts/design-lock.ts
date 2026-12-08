@@ -151,6 +151,13 @@ export function isAnyDesignBusy(): boolean {
   return designBusy.size > 0;
 }
 
+/** True when ANY book has a BULK voice-design job in flight. A single design (the REST routes) never
+    calls the analyzer LLM; a bulk job's persona pass does — the Ollama capacity lever gates on this. */
+export function isAnyBulkDesignBusy(): boolean {
+  for (const entry of designBusy.values()) if (entry.bulk) return true;
+  return false;
+}
+
 /** True when a design is live for some book OTHER than `bookDir`. The
     persona pre-pass marks ITS book busy before probing, so the self-exclusion
     matters — `isAnyDesignBusy()` would always be true for the running job. */
