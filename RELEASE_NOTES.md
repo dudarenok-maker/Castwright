@@ -125,6 +125,7 @@
 - **Your cast keeps filling in when you leave the analysing screen.** While a book was being analysed, switching to another screen stopped new characters from reaching the Cast screen, so the list could be left part-filled. The Cast screen now keeps up with the analysis once you have left the analysing screen. (#5270)
 - **A pin you just set no longer jumps back.** If your voice library finished reloading just after you pinned or unpinned a voice on the Voices page, your change could undo itself until the next reload. Castwright now keeps your choice until a reload that started after it was saved confirms it. (#5269)
 - **Old pins now come off when you unpin them.** A voice you pinned a while back could stay pinned after you unpinned it, and show up pinned again on the next reload. Unpinning now clears it, unless another voice still uses that same pin, and a pin you set again straight afterwards stays set. (#5269)
+- **Changing a voice no longer carries on when Castwright can't read one of your book folders.** If a book folder is locked by another program or is being moved while you save a voice, set a quality tier, design a voice, or delete a voice from My voices, Castwright now stops and asks you to try again in a moment, instead of changing only the books it could reach. Deleting a voice from My voices no longer removes one that a book Castwright couldn't read is still using. (#5426)
 
 # Castwright 1.15.0
 
