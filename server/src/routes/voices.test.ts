@@ -319,6 +319,58 @@ describe('GET /api/voices — aggregation', () => {
     }
   });
 
+  it('#5426: a folder the Voices list cannot list is skipped with a warning naming it, the rest still answers 200', async () => {
+    const { makeBookId } = await import('../workspace/paths.js');
+    const firstId = makeBookId('Listing First Author', 'Standalones', 'Listing First Book');
+    const secondId = makeBookId('Listing Second Author', 'Standalones', 'Listing Second Book');
+    writeBookOnDisk(
+      workspaceRoot,
+      'Listing First Author',
+      'Standalones',
+      'Listing First Book',
+      firstId,
+      [{ id: 'char-first', voiceId: 'v_listing_first', name: 'First', attributes: [], lines: 1, scenes: 1 }],
+      true,
+    );
+    writeBookOnDisk(
+      workspaceRoot,
+      'Listing Second Author',
+      'Standalones',
+      'Listing Second Book',
+      secondId,
+      [{ id: 'char-second', voiceId: 'v_listing_second', name: 'Second', attributes: [], lines: 1, scenes: 1 }],
+      true,
+    );
+    const secondAuthorDir = join(workspaceRoot, 'books', 'Listing Second Author');
+    const hasVoice = (body: { voices: Array<{ id: string }> }, id: string) =>
+      body.voices.some((v) => v.id === id);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { undo, fired } = await failListingOf(secondAuthorDir, 'EPERM');
+    try {
+      const res = await request(app).get('/api/voices?engine=qwen');
+      /* Positive control: the injected fault was actually reached. */
+      expect(fired()).toBe(true);
+      expect(res.status).toBe(200);
+      expect(hasVoice(res.body, 'v_listing_first')).toBe(true);
+      expect(hasVoice(res.body, 'v_listing_second')).toBe(false);
+      expect(
+        warnSpy.mock.calls.some((args) => String(args[0]).includes(secondAuthorDir)),
+      ).toBe(true);
+
+      /* Control: once the folder lists again, both books' voices appear. */
+      await undo();
+      const healed = await request(app).get('/api/voices?engine=qwen');
+      expect(healed.status).toBe(200);
+      expect(hasVoice(healed.body, 'v_listing_first')).toBe(true);
+      expect(hasVoice(healed.body, 'v_listing_second')).toBe(true);
+    } finally {
+      await undo();
+      warnSpy.mockRestore();
+      rmSync(join(workspaceRoot, 'books', 'Listing First Author'), { recursive: true, force: true });
+      rmSync(secondAuthorDir, { recursive: true, force: true });
+    }
+  });
+
   it('emits bookSeries alongside bookId so the voice-family-grouped UI can nest by series', async () => {
     const res = await request(app).get('/api/voices');
     expect(res.status).toBe(200);

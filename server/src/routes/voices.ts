@@ -203,13 +203,20 @@ function isNarratorId(id: string, name?: string): boolean {
   return (name ?? '').toLowerCase() === 'narrator';
 }
 
+/* Lenient on purpose: its only caller is aggregateVoices (GET /api/voices),
+   which only DISPLAYS the Voices list, so a folder it cannot list is skipped
+   and logged rather than failing the whole list. Anything that gates a delete,
+   an overwrite or an ownership decision must use `listDirsStrict` from
+   workspace/scan-blind.ts instead (owner decision on #5426: fail closed on
+   writes, stay lenient and log for display-only callers). */
 function listDirs(path: string): string[] {
   if (!existsSync(path)) return [];
   try {
     return readdirSync(path, { withFileTypes: true })
       .filter((d) => d.isDirectory())
       .map((d) => d.name);
-  } catch {
+  } catch (e) {
+    console.warn(`[voices] the Voices list skipped a folder it could not list: ${path}`, e);
     return [];
   }
 }
