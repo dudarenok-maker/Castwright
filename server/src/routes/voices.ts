@@ -231,8 +231,10 @@ async function loadVoicesMeta(): Promise<VoicesMetaJson> {
    a genuine "no cast". Each directory level is listed once, so a book moved
    mid-scan into a folder the walk has already passed (or never listed) would
    not be seen: the scan therefore also fails closed when a book move
-   (moveBookFolder, the only mover) is in flight as it starts, or when one
-   began while it walked (bookMoveState's epoch changed, #5425). */
+   (moveBookFolder, the only in-app mover) is in flight as it starts, or when
+   one began while it walked (bookMoveState's epoch changed, #5425). Residual
+   gap: a folder moved outside the server (Explorer, a sync client) during the
+   scan raises no epoch and is still not detected. */
 class ScanBlindError extends Error {}
 
 function listDirsStrict(path: string): string[] {

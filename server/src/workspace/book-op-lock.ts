@@ -399,8 +399,9 @@ const liveHandles = new WeakSet<BookHandle>();
 
 /* ---- book-folder move footprint (#5425) ---------------------------------------- */
 
-/* `moveBookFolder` is the only mover of a book folder (guard G1), so these see
-   every move. `epoch` rises once per move that begins -- inside the path claim,
+/* `moveBookFolder` is the only in-app mover of a book folder (guard G1), so these
+   see every move the app makes; a folder moved outside the server (Explorer, a
+   sync client) is not counted. `epoch` rises once per move that begins -- inside the path claim,
    before any fs change -- and a move that then fails (BookPathTakenError, say)
    still counts: deliberately conservative. `inFlight` is the number of moves
    between that point and their end. Plain module state; no lock. */
