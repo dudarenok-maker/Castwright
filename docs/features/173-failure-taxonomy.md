@@ -38,7 +38,10 @@ owner: null
    `disk-full` (`ANALYSIS_DISK_FULL_MESSAGE` / `ANALYSIS_DISK_FULL_REMEDIATION`)
    and for a permanent fs fault (`ANALYSIS_PERMANENT_FS_REMEDIATION`), because
    the `disk-full` entry in `failure-remediations.ts` is written for audio
-   generation and Help. The code is shared; the copy is not (#5438).
+   generation and Help. The code is shared; the copy is not (#5438). The
+   `disk-full` copy applies to node fs errors only (`isFsError`); a message-only
+   match, such as a provider body saying "no space left on device", is not the
+   workspace volume and keeps the signature table's copy.
 
 ## Test plan
 

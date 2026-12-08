@@ -1802,7 +1802,11 @@ describe('classifyAnalysisFailure - a full disk during an analysis run (#5438)',
     );
   const cases: ReadonlyArray<readonly [string, () => Error]> = [
     ['a node fs ENOSPC', fsEnospc],
-    ['a message-only ENOSPC (the signature path)', () => new Error('ENOSPC: no space left on device')],
+    /* A pathless FileHandle error still carries `code` and `syscall`, so it is an fs error. */
+    [
+      'a pathless fs ENOSPC (FileHandle write)',
+      () => Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC', syscall: 'write' }),
+    ],
   ];
 
   for (const [label, make] of cases) {
@@ -1823,6 +1827,26 @@ describe('classifyAnalysisFailure - a full disk during an analysis run (#5438)',
       }
     });
   }
+
+  /* A provider's own full disk (here an Ollama box, possibly another machine) is not the workspace
+     volume: it matches the message-only signature but is no fs error, so it must not get the
+     "workspace volume" copy. It keeps the signature's own copy, as before #5438. */
+  it('a provider body that merely says "no space left on device" does not get the workspace copy', () => {
+    const body =
+      '{"error":"llama runner process has terminated: error extracting payload: write /tmp/ollama123/runners/x: no space left on device"}';
+    const err = new AnalyzerHttpError(
+      'ollama',
+      500,
+      body,
+      'Ollama http://192.168.1.20:11434/api/chat returned 500 Internal Server Error: ' + body,
+    );
+    const f = classifyAnalysisFailure(err, 'Ollama (llama3)');
+    expect(f.userMessage).not.toBe(ANALYSIS_DISK_FULL_MESSAGE);
+    expect(f.remediation).not.toBe(ANALYSIS_DISK_FULL_REMEDIATION);
+    expect(f.code).toBe('disk-full');
+    expect(f.userMessage).toBe(FAILURE_REMEDIATIONS['disk-full'].userMessage);
+    expect(f.remediation).toBe(FAILURE_REMEDIATIONS['disk-full'].remediation);
+  });
 
   it('control: generation (classifyFailure) still shows the generation disk-full copy', () => {
     const g = classifyFailure(fsEnospc());

@@ -101,7 +101,8 @@ export class AnalysisPersistError extends Error {
 /* #5438 -- a full disk (ENOSPC) during an analysis run. The failure code stays `disk-full`
    (shared with generation), but FAILURE_REMEDIATIONS['disk-full'] speaks of chapter audio and
    retrying the chapter, which does not fit an analysis. Fixed, path-free copy that reads right
-   both for a run that could not start and for a chapter whose analysis could not be saved. */
+   both for a run that could not start and for a chapter whose analysis could not be saved.
+   Applied to node fs errors only; a provider body that merely mentions ENOSPC keeps the catalogue copy. */
 export const ANALYSIS_DISK_FULL_MESSAGE =
   'The workspace volume is out of disk space, so the analysis could not write its files.';
 export const ANALYSIS_DISK_FULL_REMEDIATION =
@@ -1494,8 +1495,11 @@ export function classifyAnalysisFailure(
   const scanned = classifyAnalysisError(err);
   /* #5438 -- the disk-full code is shared with generation, but its catalogue copy is written
      for chapter audio ("retry the chapter"). Analysis gets its own fixed, path-free copy; NO
-     `detail` (the raw error, which names the absolute path, stays in the server log). */
-  if (scanned.code === 'disk-full') {
+     `detail` (the raw error, which names the absolute path, stays in the server log). Only a
+     node fs error (`code` + `syscall`/`path`) is the workspace volume; a message-only match
+     (e.g. an Ollama body saying "no space left on device") is the analyzer's disk, so it
+     keeps the signature's own copy below. */
+  if (scanned.code === 'disk-full' && isFsError(err)) {
     return withCopy('disk-full', ANALYSIS_DISK_FULL_MESSAGE, undefined, ANALYSIS_DISK_FULL_REMEDIATION);
   }
   if (scanned.code !== 'unknown') {
