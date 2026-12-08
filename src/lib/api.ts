@@ -2339,6 +2339,9 @@ async function realGetBaseVoices(): Promise<{ voices: BaseVoice[] }> {
    affected books). */
 export interface VoiceOverrideRefusedError {
   error: string;
+  /* #5426: `scan_blind` marks the transient "a library folder could not be
+     listed, retry" 409; absent on the consented-clone refusals. */
+  code?: 'scan_blind';
   skipped?: Array<{ bookDir: string; characterId: string; reason: string }>;
 }
 

@@ -69,4 +69,22 @@ describe('api.setVoiceOverride — 409 refusal', () => {
       .catch((e: Error) => e)) as VoiceOverrideRefused;
     expect(err.body.skipped).toEqual(skipped);
   });
+
+  it('carries `code: scan_blind` through on the transient scan-blind refusal (#5426)', async () => {
+    const message = 'A library folder could not be read. Try again.';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ error: message, code: 'scan_blind' }), { status: 409 }),
+        ),
+      ),
+    );
+
+    const err = (await api
+      .setVoiceOverride('shared-voice-id', { engine: 'qwen', name: 'qwen-shared' })
+      .catch((e: Error) => e)) as VoiceOverrideRefused;
+    expect(err).toBeInstanceOf(VoiceOverrideRefused);
+    expect(err.body.code).toBe('scan_blind');
+  });
 });

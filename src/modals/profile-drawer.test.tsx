@@ -2115,6 +2115,21 @@ describe('ProfileDrawer per-character engine + Qwen bespoke voice (plan 108)', (
     expect(onSave).toHaveBeenCalledTimes(1);
   });
 
+  it('on Save, a scan_blind series refusal is an error toast with the retry sentence, not the clone message (#5426)', async () => {
+    const sentence = 'A library folder could not be read, so the series was not updated. Try again.';
+    const refusal = Object.assign(new Error(sentence), {
+      status: 409,
+      body: { error: sentence, code: 'scan_blind' },
+    });
+    const { store, onSave } = await saveWithSeriesWriteRejecting(refusal);
+    await waitFor(() => expect(selectToasts(store.getState())).toHaveLength(1));
+    const [toast] = selectToasts(store.getState());
+    expect(toast.kind).toBe('error');
+    expect(toast.message).toContain(sentence);
+    expect(toast.message).not.toContain('cloned voice');
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
   it('on Save, any other series-write failure shows a generic failure message', async () => {
     const { store, onSave } = await saveWithSeriesWriteRejecting(new Error('network down'));
     await waitFor(() =>
