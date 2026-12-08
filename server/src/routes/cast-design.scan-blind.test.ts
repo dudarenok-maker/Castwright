@@ -10,6 +10,11 @@
         as a sidecar outage (SIDECAR_DOWN_RE, not exported): a match would make the job ride out a
         "sidecar restart" that is not one, so this asserts no ride-out.
 
+     3. the per-character clone gate (a row on a "Don't reuse"-separated uuid walks the series)
+        rejecting reports that character `character_failed` the same way and finishes the other,
+        writing nothing for it. The gate runs outside the per-character try, so it is guarded
+        on its own.
+
    The rejection is injected at the `./voices.js` boundary; every other call runs the real code. */
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
@@ -23,6 +28,7 @@ const { voicesMocks, ensureReadyMock, real } = vi.hoisted(() => ({
   voicesMocks: {
     findClonedVoiceIdsAmongMatches: vi.fn(),
     applyOverrideToCastFiles: vi.fn(),
+    hasClonedSlotAmongMatches: vi.fn(),
   },
   ensureReadyMock: vi.fn(),
 }));
@@ -34,6 +40,7 @@ vi.mock('./voices.js', async (importOriginal) => {
     ...actual,
     findClonedVoiceIdsAmongMatches: voicesMocks.findClonedVoiceIdsAmongMatches,
     applyOverrideToCastFiles: voicesMocks.applyOverrideToCastFiles,
+    hasClonedSlotAmongMatches: voicesMocks.hasClonedSlotAmongMatches,
   };
 });
 /* Only the route's sidecar-restart ride-out calls this; a call means the job mistook the error
@@ -154,6 +161,8 @@ beforeEach(() => {
   voicesMocks.findClonedVoiceIdsAmongMatches.mockImplementation(real.voices!.findClonedVoiceIdsAmongMatches);
   voicesMocks.applyOverrideToCastFiles.mockReset();
   voicesMocks.applyOverrideToCastFiles.mockImplementation(real.voices!.applyOverrideToCastFiles);
+  voicesMocks.hasClonedSlotAmongMatches.mockReset();
+  voicesMocks.hasClonedSlotAmongMatches.mockImplementation(real.voices!.hasClonedSlotAmongMatches);
   ensureReadyMock.mockReset();
   ensureReadyMock.mockResolvedValue(undefined);
   fetchMock.mockReset();
@@ -237,5 +246,35 @@ describe('bulk design job, a library folder that cannot be listed (#5426 step 8)
 
     const status = await request(app).get(`/api/books/${bookId}/cast/design/status`);
     expect(status.body).toEqual({ active: false });
+  });
+
+  it('the per-character clone gate failing fails that character only, writes nothing for it, and finishes the other', async () => {
+    const { recordSeparatedVoice } = await import('../workspace/separated-voices.js');
+    await recordSeparatedVoice('v_aria');
+    voicesMocks.hasClonedSlotAmongMatches.mockRejectedValueOnce(
+      new ScanBlindError(`cannot list ${join(workspaceRoot, 'books', AUTHOR, SERIES)}`),
+    );
+
+    const res = await request(app)
+      .post(`/api/books/${bookId}/cast/design`)
+      .send({ characterIds: ['aria', 'brann'], modelKey: QWEN_KEY });
+
+    expect(res.status).toBe(200);
+    const events = parseSse(res.text);
+    expect(events.find((e) => e.type === 'error')).toBeUndefined();
+    expect(events.filter((e) => e.type === 'character_failed')).toEqual([
+      { type: 'character_failed', characterId: 'aria', name: 'Aria', errorReason: SCAN_BLIND_MESSAGE },
+    ]);
+    expect(res.text).not.toContain(workspaceRoot.replace(/\\/g, '\\\\'));
+    expect(ensureReadyMock).not.toHaveBeenCalled();
+    /* Nothing was designed or written for the blind character; the other one was. */
+    expect(sidecarDesignCalls()).toHaveLength(1);
+    expect(events.filter((e) => e.type === 'character_designed').map((e) => e.characterId)).toEqual(['brann']);
+    expect(voicesMocks.applyOverrideToCastFiles).toHaveBeenCalledTimes(1);
+    const idle = events.at(-1);
+    expect(idle).toMatchObject({ type: 'idle', done: 1, total: 2 });
+    expect(idle?.failures).toEqual([{ characterId: 'aria', name: 'Aria', error: SCAN_BLIND_MESSAGE }]);
+    const cast = JSON.parse(readFileSync(castPath(), 'utf8'));
+    expect(cast.characters.find((c: { id: string }) => c.id === 'aria').overrideTtsVoices).toBeUndefined();
   });
 });
