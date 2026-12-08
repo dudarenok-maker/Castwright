@@ -138,7 +138,14 @@ export function removeManuscript(id: string): void {
    be the superseded manuscript: it takes the record the writer stored, or
    reads again once. A second invalidation in a row reads a third time and
    answers that read (or the record a writer stored), never the one read before
-   the invalidation. */
+   the invalidation.
+
+   That third read is the one exception to "never a superseded read": if a put
+   or remove lands on the id during it too and nothing is stored, the function
+   still answers it, uncached, so it can be stale by the time the caller sees
+   it. It is bounded and never undefined for a book on disk (#5439). A caller
+   must not persist anything derived from this record without re-reading under
+   the lock that guards the write. */
 export async function getOrHydrateManuscript(
   manuscriptId: string,
 ): Promise<ManuscriptRecord | undefined> {
