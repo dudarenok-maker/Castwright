@@ -982,6 +982,18 @@ function parseOverrideField(
   return { engine: v.engine, name: v.name.trim() };
 }
 
+/* #5426 -- the pre-pass of `forEachMatchingCastCharacter`'s multi-book walk:
+   list the library's three levels strictly and discard the result. It exists
+   only to throw `ScanBlindError` before any write when a folder cannot be
+   listed. */
+function assertBooksTreeListable(): void {
+  for (const authorName of listDirsStrict(BOOKS_ROOT)) {
+    for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
+      listDirsStrict(join(BOOKS_ROOT, authorName, seriesName));
+    }
+  }
+}
+
 /* Walk every confirmed cast.json (series-scoped when `seriesFilter` is given,
    workspace-wide otherwise) and apply `mutate` to each character whose linked
    identity (`voiceId ?? id`) matches `voiceId`, persisting only the books that
@@ -993,7 +1005,15 @@ function parseOverrideField(
    (e.g. a clone-consent skip) signals that by returning the SAME object it
    was given (reference equality), which this walker excludes from the count;
    any other returned object — including a same-content copy — counts as an
-   update. */
+   update.
+
+   Throws `ScanBlindError` (#5426, fail closed on writes) when a library folder
+   cannot be listed: a strict listing pass runs before the first write, so a
+   folder that is already unlistable when the call starts throws with NOTHING
+   written; the walk's own listings are strict too, so a folder that goes bad
+   mid-walk throws instead of being skipped (earlier books may then already
+   hold the write; every `mutate` is idempotent, so a retry is safe). The
+   single-book branch (`onlyBookDir`, no `seriesFilter`) lists nothing. */
 export async function forEachMatchingCastCharacter(
   voiceId: string,
   seriesFilter: { author: string; series: string } | undefined,
@@ -1056,6 +1076,10 @@ export async function forEachMatchingCastCharacter(
       return updated;
     });
   }
+  /* #5426 -- fail closed on a folder the walk cannot list, BEFORE the first
+     write: a strict listing pass over the whole tree, so an unlistable folder
+     already there when the request arrives throws with nothing written. */
+  assertBooksTreeListable();
   let updated = 0;
   /* #3711 -- books already handled, by their RESOLVED folder: a sibling that
      moved, between the lock-free scan and its own step, INTO a directory the
@@ -1067,9 +1091,11 @@ export async function forEachMatchingCastCharacter(
      `mutate` is idempotent, so the file ends the same, but `updated` counts that
      book twice. */
   const seen = new Set<string>();
-  for (const authorName of listDirs(BOOKS_ROOT)) {
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
+  /* Strict here too (#5426): a folder that goes bad between the pre-pass and
+     the walk throws instead of being skipped. */
+  for (const authorName of listDirsStrict(BOOKS_ROOT)) {
+    for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
+      for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
         if (!state || !state.castConfirmed) continue;

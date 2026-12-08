@@ -2867,6 +2867,142 @@ describe('findClonedVoiceIdsAmongMatches — fails closed on a folder it cannot 
   });
 });
 
+describe('forEachMatchingCastCharacter — fails closed on a folder it cannot list, before any write (#5426)', () => {
+  /* Own fixture: two confirmed books sharing a voiceId no other fixture uses,
+     in two author folders that sort one before the other. The fault is armed
+     on the LATER author folder, so a walk that writes as it lists would change
+     the earlier book before it reached the blind spot: the half-applied
+     series write this guards against. */
+  const EARLY_AUTHOR = 'Aaliyah Blindwater';
+  const LATE_AUTHOR = 'Zoltan Blindwater';
+  const BLIND_SERIES = 'Standalones';
+  const EARLY_TITLE = 'Early Light';
+  const LATE_TITLE = 'Late Light';
+  const PROBE_VOICE_ID = 'scan-blind-fanout-probe';
+  let earlyDir: string;
+  let lateDir: string;
+  let forEachMatchingCastCharacter: typeof import('./voices.js').forEachMatchingCastCharacter;
+
+  const castBytes = (dir: string) => readFileSync(join(dir, '.audiobook', 'cast.json'));
+  const lateAuthorDir = () => join(workspaceRoot, 'books', LATE_AUTHOR);
+  const rename = <T extends object>(c: T): T => ({ ...c, name: 'Renamed By Fan-out' });
+
+  beforeAll(async () => {
+    ({ forEachMatchingCastCharacter } = await import('./voices.js'));
+  });
+
+  beforeEach(() => {
+    const character = { id: 'narrator', name: 'Narrator', voiceId: PROBE_VOICE_ID };
+    earlyDir = writeBookOnDisk(workspaceRoot, EARLY_AUTHOR, BLIND_SERIES, EARLY_TITLE, 'book-fanout-early', [
+      character,
+    ]);
+    lateDir = writeBookOnDisk(workspaceRoot, LATE_AUTHOR, BLIND_SERIES, LATE_TITLE, 'book-fanout-late', [
+      character,
+    ]);
+  });
+
+  afterEach(() => {
+    rmSync(join(workspaceRoot, 'books', EARLY_AUTHOR), { recursive: true, force: true });
+    rmSync(join(workspaceRoot, 'books', LATE_AUTHOR), { recursive: true, force: true });
+  });
+
+  /* Runs `call` with the later author folder unlistable; asserts it rejected
+     with the path-free ScanBlindError, the fault was reached, and neither
+     book's cast.json changed by a single byte. */
+  async function expectBlindAndNothingWritten(call: () => Promise<unknown>): Promise<void> {
+    const { SCAN_BLIND_MESSAGE, ScanBlindError } = await import('../workspace/scan-blind.js');
+    const earlyBefore = castBytes(earlyDir);
+    const lateBefore = castBytes(lateDir);
+    const { undo, fired } = await failListingOf(lateAuthorDir(), 'EPERM');
+    let caught: unknown;
+    try {
+      caught = await call().then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      /* Positive control: the injected fault was actually reached. */
+      expect(fired()).toBe(true);
+    } finally {
+      await undo();
+    }
+    expect(caught).toBeInstanceOf(ScanBlindError);
+    const e = caught as InstanceType<typeof ScanBlindError>;
+    expect(e.message).toBe(SCAN_BLIND_MESSAGE);
+    expect(e.message).not.toContain(workspaceRoot);
+    /* The no-partial-write assertion. */
+    expect(castBytes(earlyDir).equals(earlyBefore)).toBe(true);
+    expect(castBytes(lateDir).equals(lateBefore)).toBe(true);
+  }
+
+  it('forEachMatchingCastCharacter rejects and writes neither book', async () => {
+    await expectBlindAndNothingWritten(() =>
+      forEachMatchingCastCharacter(PROBE_VOICE_ID, undefined, rename),
+    );
+    /* Retry control: with the folder listable again the identical call writes both. */
+    const n = await forEachMatchingCastCharacter(
+      PROBE_VOICE_ID,
+      undefined,
+      rename,
+    );
+    expect(n).toBe(2);
+    expect(readCastFromDisk(workspaceRoot, EARLY_AUTHOR, BLIND_SERIES, EARLY_TITLE).characters[0].name).toBe(
+      'Renamed By Fan-out',
+    );
+    expect(readCastFromDisk(workspaceRoot, LATE_AUTHOR, BLIND_SERIES, LATE_TITLE).characters[0].name).toBe(
+      'Renamed By Fan-out',
+    );
+  });
+
+  it('applyTierToCastFiles rejects and writes neither book', async () => {
+    await expectBlindAndNothingWritten(() => applyTierToCastFiles(PROBE_VOICE_ID, 'qwen3-tts-1.7b'));
+    /* Retry control. */
+    await expect(applyTierToCastFiles(PROBE_VOICE_ID, 'qwen3-tts-1.7b')).resolves.toBe(2);
+    expect(readCastFromDisk(workspaceRoot, EARLY_AUTHOR, BLIND_SERIES, EARLY_TITLE).characters[0].ttsModelKey).toBe(
+      'qwen3-tts-1.7b',
+    );
+    expect(readCastFromDisk(workspaceRoot, LATE_AUTHOR, BLIND_SERIES, LATE_TITLE).characters[0].ttsModelKey).toBe(
+      'qwen3-tts-1.7b',
+    );
+  });
+
+  it('applyOverrideToCastFiles with a qwen override rejects and writes neither book', async () => {
+    const override = { engine: 'qwen' as const, name: 'qwen-fanout-pick' };
+    await expectBlindAndNothingWritten(() => applyOverrideToCastFiles(PROBE_VOICE_ID, override));
+    /* Retry control. */
+    const { updated } = await applyOverrideToCastFiles(PROBE_VOICE_ID, override);
+    expect(updated).toBe(2);
+    const early = readCastFromDisk(workspaceRoot, EARLY_AUTHOR, BLIND_SERIES, EARLY_TITLE);
+    const late = readCastFromDisk(workspaceRoot, LATE_AUTHOR, BLIND_SERIES, LATE_TITLE);
+    expect((early.characters[0].overrideTtsVoices as Record<string, { name: string }>).qwen.name).toBe(
+      'qwen-fanout-pick',
+    );
+    expect((late.characters[0].overrideTtsVoices as Record<string, { name: string }>).qwen.name).toBe(
+      'qwen-fanout-pick',
+    );
+  });
+
+  it('the single-book branch (onlyBookDir, no filter) lists nothing and still writes with the fault armed', async () => {
+    const lateBefore = castBytes(lateDir);
+    const { undo } = await failListingOf(lateAuthorDir(), 'EPERM');
+    let n: number;
+    try {
+      n = await forEachMatchingCastCharacter(
+        PROBE_VOICE_ID,
+        undefined,
+        rename,
+        earlyDir,
+      );
+    } finally {
+      await undo();
+    }
+    expect(n).toBe(1);
+    expect(readCastFromDisk(workspaceRoot, EARLY_AUTHOR, BLIND_SERIES, EARLY_TITLE).characters[0].name).toBe(
+      'Renamed By Fan-out',
+    );
+    expect(castBytes(lateDir).equals(lateBefore)).toBe(true);
+  });
+});
+
 describe('findClonedVoiceIdsAmongMatches', () => {
   /* Own dedicated fixture, same reasoning as Task 2's describe: this file's
      shared AUTHOR/SERIES/BOOK_ONE/BOOK_TWO fixture can't mint new voiceIds
