@@ -775,15 +775,17 @@ async function separatedDesignedUuid(
    than re-walking the whole workspace once per character — the latter is
    an O(characters × books) cost on a hot read path. `excludeBookDir` drops
    one specific book from consideration (used to answer "cloned on some
-   OTHER linked book", excluding the caller's own). */
+   OTHER linked book", excluding the caller's own). Throws `ScanBlindError`
+   (#5426) when a library folder cannot be listed: the display caller
+   (book-state's badge) catches it, the bulk-design gate lets it end the job. */
 export async function findClonedVoiceIdsAmongMatches(
   seriesFilter?: { author: string; series: string },
   excludeBookDir?: string,
 ): Promise<Set<string>> {
   const cloned = new Set<string>();
-  for (const authorName of listDirs(BOOKS_ROOT)) {
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
+  for (const authorName of listDirsStrict(BOOKS_ROOT)) {
+    for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
+      for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         if (excludeBookDir && bookDir === excludeBookDir) continue;
         const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));

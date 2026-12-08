@@ -2811,6 +2811,62 @@ describe('hasClonedSlotAmongMatches — fails closed on a folder it cannot list 
   });
 });
 
+describe('findClonedVoiceIdsAmongMatches — fails closed on a folder it cannot list (#5426)', () => {
+  /* Own fixture: one confirmed book whose only character carries a consented
+     clone on a voiceId no other fixture uses. The bulk-design gate
+     (cast-design.ts) skips a character whose voiceId is in this set, so an
+     unlistable folder that HIDES the clone would let the design overwrite it. */
+  const BLIND_AUTHOR = 'Rosalind Achterberg';
+  const BLIND_SERIES = 'The Salt Lanterns';
+  const BLIND_TITLE = 'Low Tide';
+  const PROBE_VOICE_ID = 'scan-blind-batched-probe';
+
+  beforeEach(() => {
+    writeBookOnDisk(workspaceRoot, BLIND_AUTHOR, BLIND_SERIES, BLIND_TITLE, 'book-scan-blind-batched', [
+      {
+        id: 'narrator',
+        name: 'Narrator',
+        voiceId: PROBE_VOICE_ID,
+        overrideTtsVoices: { coqui: { name: 'clone-y', provenance: 'cloned' } },
+      },
+    ]);
+  });
+
+  afterEach(() => {
+    rmSync(join(workspaceRoot, 'books', BLIND_AUTHOR), { recursive: true, force: true });
+  });
+
+  describe.each([
+    ['the books root', () => join(workspaceRoot, 'books')],
+    ['an author folder', () => join(workspaceRoot, 'books', BLIND_AUTHOR)],
+    ['a series folder', () => join(workspaceRoot, 'books', BLIND_AUTHOR, BLIND_SERIES)],
+  ])('an EPERM listing %s', (_label, dirOf) => {
+    it('rejects with a path-free ScanBlindError instead of answering "no clones"', async () => {
+      const { SCAN_BLIND_MESSAGE, ScanBlindError } = await import('../workspace/scan-blind.js');
+      const { undo, fired } = await failListingOf(dirOf(), 'EPERM');
+      let caught: unknown;
+      try {
+        caught = await findClonedVoiceIdsAmongMatches(undefined).then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+        /* Positive control: the injected fault was actually reached. */
+        expect(fired()).toBe(true);
+      } finally {
+        await undo();
+      }
+      expect(caught).toBeInstanceOf(ScanBlindError);
+      const e = caught as InstanceType<typeof ScanBlindError>;
+      expect(e.message).toBe(SCAN_BLIND_MESSAGE);
+      expect(e.message).not.toContain(workspaceRoot);
+      expect(e.detail).toBe(`cannot list ${dirOf()}`);
+      /* Control: with the folder listable again the same call sees the clone. */
+      const found = await findClonedVoiceIdsAmongMatches(undefined);
+      expect(found.has(PROBE_VOICE_ID)).toBe(true);
+    });
+  });
+});
+
 describe('findClonedVoiceIdsAmongMatches', () => {
   /* Own dedicated fixture, same reasoning as Task 2's describe: this file's
      shared AUTHOR/SERIES/BOOK_ONE/BOOK_TWO fixture can't mint new voiceIds
