@@ -1376,6 +1376,174 @@ describe('GET /api/voices — cross-book identity collision on a shared, no-voic
     }
   });
 
+  /* #5425 -- the scan lists each directory level once, so a book moved by the
+     REAL mover (moveBookFolder) from a folder the walk has not listed yet into
+     one it already passed, or never listed, is invisible to it. Gamma Other
+     stays behind in Gamma Author/Standalones so the source folder is not pruned
+     (the pruned case is the test above). Each fault is parked on a gate the
+     test resolves: no wall-clock ordering. */
+  async function seedGammaMoveFixture() {
+    const [{ voicesMetaPath, makeBookId }, actual, stateIo, lock] = await Promise.all([
+      import('../workspace/paths.js'),
+      vi.importActual<typeof import('../workspace/state-io.js')>('../workspace/state-io.js'),
+      import('../workspace/state-io.js'),
+      import('../workspace/book-op-lock.js'),
+    ]);
+    const gammaId = makeBookId('Gamma Author', 'Standalones', 'Gamma Book');
+    writeBookOnDisk(
+      workspaceRoot,
+      'Gamma Author',
+      'Standalones',
+      'Gamma Book',
+      gammaId,
+      [{ id: 'narrator', voiceId: 'narrator', name: 'Narrator', attributes: [], lines: 1, scenes: 1 }],
+      true,
+    );
+    writeBookOnDisk(
+      workspaceRoot,
+      'Gamma Author',
+      'Standalones',
+      'Gamma Other',
+      makeBookId('Gamma Author', 'Standalones', 'Gamma Other'),
+      [{ id: 'bystander', name: 'Bystander', attributes: [], lines: 1, scenes: 1 }],
+      true,
+    );
+    const seed = await request(app).get(`/api/voices?engine=qwen&currentBookId=${alphaBookId}`);
+    const alphaKey = seed.body.voices.find(
+      (v: { id: string; bookId: string }) => v.id === 'narrator' && v.bookId === alphaBookId,
+    ).familyKey as string;
+    const moveGamma = (author: string) =>
+      lock.withBookOp(gammaId, (b) =>
+        lock.moveBookFolder(b, join(workspaceRoot, 'books', author, 'Standalones', 'Gamma Book'), (fresh) => ({
+          ...fresh,
+          author,
+        })),
+      );
+    const cleanup = async () => {
+      vi.mocked(stateIo.readJson).mockImplementation(actual.readJson);
+      for (const author of ['Gamma Author', 'Aaron Author']) {
+        rmSync(join(workspaceRoot, 'books', author), { recursive: true, force: true });
+      }
+      rmSync(join(workspaceRoot, 'books', ALPHA_AUTHOR, 'Standalones', 'Gamma Book'), {
+        recursive: true,
+        force: true,
+      });
+      await actual.writeJsonAtomic(voicesMetaPath(), { pinned: [], updatedAt: new Date().toISOString() });
+    };
+    return { actual, stateIo, lock, gammaId, alphaKey, metaPath: voicesMetaPath(), moveGamma, cleanup };
+  }
+
+  it.each([
+    ['a new author folder the walk never listed', 'Aaron Author'],
+    ['an author folder the walk has already listed', ALPHA_AUTHOR],
+  ])('an unpin keeps a bare id when its owner book moves mid-scan into %s (#5425)', async (_label, toAuthor) => {
+    const fx = await seedGammaMoveFixture();
+    let moved = 0;
+    vi.mocked(fx.stateIo.readJson).mockImplementation(async (path: string) => {
+      if (moved === 0 && path.endsWith('cast.json')) {
+        moved++;
+        await fx.moveGamma(toAuthor);
+      }
+      return fx.actual.readJson(path);
+    });
+    try {
+      await fx.actual.writeJsonAtomic(fx.metaPath, {
+        pinned: [fx.alphaKey, 'narrator'],
+        updatedAt: new Date().toISOString(),
+      });
+      await request(app)
+        .put(`/api/voices/${encodeURIComponent(fx.alphaKey)}/pin`)
+        .send({ pinned: false })
+        .expect(204);
+      /* Positive control: the move really happened, through the real mover. */
+      expect(moved).toBe(1);
+      expect(
+        readCastFromDisk(workspaceRoot, toAuthor, 'Standalones', 'Gamma Book').characters[0].voiceId,
+      ).toBe('narrator');
+      const onDisk = JSON.parse(readFileSync(fx.metaPath, 'utf8')) as { pinned: string[] };
+      expect(onDisk.pinned).toEqual(['narrator']);
+      const after = await request(app).get(`/api/voices?engine=qwen&currentBookId=${fx.gammaId}`);
+      expect(
+        (after.body.voices as Array<{ familyKey: string; pinned?: boolean }>).find((v) => v.familyKey === 'narrator')
+          ?.pinned,
+      ).toBe(true);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it('an unpin keeps a bare id when a book move is already in flight as the scan starts (#5425)', async () => {
+    const fx = await seedGammaMoveFixture();
+    const { withBookLock } = await import('../workspace/book-lock.js');
+    /* Park the move inside the mover: holding Gamma's `book` lock stops it
+       after it has counted itself in flight but before any fs change. */
+    let releaseMove!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseMove = resolve;
+    });
+    const parked = withBookLock(fx.gammaId, () => gate);
+    const move = fx.moveGamma('Aaron Author');
+    let unparkedFromScan = 0;
+    /* Without the in-flight check the scan walks on: its first cast read lets
+       the parked move finish into a folder the walk never listed. */
+    vi.mocked(fx.stateIo.readJson).mockImplementation(async (path: string) => {
+      if (unparkedFromScan === 0 && path.endsWith('cast.json')) {
+        unparkedFromScan++;
+        releaseMove();
+        await move;
+      }
+      return fx.actual.readJson(path);
+    });
+    try {
+      await vi.waitFor(() => expect(fx.lock.bookMoveState().inFlight).toBe(1));
+      await fx.actual.writeJsonAtomic(fx.metaPath, {
+        pinned: [fx.alphaKey, 'narrator'],
+        updatedAt: new Date().toISOString(),
+      });
+      await request(app)
+        .put(`/api/voices/${encodeURIComponent(fx.alphaKey)}/pin`)
+        .send({ pinned: false })
+        .expect(204);
+      releaseMove();
+      await move;
+      await parked;
+      /* Positive control: the move was in flight and then really landed. */
+      expect(fx.lock.bookMoveState().inFlight).toBe(0);
+      expect(
+        readCastFromDisk(workspaceRoot, 'Aaron Author', 'Standalones', 'Gamma Book').characters[0].voiceId,
+      ).toBe('narrator');
+      const onDisk = JSON.parse(readFileSync(fx.metaPath, 'utf8')) as { pinned: string[] };
+      expect(onDisk.pinned).toEqual(['narrator']);
+    } finally {
+      releaseMove();
+      await move.catch(() => undefined);
+      await fx.cleanup();
+    }
+  });
+
+  it('a book move that finished before the unpin does not blind its scan: an unowned bare id is still dropped (#5425)', async () => {
+    const fx = await seedGammaMoveFixture();
+    try {
+      const epochBefore = fx.lock.bookMoveState().epoch;
+      await fx.moveGamma('Aaron Author');
+      /* Positive control: a real move happened and has fully finished. */
+      expect(fx.lock.bookMoveState()).toEqual({ epoch: epochBefore + 1, inFlight: 0 });
+      const orphanKey = `${alphaBookId}::legacy-orphan`;
+      await fx.actual.writeJsonAtomic(fx.metaPath, {
+        pinned: [orphanKey, 'legacy-orphan'],
+        updatedAt: new Date().toISOString(),
+      });
+      await request(app)
+        .put(`/api/voices/${encodeURIComponent(orphanKey)}/pin`)
+        .send({ pinned: false })
+        .expect(204);
+      const onDisk = JSON.parse(readFileSync(fx.metaPath, 'utf8')) as { pinned: string[] };
+      expect(onDisk.pinned).toEqual([]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it('an ordinary unpin, whose bare id is not in voices.json, never runs the ownership scan (#5269)', async () => {
     /* The scan holds the voices.json lock while it walks the library, so it
        must only run when the bare id is actually pinned. */
