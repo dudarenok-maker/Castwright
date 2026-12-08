@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,17 @@ class _FakeStore implements ThumbnailStore {
   @override
   Future<void> setCoverThumbPath(String bookId, String path) async =>
       paths[bookId] = path;
+}
+
+/// 1000x600 deterministic-noise JPEG (~2 MB) so the entropy-coded scan is
+/// large enough to cut part-way through.
+Uint8List _noiseJpeg() {
+  final rng = Random(42);
+  final image = img.Image(width: 1000, height: 600);
+  for (final p in image) {
+    p.setRgb(rng.nextInt(256), rng.nextInt(256), rng.nextInt(256));
+  }
+  return img.encodeJpg(image);
 }
 
 void main() {
@@ -52,14 +64,26 @@ void main() {
       expect(out, orderedEquals(srcBytes));
     });
 
-    test('survives a truncated JPEG without throwing', () {
-      final big = img.Image(width: 1000, height: 600);
-      img.fill(big, color: img.ColorRgb8(10, 20, 30));
-      final truncated = img.encodeJpg(big).sublist(0, 40);
+    test('returns a header-only JPEG cut (40 bytes) unchanged', () {
+      final truncated = _noiseJpeg().sublist(0, 40);
+      expect(resizeJpegToWidth(truncated, 250), orderedEquals(truncated));
+    });
 
-      late List<int> out;
-      expect(() => out = resizeJpegToWidth(truncated, 250), returnsNormally);
-      expect(out, isNotEmpty);
+    // The next two pin `image` 4.13 decode behaviour for a short cover body
+    // (4.9.1 threw RangeError for both cuts).
+    test('throws ImageException for a JPEG cut inside the headers (600 bytes)', () {
+      final truncated = _noiseJpeg().sublist(0, 600);
+      expect(() => resizeJpegToWidth(truncated, 250),
+          throwsA(isA<img.ImageException>()));
+    });
+
+    test('partially decodes a JPEG cut after the scan start and re-encodes it', () {
+      final full = _noiseJpeg();
+      final truncated = full.sublist(0, full.length ~/ 2);
+      final out = resizeJpegToWidth(truncated, 250);
+      final decoded = img.decodeImage(Uint8List.fromList(out))!;
+      expect(decoded.width, 250);
+      expect(img.findFormatForData(Uint8List.fromList(out)), img.ImageFormat.jpg);
     });
   });
 

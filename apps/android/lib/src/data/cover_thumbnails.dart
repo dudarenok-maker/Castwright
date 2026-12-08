@@ -62,7 +62,10 @@ class ThumbnailCache {
 }
 
 /// Decode [src], downscale to [targetWidth] (never upscaling), and re-encode as
-/// JPEG. Returns [src] unchanged if it isn't a decodable image.
+/// JPEG. Returns [src] unchanged if `decodeImage` finds no recognisable image
+/// (non-image bytes, or a JPEG cut inside its header). A JPEG cut mid-header
+/// may throw (`ImageException`), and one cut inside the scan is decoded
+/// partially and re-encoded; callers must handle the throw.
 List<int> resizeJpegToWidth(List<int> src, int targetWidth) {
   final decoded = img.decodeImage(Uint8List.fromList(src));
   if (decoded == null) return src;
