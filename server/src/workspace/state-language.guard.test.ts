@@ -263,7 +263,10 @@ function countRawStateWrites(
    workspace/restructure-edits-journal.ts with 1 -- the replay's withStateJsonLock key,
    not a write site; #4319 Phase 1 then pinned workspace/fsck-orphan-audio.ts at 1
    (a read) -- not a write site (chapter-take.ts's isLegacyReject read joined and
-   was removed within the same PR, so it carries no entry). Asserted BOTH
+   was removed within the same PR, so it carries no entry); #5426 then took
+   routes/voices.ts 4 -> 5 (ee636870): forEachMatchingCastCharacter's re-list reads
+   each folder's state.json through readStateJsonWithRecovery -- a read, not a
+   write site. Asserted BOTH
    ways; aliasing one file's import reddens that exact file (M5). */
 const G3_STATE_SITES: Record<string, number> = {
   'audio/render-integrity/aggregate.ts': 1,
@@ -275,7 +278,7 @@ const G3_STATE_SITES: Record<string, number> = {
   'routes/import.ts': 2,
   'routes/library-sync-manifest.ts': 1,
   'routes/samples.ts': 3,
-  'routes/voices.ts': 4,
+  'routes/voices.ts': 5,
   'store/attribution-health-io.ts': 2,
   'workspace/active-analyses.ts': 1,
   /* 6th (#4320): replayBeforeRestore reads the current state through

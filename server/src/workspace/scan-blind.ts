@@ -27,8 +27,10 @@
    yet listed) would drop out as "no such book". `beginMoveGuard` and
    `assertBookDirStillThere` close that: the walk fails closed when a book move
    (`moveBookFolder`, the only in-app mover, #5425) is in flight as it starts or
-   began while it walked, and when a listed book folder is gone by the time it
-   is read. A folder moved outside the server (Explorer, a sync client) raises
+   began while it walked (the cast fan-out, `forEachMatchingCastCharacter`,
+   instead re-lists after a mid-walk move and refuses only for an in-scope,
+   confirmed book no per-book step handled), and when a listed book folder is
+   gone by the time it is read. A folder moved outside the server (Explorer, a sync client) raises
    no epoch and is still not detected.
 
    A small module: it imports `node:fs`, `./paths.js` and the move counters of
