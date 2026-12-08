@@ -5103,7 +5103,7 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
 
   /* A book with one tiny chapter that already has a saved analysis: the prior sentence in
      the cache's chapter take AND in manuscript-edits.json, as after a successful run. */
-  async function seed(kind: 'main' | 'subset', pendingTake = false): Promise<{
+  async function seed(kind: 'main' | 'subset', pendingTake = false, editsFile?: string): Promise<{
     manuscriptId: string;
     bookDir: string;
     priorEdits: string;
@@ -5130,7 +5130,7 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
         updatedAt: new Date().toISOString(),
       }),
     );
-    const priorEdits = JSON.stringify({ sentences: sentencesOf([PRIOR_TEXT]) });
+    const priorEdits = editsFile ?? JSON.stringify({ sentences: sentencesOf([PRIOR_TEXT]) });
     writeFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), priorEdits);
     putManuscript({
       manuscriptId,
@@ -5156,8 +5156,8 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
     return { manuscriptId, bookDir, priorEdits };
   }
 
-  async function run(kind: 'main' | 'subset', takeTexts: string[], pendingTake = false) {
-    const { manuscriptId, bookDir, priorEdits } = await seed(kind, pendingTake);
+  async function run(kind: 'main' | 'subset', takeTexts: string[], pendingTake = false, editsFile?: string) {
+    const { manuscriptId, bookDir, priorEdits } = await seed(kind, pendingTake, editsFile);
     const originalRetries = process.env.STAGE2_COVERAGE_RETRIES;
     process.env.STAGE2_COVERAGE_RETRIES = '0';
     const selection: AnalyzerSelection = {
@@ -5325,6 +5325,32 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
             delete g5197[flag];
             delete g5197.__analysis_test_state_read_code;
           }
+        },
+        60_000,
+      );
+    }
+
+    /* #5437 — a `null` entry in the saved edits' sentences no longer ends the run with a raw
+       TypeError ("Cannot read properties of null (reading 'chapterId')"): the file reads as
+       carrying the sentences it has, and the run goes on to its normal ending. */
+    for (const [label, editsFile] of [
+      ['saved edits whose only entry is null do not refuse the run', JSON.stringify({ sentences: [null] })],
+      [
+        'a null entry beside a real saved sentence does not refuse the run',
+        JSON.stringify({ sentences: [null, ...sentencesOf([PRIOR_TEXT])] }),
+      ],
+    ] as const) {
+      it(
+        `${kind} job: ${label} (#5437)`,
+        async () => {
+          const r = await run(kind, [TINY_BODY], false, editsFile);
+          const errors = r.events.filter((e) => e.kind === 'error');
+          expect(errors.map((e) => e.message)).toEqual([]);
+          expect(r.events.some((e) => e.kind === 'error')).toBe(false);
+          expect(r.events.some((e) => e.kind === 'result')).toBe(true);
+          expect(r.cacheChapter1).toEqual([TINY_BODY]);
+          const saved = JSON.parse(r.edits ?? '{}').sentences as unknown[];
+          expect(saved.every((s) => typeof s === 'object' && s !== null)).toBe(true);
         },
         60_000,
       );
