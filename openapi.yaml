@@ -2246,7 +2246,11 @@ paths:
             hollow terminal event for a design that never persisted. The start
             is also refused while an analysis (main or subset) is running for
             the book (`code` absent; only ever a 409, never an SSE event;
-            refused before any stream opens) (#5181).
+            refused before any stream opens) (#5181). A first design whose
+            series-wide clone check cannot list a library folder is refused
+            before any stream opens with `{ error, code: scan_blind }` (#5426):
+            `error` is a fixed, path-free sentence and nothing was designed or
+            written, so the request is safe to retry.
           content:
             application/json:
               schema:
