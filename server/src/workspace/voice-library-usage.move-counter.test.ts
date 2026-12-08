@@ -314,3 +314,48 @@ describe('DELETE clearing: a move counted before the re-list but landing during 
     }
   });
 });
+
+describe('DELETE clearing: a move still in flight when the walk ends is waited out (#5426 pass 4 E)', () => {
+  it('P1. a rename counted in flight during the last read lands during the re-list: clears every book', async () => {
+    for (const a of ['Au1', 'Au2', 'Au3', 'Au4']) seed(a, 'S', 'B', `${a}-b`.toLowerCase(), true, true);
+    const walked = listed(paths.BOOKS_ROOT);
+    const first = walked[0];
+    const last = walked[walked.length - 1];
+    /* The last-walked book is the unconfirmed one: the walk's final read is of it. */
+    writeFileSync(
+      paths.stateJsonPath(at(last, 'S', 'B')),
+      JSON.stringify({ bookId: `${last}-b`.toLowerCase(), title: 'B', author: last, series: 'S', isStandalone: false, castConfirmed: false, chapters: [], language: 'en' }),
+    );
+    const firstId = `${first}-b`.toLowerCase();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let parked: Promise<void> | undefined;
+    let moving: Promise<unknown> | undefined;
+    /* On the walk's read of the last book, the first (already cleared) book starts a real rename
+       that counts itself in flight and parks on its book lock; it lands a moment after the walk ends. */
+    onRead(at(last, 'S', 'B'), 1, async () => {
+      parked = bookLock.withBookLock(firstId, () => gate);
+      moving = bookOp.withBookOp(
+        firstId,
+        (b) => bookOp.moveBookFolder(b, at(first, 'S', 'B-renamed'), (f) => ({ ...f, title: 'B-renamed' })),
+        { hintDir: at(first, 'S', 'B') },
+      );
+      await vi.waitFor(() => expect(bookOp.bookMoveState().inFlight).toBe(1));
+      setTimeout(() => release(), 30);
+    });
+
+    try {
+      await expect(usage.clearLibraryVoiceReferences(UUID)).resolves.toBeUndefined();
+    } finally {
+      release();
+      await moving?.catch(() => undefined);
+      await parked;
+    }
+    expect(fired()).toBe(true);
+    for (const a of walked.slice(0, -1)) {
+      expect(usesVoice(at(a, 'S', a === first ? 'B-renamed' : 'B'))).toBe(false);
+    }
+  });
+});

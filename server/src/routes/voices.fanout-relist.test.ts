@@ -421,3 +421,47 @@ describe('forEachMatchingCastCharacter: a move counted before the re-list but la
     expect(wasWritten(at(a0, 'S', 'X2'))).toBe(false);
   });
 });
+
+describe('forEachMatchingCastCharacter: a move still in flight when the walk ends is waited out (#5426 pass 4 E)', () => {
+  it('P2. a rename counted in flight during the last read lands during the re-list: every in-scope book is written', async () => {
+    for (const a of ['Au1', 'Au2', 'Au3', 'Au4']) seed(a, 'S', 'C', `${a}__c`.toLowerCase(), true);
+    const walked = listed(paths.BOOKS_ROOT);
+    const first = walked[0];
+    const last = walked[walked.length - 1];
+    /* The last-walked book is the unconfirmed one: the walk's final read is of it. */
+    const lastDir = at(last, 'S', 'C');
+    writeFileSync(
+      paths.stateJsonPath(lastDir),
+      JSON.stringify({ bookId: `${last}__c`.toLowerCase(), title: 'C', author: last, series: 'S', isStandalone: false, castConfirmed: false, chapters: [], language: 'en' }),
+    );
+    const firstId = `${first}__c`.toLowerCase();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let parked: Promise<void> | undefined;
+    let moving: Promise<unknown> | undefined;
+    onReadOf(lastDir, 1, async () => {
+      parked = bookLock.withBookLock(firstId, () => gate);
+      moving = bookOp.withBookOp(
+        firstId,
+        (b) => bookOp.moveBookFolder(b, at(first, 'S', 'C-renamed'), (f) => ({ ...f, title: 'C-renamed' })),
+        { hintDir: at(first, 'S', 'C') },
+      );
+      await vi.waitFor(() => expect(bookOp.bookMoveState().inFlight).toBe(1));
+      setTimeout(() => release(), 30);
+    });
+
+    try {
+      await expect(voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never)).resolves.toBe(3);
+    } finally {
+      release();
+      await moving?.catch(() => undefined);
+      await parked;
+    }
+    expect(fired()).toBe(true);
+    for (const a of walked.slice(0, -1)) {
+      expect(wasWritten(at(a, 'S', a === first ? 'C-renamed' : 'C'))).toBe(true);
+    }
+  });
+});
