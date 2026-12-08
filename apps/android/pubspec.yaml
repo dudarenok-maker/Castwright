@@ -51,7 +51,7 @@ dependencies:
   flutter_foreground_task: ^11.0.3
   drift: ^2.35.4
   drift_flutter: ^0.3.1 # pulls sqlite3_flutter_libs 0.6.0+eol (latest)
-  image: ^4.9.1
+  image: ^4.13.1
   just_audio: ^0.10.6
   audio_service: ^0.18.19
   # app-5: configure the OS audio session (audio focus + becomingNoisy on

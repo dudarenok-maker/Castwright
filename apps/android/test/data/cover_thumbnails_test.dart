@@ -34,6 +34,33 @@ void main() {
       final decoded = img.decodeImage(Uint8List.fromList(out))!;
       expect(decoded.width, 100);
     });
+
+    test('downscales a large PNG to the target width and re-encodes as JPEG', () {
+      final big = img.Image(width: 1000, height: 600);
+      img.fill(big, color: img.ColorRgb8(10, 20, 30));
+      final srcBytes = img.encodePng(big);
+
+      final out = resizeJpegToWidth(srcBytes, 250);
+      final decoded = img.decodeImage(Uint8List.fromList(out))!;
+      expect(decoded.width, 250);
+      expect(img.findFormatForData(Uint8List.fromList(out)), img.ImageFormat.jpg);
+    });
+
+    test('returns non-image bytes unchanged', () {
+      final srcBytes = 'not an image'.codeUnits;
+      final out = resizeJpegToWidth(srcBytes, 250);
+      expect(out, orderedEquals(srcBytes));
+    });
+
+    test('survives a truncated JPEG without throwing', () {
+      final big = img.Image(width: 1000, height: 600);
+      img.fill(big, color: img.ColorRgb8(10, 20, 30));
+      final truncated = img.encodeJpg(big).sublist(0, 40);
+
+      late List<int> out;
+      expect(() => out = resizeJpegToWidth(truncated, 250), returnsNormally);
+      expect(out, isNotEmpty);
+    });
   });
 
   group('ThumbnailCache', () {
