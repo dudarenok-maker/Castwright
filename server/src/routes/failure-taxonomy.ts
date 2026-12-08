@@ -68,6 +68,7 @@ import {
   FS_PERMANENT_FAILURE_REQUEST_ERROR,
   isFsError,
   isLockAcquisitionTimeout,
+  isPermanentFsError,
   LOCK_CONTENTION_REQUEST_ERROR,
   requestFailureMessageFs,
 } from '../workspace/file-lock.js';
@@ -96,6 +97,21 @@ export class AnalysisPersistError extends Error {
     this.permanent = sentence === FS_PERMANENT_FAILURE_REQUEST_ERROR;
   }
 }
+
+/* #5438 -- a full disk (ENOSPC) during an analysis run. The failure code stays `disk-full`
+   (shared with generation), but FAILURE_REMEDIATIONS['disk-full'] speaks of chapter audio and
+   retrying the chapter, which does not fit an analysis. Fixed, path-free copy that reads right
+   both for a run that could not start and for a chapter whose analysis could not be saved.
+   Applied to node fs errors only; a provider body that merely mentions ENOSPC keeps the catalogue copy. */
+export const ANALYSIS_DISK_FULL_MESSAGE =
+  'The workspace volume is out of disk space, so the analysis could not write its files.';
+export const ANALYSIS_DISK_FULL_REMEDIATION =
+  'Free up disk space on the workspace volume (delete old exports, or move the workspace to a larger drive), then run the analysis again.';
+/* #5438 -- the remediation for a permanent fs refusal (EACCES / EROFS) during an analysis:
+   shared by `AnalysisPersistError`'s permanent branch and the raw-fs tail of
+   `classifyAnalysisFailure`, so one sentence has one copy. Retrying cannot clear it. */
+export const ANALYSIS_PERMANENT_FS_REMEDIATION =
+  'Free up disk space or fix the workspace folder permissions, then run the analysis again.';
 
 /* #5145 — a chapter's best stage-2 take held text that is not the chapter's own
    (`Stage2CoverageVerdict.ungrounded`), so it was not saved. Thrown by
@@ -1200,7 +1216,7 @@ export function classifyAnalysisFailure(
       err.message,
       undefined,
       err.permanent
-        ? 'Free up disk space or fix the workspace folder permissions, then run the analysis again.'
+        ? ANALYSIS_PERMANENT_FS_REMEDIATION
         : 'Wait a few seconds, then run the analysis again.',
     );
   }
@@ -1477,8 +1493,29 @@ export function classifyAnalysisFailure(
   /* Not an API envelope — give the signature table a chance (catches the
      connection-refused / fetch-failed family) before the unknown fallback. */
   const scanned = classifyAnalysisError(err);
+  /* #5438 -- the disk-full code is shared with generation, but its catalogue copy is written
+     for chapter audio ("retry the chapter"). Analysis gets its own fixed, path-free copy; NO
+     `detail` (the raw error, which names the absolute path, stays in the server log). Only a
+     node fs error (`code` + `syscall`/`path`) is the workspace volume; a message-only match
+     (e.g. an Ollama body saying "no space left on device") is the analyzer's disk, so it
+     keeps the signature's own copy below. */
+  if (scanned.code === 'disk-full' && isFsError(err)) {
+    return withCopy('disk-full', ANALYSIS_DISK_FULL_MESSAGE, undefined, ANALYSIS_DISK_FULL_REMEDIATION);
+  }
   if (scanned.code !== 'unknown') {
     return { code: scanned.code, userMessage: scanned.userMessage, remediation: scanned.remediation };
+  }
+  /* #5438 -- a permanent fs refusal (EACCES / EROFS; ENOSPC is `disk-full` above) keeps its
+     permanent-fault sentence but gets a remediation that fits: `unknown`'s "Click Retry on
+     this chapter" cannot clear a read-only or locked-down workspace, and at run start there
+     is no chapter. EBUSY / EPERM are transient and keep `unknown`'s copy below. */
+  if (isPermanentFsError(err)) {
+    return withCopy(
+      'unknown',
+      requestFailureMessageFs(err, raw || 'Analysis failed.'),
+      undefined,
+      ANALYSIS_PERMANENT_FS_REMEDIATION,
+    );
   }
   /* #4236 -- an unmapped node fs error (EBUSY / EPERM) embeds the absolute path. */
   return withCopy('unknown', requestFailureMessageFs(err, raw || 'Analysis failed.'));
