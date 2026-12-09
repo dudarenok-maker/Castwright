@@ -82,9 +82,14 @@ jobs:
       # localAddress to 127.0.0.2 (a deliberate security invariant, see that
       # file's comments) — without this alias the bind fails with
       # EADDRNOTAVAIL and lan-port-forwarder.test.ts fails/times out.
-      - name: Alias 127.0.0.2 on loopback (macOS)
+      # 127.0.0.3 and 127.0.0.4 are client source addresses used by the #1309
+      # forwarder tests (server/src/lan-port-forwarder*.test.ts), so alias them too.
+      - name: Alias 127.0.0.2-127.0.0.4 on loopback (macOS)
         if: matrix.os == 'macos-latest'
-        run: sudo ifconfig lo0 alias 127.0.0.2 up
+        run: |
+          sudo ifconfig lo0 alias 127.0.0.2 up
+          sudo ifconfig lo0 alias 127.0.0.3 up
+          sudo ifconfig lo0 alias 127.0.0.4 up
 
       # `verify:quick` is `test:all` (hooks + frontend + server + scripts +
       # sidecar). Sidecar tests skip with a banner when the venv isn't
