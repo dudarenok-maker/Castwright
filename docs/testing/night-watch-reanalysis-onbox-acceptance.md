@@ -653,11 +653,13 @@ Seven further gaps this attempt exposed, all folded into the sections above:
   completed either time; script-review was never reached (it runs only after a
   roster and attributed sentences exist). The block is deterministic, per the
   code's own design comment — a third attempt would reproduce it.
+  **2026-12-11 (still owed):** Chapter 1 did NOT hit `PROHIBITED_CONTENT` this time and no content-filter error appeared; the run was stopped after about 25 minutes because `gemma-4-31b-it` answered 503 `UNAVAILABLE` or stopped responding (stage-1 cast detection failed for 7 of 9 chapters), so stage 2 and script-review were not reached. Evidence: onbox-2026-12-11/GEMINI-ROWS.md.
 - **C1 — per-minute 429 retried, not misclassified:** _Result:_ **NOT OBSERVED,
   either way (2026-09-07).** The run never got far enough into real request volume
   to hit Google's per-minute cap. The only rate-limiter event seen was the app's
   own proactive TPM throttle (`{"reason":"tpm","waitMs":60196}`) before Chapter 2's
   call even went out — correctly classified, but not a live 429 from Gemini.
+  **2026-12-11:** a per-minute 429 from Gemini was seen twice (`retrying in 60829ms (attempt 2/3)` and `retrying in 45429ms`), retried and recovered both times, not misread as daily quota (PARTIAL: the limiter's gating of the retry is inferred, not observed). Evidence: onbox-2026-12-11/GEMINI-ROWS.md.
 - **C1 — working `localInputFraction` for zero truncation drops:** _Result:_
   **NOT EXERCISED (2026-09-07).** The run died in Phase 0, before any stage-2 call
   that `localInputFraction` governs — no truncation data of any kind was produced.

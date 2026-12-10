@@ -2,7 +2,55 @@
 
 This is the register's change log up to 2026-11-28, moved out of [the register](onbox-acceptance-register.md) when it was cleaned up (#4883). It records how the owed count moved and what each discharge observed. Entries are newest first and verbatim, apart from the words "(since removed from the register)" added after some row IDs so the citation checker can tell they are history. The full text of every row as it stood before the cleanup is in git: `git show e296a706:docs/testing/onbox-acceptance-register.md`.
 
-New changes are not logged here. A discharge records its outcome in the run sheet, the results folder or the issue, and the pull request carries the rest.
+From 2026-12-11 each on-box run's discharges are recorded in a section below, newest first; nothing else is logged here. A discharge's full observations stay in the run sheet, the results folder or the issue, and the pull request carries the rest.
+
+## Rows discharged and moved by the 2026-12-11 on-box run
+
+Run on 2026-12-11 on `main` @ 2f696284 by Claude (Opus 5.5 in the main session, Sonnet 5.5 in the parallel lanes) for the repo owner. Thirteen rows were removed because every owed observation was run on the box, and one row moved to Blocked; the owed count went from 78 to 64. Fourteen more rows were edited down to what is still owed (A20, A125, A127, A130, A133, A139, C1, E111, E114, E116, E119, E120, E121, E122). E124 was not run: the Desktop Head Unit is not installed on this box. Evidence is under [`onbox-2026-12-11/`](onbox-2026-12-11/) unless a path says otherwise.
+
+### A131, A129, A110, A139's sidecar half: second-card admission (#4456, #4164, #3347, #4997)
+
+2026-12-11, 2-card boot (8 GB RTX 4070 on `cuda:0`, 16 GB RTX 5070 Ti on `cuda:1`): A131 passed all three checks (`/health` lists `asr` and `qwen` under `idx: 1`; a warm Qwen request with `cuda:0` held down answered 200 with nothing unloaded; a pinned cold 1.7B loaded on `cuda:1`). A129 passed all three bullets (resident, pinned and control each freed the engine on the right card: `evicted step spk on cuda:0`, `evicted step spk on cuda:0`, `evicted step asr on cuda:1`). A110 passed: with the card squeezed to 748 and 598 MB free the cold `large-v3` `/transcribe` answered 503 with `neededMb` 2560, and a released card answered 200. The harness note matters for re-runs: torch on this box cannot see another process's VRAM, so the cards were tightened with an in-process filler. Evidence: [`onbox-2026-12-11/main-session.md`](onbox-2026-12-11/main-session.md).
+
+### A128, EPUB and MOBI parity through the parse worker (#4242)
+
+2026-12-11, 970 distinct real books: 1,828 outputs identical, `differ 0`, `in-process-crash 0`, so content parity is proven. The harness's `error-differ 48` is an error-class artifact, not a behaviour difference: all 48 lines carry the same message and differ only in the constructor name (`TypeError` or `RangeError` in-process against a plain `Error` the worker rebuilds), filed as [#5513](https://github.com/dudarenok-maker/Castwright/issues/5513). A broken-OPF EPUB answered 415 with the server up and no `parse-scratch-*` left, and a produced book re-parsed identically after a restart. Evidence: [`onbox-2026-12-11/A128.md`](onbox-2026-12-11/A128.md).
+
+### A123, The sidecar exits when the server dies (#4054)
+
+2026-12-11: a real console Ctrl+C (`GenerateConsoleCtrlEvent` into the server's own console) produced neither outcome the row named. `tsx watch`, which `scripts/dev-server.mjs` spawns, receives the same event and kills the server child with exit code 1 a few milliseconds after the server's own SIGINT handler starts, so the server never prints its `process exit` line. The sidecar still read the real exit code, named it (`exited with code 1 = 0x00000001 (taskkill, a Node child.kill() (tsx restart, concurrently -k) or process.exit(1))`), shut down cleanly and left nothing running; no `logs/server.err.log` was created. Under `npm run dev:server` a Ctrl+C reads as code 1, never 0. Evidence: [`onbox-2026-12-11/main-session.md`](onbox-2026-12-11/main-session.md).
+
+### E107, guard-worktree-write's transcript signal (#3263)
+
+2026-12-11: a real `fix-agent` dispatched at a worktree that is not the dispatcher's checkout. The payload carried the dispatching session's transcript and a `cwd` naming the primary checkout; the subagent transcript existed at the first guarded call (687,653 bytes) and held the assigned path; a write inside the assigned worktree was allowed and one into the primary checkout was denied with the terminal-stop message, after which the agent stopped. Evidence: [`onbox-2026-12-11/main-session.md`](onbox-2026-12-11/main-session.md).
+
+### E105 and E108, The stale-battery reaper on real Windows trees (#3249, #3403)
+
+2026-12-11: E105 reproduced the blind spot against a live root (`taskkill /PID <root> /T /F` left the vitest main, a fork and the watchdog alive when a `cmd.exe` stood between them), and `runCensus({ kill: true, killReasons: ['orphaned-unreachable'] })` immediately afterwards reaped all three. E108 ran four real orphans and three pushes: the first push printed nothing, the second (11 minutes later) printed `KILLED stale battery pid=34616 reasons=stalled-rate,orphaned-unreachable` with no `KILL FAILED` and every recorded pid gone, and the CPU-busy orphan and both outside-the-checkout orphans (one under a junctioned `node_modules`) were spared with the expected `spareReason`; the junctioned argv matched the row. Evidence: [`onbox-2026-12-11/E105-E108.md`](onbox-2026-12-11/E105-E108.md), `D-argv.txt`, `push1.txt` to `push3.txt`.
+
+### A4, Audition engine capacity refusal with Coqui resident (#1849, #5000)
+
+2026-12-11: with Coqui resident and a ballast leaving 2.3 GB free, a Qwen audition answered 503 with `Not enough GPU memory for qwen (3072MB). Coqui XTTS is loaded … press "Stop Coqui XTTS" in the "Voice engines loaded" row under the top bar`, with a `blockers` entry naming Coqui XTTS, and the Cast view's card showed the same text. Coqui stayed resident, and a control with the ballast released answered 200. This confirms the 2026-11-29 FAIL ([#5000](https://github.com/dudarenok-maker/Castwright/issues/5000)) is fixed. Evidence: [`onbox-2026-12-11/gpu-server.md`](onbox-2026-12-11/gpu-server.md) and `gpu-server-logs/`.
+
+### A7, Design full cast against an attempted re-analysis (plan 195, #3027)
+
+2026-12-11: during a live "Design full cast" run, Re-analyse with `{fresh:true}`, with `{}`, and a per-chapter re-analysis each answered HTTP 409 `design_in_progress` as plain JSON (no stream), and afterwards only the designed character's voices had changed in `cast.json`. Evidence: [`onbox-2026-12-11/gpu-server.md`](onbox-2026-12-11/gpu-server.md).
+
+### A141, A Whisper model that cannot load is reported once (#2131, plan 300)
+
+2026-12-11, Kokoro on the CPU with a deliberately bad model name: all six bullets passed. `basee` produced one amber line naming it and `qa.asr.model`, one Advanced Configuration row warning, the "Whisper ASR failed to load" status pill and a `warn` diagnostics row, with chapters still rendering and no recycle storm; the line stayed dismissed across a poll blip and returned on reload; turning ASR QA off left it in place; and `base` plus a restart cleared it, with ASR verdicts on the next chapter. A repo-style name with the network up failed three times in about 2.6 s and was treated as a load failure; with the network down it stayed transient and produced the predicted recycle storm in about 6.4 s. Evidence: [`onbox-2026-12-11/A141.md`](onbox-2026-12-11/A141.md) and `a141-logs/`.
+
+### E118, Companion handshake 401 opens the pairing screen (#898)
+
+2026-12-11, on the Android emulator (no audio heard; media-session positions stand in for the ear): after revoking the device mid-playback the audio kept playing and the pairing screen opened within 40 s; pairing again stopped the audio at about 97.5 s, the app landed on the library, and play resumed at 98.8 s, within about a second of where it stopped, with no repeat. Evidence: [`onbox-2026-12-11/E118-E119-E120-E122-E124.md`](onbox-2026-12-11/E118-E119-E120-E122-E124.md).
+
+### E110, Gemini thinking-window timing on a real chapter (#3084)
+
+2026-12-11, `gemma-4-31b-it` stage 2 on a 19,911-character chapter: the run completed (362 sentences attributed). Stage 1 took one request (first answer 80,609 ms); stage 2 took 18 stream-timing lines with `firstChunkMs` n=16, max 44,339, median 21,169.5, `firstAnswerMs` n=15, max 272,865, median 139,172, largest `thoughtPartsBeforeAnswer` 1,186, and three `firstAnswerMs=none` (a 429 attempt, a 503, one 45 s stream idle). No thinking-window `analyzer-timeout` fired, because Gemma is outside the thinking-model rule. Evidence: [`onbox-2026-12-11/GEMINI-ROWS.md`](onbox-2026-12-11/GEMINI-ROWS.md) and `E110-server.log.txt`.
+
+### A104, moved to Blocked as BLK108 (#2367)
+
+2026-12-11: the row is not a discharge. The Windows WDDM driver on this box reports per-process GPU memory as `[N/A]` (it did on 2026-09-09 and 2026-09-20), so the `nvidia-smi` output the GPU-split warning reads cannot be produced here; it needs a Linux or TCC box. It now sits under Blocked with its owed bullets unchanged.
 
 ## Rows discharged by on-box batch 3 (#4926)
 
@@ -110,7 +158,7 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 >
 > **Previous change: 2026-11-26 (#3270, #4673), 93 → 92.** Row **H2** (the lexical-richness floor on a real Han book) DISCHARGED and removed. Outcome: the fixture `server/src/__fixtures__/hongloumeng-1-21.zh.md` (an excerpt: chapters 1-21 of the book's 120, 《紅樓夢》, public domain, from Chinese Wikisource, #4671) ran through `detectManuscriptLanguageFromChapters` in the Group H describe block of `server/src/tts/detect-language.test.ts` (#4672, commit 15892aaf, run 2026-11-25) and gave `{ language: 'zh', supported: true, fallback: false }`, the same reversed. gate figures **N = 112,304** tokens and **V = 3,336** distinct (after `dedupeProseUnits` and digit-token removal; no chapter reaches the 20,000-character cap), **R = 9.9547** (`guiraudR`, = 3,336 / sqrt(112,304)); the raw pre-dedupe Han counts are 115,515 characters and 3,348 distinct, against `LEXICAL_RICHNESS_FLOOR` (3): the uncapped gate clears the floor on this excerpt. The excerpt is 112k gate tokens, below the removed row's own N ≈ 400,000 concern, so what closes the row at book scale is a bound, not the measurement: `dedupeProseUnits` keeps the token set a superset as chapters are added, so V can only grow and any longer sample of this book keeps R ≥ 3,336 / √N, which stays above the floor of 3 for every N below about 1.24M tokens; the whole 120-chapter book projects to about 640k tokens, where the bound is R ≥ 4.2. No length-correction follow-up is owed. The test asserts 21 chapters, a raw Han count > 105,000, a raw distinct count > 3,000, and R above the floor. Group H 2 → 1; the group's heading, intro and glance description now describe H1 alone (H1's own text is unchanged). `next-id` for group H stays H101 (IDs are allocate-once; H2 is simply gone). The automated test is the acceptance because H2 needs no GPU, sidecar or analyzer.
 >
-> **Previous change: 2026-11-24 (#898, PR A), 92 → 93.** Row **E118** (the companion handshake 401 opens the pairing screen on a phone with a fully downloaded library, and an off-Wi-Fi phone does not) added. Group E 18 → 19. `next-id` bumped E118 → E119 in the same change (`origin/main`'s `next-id` for group E was also E118). Row is owed; not run here.
+> **Previous change: 2026-11-24 (#898, PR A), 92 → 93.** Row **E118** (since removed from the register) (the companion handshake 401 opens the pairing screen on a phone with a fully downloaded library, and an off-Wi-Fi phone does not) added. Group E 18 → 19. `next-id` bumped E118 → E119 in the same change (`origin/main`'s `next-id` for group E was also E118). Row is owed; not run here.
 >
 > **Previous change: 2026-11-21 (#1393), 91 → 92.** Row **A134** (the generation path keeps only the Qwen tiers a book's unfinished chapters will use: a pure-1.7B run drops a silent 0.6B character's tier, a mixed-tier book unloads neither early, and the missing-artifact co-residency outcome is recorded) added. Group A 54 → 55. `next-id` bumped A134 → A135 in the same change (relative to `main`, whose `next-id` for group A is A134 after #4533 and #4535). Row is owed; not run here.
 >
@@ -120,15 +168,15 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 >
 > **Previous change: 2026-11-20 (#4445), 88 → 89.** Row **A132** (the generation path's Qwen tier reconciles skip their eviction while other GPU work is active: a repair on a Quality book keeps its 1.7B while another book's render finishes a chapter) added. Group A 52 → 53. `next-id` bumped A132 → A133 in the same change. Row is owed; not run here.
 >
-> **Previous change: 2026-11-19 (#4456), 87 → 88.** Row **A131** (a GPU Whisper or Qwen on the second card is fit-checked and evicted against that card) added. Group A 51 → 52. `next-id` bumped A131 → A132 in the same change. Row is owed; not run here.
+> **Previous change: 2026-11-19 (#4456), 87 → 88.** Row **A131** (since removed from the register) (a GPU Whisper or Qwen on the second card is fit-checked and evicted against that card) added. Group A 51 → 52. `next-id` bumped A131 → A132 in the same change. Row is owed; not run here.
 >
 > **Previous change: 2026-11-18 (#4237), 86 → 87.** Row **A130** (a mint is admitted beside its own resident 0.6B audition base, without waiting for or evicting the resident models) added. Group A 50 → 51. `next-id` bumped A130 → A131 in the same change. Row is owed; not run here.
 >
-> **Previous change: 2026-11-18 (#4164), 85 → 86.** Row **A129** (the admission ladder frees the op's own card on a two-GPU box, not the roomiest one) added. Group A 49 → 50. `next-id` bumped A129 → A130 in the same change. Row is owed; not run here.
+> **Previous change: 2026-11-18 (#4164), 85 → 86.** Row **A129** (since removed from the register) (the admission ladder frees the op's own card on a two-GPU box, not the roomiest one) added. Group A 49 → 50. `next-id` bumped A129 → A130 in the same change. Row is owed; not run here.
 >
-> **Previous change: 2026-11-18 (#4164), 85 → 86.** Row **A129** (the admission ladder frees the op's own card on a two-GPU box, not the roomiest one) added. Group A 49 → 50. `next-id` bumped A129 → A130 in the same change. Row is owed; not run here.
+> **Previous change: 2026-11-18 (#4164), 85 → 86.** Row **A129** (since removed from the register) (the admission ladder frees the op's own card on a two-GPU box, not the roomiest one) added. Group A 49 → 50. `next-id` bumped A129 → A130 in the same change. Row is owed; not run here.
 >
-> **Previous change: 2026-11-17 (#4242), 83 → 84.** Row **A128** (EPUB and MOBI books read the same through the parse worker as in-process, at extractor version 1 and 2: parity over the operator's real library) added. Group A 48 → 49. `next-id` bumped A128 → A129 in the same change. Row is owed; not run here.
+> **Previous change: 2026-11-17 (#4242), 83 → 84.** Row **A128** (since removed from the register) (EPUB and MOBI books read the same through the parse worker as in-process, at extractor version 1 and 2: parity over the operator's real library) added. Group A 48 → 49. `next-id` bumped A128 → A129 in the same change. Row is owed; not run here.
 >
 > **Previous change: 2026-11-17 (#4217), 82 → 83.** Row **A127** (an existing book keeps its old extraction, byte for byte; a new import gets the paragraph-closer fix) added. Group A 47 → 48. `next-id` bumped A127 → A128 in the same change. Row is owed; not run here.
 >
@@ -141,10 +189,10 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 > **Earlier change: 2026-11-12 (#4031, PR #4103 pass 5b), owed count unchanged.** Row **B109**
 > amended (plan 291 R57): the drawer's merge and downgrade are disabled mid-run, so the
 > refused-merge observation now comes from a second device or a tab opened before the run. No
-> row added or removed; `next-id` unchanged. Merged with `main`'s row **A123** (#4054): the
+> row added or removed; `next-id` unchanged. Merged with `main`'s row **A123** (since removed from the register) (#4054): the
 > two rows' counts add, 77 → 79.
 >
-> **Previous change: 2026-11-12 (#4054), 77 → 78.** Row **A123** (the sidecar exits when the server dies and logs the server's exit code: `taskkill /F`, `Stop-Process`, console Ctrl+C) added. Group A 43 → 44. `next-id` bumped A123 → A124 in the same change. Row is owed; not run here.
+> **Previous change: 2026-11-12 (#4054), 77 → 78.** Row **A123** (since removed from the register) (the sidecar exits when the server dies and logs the server's exit code: `taskkill /F`, `Stop-Process`, console Ctrl+C) added. Group A 43 → 44. `next-id` bumped A123 → A124 in the same change. Row is owed; not run here.
 >
 > **Previous change: 2026-11-12 (#4031, PR #4103 pass 5), owed count unchanged.** Row **B109**
 > amended (plan 291 R55): a merge or an accepted suggested merge is refused while the run is

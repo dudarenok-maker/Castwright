@@ -1,0 +1,4 @@
+c9d3738a5afcea6e2466baa6bea43f9f */c/Claude/Projects/castwright-workspace-gpu-server/voices/qwen/qwen-f1e9c2132e3148b39d886.json
+b8ba3592dfaf0048760ad8d777c109c7 */c/Claude/Projects/castwright-workspace-gpu-server/voices/qwen/qwen-f1e9c2132e3148b39d886.pt
+65df2c772d5913cbbe754dd2d9d89917 */c/Claude/Projects/castwright-workspace-gpu-server/voices/qwen/qwen-646185bc06f9437db88bc.json
+f67d1245a4a029e10bb2e5a3ddc0dc30 */c/Claude/Projects/castwright-workspace-gpu-server/voices/qwen/qwen-646185bc06f9437db88bc.pt

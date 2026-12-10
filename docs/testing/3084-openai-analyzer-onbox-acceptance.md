@@ -12,7 +12,7 @@
 
 ---
 
-## 1. Gemini thinking-window timing on real chapters — register row E110
+## 1. Gemini thinking-window timing on real chapters — register row E110 (discharged 2026-12-11, removed from the register)
 
 **A measurement that gates nothing.** Wave 2 gives a thinking Gemini model a
 thinking window of 120 000 ms (`GEMINI_THINKING_IDLE_TIMEOUT_MS`): every silent
@@ -79,7 +79,9 @@ For each model in turn — `gemini-3.5-flash-lite`, `gemini-3.6-flash`,
 
 `gemma-4-31b-it` — Result: stage 1: 6 attempts, firstChunkMs largest 38185, firstAnswerMs 81381 (one answer), thoughts 75, five none. Stage 2 INCOMPLETE: 12 attempts, firstChunkMs largest 28148, firstAnswerMs 192639 (one answer), thoughts 266, eleven none, one stream idle. Evidence: onbox-batch-3-results/E110/.
 
-Recommendation (keep / lower to … / raise to …, at most 290000): keep (120000). Run 2026-11-29, claude lane (#4933), 4b2b3de8.
+`gemma-4-31b-it` stage 2 (2026-12-11, 19,911-character chapter, defaults) — Result: the run completed (362 sentences). Stage 1: 1 request, firstChunkMs 8729, firstAnswerMs 80609, 108 thought parts. Stage 2: 18 stream-timing lines; firstChunkMs n=16, largest 44339, median 21169.5; firstAnswerMs n=15, largest 272865, median 139172; largest thoughtPartsBeforeAnswer 1186; three firstAnswerMs=none (a 429 attempt, a 503, one stream idle); one `stream idle 45000ms` retry; no thinking-window analyzer-timeout (Gemma is outside the thinking-model rule). Evidence: onbox-2026-12-11/GEMINI-ROWS.md, E110-server.log.txt.
+
+Recommendation (keep / lower to … / raise to …, at most 290000): keep (120000). Run 2026-11-29, claude lane (#4933), 4b2b3de8. The 2026-12-11 Gemma stage-2 measurement does not change it.
 
 Run by / date / SHA: claude lane (#4705) / 2026-11-26 / see commit `docs(docs): on-box B107 result (#4699)` claude lane / 2026-11-26 / main a3a0ff6e
 
@@ -162,7 +164,11 @@ Gemma split — Result: FAIL — bytes=0 MAX_TOKENS reproduced twice at 64, but 
 
 Gemma split (reasoning off) — Result: FAIL — 19,928 chars at 64: both streams that answered showed thoughtPartsBeforeAnswer=1 (empty thought part, bug #4851); no bytes=0 truncation (two truncations, bytes=188 and 187, each followed by a smaller request; section 1/5 logged after the first); no analyzer-reasoning-overflow — NOT PROVEN (no empty truncation occurred; see #4851); chapter not completed (idle stream, then 503). Evidence: onbox-gemini-rerun-results/E111/.
 
-Run by / date / SHA: claude lane (#4729, Gemma split only) / 2026-11-28 / main ddf1b3f0; claude lane (#4730, thinking-model runs) / 2026-11-28 / d1c89dca (main ddf1b3f0 plus docs)
+Gemma split (reasoning off), re-run 2026-12-11 — Result: PASS on the criteria as amended (#4851). `analyzerReasoningByEngine.gemini["gemma-4-31b-it"]="off"`, cap 64, 19,911 chars: every answered stream thoughtPartsBeforeAnswer=0 (4 streams); four MAX_TOKENS truncations (bytes 187-188) all carried answer text, so no bytes=0 occurred and the re-split clause was not exercised; no analyzer-reasoning-overflow; chapter not completed (cast pass failed after 3 attempts, section too large), recorded not judged. Evidence: onbox-2026-12-11/GEMINI-ROWS.md, E111-gemma-off64-lines.txt.
+
+Auto uses no more requests than 8192 (2026-12-11) — Result: STILL OWED — not run: gemini-3.6-flash allows 20 requests a day, the Auto run alone took 19 and that day's E114 runs had used 9.
+
+Run by / date / SHA: claude lane (#4729, Gemma split only) / 2026-11-28 / main ddf1b3f0; claude lane (#4730, thinking-model runs) / 2026-11-28 / d1c89dca (main ddf1b3f0 plus docs); Claude Sonnet 5.5 (Gemma split re-run) / 2026-12-11 / main 2f696284
 
 > **2026-11-28 — criterion amended (#4851, owner decision, second round):** an
 > empty `thought: true` part no longer counts as reasoning evidence (fixed on
@@ -536,7 +542,13 @@ Result (2026-11-28 re-run, row display only): the row shows `minimal` selected b
 
 Run by / date / SHA: claude lane (#4702) / 2026-11-26 / main 035ff80a; evidence docs/testing/onbox-batch-2-results/E114/
 
-Run by / date / SHA (re-run): claude lane (#4732) / 2026-11-28 / 2d6dcd62 (docs-only over main ddf1b3f0; evidence commit on chore/ops-onbox-gemini-rerun); evidence docs/testing/onbox-gemini-rerun-results/E114/. Step 5: an isolated settings file was used and restored.
+Result (2026-12-11): Test on gemini-3.8-flash, scope all: control ok; model-default, low, medium, high all accepted, no minimal key; schema enforced, json and off accepted; catalog offeredReasoningLevels exactly those four. Result: PASS
+
+Result (2026-12-11): thought tokens on gemini-3.6-flash, one 3,157-character chapter twice (sized for the 20-a-day quota): model-default stage 1 thoughtsTokenCount 3066, stage 2 11129; high stage 1 5393, stage 2 26259. Result: PASS (high is larger on both stages)
+
+Result (2026-12-11): G1, default level, 31,010-character chapter, maxOutputTokens=1200: MAX_TOKENS bytes=0, 51 thought parts, thoughtsTokenCount 1197, analyzer-reasoning-overflow, no re-split (1 of 1). Result: default FAIL against this section (the by-design outcome of #4723; owner decision on wording owed in #4851)
+
+Run by / date / SHA (re-run): claude lane (#4732) / 2026-11-28 / 2d6dcd62 (docs-only over main ddf1b3f0; evidence commit on chore/ops-onbox-gemini-rerun); evidence docs/testing/onbox-gemini-rerun-results/E114/. Step 5: an isolated settings file was used and restored. Run 2026-12-11: Claude Sonnet 5.5 / main 2f696284; evidence docs/testing/onbox-2026-12-11/GEMINI-ROWS.md.
 
 ## 14. Custom payload on real servers — register row A119 (discharged 2026-12-04 (#4926), removed from the register)
 
