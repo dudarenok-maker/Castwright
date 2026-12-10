@@ -305,3 +305,59 @@ describe('stripHtml — named block closers at extractor v2 (#4217)', () => {
     expect(stripHtml(html, 1)).not.toBe(stripHtml(html, 2));
   });
 });
+
+describe('stripHtml — dropcaps stay joined at extractor v2 (#5512)', () => {
+  const inline = '<p><span class="dropcap">O</span>n the day he died, the old man sang.</p>';
+  const divCap = '<div class="dropcap">O</div><p>n the day he died.</p>';
+  const pCap = '<p class="drop-cap">T</p><p>he rain fell.</p>';
+
+  /* Mutation: remove the joinDropcaps call and the block rows split into a
+     one-letter paragraph. */
+  it.each([
+    ['inline span', inline, 'On the day he died, the old man sang.'],
+    ['<div> dropcap', divCap, 'On the day he died.'],
+    ['<p> dropcap', pCap, 'The rain fell.'],
+    ['drop_cap class, single quotes', "<div class='x drop_cap'>T</div>\n<p>he rain.</p>", 'The rain.'],
+    ['initial class', '<p class="initial">T</p>\r\n  <p class="a">he rain.</p>', 'The rain.'],
+    [
+      'pretty-printed',
+      '<div class="DropCap">\n  <span>T</span>\n</div>\n<p>\n  he rain.</p>',
+      'The rain.',
+    ],
+    ['quote mark', '<div class="dropcap">“T</div><p>he rain.”</p>', '“The rain.”'],
+    ['quote entity', '<div class="dropcap">&ldquo;T</div><p>he rain.</p>', '“The rain.'],
+    ['span in a plain wrapper', '<div><span class="dropcap">T</span></div><p>he rain.</p>', 'The rain.'],
+    ['Cyrillic letter', '<p class="dropcap">С</p><p>нег шёл.</p>', 'Снег шёл.'],
+  ])('joins the letter to its word: %s', (_label, html, expected) => {
+    expect(stripHtml(html, 2)).toBe(expected);
+  });
+
+  it('keeps emphasis on a wrapped letter, the same as an inline one', () => {
+    expect(stripHtml('<div class="dropcap"><b>T</b></div><p>he rain.</p>', 2)).toBe(
+      '[emphatic] The rain.',
+    );
+  });
+
+  it('keeps a space that belongs to the following text', () => {
+    expect(stripHtml('<div class="dropcap">I</div><p> was born.</p>', 2)).toBe('I was born.');
+    expect(stripHtml('<p><span class="dropcap">I</span> was born.</p>', 2)).toBe('I was born.');
+  });
+
+  it.each([
+    ['no class', '<p>I</p><p>It was dark.</p>', 'I\n\nIt was dark.'],
+    ['unrelated class', '<p class="section">I</p><p>It was dark.</p>', 'I\n\nIt was dark.'],
+    ['more than one letter', '<p class="initial">IV</p><p>It was dark.</p>', 'IV\n\nIt was dark.'],
+    ['no text follows', '<p class="dropcap">I</p><hr/><p>Dark.</p>', 'I\n\n* * *\n\nDark.'],
+    ['class only in another attribute', '<p data-class="dropcap">I</p><p>Dark.</p>', 'I\n\nDark.'],
+  ])('leaves a one-letter paragraph alone: %s', (_label, html, expected) => {
+    expect(stripHtml(html, 2)).toBe(expected);
+  });
+
+  /* The literals are main's version-1 output. Mutation: run the join for
+     version 1 too and the <p> dropcap row changes. */
+  it('leaves version-1 output exactly as before', () => {
+    expect(stripHtml(inline + divCap + pCap, 1)).toBe(
+      'On the day he died, the old man sang.\n\nOn the day he died.\n\nT\n\nhe rain fell.',
+    );
+  });
+});

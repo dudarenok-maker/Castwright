@@ -72,6 +72,43 @@ export function decodeNamedEntities(s: string): string {
     .replace(/\u00a0/g, ' ');
 }
 
+/* #5512 — a dropcap: an element whose class names it (`dropcap`, `drop-cap`,
+   `drop_cap`, `initial`) and which holds ONE letter, optionally with a quote
+   mark and wrapping inline tags. `gap` is the markup between it and the next
+   text. */
+const DROPCAP_RE = new RegExp(
+  '(?<cap>' +
+    `<(?<tag>p|div|h[1-6]|span|em|i|strong|b|big|font)\\b` +
+    `(?=[^<>]*\\sclass\\s*=\\s*(?<q>["'])(?:(?!\\k<q>)[^<>])*?(?:drop[-_]?cap|initial))[^<>]*>` +
+    '(?:\\s|<(?:span|em|i|strong|b|big|font|a)\\b[^<>]*>|["\'“”‘’«»„‹›]|' +
+    '&(?:quot|apos|ldquo|rdquo|lsquo|rsquo|laquo|raquo|bdquo);)*' +
+    '\\p{L}\\p{M}*' +
+    '(?:\\s|</(?:span|em|i|strong|b|big|font|a)\\s*>)*' +
+    '</\\k<tag>\\s*>' +
+    ')' +
+    '(?<gap>(?:\\s|</(?:span|a|p|div|h[1-6])\\s*>|<(?:span|a|p|div)\\b[^<>]*>)*)' +
+    `(?=(?:<(?:em|i|strong|b)\\b[^<>]*>)*[\\p{L}'’])`,
+  'giu',
+);
+
+/* Remove the paragraph break (and source formatting) between a dropcap and the
+   rest of its word. A dropcap with no block boundary after it is already
+   joined and is left alone, so `<span class="dropcap">I</span> was` keeps its
+   space. */
+function joinDropcaps(html: string): string {
+  return html.replace(DROPCAP_RE, (match: string, ...args: unknown[]) => {
+    const { cap, tag, gap } = args.at(-1) as { cap: string; tag: string; gap: string };
+    if (!/^(?:p|div|h[1-6])$/i.test(tag) && !/<\/?(?:p|div|h[1-6])\b/i.test(gap)) return match;
+    const letter = cap
+      .slice(cap.indexOf('>') + 1, cap.lastIndexOf('<'))
+      .replace(/>\s+|\s+</g, (m) => m.trim())
+      .trim();
+    // Whitespace on the same line as the following text belongs to that text.
+    const tail = gap.slice(gap.lastIndexOf('>') + 1);
+    return /[\r\n]/.test(tail) ? letter : letter + tail;
+  });
+}
+
 /* Strip HTML tags from a chapter body, decode common entities, and convert
    block-level breaks to plain-text newlines. Folds `<em>/<i>/<strong>` into
    `[emphasis]…[/emphasis]` tags via tagHtmlEmphasis before stripping so the
@@ -83,10 +120,11 @@ export function decodeNamedEntities(s: string): string {
    paragraph breaks (a blank line, like `</p>`), and the final whitespace trim
    strips any non-newline whitespace (spaces, tabs, CR, U+00A0) on both sides
    of every newline, so nested blocks collapse to single paragraph breaks with
-   no empty or indented paragraphs. Opening tags still add no break. Below 2
+   no empty or indented paragraphs. Opening tags still add no break. A
+   dropcap is first re-joined to its word (#5512, see `joinDropcaps`). Below 2
    the code path is exactly the version-1 behaviour. */
 export function stripHtml(html: string, extractorVersion: number): string {
-  let s = tagHtmlEmphasis(html)
+  let s = tagHtmlEmphasis(extractorVersion >= 2 ? joinDropcaps(html) : html)
     .replace(/<\s*br\s*\/?>/gi, '\n')
     /* #1679 — <hr> is the most common EPUB/MOBI scene-break glyph; the generic
        <[^>]+> strip below would erase it. Emit the canonical word-free line

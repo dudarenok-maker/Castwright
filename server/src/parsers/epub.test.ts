@@ -554,3 +554,34 @@ describe('parseEpub — XML-entity hrefs in the raw-zip reader (#4217)', () => {
     expect(v2.chapters.map((c) => c.title)).toEqual(['Opening', 'Closing']);
   });
 });
+
+/* #5512 — a dropcap letter must not become its own paragraph at version 2. */
+describe('parseEpub — dropcaps by extractorVersion (#5512)', () => {
+  const chapter =
+    '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>' +
+    '<p><span class="dropcap">O</span>n the day he died, the old man sang.</p>' +
+    '<div class="dropcap">O</div><p>n the day he died, it snowed.</p>' +
+    '<p class="drop-cap">T</p><p>he rain fell.</p>' +
+    '<p>I</p><p>A new section.</p>' +
+    '</body></html>';
+
+  it('joins each dropcap at version 2 and keeps a plain one-letter paragraph', async () => {
+    const out = await parseEpub(await buildEpub([chapter]), {
+      fileName: 'dropcap.epub',
+      extractorVersion: 2,
+    });
+    expect(out.chapters[0].body).toBe(
+      'On the day he died, the old man sang.\n\nOn the day he died, it snowed.\n\nThe rain fell.\n\nI\n\nA new section.',
+    );
+  });
+
+  it('extracts the same book at version 1 exactly as before', async () => {
+    const out = await parseEpub(await buildEpub([chapter]), {
+      fileName: 'dropcap.epub',
+      extractorVersion: 1,
+    });
+    expect(out.chapters[0].body).toBe(
+      'On the day he died, the old man sang.\n\nOn the day he died, it snowed.\n\nT\n\nhe rain fell.\n\nI\n\nA new section.',
+    );
+  });
+});
