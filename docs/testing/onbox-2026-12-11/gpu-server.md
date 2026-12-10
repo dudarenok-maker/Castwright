@@ -30,3 +30,47 @@ First attempt: all 3 chosen characters were `character_skipped` (already designe
 
 ## Cleanup
 Server, vite and sidecar stopped, no listener on 8140/9060/5233, nvidia-smi 0 MiB on both cards. `server/tts-sidecar/.venv` and `voices` junctions left in the worktree. Stray stale lock `.run/tts.owner.9060.json` (dead pid) had to be deleted once between restarts.
+
+---
+
+# Round 2 (two-card boot, both cards visible, no CUDA_VISIBLE_DEVICES) - Claude Sonnet, 2026-12-11, main @ 2f696284
+
+Rig: cuda:0 = RTX 4070 Laptop 8 GB, cuda:1 = RTX 5070 Ti 16 GB. In-process filler (`sitecustomize.py`, `{"1": N}`) stood in for any "outside process fills a card"; the sidecar's own torch allocation held the memory, so `/capacity` saw it. A temporary two-line log probe was added to `server/tts-sidecar/main.py` (`[A106-TEMP]` lines printing the received X-Device-Hint and the preferred/winner headroom) and REVERTED at the end (`git checkout`); no other source was edited.
+
+## A24 - deviceKey qualification of the design-wait extension: NOT RUN (the cross-device half cannot be built in this configuration)
+
+- What the row needs: a real VoiceDesign resident on one card AND a Base render denied (503) on a DIFFERENT card, then confirm `withCapacityRetry` does not extend its wait (`isDesignResident` is qualified by `health.qwenDeviceKey === deviceKey`).
+- Attempt: with a cuda:1 filler the design landed on cuda:0 (`qwen_device_key cuda:0`; the Qwen engine adopts ONE device for Design and Base). A 1.7B Base probe was then denied with 503 `deviceKey:"cuda:0"` - the design's OWN card - and the sidecar ladder evicted the design. Because Design and Base share the engine's single adopted device, a Base denial is always on the design's own card; a Base denial on a different card than a resident design cannot be produced by configuration (matches the row's Setup note). Coqui can be denied on the other card, but that is not the path the row names, and `withCapacityRetry` for Coqui derive on a card without a resident design would only show the control (no extension), not the "design resident elsewhere" half.
+- Observed: same-device half (design resident on the denied deviceKey) was exercised only incidentally (log `a24-design.log`); the cross-device negative was NOT observed. Not a pass.
+- Verdict: **NOT RUN**. The qualification is covered only by unit tests; on real hardware it needs a rig that can park Base on a different card than a resident design.
+
+## A106 - X-Device-Hint lazy Coqui derive (run sheet criteria 2-5)
+
+Set-up: cast.json hart set to a designed Coqui slot (`provenance: designed`, library entry `01e278d6-...` with `master.wav`), derived `.pt` deleted in MY workspace copy only (`C:\Claude\Projects\castwright-workspace-gpu-server\voices\xtts`). Server derives lazily when chapter 4 (hart speaks) renders. Server hint source: `lazyCoquiDeriveDeviceHint()` returns `cuda:1` whenever the warmed device list has idx 1. Band used for the "satisfiable" cases: cuda:1 filler 9267 MB (cuda:1 free ~5.9 GB, headroom ~5213), cuda:0 idle (headroom ~6.6-6.9 GB).
+
+Method note (important): the first render-driven hinted run (c2h) is CONFOUNDED: the render loaded Qwen 0.6B on cuda:0 first (QWEN_DEVICE=cuda:0), which dropped cuda:0 headroom to ~5213 = cuda:1's, so `preferred_headroom == winner_headroom` and the hinted result (cuda:1) would also have been the unhinted pick. I therefore redid criteria 2 and 4 as MATCHED direct calls (same sidecar state, same filler, no Qwen resident) by POSTing the same `/xtts/clone-voice` request the server sends (`gpu-server-logs/clone.py`, with and without `X-Device-Hint`). Criteria 3 and 5 are end-to-end through the server render.
+
+### Criterion 2 - hint honoured when satisfiable: PASS (matched control observed)
+- Unhinted (control), cuda:1 filler 9267, nothing else resident: `device_hint=None`, `Loading Coqui ... on device=cuda:0` (10:29:39).
+- Hinted `cuda:1`, identical state: `device_hint=cuda:1`, `preferred_headroom=5213 winner_headroom=6595 kept_preferred=cuda:1` (5213 >= 0.75 x 6595 = 4946), `Loading Coqui ... on device=cuda:1` (10:30:24). nvidia-smi after: cuda:1 11565 MiB, cuda:0 177 MiB. The hint alone moved Coqui to the card with LESS free memory.
+- Server path (render c2h, 10:09): hint `cuda:1` sent by the real lazy derive, Coqui loaded on cuda:1, `.pt` regenerated, Coqui unloaded after - but see the confound above; this is corroboration of "the server sends the hint", not of placement.
+
+### Criterion 3 - unsatisfiable hint falls back, no stall: PASS (server render c3)
+- cuda:1 filler 11700 (cuda:1 free ~3.2-3.4 GB). Render chapter 4: `device_hint=cuda:1`, `preferred_headroom=2737 winner_headroom=6559 kept_preferred=None`, Coqui loaded on cuda:0 at 10:12:37, ready 10:12:58, `Cloned + cached Coqui voice 'xtts-01e278d6-...'` at 10:13:00 (23 s total, no ~60 s stall), `.pt` written, Coqui unloaded. The derive ran in the designed voice's own clip (no substitution; same master.wav).
+- Not part of the criterion but observed: the render then failed `chapter_failed` / `cloned-voice-broken` for a DIFFERENT character ("Ivo", misconfigured clone slot in my workspace copy) after hart's derive - a fixture problem in my copy, not an A106 defect.
+
+### Criterion 4 - COQUI_DEVICE pin overrides the hint: PASS (matched)
+- Pin `COQUI_DEVICE=cuda:0` in the sidecar launch env, same band (cuda:1 filler 9267, where the unpinned hinted run lands on cuda:1): direct hinted call -> `device_hint=cuda:1`, NO `preferred_headroom` line (pinned path skips it), `Loading Coqui ... on device=cuda:0` (10:31:58), cloned + cached 10:32:29. Server render (c4, pin set via the server's env): same - hint `cuda:1` received, Coqui on cuda:0.
+
+### Criterion 5 - stale hint after a card disappears: PASS (server render c5)
+- Server stayed up with its warmed 2-device list (hint still `cuda:1`); the sidecar was restarted with `CUDA_VISIBLE_DEVICES=0` (health lists ONE GPU; `/api/gpu/queue` shows only cuda:0), no COQUI_DEVICE pin. Render chapter 4: `device_hint=cuda:1` arrived at the 1-card sidecar, derive loaded Coqui on cuda:0 (10:21:04), ready 10:21:25, cloned + cached 10:21:28 (25 s, no stall, no error), `.pt` written, Coqui unloaded. Same unrelated "Ivo" chapter failure afterwards.
+- Mechanics note: the server's supervisor respawns the sidecar with the SERVER's env, so a different CUDA_VISIBLE_DEVICES for the sidecar alone cannot be set while the supervisor is live. I killed the child until the supervisor gave up (5/5 attempts, ~2 min) and launched `server/tts-sidecar/start.ps1` by hand with the changed env (voices dirs pointed at my workspace copy, PRELOAD_* = 0). Anyone repeating this should expect that dance, or use a dedicated env knob.
+
+### Verdict A106: DISCHARGE (criteria 2-5 all observed with their control halves; criterion 1 was already covered by unit tests per the run sheet - not re-run here).
+Caveat for the register: criteria 2 and 4 passed on matched direct sidecar calls carrying exactly the server's headers rather than a pure server render, because the render-driven state was confounded by Qwen residency on cuda:0; the server's real hint emission and the real derive path are shown by c2h/c3/c4/c5.
+
+### Box note
+While round 2 was running, another worktree's python (`wt-onbox-gpu-2026-12-11\server\tts-sidecar\.venv`, `pytest -m "not golden"`) used cuda:0 intermittently (up to ~5.7 GB) for roughly 10 minutes around 10:22-10:28, despite exclusive use being granted. I did not touch it; I waited until cuda:0 read 0 MiB before the matched runs (c2/c4 matched). Earlier round-2 numbers (c2h, c3, c4, c5 renders, 10:09-10:21) predate it.
+
+### Shutdown (10:33)
+Server, vite and the hand-launched sidecar stopped; filler `{}`; `git checkout server/tts-sidecar/main.py` (probe reverted, `git status` clean except the untracked docs dir); nvidia-smi: cuda:0 0 MiB, cuda:1 0 MiB. Logs copied to `gpu-server-logs/` (`keep-tts.a106-*.log`, `keep-server.a106*.log`, `a106c*-sse.out`, `clone.py`).

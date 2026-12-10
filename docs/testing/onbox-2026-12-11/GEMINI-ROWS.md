@@ -1,4 +1,4 @@
-# Gemini on-box rows E110, E111, E114, C1 — 2026-12-11
+# Gemini on-box rows E110 (discharged and removed from the register), E111, E114, C1 — 2026-12-11
 
 Run by Claude Sonnet, 2026-12-11, `main` @ 2f696284, worktree `C:\Claude\Projects\wt-onbox-gemini-2026-12-11` (server :8100, scratch workspace and settings file). Free-tier key; no GPU; no sidecar.
 Harness: driver `drive.mjs` (import, book, `POST /analysis {fresh:true, model}`), an observe-only fetch preload `usage-preload.mjs` (logs request thinkingConfig / maxOutputTokens and response `thoughtsTokenCount`), stats `stats2.mjs`.
