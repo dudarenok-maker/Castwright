@@ -258,9 +258,9 @@ export async function auditionCentroid(
   const phaseAEnd = deficit + margin;
   if (existingAnchors.length < targetN) {
     const splitNote =
-      existingAnchors.length > 0 ? `, ${globalBudget} in total if the blend with the book's lines splits` : '';
+      existingAnchors.length > 0 ? `; ${globalBudget} in total if the blend with the book's lines splits` : '';
     console.log(
-      `[render-integrity] speaker-check reference: rendering up to ${phaseAEnd} audition clip(s)${splitNote} of voice ${voiceName} on ${modelKey} (${existingAnchors.length} real anchor(s) from the book used)${retryNote(existingAnchors.length > 0 ? globalBudget : phaseAEnd)}. This is the speaker check's own reference, not a repair.`,
+      `[render-integrity] speaker-check reference: rendering up to ${phaseAEnd} audition clip(s) of voice ${voiceName} on ${modelKey} (${existingAnchors.length} real anchor(s) from the book used${splitNote})${retryNote(existingAnchors.length > 0 ? globalBudget : phaseAEnd)}. This is the speaker check's own reference, not a repair.`,
     );
   }
   try {
