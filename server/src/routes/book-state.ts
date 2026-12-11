@@ -1977,7 +1977,7 @@ async function applyReparse(
             ...(opts.manuscriptFile ? { manuscriptFile: opts.manuscriptFile } : {}),
             chapters: newChapters,
             chapterTitleParserVersion: CHAPTER_TITLE_PARSER_VERSION,
-            /* #4217: explicit user action: version 2 + stamp (owner decision). */
+            /* #4217: explicit user action: the current extractor version + stamp (owner decision). */
             manuscriptExtractorVersion: MANUSCRIPT_EXTRACTOR_VERSION,
             castConfirmed: false,
             /* Plan 289 — a wipe: every revision token of the book moves, so a kept
@@ -2153,7 +2153,7 @@ async function prepareReparse(
         buffer,
         fileName: state.manuscriptFile,
         sourcePath: manuscriptPath,
-        /* #4217: explicit user action: version 2 + stamp (owner decision). */
+        /* #4217: explicit user action: the current extractor version + stamp (owner decision). */
         extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION,
       });
     }
@@ -2261,7 +2261,7 @@ bookStateRouter.post(
         buffer: req.file.buffer,
         fileName: req.file.originalname,
         mimeType: req.file.mimetype,
-        /* #4217: explicit user action: version 2 + stamp (owner decision). */
+        /* #4217: explicit user action: the current extractor version + stamp (owner decision). */
         extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION,
       });
       const newFile = `manuscript.${REPLACE_EXT_BY_FORMAT[parsed.format] ?? 'txt'}`;
