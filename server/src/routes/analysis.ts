@@ -41,7 +41,7 @@ import {
   staleRunWriteDropped,
   type RunEpochFence,
 } from '../store/analysis-run-epoch.js';
-import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError } from '../analyzer/errors.js';
 import { detectOllamaDevice, unloadResidentOllama } from './ollama-health.js';
 import { setLastKnownAnalyzerDevice } from '../gpu/analyzer-device-state.js';
 import { foldMinorCast } from '../analyzer/fold-minor-cast.js';
@@ -121,6 +121,8 @@ import type {
   SentenceOutput,
   Stage1Output,
   Stage1ChapterOutput,
+  Stage2ChapterOutput,
+  Stage2UnitsOutput,
 } from '../handoff/schemas.js';
 import {
   audioDir,
@@ -253,6 +255,12 @@ import {
   isCjkLanguage,
 } from '../analyzer/cjk-honorifics.js';
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
+import { buildStage2Units, renderUnitLines, rehydrateUnitsStage2 } from '../analyzer/stage2-units.js';
+import {
+  createStage2ShapeLatch,
+  resolveStage2Shape,
+  type Stage2ShapeLatch,
+} from '../analyzer/stage2-output-shape.js';
 import { buildNameIndex } from '../analyzer/dialogue-structure/name-matcher.js';
 import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dialogue-structure/parser.js';
 import { resolveWindows, type WindowRoster } from '../analyzer/dialogue-structure/windows.js';
@@ -3727,6 +3735,9 @@ export async function attributeChapterStage2(opts: {
      it through). Falls back to a fresh per-call budget when omitted, so
      existing callers keep working (just without the cross-chapter cap). */
   structureBudget?: { remainingWindows: number };
+  /* #2366 — one per analysis run, so each units skip reason is logged once and
+     the prompt-fork check is read once. Omitted: a fresh latch per call. */
+  stage2ShapeLatch?: Stage2ShapeLatch;
   /* #2254 — internal test/measurement seam for 1A, NOT a setting: no registry
      key, no env var, no route reads it. Passed to parseChapterStructure. */
   structureOptions?: ParseChapterOptions;
@@ -3784,15 +3795,26 @@ export async function attributeChapterStage2(opts: {
   const firstPersonId = fpConventions
     ? findFirstPersonCharacter(stage1.characters, fpConventions)
     : null;
-  const callForBody = (
+  /* #2366 — one read per call, shared by the units gate and the engine branch
+     below: units output must never reach the narrator default. */
+  const structureEnabled = configValue<boolean>('analyzer.structure.enabled');
+  const shapeLatch = opts.stage2ShapeLatch ?? createStage2ShapeLatch();
+  const callForBody = async (
     subBody: string,
     preceding: string | null,
     lastSpeakerId: string | null,
     callSeq: number | undefined,
-  ) => {
-    const prompt =
+  ): Promise<Stage2ChapterOutput> => {
+    const buildPrompt = (unitLines?: string) =>
       preceding === null && subBody === opts.chapter.body
-        ? buildStage2ChapterInbox(opts.manuscriptId, opts.title, stage1, opts.chapter, firstPersonId)
+        ? buildStage2ChapterInbox(
+            opts.manuscriptId,
+            opts.title,
+            stage1,
+            opts.chapter,
+            firstPersonId,
+            unitLines,
+          )
         : buildStage2ChunkInbox(
             opts.manuscriptId,
             opts.title,
@@ -3802,18 +3824,65 @@ export async function attributeChapterStage2(opts: {
             preceding,
             firstPersonId,
             lastSpeakerId,
+            unitLines,
           );
-    return opts.analyzer.runStage2Chapter(
-      opts.manuscriptId,
-      opts.chapter.id,
-      prompt,
-      /* #2324 — carry this call's sequence so the analyzer keys its handoff
-         forensics per call. Spread rather than mutate: `stageCall` is created
-         once per chapter and shared across every section, so assigning to it
-         would race the concurrent chapter running in the other analyzer slot.
-         An undefined callSeq still adds no stage2CallSeq key. */
-      { ...opts.stageCall, inputBody: subBody, ...(callSeq === undefined ? {} : { stage2CallSeq: callSeq }) },
+    /* #2324 — carry this call's sequence so the analyzer keys its handoff
+       forensics per call. Spread rather than mutate: `stageCall` is created
+       once per chapter and shared across every section, so assigning to it
+       would race the concurrent chapter running in the other analyzer slot.
+       An undefined callSeq still adds no stage2CallSeq key. */
+    const stageCall = (inputBody: string): StageCall => ({
+      ...opts.stageCall,
+      inputBody,
+      ...(callSeq === undefined ? {} : { stage2CallSeq: callSeq }),
+    });
+    const fullText = () =>
+      opts.analyzer.runStage2Chapter(
+        opts.manuscriptId,
+        opts.chapter.id,
+        buildPrompt(),
+        stageCall(subBody),
+      );
+
+    /* #2366 (plan 298, "Seam, fallback, knob"). 'shadow' also runs full text
+       here: the registry rejects the value until step 17 of the #2366 chain
+       adds it together with the shadow run. */
+    const shape = await resolveStage2Shape(
+      configValue<string>('analyzer.stage2.outputShape'),
+      opts.stageCall.language,
+      structureEnabled,
+      shapeLatch,
     );
+    if (shape !== 'units' || !fpConventions || !opts.analyzer.runStage2ChapterUnits) {
+      return fullText();
+    }
+    const units = buildStage2Units(subBody, stage1.characters, fpConventions);
+    if (units.length === 0) return fullText();
+
+    const fallBack = (reason: string) => {
+      /* seq=0 is the unchunked first attempt, which carries no call sequence. */
+      console.log(
+        `[analysis:stage2-units] ch=${opts.chapter.id} seq=${callSeq ?? 0} fallback reason=${reason}`,
+      );
+      return fullText();
+    };
+    const unitLines = renderUnitLines(subBody, units);
+    let reply: Stage2UnitsOutput;
+    try {
+      reply = await opts.analyzer.runStage2ChapterUnits(
+        opts.manuscriptId,
+        opts.chapter.id,
+        buildPrompt(unitLines),
+        stageCall(unitLines),
+      );
+    } catch (err) {
+      /* Only an unusable reply falls back. Truncation in particular must reach
+         the chunker's re-split. */
+      if (!(err instanceof AnalyzerInvalidOutputError)) throw err;
+      return fallBack('invalid-output');
+    }
+    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply);
+    return rebuilt.ok ? { sentences: rebuilt.sentences } : fallBack(rebuilt.reason);
   };
   const result = await runStage2ChapterChunked({
     body: opts.chapter.body,
@@ -3865,7 +3934,7 @@ export async function attributeChapterStage2(opts: {
      per-language quote rules even with the knob off — mirrors `fpConventions`
      above, which already resolves conventions independently of this knob. */
   const conventions = conventionsFor(opts.stageCall.language);
-  if (configValue<boolean>('analyzer.structure.enabled') && conventions) {
+  if (structureEnabled && conventions) {
     const { examined, paras, alignment, rosterIds } = runStructureEngine({
       sentences: result.sentences,
       body: opts.chapter.body,

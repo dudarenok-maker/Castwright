@@ -11,7 +11,7 @@ LLM sampling parameters, analyzer chunking & truncation, analyzer prompts &
 skills, analyzer models & endpoints, voice engine & device, voice batching &
 throughput, per-sentence QA gates, audio loudness targets, GPU arbitration &
 memory, analyzer rate limits, LAN access & device tokens, and dialogue-structure
-attribution — 115 knobs across 12 groups in total. High-risk groups (marked
+attribution — 116 knobs across 12 groups in total. High-risk groups (marked
 with a small warning glyph) start collapsed; the rest start open.
 
 - **Reset all** (top-right) and a per-section **Reset section** button
@@ -147,6 +147,7 @@ This adds no setting to the numbered groups, so their knob count is unchanged.
 | Ending tail words | Trailing source words required present for "ending found" | 8 | integer | live | medium |
 | Min duplicated-sentence run | Smallest contiguous dup run flagged as repeat-loop | 4 | integer | live | medium |
 | Coverage-guard retries | Re-runs when stage-2 coverage fails; 0 disables the guard | 2 | integer | live | medium |
+| Stage-2 output shape | What the model returns when it attributes sentences. "full": every sentence with its text. "compact": speakers only, for sentences the server numbers; a reply that fails the checks is redone in full. "compact" applies to English books with the dialogue-structure engine on and the attribution prompt unedited | full | full, compact | live | medium |
 
 ## 3. Analyzer prompts & skills
 

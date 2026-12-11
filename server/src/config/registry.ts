@@ -219,6 +219,16 @@ export const KNOBS: ConfigKnob[] = [
     default: 2, // ← resolveStage2CoverageRetries() default in routes/analysis.ts
     apply: 'live', risk: 'medium',
   },
+  {
+    key: 'analyzer.stage2.outputShape',
+    env: 'STAGE2_OUTPUT_SHAPE',
+    group: 'analyzer-chunking',
+    label: 'Stage-2 output shape',
+    help: 'What the model returns when it attributes sentences. "full" (default): every sentence with its text. "compact": the server numbers the sentences and the model answers with speakers only, which is much less output; a reply that fails the checks is redone in full. "compact" applies to English books with the dialogue-structure engine on and the attribution prompt unedited; any other call runs "full".',
+    type: 'enum', options: ['full', 'compact'],
+    default: 'full',
+    apply: 'live', risk: 'medium',
+  },
 
   // ── qa-gates ─────────────────────────────────────────────────────────────
   {

@@ -76,6 +76,19 @@ describe('config registry', () => {
     });
   });
 
+  it('registers the stage-2 output shape knob, offering full and compact, default full (#2366)', () => {
+    expect(getKnob('analyzer.stage2.outputShape')).toMatchObject({
+      env: 'STAGE2_OUTPUT_SHAPE',
+      group: 'analyzer-chunking',
+      label: 'Stage-2 output shape',
+      type: 'enum',
+      options: ['full', 'compact'],
+      default: 'full',
+      apply: 'live',
+      risk: 'medium',
+    });
+  });
+
   it('analyzer.engine is not a registered knob (the engine is a saved account setting)', () => {
     expect(getKnob('analyzer.engine')).toBeUndefined();
     expect(knobByEnv('ANALYZER')).toBeUndefined();
