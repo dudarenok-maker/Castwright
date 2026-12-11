@@ -4,6 +4,7 @@
 
 - **Words are no longer split by an emphasis marker at the start of some EPUB and Kindle chapters.** A chapter that opens with a decorative first letter, or emphasis that starts on a comma or question mark, now reads as whole words.
 - **One stray quotation mark no longer throws off the rest of a chapter's dialogue.** Quote pairing starts fresh at each paragraph, and a quote that wraps onto the next line still reads as one quote.
+- **Finished chapters are now cleared when the Android app starts and after each automatic sync.** With Auto-delete finished chapters on, their audio used to stay until you next downloaded something. It never clears audio from the book in your player.
 
 **Upgrading**
 
