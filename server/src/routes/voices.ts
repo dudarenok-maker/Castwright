@@ -45,7 +45,7 @@ import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js
 import { BOOK_GONE, bookMoveState, withBookOp } from '../workspace/book-op-lock.js';
 import { requestFailureMessageFs, withKeyLock } from '../workspace/file-lock.js';
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
-import { newWalkTrack, refuseIfMoveHidAnyBook } from '../workspace/move-relist.js';
+import { markDuplicateBookIds, newWalkTrack, refuseIfMoveHidAnyBook } from '../workspace/move-relist.js';
 import {
   ScanBlindError,
   assertBookDirStillThere,
@@ -1134,6 +1134,7 @@ export async function forEachMatchingCastCharacter(
   /* What the re-list may skip (#5426): see workspace/move-relist.ts. Filled by the
      book-op steps (and the no-bookId branch), never from the lock-free scan. */
   const track = newWalkTrack();
+  await markDuplicateBookIds(track);
   /* Strict here too (#5426): a folder that goes bad between the pre-pass and
      the walk throws instead of being skipped. */
   for (const authorName of listDirsStrict(BOOKS_ROOT)) {
@@ -1190,6 +1191,7 @@ export async function forEachMatchingCastCharacter(
           async (b) => {
             /* Decided on the fresh state, whichever way it goes below. */
             track.handled.set(resolve(b.bookDir), b.bookId);
+            if (track.duplicated.has(b.bookId)) track.touchedDuplicate = true;
             if (seen.get(b.bookDir) === b.bookId) return 0;
             seen.set(b.bookDir, b.bookId);
             if (!b.state.castConfirmed) return 0;
