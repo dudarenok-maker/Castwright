@@ -1192,7 +1192,12 @@ async function runExportJob(
 /** A deleted book's exports leave the table with it: a bookId is a slug of
     author/series/title, so a book re-created under the same id would otherwise
     list the old book's exports (#5511). In-memory only, so no lock; the caller
-    (DELETE) already knows no export job is registered for the book. */
+    (DELETE) already knows no export job is registered for the book. It acts
+    only at DELETE: a folder removed outside the app (Explorer, a sync client)
+    never reaches it, so those rows stay listed on a re-imported book until a
+    restart. Left open on purpose (#5618): closing it means deciding whether
+    `rehydrateBook` drops rows whose manifest is gone, and an in-memory row
+    whose manifest write failed is deliberately kept authoritative today. */
 export function forgetBookExports(bookId: string): void {
   for (const [key, job] of jobs) if (job.bookId === bookId) jobs.delete(key);
 }
