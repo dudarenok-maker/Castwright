@@ -175,7 +175,14 @@ export async function parseMobi(
       // Drop the leading title heading so it isn't spoken twice (title beat +
       // body opening line) — see {@link stripTitleHeading}.
       const body = tagHesitantDialog(
-        tagExcitedDialog(tagShoutingDialog(stripHtml(stripTitleHeading(html, chTitle), opts.extractorVersion))),
+        tagExcitedDialog(
+          tagShoutingDialog(
+            stripHtml(stripTitleHeading(html, chTitle), opts.extractorVersion),
+            opts.extractorVersion,
+          ),
+          opts.extractorVersion,
+        ),
+        opts.extractorVersion,
       );
       if (!body) continue;
       chapters.push({

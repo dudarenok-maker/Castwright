@@ -1,3 +1,17 @@
+# Castwright 1.17.0
+
+**What's new in 1.17.0**
+
+- **Words are no longer split by an emphasis marker at the start of some EPUB and Kindle chapters.** A chapter that opens with a decorative first letter, or emphasis that starts on a comma or question mark, now reads as whole words.
+- **One stray quotation mark no longer throws off the rest of a chapter's dialogue.** Quote pairing starts fresh at each paragraph, and a quote that wraps onto the next line still reads as one quote.
+- **Dragging the progress bar in the Android app stays on the chapter you can see.** While another book was playing, a drag on the book you were looking at could move it to a chapter you weren't looking at and un-finish it. It no longer does either: if the book has already moved on, the rest of that drag is ignored.
+- **Your place in a streamed book now follows you to your other devices.** A book you only streamed on your phone never told Castwright where you stopped; now it does.
+- **Listening time syncs from time zones ahead of UTC.** Castwright used to turn away your phone's listening time for part of each day because your date was already tomorrow by its reckoning. It now accepts it.
+
+**Upgrading**
+
+- A book you imported before this update keeps its current text, so its cast, audio and chapter edits stay lined up. The two text fixes apply to books you import from now on. To get them for an existing book, use Re-parse manuscript (this clears its cast and audio, as it always has) or import the file again.
+
 # Castwright 1.16.0
 
 **What's new in 1.16.0**
@@ -99,7 +113,6 @@
 - **Just opening a book no longer overwrites where you really stopped.** Closing the player, switching apps or re-pairing used to count as listening, so a book you only glanced at could pull your place back over a newer one from another device. Now only time spent listening moves your place forward. If you listened on another device and open the book while your phone is paused, it jumps to your newer place; if it is playing, it keeps going. A book you pick up again from an earlier chapter elsewhere is no longer marked finished.
 - **Streaming has a switch, and a book you haven't downloaded opens.** In Settings, then Sync & downloads, switch on Stream over LAN (off until you turn it on) and the Auto-delete finished chapters switch beside it. At home on your Wi-Fi a chapter you haven't downloaded plays straight away, and a book you haven't downloaded opens in the player and streams. If your phone can't fetch its details from the server it tells you so, and when you're offline your library shows only the books you've downloaded.
 - **Sync keeps going past a book never played on the desktop,** so your place and listening time in the books after it are no longer left unsent. Picking a chapter you haven't downloaded keeps your book playing and tells you to download it.
-- **Listening time syncs from time zones ahead of UTC.** Castwright used to turn away your phone's listening time for part of each day because your date was already tomorrow by its reckoning. It now accepts it.
 - **Unfolding your phone no longer switches away from the book playing in your car.** The player panel just shows the book you last picked; what's playing changes only when you tap a book or chapter, press play, drag the slider or waveform, or skip 30 seconds. A finished book you press play on near its end stays finished.
 - **Your phone stops saying the computer is offline when it just needs re-pairing,** takes you straight to the pairing screen, and offers to download a chapter that genuinely can't be streamed. The pairing QR scanner shows "camera unavailable" instead of closing if the camera fails to start, and no longer crashes if you back out as it opens.
 - **On a phone or tablet, the top bar and analysing screen fit.** Help, Theme and Account live in the menu on a phone (with a menu button on the analysing screen, and the generation queue on phones narrower than 412 px), stay on-screen on a portrait tablet, and from a 1280-pixel window up every tab shows in full. The analysing screen's model dropdown wraps inside its card.

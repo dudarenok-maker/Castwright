@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:drift/native.dart';
+import 'package:flutter/gestures.dart' show kPressTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:castwright/src/ui/adaptive_library_shell.dart';
 import 'package:castwright/src/ui/library_home_screen.dart';
 import 'package:castwright/src/ui/library_pane.dart' show ActiveBook;
 import 'package:castwright/src/ui/player_pane.dart';
+import 'package:castwright/src/ui/waveform_bar.dart';
 import 'package:castwright/src/data/audio_engine.dart';
 import 'package:castwright/src/data/api_client.dart';
 import 'package:castwright/src/data/chapter_downloader.dart';
@@ -36,9 +38,14 @@ import 'package:castwright/src/domain/sync_manifest.dart';
 class _ProgressApi implements ListenProgressApi {
   /// What the server answers per book; unset books have no remote point.
   final Map<String, RemoteProgress> remote = {};
+
+  /// When set, D's pull does not answer until this completes.
+  Future<void>? gate;
   @override
-  Future<RemoteProgress?> getListenProgress(String bookId) async =>
-      remote[bookId];
+  Future<RemoteProgress?> getListenProgress(String bookId) async {
+    if (bookId == 'D') await gate;
+    return remote[bookId];
+  }
   @override
   Future<void> putListenProgress(String bookId,
       {required int chapterId,
@@ -932,13 +939,20 @@ void main() {
 
     // Owner decision 2026-12-07 (#5393): in a pane showing a book the player
     // does not hold, play, seek and skip first activate the shown book.
-    Future<void> crossedPane(WidgetTester tester, {int? resumeMs}) async {
+    // [peaks] are saved for D-u1 and D-u3 before the pane mounts, so it draws the
+    // waveform on either.
+    Future<void> crossedPane(WidgetTester tester,
+        {int? resumeMs, List<double>? peaks}) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(1000, 800);
       addTearDown(tester.view.reset);
       await tester.runAsync(() async {
         await download('D');
         await download('A');
+        if (peaks != null) {
+          await lib.savePeaks('D-u1', peaks);
+          await lib.savePeaks('D-u3', peaks);
+        }
       });
       final ab = ActiveBook()..select('D', title: 'Book D');
       await tester.pumpWidget(shellFor(ab));
@@ -1039,7 +1053,8 @@ void main() {
     // is paused. A pull that moves D's point under the pane must neither move D
     // to a chapter the pane never showed nor un-finish it.
     group('#5393 crossed-pane scrub when the saved point of the shown book changes', () {
-      Future<void> crossedFinishedD(WidgetTester tester) async {
+      Future<void> crossedFinishedD(WidgetTester tester,
+          {List<double>? peaks}) async {
         manifest.details['D'] = _detail('D', chapters: 3, durationSec: 120);
         final subs = wireFinishedTracking(runtime.player, lib, runtime.api);
         addTearDown(() async {
@@ -1047,7 +1062,8 @@ void main() {
             await s.cancel();
           }
         });
-        await crossedPane(tester, resumeMs: 30000); // D-u1 @30 s of 120 s
+        // D-u1 @30 s of 120 s
+        await crossedPane(tester, resumeMs: 30000, peaks: peaks);
         await tester.runAsync(() => lib.markBookFinished('D'));
         await tester.runAsync(() => runtime.player.pause()); // the car's A
         expect(runtime.player.currentBookId, 'A');
@@ -1119,6 +1135,115 @@ void main() {
         expect(runtime.player.currentChapterUuid, 'D-u3');
         expect(engine.position.inMilliseconds, inInclusiveRange(95000, 112000));
         expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      });
+
+      // Finger down on the thumb and moved 20 px; the caller ends the gesture.
+      Future<TestGesture> startScrub(WidgetTester tester) async {
+        final slider =
+            tester.widget<Slider>(find.byKey(const Key('player-progress')));
+        final rect = tester.getRect(find.byKey(const Key('player-progress')));
+        final thumbX =
+            rect.left + 24 + (rect.width - 48) * (slider.value / slider.max);
+        final g = await tester.startGesture(Offset(thumbX, rect.center.dy));
+        await g.moveBy(const Offset(20, 0));
+        return g;
+      }
+
+      Future<void> expectRealPlaceAndFinished(WidgetTester tester) async {
+        expect(runtime.player.currentBookId, 'D');
+        expect(runtime.player.currentChapterUuid, 'D-u3');
+        expect(engine.position.inMilliseconds, closeTo(115000, 1000));
+        final saved = await tester.runAsync(() => lib.loadPlayback('D'));
+        expect(saved!.chapterUuid, 'D-u3');
+        expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      }
+
+      testWidgets('S3: a scrub still in progress when the activation and its pull finish keeps dropping, so D keeps its real place and stays finished',
+          (tester) async {
+        await crossedFinishedD(tester);
+        serverPoint('D-u3', 3, 115);
+        final g = await startScrub(tester);
+        await settleShell(tester); // finger still down
+        expect(runtime.player.currentBookId, 'D');
+        await g.moveBy(const Offset(4, 0));
+        await tester.pump();
+        await g.up();
+        await settleShell(tester);
+        await expectRealPlaceAndFinished(tester);
+      });
+
+      testWidgets('S4: a second scrub update that arrives while the activation is still running waits for it and is dropped',
+          (tester) async {
+        await crossedFinishedD(tester);
+        serverPoint('D-u3', 3, 115);
+        final pull = Completer<void>();
+        progressApi.gate = pull.future;
+        final g = await startScrub(tester);
+        await settleShell(tester);
+        // The window: the player already holds D, its pull has not answered.
+        expect(runtime.player.currentBookId, 'D');
+        expect(runtime.player.currentChapterUuid, 'D-u1');
+        await g.moveBy(const Offset(4, 0));
+        await tester.pump();
+        pull.complete();
+        await settleShell(tester);
+        await g.up();
+        await settleShell(tester);
+        await expectRealPlaceAndFinished(tester);
+      });
+
+      testWidgets('W1: a waveform scrub still in progress when the activation and its pull finish keeps dropping, so D keeps its real place and stays finished',
+          (tester) async {
+        await crossedFinishedD(tester, peaks: const [0.2, 0.8, 0.5]);
+        expect(find.byType(WaveformBar), findsOneWidget);
+        expect(find.byKey(const Key('player-progress')), findsNothing);
+        // The pane has drawn D-u3 before, so it holds that chapter's peaks and the
+        // bar (with the drag on it) survives the change. Without them it draws the
+        // Slider for a moment, which ends the drag by itself.
+        for (final (uuid, ms) in [('D-u3', 100000), ('D-u1', 30000)]) {
+          await tester.runAsync(() =>
+              lib.savePlayback('D', uuid, ms, '2026-12-08T10:00:00Z'));
+          await settleShell(tester);
+        }
+        expect(tester.widget<Text>(find.byKey(const Key('player-position'))).data,
+            '00:30');
+        serverPoint('D-u3', 3, 115);
+        final g = await tester
+            .startGesture(tester.getCenter(find.byType(WaveformBar)));
+        await tester.pump(kPressTimeout); // the tap-down seeks, and activates D
+        await g.moveBy(const Offset(20, 0));
+        await settleShell(tester); // finger still down
+        expect(runtime.player.currentBookId, 'D');
+        await g.moveBy(const Offset(4, 0));
+        await tester.pump();
+        await g.up();
+        await settleShell(tester);
+        await expectRealPlaceAndFinished(tester);
+      });
+
+      // Owner decision 2026-12-11 (#5468): the per-gesture rule holds on an
+      // uncrossed pane too.
+      testWidgets('S5: an auto-advance during a drag on an uncrossed pane drops the rest of that drag',
+          (tester) async {
+        await crossedFinishedD(tester);
+        await tester
+            .runAsync(() => runtime.activateBook('D', title: 'Book D'));
+        engine.emitPosition(const Duration(seconds: 30));
+        await settleShell(tester);
+        expect(runtime.player.currentBookId, 'D');
+        expect(runtime.player.currentChapterUuid, 'D-u1');
+        final g = await startScrub(tester);
+        await settleShell(tester);
+        engine.complete(); // chapter 1 ends with the finger still down
+        await settleShell(tester);
+        expect(runtime.player.currentChapterUuid, 'D-u2');
+        final landed = engine.position;
+        await g.moveBy(const Offset(4, 0));
+        await tester.pump();
+        await g.up();
+        await settleShell(tester);
+        expect(runtime.player.currentChapterUuid, 'D-u2');
+        expect(engine.position, landed);
       });
     });
 
