@@ -13,6 +13,7 @@ import {
 import { parseEpub } from './epub.js';
 import { parseManuscript } from './index.js';
 import { parseMobi } from './mobi.js';
+import { extractorVersionsUpToCurrent } from './version.js';
 import { buildMinimalMobi } from '../test-utils/minimal-mobi.js';
 
 const fixturesDir = fileURLToPath(new URL('./__fixtures__/', import.meta.url));
@@ -52,7 +53,7 @@ async function expectParity(
   }
 }
 
-describe.each([1, 2])('parseManuscript via worker: parity with in-process parsing at extractorVersion %i', (extractorVersion) => {
+describe.each(extractorVersionsUpToCurrent())('parseManuscript via worker: parity with in-process parsing at extractorVersion %i', (extractorVersion) => {
   it('finds the EPUB fixtures', () => {
     expect(epubFixtures.length).toBeGreaterThan(0);
   });
@@ -132,7 +133,7 @@ describe.each([1, 2])('parseManuscript via worker: parity with in-process parsin
       parseEpub(buffer, { fileName: 'closer.epub', extractorVersion }),
     );
     const out = await parseManuscript({ buffer, fileName: 'closer.epub', extractorVersion });
-    expect(out.sourceText).toBe(extractorVersion === 2 ? 'Alpha.\n\nBeta.' : 'Alpha.Beta.');
+    expect(out.sourceText).toBe(extractorVersion >= 2 ? 'Alpha.\n\nBeta.' : 'Alpha.Beta.');
   });
 
   it('MOBI with a </div> closer: worker output matches in-process and follows the pinned version', async () => {
@@ -142,6 +143,6 @@ describe.each([1, 2])('parseManuscript via worker: parity with in-process parsin
       parseMobi(buffer, { fileName: 'closer.mobi', extractorVersion }),
     );
     const out = await parseManuscript({ buffer, fileName: 'closer.mobi', extractorVersion });
-    expect(out.sourceText).toBe(extractorVersion === 2 ? 'Alpha.\n\nBeta.' : 'Alpha.Beta.');
+    expect(out.sourceText).toBe(extractorVersion >= 2 ? 'Alpha.\n\nBeta.' : 'Alpha.Beta.');
   });
 });
