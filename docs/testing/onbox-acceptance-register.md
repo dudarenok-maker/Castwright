@@ -692,15 +692,19 @@ The automated tests prove exclude's journalled drop, the restructure's relabel j
 
 **Owed:**
 
-- **Commit-span timings (Row Q).** Render a chapter, splice one sentence, Accept, Reject, and run a scoring pass over a book with at least two characters. Time each commit span as the life of its take journal: a PowerShell `FileSystemWatcher` on the book's `audio\` folder logging `Created` / `Deleted` of `*.take-journal.*` with `Get-Date -Format o`. Record each span; every one is well under 30 s (the waiter retry bound, R4-10), scoring's per-character spans included.
-- **Waiter outcomes (Row Q).** While an MP3-zip export holds a chapter's live file, and separately while a slow commit runs (the scoring pass above): keep the player open on the book so its listen-progress autosave fires, and start a render of another chapter. Record whether each waits and succeeds, or answers what (`logs/server.log` lines quoted).
-- **Exclude.** On a chapter with a live take, a previous take and a pending review entry: exclude it. List `audio\` before and after: nothing at the slug, no `.discard-*` or `.take-journal.*` left, `state.json` shows `excluded: true` and no take fields. On a chapter whose only audio is a previous take: exclude it; the take is under `audio\.orphaned\<date>-<jid>\`.
-- **Restructure.** Reorder two rendered chapters, then merge two: list `audio\` before and after; each take is at its new slug and plays at its new position; no `.relabel-*`, `.discard-*` or `.take-journal.*` file is left. Then, with a chapter's audio held open in another program (`$f = [IO.File]::Open('<path>', 'Open', 'Read', 'None')` in PowerShell), merge it: the app shows "The chapters were changed, but some audio files could not be moved into place. …"; run `$f.Close()` within a minute; within 60 s the journal is gone and the audio is at its new slug.
-- **Export fence.** Start an MP3-zip export and press Reject on a pending take while it runs: the app refuses with the busy message and nothing in `audio\` changes.
+- **The held-file merge under the row's own recipe.** With a chapter's audio held open as `$f = [IO.File]::Open('<path>', 'Open', 'Read', 'None')`, merge it: the app shows "The chapters were changed, but some audio files could not be moved into place. …"; run `$f.Close()` within a minute; within 60 s the journal is gone and the audio is at its new slug. Today the `FileShare.None` merge fails whole with a 500 and changes nothing, pending the decision in [#5621](https://github.com/dudarenok-maker/Castwright/issues/5621).
+- **A timed slow-commit overlap for the waiter bullet.** While a slow commit runs, keep the player open so its listen-progress autosave fires, and start a render of another chapter: record whether it waits and succeeds, or answers what (`logs/server.log` lines quoted). No commit was slow on 2026-12-11, so no real overlap was exercised.
+- **The scoring-span clause.** The row asked for scoring's per-character commit spans, but scoring writes no take journal, so there is nothing to time. The clause needs rewording ([#5621](https://github.com/dudarenok-maker/Castwright/issues/5621) carries the wording note).
 
-**Proven so far:** Nothing on the box.
+**Proven so far:** On 2026-12-11 (Claude on-box run, evidence `onbox-2026-12-11/A142.md` and `onbox-2026-12-11/A142-logs/`):
 
-**Setup:** The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled, a real rendered book with review on and at least two characters.
+- **Commit spans** (take journal Created to Deleted): render 0.043 to 0.075 s, Reject 0.035 s, splice 0.049 s, Accept 0.026 s, all well under the 30 s bound.
+- **Waiters:** renders of chapters 5 to 7 succeeded while 99 to 120 listen-progress autosaves each returned 200, across the MP3-zip export loop and two scoring passes, with no wait or retry lines. No commit was ever slow, so a real overlap was not exercised.
+- **Exclude:** both cases pass. The orphaned-previous case was set up by deleting the live files by hand.
+- **Restructure:** a reorder moved the takes with identical md5s; a merge moved the third chapter's take; a merge with a file held under `FileShare.Read` gave the documented message, and after the file was released the journal was gone in 1.3 s.
+- **Export fence:** Reject during an export was refused with `book_busy` and `audio\` was unchanged.
+
+**Setup:** The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled, a real rendered book with review on and at least two characters. Scoring only scores chapters rendered with speaker QA on, and a pass that needs 8 audition centroids ran 18+ min on the 16 GB card with exclude refused `book_busy` the whole time.
 
 **Criteria:** [Plan 295](../features/295-chapter-take-lifecycle.md), "Phase 4 on-box acceptance". Clears when each bullet is recorded with the listing, timings or log lines it produced. Issue [#4324](https://github.com/dudarenok-maker/Castwright/issues/4324).
 

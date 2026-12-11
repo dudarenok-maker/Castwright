@@ -6,7 +6,7 @@ From 2026-12-11 each on-box run's discharges are recorded in a section below, ne
 
 ## Rows discharged and moved by the 2026-12-11 on-box run
 
-Run on 2026-12-11 on `main` @ 2f696284 by Claude (Opus 5.5 in the main session, Sonnet 5.5 in the parallel lanes) for the repo owner. Twenty-three rows were removed because every owed observation was run on the box, and one row moved to Blocked; the owed count went from 78 to 54. Nineteen more rows were edited down to what is still owed (A13, A20, A24, A125, A127, A130, A132, A133, A139, A140, E9, C1, E111, E114, E116, E119, E120, E121, E122). E124 was not run: both foldable emulators ship only the Android Auto stub (the Desktop Head Unit was installed later in the day), so it stays owed. Evidence is under [`onbox-2026-12-11/`](onbox-2026-12-11/) unless a path says otherwise.
+Run on 2026-12-11 on `main` @ 2f696284 by Claude (Opus 5.5 in the main session, Sonnet 5.5 in the parallel lanes) for the repo owner. Twenty-three rows were removed because every owed observation was run on the box, and one row moved to Blocked; the owed count went from 78 to 54. Twenty more rows were edited down to what is still owed (A13, A20, A24, A125, A127, A130, A132, A133, A139, A140, A142, E9, C1, E111, E114, E116, E119, E120, E121, E122). E124 was not run: both foldable emulators ship only the Android Auto stub (the Desktop Head Unit was installed later in the day), so it stays owed. Evidence is under [`onbox-2026-12-11/`](onbox-2026-12-11/) unless a path says otherwise.
 
 ### E5, fe-39 touch press-feedback (#1795)
 
@@ -27,6 +27,10 @@ Run on 2026-12-11 on `main` @ 2f696284 by Claude (Opus 5.5 in the main session, 
 ### E123, Devices behind the :443 forwarder each get their own rate limit (#1309)
 
 2026-12-11, Claude on-box run 2026-12-11; discharge accepted by the repo owner 2026-12-11 on that evidence. Outcome: all four bullets passed on `main` @ 2f696284. Device A (the emulator's Chrome on `https://castwright.local`, no port) got 401 five times (`RateLimit-Remaining` 4 down to 0) and the sixth wrong-code pairing attempt answered 429; device B got 201 with a fresh bucket within the same minute; the server log had no `dropped a forwarded connection` or `could not bind :443` line through the whole session; and the host through the forwarder (`https://localhost`) was treated as a LAN device (401 on `/api/library`, `/api/devices` and `pair-session` without a pairing) while `https://localhost:8443` kept its no-pairing access. Substitutions, named explicitly: device B was the host going through the forwarder, not a separately paired host or a second physical device; device A was an emulator with mDNS substituted by Chrome `--host-resolver-rules`; the pairing screen's own error for the sixth attempt was not captured (the browser-side responses were). Evidence: [`onbox-2026-12-11/E123.md`](onbox-2026-12-11/E123.md) and [`onbox-2026-12-11/E123-server.log.txt`](onbox-2026-12-11/E123-server.log.txt).
+
+### A142 narrowed (#4324)
+
+2026-12-11, Claude on-box run: commit spans (render 0.043 to 0.075 s, Reject 0.035 s, splice 0.049 s, Accept 0.026 s), exclude (both cases), restructure (reorder, merge, a `FileShare.Read` held-file merge recovered in 1.3 s) and the export fence (`book_busy`) are recorded. Owed: the held-file merge under `FileShare.None` (#5621), a timed slow-commit overlap for the waiter bullet, and a reworded scoring-span clause. Evidence: [`onbox-2026-12-11/A142.md`](onbox-2026-12-11/A142.md).
 
 ### A140 and E9 narrowed
 
