@@ -7,6 +7,7 @@
 - **One stray quotation mark no longer throws off the rest of a chapter's dialogue.** Quote pairing starts fresh at each paragraph, and a quote that wraps onto the next line still reads as one quote.
 - **Dragging the progress bar in the Android app stays on the chapter you can see.** While another book was playing, a drag on the book you were looking at could move it to a chapter you weren't looking at and un-finish it. It no longer does either: if the book has already moved on, the rest of that drag is ignored.
 - **Your place in a streamed book now follows you to your other devices.** A book you only streamed on your phone never told Castwright where you stopped; now it does.
+- **No more spurious error about voice-clone candidates at startup.** If you had ever cloned a voice from a sample, the server logged a confusing error about a missing file each time it started. It no longer does.
 
 **Upgrading**
 
