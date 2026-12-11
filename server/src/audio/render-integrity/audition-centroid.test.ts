@@ -630,21 +630,54 @@ describe('the audition renders name themselves in the server log (#5532)', () =>
     });
 
     it('states the bound for the blend that splits too', async () => {
+      // 2 anchors on axis 0, renders on axis 1: the blend splits, so phase B runs.
+      // The first two clips never clear the floor (4 calls), the rest retry once
+      // and clear it, so phase A spends its whole 6 clips (12 calls) and phase B
+      // tops up 2 more (4 calls): 16, past the 12 a phase-A-only bound would state.
       const existingAnchors = [axisVec(0, 0), axisVec(0, 1)];
       let n = 0;
-      const shortThenLong = async (): Promise<SynthesizeOutput> => {
-        synthCalls++;
-        return makeSynthOut(n++ % 2 === 0 ? BELOW_FLOOR_PCM : ABOVE_FLOOR_PCM);
+      const splitEmbedFn = async (): Promise<Float32Array> => axisVec(1, embedIdx++);
+      const failTwiceThenShortLong = async (): Promise<SynthesizeOutput> => {
+        const call = synthCalls++;
+        return makeSynthOut(call >= 4 && n++ % 2 === 1 ? ABOVE_FLOOR_PCM : BELOW_FLOOR_PCM);
       };
 
-      await auditionCentroid(withQuotes, { synthFn: shortThenLong, embedFn, existingAnchors });
+      const result = await auditionCentroid(withQuotes, {
+        synthFn: failTwiceThenShortLong,
+        embedFn: splitEmbedFn,
+        existingAnchors,
+      });
 
-      expect(synthCalls).toBeLessThanOrEqual(statedCalls(referenceLines()[0]));
+      expect(result?.syntheticOnly).toBe(true);
+      expect(referenceLines()).toHaveLength(1);
+      expect(synthCalls).toBe(16);
+      expect(statedCalls(referenceLines()[0])).toBe(16);
+    });
+
+    it('states the bound on the phase B line a split full anchor pool starts', async () => {
+      const existingAnchors = Array.from({ length: 9 }, (_, i) => axisVec(i < 5 ? 0 : 3, i));
+
+      await auditionCentroid(withQuotes, { synthFn, embedFn, existingAnchors });
+
+      expect(referenceLines()).toHaveLength(1);
+      expect(referenceLines()[0]).toContain('split two ways');
+      expect(statedCalls(referenceLines()[0])).toBe(2 * (AUDITION_POOL_TARGET_N + AUDITION_POOL_MARGIN));
     });
 
     it('adds no retry note when there is no second quote to retry with', async () => {
       await auditionCentroid(CHARACTER, { synthFn, embedFn });
       expect(referenceLines()[0]).not.toContain('/synthesize');
+    });
+
+    it('adds no retry note for a single quote, which can never retry', async () => {
+      const oneQuote: AuditionCharacter = { ...CHARACTER, hint: { evidence: ['Yes, sir.'] } };
+      const splitAnchors = Array.from({ length: 9 }, (_, i) => axisVec(i < 5 ? 0 : 3, i));
+
+      await auditionCentroid(oneQuote, { synthFn, embedFn });
+      await auditionCentroid(oneQuote, { synthFn, embedFn, existingAnchors: splitAnchors });
+
+      expect(referenceLines()).toHaveLength(2);
+      for (const line of referenceLines()) expect(line).not.toContain('/synthesize');
     });
   });
 
