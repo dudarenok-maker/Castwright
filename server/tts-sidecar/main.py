@@ -9419,7 +9419,6 @@ class QwenEngine(Engine):
             raise RuntimeError("synthesize_batch called with no items.")
 
         load_start = time.perf_counter()
-        _vram_before = _cuda_vram_mb()
         texts: list[str] = []
         langs: list[str] = []
         prompts: list[Any] = []
@@ -9486,6 +9485,10 @@ class QwenEngine(Engine):
                             "Qwen 1.7B-Base model was unloaded before this batch "
                             "render started — reload it and retry."
                         )
+                    # #5578 — "before" is read here, inside the lock and past the
+                    # lazy model load / prompt derivation, so the climb is the
+                    # forward's own, not the weights'.
+                    _vram_before = _cuda_vram_mb()
                     with _codec_compiled_for_batch(base17):
                         if live_instruct:
                             # P-C1: EVERY item runs the raw instruct bypass in ONE
@@ -9568,6 +9571,8 @@ class QwenEngine(Engine):
                         "Qwen Base model was unloaded before this batch render "
                         "started — reload it and retry."
                     )
+                # #5578 — read inside the lock, past the lazy load (see 1.7B).
+                _vram_before = _cuda_vram_mb()
                 with _codec_compiled_for_batch(base):
                     wavs, sr = base.generate_voice_clone(
                         text=texts, language=langs, voice_clone_prompt=prompts

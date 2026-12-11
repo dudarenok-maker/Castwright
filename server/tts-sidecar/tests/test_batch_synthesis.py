@@ -546,6 +546,68 @@ def test_synthesize_batch_1_7b_log_carries_vram_before_and_after(
     assert "vram_reserved_mb=2101->6401" in line
 
 
+def test_synthesize_batch_vram_before_excludes_the_lazy_0_6b_load(
+    qwen_batch_runtime, monkeypatch, caplog
+) -> None:
+    """#5578 — Qwen loads lazily, so the first batch's `_ensure_base_loaded` moves
+    VRAM by the weights. The line must not report that as the batch's own climb."""
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    reading = [(100.0, 200.0, 8586.0)]
+    real_forward = engine._base.generate_voice_clone
+
+    def forward(**kwargs: Any):
+        result = real_forward(**kwargs)
+        reading[0] = (1900.2, 6400.7, 8586.0)
+        return result
+
+    def load() -> None:
+        reading[0] = (1500.4, 2100.9, 8586.0)  # weights land: 100 -> 1500 style jump
+
+    monkeypatch.setattr(engine._base, "generate_voice_clone", forward)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: reading[0])
+    monkeypatch.setattr(engine, "_ensure_base_loaded", load)
+
+    line = _batch_line(engine, "0.6b", [{"voice": "a", "text": "Apple."}], caplog)
+
+    assert "vram_alloc_mb=1500->1900" in line
+    assert "vram_reserved_mb=2101->6401" in line
+
+
+def test_synthesize_batch_vram_before_excludes_the_lazy_1_7b_load(
+    qwen_batch_runtime, monkeypatch, caplog
+) -> None:
+    """#5578 — same for the 1.7B branch: a cold `_ensure_base17_loaded` (first batch,
+    or the first after the idle watchdog freed it) must not count as the climb."""
+    engine = qwen_batch_runtime["engine"]
+    fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
+    monkeypatch.setattr(engine, "_base17", fake17)
+    monkeypatch.setattr(
+        engine,
+        "_load_voice_prompt_17b",
+        lambda voice: ([_FakePromptItem(1000, "pangram")], "English", False),
+    )
+    reading = [(100.0, 200.0, 8586.0)]
+    real_forward = fake17.generate_voice_clone
+
+    def forward(**kwargs: Any):
+        result = real_forward(**kwargs)
+        reading[0] = (1900.2, 6400.7, 8586.0)
+        return result
+
+    def load() -> None:
+        reading[0] = (1500.4, 2100.9, 8586.0)
+
+    monkeypatch.setattr(fake17, "generate_voice_clone", forward)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: reading[0])
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", load)
+
+    line = _batch_line(engine, "1.7b", [{"voice": "p", "text": "Hello."}], caplog)
+
+    assert "vram_alloc_mb=1500->1900" in line
+    assert "vram_reserved_mb=2101->6401" in line
+
+
 def test_synthesize_batch_log_lists_sorted_distinct_languages(
     qwen_batch_runtime, caplog
 ) -> None:
