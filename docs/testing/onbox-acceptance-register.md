@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 34 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**55 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**54 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -469,16 +469,6 @@ the context: a context shift, an early stop, or an error.
 - **Refused, not sent (bullet 3): proven.** With the primary dead, the oversized chunk was refused with the target-too-small sentence at `numCtx` 16384 and at 2048, and zero requests reached Ollama. The refusal tracks size: still refused at 32768, sent at 65536 (the control). The emotion pass does not split, and the escalation skip-warning path was not exercised.
 - **Ollama to llama.cpp `-c 16384` (bullet 2), the parts that held:** the switch happened, and there was no context-shift line and no "exceeds the available context size" line; every slot showed `truncated=0` and the largest `prompt_n + predicted_n` was 14195, under 16384.
 - **Bullet 2, still owed:** 4 of 16 requests stopped at the app's own `max_tokens` with 2.2k to 5.7k tokens free ([#5625](https://github.com/dudarenok-maker/Castwright/issues/5625) B2), and the attribution was aborted at 6 of 13 sections, so "completes" is unproven.
-
-### A118 · Endpoint reasoning styles take effect on llama-swap ([#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), wave 5a) · **one GPU box: llama-swap serving a Qwen3.6 model**
-
-The automated tests prove the wire bodies carry `reasoning_effort` or `chat_template_kwargs.enable_thinking` as the endpoint's control style says. Only a real server shows whether the model then thinks less or more, and whether a schema probe's `enforced` / `ignored` verdict matches what the server does at that level.
-
-- **Schema probe.** At `on`, run the Test on the saved endpoint (`Qwen3.6-35B-A3B-UD-Q2_K_XL` on llama-swap, or the box's Qwen3.6 model). The schema step sends a bounded schema (every array `maxItems: 1`) with `cw_probe_marker` as its first key, so it must end with a `stop` finish in a bounded time and record `enforced` or `ignored` (a recorded verdict, not a 502). `enforced` here means the server honours a bounded schema, not that it honours a production-size unbounded one; no separate production-size compile check was added. Also owed: the run label shows "schema (not enforced)" only for a level recorded `ignored`. If the Test still ends inconclusive with `finish=length`, record the finish, the elapsed time and the server log line, because that would be a string loop the bound does not cover. Run 2026-12-04, before the probe was bounded: **FAIL** ([#5048](https://github.com/dudarenok-maker/Castwright/issues/5048)), both real Tests ended inconclusive (`finish=length` after 1104 s; the 1800 s time ceiling), so neither verdict was recorded.
-
-*Proven so far:* On 2026-12-04, on llama-swap with a Qwen3.6 35B model, both splits passed: `reasoning_effort` `none` and `enable_thinking` `off` streamed no reasoning deltas, `high` and `on` streamed them. The "schema (not enforced)" label was seen for an `ignored` record made with a stand-in server, not llama-swap; the `enforced` side was not seen (`onbox-batch-3-results/A118/`).
-
-*Needs:* the GPU box with llama-swap and a Qwen3.6 model, running a build that contains the bounded probe (the [#5048](https://github.com/dudarenok-maker/Castwright/issues/5048) PR merged to `main` and the server restarted). *Criteria:* run sheet [`3084-openai-analyzer-onbox-acceptance.md`](3084-openai-analyzer-onbox-acceptance.md) §11. Clears when the Test at `on` ends with a recorded `enforced` or `ignored` verdict inside the request ceiling, with the Test reporting success (a recorded verdict already proves a `stop` finish; the logging proxy's request log shows `finish_reason: stop`), and the run label is seen to match the recorded verdict.
 
 ### A120 · "Don't reuse" gives a declined series character its own voice, and a redesign leaves the earlier book's voice untouched ([#3992](https://github.com/dudarenok-maker/Castwright/issues/3992), PR #4007) · **one GPU box: Qwen sidecar, a two-book series**
 

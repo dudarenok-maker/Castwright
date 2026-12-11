@@ -411,7 +411,7 @@ touches the endpoint and proves nothing. Follow the endpoint's server log.
 
 Run by / date / SHA:
 
-## 11. Endpoint reasoning styles on llama-swap — register row A118
+## 11. Endpoint reasoning styles on llama-swap — register row A118 (discharged 2026-12-11 and removed from the register)
 
 **Hardware:** the GPU box with llama-swap serving a Qwen3.6 model. Follow the endpoint's server log.
 
@@ -450,9 +450,9 @@ Before #5048's probe change: Probe at `on`: no verdict in 2 real Tests (both inc
 
 Run by / date / SHA: claude lane (#4942) / 2026-12-04 / 95b175f9
 
-Probe at `on` (bounded probe, after #5048): verdict ___ finish ___ elapsed ___ s label ___ Result:
+Probe at `on` (bounded probe, after #5048): verdict `enforced` finish `stop` elapsed 8.3 s (437 tokens, `cw_probe_marker` first, finite JSON; the whole Test returned 200 in 25.2 s with the cold load, inside the 1,800 s ceiling) label "schema" (read from the catalog API's label text; at `off` the Test returned 200 in 9.1 s, recorded `enforced`, and streamed 0 reasoning deltas against 217 at `on`). The `ignored` side, "schema (not enforced)", was re-confirmed with the proxy stripping `response_format`, a stand-in because real llama-swap enforces the schema. Result: PASS (label read via the API, not a UI screenshot). Evidence: `onbox-2026-12-11/A118.md`.
 
-Run by / date / SHA:
+Run by / date / SHA: Claude on-box run / 2026-12-11 / 2f696284
 
 ## 12. Ollama reasoning levels and Test attribution — register row B107 (discharged 2026-11-26 (#4699), removed from the register)
 

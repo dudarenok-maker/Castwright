@@ -6,7 +6,7 @@ From 2026-12-11 each on-box run's discharges are recorded in a section below, ne
 
 ## Rows discharged and moved by the 2026-12-11 on-box run
 
-Run on 2026-12-11 on `main` @ 2f696284 by Claude (Opus 5.5 in the main session, Sonnet 5.5 in the parallel lanes) for the repo owner. Twenty-two rows were removed because every owed observation was run on the box, and one row moved to Blocked; the owed count went from 78 to 55. Twenty-two more rows were edited down to what is still owed (A13, A117, A20, A24, A128, A125, A127, A130, A132, A133, A139, A140, A142, E9, C1, E111, E114, E116, E119, E120, E121, E122). E124 was not run: both foldable emulators ship only the Android Auto stub (the Desktop Head Unit was installed later in the day), so it stays owed. Evidence is under [`onbox-2026-12-11/`](onbox-2026-12-11/) unless a path says otherwise.
+Run on 2026-12-11 on `main` @ 2f696284 by Claude (Opus 5.5 in the main session, Sonnet 5.5 in the parallel lanes) for the repo owner. Twenty-three rows were removed because every owed observation was run on the box, and one row moved to Blocked; the owed count went from 78 to 54. Twenty-two more rows were edited down to what is still owed (A13, A117, A20, A24, A128, A125, A127, A130, A132, A133, A139, A140, A142, E9, C1, E111, E114, E116, E119, E120, E121, E122). E124 was not run: both foldable emulators ship only the Android Auto stub (the Desktop Head Unit was installed later in the day), so it stays owed. Evidence is under [`onbox-2026-12-11/`](onbox-2026-12-11/) unless a path says otherwise.
 
 ### E5, fe-39 touch press-feedback (#1795)
 
@@ -27,6 +27,10 @@ Run on 2026-12-11 on `main` @ 2f696284 by Claude (Opus 5.5 in the main session, 
 ### E123, Devices behind the :443 forwarder each get their own rate limit (#1309)
 
 2026-12-11, Claude on-box run 2026-12-11; discharge accepted by the repo owner 2026-12-11 on that evidence. Outcome: all four bullets passed on `main` @ 2f696284. Device A (the emulator's Chrome on `https://castwright.local`, no port) got 401 five times (`RateLimit-Remaining` 4 down to 0) and the sixth wrong-code pairing attempt answered 429; device B got 201 with a fresh bucket within the same minute; the server log had no `dropped a forwarded connection` or `could not bind :443` line through the whole session; and the host through the forwarder (`https://localhost`) was treated as a LAN device (401 on `/api/library`, `/api/devices` and `pair-session` without a pairing) while `https://localhost:8443` kept its no-pairing access. Substitutions, named explicitly: device B was the host going through the forwarder, not a separately paired host or a second physical device; device A was an emulator with mDNS substituted by Chrome `--host-resolver-rules`; the pairing screen's own error for the sixth attempt was not captured (the browser-side responses were). Evidence: [`onbox-2026-12-11/E123.md`](onbox-2026-12-11/E123.md) and [`onbox-2026-12-11/E123-server.log.txt`](onbox-2026-12-11/E123-server.log.txt).
+
+### A118, Endpoint reasoning styles take effect on llama-swap (#3084)
+
+2026-12-11, Claude on-box run, server HEAD 2f696284 (which contains the bounded probe of PR #5329 / #5048), llama-swap serving `Qwen3.6-35B-A3B-UD-Q2_K_XL` on `cuda:1`. All three criteria passed. 1: the endpoint Test at reasoning `on` returned 200 in 25.2 s with the cold load included, inside the 1,800 s ceiling, and recorded `structuredOutput.schema.on = "enforced"` (the 2026-12-04 runs took 1121 s and 1824 s and recorded nothing). 2: the schema probe request ended `finish_reason: stop` after 8.3 s and 437 tokens, `cw_probe_marker` first, finite JSON. 3: a real `enforced` verdict at `on` and at `off` both carry the label "schema". At `off` the Test returned 200 in 9.1 s, recorded `enforced`, and streamed 0 reasoning deltas against 217 at `on`. Caveats: the label was read from the catalog API's label text (the string the UI renders), not from a UI screenshot; and the `ignored` side, "schema (not enforced)", was re-confirmed with the proxy stripping `response_format`, a stand-in as in the 2026-12-04 run, because real llama-swap never ignores the schema. Run sheet section 11 filled in. Evidence: [`onbox-2026-12-11/A118.md`](onbox-2026-12-11/A118.md).
 
 ### A117 narrowed (#3084)
 
@@ -308,7 +312,7 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 > run sheet (`3084-openai-analyzer-onbox-acceptance.md` §14–§15). Group A 40 → 41, E 15 → 16.
 > `next-id` bumped A119 → A120 and E115 → E116 in the same change. Rows are owed; not run here.
 >
-> **Prior change: 2026-10-27 (#3084 wave 5a, PR 5a), 68 → 71.** Rows **A118**
+> **Prior change: 2026-10-27 (#3084 wave 5a, PR 5a), 68 → 71.** Rows **A118** (since removed from the register)
 > (endpoint reasoning styles take effect on llama-swap), **B107** (Ollama reasoning levels and
 > Test attribution) and **E114** (Gemini reasoning levels take effect) added from #3084 PR 5a's
 > run sheet (`3084-openai-analyzer-onbox-acceptance.md` §11–§13). Group A 39 → 40, B 7 → 8,
