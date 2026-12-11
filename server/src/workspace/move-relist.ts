@@ -57,11 +57,12 @@ export function newWalkTrack(): WalkTrack {
 }
 
 /* Call after the walk, with the epoch read right after `beginMoveGuard()`.
-   `inScope` is the walk's own scope test on a (confirmed) book's state. */
+   `inScope` is the walk's own scope test on a (confirmed) book: it gets the
+   book's state and folder, and may be async. */
 export async function refuseIfMoveHidAnyBook(
   startEpoch: number,
   track: WalkTrack,
-  inScope: (state: BookStateJson) => boolean,
+  inScope: (state: BookStateJson, bookDir: string) => boolean | Promise<boolean>,
 ): Promise<void> {
   if (bookMoveState().epoch === startEpoch) return;
   await waitForMovesToSettle();
@@ -86,7 +87,7 @@ export async function refuseIfMoveHidAnyBook(
     const decidedAt = resolve(bookDir);
     if (track.handled.get(decidedAt) === (state.bookId ?? null) || !state.castConfirmed) continue;
     if (state.bookId && track.handledIds.has(state.bookId) && idHolders.get(state.bookId) === 1) continue;
-    if (!inScope(state)) continue;
+    if (!(await inScope(state, bookDir))) continue;
     throw new ScanBlindError(`${bookDir} was moved into the walk's blind spot`);
   }
   /* A second move while the re-list looked can land in a folder it had passed. */
