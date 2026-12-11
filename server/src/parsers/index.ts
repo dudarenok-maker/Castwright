@@ -44,15 +44,19 @@ export async function parseManuscript(input: {
       and produces sporadic "Invalid/missing file" errors. Other parsers
       ignore this field. */
   sourcePath?: string;
-  /** Which extraction behaviour to use for EPUB and MOBI. Required: every
-      caller decides (#4217); see `parsers/version.ts`. `parseText` and
-      `parsePdf` ignore it. */
+  /** Which extraction behaviour to use. Required: every caller decides
+      (#4217); see `parsers/version.ts`. EPUB and MOBI use it for the whole
+      extraction; text, Markdown and PDF for the quote detectors (#5564). */
   extractorVersion: number;
 }): Promise<ParsedManuscript> {
   if (input.text !== undefined && !input.buffer) {
     const ext = extOf(input.fileName);
     const format = ext === 'md' || ext === 'markdown' ? 'markdown' : 'plaintext';
-    return parseText(input.text, { fileName: input.fileName, format });
+    return parseText(input.text, {
+      fileName: input.fileName,
+      format,
+      extractorVersion: input.extractorVersion,
+    });
   }
 
   if (!input.buffer) throw new UnsupportedFormatError('No file or text provided.');
@@ -61,7 +65,10 @@ export async function parseManuscript(input: {
   const format = ext ? EXT_TO_FORMAT[ext] : undefined;
 
   if (format === 'pdf' || input.mimeType === 'application/pdf') {
-    return parsePdf(input.buffer, { fileName: input.fileName });
+    return parsePdf(input.buffer, {
+      fileName: input.fileName,
+      extractorVersion: input.extractorVersion,
+    });
   }
   if (format === 'epub' || input.mimeType === 'application/epub+zip') {
     return parseInWorker({
@@ -87,7 +94,11 @@ export async function parseManuscript(input: {
     });
   }
   if (format === 'markdown' || format === 'plaintext') {
-    return parseText(input.buffer.toString('utf8'), { fileName: input.fileName, format });
+    return parseText(input.buffer.toString('utf8'), {
+      fileName: input.fileName,
+      format,
+      extractorVersion: input.extractorVersion,
+    });
   }
 
   throw new UnsupportedFormatError(
