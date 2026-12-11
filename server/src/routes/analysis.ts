@@ -4399,8 +4399,8 @@ function servingLabel(job: AnalysisJob, selection: AnalyzerSelection, engine: An
 }
 
 /* #5626 — the switch is logged once per run, whichever phase's onFallback gets there first. */
-function logFallbackSwitch(job: AnalysisJob, tag: 'analysis' | 'analysis-subset', manuscriptId: string, reason: string): void {
-  if (job.fallbackSwitch?.claimAnnouncement(reason) ?? true) console.log(`[${tag}] ${manuscriptId}: ${reason}`); // #3084 P30 — never silent
+function logFallbackSwitch(job: AnalysisJob, tag: 'analysis' | 'analysis-subset', manuscriptId: string, selection: AnalyzerSelection, reason: string): void {
+  if (job.fallbackSwitch?.claimAnnouncement(fallbackSwitchKey(selection)) ?? true) console.log(`[${tag}] ${manuscriptId}: ${reason}`); // #3084 P30 — never silent
 }
 
 /* #3435 — which model the terminal failure names: the overflowing call's phase,
@@ -7141,7 +7141,7 @@ async function runMainAnalyzerJobBody(
               setPhaseEngine(job, 0, activeEngine);
               markFallbackActive(job, selection.fallbackModel);
             }
-            logFallbackSwitch(job, 'analysis', manuscriptId, reason);
+            logFallbackSwitch(job, 'analysis', manuscriptId, selection, reason);
             send({
               kind: 'phase',
               phaseId: 0,
@@ -8102,7 +8102,7 @@ async function runMainAnalyzerJobBody(
             setPhaseEngine(job, 1, phase1Engine);
             markFallbackActive(job, phase1Selection.fallbackModel);
           }
-          logFallbackSwitch(job, 'analysis', manuscriptId, reason);
+          logFallbackSwitch(job, 'analysis', manuscriptId, phase1Selection, reason);
           tickOverall();
         },
         /* Per-chunk heartbeat so the user sees evidence of model output
@@ -8820,7 +8820,7 @@ async function runMainAnalyzerJobBody(
           setPhaseEngine(job, 0, activeEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        logFallbackSwitch(job, 'analysis', manuscriptId, reason);
+        logFallbackSwitch(job, 'analysis', manuscriptId, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(
@@ -10360,7 +10360,7 @@ async function runSubsetAnalyzerJobBody(
             setPhaseEngine(job, 0, subsetEngine);
             markFallbackActive(job, selection.fallbackModel);
           }
-          logFallbackSwitch(job, 'analysis-subset', manuscriptId, reason);
+          logFallbackSwitch(job, 'analysis-subset', manuscriptId, selection, reason);
         },
       };
       try {
@@ -10809,7 +10809,7 @@ async function runSubsetAnalyzerJobBody(
                 setPhaseEngine(job, 1, phase1Engine);
                 markFallbackActive(job, phase1Selection.fallbackModel);
               }
-              logFallbackSwitch(job, 'analysis-subset', manuscriptId, reason);
+              logFallbackSwitch(job, 'analysis-subset', manuscriptId, phase1Selection, reason);
             },
             onThrottle: (waitMs, reason) => {
               send({
@@ -11156,7 +11156,7 @@ async function runSubsetAnalyzerJobBody(
           setPhaseEngine(job, 0, subsetEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        logFallbackSwitch(job, 'analysis-subset', manuscriptId, reason);
+        logFallbackSwitch(job, 'analysis-subset', manuscriptId, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(

@@ -36,11 +36,11 @@ describe('engineFallbackMsPerChar (#3084 PR 3d)', () => {
 
 /* #5626 — after a fallback switch the user-facing text names whoever served the request. */
 vi.mock('./ollama-health.js', () => ({ detectOllamaDevice: vi.fn(async () => 'unknown'), unloadResidentOllama: vi.fn(async () => {}) }));
-const phase1Factory = vi.hoisted(() => ({ build: undefined as undefined | (() => unknown) }));
+const phase1Factory = vi.hoisted(() => ({ build: undefined as undefined | (() => unknown), pipelined: false }));
 vi.mock('../analyzer/select-analyzer.js', async () => ({
   ...(await vi.importActual<typeof import('../analyzer/select-analyzer.js')>('../analyzer/select-analyzer.js')),
   selectAnalyzerForPhase: () => phase1Factory.build!(),
-  isPerPhaseModelSelectionActive: () => false,
+  isPerPhaseModelSelectionActive: () => phase1Factory.pipelined,
 }));
 
 describe('the run names the serving engine after a fallback switch (#5626)', () => {
@@ -62,11 +62,13 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
   };
 
   /* Both phases' primaries are the same dead endpoint, sharing the run's switch as the real selector wires it. */
-  function selection(sw: RunFallbackSwitch, primary: Partial<Analyzer>, target: Partial<Analyzer>): AnalyzerSelection {
-    const id = { engine: 'openai' as const, model: PRIMARY_MODEL };
+  type Who = { engine: 'openai' | 'local'; model: string; name: string };
+  const ENDPOINT: Who = { engine: 'openai', model: PRIMARY_MODEL, name: PRIMARY };
+  function selection(sw: RunFallbackSwitch, primary: Partial<Analyzer>, target: Partial<Analyzer>, who: Who = ENDPOINT): AnalyzerSelection {
+    const id = { engine: who.engine, model: who.model };
     return {
       ...id,
-      analyzer: new FallbackAnalyzer(analyzerWith(primary), analyzerWith(target), { primary: PRIMARY, target: TARGET }, undefined, {
+      analyzer: new FallbackAnalyzer(analyzerWith(primary), analyzerWith(target), { primary: who.name, target: TARGET }, undefined, {
         switch: sw,
         key: fallbackSwitchKey(id),
       }),
@@ -76,9 +78,9 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
   }
 
   type Pair = [Partial<Analyzer>, Partial<Analyzer>];
-  async function run(kind: 'main' | 'subset', over: { phase0?: Pair; phase1?: Pair } = {}) {
+  async function run(kind: 'main' | 'subset', over: { phase0?: Pair; phase1?: Pair; who?: [Who, Who]; pipelined?: boolean } = {}) {
     _setUserSettingsCacheForTest({
-      analyzerEndpoints: [analyzerEndpointSchema.parse({ id: 'lab', name: 'A117 primary', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'any', contextTokens: 32768 })],
+      analyzerEndpoints: ['lab', 'lab2'].map((id) => analyzerEndpointSchema.parse({ id, name: 'A117 primary', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'any', contextTokens: 32768 })),
     });
     const manuscriptId = `test-5626-${kind}-${Date.now()}`;
     const chapterHints = [1, 2].map((id) => ({ id, title: `Chapter ${id}`, body: 'lorem ipsum dolor sit amet '.repeat(50) }));
@@ -95,9 +97,10 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
     const sw = new RunFallbackSwitch();
     const [p0Primary, p0Target] = over.phase0 ?? [{ runStage1Chapter: down }, { runStage1Chapter: castOk }];
     const [p1Primary, p1Target] = over.phase1 ?? [{ runStage2Chapter: down }, { runStage2Chapter: truncates }];
-    const phase0 = selection(sw, p0Primary, p0Target);
-    const phase1 = selection(sw, p1Primary, p1Target);
+    const phase0 = selection(sw, p0Primary, p0Target, over.who?.[0]);
+    const phase1 = selection(sw, p1Primary, p1Target, over.who?.[1]);
     phase1Factory.build = () => phase1;
+    phase1Factory.pipelined = over.pipelined ?? false;
     const events: Array<{ kind: string; message?: string }> = [];
     const job = {
       controller: new AbortController(),
@@ -116,7 +119,9 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
       ...(kind === 'subset' ? { subsetChapterIds: [1, 2] } : {}),
     } as unknown as AnalysisJob;
     const retries = process.env.STAGE2_COVERAGE_RETRIES;
+    const lag = process.env.ANALYZER_PHASE1_MIN_LAG_CHAPTERS;
     process.env.STAGE2_COVERAGE_RETRIES = '0';
+    if (over.pipelined) process.env.ANALYZER_PHASE1_MIN_LAG_CHAPTERS = '0'; // phase 1 starts while phase 0 is still running
     const logged = vi.spyOn(console, 'log');
     try {
       const record = getManuscript(manuscriptId) as never;
@@ -134,6 +139,8 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
       logged.mockRestore();
       if (retries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
       else process.env.STAGE2_COVERAGE_RETRIES = retries;
+      if (lag === undefined) delete process.env.ANALYZER_PHASE1_MIN_LAG_CHAPTERS;
+      else process.env.ANALYZER_PHASE1_MIN_LAG_CHAPTERS = lag;
       removeManuscript(manuscriptId);
       await clearAnalysisCache(manuscriptId);
     }
@@ -200,6 +207,30 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
   it('subset run: a phase-1 chapter failure the fallback target served names the target', async () => {
     const { events } = await run('subset');
     expect(failedFor(events, 1, 'attribution')?.message).toContain(`${TARGET} truncated`);
+  }, 60_000);
+
+  /* The announcement is claimed per switch key (#5626): two switches are two lines even when their reason text is
+     identical. (The reverse, one switch's two reasons, is pinned in fallback.sticky.test.ts.) */
+  it('main run: two Ollama models, one per phase, both in flight when the daemon dies, log the one switch once', async () => {
+    const ollamaDownAfter = (ms: number) => () => after(ms, () => new AnalyzerUnreachableError('connect ECONNREFUSED', 'ollama'));
+    const { announcements } = await run('main', {
+      pipelined: true,
+      who: [
+        { engine: 'local', model: 'qwen3:8b', name: 'qwen3:8b' },
+        { engine: 'local', model: 'qwen3:14b', name: 'qwen3:14b' },
+      ],
+      phase0: [{ runStage1Chapter: ((_m: string, chapterId: number) => (chapterId === 1 ? castOk() : ollamaDownAfter(400)())) as never }, { runStage1Chapter: castOk }],
+      phase1: [{ runStage2Chapter: ollamaDownAfter(100) as never }, { runStage2Chapter: (() => after(700, () => new AnalyzerTruncatedError('ollama', 'length', 10))) as never }],
+    });
+    expect(announcements).toHaveLength(1);
+  }, 60_000);
+
+  it('main run: two endpoints sharing a saved name and model are two switches and are both logged', async () => {
+    const { announcements } = await run('main', {
+      pipelined: true,
+      who: [ENDPOINT, { ...ENDPOINT, model: 'openai:lab2::qwen38' }],
+    });
+    expect(announcements).toHaveLength(2);
   }, 60_000);
 
   it.each(['main', 'subset'] as const)('%s run: the switch is logged once although both phases relabel', async (kind) => {

@@ -108,11 +108,12 @@ export class RunFallbackSwitch {
     if (!this.reasons.has(key)) this.reasons.set(key, reason);
   }
   private readonly claimed = new Set<string>();
-  /** #5626 — true for the first caller with this reason in the run. Every selection's `onFallback` fires so
-      its own job state relabels; only the one granted here writes the log line. */
-  claimAnnouncement(reason: string): boolean {
-    if (this.claimed.has(reason)) return false;
-    this.claimed.add(reason);
+  /** #5626 — true for the first caller with this switch key in the run. Every selection's `onFallback` fires so
+      its own job state relabels; only the one granted here writes the log line. Keyed on the switch, not the
+      reason text: one switch's phases word it with their own models, and two switches can read alike. */
+  claimAnnouncement(key: string): boolean {
+    if (this.claimed.has(key)) return false;
+    this.claimed.add(key);
     return true;
   }
 }

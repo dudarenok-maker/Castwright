@@ -100,7 +100,7 @@ describe('FallbackAnalyzer — the switch is shared across a run via RunFallback
     const phase1 = new FallbackAnalyzer(analyzerOf('p1', calls), analyzerOf('t1', calls), undefined, undefined, { switch: sw, key: 'local' });
     const lines: string[] = [];
     const onFallback = ({ reason }: { reason: string }) => {
-      if (sw.claimAnnouncement(reason)) lines.push(reason);
+      if (sw.claimAnnouncement('local')) lines.push(reason);
     };
     await phase0.runStage1Chapter('m', 1, 'p', { onFallback });
     await phase1.runStage2Chapter('m', 1, 'p', { onFallback });
