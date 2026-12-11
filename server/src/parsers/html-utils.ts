@@ -14,10 +14,12 @@ import { nonEnglishHeadingLexicon } from '../tts/language-registry.js';
    verifier's substring check, so a speaker whose evidence all carried
    apostrophes lost the cast entirely and his lines folded to the narrator
    (the Coalfall / Master Oduvan regression, 2026-06-09). Invalid or out-of-
-   range references are left untouched rather than dropped. */
-export function decodeNumericEntities(s: string): string {
+   range references are left untouched rather than dropped. `upperX` (extractor
+   version 3+) also accepts the uppercase `&#X..;` spelling — the `x` is
+   case-insensitive in HTML — which earlier versions leave literal. */
+export function decodeNumericEntities(s: string, upperX = false): string {
   return s
-    .replace(/&#x([0-9a-fA-F]+);/g, (m, hex) => codePointOr(m, parseInt(hex, 16)))
+    .replace(upperX ? /&#[xX]([0-9a-fA-F]+);/g : /&#x([0-9a-fA-F]+);/g, (m, hex) => codePointOr(m, parseInt(hex, 16)))
     .replace(/&#(\d+);/g, (m, dec) => codePointOr(m, parseInt(dec, 10)));
 }
 
@@ -110,9 +112,10 @@ function joinDropcaps(html: string): string {
 }
 
 /* Strip HTML tags from a chapter body, decode common entities, and convert
-   block-level breaks to plain-text newlines. Folds `<em>/<i>/<strong>` into
-   `[emphasis]…[/emphasis]` tags via tagHtmlEmphasis before stripping so the
-   audio-tag information survives the strip.
+   block-level breaks to plain-text newlines. Folds `<em>/<i>/<strong>/<b>`
+   into a leading `[emphatic] ` tag via tagHtmlEmphasis before stripping so the
+   audio-tag information survives the strip; from version 3 (#5563) a word the
+   element opens inside is rejoined with the tag before it.
 
    `extractorVersion` is version-gated: see `parsers/version.ts`. At version 2+
    (#4217) the named block closers `</div>`, `</li>`, `</blockquote>`,
@@ -124,7 +127,7 @@ function joinDropcaps(html: string): string {
    dropcap is first re-joined to its word (#5512, see `joinDropcaps`). Below 2
    the code path is exactly the version-1 behaviour. */
 export function stripHtml(html: string, extractorVersion: number): string {
-  let s = tagHtmlEmphasis(extractorVersion >= 2 ? joinDropcaps(html) : html)
+  let s = tagHtmlEmphasis(extractorVersion >= 2 ? joinDropcaps(html) : html, extractorVersion)
     .replace(/<\s*br\s*\/?>/gi, '\n')
     /* #1679 — <hr> is the most common EPUB/MOBI scene-break glyph; the generic
        <[^>]+> strip below would erase it. Emit the canonical word-free line
@@ -142,7 +145,7 @@ export function stripHtml(html: string, extractorVersion: number): string {
     s = s.replace(/<[^>]+>/g, '');
   } while (s !== prev);
   s = decodeNamedEntities(s);
-  return decodeNumericEntities(s)
+  return decodeNumericEntities(s, extractorVersion >= 3)
     .replace(extractorVersion >= 2 ? /[^\S\n]*\n[^\S\n]*/g : /[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

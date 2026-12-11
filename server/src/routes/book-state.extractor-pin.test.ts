@@ -1,5 +1,6 @@
 /* #4217 child 4 — explicit user actions (reparse, replace-manuscript) re-extract
-   with version 2 and stamp state.json; the implicit title refresh passes the
+   with the current version (MANUSCRIPT_EXTRACTOR_VERSION; 3 since #5563/#5564)
+   and stamp state.json; the implicit title refresh passes the
    book's own stamp and writes none. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
@@ -15,6 +16,7 @@ vi.mock('../parsers/index.js', async (importOriginal) => {
 });
 
 import { buildEpub } from '../test-utils/empty-href-epub.js';
+import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 
 const AUTHOR = 'Pin Test';
 const SERIES = 'Standalones';
@@ -85,26 +87,26 @@ beforeEach(async () => {
   removeManuscript(MANUSCRIPT_ID);
 });
 
-describe('explicit actions move to extractor v2 and stamp state.json', () => {
-  it('R1: reparse on an unstamped book splits paragraphs and stamps 2', async () => {
+describe('explicit actions move to the current extractor version and stamp state.json', () => {
+  it('R1: reparse on an unstamped book splits paragraphs and stamps the current version', async () => {
     writeState();
     const res = await request(app).post(`/api/books/${bookId}/reparse`);
     expect(res.status).toBe(200);
     const { getManuscript } = await import('../store/manuscripts.js');
     expect(getManuscript(MANUSCRIPT_ID)!.sourceText).toContain('\n\n');
-    expect(readState().manuscriptExtractorVersion).toBe(2);
+    expect(readState().manuscriptExtractorVersion).toBe(MANUSCRIPT_EXTRACTOR_VERSION);
   });
 
-  it('R2: reparse on a book already stamped 2 stays split and stamped 2', async () => {
+  it('R2: reparse on a book stamped 2 stays split and moves to the current version', async () => {
     writeState({ manuscriptExtractorVersion: 2 });
     const res = await request(app).post(`/api/books/${bookId}/reparse`);
     expect(res.status).toBe(200);
     const { getManuscript } = await import('../store/manuscripts.js');
     expect(getManuscript(MANUSCRIPT_ID)!.sourceText).toContain('\n\n');
-    expect(readState().manuscriptExtractorVersion).toBe(2);
+    expect(readState().manuscriptExtractorVersion).toBe(MANUSCRIPT_EXTRACTOR_VERSION);
   });
 
-  it('R3: replace-manuscript on an unstamped book splits paragraphs and stamps 2', async () => {
+  it('R3: replace-manuscript on an unstamped book splits paragraphs and stamps the current version', async () => {
     writeState();
     const res = await request(app)
       .post(`/api/books/${bookId}/replace-manuscript`)
@@ -112,7 +114,7 @@ describe('explicit actions move to extractor v2 and stamp state.json', () => {
     expect(res.status).toBe(200);
     const { getManuscript } = await import('../store/manuscripts.js');
     expect(getManuscript(MANUSCRIPT_ID)!.sourceText).toContain('\n\n');
-    expect(readState().manuscriptExtractorVersion).toBe(2);
+    expect(readState().manuscriptExtractorVersion).toBe(MANUSCRIPT_EXTRACTOR_VERSION);
   });
 });
 

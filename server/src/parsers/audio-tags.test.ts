@@ -3,12 +3,23 @@
 import { describe, expect, it } from 'vitest';
 import {
   AUDIO_TAGS,
-  tagShoutingDialog,
-  tagExcitedDialog,
-  tagHesitantDialog,
+  tagShoutingDialog as shoutingAt,
+  tagExcitedDialog as excitedAt,
+  tagHesitantDialog as hesitantAt,
   tagMarkdownEmphasis,
-  tagHtmlEmphasis,
+  tagHtmlEmphasis as htmlEmphasisAt,
 } from './audio-tags.js';
+import { stripHtml } from './html-utils.js';
+import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
+
+/* The quote detectors and tagHtmlEmphasis take the book's extractor version
+   (#5563/#5564 changed them at version 3, see `version.ts`). Cases that do not
+   name a version run at the current one. */
+const V = MANUSCRIPT_EXTRACTOR_VERSION;
+const tagShoutingDialog = (t: string) => shoutingAt(t, V);
+const tagExcitedDialog = (t: string) => excitedAt(t, V);
+const tagHesitantDialog = (t: string) => hesitantAt(t, V);
+const tagHtmlEmphasis = (t: string) => htmlEmphasisAt(t, V);
 
 describe('AUDIO_TAGS (cross-package drift guard)', () => {
   it('matches the frontend mirror literal (src/lib/audio-tags.ts)', () => {
@@ -166,6 +177,142 @@ describe('tagHtmlEmphasis', () => {
 
   it('passes through unrelated tags', () => {
     expect(tagHtmlEmphasis('<p>hi</p>')).toBe('<p>hi</p>');
+  });
+
+  it('keeps the tag before a word when the element opens mid-word (#5563)', () => {
+    expect(tagHtmlEmphasis('<span class="dropcaps">Q</span><em>UINCE went home.</em>')).toBe(
+      '<span class="dropcaps">[emphatic] Q</span>UINCE went home.',
+    );
+    expect(tagHtmlEmphasis('un<em>believable</em> tale')).toBe('[emphatic] unbelievable tale');
+  });
+
+  it('puts the tag after leading punctuation and its space (#5563)', () => {
+    expect(tagHtmlEmphasis('herself<em>, that is it</em>')).toBe('herself, [emphatic] that is it');
+  });
+
+  it('emits no tag when the body is only punctuation (#5563)', () => {
+    expect(tagHtmlEmphasis('worst<em>?</em>\u201d')).toBe('worst?\u201d');
+  });
+
+  it('still tags a normal leading emphasis followed by punctuation (#5563)', () => {
+    expect(tagHtmlEmphasis('<em>Wow</em>, she said.')).toBe('[emphatic] Wow, she said.');
+  });
+
+  it('leaves a leading elision or ellipsis whole when no word is glued in front (#5563)', () => {
+    expect(tagHtmlEmphasis('<em>’Twas brillig</em>')).toBe('[emphatic] ’Twas brillig');
+    expect(tagHtmlEmphasis('<em>…and then</em>')).toBe('[emphatic] …and then');
+  });
+
+  it('rejoins a word with apostrophes or digits as one token (#5563)', () => {
+    expect(tagHtmlEmphasis('it’s<em>not</em> fair')).toBe('[emphatic] it’snot fair');
+    expect(tagHtmlEmphasis("the O'Brien<em>s</em> came")).toBe("the [emphatic] O'Briens came");
+    expect(tagHtmlEmphasis('the 10<em>th</em> day')).toBe('the [emphatic] 10th day');
+    expect(tagHtmlEmphasis('it<em>’s</em> fair')).toBe('[emphatic] it’s fair');
+  });
+
+  it.each([
+    ['it&rsquo;s<em>not</em>', 'it’snot'],
+    ['it&#8217;s<em>not</em>', 'it’snot'],
+    ['it&#x2019;s<em>not</em>', 'it’snot'],
+    ['it&#X2019;s<em>not</em>', 'it’snot'],
+    ['don&apos;t<em>go</em>', "don'tgo"],
+    ['it&#39;s<em>not</em>', "it'snot"],
+    ['it<em>&rsquo;s</em>', 'it’s'],
+  ])('rejoins an entity-encoded apostrophe word: %s (#5563)', (html, word) => {
+    expect(stripHtml(`<p>${html} fair</p>`, V)).toBe(`[emphatic] ${word} fair`);
+  });
+
+  it('keeps entity apostrophes untouched at extractor version 2', () => {
+    expect(htmlEmphasisAt('it&rsquo;s<em>not</em>', 2)).toBe('it&rsquo;s[emphatic] not');
+  });
+
+  it('decodes uppercase-X hex references at v3 only', () => {
+    expect(stripHtml('A&#X2019;B', 3)).toBe('A’B');
+    expect(stripHtml('&#X41;', 3)).toBe('A');
+    expect(stripHtml('A&#X2019;B', 2)).toBe('A&#X2019;B');
+  });
+
+  it('processes a long apostrophe chain in linear time (#5563)', () => {
+    const cases = [
+      "a'".repeat(20_000) + '<em>x</em>',
+      'a’'.repeat(10_000) + '<em>x</em>',
+      'a&rsquo;'.repeat(5_000) + '<em>x</em>',
+      "a'".repeat(20_000) + ' no emphasis',
+    ];
+    for (const c of cases) {
+      const t0 = performance.now();
+      tagHtmlEmphasis(c);
+      expect(performance.now() - t0).toBeLessThan(200);
+    }
+    // heads unchanged: the whole chain rejoins as one word
+    expect(tagHtmlEmphasis("a'a'a<em>x</em>")).toBe("[emphatic] a'a'ax");
+    expect(tagHtmlEmphasis('a&rsquo;a<em>x</em>')).toBe('[emphatic] a&rsquo;ax');
+  });
+
+  it('never rejoins a word across a block boundary (#5563)', () => {
+    for (const gap of ['</p><p>', '</div>', '<br/>', '</li>', '</h2>']) {
+      expect(tagHtmlEmphasis(`word${gap}<em>Next</em>`)).toBe(`word${gap}[emphatic] Next`);
+    }
+  });
+
+  it('keeps the pre-#5563 output at extractor version 2', () => {
+    expect(htmlEmphasisAt('<span class="dropcaps">Q</span><em>UINCE went.</em>', 2)).toBe(
+      '<span class="dropcaps">Q</span>[emphatic] UINCE went.',
+    );
+    expect(htmlEmphasisAt('herself<em>, that is it</em>', 2)).toBe(
+      'herself[emphatic] , that is it',
+    );
+    expect(htmlEmphasisAt('worst<em>?</em>', 2)).toBe('worst[emphatic] ?');
+  });
+});
+
+describe('rewriteQuoteSpans pairing resets per paragraph (#5564)', () => {
+  it('a stray ASCII quote does not invert pairing on the next paragraph', () => {
+    expect(
+      tagExcitedDialog('Stray " quote here.\n\nHe saw "glimmers", as sick men do! Then left.'),
+    ).toBe('Stray " quote here.\n\nHe saw "glimmers", as sick men do! Then left.');
+  });
+
+  it('still pairs a quote in the paragraph after a stray one', () => {
+    expect(tagExcitedDialog('Stray " here.\n\nHe said "Go now!" and left.')).toBe(
+      'Stray " here.\n\nHe said "[excited] Go now!" and left.',
+    );
+  });
+
+  it('treats a whitespace-only line as a paragraph break', () => {
+    expect(tagExcitedDialog('Stray " here.\n  \nHe said "Go now!" and left.')).toBe(
+      'Stray " here.\n  \nHe said "[excited] Go now!" and left.',
+    );
+  });
+
+  it('pairs a balanced ASCII quote across a soft line wrap', () => {
+    const text =
+      '"I tell you it is true," cried the old man, "and you will see it\n' +
+      'with your own eyes!" He struck the table. The cups jumped! "Now go."';
+    expect(tagExcitedDialog(text)).toBe(
+      '"I tell you it is true," cried the old man, "[excited] and you will see it\n' +
+        'with your own eyes!" He struck the table. The cups jumped! "Now go."',
+    );
+  });
+
+  it('pairs a German low-high quote across a soft line wrap', () => {
+    const text = 'Er sagte „Komm sofort\nnach Hause!“ Dann ging er. Ja! „Gut.“';
+    expect(tagExcitedDialog(text)).toBe(
+      'Er sagte „[excited] Komm sofort\nnach Hause!“ Dann ging er. Ja! „Gut.“',
+    );
+  });
+
+  it('pairs a quote broken by <br> through stripHtml', () => {
+    const text = stripHtml('<p>"Roses are red,<br/>I love you!" she sang. He laughed!</p>', V);
+    expect(tagExcitedDialog(text)).toBe(
+      '"[excited] Roses are red,\nI love you!" she sang. He laughed!',
+    );
+  });
+
+  it('keeps the pre-#5564 chapter-wide pairing at extractor version 2', () => {
+    expect(excitedAt('Stray " quote here.\n\nHe saw "glimmers", as sick men do! Then.', 2)).toBe(
+      'Stray " quote here.\n\nHe saw "glimmers"[excited] , as sick men do! Then.',
+    );
   });
 });
 
