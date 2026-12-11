@@ -25,7 +25,7 @@ This affected **every MP3 the tool had ever produced** (verified across multiple
 
 ## Architectural impact
 
-- **New seam:** `FfmpegBuildOpts.outputPath`. When set, `buildMp3FfmpegArgs` writes to that seekable file (plus an explicit `-write_xing 1`) instead of `pipe:1`. `encodePcmToAudio` allocates a unique temp file under `os.tmpdir()` for the MP3 path, reads it back into the Buffer it already contracts to return, and unlinks it (including on the failure path). AAC/M4A and Opus are unchanged — they stream to `pipe:1` and carry reliable duration metadata (fragmented-MP4 `trun`, Ogg granule positions).
+- **New seam:** `FfmpegBuildOpts.outputPath`. When set, `buildMp3FfmpegArgs` writes to that seekable file (plus an explicit `-write_xing 1`) instead of `pipe:1`. `encodePcmToAudio` allocates a unique temp file under `os.tmpdir()` for the MP3 path, reads it back into the Buffer it already contracts to return, and unlinks it (including on the failure path). This plan changed MP3 only. Opus still streams to `pipe:1`; AAC/M4A moved to a seekable temp file in #5593.
 - **Invariants preserved:** the output `-ar` pin from plan 71 is untouched (still between `-af` and `-c:a`); `-q:a` VBR quality unchanged; `encodePcmToAudio(...) => Promise<Buffer>` signature unchanged, so `generation.ts` (`writeFile(tmpAudio, audioBuffer)` then atomic rename) needs no edit.
 - **Frontend (defensive):** `mini-player.tsx` `onLoadedMetadata` no longer clobbers a positive server-provided `durationSec` (from `segments.json`, served by `chapter-audio.ts`) with the browser's estimate. This makes the displayed total correct immediately, even on a not-yet-repaired legacy file.
 - **Migration / repair:** `scripts/rexing-existing.mjs` remuxes existing MP3s with `ffmpeg -c:a copy -write_xing 1` (lossless). Idempotent — files that already carry a Xing/Info header are skipped, so it is safe to re-run. Never touches `.segments.json` / `.peaks.json` / `.lufs.json`. No full regeneration required.
@@ -55,7 +55,7 @@ This affected **every MP3 the tool had ever produced** (verified across multiple
 
 ## Out of scope
 
-- AAC/M4A and Opus output (carry reliable duration without a seek-back; unchanged).
+- AAC/M4A and Opus output (not changed by this plan; #5593 later moved AAC/M4A to a seekable temp file, and Opus still streams to `pipe:1`).
 - MediaSource/range-request streaming playback (backlog `fs-3`).
 
 ## Ship notes
