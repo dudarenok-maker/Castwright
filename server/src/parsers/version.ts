@@ -20,16 +20,23 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
    `CHAPTER_TITLE_PARSER_VERSION` this stamp PINS: a book keeps the extraction
    it was imported with, because persisted sentence offsets index into the
    extracted text. The value is threaded as the `extractorVersion` option from
-   `parseManuscript` down to `stripHtml` and the raw-zip EPUB reader.
+   `parseManuscript` down to `stripHtml`, `tagHtmlEmphasis`, the raw-zip EPUB
+   reader, `parseText` / `parsePdf` and the quote detectors in `audio-tags.ts`.
 
    History:
    - 1: the extraction before #4217. Implicit when the field is absent: only
         `</p>`, `<br>` and `<hr>` break, and raw-zip EPUB `href`/`src` values
         are not entity-decoded.
    - 2: #4217: the named block closers break paragraphs; raw-zip `href`/`src`
-        are XML-entity-decoded (child 3). */
+        are XML-entity-decoded (child 3).
+   - 3: #5563: an HTML emphasis element that opens inside a word (drop cap,
+        `un<em>believ</em>able`) rejoins the word with `[emphatic]` before it,
+        and one that opens on punctuation after a word puts the tag after the
+        punctuation (or drops it for a punctuation-only body). #5564: quote
+        pairing restarts at every paragraph break (a blank line), in every
+        format. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
-export const MANUSCRIPT_EXTRACTOR_VERSION = 2;
+export const MANUSCRIPT_EXTRACTOR_VERSION = 3;
 
 /* The extractor version a book's source file is implicitly re-read with: its
    `state.json` stamp, or 1 when the stamp is absent (every pre-#4217 book). */

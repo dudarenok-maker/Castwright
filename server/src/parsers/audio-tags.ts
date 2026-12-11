@@ -22,7 +22,10 @@ export type AudioTag = (typeof AUDIO_TAGS)[number];
    Closes: “ (straight) “ (smart) » (guillemet) “ (DE high-6 = also EN open;
    safe for monolingual — the scanner closes on the first closer after an
    open) 」 (zh/ja corner bracket close) 』 (zh/ja double corner bracket
-   close).
+   close). From extractor version 3 (#5564) the scan also stops at a paragraph
+   break (a blank line, which may hold spaces): an unclosed quote ends there
+   and pairing restarts in the next paragraph. A single newline is a soft wrap
+   inside a paragraph and does not stop it.
    NOTE (fs-59 W3 scope): this only makes a tag/cue INSIDE 「…」/『…』 findable
    by the quote-span scanner. It does NOT add fullwidth-punctuation triggers
    (！？。…) to the detectors below — tagExcitedDialog/tagShoutingDialog/
@@ -64,8 +67,16 @@ function denormaliseShouting(s: string): string {
    between quotes — and the quote characters themselves — is preserved
    verbatim. Used by all three quote-aware detectors so they share the
    same scanner behaviour (unterminated quotes, smart vs straight quotes,
-   nested punctuation). */
-function rewriteQuoteSpans(text: string, transform: (inner: string) => string): string {
+   nested punctuation). `extractorVersion` is the book's (`version.ts`). */
+function rewriteQuoteSpans(
+  text: string,
+  transform: (inner: string) => string,
+  extractorVersion: number,
+): string {
+  // Version 3+ (#5564): a paragraph break ends the scan. An ASCII `"` opens AND
+  // closes, so one stray quote would otherwise invert pairing for the rest of
+  // the chapter.
+  const stopsAtBreak = extractorVersion >= 3;
   let out = '';
   let i = 0;
   while (i < text.length) {
@@ -76,40 +87,60 @@ function rewriteQuoteSpans(text: string, transform: (inner: string) => string): 
       continue;
     }
     let j = i + 1;
-    // A paragraph break ends the scan: an ASCII `"` opens AND closes, so one
-    // stray quote would otherwise invert pairing for the rest of the chapter.
-    while (j < text.length && !QUOTE_CLOSES.includes(text[j]) && text[j] !== '\n') j++;
+    while (
+      j < text.length &&
+      !QUOTE_CLOSES.includes(text[j]) &&
+      !(stopsAtBreak && isParagraphBreakAt(text, j))
+    ) {
+      j++;
+    }
     const inner = text.slice(i + 1, j);
-    const closer = j < text.length && text[j] !== '\n' ? text[j] : '';
+    const closer = j < text.length && QUOTE_CLOSES.includes(text[j]) ? text[j] : '';
     out += ch + (inner ? transform(inner) : inner) + closer;
     i = closer ? j + 1 : j;
   }
   return out;
 }
 
+/* A blank line (newline, optional non-newline whitespace, newline) at `at`. */
+const PARAGRAPH_BREAK_RE = /\n[^\S\n]*\n/y;
+function isParagraphBreakAt(text: string, at: number): boolean {
+  if (text[at] !== '\n') return false;
+  PARAGRAPH_BREAK_RE.lastIndex = at;
+  return PARAGRAPH_BREAK_RE.test(text);
+}
+
 /* Scan a string for dialogue spans (text between matched quote characters)
    that are entirely uppercase, and prepend `[shouting]` inside the quote.
    The transform is idempotent — a quote already starting with any audio
    tag is left alone. Returns the rewritten string. */
-export function tagShoutingDialog(text: string): string {
-  return rewriteQuoteSpans(text, (inner) => {
-    if (LEADING_TAG_RE.test(inner)) return inner;
-    if (!isShoutingRun(inner)) return inner;
-    return '[shouting] ' + denormaliseShouting(inner);
-  });
+export function tagShoutingDialog(text: string, extractorVersion: number): string {
+  return rewriteQuoteSpans(
+    text,
+    (inner) => {
+      if (LEADING_TAG_RE.test(inner)) return inner;
+      if (!isShoutingRun(inner)) return inner;
+      return '[shouting] ' + denormaliseShouting(inner);
+    },
+    extractorVersion,
+  );
 }
 
 /* Tag quoted dialog with `[excited]` when it contains one or more `!`
    characters. Skips lines already tagged (idempotent) and skips lines
    that are shouting (precedence: shouting > excited — a full-caps shout
    wins over a generic exclamation cue). */
-export function tagExcitedDialog(text: string): string {
-  return rewriteQuoteSpans(text, (inner) => {
-    if (LEADING_TAG_RE.test(inner)) return inner;
-    if (!inner.includes('!')) return inner;
-    if (isShoutingRun(inner)) return inner;
-    return '[excited] ' + inner;
-  });
+export function tagExcitedDialog(text: string, extractorVersion: number): string {
+  return rewriteQuoteSpans(
+    text,
+    (inner) => {
+      if (LEADING_TAG_RE.test(inner)) return inner;
+      if (!inner.includes('!')) return inner;
+      if (isShoutingRun(inner)) return inner;
+      return '[excited] ' + inner;
+    },
+    extractorVersion,
+  );
 }
 
 /* Tag quoted dialog with `[hesitant]` when it starts or ends with an
@@ -119,12 +150,16 @@ export function tagExcitedDialog(text: string): string {
 const HESITATION_LEADING_RE = /^\s*(?:…|\.{2,})/;
 const HESITATION_TRAILING_RE = /(?:…|\.{2,})\s*["”»“]?\s*$/;
 
-export function tagHesitantDialog(text: string): string {
-  return rewriteQuoteSpans(text, (inner) => {
-    if (LEADING_TAG_RE.test(inner)) return inner;
-    if (!HESITATION_LEADING_RE.test(inner) && !HESITATION_TRAILING_RE.test(inner)) return inner;
-    return '[hesitant] ' + inner;
-  });
+export function tagHesitantDialog(text: string, extractorVersion: number): string {
+  return rewriteQuoteSpans(
+    text,
+    (inner) => {
+      if (LEADING_TAG_RE.test(inner)) return inner;
+      if (!HESITATION_LEADING_RE.test(inner) && !HESITATION_TRAILING_RE.test(inner)) return inner;
+      return '[hesitant] ' + inner;
+    },
+    extractorVersion,
+  );
 }
 
 /* Convert markdown-style emphasis (`*foo*`, `_foo_`) to `[emphatic] foo`.
@@ -152,11 +187,25 @@ export function tagMarkdownEmphasis(text: string): string {
 
 /* Convert HTML emphasis tags (`<em>`, `<i>`, `<strong>`, `<b>`) to
    `[emphatic] …` inline. Run BEFORE general HTML stripping so the
-   tag boundaries are still visible. */
-export function tagHtmlEmphasis(html: string): string {
+   tag boundaries are still visible. `extractorVersion` is the book's
+   (`version.ts`); below 3 the output is exactly the pre-#5563 one. */
+export function tagHtmlEmphasis(html: string, extractorVersion: number): string {
+  if (extractorVersion < 3) {
+    return html.replace(
+      /<(em|i|strong|b)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi,
+      (_m, _tag, body: string) => (body.trim() ? `[emphatic] ${body}` : body),
+    );
+  }
   return html.replace(HTML_EMPHASIS_RE, (_m, lead: string | undefined, _tag, body: string) => {
     const head = lead ?? '';
     if (!body.trim()) return head + body;
+    // No word glued to the element's opening: the tag leads the body as before.
+    if (!head) return `[emphatic] ${body}`;
+    // The body continues the glued word (drop cap `Q</span><em>UINCE…`,
+    // `it<em>’s</em>`): the tag belongs before the rejoined word, not inside it.
+    if (/^['\u2019]?[\p{L}\p{M}\p{N}]/u.test(body.replace(/^(?:<[^>]*>)+/, ''))) {
+      return `[emphatic] ${head}${body}`;
+    }
     // Body opens on punctuation (`herself<em>, that is it</em>`): the tag goes
     // after the punctuation + its space, or nowhere if nothing but punctuation.
     const punct = EMPHASIS_LEADING_PUNCT_RE.exec(body);
@@ -165,18 +214,16 @@ export function tagHtmlEmphasis(html: string): string {
       if (!/[\p{L}\p{N}]/u.test(rest.replace(/<[^>]*>/g, ''))) return head + body;
       return `${head}${punct[0]}[emphatic] ${rest}`;
     }
-    // A word glued to the element's opening (drop cap: `Q</span><em>UINCE…`):
-    // the tag belongs before the rejoined word, not inside it.
-    if (head && /^\p{L}/u.test(body.replace(/^(?:<[^>]*>)+/, ''))) {
-      return `[emphatic] ${head}${body}`;
-    }
     return `${head}[emphatic] ${body}`;
   });
 }
 
-/* Group 1 = a word (plus inline closers such as `</span>`) butted against the
-   element's opening, group 2 = the tag name, group 3 = the body. */
+/* Group 1 = a word (letters, digits, inner apostrophes: `it’s`, `O'Brien`,
+   `10`) plus inline closers such as `</span>`, butted against the element's
+   opening; group 2 = the tag name, group 3 = the body. Block tags (`</p>`,
+   `</div>`, `<br>`, ...) are not in the inline list, so a word never rejoins
+   across a block boundary. */
 const HTML_EMPHASIS_RE =
-  /((?<![\p{L}\p{M}])[\p{L}\p{M}]+(?:<\/?(?:span|a|small|abbr|sup|sub|u|font|big)\b[^>]*>)*)?<(em|i|strong|b)\b[^>]*>([\s\S]*?)<\/\2\s*>/giu;
+  /((?<![\p{L}\p{M}\p{N}])[\p{L}\p{M}\p{N}]+(?:['\u2019][\p{L}\p{M}\p{N}]+)*(?:<\/?(?:span|a|small|abbr|sup|sub|u|font|big)\b[^>]*>)*)?<(em|i|strong|b)\b[^>]*>([\s\S]*?)<\/\2\s*>/giu;
 const EMPHASIS_LEADING_PUNCT_RE =
   /^(?:<[^>]*>|\s)*[.,?!;:\u201d\u2019\u00bb\u300d\u300f\u2026)\]]+(?:<[^>]*>|\s)*/;

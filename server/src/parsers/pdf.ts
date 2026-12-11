@@ -49,7 +49,7 @@ export function extractOutlineTitles(outline: unknown): string[] | null {
 
 export async function parsePdf(
   buffer: Buffer,
-  opts: { fileName?: string },
+  opts: { fileName?: string; extractorVersion: number },
 ): Promise<ParsedManuscript> {
   /* pdf-parse 2 is class-based: construct with the binary data, pull text +
      the Info dict + outline, then always destroy() to free the pdfjs document.
@@ -72,7 +72,11 @@ export async function parsePdf(
   } finally {
     await parser.destroy();
   }
-  const parsed = parseText(text, { fileName: opts.fileName, format: 'plaintext' });
+  const parsed = parseText(text, {
+    fileName: opts.fileName,
+    format: 'plaintext',
+    extractorVersion: opts.extractorVersion,
+  });
   const meta = info as { Title?: string; Author?: string } | undefined;
   const metaTitle = meta?.Title?.trim();
   const metaAuthor = meta?.Author?.trim();

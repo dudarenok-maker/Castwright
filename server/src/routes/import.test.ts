@@ -19,6 +19,7 @@ import express, { type Express } from 'express';
 import request from 'supertest';
 import { detectManuscriptLanguage } from '../tts/detect-language.js';
 import { buildEmptyHrefEpub, buildEpub } from '../test-utils/empty-href-epub.js';
+import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURE_EPUB = resolve(__dirname, '..', 'parsers', '__fixtures__', 'sample.epub');
@@ -864,12 +865,12 @@ describe('POST /api/import — EPUB with an empty href (#4239)', () => {
   });
 });
 
-/* I1 (#4217) — a new import extracts with version 2 and the created book is
-   stamped. Mutations: the staging parse passing LEGACY_EXTRACTOR_VERSION loses
+/* I1 (#4217) — a new import extracts with the current version (2 at #4217, 3
+   since #5563/#5564) and the created book is stamped. Mutations: the staging parse passing LEGACY_EXTRACTOR_VERSION loses
    the blank line between div paragraphs; dropping the `manuscriptExtractorVersion`
    line in POST /api/books leaves the stamp undefined. */
 describe('POST /api/import + /api/books — extractor v2 (#4217)', () => {
-  it('I1: splits div paragraphs and stamps manuscriptExtractorVersion 2 in state.json', async () => {
+  it('I1: splits div paragraphs and stamps the current manuscriptExtractorVersion in state.json', async () => {
     const chapter =
       '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>' +
       '<div class="p">First para one.</div><div class="p">First para two.</div></body></html>';
@@ -892,7 +893,7 @@ describe('POST /api/import + /api/books — extractor v2 (#4217)', () => {
     const state = JSON.parse(
       readFileSync(join(confirmRes.body.paths.bookDir, '.audiobook', 'state.json'), 'utf8'),
     );
-    expect(state.manuscriptExtractorVersion).toBe(2);
+    expect(state.manuscriptExtractorVersion).toBe(MANUSCRIPT_EXTRACTOR_VERSION);
   });
 });
 

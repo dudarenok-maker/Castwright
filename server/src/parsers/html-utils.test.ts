@@ -27,7 +27,14 @@ describe('stripHtml — emphasis opening mid-word (#5563)', () => {
   it('rejoins a drop-cap opener and tags the whole word', () => {
     const html =
       '<p><span class="dropcaps">Q</span><em><span class="small">UINCE</span> went home.</em></p>';
-    expect(stripHtml(html, 2)).toBe('[emphatic] QUINCE went home.');
+    expect(stripHtml(html, 3)).toBe('[emphatic] QUINCE went home.');
+  });
+
+  it('keeps the split word below extractor version 3 (pinned books)', () => {
+    const html =
+      '<p><span class="dropcaps">Q</span><em><span class="small">UINCE</span> went home.</em></p>';
+    expect(stripHtml(html, 2)).toBe('Q[emphatic] UINCE went home.');
+    expect(stripHtml(html, 1)).toBe('Q[emphatic] UINCE went home.');
   });
 });
 
@@ -303,10 +310,10 @@ describe('stripHtml — named block closers at extractor v2 (#4217)', () => {
     expect(stripHtml('x</DIV >y', 1)).toBe('xy');
   });
 
-  /* H4. Mutation: set MANUSCRIPT_EXTRACTOR_VERSION to 1, or make the default
-     version 2, and this goes red. */
-  it('exports version 2, and the default version is the legacy extraction', () => {
-    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(2);
+  /* H4. Mutation: set MANUSCRIPT_EXTRACTOR_VERSION back to 1 or 2, or make the
+     default version 2, and this goes red. (3 since #5563/#5564.) */
+  it('exports version 3, and the default version is the legacy extraction', () => {
+    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(3);
     const html =
       '<section>\r\n  <article>\r\n    <div><p>A</p></div>\r\n  </article>\r\n</section>\r\n<div>&#160;</div>\r\n<blockquote><p>B</p>\n  <p>C</p></blockquote>';
     expect(stripHtml(html, 1)).toBe(stripHtml(html, 1));
