@@ -341,6 +341,9 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     _pairingOpen = true;
+    // Seed before the push: the screen reads it in initState, so a link that
+    // lands before its first build is not lost (and no stale one carries over).
+    _incomingQr.value = initialQr;
     try {
       final result = await Navigator.of(context).push<PairedServer>(
         MaterialPageRoute(
@@ -362,6 +365,9 @@ class _HomePageState extends State<HomePage> {
       }
     } finally {
       _pairingOpen = false;
+      // The cold-start de-dupe only matters while that link's screen is open;
+      // a later scan of the same QR must fill the next screen.
+      _lastHandledLink = null;
     }
   }
 

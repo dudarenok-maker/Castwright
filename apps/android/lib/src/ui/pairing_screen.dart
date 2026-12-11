@@ -44,10 +44,16 @@ class _PairingScreenState extends State<PairingScreen> {
   /// the read-only host).
   PairingQr? _linkQr;
 
+  /// A link that arrived mid-request: held so the form stays fixed under the
+  /// in-flight pair, then applied once it ends (unless it paired).
+  PairingQr? _heldQr;
+
   @override
   void initState() {
     super.initState();
-    final qr = widget.initialQr;
+    // The caller seeds incomingQr before the route is built, so a link that
+    // lands in that gap is not lost; initialQr covers a caller that does not.
+    final qr = widget.incomingQr?.value ?? widget.initialQr;
     if (qr != null) _applyLink(qr);
     widget.incomingQr?.addListener(_onIncomingQr);
   }
@@ -62,7 +68,12 @@ class _PairingScreenState extends State<PairingScreen> {
 
   void _onIncomingQr() {
     final qr = widget.incomingQr?.value;
-    if (qr != null) setState(() => _applyLink(qr));
+    if (qr == null) return;
+    if (_busy) {
+      _heldQr = qr;
+      return;
+    }
+    setState(() => _applyLink(qr));
   }
 
   @override
@@ -75,6 +86,7 @@ class _PairingScreenState extends State<PairingScreen> {
   }
 
   Future<void> _pair() async {
+    var paired = false;
     setState(() {
       _busy = true;
       _error = null;
@@ -87,13 +99,21 @@ class _PairingScreenState extends State<PairingScreen> {
           conn.server.copyWith(pairedAt: DateTime.now().toIso8601String());
       await widget.store.save(stamped);
       await widget.store.saveCaPem(conn.caPem);
+      paired = true;
       if (mounted) Navigator.of(context).pop(stamped);
     } on PairingException catch (e) {
       setState(() => _error = e.message);
     } on FormatException catch (e) {
       setState(() => _error = e.message);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      final held = _heldQr;
+      _heldQr = null;
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          if (held != null && !paired) _applyLink(held);
+        });
+      }
     }
   }
 
@@ -104,12 +124,8 @@ class _PairingScreenState extends State<PairingScreen> {
       MaterialPageRoute(builder: (_) => const QrScanScreen()),
     );
     if (qr != null && mounted) {
-      setState(() {
-        _host.text = qr.hostPort;
-        _code.text = qr.code;
-        _fpTag.text = qr.fpTag;
-        _error = null;
-      });
+      // Via _applyLink so the banner and read-only host follow the scanned QR.
+      setState(() => _applyLink(qr));
     }
   }
 

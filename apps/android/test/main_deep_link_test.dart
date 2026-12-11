@@ -4,6 +4,7 @@ import 'package:castwright/main.dart';
 import 'package:castwright/src/data/pairing_service.dart';
 import 'package:castwright/src/data/pairing_store.dart';
 import 'package:castwright/src/domain/paired_server.dart';
+import 'package:castwright/src/domain/pairing_qr.dart';
 import 'package:castwright/src/ui/pairing_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +24,11 @@ class _NoopStore implements PairingStore {
 
 String _fieldText(WidgetTester tester, String key) =>
     tester.widget<TextField>(find.byKey(Key(key))).controller!.text;
+
+const _linkA =
+    'https://www.castwright.ai/pair?h=192.168.1.5:8443&c=K7QF3M2P&f=J4XQ2A7BWZ9K3M5R';
+const _linkB =
+    'https://www.castwright.ai/pair?h=192.168.1.9:8443&c=ZZZZZZZZ&f=1CR5AYMZRKMGWCTR';
 
 void main() {
   testWidgets('a pair deep link opens a pre-filled pairing screen',
@@ -132,5 +138,141 @@ void main() {
         tester.widget<TextField>(find.byKey(const Key('field-host'))).readOnly,
         isTrue);
     expect(find.byType(PairingScreen, skipOffstage: false), findsOneWidget);
+  });
+
+  testWidgets(
+      'a link delivered after the pairing push but before the screen is built '
+      'still fills it', (tester) async {
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    await tester.pumpWidget(AudiobookCompanionApp(
+        store: _NoopStore(), service: PairingService(), deepLinks: links.stream));
+    await tester.pumpAndSettle();
+
+    // A 401's repair request pushes the route; no frame has built it yet.
+    await tester.tap(find.text('Pair a device'));
+    links.add(Uri.parse(_linkB));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PairingScreen, skipOffstage: false), findsOneWidget);
+    expect(_fieldText(tester, 'field-host'), '192.168.1.9:8443');
+    expect(_fieldText(tester, 'field-code'), 'ZZZZZZZZ');
+    expect(find.byKey(const Key('pair-host-banner')), findsOneWidget);
+  });
+
+  testWidgets('a link during an in-flight pair is held, then applied on failure',
+      (tester) async {
+    final ca = Completer<String>();
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    await tester.pumpWidget(AudiobookCompanionApp(
+        store: _NoopStore(),
+        service: PairingService(fetchCa: (_) => ca.future),
+        deepLinks: links.stream));
+    await tester.pumpAndSettle();
+
+    links.add(Uri.parse(_linkA));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pair'));
+    await tester.pump();
+    expect(find.text('Pairing…'), findsOneWidget);
+
+    links.add(Uri.parse(_linkB));
+    await tester.pump();
+    // The form stays fixed under the request.
+    expect(_fieldText(tester, 'field-host'), '192.168.1.5:8443');
+    expect(find.textContaining('Pairing with 192.168.1.9'), findsNothing);
+
+    ca.completeError(Exception('connect timed out to 192.168.1.5'));
+    await tester.pumpAndSettle();
+    // The held link lands once the request is over, and A's error goes with A.
+    expect(_fieldText(tester, 'field-host'), '192.168.1.9:8443');
+    expect(_fieldText(tester, 'field-code'), 'ZZZZZZZZ');
+    expect(find.textContaining('Pairing with 192.168.1.9'), findsOneWidget);
+    expect(find.byKey(const Key('pair-error')), findsNothing);
+  });
+
+  testWidgets('the same QR scanned again fills a screen a repair opened',
+      (tester) async {
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    await tester.pumpWidget(AudiobookCompanionApp(
+        store: _NoopStore(), service: PairingService(), deepLinks: links.stream));
+    await tester.pumpAndSettle();
+
+    links.add(Uri.parse(_linkA));
+    await tester.pumpAndSettle();
+    tester.state<NavigatorState>(find.byType(Navigator)).pop(); // user backs out
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Pair a device')); // stand-in for a 401 open
+    await tester.pumpAndSettle();
+    links.add(Uri.parse(_linkA)); // same 5-minute code, scanned again
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PairingScreen, skipOffstage: false), findsOneWidget);
+    expect(_fieldText(tester, 'field-host'), '192.168.1.5:8443');
+    expect(_fieldText(tester, 'field-code'), 'K7QF3M2P');
+  });
+
+  testWidgets('a duplicate of the cold-start link does not stack a screen',
+      (tester) async {
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    await tester.pumpWidget(AudiobookCompanionApp(
+        store: _NoopStore(), service: PairingService(), deepLinks: links.stream));
+    await tester.pumpAndSettle();
+
+    // getInitialLink then uriLinkStream can both surface one launch URI.
+    links.add(Uri.parse(_linkA));
+    links.add(Uri.parse(_linkA));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PairingScreen, skipOffstage: false), findsOneWidget);
+    expect(_fieldText(tester, 'field-host'), '192.168.1.5:8443');
+  });
+
+  testWidgets('Scan QR after a link keeps the banner on the scanned host',
+      (tester) async {
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    await tester.pumpWidget(AudiobookCompanionApp(
+        store: _NoopStore(), service: PairingService(), deepLinks: links.stream));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Pair a device'));
+    await tester.pumpAndSettle();
+    links.add(Uri.parse(_linkA));
+    await tester.pumpAndSettle();
+
+    // The camera view cannot run under flutter test: pop a result instead.
+    await tester.tap(find.byKey(const Key('scan-qr')));
+    tester.state<NavigatorState>(find.byType(Navigator)).pop(const PairingQr(
+        hostPort: '192.168.1.9:8443', code: 'ZZZZZZZZ', fpTag: '1CR5AYMZRKMGWCTR'));
+    await tester.pumpAndSettle();
+
+    expect(_fieldText(tester, 'field-host'), '192.168.1.9:8443');
+    expect(find.textContaining('Pairing with 192.168.1.9:8443'), findsOneWidget);
+    expect(find.textContaining('192.168.1.5'), findsNothing);
+  });
+
+  testWidgets('a link clears an error left on the pairing screen',
+      (tester) async {
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    await tester.pumpWidget(AudiobookCompanionApp(
+        store: _NoopStore(), service: PairingService(), deepLinks: links.stream));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Pair a device'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pair')); // empty form -> validation error
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pair-error')), findsOneWidget);
+
+    links.add(Uri.parse(_linkA));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('pair-error')), findsNothing);
   });
 }
