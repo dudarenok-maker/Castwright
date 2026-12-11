@@ -34,7 +34,8 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         and one that opens on punctuation after a word puts the tag after the
         punctuation (or drops it for a punctuation-only body). #5564: quote
         pairing restarts at every paragraph break (a blank line), in every
-        format. */
+        format. #5512: a dropcap letter (inline, or a one-letter block with a
+        dropcap class) is re-joined to its paragraph instead of splitting it. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
 export const MANUSCRIPT_EXTRACTOR_VERSION = 3;
 

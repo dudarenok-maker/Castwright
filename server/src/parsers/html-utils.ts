@@ -123,11 +123,11 @@ function joinDropcaps(html: string): string {
    paragraph breaks (a blank line, like `</p>`), and the final whitespace trim
    strips any non-newline whitespace (spaces, tabs, CR, U+00A0) on both sides
    of every newline, so nested blocks collapse to single paragraph breaks with
-   no empty or indented paragraphs. Opening tags still add no break. A
-   dropcap is first re-joined to its word (#5512, see `joinDropcaps`). Below 2
-   the code path is exactly the version-1 behaviour. */
+   no empty or indented paragraphs. Opening tags still add no break. From
+   version 3 a dropcap is first re-joined to its word (#5512, see
+   `joinDropcaps`). Below 2 the code path is exactly the version-1 behaviour. */
 export function stripHtml(html: string, extractorVersion: number): string {
-  let s = tagHtmlEmphasis(extractorVersion >= 2 ? joinDropcaps(html) : html, extractorVersion)
+  let s = tagHtmlEmphasis(extractorVersion >= 3 ? joinDropcaps(html) : html, extractorVersion)
     .replace(/<\s*br\s*\/?>/gi, '\n')
     /* #1679 — <hr> is the most common EPUB/MOBI scene-break glyph; the generic
        <[^>]+> strip below would erase it. Emit the canonical word-free line
