@@ -33,3 +33,25 @@ describe('TransportAnalyzer.runStage2ChapterUnits', () => {
     expect((await unitsSpec({ stage2CallSeq: 2 })).key).toBe('c2-ch3-c2');
   });
 });
+
+/* #2366 (plan 298 task 11) - the shadow control call (fullB) keys under f2. */
+describe('TransportAnalyzer.runStage2Chapter control key', () => {
+  async function fullSpec(call: StageCall) {
+    const runStage = vi.fn().mockResolvedValue({ sentences: [] });
+    const analyzer = new TransportAnalyzer({ runStage } as unknown as StageRunner);
+    await analyzer.runStage2Chapter('m', 3, '# full', call);
+    expect(runStage).toHaveBeenCalledTimes(1);
+    expect(runStage.mock.calls[0][1]).toBe(call);
+    return runStage.mock.calls[0][0];
+  }
+
+  it('sends f2-ch{n}[-c{seq}] when stage2Control is set', async () => {
+    expect((await fullSpec({ stage2Control: true })).key).toBe('f2-ch3');
+    expect((await fullSpec({ stage2Control: true, stage2CallSeq: 2 })).key).toBe('f2-ch3-c2');
+  });
+
+  it('sends the existing full-text key without it', async () => {
+    expect((await fullSpec({})).key).toBe('2-ch3');
+    expect((await fullSpec({ stage2CallSeq: 2 })).key).toBe('2-ch3-c2');
+  });
+});

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { basename } from 'node:path';
-import { writeInbox, stage2HandoffKey, stage2UnitsHandoffKey, inboxPath, outboxPath } from './protocol.js';
+import { writeInbox, stage2HandoffKey, stage2UnitsHandoffKey, stage2ControlHandoffKey, shadowRecordPath, inboxPath, outboxPath } from './protocol.js';
 
 describe('writeInbox', () => {
   it('rejects a traversal manuscriptId before writing', async () => {
@@ -52,5 +52,35 @@ describe('stage2UnitsHandoffKey', () => {
     const file = basename(outboxPath('mns_x', stage2UnitsHandoffKey(3)));
     expect(file.endsWith('-stagec2-ch3.json')).toBe(true);
     expect(file).not.toMatch(/stage2.*-ch\d+\.json$/);
+  });
+});
+
+/* #2366 (plan 298 task 11) - the shadow control call and its record. */
+describe('stage2ControlHandoffKey and shadowRecordPath', () => {
+  /* Mirrors REPLY_NAME in stage2-compact-replay.ts (not exported). */
+  const REPLY_NAME = /^(.+)-stage2-ch(\d+)(?:-c\d+)?\.json$/;
+
+  it('returns f2-ch{n}, numbered like the full-text key', () => {
+    expect(stage2ControlHandoffKey(3)).toBe('f2-ch3');
+    expect(stage2ControlHandoffKey(3, 2)).toBe('f2-ch3-c2');
+  });
+
+  it('names the shadow record after the units key', () => {
+    expect(basename(shadowRecordPath('mns_x', stage2UnitsHandoffKey(3)))).toMatch(/-stagec2-ch3\.shadow\.json$/);
+    expect(basename(shadowRecordPath('mns_x', stage2UnitsHandoffKey(3, 2)))).toMatch(/-stagec2-ch3-c2\.shadow\.json$/);
+  });
+
+  it('writes files the full-text A/B diff and the replay do not pick up', () => {
+    const files = [
+      basename(shadowRecordPath('mns_x', stage2UnitsHandoffKey(3))),
+      basename(shadowRecordPath('mns_x', stage2UnitsHandoffKey(3, 2))),
+      basename(outboxPath('mns_x', stage2ControlHandoffKey(3))),
+    ];
+    expect(files[2].endsWith('-stagef2-ch3.json')).toBe(true);
+    for (const file of files) {
+      expect(file).not.toMatch(/stage2.*-ch\d+\.json$/);
+      expect(file).not.toMatch(/stage2.*\.json$/);
+      expect(file).not.toMatch(REPLY_NAME);
+    }
   });
 });

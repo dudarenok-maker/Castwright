@@ -60,6 +60,11 @@ export interface StageCall {
       Counts CALLS, not sections: a coverage retry gets its own number, so the
       failing attempt survives alongside the one that replaced it. */
   stage2CallSeq?: number;
+  /** #2366 (plan 298) - set on the shadow-mode control call (fullB) so
+      `TransportAnalyzer.runStage2Chapter` keys its handoff forensics under
+      `stage2ControlHandoffKey` and does not overwrite fullA's. Nothing else
+      about the call changes (decision E1: the `Analyzer` interface is untouched). */
+  stage2Control?: true;
   /** #3084 P30 — the chunk this call's prompt carries, as its chunker measured it (the sub-body, or the
       core sentences through the chunker's own `serialize`). Set by the chunked call sites with a spread at
       call time; read only by FallbackAnalyzer's pre-send guard. Absent → the guard measures the whole prompt. */
