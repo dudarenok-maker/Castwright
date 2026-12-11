@@ -186,6 +186,22 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
     expect(message).not.toContain(TARGET);
   }, 60_000);
 
+  /* The per-chapter failure sites, each pinned on its own: a failure the fallback target served names the target. */
+  it.each(['main', 'subset'] as const)('%s run: a phase-0 chapter failure the fallback target served names the target', async (kind) => {
+    const targetInvalid = async (): Promise<never> => {
+      throw new AnalyzerInvalidOutputError('ollama', 'qwen3.5:4b', 'characters', 'bad shape', 'json');
+    };
+    const { events } = await run(kind, { phase0: [{ runStage1Chapter: down }, { runStage1Chapter: targetInvalid }] });
+    const message = failedFor(events, 1, 'cast')?.message;
+    expect(message).toContain(TARGET);
+    expect(message).not.toContain(PRIMARY);
+  }, 60_000);
+
+  it('subset run: a phase-1 chapter failure the fallback target served names the target', async () => {
+    const { events } = await run('subset');
+    expect(failedFor(events, 1, 'attribution')?.message).toContain(`${TARGET} truncated`);
+  }, 60_000);
+
   it.each(['main', 'subset'] as const)('%s run: the switch is logged once although both phases relabel', async (kind) => {
     const { announcements } = await run(kind);
     expect(announcements).toHaveLength(1);
