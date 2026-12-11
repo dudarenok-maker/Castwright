@@ -211,6 +211,32 @@ describe('RevisionDiffPlayer', () => {
     expect(onReject).toHaveBeenCalledTimes(1);
   });
 
+  /* #5670 — a splice / re-render revision records `segments: []`; the panel must
+     not print a per-segment count ("0 of 0") for a take that did change audio. */
+  it('prints no "Segments changed" row or zero-of-zero count when the revision has no segments', () => {
+    renderPlayer(makeRevision({ segments: [] }));
+    expect(screen.queryByText(/Segments changed/i)).toBeNull();
+    expect(screen.queryByText(/changed segments taking/i)).toBeNull();
+    expect(screen.queryByText(/0 of 0/)).toBeNull();
+    /* The duration rows stay. */
+    expect(screen.getByText('Old duration')).toBeInTheDocument();
+    expect(screen.getByText('New duration')).toBeInTheDocument();
+  });
+
+  it('still prints "Segments changed N of M" when the revision carries per-segment data', () => {
+    const seg = (id: number, changed: boolean) => ({
+      id,
+      text: `Line ${id}.`,
+      changed,
+      oldDuration: '00:01',
+      newDuration: '00:01',
+      narratorOnly: false,
+    });
+    renderPlayer(makeRevision({ segments: [seg(1, true), seg(2, false), seg(3, true)] }));
+    const row = screen.getByText('Segments changed').parentElement as HTMLElement;
+    expect(row).toHaveTextContent('2 of 3');
+  });
+
   /* fs-32b (#503) — a splice revision (loudness / per-character re-record) lands
      with an EMPTY segments array. The A/B player must render without crashing
      (no unchecked segments[0] / .map on undefined) and simply omit the

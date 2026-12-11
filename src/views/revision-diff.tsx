@@ -510,12 +510,17 @@ export function RevisionDiffPlayer({
                 <dt className="text-ink/55 text-xs">New duration</dt>
                 <dd className="font-bold text-ink tabular-nums">{revision.newDuration}</dd>
               </div>
-              <div className="flex items-center justify-between">
-                <dt className="text-ink/55 text-xs">Segments changed</dt>
-                <dd className="font-bold text-ink tabular-nums">
-                  {totalChanged} of {revision.segments.length}
-                </dd>
-              </div>
+              {/* A splice / re-render revision records no per-segment diff
+                  (`segments: []`), so a count would read "0 of 0" for a take
+                  that did change audio (#5670). */}
+              {revision.segments.length > 0 && (
+                <div className="flex items-center justify-between">
+                  <dt className="text-ink/55 text-xs">Segments changed</dt>
+                  <dd className="font-bold text-ink tabular-nums">
+                    {totalChanged} of {revision.segments.length}
+                  </dd>
+                </div>
+              )}
             </dl>
           </div>
 
@@ -544,7 +549,7 @@ export function RevisionDiffPlayer({
                 Listen to both takes on this chapter, then approve to regenerate the rest — or
                 reject and re-adjust the voice.
               </span>
-            ) : (
+            ) : revision.segments.length > 0 ? (
               <>
                 <span className="font-bold text-ink tabular-nums">{acceptedNew}</span>{' '}
                 <span className="text-ink/60">
@@ -552,7 +557,7 @@ export function RevisionDiffPlayer({
                   the new take
                 </span>
               </>
-            )}
+            ) : null}
           </span>
           <span className="ml-auto flex items-center gap-3">
             <button
