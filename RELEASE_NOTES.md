@@ -3,6 +3,7 @@
 **What's new in 1.17.0**
 
 - **Words are no longer split by an emphasis marker at the start of some EPUB and Kindle chapters.** A chapter that opens with a decorative first letter, or emphasis that starts on a comma or question mark, now reads as whole words.
+- **An apostrophe written as `&#X27;` now reads as an apostrophe.** Some books spell it with a capital X in the code, and it used to come through as that literal text.
 - **A decorative first letter no longer splits its word into a paragraph of its own.** When a chapter opens with a large first letter and an empty spacer before the rest of the word, the word now reads whole instead of "T" on one line and "he fat…" on the next.
 - **One stray quotation mark no longer throws off the rest of a chapter's dialogue.** Quote pairing starts fresh at each paragraph, and a quote that wraps onto the next line still reads as one quote.
 - **A pairing link now fills in a pairing screen that's already open.** Scan the code on your computer and the details appear on your phone, ready for you to check, with nothing to type.
@@ -13,7 +14,7 @@
 
 **Upgrading**
 
-- A book you imported before this update keeps its current text, so its cast, audio and chapter edits stay lined up. The three text fixes apply to books you import from now on. To get them for an existing book, use Re-parse manuscript (this clears its cast and audio, as it always has) or import the file again.
+- A book you imported before this update keeps its current text, so its cast, audio and chapter edits stay lined up. The four text fixes apply to books you import from now on. To get them for an existing book, use Re-parse manuscript (this clears its cast and audio, as it always has) or import the file again.
 
 # Castwright 1.16.0
 
