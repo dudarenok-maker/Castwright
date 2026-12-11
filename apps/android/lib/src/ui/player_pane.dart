@@ -288,6 +288,8 @@ class _PlayerPaneState extends State<PlayerPane> {
 
   /// The chapter the transport drew when the current scrub began; seeks for
   /// that gesture are dropped once the player is on another chapter.
+  // A gesture that ends with no end callback leaves this stale only until the
+  // next pointer-down recaptures it, before that gesture's first seek.
   String? _scrubChapter;
 
   /// Seek to [f] of the duration the control was drawn against ([maxMs]): the
@@ -537,6 +539,9 @@ class _PlayerPaneState extends State<PlayerPane> {
                           child: WaveformBar(
                             peaks: peaks,
                             progress: progress,
+                            onScrubStart: () =>
+                                _scrubChapter = _drawnChapterUuid(player),
+                            onScrubEnd: () => _scrubChapter = null,
                             onSeek: maxMs > 0
                                 ? (f) => _seekFraction(f, maxMs)
                                 : null,
