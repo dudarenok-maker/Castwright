@@ -2,7 +2,16 @@
    into units the model attributes by position. Pure: no I/O, no model calls, no
    config reads. */
 
+import type { Stage1Output } from '../handoff/schemas.js';
+import { AUDIO_TAGS } from '../parsers/audio-tags.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
+import { buildNameIndex } from './dialogue-structure/name-matcher.js';
+import { parseChapterStructure } from './dialogue-structure/parser.js';
+import type {
+  LanguageConventions,
+  ParagraphEvidence,
+  SpanEvidence,
+} from './dialogue-structure/types.js';
 import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
 
 /** Languages the units shape is switched on for. */
@@ -42,4 +51,119 @@ export function splitUnitSentences(
   }
   push(from, text.length);
   return ranges;
+}
+
+/** One piece of a call's body the model attributes. `start`/`end` are raw
+    offsets into that body; `kind` is its structure span's; `evidence` is the
+    speaker a strong dialogue tag names. */
+export interface Stage2Unit {
+  id: number;
+  start: number;
+  end: number;
+  paragraph: number;
+  kind: SpanEvidence['kind'];
+  evidence?: string;
+}
+
+type Range = { start: number; end: number };
+type DraftUnit = Omit<Stage2Unit, 'id' | 'paragraph'>;
+
+const TAG_RUN_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*`, 'gi');
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+/* A parser tag is spelled with letters but is not a word of the book. */
+const holdsWord = (text: string): boolean => WORD_CHAR_RE.test(text.replace(TAG_RUN_RE, ''));
+
+function extend(unit: Range, piece: Range): void {
+  unit.start = Math.min(unit.start, piece.start);
+  unit.end = Math.max(unit.end, piece.end);
+}
+
+/** The units of one paragraph. A paragraph with no word yields none; otherwise
+    each of its non-whitespace characters ends up in exactly one unit. */
+function paragraphUnits(body: string, paragraph: ParagraphEvidence, lang: string): DraftUnit[] {
+  const units: DraftUnit[] = [];
+  const speech: Array<Range & { first?: DraftUnit; last?: DraftUnit }> = [];
+  const wordFree: Range[] = [];
+
+  for (const span of paragraph.spans) {
+    const raw = body.slice(span.start, span.end);
+    const start = span.start + (raw.length - raw.trimStart().length);
+    const end = span.end - (raw.length - raw.trimEnd().length);
+    if (start >= end) continue;
+    const { speaker } = span;
+    const evidence =
+      speaker?.source === 'tag-name' && speaker.strength !== 'weak'
+        ? speaker.characterId
+        : undefined;
+
+    /* A sentence piece with no word joins its own span's previous unit, or
+       its next one when it leads the span. */
+    const own: DraftUnit[] = [];
+    let leading: number | undefined;
+    for (const sentence of splitUnitSentences(body.slice(start, end), lang)) {
+      const piece = { start: start + sentence.start, end: start + sentence.end };
+      if (holdsWord(body.slice(piece.start, piece.end))) {
+        own.push({
+          start: leading ?? piece.start,
+          end: piece.end,
+          kind: span.kind,
+          ...(evidence ? { evidence } : {}),
+        });
+        leading = undefined;
+      } else if (own.length) {
+        extend(own[own.length - 1], piece);
+      } else {
+        leading ??= piece.start;
+      }
+    }
+    if (!own.length) wordFree.push({ start, end });
+    if (span.kind === 'speech') speech.push({ start, end, first: own[0], last: own.at(-1) });
+    units.push(...own);
+  }
+
+  /* Quote glyphs and the leading dash lie outside every span. One that touches
+     a speech span belongs to it, by position: a straight `"` both opens and
+     closes. */
+  const isGlyph = (at: number): boolean =>
+    /\S/u.test(body[at]) && !paragraph.spans.some((s) => at >= s.start && at < s.end);
+  const bridges = (from: number, to: number): boolean => {
+    for (let at = from; at < to; at++) if (/\S/u.test(body[at]) && !isGlyph(at)) return false;
+    return true;
+  };
+  for (let at = paragraph.start; at < paragraph.end; at++) {
+    if (!isGlyph(at)) continue;
+    const touched =
+      speech.find((s) => s.end === at) ??
+      speech.find((s) => s.start === at + 1) ??
+      speech.filter((s) => s.end <= at && bridges(s.end, at)).at(-1) ??
+      speech.find((s) => s.start > at && bridges(at + 1, s.start));
+    const unit = touched && (touched.end <= at ? touched.last : touched.first);
+    const glyph = { start: at, end: at + 1 };
+    if (unit) extend(unit, glyph);
+    else wordFree.push(glyph);
+  }
+
+  /* Whatever is still word-free joins the previous unit, else the next. */
+  for (const piece of wordFree.sort((a, b) => a.start - b.start)) {
+    const unit = units.filter((u) => u.start <= piece.start).at(-1) ?? units[0];
+    if (unit) extend(unit, piece);
+  }
+  return units;
+}
+
+/** The numbered units of a stage-2 call's body, in reading order: the dialogue
+    structure's spans, cut into sentences. */
+export function buildStage2Units(
+  body: string,
+  roster: Stage1Output['characters'],
+  conventions: LanguageConventions,
+): Stage2Unit[] {
+  const units: Stage2Unit[] = [];
+  const paragraphs = parseChapterStructure(body, buildNameIndex(roster, conventions));
+  paragraphs.forEach((paragraph, index) => {
+    for (const unit of paragraphUnits(body, paragraph, conventions.language)) {
+      units.push({ id: units.length + 1, paragraph: index, ...unit });
+    }
+  });
+  return units;
 }
