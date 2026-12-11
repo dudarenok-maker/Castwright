@@ -27,14 +27,18 @@ user-facing, brand-voice notes live separately in RELEASE_NOTES.md (#/release-no
 
 release-notes-next-version: 1.17.0
 
-Cycle opened 2026-12-11 (v1.16.0 shipped 2026-12-11; first PR of the new
-cycle reopens this file per CONTRIBUTING.md "Release notes"). Populated
-PR-by-PR as the v1.17.0 cycle progresses — do not reconstruct from git
-history at cut time.
+Cycle opened 2026-12-11 (v1.16.0 shipped; first PR of the new cycle reopens
+this file per CONTRIBUTING.md "Release notes"). Populated PR-by-PR as the
+v1.17.0 cycle progresses — do not reconstruct from git history at cut time.
 -->
 
-_Theme paragraph for v1.17.0: to be written before the cut._
+## 🛠️ Fixes
 
-## 🔌 Sync & server infrastructure
-
+- **EPUB/MOBI: the `[emphatic]` tag no longer splits a word or lands on punctuation.** `tagHtmlEmphasis` now rejoins a word the emphasis element opens inside (a drop-cap `<span>Q</span><em>UINCE…</em>` gives `[emphatic] QUINCE…`, not `Q[emphatic] UINCE…`; a word with apostrophes or digits such as `it’s` or `10th` rejoins whole), puts the tag after the leading punctuation and space when the element opens on punctuation after a word (`herself<em>, that is it</em>` gives `herself, [emphatic] that is it`), and emits no tag for a punctuation-only body after a word. Emphasis with no word glued in front (`<em>’Twas</em>`, `<em>…and then</em>`) is tagged as before, and a word never rejoins across a block boundary (#5563).
+- **Quote pairing restarts at every paragraph.** `rewriteQuoteSpans` (the `[shouting]` / `[excited]` / `[hesitant]` dialogue detectors) treated `"` as opener and closer across the whole chapter, so one stray `"` inverted pairing for the rest of it and tags landed after a closing quote. The scan now stops at a paragraph break (a blank line); a single newline (a hard-wrapped line, a `<br>`) is a soft wrap and a quote still pairs across it (#5564).
+- **Both fixes are extractor version 3, so existing books keep their text.** `MANUSCRIPT_EXTRACTOR_VERSION` moves 2 → 3 and the version now reaches `tagHtmlEmphasis` (via `stripHtml`), `parseText` / `parsePdf` and the quote detectors in every format. A book stamped 1 or 2 (or unstamped) re-reads byte-identically on hydrate, title refresh and restructure, so saved sentences and restructure split points stay aligned; new imports and an explicit Re-parse manuscript or manuscript replace get version 3. Pinned by `parsers/extractor-version-3.parity.test.ts` and `store/manuscripts.extractor-pin.test.ts` (#5563, #5564).
 - **Deleting a library voice no longer refuses over a book with no cast characters (#5491).** A confirmed book whose cast has no characters was never marked handled by `clearLibraryVoiceReferences`'s walk, so any book move during `DELETE /voice-library/:id?confirm=1` answered a retryable `409 scan_blind` although nothing was missed. The re-list now treats a book with no characters as out of scope (`workspace/move-relist.ts` passes the folder to the scope test, which may be async; the clear walk reads the cast), and the re-list's unchanged-epoch early return and the fan-out's series scope are pinned by tests (no behaviour change for those two).
+
+## 📱 Companion app
+
+- **A book you only streamed never saved your place for other devices (#5536).** The resume sync looked the chapter id up only in the local download rows, so a streamed chapter's position was never pushed. The lookup now falls back to the book detail, so a streamed-only or partly downloaded book's position pushes like a downloaded one's.

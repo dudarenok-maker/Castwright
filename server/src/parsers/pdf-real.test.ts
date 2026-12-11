@@ -3,7 +3,12 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { PDFParse } from 'pdf-parse';
-import { parsePdf, extractOutlineTitles } from './pdf.js';
+import { parsePdf as parsePdfAt, extractOutlineTitles } from './pdf.js';
+import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
+
+/* parsePdf takes the book's extractor version (#5564); these cases run at the current one. */
+const parsePdf = (buf: Buffer, opts: { fileName?: string }) =>
+  parsePdfAt(buf, { ...opts, extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION });
 
 /* Un-mocked guard for the pdf-parse 2 + bundled-pdfjs upgrade (deps round 3).
 
