@@ -8,7 +8,7 @@
 
 **Upgrading**
 
-- A book you imported before this update keeps its current text, so its cast, audio and chapter edits stay lined up. The fixes apply to books you import from now on. To get them for an existing book, use Re-parse manuscript (this clears its cast and audio, as it always has) or import the file again.
+- A book you imported before this update keeps its current text, so its cast, audio and chapter edits stay lined up. The two text fixes apply to books you import from now on. To get them for an existing book, use Re-parse manuscript (this clears its cast and audio, as it always has) or import the file again.
 
 # Castwright 1.16.0
 
