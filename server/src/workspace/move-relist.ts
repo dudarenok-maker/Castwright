@@ -110,14 +110,20 @@ async function countBookIdHolders(): Promise<{ holders: Map<string, number>; unc
 /* Call before the walk lists the library (#5552). Puts every bookId held by more
    than one folder, plus every seen id the resolver already knows as a duplicate,
    into `track.duplicated`. A move during the count may have hidden a twin, so the
-   count repeats once; a second rise throws (retryable). A folder whose state the count
-   cannot read plainly (corrupt, or absent beside a `.bak.1`) sets `track.countUncertain`.
-   Lock-free reads only. */
+   count repeats once; a second failure throws (retryable). A reading counts only when it
+   started with no move in flight and ended with the same epoch and none in flight: an
+   epoch rise alone is not enough, since a move that began during an earlier attempt can
+   land its rename during this one (the counter's contract is epoch AND `inFlight` 0 at
+   both ends). Each attempt therefore first waits (bounded) for moves in flight to land;
+   that wait throws when one does not. A folder whose state the count cannot read plainly
+   (corrupt, or absent beside a `.bak.1`) sets `track.countUncertain`. Lock-free reads only. */
 export async function markDuplicateBookIds(track: WalkTrack): Promise<void> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const before = bookMoveState().epoch;
+    await waitForMovesToSettle();
+    const before = bookMoveState();
     const { holders, uncertain } = await countBookIdHolders();
-    if (bookMoveState().epoch === before) {
+    const after = bookMoveState();
+    if (after.epoch === before.epoch && after.inFlight === 0) {
       track.countUncertain = uncertain;
       for (const [id, n] of holders) if (n > 1 || isKnownDuplicateBookId(id)) track.duplicated.add(id);
       return;

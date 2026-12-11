@@ -40,6 +40,31 @@ vi.mock('./state-migrate.js', async (importOriginal) => {
   };
 });
 
+/* Pass-through `readdir` that only times the duplicate-id count's listings (the walk lists with
+   the sync `readdirSync`, so it never reaches this). */
+interface ListHook {
+  path: string;
+  nth: number;
+  seen: number;
+  fn: () => Promise<void> | void;
+}
+const listHooks = vi.hoisted(() => [] as ListHook[]);
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...actual,
+    readdir: (async (path: unknown, ...rest: unknown[]) => {
+      for (const h of listHooks) {
+        if (h.path !== path) continue;
+        h.seen += 1;
+        if (h.seen === h.nth) await h.fn();
+      }
+      return (actual.readdir as (...a: unknown[]) => unknown)(path, ...rest);
+    }) as typeof actual.readdir,
+  };
+});
+
 const UUID = 'lib-uuid-moved';
 
 let workspaceRoot: string;
@@ -49,6 +74,7 @@ let usage: typeof import('./voice-library-usage.js');
 let scanBlind: typeof import('./scan-blind.js');
 let bookLock: typeof import('./book-lock.js');
 let relist: typeof import('./move-relist.js');
+let fileLock: typeof import('./file-lock.js');
 
 beforeAll(async () => {
   workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-usage-move-'));
@@ -60,6 +86,7 @@ beforeAll(async () => {
   scanBlind = await import('./scan-blind.js');
   bookLock = await import('./book-lock.js');
   relist = await import('./move-relist.js');
+  fileLock = await import('./file-lock.js');
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -72,6 +99,7 @@ afterAll(() => {
 
 afterEach(() => {
   hooks.length = 0;
+  listHooks.length = 0;
   rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
   bookOp.__bookDirIndexForTest().clear();
   bookOp.__duplicateBookIdsForTest().clear();
@@ -226,6 +254,73 @@ describe('DELETE clearing: duplicate-bookId twins (#3714)', () => {
 
     await expect(usage.clearLibraryVoiceReferences(UUID)).resolves.toBeUndefined();
     expect(fired()).toBe(true);
+  });
+
+  /* #5552 pass 1: a move that BEGAN during count attempt 1 (epoch +1, parked on T2's state-json lock)
+     lands its rename during attempt 2, whose epoch is then unchanged: T2 moves from a folder not yet
+     counted into one already counted, and the count would read one holder. The retry must wait for
+     the move to settle (and require `inFlight` 0 at both ends), so the count refuses instead. */
+  it('P5. a move begun in count attempt 1 and parked on its state-json lock lands in attempt 2: refused, never accepted', async () => {
+    const t = threeBooks(false, false);
+    seed(t.a1, 'S', 'P', 'p-book', true, true);
+    seed(t.a1, 'X', 'Q', 'q-book', true, true);
+    const [s0, s1] = listed(at(t.a1));
+    const t1 = seed(t.a0, 'S', 'T', 'dup-twin', true, true);
+    const a3 = 'Au4';
+    const t2 = seed(a3, 'S', 'T', 'dup-twin', true, true);
+    seed(a3, 'S', 'Q', 'q2-book', true, true);
+    const authors = listed(paths.BOOKS_ROOT);
+    expect(authors[0]).toBe(t.a0);
+    expect(authors[3]).toBe(a3);
+    const moved = at(t.a1, s1, 'T');
+
+    let releaseLock!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
+    const holding = fileLock.withStateJsonLock(paths.stateJsonPath(t2), () => gate);
+    let moving: Promise<unknown> | undefined;
+    const epoch0 = bookOp.bookMoveState().epoch;
+    /* Attempt 1's root listing: T2 starts moving to a folder the count will already have listed. */
+    listHooks.push({
+      path: paths.BOOKS_ROOT,
+      nth: 1,
+      seen: 0,
+      fn: async () => {
+        moving = moveBook('dup-twin', t2, [t.a1, s1, 'T'])();
+        await vi.waitFor(() => expect(bookOp.bookMoveState().epoch).toBe(epoch0 + 1));
+      },
+    });
+    /* Attempt 2, after the first two authors are counted: the lock frees and the rename lands. */
+    listHooks.push({
+      path: at(t.a2),
+      nth: 2,
+      seen: 0,
+      fn: async () => {
+        releaseLock();
+        await holding;
+        await moving;
+      },
+    });
+    /* The walk's read of the second author's first series' book: T1 goes, T2 takes its folder. */
+    onRead(at(t.a1, s0, 'P'), 1, async () => {
+      rmSync(t1, { recursive: true, force: true });
+      await moveBook('dup-twin', moved, [t.a0, 'S', 'T'])();
+    });
+
+    const budget = relist.relistSettleBudget.ms;
+    relist.relistSettleBudget.ms = 60;
+    try {
+      await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    } finally {
+      relist.relistSettleBudget.ms = budget;
+      releaseLock();
+      await holding;
+      await moving?.catch?.(() => undefined);
+    }
+    /* Refused before any walk: T1 was neither cleared nor deleted. */
+    expect(usesVoice(t1)).toBe(true);
+    expect(fired()).toBe(false);
   });
 
   it('P4b. a twin already in the known-duplicate set: any epoch rise refuses', async () => {
