@@ -11,12 +11,19 @@ class WaveformBar extends StatelessWidget {
     required this.peaks,
     required this.progress,
     this.onSeek,
+    this.onScrubStart,
+    this.onScrubEnd,
     this.height = 48,
   });
 
   final List<double> peaks;
   final double progress; // 0..1
   final ValueChanged<double>? onSeek; // fraction 0..1
+  /// The pointer went down on the bar.
+  final VoidCallback? onScrubStart;
+
+  /// The gesture ended.
+  final VoidCallback? onScrubEnd;
   final double height;
 
   @override
@@ -31,8 +38,15 @@ class WaveformBar extends StatelessWidget {
             onSeek?.call((dx / width).clamp(0.0, 1.0));
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
+          // Drag-down is the pointer-down itself. Tap-down is not: it waits out
+          // the press timeout, and never fires if the drag wins first.
+          onHorizontalDragDown: (_) => onScrubStart?.call(),
           onTapDown: (d) => seek(d.localPosition.dx),
+          onTapUp: (_) => onScrubEnd?.call(),
           onHorizontalDragUpdate: (d) => seek(d.localPosition.dx),
+          onHorizontalDragEnd: (_) => onScrubEnd?.call(),
+          // No onTapCancel or onHorizontalDragCancel: each fires when the other
+          // recogniser wins, while the gesture is still going.
           child: CustomPaint(
             size: Size(width, height),
             painter: _WaveformPainter(

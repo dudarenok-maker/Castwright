@@ -5,9 +5,9 @@
    For every .epub / .mobi / .azw3 under each directory (recursive,
    case-insensitive, sha256-deduplicated within each directory) it parses the
    book once IN-PROCESS (parseEpub / parseMobi) and once through the worker
-   (parseManuscript), at extractor version 1 AND 2 (#4217: the worker must
-   extract as the in-process parser does at whichever version the caller
-   pinned), and reports identical / differ / error-same / error-differ /
+   (parseManuscript), at every extractor version from 1 to the current one
+   (#4217: the worker must extract as the in-process parser does at whichever
+   version the caller pinned), and reports identical / differ / error-same / error-differ /
    in-process-crash counts, one per book per version. Exit code 1 if differ +
    error-differ > 0, else 0.
 
@@ -27,6 +27,7 @@ import { basename, extname, join } from 'node:path';
 import { parseEpub } from '../src/parsers/epub.js';
 import { parseMobi } from '../src/parsers/mobi.js';
 import { parseManuscript } from '../src/parsers/index.js';
+import { extractorVersionsUpToCurrent } from '../src/parsers/version.js';
 
 const dirs = process.argv.slice(2);
 if (dirs.length === 0) {
@@ -128,7 +129,7 @@ for (const dir of dirs) {
     const fileName = basename(file);
     const isMobi = extname(fileName).toLowerCase() !== '.epub';
 
-    for (const extractorVersion of [1, 2]) {
+    for (const extractorVersion of extractorVersionsUpToCurrent()) {
       const a = await inProcess(buf, fileName, isMobi, extractorVersion);
       const b = await settle(() => parseManuscript({ buffer: buf, fileName, extractorVersion }));
 
