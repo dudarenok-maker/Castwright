@@ -361,6 +361,26 @@ export function fallbackNames(
   };
 }
 
+/* #5626 — the call as the side that runs it sees it, so what the call reports names whoever it actually ran on, not
+   whoever the run has switched to since: the waiting tick carries the side, and a reasoning overflow reported through
+   the hook (an escalation window; it is stored and rethrown later, never thrown from here) is tagged like a thrown error. */
+function servedByCall(call: StageCall, side: 'primary' | 'fallback'): StageCall {
+  const { onWaiting, onReasoningOverflow } = call;
+  if (!onWaiting && !onReasoningOverflow) return call;
+  return {
+    ...call,
+    ...(onWaiting ? { onWaiting: (elapsedMs: number) => onWaiting(elapsedMs, side) } : {}),
+    ...(onReasoningOverflow
+      ? {
+          onReasoningOverflow: (err: Parameters<NonNullable<StageCall['onReasoningOverflow']>>[0]) => {
+            markServedBy(err, side);
+            onReasoningOverflow(err);
+          },
+        }
+      : {}),
+  };
+}
+
 /* Decorator that delegates to a primary analyzer and falls back, one hop, to the
    configured target only when the primary throws AnalyzerUnreachableError (#3084 P30;
    Ollama's LocalUnreachableError is one case of it). Every other error — HTTP failure,
@@ -368,13 +388,6 @@ export function fallbackNames(
    29): if the local daemon is *reachable* but misbehaving, surface the error so
    the operator can fix it. Don't silently consume Gemini quota on a flaky local
    stack. */
-/* #5626 — the call as the side that runs it sees it: the waiting tick says which side that is, so a still-waiting
-   line names whoever is actually waited on, not whoever the run has switched to since. */
-function servedByCall(call: StageCall, side: 'primary' | 'fallback'): StageCall {
-  const { onWaiting } = call;
-  return onWaiting ? { ...call, onWaiting: (elapsedMs) => onWaiting(elapsedMs, side) } : call;
-}
-
 export class FallbackAnalyzer implements Analyzer {
   /* #3084 wave 3d review (owner decision) — the switch is STICKY for the RUN: after the first
      AnalyzerUnreachableError every later call, of this selection and of every other selection of the

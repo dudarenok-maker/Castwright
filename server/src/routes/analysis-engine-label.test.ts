@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { engineLabel, engineFallbackMsPerChar, runMainAnalyzerJob, runSubsetAnalyzerJob, type AnalysisJob } from './analysis.js';
 import { FallbackAnalyzer, RunFallbackSwitch, fallbackSwitchKey, type Analyzer, type AnalyzerSelection } from '../analyzer/index.js';
-import { AnalyzerInvalidOutputError, AnalyzerTruncatedError, AnalyzerUnreachableError } from '../analyzer/errors.js';
+import { AnalyzerInvalidOutputError, AnalyzerReasoningOverflowError, AnalyzerTruncatedError, AnalyzerUnreachableError } from '../analyzer/errors.js';
 import { ANALYSIS_CACHE_VERSION, clearAnalysisCache, saveAnalysisCache } from '../store/analysis-cache.js';
 import { getManuscript, putManuscript, removeManuscript } from '../store/manuscripts.js';
 import { _resetUserSettingsCache, _setUserSettingsCacheForTest } from '../workspace/user-settings.js';
@@ -191,6 +191,27 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
     const message = failedFor(events, 2, 'attribution')?.message;
     expect(message).toContain(PRIMARY);
     expect(message).not.toContain(TARGET);
+  }, 60_000);
+
+  it('main run: a reasoning overflow the primary reported before a sibling switched the run still names the primary', async () => {
+    /* The overflow is reported through the call's hook (an escalation window) and stored; the terminal error is built
+       later, after chapter 2's primary call found the primary unreachable and the target served it. */
+    const stage2: Partial<Analyzer> = {
+      runStage2Chapter: (async (_m: string, chapterId: number, _p: string, call: { onReasoningOverflow?: (e: Error) => void }) => {
+        if (chapterId === 2) return downAfter5();
+        await new Promise((r) => setTimeout(r, 30));
+        call.onReasoningOverflow?.(new AnalyzerReasoningOverflowError('openai', 'qwen38', 100));
+        await new Promise((r) => setTimeout(r, 60));
+        return { sentences: [] };
+      }) as never,
+    };
+    const { events } = await run('main', {
+      phase0: [{ runStage1Chapter: castOk }, { runStage1Chapter: castOk }],
+      phase1: [stage2, { runStage2Chapter: (async () => ({ sentences: [] })) as never }],
+    });
+    const error = events.find((e) => e.kind === 'error');
+    expect(error?.message).toContain(PRIMARY);
+    expect(error?.message).not.toContain(TARGET);
   }, 60_000);
 
   it('main run: the still-waiting line of a primary call a sibling has since switched away from names the primary', async () => {
