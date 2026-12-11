@@ -69,6 +69,7 @@ owner: null
   (`server/src/routes/import.test.ts` "binary preservation"). Uploaded
   MOBI/AZW3 bytes must round-trip byte-for-byte to
   `manuscript.<ext>`.
+- **A library failure on malformed bytes maps to a 415.** A throw from the MOBI library on a damaged or empty file, and an empty spine, now raise `UnusableMediaError` (HTTP 415) with "This MOBI/AZW3 file could not be read: the file appears to be malformed.", pinned by `server/src/parsers/mobi-corrupt.test.ts` and the two route tests (#5617).
 - **Format enum sync.** `ManuscriptFormat` in
   `server/src/store/manuscripts.ts:12`, `EXT_TO_FORMAT` value type in
   `server/src/parsers/index.ts:11`, `EXT_BY_FORMAT` keys in
