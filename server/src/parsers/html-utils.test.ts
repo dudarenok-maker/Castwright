@@ -320,3 +320,58 @@ describe('stripHtml — named block closers at extractor v2 (#4217)', () => {
     expect(stripHtml(html, 1)).not.toBe(stripHtml(html, 2));
   });
 });
+
+describe('stripHtml — empty spacer blocks stay inside a word at extractor v3 (#5512)', () => {
+  /* Real shapes from the reported books: a decorative first letter, an EMPTY
+     block as spacer, then the rest of the word. v2 turns the spacer's closer
+     into a paragraph break and splits the word. */
+  const hunters =
+    '<p class="calibre_25"><div class="calibre6"><span class="calibre_26"><span class="calibre_27">T</span></span><div class="calibre_5"></div>he fat Reverend Mother stood.</div></p>';
+  const huntersMobi =
+    '<p height="8em" align="justify"><font><span height="-0em"><font size="+3" color="#C0C0C0">T</font></span><div height="-0em"></div>he fat Reverend Mother stood.</font></p>';
+  const dance =
+    '<p height="0em" width="0em"><span height="0em"><font size="7">H</font></span><div height="0em"></div>is candle had guttered out.</p>';
+
+  /* Mutation: drop the empty-block removal and each row splits after the letter. */
+  it.each([
+    ['Hunters .epub', hunters, 'The fat Reverend Mother stood.'],
+    ['Hunters .mobi', huntersMobi, 'The fat Reverend Mother stood.'],
+    ['Dance .mobi', dance, 'His candle had guttered out.'],
+    ['whitespace-only spacer', '<p>T<div class="x"> </div>he rain.</p>', 'The rain.'],
+    ['spacer with a newline', '<p>T<div class="x">\n</div>he rain.</p>', 'The rain.'],
+    ['empty list item', '<p>T<li></li>he rain.</p>', 'The rain.'],
+    ['empty heading', '<p>T<h2 class="s"></h2>he rain.</p>', 'The rain.'],
+  ])('joins the word at version 3: %s', (_label, html, expected) => {
+    expect(stripHtml(html, 3)).toBe(expected);
+  });
+
+  it('removes the spacer even inside emphasis-tagged markup', () => {
+    expect(stripHtml('<p><em>T<div class="s"></div>he rain.</em></p>', 3)).toBe(
+      '[emphatic] The rain.',
+    );
+  });
+
+  /* The removal runs BEFORE tagHtmlEmphasis: a word never rejoins across a
+     block boundary there (#5563), so a spacer left in place would stop it. */
+  it('lets an emphasis element rejoin a letter across a spacer', () => {
+    expect(stripHtml('<p><span>Q</span><div class="s"></div><em>UINCE</em> spoke.</p>', 3)).toBe(
+      '[emphatic] QUINCE spoke.',
+    );
+  });
+
+  it('keeps the paragraph breaks of non-empty blocks', () => {
+    const html =
+      '<div class="paragraph">First paragraph.</div><div class="paragraph">Second one.</div><div class="paragraph">Third.</div>';
+    expect(stripHtml(html, 3)).toBe('First paragraph.\n\nSecond one.\n\nThird.');
+  });
+
+  /* The literals are main's version-2 output: v2 pins books imported on
+     1.16.0, so the spacer must keep splitting there. Mutation: gate the
+     removal at >= 2 and every row joins. */
+  it('keeps the split at version 2', () => {
+    expect(stripHtml(hunters, 2)).toBe('T\n\nhe fat Reverend Mother stood.');
+    expect(stripHtml(huntersMobi, 2)).toBe('T\n\nhe fat Reverend Mother stood.');
+    expect(stripHtml(dance, 2)).toBe('H\n\nis candle had guttered out.');
+    expect(stripHtml('<p>T<div class="x"> </div>he rain.</p>', 2)).toBe('T\n\nhe rain.');
+  });
+});
