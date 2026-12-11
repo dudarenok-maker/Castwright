@@ -15,6 +15,7 @@ import { describe, it, expect } from 'vitest';
 import {
   spliceChapterSegments,
   secToByteOffset,
+  assertDecodedBaseMatchesSegments,
   type SegmentReplacement,
 } from './splice-chapter.js';
 import type { ChapterSegment } from '../tts/synthesise-chapter.js';
@@ -319,5 +320,56 @@ describe('SegmentReplacement.freshVerdict Pick<> (#2034)', () => {
       voiceSubstitutedFrom: undefined,
     };
     expect(freshVerdict.baseVoiceName).toBe('qwen-wren');
+  });
+});
+
+describe('assertDecodedBaseMatchesSegments (#5593)', () => {
+  /** Check a decode of `decodedSec` against a one-segment chapter of `chapterSec`. */
+  const check = (decodedSec: number, chapterSec: number) => () =>
+    assertDecodedBaseMatchesSegments(
+      Math.round(decodedSec * BYTES_PER_SEC),
+      SR,
+      [seg(0, 'A', 0, chapterSec)],
+      chapterSec,
+    );
+
+  it('passes a decode of exactly durationSec', () => {
+    expect(check(100, 100)).not.toThrow();
+  });
+
+  it('passes a decode 0.5 s short of a 100 s chapter (tolerance)', () => {
+    expect(check(99.5, 100)).not.toThrow();
+  });
+
+  it('refuses a 3 s decode of a 227 s chapter with a path-free sentence', () => {
+    expect(check(3, 227)).toThrow(
+      "This chapter's saved audio could not be read back in full (about 3 s of 227 s), " +
+        'so it cannot be spliced. Generate the chapter again, then retry.',
+    );
+    expect(check(3, 227)).not.toThrow(/[\\/]/);
+  });
+
+  it('passes a decode 5 s LONGER than expected (only short is refused)', () => {
+    expect(check(105, 100)).not.toThrow();
+  });
+
+  it('does not throw for a chapter with no segments', () => {
+    expect(() => assertDecodedBaseMatchesSegments(0, SR, [], 227)).not.toThrow();
+  });
+
+  it('allows a shortfall of max(1 s, 2%) and refuses more', () => {
+    // 20 s chapter: the 1 s floor applies.
+    expect(check(19, 20)).not.toThrow();
+    expect(check(18.5, 20)).toThrow(/Generate the chapter again/);
+    // 200 s chapter: 2% (4 s) applies.
+    expect(check(196, 200)).not.toThrow();
+    expect(check(195.5, 200)).toThrow(/Generate the chapter again/);
+  });
+
+  it('expects the later of durationSec and the last segment end', () => {
+    const segments = [seg(0, 'A', 0, 100)];
+    const threeSec = 3 * BYTES_PER_SEC;
+    expect(() => assertDecodedBaseMatchesSegments(threeSec, SR, segments, 3)).toThrow(/of 100 s/);
+    expect(() => assertDecodedBaseMatchesSegments(threeSec, SR, [seg(0, 'A', 0, 3)], 100)).toThrow(/of 100 s/);
   });
 });

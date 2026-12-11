@@ -58,6 +58,7 @@ import { bookStateLanguage, bookStateLanguageOrNull } from '../workspace/scan.js
 import {
   spliceChapterSegments,
   secToByteOffset,
+  assertDecodedBaseMatchesSegments,
   type SegmentReplacement,
 } from '../audio/splice-chapter.js';
 import {
@@ -375,6 +376,8 @@ chapterSpliceRouter.post(
 
       const sampleRate = segFile.sampleRate;
       const decodedPcm = await decodeAudioToPcm(baseRead.audio, sampleRate);
+      /* #5593 — before any synthesis or staging. */
+      assertDecodedBaseMatchesSegments(decodedPcm.length, sampleRate, segFile.segments, segFile.durationSec);
 
       let replacements: SegmentReplacement[];
       let defaultEngine: TtsEngine = engineForModelKey(finalizeModelKey);

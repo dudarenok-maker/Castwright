@@ -104,6 +104,35 @@ export function secToByteOffset(sec: number, sampleRate: number, pcmLen: number)
   return byte - (byte % 2);
 }
 
+/** How far short of `segments.json` a decode may be and still count as the whole
+    chapter (encoder padding and rounding): the larger of the two. */
+const SHORT_DECODE_TOLERANCE_SEC = 1;
+const SHORT_DECODE_TOLERANCE_RATIO = 0.02;
+
+/** #5593 — refuse a base whose decode is far shorter than its segments say. The
+    clamp in `secToByteOffset` would otherwise collapse every offset onto the end
+    of the short buffer and the splice would "succeed" with a chapter holding only
+    the replaced run. A LONG decode is harmless and passes. The message is shown
+    to the user, so it names no path. */
+export function assertDecodedBaseMatchesSegments(
+  decodedPcmBytes: number,
+  sampleRate: number,
+  segments: ChapterSegment[],
+  durationSec: number,
+): void {
+  const last = segments.at(-1);
+  if (!last) return;
+  const expectedSec = Math.max(durationSec || 0, last.endSec);
+  const decodedSec = pcmDurationSec(decodedPcmBytes, sampleRate);
+  const toleranceSec = Math.max(SHORT_DECODE_TOLERANCE_SEC, SHORT_DECODE_TOLERANCE_RATIO * expectedSec);
+  if (expectedSec - decodedSec > toleranceSec) {
+    throw new Error(
+      `This chapter's saved audio could not be read back in full (about ${Math.round(decodedSec)} s of ` +
+        `${Math.round(expectedSec)} s), so it cannot be spliced. Generate the chapter again, then retry.`,
+    );
+  }
+}
+
 function validate(input: SpliceInput): void {
   const { segments, replacements } = input;
   let prevEnd = -1;
