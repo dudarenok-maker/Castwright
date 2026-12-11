@@ -142,6 +142,132 @@ void main() {
       await db.close();
     });
   });
+
+  group('rejected days', () {
+    Future<LibraryDatabase> seed(List<List<Object>> rows,
+        {String book = 'b1'}) async {
+      final db = _makeDb();
+      for (final r in rows) {
+        await db.upsertListenStatAccrual(
+            sessionId: 's1',
+            bookId: book,
+            date: r[0] as String,
+            seconds: r[1] as int);
+      }
+      return db;
+    }
+
+    test('(a) a 1970 day is dropped and the valid day delivered', () async {
+      final db = await seed([
+        ['1970-01-01', 50],
+        ['2026-06-14', 120],
+      ]);
+      final api = _RejectOldApi();
+      await ListenStatsFlushService(api: api, db: db).flush();
+      expect(api.calls, contains('b1|s1|2026-06-14:120'));
+      expect(await db.pendingByBook(), isEmpty);
+      await db.close();
+    });
+
+    test('(b) only the bad day is dropped; second flush makes no PUT',
+        () async {
+      final db = await seed([
+        ['2026-06-13', 10],
+        ['1970-01-01', 50],
+        ['2026-06-15', 30],
+      ]);
+      final api = _RejectOldApi();
+      final svc = ListenStatsFlushService(api: api, db: db);
+      await svc.flush();
+      expect(api.calls, containsAll(['b1|s1|2026-06-13:10', 'b1|s1|2026-06-15:30']));
+      expect(await db.pendingByBook(), isEmpty);
+      api.calls.clear();
+      api.attempts = 0;
+      await svc.flush();
+      expect(api.attempts, 0);
+      await db.close();
+    });
+
+    test('(c) a rejected single-day group is dropped with no re-send',
+        () async {
+      final db = await seed([
+        ['1970-01-01', 50],
+      ]);
+      final api = _RejectOldApi();
+      await ListenStatsFlushService(api: api, db: db).flush();
+      expect(api.attempts, 1);
+      expect(await db.pendingByBook(), isEmpty);
+      await db.close();
+    });
+
+    test('(d) a clean group makes exactly one PUT', () async {
+      final db = await seed([
+        ['2026-06-13', 10],
+        ['2026-06-14', 20],
+      ]);
+      final api = _RejectOldApi();
+      await ListenStatsFlushService(api: api, db: db).flush();
+      expect(api.attempts, 1);
+      expect(api.calls.single, 'b1|s1|2026-06-13:10,2026-06-14:20');
+      await db.close();
+    });
+
+    test('(e) a non-400 failure in the per-day phase keeps unsent rows',
+        () async {
+      final db = await seed([
+        ['1970-01-01', 50],
+        ['2026-06-13', 10],
+        ['2026-06-14', 20],
+      ]);
+      final api = _RejectOldApi()..failDates = {'2026-06-13'};
+      await ListenStatsFlushService(api: api, db: db).flush();
+      final left = (await db.pendingByBook())['b1']!['s1']!
+          .map((r) => r.date)
+          .toSet();
+      expect(left, containsAll(['2026-06-13', '2026-06-14']));
+      expect(left, isNot(contains('1970-01-01')));
+      await db.close();
+    });
+
+    test('(f) another book is unaffected by a rejected day', () async {
+      final db = await seed([
+        ['1970-01-01', 50],
+        ['2026-06-14', 120],
+      ]);
+      await db.upsertListenStatAccrual(
+          sessionId: 's1', bookId: 'b2', date: '2026-06-14', seconds: 7);
+      final api = _RejectOldApi();
+      await ListenStatsFlushService(api: api, db: db).flush();
+      expect(api.calls, contains('b2|s1|2026-06-14:7'));
+      expect(api.calls, contains('b1|s1|2026-06-14:120'));
+      expect(await db.pendingByBook(), isEmpty);
+      await db.close();
+    });
+  });
+}
+
+/// Throws [ListenStatsRejected] for a whole PUT when any day is before 2020,
+/// and a plain Exception for single-day PUTs of [failDates].
+class _RejectOldApi implements ListenStatsApi {
+  final List<String> calls = [];
+  int attempts = 0;
+  Set<String> failDates = {};
+
+  @override
+  Future<void> putListenStats(
+    String bookId, {
+    required String sessionId,
+    required List<StatDay> days,
+  }) async {
+    attempts++;
+    if (days.any((d) => d.date.compareTo('2020-01-01') < 0)) {
+      throw const ListenStatsRejected('day.date is too far in the past');
+    }
+    if (days.any((d) => failDates.contains(d.date))) {
+      throw Exception('network error');
+    }
+    calls.add('$bookId|$sessionId|${days.map((d) => '${d.date}:${d.seconds}').join(',')}');
+  }
 }
 
 /// Fake that throws only for books in [_failBookIds].

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
+
 import 'library_database.dart';
 
 /// A single (date, seconds) pair for the PUT body.
@@ -7,12 +9,24 @@ class StatDay {
   final int seconds;
 }
 
+/// The server refused the request itself (HTTP 400): re-sending the same body can never
+/// succeed, so the flush must isolate the offending day instead of retrying (#5597).
+class ListenStatsRejected implements Exception {
+  const ListenStatsRejected([this.reason = '']);
+  final String reason;
+  @override
+  String toString() => 'ListenStatsRejected($reason)';
+}
+
 /// The listen-stats PUT endpoint, injectable for tests.
 /// Real implementation is [ApiClient.listenStatsApi].
 abstract class ListenStatsApi {
   /// PUT /api/books/[bookId]/listen-stats — absolute accrual per day.
   /// Server performs max() upsert keyed by (date, sessionId), so re-sending
   /// is idempotent.
+  ///
+  /// An implementation throws [ListenStatsRejected] for an HTTP 400 and any
+  /// other [Exception] for everything else (network, 5xx, 401...).
   Future<void> putListenStats(
     String bookId, {
     required String sessionId,
@@ -48,16 +62,46 @@ class ListenStatsFlushService {
         final days = dayRows.map((r) => StatDay(date: r.date, seconds: r.seconds)).toList();
         try {
           await _api.putListenStats(bookId, sessionId: sessionId, days: days);
-          await _db.clearFlushedListenStats(
-            sessionId: sessionId,
-            bookId: bookId,
-            dates: dayRows.map((r) => r.date).toList(),
-          );
+          await _clear(bookId, sessionId, dayRows.map((r) => r.date).toList());
+        } on ListenStatsRejected catch (e) {
+          // The server validates the whole body and stored nothing. Find the
+          // offending day(s) one request at a time and drop only those (#5597).
+          if (dayRows.length == 1) {
+            _logDropped(dayRows.single.date, bookId, e.reason);
+            await _clear(bookId, sessionId, [dayRows.single.date]);
+            continue;
+          }
+          for (final row in dayRows) {
+            try {
+              await _api.putListenStats(bookId,
+                  sessionId: sessionId,
+                  days: [StatDay(date: row.date, seconds: row.seconds)]);
+              await _clear(bookId, sessionId, [row.date]);
+            } on ListenStatsRejected catch (e) {
+              _logDropped(row.date, bookId, e.reason);
+              await _clear(bookId, sessionId, [row.date]);
+            } on Exception {
+              // Unreachable or failing server, not a rejection: keep this and
+              // the remaining unsent rows for the next flush.
+              break;
+            }
+          }
         } on Exception {
           // Leave the rows; they will be re-sent on the next flush.
           // Re-sending absolutes is safe because the server uses max().
         }
       }
+    }
+  }
+
+  Future<void> _clear(String bookId, String sessionId, List<String> dates) =>
+      _db.clearFlushedListenStats(
+          sessionId: sessionId, bookId: bookId, dates: dates);
+
+  void _logDropped(String date, String bookId, String reason) {
+    if (kDebugMode) {
+      debugPrint(
+          'dropped listen-stats day $date for $bookId: the server rejected it ($reason)');
     }
   }
 }
