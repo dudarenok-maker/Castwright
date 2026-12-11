@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="213" data-publish-id="c7fff6ed9104"></div>
+  <div hidden data-published-as="214" data-publish-id="07c292aebe18"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -796,7 +796,7 @@
         <li><strong>An ear check of the restored and the accepted M4A.</strong> Both were only transport-proven so far (an HTTP 206 and a probed duration). Play the restored original after a Reject and the new take after an Accept and confirm each plays through.</li>
         <li><strong>A positive control for the boot re-decode log line.</strong> Make <code>audioRenderedAt</code> differ from <code>synthesizedAt</code> for a chapter and restart, and confirm the <code>do not describe the live audio</code> line does appear, so that its absence in the clean run means something.</li>
         </ul>
-        <p><strong>Proven so far:</strong> On 2026-12-11 (Claude Sonnet on a real M4A book, evidence <code>onbox-2026-12-11/A140.md</code>): Reject restored the original md5, with no <code>.previous</code>, journal, <code>.next-*</code> or <code>.discard-*</code> files left and the timeline reading <code>[rejected]</code>. Accept kept the new take. A scoring pass finished 2 of 2 chapters and 11 of 11 characters with no <code>the take changed while it was being scored</code> or <code>a take journal names it</code> lines. The boot no-re-decode check held: <code>audioRenderedAt</code> equalled <code>synthesizedAt</code> and <code>audioTakeId</code> was unchanged across a restart; this is absence-only, because no positive control showed the decode line. Fresh M4A renders show AAC decode errors under <code>ffmpeg -v error</code> (bug filed separately).</p>
+        <p><strong>Proven so far:</strong> On 2026-12-11 (Claude Sonnet on a real M4A book, evidence <code>onbox-2026-12-11/A140.md</code>): Reject restored the original md5, with no <code>.previous</code>, journal, <code>.next-*</code> or <code>.discard-*</code> files left and the timeline reading <code>[rejected]</code>. Accept kept the new take. A scoring pass finished 2 of 2 chapters and 11 of 11 characters with no <code>the take changed while it was being scored</code> or <code>a take journal names it</code> lines. The boot no-re-decode check held: <code>audioRenderedAt</code> equalled <code>synthesizedAt</code> and <code>audioTakeId</code> was unchanged across a restart; this is absence-only, because no positive control showed the decode line. Fresh M4A renders show AAC decode errors under <code>ffmpeg -v error</code> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5593">#5593</a>).</p>
         <p><strong>Setup:</strong> The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled (<code>qa.speaker.enabled</code>), and a real book set to the AAC/M4A format with a cast of at least two characters.</p>
         <p><strong>Criteria:</strong> Plan 295, &quot;Phase 3 on-box acceptance&quot;. Clears when each bullet is recorded with the file listing or log line it produced. Issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4321">#4321</a>.</p>
       </div>
