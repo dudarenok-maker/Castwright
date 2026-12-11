@@ -210,16 +210,23 @@ const runCapture = (
     can't): Linux `/proc/<pid>/stat` field 22 (boot-relative ticks); Windows the
     CIM `Win32_Process.CreationDate` as a FILETIME (CIM answers for processes of
     other accounts, where `Get-Process` is access-denied); macOS the `ps -o
-    lstart=` string under `LC_ALL=C` (BSD ps formats it with the locale, which
-    `Date.parse` cannot read for e.g. German or French). */
-function readRawStart(pid: number): string {
-  if (process.platform === 'linux') {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    lstart=` string under `LC_ALL=C` and `TZ=UTC` (BSD ps formats it with the
+    locale and in the reader's time zone: `Date.parse` cannot read e.g. German
+    or French, and a zone change between a claim and a check would make one
+    process read as two identities). */
+export function readRawStart(
+  pid: number,
+  platform: NodeJS.Platform = process.platform,
+  run: typeof runCapture = runCapture,
+  readFile: (path: string, enc: 'utf8') => string = readFileSync,
+): string {
+  if (platform === 'linux') {
+    const stat = readFile(`/proc/${pid}/stat`, 'utf8');
     // `comm` (field 2) may hold spaces and parens, so split after the LAST ')':
     // the remainder begins at field 3, which puts field 22 (starttime) at index 19.
     return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
   }
-  if (process.platform === 'win32') {
+  if (platform === 'win32') {
     const powershell = join(
       process.env.SystemRoot ?? 'C:\\Windows',
       'System32',
@@ -228,23 +235,24 @@ function readRawStart(pid: number): string {
       'powershell.exe',
     );
     // No such process -> null -> the method call throws -> non-zero exit.
-    return runCapture(powershell, [
+    return run(powershell, [
       '-NoProfile',
       '-NonInteractive',
       '-Command',
       `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" -ErrorAction Stop).CreationDate.ToFileTimeUtc()`,
     ]).trim();
   }
-  // macOS / BSD: `lstart` is local time with one-second resolution.
-  return runCapture('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
+  // macOS / BSD: `lstart` has one-second resolution; UTC pins its zone.
+  return run('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
     ...process.env,
     LC_ALL: 'C',
+    TZ: 'UTC',
   }).trim();
 }
 
 /** Epoch ms of the raw start identity `raw`, or NaN when it can't be told. */
-function rawStartToMs(raw: string): number {
-  if (process.platform === 'linux') {
+export function rawStartToMs(raw: string, platform: NodeJS.Platform = process.platform): number {
+  if (platform === 'linux') {
     let clk = DEFAULT_CLK_TCK;
     try {
       const got = Number(runCapture('getconf', ['CLK_TCK']).trim());
@@ -255,8 +263,8 @@ function rawStartToMs(raw: string): number {
     const btime = Number(/^btime (\d+)$/m.exec(readFileSync('/proc/stat', 'utf8'))?.[1]);
     return (btime + Number(raw) / clk) * 1000;
   }
-  if (process.platform === 'win32') return Number(raw) / 10_000 - FILETIME_UNIX_OFFSET_MS;
-  return Date.parse(raw);
+  if (platform === 'win32') return Number(raw) / 10_000 - FILETIME_UNIX_OFFSET_MS;
+  return Date.parse(`${raw} UTC`); // read under TZ=UTC (see readRawStart)
 }
 
 /** The raw, clock-step-proof start identity of the process now holding `pid`
@@ -264,10 +272,13 @@ function rawStartToMs(raw: string): number {
     access denied, lookup failed or timed out). Two reads of the same process
     compare equal; a reused pid reads differently. Synchronous because the
     ownership check runs synchronously at boot. */
-export function getProcessStartId(pid: number): string | null {
+export function getProcessStartId(
+  pid: number,
+  readRaw: (pid: number) => string = readRawStart,
+): string | null {
   try {
-    const raw = readRawStart(pid);
-    return raw !== '' && raw !== 'undefined' ? raw : null;
+    const raw = readRaw(pid);
+    return typeof raw === 'string' && raw !== '' ? raw : null;
   } catch {
     return null;
   }
@@ -424,9 +435,23 @@ export interface ClaimOpts {
   aliveFn?: (pid: number) => boolean;
   startTimeFn?: (pid: number) => number | null;
   startIdFn?: (pid: number) => string | null;
+  /** This server's own start identity, already read by the caller. Passed in so
+      the slow lookup happens before the conflict check, not between it and the
+      note write. Omitted: the claim reads it itself. */
+  procStart?: string | null;
   portListeningFn?: (port: number) => Promise<boolean>;
 }
 
+/** The calling server's own start identity. Only its own pid is worth a real
+    lookup by default (a foreign pid passed in a test would just cost one). */
+function readOwnStartId(pid: number, startIdFn?: (pid: number) => string | null): string | null {
+  try {
+    if (startIdFn) return startIdFn(pid);
+    return pid === process.pid ? getProcessStartId(pid) : null;
+  } catch {
+    return null; // no identity: the note is written without procStart
+  }
+}
 
 /** Write the owner note, claiming sidecar ownership for this server. Creates
     `runDir` if needed. Port defaults to the resolved sidecar port.
@@ -462,9 +487,8 @@ export function claimSidecarOwnership(opts: ClaimOpts): void {
     nowIso = () => new Date().toISOString(),
     aliveFn = isProcessAlive,
     startTimeFn = getProcessStartMs,
-    // The claim names the calling server; only its own identity is ever worth
-    // reading (a foreign pid passed in a test would just cost a lookup).
-    startIdFn = (p: number) => (p === process.pid ? getProcessStartId(p) : null),
+    // Judges a legacy note's pid holder, as findConflictingOwner does.
+    startIdFn = getProcessStartId,
     portListeningFn = isPortListening,
   } = opts;
   mkdirSync(runDir, { recursive: true });
@@ -472,7 +496,7 @@ export function claimSidecarOwnership(opts: ClaimOpts): void {
   // Write the port-keyed note FIRST, before any cleanup of the legacy note.
   // This ensures we always have a record of ownership, even if cleanup fails or
   // a crash occurs during this function.
-  const procStart = startIdFn(pid);
+  const procStart = opts.procStart !== undefined ? opts.procStart : readOwnStartId(pid, opts.startIdFn);
   const note: SidecarOwnerNote = {
     pid,
     ppid,
@@ -615,6 +639,10 @@ export function enforceSingleSidecarOwner(opts: EnforceOwnerOpts): boolean {
     exit = (c) => process.exit(c),
     nowIso,
   } = opts;
+  // Read our own identity BEFORE the check: the lookup is slow (a PowerShell
+  // spawn on Windows), and a rival claiming inside a check-to-write window
+  // would be overwritten. The window is now file I/O only.
+  const procStart = readOwnStartId(pid, startIdFn);
   const conflict = findConflictingOwner({ runDir, pid, ppid, port, aliveFn, startTimeFn, startIdFn });
   if (conflict) {
     // #2754 N3a: Determine which file the conflict came from (port-keyed vs legacy)
@@ -642,6 +670,7 @@ export function enforceSingleSidecarOwner(opts: EnforceOwnerOpts): boolean {
     aliveFn,
     startTimeFn,
     startIdFn,
+    procStart,
     portListeningFn,
   });
   return true;
