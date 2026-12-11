@@ -3,14 +3,16 @@
    analysis.ts so each piece is unit-testable in isolation. See
    docs/superpowers/specs/2026-06-17-attribution-sentence-progress-design.md. */
 
+import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
+
 /** Heuristic per-chapter sentence total (the denominator seed). Splits on
-    sentence-ending punctuation, mirroring stage2-chunk's sentence regex.
+    sentence-ending punctuation, with the regex stage2-chunk also uses.
     Approximate by nature — the model may merge/split — so callers show it
     with a leading `~`. */
 export function countSentencesHeuristic(body: string): number {
   const trimmed = body.trim();
   if (!trimmed) return 0;
-  return trimmed.split(/(?<=[.!?]["')\]]?)\s+/).filter(Boolean).length;
+  return trimmed.split(SENTENCE_SPLIT_RE).filter(Boolean).length;
 }
 
 /** Count attributed sentences in ONE section's streamed (possibly partial)

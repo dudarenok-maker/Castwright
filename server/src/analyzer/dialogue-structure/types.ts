@@ -52,6 +52,9 @@ export interface LanguageConventions {
   /** Coordinating conjunctions introducing a bystander clause after the verb
       (`a voice said and Valkyrie turned`). */
   tagClauseConjunctions?: string[];
+  /** Words whose trailing period does not end a sentence (`Mr`, `Dr`), without
+      the period, case-sensitive. Read by `splitUnitSentences` (#2366). */
+  abbreviations?: string[];
 }
 
 export type DecisionBucket = 'confirmed' | 'corrected' | 'flagged' | 'unresolved' | 'lumped';
