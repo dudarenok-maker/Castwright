@@ -113,7 +113,8 @@ const SHORT_DECODE_TOLERANCE_RATIO = 0.02;
     clamp in `secToByteOffset` would otherwise collapse every offset onto the end
     of the short buffer and the splice would "succeed" with a chapter holding only
     the replaced run. A LONG decode is harmless and passes. The message is shown
-    to the user, so it names no path. */
+    to the user, so it names no path, and no operation: the re-record splice and
+    the audio-QA scan (dry run included) both raise it. */
 export function assertDecodedBaseMatchesSegments(
   decodedPcmBytes: number,
   sampleRate: number,
@@ -128,7 +129,7 @@ export function assertDecodedBaseMatchesSegments(
   if (expectedSec - decodedSec > toleranceSec) {
     throw new Error(
       `This chapter's saved audio could not be read back in full (about ${Math.round(decodedSec)} s of ` +
-        `${Math.round(expectedSec)} s), so it cannot be spliced. Generate the chapter again, then retry.`,
+        `${Math.round(expectedSec)} s). Generate the chapter again, then retry.`,
     );
   }
 }

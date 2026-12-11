@@ -343,10 +343,14 @@ describe('assertDecodedBaseMatchesSegments (#5593)', () => {
 
   it('refuses a 3 s decode of a 227 s chapter with a path-free sentence', () => {
     expect(check(3, 227)).toThrow(
-      "This chapter's saved audio could not be read back in full (about 3 s of 227 s), " +
-        'so it cannot be spliced. Generate the chapter again, then retry.',
+      "This chapter's saved audio could not be read back in full (about 3 s of 227 s). " +
+        'Generate the chapter again, then retry.',
     );
     expect(check(3, 227)).not.toThrow(/[\\/]/);
+  });
+
+  it('does not name an operation, so the read-only audio-QA scan can share it', () => {
+    expect(check(3, 227)).not.toThrow(/splic/i);
   });
 
   it('passes a decode 5 s LONGER than expected (only short is refused)', () => {

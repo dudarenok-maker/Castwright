@@ -1801,6 +1801,7 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — short decoded 
     const failed = events.find((e) => e.type === 'chapter_failed');
     expect(failed, `expected chapter_failed, got ${res.text}`).toBeTruthy();
     expect(failed!.errorReason).toContain('Generate the chapter again');
+    expect(failed!.errorReason).toContain('could not be read back in full (about 3 s of');
     /* The refusal advises regenerating, so it must not kill a running render first. */
     expect(abortMock).not.toHaveBeenCalled();
     expect(events.some((e) => e.type === 'splice_complete')).toBe(false);

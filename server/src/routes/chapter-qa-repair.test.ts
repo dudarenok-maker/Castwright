@@ -636,7 +636,8 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     });
   });
 
-  it('#5593 — a decoded base shorter than its segments fails before any re-record and leaves the take byte-identical', async () => {
+  /* dryRun true is the route's default (read-only scan), so its refusal is the one most users see. */
+  it.each([false, true])('#5593 — a decoded base shorter than its segments fails before any re-record and leaves the take byte-identical (dryRun %s)', async (dryRun) => {
     synthesiseChapterMock.mockReset();
     synthesiseChapterMock.mockImplementation(async () => ({ pcm: tone(0.5, 12000), sampleRate: SR }));
     const mp3 = await import('../tts/mp3.js');
@@ -657,12 +658,13 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
 
     const res = await request(app)
       .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
-      .send({ dryRun: false, modelKey: 'kokoro-v1' });
+      .send({ dryRun, modelKey: 'kokoro-v1' });
 
     const events = parseSse(res.text);
     const failed = events.find((e) => e.type === 'chapter_failed');
     expect(failed, `expected chapter_failed, got ${res.text}`).toBeTruthy();
     expect(failed!.errorReason).toContain('Generate the chapter again');
+    expect(failed!.errorReason).not.toMatch(/splic/i);
     expect(synthesiseChapterMock).not.toHaveBeenCalled();
     expect(readFileSync(audioPath).equals(audioBefore)).toBe(true);
     expect(readFileSync(segPath).equals(segBefore)).toBe(true);
