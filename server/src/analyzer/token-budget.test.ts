@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { charsPerTokenForText, cloudBodyCharBudget, resolveMaxInputTokensPerRequest } from './token-budget.js';
+import {
+  charsPerTokenForText,
+  cloudBodyCharBudget,
+  resolveMaxInputTokensPerRequest,
+  outputAwareBodyCharCap,
+  OUTPUT_AWARE_FIXED_PROMPT_TOKENS,
+} from './token-budget.js';
 
 describe('charsPerTokenForText', () => {
   it('returns ~4 for all-Latin text', () => {
@@ -43,5 +49,43 @@ describe('cloudBodyCharBudget', () => {
 describe('resolveMaxInputTokensPerRequest', () => {
   it('defaults to 12000', () => {
     expect(resolveMaxInputTokensPerRequest()).toBe(12000);
+  });
+});
+
+describe('outputAwareBodyCharCap (#5625)', () => {
+  it('(a) returns 6192 for a 16384 window', () => {
+    expect(outputAwareBodyCharCap(16384)).toBe(6192);
+  });
+  it('(b) returns 2096 for an 8192 window', () => {
+    expect(outputAwareBodyCharCap(8192)).toBe(2096);
+  });
+  it('(c) has no cap at or above 32768 (the ceiling is exclusive)', () => {
+    expect(outputAwareBodyCharCap(32768)).toBeUndefined();
+    expect(outputAwareBodyCharCap(65536)).toBeUndefined();
+    expect(typeof outputAwareBodyCharCap(32767)).toBe('number');
+  });
+  it('(d) returns exactly the 1000-char floor for a tiny or invalid context', () => {
+    for (const n of [2048, 0, -5, NaN]) expect(outputAwareBodyCharCap(n)).toBe(1000);
+  });
+  it('(e) is monotonic non-decreasing across 4096..32767', () => {
+    let prev = outputAwareBodyCharCap(4096) as number;
+    for (let n = 4097; n <= 32767; n++) {
+      const cur = outputAwareBodyCharCap(n) as number;
+      expect(cur).toBeGreaterThanOrEqual(prev);
+      prev = cur;
+    }
+  });
+  it('(f) keeps prompt + body + 3x output inside the window; the old 9000-char stage-2 budget did not', () => {
+    const window = 16384;
+    const cap = outputAwareBodyCharCap(window) as number;
+    const total = (bodyChars: number) => {
+      const bodyTokens = bodyChars / 2;
+      // 3 is the owner's decided output:body ratio, pinned here independently of the constant under test.
+      return OUTPUT_AWARE_FIXED_PROMPT_TOKENS + bodyTokens + 3 * bodyTokens;
+    };
+    expect(total(cap)).toBeLessThanOrEqual(window);
+    // A117 row: a 6131-token prompt + 10253 output tokens filled the whole 16384 window at the old 9000-char budget.
+    expect(6131 + 10253).toBeGreaterThanOrEqual(window);
+    expect(total(9000)).toBeGreaterThan(window);
   });
 });
