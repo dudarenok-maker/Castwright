@@ -2,7 +2,8 @@
    into units the model attributes by position. Pure: no I/O, no model calls, no
    config reads. */
 
-import type { SentenceOutput, Stage1Output } from '../handoff/schemas.js';
+import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
+import type { SentenceOutput, Stage1Output, Stage2UnitsOutput } from '../handoff/schemas.js';
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
 import { locateSentenceRanges } from './dialogue-structure/aligner.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
@@ -335,4 +336,184 @@ export function mapFullSpeakersOntoUnits(
     return [...counts].sort((x, y) => y[1] - x[1])[0]?.[0].characterId;
   });
   return { speakers, mixedUnits };
+}
+
+export type UnitsRejectReason =
+  | 'length-mismatch'
+  | 'empty-speaker'
+  | 'split-not-found'
+  | 'split-ambiguous'
+  | 'shifted'
+  | 'echo-mismatch';
+
+export type EchoCounts = { own: number; neighbour: number; stray: number };
+
+export type UnitsRehydrateResult =
+  | {
+      ok: true;
+      sentences: SentenceOutput[];
+      splits: number;
+      serverStampedEmotions: number;
+      evRun: ShiftRun;
+      echo: EchoCounts;
+    }
+  | {
+      ok: false;
+      reason: UnitsRejectReason;
+      detail: string;
+      /* Both null only when the length is wrong (U1). */
+      evRun: ShiftRun | null;
+      echo: EchoCounts | null;
+    };
+
+/* The model writes `c` only below the UI's low-confidence line. */
+const DEFAULT_CONFIDENCE = 0.9;
+const TRAILING_TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*$`, 'i');
+
+/** Whether the character at `at` opens what follows it. A straight quote or a
+    dash does so only when it does not hang off the text before it: `"Go,"then`
+    keeps its closing quote. */
+function opensText(body: string, at: number): boolean {
+  if ('“‘([{'.includes(body[at])) return true;
+  if (!`"'-–—`.includes(body[at])) return false;
+  return at === 0 || /\s/u.test(body[at - 1]) || opensText(body, at - 1);
+}
+
+/** Where a split's second part begins: its first matched word, moved left over
+    the parser tags and opening marks directly before it, never past `floor`. */
+function splitCut(body: string, wordAt: number, floor: number): number {
+  let at = wordAt;
+  for (;;) {
+    const tag = TRAILING_TAG_RE.exec(body.slice(floor, at));
+    if (tag) at = floor + tag.index;
+    else if (at > floor && opensText(body, at - 1)) at -= 1;
+    else return at;
+  }
+}
+
+const wordKey = (word: string): string => word.replaceAll('’', "'");
+
+/** U3: the raw offset at which `start` splits `unit`, found on word tokens
+    inside that unit only, or the reason it cannot. */
+function locateSplit(
+  body: string,
+  unit: Stage2Unit,
+  start: string,
+): number | 'split-not-found' | 'split-ambiguous' {
+  const { text, kept } = cutTagsWithMap(body.slice(unit.start, unit.end));
+  const tokens = [...text.matchAll(WORD_TOKEN_RE)];
+  const wanted = (cutTags(start).match(WORD_TOKEN_RE) ?? []).map(wordKey);
+  if (!wanted.length) return 'split-not-found';
+  const found = tokens.flatMap((_, i) =>
+    wanted.every((word, k) => wordKey(tokens[i + k]?.[0] ?? '') === word) ? [i] : [],
+  );
+  if (found.length > 1) return 'split-ambiguous';
+  /* No match, or one at the unit's first word, leaves no first part. */
+  if (!found[0]) return 'split-not-found';
+  return splitCut(body, unit.start + kept[tokens[found[0]].index], unit.start);
+}
+
+/** Rebuild full sentences from a units reply and the body its units were cut
+    from; entry k answers `units[k]`. The reply is accepted whole or rejected
+    whole (rules U1 to U5). */
+export function rehydrateUnitsStage2(
+  body: string,
+  chapterId: number,
+  units: Stage2Unit[],
+  reply: Stage2UnitsOutput,
+): UnitsRehydrateResult {
+  const entries = reply.u;
+  if (entries.length !== units.length) {
+    return {
+      ok: false,
+      reason: 'length-mismatch',
+      detail: `${entries.length} entries for ${units.length} units`,
+      evRun: null,
+      echo: null,
+    };
+  }
+
+  const classes = classifyEchoes(
+    body,
+    units,
+    entries.map(([w]) => w),
+  );
+  const echo: EchoCounts = { own: 0, neighbour: 0, stray: 0 };
+  for (const kind of classes) echo[kind]++;
+  const evRun = findShiftRuns(
+    units.map((u) => u.evidence),
+    entries.map(([, who]) => who),
+    EV_RUN_LENGTH,
+  );
+  const reject = (reason: UnitsRejectReason, detail: string): UnitsRehydrateResult => ({
+    ok: false,
+    reason,
+    detail,
+    evRun,
+    echo,
+  });
+
+  const blank = entries.findIndex(
+    ([, who, extras]) => !who.trim() || (extras?.split && !extras.split.who.trim()),
+  );
+  if (blank !== -1) return reject('empty-speaker', `unit ${units[blank].id}`);
+
+  const cuts: Array<number | undefined> = [];
+  for (const [i, [, , extras]] of entries.entries()) {
+    if (!extras?.split) continue;
+    const cut = locateSplit(body, units[i], extras.split.start);
+    if (typeof cut !== 'number') {
+      return reject(cut, `unit ${units[i].id} ${JSON.stringify(extras.split.start)}`);
+    }
+    cuts[i] = cut;
+  }
+
+  const pair = classes.findIndex((c, i) => c === 'neighbour' && classes[i + 1] === 'neighbour');
+  if (pair !== -1) {
+    return reject('shifted', `echo: units ${units[pair].id} and ${units[pair + 1].id}`);
+  }
+  const wrong = echo.neighbour + echo.stray;
+  const limit = echoStrayLimit(units.length);
+  if (wrong > limit) {
+    return reject('echo-mismatch', `${wrong} echoes are not their unit's, limit ${limit}`);
+  }
+  if (evRun.shifted) {
+    return reject('shifted', `evidence: offset ${evRun.offset} from unit ${evRun.atUnit}`);
+  }
+
+  const sentences: SentenceOutput[] = [];
+  let serverStampedEmotions = 0;
+  const add = (
+    from: number,
+    to: number,
+    characterId: string,
+    given: { e?: SentenceOutput['emotion']; c?: number } = {},
+  ): void => {
+    const slice = body.slice(from, to);
+    const { emotion } = extractInlineEmotion(slice, given.e);
+    if (emotion && !given.e) serverStampedEmotions++;
+    /* Each tag goes AND its trailing space, so `"[excited] Run` reads `"Run`. */
+    const { text } = extractInlineEmotion(cutTags(slice));
+    sentences.push({
+      id: sentences.length + 1,
+      chapterId,
+      characterId,
+      text,
+      confidence: given.c ?? DEFAULT_CONFIDENCE,
+      ...(emotion ? { emotion } : {}),
+    });
+  };
+  for (const [i, [, who, extras]] of entries.entries()) {
+    const cut = cuts[i];
+    add(units[i].start, cut ?? units[i].end, who, extras);
+    if (cut !== undefined) add(cut, units[i].end, extras!.split!.who, extras!.split);
+  }
+  return {
+    ok: true,
+    sentences,
+    splits: sentences.length - units.length,
+    serverStampedEmotions,
+    evRun,
+    echo,
+  };
 }
