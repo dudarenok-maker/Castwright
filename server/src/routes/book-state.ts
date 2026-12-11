@@ -92,6 +92,7 @@ import {
   withBookPathClaim,
 } from '../workspace/book-op-lock.js';
 import { forgetRepairedBook } from '../workspace/repaired-book-gate.js';
+import { forgetBookExports } from './export.js';
 import {
   manuscriptFingerprint,
   sameFingerprint,
@@ -2724,6 +2725,8 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
     /* #3713: a gated book that is deleted takes its gate entry with it (a fresh import minted with the
        same id must not inherit the refusal). */
     if (outcome.removed === 'removed') await forgetRepairedBook(req.params.bookId);
+    /* #5511: its in-memory export rows go with it; a book re-created under this id must not list them. */
+    if (outcome.removed === 'removed') forgetBookExports(req.params.bookId);
     await pruneQueue();
     if (outcome.partly) {
       const refusal = bookOpRefusal(outcome.partly, 'delete')!;

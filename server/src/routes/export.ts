@@ -1189,6 +1189,14 @@ async function runExportJob(
   }
 }
 
+/** A deleted book's exports leave the table with it: a bookId is a slug of
+    author/series/title, so a book re-created under the same id would otherwise
+    list the old book's exports (#5511). In-memory only, so no lock; the caller
+    (DELETE) already knows no export job is registered for the book. */
+export function forgetBookExports(bookId: string): void {
+  for (const [key, job] of jobs) if (job.bookId === bookId) jobs.delete(key);
+}
+
 /** Test-only: drop the in-memory job table. Does NOT wait for any job
     still in flight — a caller that's about to delete the workspace those
     jobs read/write must call _awaitInFlightExportJobs() first (this
