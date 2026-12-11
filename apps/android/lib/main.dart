@@ -215,20 +215,15 @@ class _HomePageState extends State<HomePage> {
     _deepLinkSub = stream.listen(_handleDeepLink, onError: (_) {});
   }
 
-  Uri? _lastHandledLink;
-
   void _handleDeepLink(Uri uri) {
-    // uriLinkStream can also surface the cold-start link getInitialLink already
-    // yielded — de-dupe so the repeat does not refill (and clear the error of)
-    // the screen that URI already opened. _pairingOpen is what stops stacking.
-    if (uri == _lastHandledLink) return;
+    // A repeat of a link the open screen already holds is dropped by the screen
+    // itself (it compares the form); _pairingOpen is what stops stacking.
     final PairingQr qr;
     try {
       qr = PairingQr.parse(uri.toString());
     } on FormatException {
       return; // not a pairing link — ignore
     }
-    _lastHandledLink = uri;
     _openPairing(initialQr: qr);
   }
 
@@ -366,9 +361,6 @@ class _HomePageState extends State<HomePage> {
       }
     } finally {
       _pairingOpen = false;
-      // The cold-start de-dupe only matters while that link's screen is open;
-      // a later scan of the same QR must fill the next screen.
-      _lastHandledLink = null;
     }
   }
 

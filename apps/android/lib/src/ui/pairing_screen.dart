@@ -69,12 +69,22 @@ class _PairingScreenState extends State<PairingScreen> {
   void _onIncomingQr() {
     final qr = widget.incomingQr?.value;
     if (qr == null) return;
+    // The same link re-delivered (getInitialLink then uriLinkStream can both
+    // surface one launch URI) is a no-op only while the form still holds it;
+    // after a scan or an edit moved the form off it, it applies again. Mid-
+    // flight the form is what is in flight, so the same test covers that.
+    if (_formHolds(qr)) return;
     if (_busy) {
       _heldQr = qr;
       return;
     }
     setState(() => _applyLink(qr));
   }
+
+  bool _formHolds(PairingQr qr) =>
+      _host.text.trim() == qr.hostPort &&
+      _code.text.trim() == qr.code &&
+      _fpTag.text.trim() == qr.fpTag;
 
   @override
   void dispose() {

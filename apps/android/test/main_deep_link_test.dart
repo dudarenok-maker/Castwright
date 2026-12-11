@@ -345,6 +345,77 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+      'backing out mid-flight, then a non-PEM answer, throws nothing',
+      (tester) async {
+    final ca = Completer<String>();
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    await tester.pumpWidget(AudiobookCompanionApp(
+        store: _NoopStore(),
+        service: PairingService(fetchCa: (_) => ca.future),
+        deepLinks: links.stream));
+    await tester.pumpAndSettle();
+
+    links.add(Uri.parse(_linkA));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pair'));
+    await tester.pump();
+    tester.state<NavigatorState>(find.byType(Navigator)).pop(); // system back
+    await tester.pumpAndSettle();
+
+    // Whatever answers on that port is not the server: _verifyTag's pemToDer
+    // throws a FormatException after the await, the other arm of _pair.
+    ca.complete('<html><body>Router login</body></html>');
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a repeat of the link after a scan replaced it is applied',
+      (tester) async {
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    await tester.pumpWidget(AudiobookCompanionApp(
+        store: _NoopStore(), service: PairingService(), deepLinks: links.stream));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Pair a device'));
+    await tester.pumpAndSettle();
+    links.add(Uri.parse(_linkA));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('scan-qr')));
+    tester.state<NavigatorState>(find.byType(Navigator)).pop(const PairingQr(
+        hostPort: '192.168.1.9:8443', code: 'ZZZZZZZZ', fpTag: '1CR5AYMZRKMGWCTR'));
+    await tester.pumpAndSettle();
+
+    links.add(Uri.parse(_linkA)); // the camera app scans A again
+    await tester.pumpAndSettle();
+
+    expect(_fieldText(tester, 'field-host'), '192.168.1.5:8443');
+    expect(_fieldText(tester, 'field-code'), 'K7QF3M2P');
+    expect(find.byKey(const Key('pair-host-banner')), findsOneWidget);
+  });
+
+  testWidgets('a repeat of the link after the user edited the form is applied',
+      (tester) async {
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    await tester.pumpWidget(AudiobookCompanionApp(
+        store: _NoopStore(), service: PairingService(), deepLinks: links.stream));
+    await tester.pumpAndSettle();
+
+    links.add(Uri.parse(_linkA));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('field-code')), 'XXXXXXXX');
+    await tester.pump();
+
+    links.add(Uri.parse(_linkA));
+    await tester.pumpAndSettle();
+
+    expect(_fieldText(tester, 'field-code'), 'K7QF3M2P');
+  });
+
   testWidgets('a link clears an error left on the pairing screen',
       (tester) async {
     final links = StreamController<Uri>();
