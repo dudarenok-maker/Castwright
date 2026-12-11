@@ -78,8 +78,11 @@ owner: null
   five.
 - **Extractor version pin (#4217).** A book whose `state.json` has no
   `manuscriptExtractorVersion` is re-read implicitly (hydrate, title refresh,
-  restructure, samples) with version 1, byte for byte. New books, and an
-  explicit re-parse or manuscript replace, get version 2 and the stamp: named
+  restructure, samples) with version 1, byte for byte, and a book stamped 2
+  with version 2. New books, and an explicit re-parse or manuscript replace,
+  get the current version (3 since #5563/#5564, which changes HTML emphasis
+  tagging and quote pairing, pinned by
+  `parsers/extractor-version-3.parity.test.ts`) and the stamp. Version 2: named
   closers break. Pinned by `parsers/extractor-version.parity.test.ts`,
   `store/manuscripts.extractor-pin.test.ts` and
   `routes/book-state.extractor-pin.test.ts`.

@@ -1,7 +1,12 @@
 // Pairs with docs/features/archive/02-upload-paste-or-file.md (plain text + Markdown layer).
 
 import { describe, expect, it } from 'vitest';
-import { parseText, parseFilenameMetadata, parseSeriesFromTitle } from './text.js';
+import { parseText as parseTextAt, parseFilenameMetadata, parseSeriesFromTitle } from './text.js';
+import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
+
+/* parseText takes the book's extractor version (#5564); these cases run at the current one. */
+const parseText = (text: string, opts: { fileName?: string; format: 'markdown' | 'plaintext' }) =>
+  parseTextAt(text, { ...opts, extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION });
 
 describe('parseFilenameMetadata', () => {
   it('extracts author / series / position / title from the conventional pattern', () => {
