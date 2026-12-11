@@ -554,3 +554,30 @@ describe('parseEpub — XML-entity hrefs in the raw-zip reader (#4217)', () => {
     expect(v2.chapters.map((c) => c.title)).toEqual(['Opening', 'Closing']);
   });
 });
+
+/* #5512 — an empty spacer block after a decorative first letter must not split the word at version 3. */
+describe('parseEpub — empty spacer blocks by extractorVersion (#5512)', () => {
+  const chapter =
+    '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>' +
+    '<p class="calibre_25"><div class="calibre6"><span class="calibre_27">T</span><div class="calibre_5"></div>he fat Reverend Mother stood.</div></p>' +
+    '<div class="paragraph">Second paragraph.</div>' +
+    '</body></html>';
+
+  it('joins the word at version 3 and keeps the real paragraph break', async () => {
+    const out = await parseEpub(await buildEpub([chapter]), {
+      fileName: 'spacer.epub',
+      extractorVersion: 3,
+    });
+    expect(out.chapters[0].body).toBe('The fat Reverend Mother stood.\n\nSecond paragraph.');
+  });
+
+  it('keeps the version-2 split', async () => {
+    const out = await parseEpub(await buildEpub([chapter]), {
+      fileName: 'spacer.epub',
+      extractorVersion: 2,
+    });
+    expect(out.chapters[0].body).toBe(
+      'T\n\nhe fat Reverend Mother stood.\n\nSecond paragraph.',
+    );
+  });
+});
