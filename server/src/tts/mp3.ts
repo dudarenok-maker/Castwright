@@ -6,11 +6,12 @@
 
    Format dispatch (plan 72): the `format` discriminator selects MP3
    (LAME, default), AAC/M4A (libfdk_aac or native AAC) or Opus (libopus).
-   The AAC/Opus builders stream to stdout (`pipe:1`); the MP3 builder writes
-   to a seekable temp file instead so libmp3lame can seek back and stamp the
-   Xing/Info VBR header (plan 109 — a non-seekable pipe drops it and players
-   then estimate, and badly inflate, the duration). `encodePcmToAudio` reads
-   the temp file back so all three formats return a Buffer to the caller.
+   The Opus builder streams to stdout (`pipe:1`); the MP3 and AAC builders
+   write to a seekable temp file instead, so libmp3lame can seek back and stamp
+   the Xing/Info VBR header (plan 109 — a non-seekable pipe drops it and players
+   then estimate, and badly inflate, the duration) and the mp4 muxer can write
+   its box sizes (#5593). `encodePcmToAudio` reads the temp file back so all
+   three formats return a Buffer to the caller.
 
    ffmpeg is a hard runtime dep; scripts/start-app.ps1 preflights it. We do
    NOT mock the encoder boundary in tests — the integration suite spawns the
@@ -123,12 +124,11 @@ interface FfmpegBuildOpts {
   /** When set, injects `-af <loudnormFilter>` between input + codec args
    *  so EBU R128 normalisation runs across any codec branch. Plan 71. */
   loudnormFilter?: string | null;
-  /** When set, the MP3 builder writes the encode to this seekable file path
-   *  instead of `pipe:1`. Required for libmp3lame to seek back and write the
-   *  Xing/Info VBR header — a non-seekable pipe drops it, leaving players to
-   *  estimate (and wildly inflate) the duration. Plan 109. AAC/Opus paths
-   *  ignore this and keep streaming to stdout (they carry reliable duration
-   *  metadata without a seek-back). */
+  /** When set, the MP3 and AAC builders write the encode to this seekable file
+   *  path instead of `pipe:1`. libmp3lame seeks back to write the Xing/Info VBR
+   *  header (a pipe drops it, leaving players to estimate, and wildly inflate,
+   *  the duration — plan 109), and the mp4 muxer seeks back to write box sizes
+   *  (#5593). The Opus path ignores this and streams to stdout. */
   outputPath?: string;
 }
 
@@ -188,13 +188,14 @@ function buildMp3FfmpegArgs(opts: FfmpegBuildOpts): string[] {
  *  mode 4 ≈ 128 kbps) when available, else falls back to the native AAC
  *  encoder at constant 128 kbps.
  *
- *  M4A output cannot stream to stdout directly — the mp4 / ipod muxers
- *  need a seekable output to write the moov atom in-place. We work around
- *  this by writing a fragmented MP4 stream (`-movflags
- *  +empty_moov+frag_keyframe`) which IS pipe-friendly, then `+faststart`
- *  (folded into the same `-movflags` arg) re-ranges the box order so the
- *  file is streaming-playable. Container is `.m4a` (mp4 audio) via the
- *  `ipod` muxer. */
+ *  Writes to `opts.outputPath`, a seekable temp file, NOT to `pipe:1`
+ *  (#5593). The mp4 muxer fills in box sizes by seeking back. An audio-only
+ *  stream has no video keyframes, so the fragmented-MP4 flags we used to pipe
+ *  with never split it: the whole chapter became one fragment whose header
+ *  outgrew the write buffer, and on a pipe its size stayed 0. Chapters past a
+ *  couple of minutes came out undecodable. `+faststart` moves the `moov` atom
+ *  to the front, so the file stays streaming-playable and decodes from a pipe.
+ *  Container is `.m4a` (mp4 audio) via the `mp4` muxer. */
 function buildAacFfmpegArgs(opts: FfmpegBuildOpts): string[] {
   const useFdk = hasLibFdkAac();
   return [
@@ -214,17 +215,11 @@ function buildAacFfmpegArgs(opts: FfmpegBuildOpts): string[] {
     '-ar',
     String(opts.sampleRate),
     ...(useFdk ? ['-c:a', 'libfdk_aac', '-vbr', '4'] : ['-c:a', 'aac', '-b:a', '128k']),
-    /* Fragmented mp4 so the muxer can stream to stdout: `empty_moov`
-       skips the seek-back-and-write-moov dance; `frag_keyframe` starts a
-       new fragment at every keyframe (audio-only streams have every
-       frame as a keyframe, so this approximates per-frame fragments).
-       `+faststart` is a no-op on fragmented MP4 but kept defensively in
-       case ffmpeg falls back to a non-fragmented path. */
     '-movflags',
-    '+empty_moov+frag_keyframe+faststart',
+    '+faststart',
     '-f',
     'mp4',
-    'pipe:1',
+    opts.outputPath ?? 'pipe:1',
   ];
 }
 
@@ -331,24 +326,23 @@ export async function encodePcmToAudio(
     }
   }
 
-  /* MP3 must encode to a seekable file so libmp3lame can write the Xing VBR
-     header (see buildMp3FfmpegArgs). A unique temp path per call — pid+ts
-     alone can collide when concurrent multi-book generation encodes
-     simultaneously, so a random suffix guarantees uniqueness. AAC/Opus stay
-     on `pipe:1`. Plan 109. */
-  const mp3OutPath =
-    format === 'mp3'
-      ? join(
+  /* MP3 and M4A must encode to a seekable file (see their arg builders). A
+     unique temp path per call — pid+ts alone can collide when concurrent
+     multi-book generation encodes simultaneously, so a random suffix
+     guarantees uniqueness. Opus stays on `pipe:1`. Plan 109, #5593. */
+  const outPath =
+    format === 'opus'
+      ? null
+      : join(
           tmpdir(),
-          `audiobook-encode-${process.pid}-${Date.now()}-${randomUUID().slice(0, 8)}.${format}`,
-        )
-      : null;
+          `audiobook-encode-${process.pid}-${Date.now()}-${randomUUID().slice(0, 8)}.${audioExtForFormat(format)}`,
+        );
 
   const builderOpts: FfmpegBuildOpts = {
     sampleRate,
     quality,
     loudnormFilter,
-    ...(mp3OutPath ? { outputPath: mp3OutPath } : {}),
+    ...(outPath ? { outputPath: outPath } : {}),
   };
 
   let args: string[];
@@ -411,20 +405,20 @@ export async function encodePcmToAudio(
   } catch (err) {
     /* On encode failure (spawn error / non-zero exit) clean up any partial
        temp file ffmpeg may have left behind before rethrowing. Plan 109. */
-    if (mp3OutPath) await unlink(mp3OutPath).catch(() => {});
+    if (outPath) await unlink(outPath).catch(() => {});
     throw err;
   }
 
-  /* MP3 was written to a seekable temp file (so the Xing header landed);
-     read it back into the Buffer this function contracts to return, then
-     remove the temp. AAC/Opus stream to stdout as before. Plan 109. */
+  /* MP3 and M4A were written to a seekable temp file; read it back into the
+     Buffer this function contracts to return, then remove the temp. Opus
+     streams to stdout. Plan 109, #5593. */
   let encoded: Buffer;
-  if (mp3OutPath) {
+  if (outPath) {
     try {
-      encoded = await readFile(mp3OutPath);
-      fixLameEncoderDelayInPlace(encoded);
+      encoded = await readFile(outPath);
+      if (format === 'mp3') fixLameEncoderDelayInPlace(encoded);
     } finally {
-      await unlink(mp3OutPath).catch(() => {});
+      await unlink(outPath).catch(() => {});
     }
   } else {
     encoded = encodeResult.encoded;
@@ -691,8 +685,11 @@ function trimStartPad(pcm: Buffer, head: Buffer, outRate: number): Buffer {
 
     Mirrors `encodePcmToAudio`'s subprocess handling (friendly spawn-failure
     hint, EPIPE-safe stdin, reject on non-zero exit). We feed the whole encoded
-    file on stdin; mp3/ogg and fragmented-mp4 (our AAC output) all probe fine
-    from a pipe for decode. */
+    file on stdin; mp3, ogg and our faststart M4A (`moov` at the front) probe
+    fine from a pipe. An MP4 with `moov` at the end needs a seekable input.
+    M4A written before #5593 can be damaged in itself (zero box sizes), and
+    this decode then returns little or nothing with exit 0, so a caller that
+    edits by byte offset must check the decoded length. */
 export async function decodeAudioToPcm(input: Buffer, sampleRate: number): Promise<Buffer> {
   const args = [
     '-loglevel',

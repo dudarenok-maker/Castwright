@@ -183,12 +183,25 @@ describe('encodePcmToAudio spawn args', () => {
       expect(args[xingIdx + 1]).toBe('1');
     });
 
-    it.each(['aac-m4a', 'opus'] as const)('keeps %s streaming to pipe:1', async (format) => {
+    it('keeps opus streaming to pipe:1', async () => {
       const { encodePcmToAudio } = await import('./mp3.js');
-      await encodePcmToAudio(Buffer.alloc(2), 24_000, { format, quality: 2 });
+      await encodePcmToAudio(Buffer.alloc(2), 24_000, { format: 'opus', quality: 2 });
 
       const args = spawnMock.mock.calls[0][1] as string[];
       expect(args[args.length - 1]).toBe('pipe:1');
+      expect(args).not.toContain('-write_xing');
+    });
+
+    /* #5593 — on a pipe the mp4 muxer cannot seek back to write box sizes. */
+    it('writes aac-m4a to a seekable temp file, unfragmented, with faststart', async () => {
+      const { encodePcmToAudio } = await import('./mp3.js');
+      await encodePcmToAudio(Buffer.alloc(2), 24_000, { format: 'aac-m4a', quality: 2 });
+
+      const args = spawnMock.mock.calls[0][1] as string[];
+      const outTarget = args[args.length - 1];
+      expect(outTarget).toContain('audiobook-encode-');
+      expect(outTarget.endsWith('.m4a')).toBe(true);
+      expect(args[args.indexOf('-movflags') + 1]).toBe('+faststart');
       expect(args).not.toContain('-write_xing');
     });
   });

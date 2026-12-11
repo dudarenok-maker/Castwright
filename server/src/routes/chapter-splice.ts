@@ -99,6 +99,10 @@ const GAIN_DB_MAX = 24;
 
 const SPLICE_DISPLACED_ERROR = 'Splice was displaced by another job for this chapter.';
 
+/** How far the decoded take may fall short of the last segment's end before the
+    splice treats the audio as damaged (#5593). */
+const DECODE_SHORTFALL_TOLERANCE_SEC = 0.5;
+
 interface SpliceRequestBody {
   mode?: unknown;
   characterId?: unknown;
@@ -375,6 +379,18 @@ chapterSpliceRouter.post(
 
       const sampleRate = segFile.sampleRate;
       const decodedPcm = await decodeAudioToPcm(baseRead.audio, sampleRate);
+      /* #5593 -- every cut below is a byte offset into this PCM, clamped to its
+         length. A short decode would collapse the kept segments to nothing and
+         commit the replacement run as the whole chapter. */
+      const decodedSec = pcmDurationSec(decodedPcm.length, sampleRate);
+      const lastEndSec = segFile.segments[segFile.segments.length - 1].endSec;
+      if (decodedSec < lastEndSec - DECODE_SHORTFALL_TOLERANCE_SEC) {
+        throw new Error(
+          `the chapter's audio decoded to ${decodedSec.toFixed(1)} s but its segments run to ` +
+            `${lastEndSec.toFixed(1)} s. The audio file looks damaged, so nothing was changed. ` +
+            'Regenerate the chapter, then try again.',
+        );
+      }
 
       let replacements: SegmentReplacement[];
       let defaultEngine: TtsEngine = engineForModelKey(finalizeModelKey);

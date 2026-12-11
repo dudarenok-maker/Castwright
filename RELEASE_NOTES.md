@@ -6,10 +6,12 @@
 - **One stray quotation mark no longer throws off the rest of a chapter's dialogue.** Quote pairing starts fresh at each paragraph, and a quote that wraps onto the next line still reads as one quote.
 - **Dragging the progress bar in the Android app stays on the chapter you can see.** While another book was playing, a drag on the book you were looking at could move it to a chapter you weren't looking at and un-finish it. It no longer does either: if the book has already moved on, the rest of that drag is ignored.
 - **Your place in a streamed book now follows you to your other devices.** A book you only streamed on your phone never told Castwright where you stopped; now it does.
+- **Fixing a voice on an M4A book no longer shortens the chapter.** Longer M4A chapters were being saved damaged, so a fix could leave only the re-recorded lines. New M4A chapters are saved intact.
 
 **Upgrading**
 
 - A book you imported before this update keeps its current text, so its cast, audio and chapter edits stay lined up. The two text fixes apply to books you import from now on. To get them for an existing book, use Re-parse manuscript (this clears its cast and audio, as it always has) or import the file again.
+- If a book saves its audio as M4A, make its chapters again after updating. Chapters longer than a couple of minutes that were made before this update may be damaged, and Castwright will not fix a voice on a damaged chapter.
 
 # Castwright 1.16.0
 
