@@ -166,7 +166,7 @@ describe('encodePcmToAudio spawn args', () => {
      non-seekable `pipe:1`) so libmp3lame can seek back and write the Xing VBR
      header. Without it, players estimate duration from a sampled bitrate and
      inflate it ~7x. We assert the output target is a temp file path and that
-     `-write_xing 1` is present; AAC/Opus keep streaming to stdout. */
+     `-write_xing 1` is present; Opus keeps streaming to stdout. */
   describe('mp3 output target', () => {
     it('writes mp3 to a seekable temp file, not pipe:1, with -write_xing 1', async () => {
       const { encodePcmToAudio } = await import('./mp3.js');

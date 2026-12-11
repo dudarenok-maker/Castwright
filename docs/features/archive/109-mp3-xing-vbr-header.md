@@ -42,7 +42,7 @@ This affected **every MP3 the tool had ever produced** (verified across multiple
 
 ### Automated coverage
 
-- Vitest server (`server/src/tts/mp3-spawn-args.test.ts`) — MP3 output target is a temp file (not `pipe:1`) with `-write_xing 1`; AAC/Opus keep `pipe:1`; loudnorm `-ar` window intact. Adds a `node:fs/promises` `readFile`/`unlink` mock so the read-back works under the faked spawn.
+- Vitest server (`server/src/tts/mp3-spawn-args.test.ts`) — MP3 output target is a temp file (not `pipe:1`) with `-write_xing 1`; Opus keeps `pipe:1` (AAC moved to a temp file in #5593); loudnorm `-ar` window intact. Adds a `node:fs/promises` `readFile`/`unlink` mock so the read-back works under the faked spawn.
 - Vitest server (`server/src/tts/mp3.test.ts`) — real-ffmpeg: a 3.0 s PCM encodes to an MP3 whose ffprobe `format=duration` is within 0.15 s of 3.0 (was ~21 s) and contains a Xing/Info header. Skips cleanly if ffprobe is absent.
 - Vitest unit (`src/components/mini-player.test.tsx`) — a server `durationSec: 634` survives an inflated `4578` `loadedmetadata` (total renders `10:34`, not `76:18`); falls back to the browser value when the server gave `0`.
 - `node:test` script (`scripts/tests/rexing-existing.test.mjs`) — `hasXingHeaderInBuffer` detects Xing/Info (incl. after an ID3v2 tag) and returns false otherwise; `iterMp3s` yields every `*.mp3` (incl. `.previous.mp3`), ignores sidecars + `.tmp-*`, tolerates a missing books root. Discovered by `npm run test:hooks`.
