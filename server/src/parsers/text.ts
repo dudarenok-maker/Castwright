@@ -278,9 +278,12 @@ function findSubtitle(
   return { text: candidate, consumedIndex: i };
 }
 
+/** `extractorVersion` is the book's (`version.ts`): from version 3 the quote
+    detectors restart pairing at each paragraph (#5564). Required, like every
+    parser layer's (#4217). */
 export function parseText(
   text: string,
-  opts: { fileName?: string; format: 'markdown' | 'plaintext' },
+  opts: { fileName?: string; format: 'markdown' | 'plaintext'; extractorVersion: number },
 ): ParsedManuscript {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   let title = '';
@@ -294,8 +297,10 @@ export function parseText(
   function flush() {
     const rawBody = buf.join('\n').trim();
     if (rawBody.length > 0) {
+      const v = opts.extractorVersion;
       const body = tagHesitantDialog(
-        tagExcitedDialog(tagShoutingDialog(tagMarkdownEmphasis(rawBody))),
+        tagExcitedDialog(tagShoutingDialog(tagMarkdownEmphasis(rawBody), v), v),
+        v,
       );
       const synthesized = !currentTitle || currentTitleSynthesized;
       chapters.push({
@@ -361,8 +366,10 @@ export function parseText(
 
   if (chapters.length === 0) {
     // No headings at all — treat the whole thing as one chapter.
+    const v = opts.extractorVersion;
     const body = tagHesitantDialog(
-      tagExcitedDialog(tagShoutingDialog(tagMarkdownEmphasis(text.trim()))),
+      tagExcitedDialog(tagShoutingDialog(tagMarkdownEmphasis(text.trim()), v), v),
+      v,
     );
     const fallbackTitle = title || opts.fileName;
     chapters.push({

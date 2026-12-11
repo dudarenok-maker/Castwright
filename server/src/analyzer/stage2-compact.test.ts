@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import { stage2CompactSchema, stage2Schema, type Stage2CompactOutput } from '../handoff/schemas.js';
 import { parseText } from '../parsers/text.js';
+import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 import { countSentencesHeuristic } from './sentence-progress.js';
 import { rehydrateCompactStage2, toCompact } from './stage2-compact.js';
 import { words } from './stage2-coverage.js';
@@ -15,6 +16,7 @@ const read = (relative: string) => readFileSync(new URL(relative, import.meta.ur
 
 const coalfallBody = parseText(read('../__fixtures__/the-coalfall-commission.md'), {
   format: 'markdown',
+  extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION,
 }).chapters.find((c) => c.title.startsWith('Chapter One'))!.body;
 
 const coalfallFull = stage2Schema.parse(
@@ -23,7 +25,8 @@ const coalfallFull = stage2Schema.parse(
 
 const reply = (): Stage2CompactOutput => toCompact(coalfallFull, 4);
 
-const parsedBody = (text: string) => parseText(text, { format: 'plaintext' }).chapters[0].body;
+const parsedBody = (text: string) => parseText(text, { format: 'plaintext', extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION })
+    .chapters[0].body;
 
 const compactOf = (starts: string[], end: string): Stage2CompactOutput => ({
   segments: starts.map((start) => ({ who: 'narrator', start })),
