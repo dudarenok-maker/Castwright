@@ -10702,7 +10702,7 @@ def _log_batch_synth_failed(
     )
 
 
-def _cuda_vram_mb_per_device() ->dict[str, dict[str, float]]:
+def _cuda_vram_mb_per_device() -> dict[str, dict[str, float]]:
     """{"cuda:N": {"reserved_mb", "total_mb"}} for every CUDA-API-visible
     device — the multi-GPU-safe complement to `_cuda_vram_mb()` above.
 
