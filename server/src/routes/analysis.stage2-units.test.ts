@@ -3,16 +3,17 @@
    test-double analyzer. */
 
 import { readFileSync } from 'node:fs';
+import { readFile, rm } from 'node:fs/promises';
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import type { Analyzer, StageCall } from '../analyzer/index.js';
 import { stage1Schema, stage2Schema, type SentenceOutput, type Stage1Output } from '../handoff/schemas.js';
-import { stage2HandoffKey } from '../handoff/protocol.js';
+import { stage2HandoffKey, stage2UnitsHandoffKey, shadowRecordPath } from '../handoff/protocol.js';
 import { readPrompt } from '../config/prompts.js';
 import { configValue } from '../config/resolver.js';
 import { AnalyzerInvalidOutputError, AnalyzerTruncatedError } from '../analyzer/errors.js';
 import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
 import { cutTags, WORD_TOKEN_RE } from '../analyzer/stage2-compact.js';
-import { buildStage2Units, renderUnitLines } from '../analyzer/stage2-units.js';
+import { buildStage2Units, renderUnitLines, shadowRecordSchema } from '../analyzer/stage2-units.js';
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
 import { dedupeRosterByName, EMPTY_DEDUP_CONSTRAINTS } from '../analyzer/roster-dedup.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
@@ -152,6 +153,182 @@ function unitsDouble(units: UnitsFn = async (_m, _c, _p, call) => goodReply(call
   const analyzer: Analyzer = { ...baseDouble(full), runStage2ChapterUnits: numbered };
   return { analyzer, full, units: numbered };
 }
+
+describe('attributeChapterStage2 — output shape `shadow`', () => {
+  const unitsKey = stage2UnitsHandoffKey(1);
+  const recordFile = shadowRecordPath('m1', unitsKey);
+  const readRecord = async () => shadowRecordSchema.parse(JSON.parse(await readFile(recordFile, 'utf8')));
+  let log: MockInstance<typeof console.log>;
+
+  beforeEach(async () => {
+    vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'shadow');
+    log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await rm(recordFile, { force: true });
+  });
+  afterEach(() => rm(recordFile, { force: true }));
+
+  /* fullA = the paragraph sentences; fullB = narrator for everything but the first. */
+  function shadowDouble(
+    opts: {
+      units?: UnitsFn;
+      fullA?: (call: StageCall) => Promise<{ sentences: SentenceOutput[] }>;
+      fullB?: (call: StageCall) => Promise<{ sentences: SentenceOutput[] }>;
+    } = {},
+  ) {
+    const full = vi.fn<Analyzer['runStage2Chapter']>(async (_m, _c, _p, call) =>
+      call.stage2Control
+        ? (opts.fullB ?? (async (c) => ({ sentences: paragraphSentences(c.inputBody!) })))(call)
+        : (opts.fullA ?? (async (c) => ({ sentences: paragraphSentences(c.inputBody!) })))(call),
+    );
+    const numbered = vi.fn<UnitsFn>(opts.units ?? (async (_m, _c, _p, call) => goodReply(call.inputBody!)));
+    return { analyzer: { ...baseDouble(full), runStage2ChapterUnits: numbered } as Analyzer, full, units: numbered };
+  }
+
+  it('returns fullA even when the units reply is valid and different and fullB differs', async () => {
+    /* What the knob at `full` returns for the same fullA reply. */
+    vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'full');
+    const expected = await run(shadowDouble().analyzer);
+    vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'shadow');
+    const double = shadowDouble({
+      fullB: async () => ({
+        sentences: paragraphSentences(BODY).map((s) => ({ ...s, characterId: 'someone-else' })),
+      }),
+      units: async (_m, _c, _p, call) => ({
+        u: goodReply(call.inputBody!).u.map(([w]) => [w, 'someone-else'] as [string, string]),
+      }),
+    });
+    const result = await run(double.analyzer);
+
+    expect(result.sentences).toEqual(expected.sentences);
+    expect(double.units).toHaveBeenCalledTimes(1);
+    expect(double.full).toHaveBeenCalledTimes(2);
+  });
+
+  it('calls under the units key, today\'s key and the control flag, with identical full prompts', async () => {
+    vi.stubEnv('STAGE2_CHUNK_CHAR_BUDGET', '2500');
+    const double = shadowDouble();
+    await run(double.analyzer);
+
+    const [a, b] = [
+      double.full.mock.calls.filter(([, , , call]) => !call.stage2Control),
+      double.full.mock.calls.filter(([, , , call]) => call.stage2Control),
+    ];
+    expect(a.length).toBeGreaterThanOrEqual(2);
+    expect(b.map(([, , , call]) => call.stage2CallSeq)).toEqual(a.map(([, , , call]) => call.stage2CallSeq));
+    expect(a.map(([, , prompt]) => prompt)).toEqual(b.map(([, , prompt]) => prompt));
+    expect(a.every(([, , , call]) => !('stage2Control' in call))).toBe(true);
+    expect(double.units.mock.calls.map(([, , , call]) => call.stage2CallSeq)).toEqual(
+      a.map(([, , , call]) => call.stage2CallSeq),
+    );
+    for (const [, , , call] of double.units.mock.calls) expect(call).not.toHaveProperty('stage2Control');
+    for (const [, chapterId] of [...double.units.mock.calls, ...a, ...b]) expect(chapterId).toBe(1);
+  });
+
+  it('forwards chunks to the job from fullA only', async () => {
+    const onChunk = vi.fn();
+    const emit = (call: StageCall) =>
+      call.onChunk?.({ receivedBytes: 1, receivedText: 'x', sinceLastChunkMs: 0, elapsedMs: 0 });
+    const double = shadowDouble({
+      units: async (_m, _c, _p, call) => {
+        emit(call);
+        return goodReply(call.inputBody!);
+      },
+      fullA: async (call) => {
+        emit(call);
+        return { sentences: paragraphSentences(call.inputBody!) };
+      },
+      fullB: async (call) => {
+        emit(call);
+        return { sentences: paragraphSentences(call.inputBody!) };
+      },
+    });
+    await run(double.analyzer, CHAPTER, { stageCall: { language: 'en', onChunk } as StageCall });
+
+    expect(onChunk).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['the units call', 'units' as const],
+    ['fullB', 'fullB' as const],
+  ])('records an error thrown by %s and never fails the chapter', async (_name, which) => {
+    const boom = () => Promise.reject(new AnalyzerTruncatedError('ollama', 'length', 100));
+    const double = shadowDouble(
+      which === 'units' ? { units: boom as UnitsFn } : { fullB: boom },
+    );
+    const result = await run(double.analyzer);
+
+    expect(result.sentences.length).toBeGreaterThan(0);
+    expect(double.full).toHaveBeenCalledTimes(2);
+    const record = await readRecord();
+    if (which === 'units') {
+      expect(record.verdict).toBe('AnalyzerTruncatedError');
+      expect(record.unitsVsFullA).toBeNull();
+    } else {
+      expect(record.fullB).toMatchObject({ ok: false, errorClass: 'AnalyzerTruncatedError' });
+      expect(record.fullBVsFullA).toBeNull();
+    }
+  });
+
+  it('writes the record in a finally: fullA throws, the record says so and the error propagates', async () => {
+    const boom = new Error('boom');
+    const double = shadowDouble({ fullA: () => Promise.reject(boom) });
+
+    await expect(run(double.analyzer)).rejects.toBe(boom);
+    const record = await readRecord();
+    expect(record.fullA).toMatchObject({ ok: false, errorClass: 'Error' });
+    expect(record.verdict).toBe('accepted');
+  });
+
+  it('writes one record holding every field, and one summary line', async () => {
+    const usage = { usage: { inputTokens: 5 }, kind: 'ollama' as const, model: 'm' };
+    const double = shadowDouble({
+      units: async (_m, _c, _p, call) => {
+        call.onUsage?.(usage);
+        call.onUsage?.(usage);
+        return goodReply(call.inputBody!);
+      },
+      fullA: async (call) => {
+        call.onUsage?.(usage);
+        return { sentences: paragraphSentences(call.inputBody!) };
+      },
+    });
+    await run(double.analyzer);
+    const record = await readRecord();
+
+    expect(record.unitCount).toBe(UNITS.length);
+    expect(record.verdict).toBe('accepted');
+    expect(record.runnerRetry).toBe(true);
+    expect(record.fullA).toMatchObject({ ok: true, errorClass: null });
+    expect(record.fullB).toMatchObject({ ok: true, errorClass: null });
+    expect(record.unitsVsFullA).not.toBeNull();
+    expect(record.fullBVsFullA!.agreeingChars).toBe(record.fullBVsFullA!.comparedChars);
+    expect(record.evRun).not.toBeNull();
+    expect(record.echo).toMatchObject({ own: UNITS.length });
+    expect(record.shRun).not.toBeNull();
+    expect(record.shRunClasses).not.toBeNull();
+    expect(record.controlShRun).toMatchObject({ shifted: false });
+    expect(record.splits).toBe(0);
+    expect(record.mixedUnits).not.toBeNull();
+    expect(record.calls.units.usage).toEqual([usage, usage]);
+    expect(record.calls.fullA.usage).toEqual([usage]);
+    expect(record.calls.fullB.usage).toEqual([]);
+    for (const call of Object.values(record.calls)) {
+      expect(Date.parse(call.startedAt!)).not.toBeNaN();
+      expect(Date.parse(call.endedAt!)).not.toBeNaN();
+    }
+    const lines = log.mock.calls.map((args) => String(args[0])).filter((l) => l.includes(' shadow verdict='));
+    expect(lines).toHaveLength(1);
+  });
+
+  it('makes no units call and writes no record for `ru`', async () => {
+    const double = shadowDouble();
+    await run(double.analyzer, CHAPTER, { stageCall: { language: 'ru' } as StageCall });
+
+    expect(double.units).not.toHaveBeenCalled();
+    expect(double.full).toHaveBeenCalledTimes(1);
+    await expect(readFile(recordFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+});
 
 describe('attributeChapterStage2 — output shape `compact`', () => {
   let log: MockInstance<typeof console.log>;

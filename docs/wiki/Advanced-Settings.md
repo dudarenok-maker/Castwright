@@ -147,7 +147,7 @@ This adds no setting to the numbered groups, so their knob count is unchanged.
 | Ending tail words | Trailing source words required present for "ending found" | 8 | integer | live | medium |
 | Min duplicated-sentence run | Smallest contiguous dup run flagged as repeat-loop | 4 | integer | live | medium |
 | Coverage-guard retries | Re-runs when stage-2 coverage fails; 0 disables the guard | 2 | integer | live | medium |
-| Stage-2 output shape | What the model returns when it attributes sentences. "full": every sentence with its text. "compact": speakers only, for sentences the server numbers; a reply that fails the checks is redone in full. "compact" applies to English books with the dialogue-structure engine on and the attribution prompt unedited | full | full, compact | live | medium |
+| Stage-2 output shape | What the model returns when it attributes sentences. "full": every sentence with its text. "compact": speakers only, for sentences the server numbers; a reply that fails the checks is redone in full. "shadow": a measurement mode that also makes the compact call and a second full call, and keeps the first full call's result. "compact" and "shadow" apply to English books with the dialogue-structure engine on and the attribution prompt unedited | full | full, shadow, compact | live | medium |
 
 ## 3. Analyzer prompts & skills
 

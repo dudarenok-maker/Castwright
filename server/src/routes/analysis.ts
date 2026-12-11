@@ -4,7 +4,8 @@
      { kind: 'result', response: AnalyseResponse }
    The frontend's `real.analyseManuscript` reads this with fetch + ReadableStream. */
 
-import { rm } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { getManuscript, getOrHydrateManuscript } from '../store/manuscripts.js';
@@ -255,7 +256,17 @@ import {
   isCjkLanguage,
 } from '../analyzer/cjk-honorifics.js';
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
-import { buildStage2Units, renderUnitLines, rehydrateUnitsStage2 } from '../analyzer/stage2-units.js';
+import {
+  buildStage2Units,
+  renderUnitLines,
+  rehydrateUnitsStage2,
+  classifyEchoes,
+  compareUnitsWithFull,
+  shadowRecordSchema,
+  type ShadowRecord,
+  type Stage2Unit,
+} from '../analyzer/stage2-units.js';
+import { shadowRecordPath, stage2UnitsHandoffKey } from '../handoff/protocol.js';
 import {
   createStage2ShapeLatch,
   resolveStage2Shape,
@@ -3694,6 +3705,166 @@ export function runStructureEngine(args: {
   return { examined, paras, alignment, rosterIds };
 }
 
+type UsageReport = Parameters<NonNullable<StageCall['onUsage']>>[0];
+
+const errorClassOf = (err: unknown): string =>
+  err instanceof Error ? err.constructor.name || err.name : typeof err;
+
+/* #2366 (plan 298, "Shadow mode"). The three calls of one stage-2 call that passed the
+   gate: the units call, fullA (today's call; its result is returned) and fullB (the same
+   prompt again, the control). The units call and fullB forward nothing to the job and
+   never fail the chapter; only fullA's errors propagate. One record per call is written
+   in a `finally`, so a fullA that throws still leaves one. */
+async function runShadowCall(c: {
+  manuscriptId: string;
+  chapterId: number;
+  callSeq: number | undefined;
+  body: string;
+  units: Stage2Unit[];
+  unitLines: string;
+  analyzer: Analyzer;
+  unitsPrompt: string;
+  fullPrompt: string;
+  stageCall: (inputBody: string) => StageCall;
+}): Promise<Stage2ChapterOutput> {
+  const unitsKey = stage2UnitsHandoffKey(c.chapterId, c.callSeq);
+  const usage = { units: [] as UsageReport[], fullA: [] as UsageReport[], fullB: [] as UsageReport[] };
+  const times = {
+    units: { startedAt: null as string | null, endedAt: null as string | null },
+    fullA: { startedAt: null as string | null, endedAt: null as string | null },
+    fullB: { startedAt: null as string | null, endedAt: null as string | null },
+  };
+  const outcome = (): ShadowRecord['fullA'] => ({ ok: false, errorClass: 'not-run', sentenceCount: null });
+  const fullAOutcome = outcome();
+  const fullBOutcome = outcome();
+  let reply: Stage2UnitsOutput | null = null;
+  let rebuilt: ReturnType<typeof rehydrateUnitsStage2> | null = null;
+  let verdict = 'not-run';
+  let detail: string | null = null;
+  let fullA: Stage2ChapterOutput | null = null;
+  let fullB: Stage2ChapterOutput | null = null;
+
+  /* A copy whose chunks reach nobody and whose usage lands in its own list. */
+  const quiet = (inputBody: string, which: 'units' | 'fullB'): StageCall => ({
+    ...c.stageCall(inputBody),
+    onChunk: () => {},
+    onUsage: (report) => usage[which].push(report),
+    ...(which === 'fullB' ? { stage2Control: true as const } : {}),
+  });
+  const timed = async <T,>(which: keyof typeof times, call: () => Promise<T>): Promise<T> => {
+    times[which].startedAt = new Date().toISOString();
+    try {
+      return await call();
+    } finally {
+      times[which].endedAt = new Date().toISOString();
+    }
+  };
+
+  try {
+    try {
+      reply = await timed('units', () =>
+        c.analyzer.runStage2ChapterUnits!(
+          c.manuscriptId,
+          c.chapterId,
+          c.unitsPrompt,
+          quiet(c.unitLines, 'units'),
+        ),
+      );
+      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply);
+      verdict = rebuilt.ok ? 'accepted' : rebuilt.reason;
+      detail = rebuilt.ok ? null : rebuilt.detail;
+    } catch (err) {
+      verdict = errorClassOf(err);
+      detail = err instanceof Error ? err.message : String(err);
+    }
+
+    const base = c.stageCall(c.body);
+    try {
+      fullA = await timed('fullA', () =>
+        c.analyzer.runStage2Chapter(c.manuscriptId, c.chapterId, c.fullPrompt, {
+          ...base,
+          onUsage: (report) => {
+            usage.fullA.push(report);
+            base.onUsage?.(report);
+          },
+        }),
+      );
+      fullAOutcome.ok = true;
+      fullAOutcome.errorClass = null;
+      fullAOutcome.sentenceCount = fullA.sentences.length;
+    } catch (err) {
+      fullAOutcome.errorClass = errorClassOf(err);
+      throw err;
+    }
+
+    try {
+      fullB = await timed('fullB', () =>
+        c.analyzer.runStage2Chapter(c.manuscriptId, c.chapterId, c.fullPrompt, quiet(c.body, 'fullB')),
+      );
+      fullBOutcome.ok = true;
+      fullBOutcome.errorClass = null;
+      fullBOutcome.sentenceCount = fullB.sentences.length;
+    } catch (err) {
+      fullBOutcome.errorClass = errorClassOf(err);
+    }
+    return fullA;
+  } finally {
+    try {
+      const echoClasses =
+        reply && reply.u.length === c.units.length
+          ? classifyEchoes(c.body, c.units, reply.u.map(([w]) => w))
+          : null;
+      const compared = compareUnitsWithFull(
+        c.body,
+        c.units,
+        rebuilt?.ok ? rebuilt : null,
+        reply,
+        echoClasses,
+        fullA?.sentences ?? null,
+        fullB?.sentences ?? null,
+      );
+      const record: ShadowRecord = shadowRecordSchema.parse({
+        unitCount: c.units.length,
+        verdict,
+        detail,
+        fullA: fullAOutcome,
+        fullB: fullBOutcome,
+        runnerRetry: usage.units.length >= 2,
+        unitsVsFullA: compared.unitsVsFullA,
+        fullBVsFullA: compared.fullBVsFullA,
+        evRun: rebuilt?.evRun ?? null,
+        echo: rebuilt?.echo ?? null,
+        shRun: compared.shRun,
+        shRunClasses: compared.shRunClasses,
+        controlShRun: compared.controlShRun,
+        splits: compared.splits,
+        serverStampedEmotions: compared.serverStampedEmotions,
+        mixedUnits: compared.mixedUnits,
+        calls: {
+          units: { ...times.units, usage: usage.units },
+          fullA: { ...times.fullA, usage: usage.fullA },
+          fullB: { ...times.fullB, usage: usage.fullB },
+        },
+      });
+      const file = shadowRecordPath(c.manuscriptId, unitsKey);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify(record, null, 2), 'utf8');
+      const agree = (m: ShadowRecord['unitsVsFullA']) =>
+        m ? `${m.agreeingChars}/${m.comparedChars}` : 'n/a';
+      console.log(
+        `[analysis:stage2-units] ch=${c.chapterId} seq=${c.callSeq ?? 0} shadow verdict=${verdict} units=${c.units.length} ` +
+          `unitsVsFullA=${agree(record.unitsVsFullA)} fullBVsFullA=${agree(record.fullBVsFullA)} ` +
+          `shifted=${record.shRun?.shifted ?? 'n/a'} controlShifted=${record.controlShRun?.shifted ?? 'n/a'}`,
+      );
+    } catch (err) {
+      /* A record that cannot be written must not hide fullA's own result or error. */
+      console.warn(
+        `[analysis:stage2-units] ch=${c.chapterId} seq=${c.callSeq ?? 0} shadow record not written: ${String(err)}`,
+      );
+    }
+  }
+}
+
 /* Shared resilient stage-2 runner used by BOTH the main and subset routes
    (#528). Wraps the chapter in the large-chapter chunker (which itself wraps
    each call in the coverage guard), so an over-budget chapter is split into
@@ -3850,9 +4021,7 @@ export async function attributeChapterStage2(opts: {
         stageCall(subBody),
       );
 
-    /* #2366 (plan 298, "Seam, fallback, knob"). 'shadow' also runs full text
-       here: the registry rejects the value until step 17 of the #2366 chain
-       adds it together with the shadow run. */
+    /* #2366 (plan 298, "Seam, fallback, knob" and "Shadow mode"). */
     const shape =
       opts.outputShapeOverride ??
       (await resolveStage2Shape(
@@ -3861,11 +4030,31 @@ export async function attributeChapterStage2(opts: {
         structureEnabled,
         shapeLatch,
       ));
-    if (shape !== 'units' || !fpConventions || !opts.analyzer.runStage2ChapterUnits) {
+    if (
+      (shape !== 'units' && shape !== 'shadow') ||
+      !fpConventions ||
+      !opts.analyzer.runStage2ChapterUnits
+    ) {
       return fullText();
     }
     const units = buildStage2Units(subBody, stage1.characters, fpConventions);
     if (units.length === 0) return fullText();
+
+    if (shape === 'shadow') {
+      const shadowLines = renderUnitLines(subBody, units);
+      return runShadowCall({
+        manuscriptId: opts.manuscriptId,
+        chapterId: opts.chapter.id,
+        callSeq,
+        body: subBody,
+        units,
+        unitLines: shadowLines,
+        analyzer: opts.analyzer,
+        unitsPrompt: buildPrompt(shadowLines),
+        fullPrompt: buildPrompt(),
+        stageCall,
+      });
+    }
 
     const fallBack = (reason: string) => {
       /* seq=0 is the unchunked first attempt, which carries no call sequence. */
