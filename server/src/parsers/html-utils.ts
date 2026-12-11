@@ -93,6 +93,16 @@ const IN_WORD_SPACER_RE = new RegExp(
   'giu',
 );
 
+/* Runs `re` over the text up to its last `>` only and appends the rest as is.
+   Both patterns used below end at a `>`, so nothing can match after the last
+   one and the output is identical; but a `<` run with no `>` after it (a
+   chapter's last paragraph, once `</p>` and `</body>` are gone) was otherwise
+   scanned to the end of the text from every `<` (#5662). */
+function replaceUpToLastGt(s: string, re: RegExp, replacement: string): string {
+  const lastGt = s.lastIndexOf('>');
+  return lastGt < 0 ? s : s.slice(0, lastGt + 1).replace(re, replacement) + s.slice(lastGt + 1);
+}
+
 /* Strip HTML tags from a chapter body, decode common entities, and convert
    block-level breaks to plain-text newlines. Folds `<em>/<i>/<strong>/<b>`
    into a leading `[emphatic] ` tag via tagHtmlEmphasis before stripping so the
@@ -120,14 +130,12 @@ export function stripHtml(html: string, extractorVersion: number): string {
   /* #5512 — before tagHtmlEmphasis too, so an emphasis element can rejoin a
      letter across the spacer. */
   const source = extractorVersion >= 3 ? html.replace(IN_WORD_SPACER_RE, '') : html;
-  let s = tagHtmlEmphasis(source, extractorVersion)
-    .replace(/<\s*br\s*\/?>/gi, '\n')
-    /* #1679 — <hr> is the most common EPUB/MOBI scene-break glyph; the generic
-       <[^>]+> strip below would erase it. Emit the canonical word-free line
-       with surrounding blank lines so the later \n{3,}->\n\n collapse leaves it
-       a standalone paragraph unit rather than gluing it to adjacent prose. */
-    .replace(/<\s*hr\s*[^>]*\/?>/gi, '\n\n* * *\n\n')
-    .replace(/<\/p>/gi, '\n\n');
+  let s = tagHtmlEmphasis(source, extractorVersion).replace(/<\s*br\s*\/?>/gi, '\n');
+  /* #1679 — <hr> is the most common EPUB/MOBI scene-break glyph; the generic
+     <[^>]+> strip below would erase it. Emit the canonical word-free line
+     with surrounding blank lines so the later \n{3,}->\n\n collapse leaves it
+     a standalone paragraph unit rather than gluing it to adjacent prose. */
+  s = replaceUpToLastGt(s, /<\s*hr\s*[^>]*\/?>/gi, '\n\n* * *\n\n').replace(/<\/p>/gi, '\n\n');
   if (extractorVersion >= 2) {
     s = s.replace(/<\/\s*(?:div|li|blockquote|h[1-6]|dd|dt|section|article)\s*>/gi, '\n\n');
   }
@@ -135,7 +143,7 @@ export function stripHtml(html: string, extractorVersion: number): string {
   let prev: string;
   do {
     prev = s;
-    s = s.replace(/<[^>]+>/g, '');
+    s = replaceUpToLastGt(s, /<[^>]+>/g, '');
   } while (s !== prev);
   s = decodeNamedEntities(s);
   return decodeNumericEntities(s, extractorVersion >= 3)
