@@ -229,9 +229,11 @@ const HTML_EMPHASIS_BODY_JOIN_RE = new RegExp(`^${APOS}?[\\p{L}\\p{M}\\p{N}]`, '
    `</div>`, `<br>`, ...) are not in the inline list, so a word never rejoins
    across a block boundary. The head may not start after a letter or after
    `letter + apostrophe` (a lookbehind, so a long `a'a'a'...` chain is scanned
-   once from its first letter, not once per letter: no quadratic backtracking). */
+   once from its first letter, not once per letter: no quadratic backtracking).
+   A tag's attributes exclude `<` (`[^<>]*`), so a run of unterminated `<i<i<i...`
+   stops each attempt at the next `<` instead of scanning to the end (#5662). */
 const HTML_EMPHASIS_RE = new RegExp(
-  `((?<![\\p{L}\\p{M}\\p{N}]|[\\p{L}\\p{M}\\p{N}]${APOS})[\\p{L}\\p{M}\\p{N}]+(?:${APOS}[\\p{L}\\p{M}\\p{N}]+)*(?:<\\/?(?:span|a|small|abbr|sup|sub|u|font|big)\\b[^>]*>)*)?<(em|i|strong|b)\\b[^>]*>([\\s\\S]*?)<\\/\\2\\s*>`,
+  `((?<![\\p{L}\\p{M}\\p{N}]|[\\p{L}\\p{M}\\p{N}]${APOS})[\\p{L}\\p{M}\\p{N}]+(?:${APOS}[\\p{L}\\p{M}\\p{N}]+)*(?:<\\/?(?:span|a|small|abbr|sup|sub|u|font|big)\\b[^<>]*>)*)?<(em|i|strong|b)\\b[^<>]*>([\\s\\S]*?)<\\/\\2\\s*>`,
   'giu',
 );
 const EMPHASIS_LEADING_PUNCT_RE =
