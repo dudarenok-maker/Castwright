@@ -45,7 +45,7 @@ v1.17.0 cycle progresses — do not reconstruct from git history at cut time.
 
 ## 🔍 Diagnostics
 
-- **The sidecar's batched-synth log line now records the card's VRAM and the batch's longest text and languages (#5578).** `qwen batch synth:` appends `max_text_len`, `langs`, `vram_alloc_mb=<before>-><after>` and `vram_reserved_mb=<before>-><after>` (torch's allocated and reserved MB around the forward, `n/a` without CUDA). It is evidence for the German-chapter VRAM recycle reported on an 8 GB card (a German 80-line Standard chapter lifted reserved VRAM to about 8.4 GB where English held near 6 GB); the cause is not yet known and nothing about batching or recycling changed.
+- **The sidecar's batched-synth log line now records the card's VRAM and the batch's longest text and languages (#5578).** `qwen batch synth:` appends `max_text_len`, `langs`, `vram_alloc_mb=<before>-><after>` and `vram_reserved_mb=<before>-><after>` (torch's allocated and reserved MB around the forward, `n/a` without CUDA). A batch whose forward raises, such as an out-of-memory, logs a `qwen batch synth failed:` line with the same tokens plus `error=` instead. It is evidence for the German-chapter VRAM recycle reported on an 8 GB card (a German 80-line Standard chapter lifted reserved VRAM to about 8.4 GB where English held near 6 GB); the cause is not yet known and nothing about batching or recycling changed.
 
 ## 📱 Companion app
 

@@ -9489,17 +9489,23 @@ class QwenEngine(Engine):
                     # lazy model load / prompt derivation, so the climb is the
                     # forward's own, not the weights'.
                     _vram_before = _cuda_vram_mb()
-                    with _codec_compiled_for_batch(base17):
-                        if live_instruct:
-                            # P-C1: EVERY item runs the raw instruct bypass in ONE
-                            # batched forward — heterogeneous per-item instruct_ids.
-                            wavs, sr = self._icl_instruct_synth_batch(
-                                prompt_lists, texts, instructs, langs
-                            )
-                        else:
-                            wavs, sr = base17.generate_voice_clone(
-                                text=texts, language=langs, voice_clone_prompt=prompts
-                            )
+                    try:
+                        with _codec_compiled_for_batch(base17):
+                            if live_instruct:
+                                # P-C1: EVERY item runs the raw instruct bypass in ONE
+                                # batched forward — heterogeneous per-item instruct_ids.
+                                wavs, sr = self._icl_instruct_synth_batch(
+                                    prompt_lists, texts, instructs, langs
+                                )
+                            else:
+                                wavs, sr = base17.generate_voice_clone(
+                                    text=texts, language=langs, voice_clone_prompt=prompts
+                                )
+                    except Exception as e:
+                        _log_batch_synth_failed(
+                            model, items, texts, langs, load_ms, gen_start, _vram_before, e
+                        )
+                        raise
                 gen_ms = (time.perf_counter() - gen_start) * 1000.0
         else:
             # ── 0.6B-Base batch path (default) ───────────────────────────────
@@ -9573,10 +9579,16 @@ class QwenEngine(Engine):
                     )
                 # #5578 — read inside the lock, past the lazy load (see 1.7B).
                 _vram_before = _cuda_vram_mb()
-                with _codec_compiled_for_batch(base):
-                    wavs, sr = base.generate_voice_clone(
-                        text=texts, language=langs, voice_clone_prompt=prompts
+                try:
+                    with _codec_compiled_for_batch(base):
+                        wavs, sr = base.generate_voice_clone(
+                            text=texts, language=langs, voice_clone_prompt=prompts
+                        )
+                except Exception as e:
+                    _log_batch_synth_failed(
+                        model, items, texts, langs, load_ms, gen_start, _vram_before, e
                     )
+                    raise
             gen_ms = (time.perf_counter() - gen_start) * 1000.0
         # Hard invariant: one wav per input item, in order. A mismatch means a
         # library API drift — fail loudly rather than silently misalign audio
@@ -10657,7 +10669,36 @@ def _fmt_vram_delta(before: Optional[float], after: Optional[float]) -> str:
     return f"{round(before)}->{round(after)}"
 
 
-def _cuda_vram_mb_per_device() -> dict[str, dict[str, float]]:
+def _log_batch_synth_failed(
+    model: str,
+    items: list,
+    texts: list,
+    langs: list,
+    load_ms: float,
+    gen_start: float,
+    vram_before: tuple,
+    err: BaseException,
+) -> None:
+    """#5578 — the `qwen batch synth failed:` twin of the success line, for a batch
+    whose forward raised (an OOM is the batch the telemetry is for). Same tokens as
+    `qwen batch synth:` minus `audio_ms`/`rtf` (no wavs came back), plus `error=`.
+    The caller re-raises; this only logs."""
+    vram_after = _cuda_vram_mb()
+    log.warning(
+        "qwen batch synth failed: model=%s items=%d voices=%d text_len=%d load_ms=%.1f "
+        "gen_ms=%.0f max_text_len=%d langs=%s vram_alloc_mb=%s vram_reserved_mb=%s "
+        "error=%s",
+        model, len(items), len({item.get("voice") for item in items}),
+        sum(len(t) for t in texts), load_ms,
+        (time.perf_counter() - gen_start) * 1000.0,
+        max(len(t) for t in texts), ",".join(sorted(set(langs))) or "-",
+        _fmt_vram_delta(vram_before[0], vram_after[0]),
+        _fmt_vram_delta(vram_before[1], vram_after[1]),
+        type(err).__name__,
+    )
+
+
+def _cuda_vram_mb_per_device() ->dict[str, dict[str, float]]:
     """{"cuda:N": {"reserved_mb", "total_mb"}} for every CUDA-API-visible
     device — the multi-GPU-safe complement to `_cuda_vram_mb()` above.
 

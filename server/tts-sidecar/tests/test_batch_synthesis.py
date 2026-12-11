@@ -608,6 +608,76 @@ def test_synthesize_batch_vram_before_excludes_the_lazy_1_7b_load(
     assert "vram_reserved_mb=2101->6401" in line
 
 
+_FAILED_BATCH_LOG = re.compile(
+    r"qwen batch synth failed: model=(\S+) items=(\d+) voices=(\d+) text_len=(\d+) "
+    r"load_ms=[0-9.]+ gen_ms=[0-9.]+ max_text_len=(\d+) langs=\S+ "
+    r"vram_alloc_mb=(\S+) vram_reserved_mb=(\S+) error=(\S+)"
+)
+
+
+def _raising_forward(monkeypatch, model: Any, reading: list) -> None:
+    """Swap `model.generate_voice_clone` for one that climbs VRAM, then raises OOM-style."""
+
+    def forward(**kwargs: Any):
+        reading[0] = (1900.2, 6400.7, 8586.0)
+        raise MemoryError("CUDA out of memory (fake)")
+
+    monkeypatch.setattr(model, "generate_voice_clone", forward)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: reading[0])
+
+
+def test_synthesize_batch_forward_raise_still_logs_the_batch(
+    qwen_batch_runtime, monkeypatch, caplog
+) -> None:
+    """#5578 — the batch whose forward raises (an OOM) is the one the telemetry is
+    for: it must still emit its line, and the exception must still propagate."""
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    _raising_forward(monkeypatch, engine._base, [(1500.4, 2100.9, 8586.0)])
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        with pytest.raises(MemoryError):
+            engine.synthesize_batch("0.6b", [{"voice": "a", "text": "Apple."}])
+
+    lines = [r.getMessage() for r in caplog.records if "qwen batch synth failed:" in r.getMessage()]
+    assert len(lines) == 1, f"expected exactly one failed-batch line, got {lines!r}"
+    m = _FAILED_BATCH_LOG.search(lines[0])
+    assert m, f"failed-batch log shape drifted: {lines[0]!r}"
+    assert m.group(1) == "0.6b"
+    assert int(m.group(2)) == 1  # items
+    assert int(m.group(4)) == len("Apple.")  # text_len
+    assert m.group(6) == "1500->1900"
+    assert m.group(7) == "2101->6401"
+    assert m.group(8) == "MemoryError"
+
+
+def test_synthesize_batch_1_7b_forward_raise_still_logs_the_batch(
+    qwen_batch_runtime, monkeypatch, caplog
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
+    monkeypatch.setattr(engine, "_base17", fake17)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(
+        engine,
+        "_load_voice_prompt_17b",
+        lambda voice: ([_FakePromptItem(1000, "pangram")], "English", False),
+    )
+    _raising_forward(monkeypatch, fake17, [(1500.4, 2100.9, 8586.0)])
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        with pytest.raises(MemoryError):
+            engine.synthesize_batch("1.7b", [{"voice": "p", "text": "Hello."}])
+
+    lines = [r.getMessage() for r in caplog.records if "qwen batch synth failed:" in r.getMessage()]
+    assert len(lines) == 1, f"expected exactly one failed-batch line, got {lines!r}"
+    m = _FAILED_BATCH_LOG.search(lines[0])
+    assert m, f"failed-batch log shape drifted: {lines[0]!r}"
+    assert m.group(1) == "1.7b"
+    assert m.group(6) == "1500->1900"
+    assert m.group(7) == "2101->6401"
+
+
 def test_synthesize_batch_log_lists_sorted_distinct_languages(
     qwen_batch_runtime, caplog
 ) -> None:
