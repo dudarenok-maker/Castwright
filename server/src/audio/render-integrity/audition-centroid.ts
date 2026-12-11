@@ -283,6 +283,11 @@ export async function auditionCentroid(
   // top up the ALREADY-RENDERED synthetic set, within the SAME shared
   // render budget (attemptsUsed carries over; never a second, independent
   // budget stacked on top of phase A's).
+  if (existingAnchors.length >= targetN) {
+    console.log(
+      `[render-integrity] speaker-check reference: rendering up to ${globalBudget} audition clip(s) of voice ${voiceName} on ${modelKey} (the ${existingAnchors.length} real anchor(s) in the book split two ways). This is the speaker check's own reference, not a repair.`,
+    );
+  }
   try {
     while (attemptsUsed < globalBudget && newEmbeddings.length < targetN) {
       const i = attemptsUsed;

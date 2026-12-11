@@ -593,6 +593,7 @@ describe('the audition renders name themselves in the server log (#5532)', () =>
     await auditionCentroid(CHARACTER, { synthFn, embedFn: splitEmbedFn, existingAnchors });
 
     expect(synthCalls).toBe(6);
+    expect(referenceLines()).toHaveLength(1);
     expect(referenceLines()[0]).toContain('up to 4 audition clip(s), 8 in total');
     expect(synthCalls).toBeLessThanOrEqual(AUDITION_POOL_TARGET_N + AUDITION_POOL_MARGIN);
   });
@@ -604,5 +605,17 @@ describe('the audition renders name themselves in the server log (#5532)', () =>
 
     expect(referenceLines()).toHaveLength(0);
     expect(synthCalls).toBe(0);
+  });
+
+  it('names the renders a split full anchor pool starts, before the first one', async () => {
+    const existingAnchors = Array.from({ length: 9 }, (_, i) => axisVec(i < 5 ? 0 : 3, i));
+
+    await auditionCentroid(CHARACTER, { synthFn, embedFn, existingAnchors });
+
+    expect(synthCalls).toBe(6);
+    expect(referenceLines()).toHaveLength(1);
+    expect(referenceLines()[0]).toContain('up to 8 audition clip(s)');
+    expect(referenceLines()[0]).toContain('9 real anchor(s)');
+    expect(order[0]).toBe('log');
   });
 });
