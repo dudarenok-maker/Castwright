@@ -188,6 +188,9 @@ class _HomePageState extends State<HomePage> {
 
   bool _pairingOpen = false;
 
+  /// Hands a deep-link QR to the pairing screen that is already showing.
+  final _incomingQr = ValueNotifier<PairingQr?>(null);
+
   bool _demoMode = false;
   String? _demoRoot;
 
@@ -212,19 +215,15 @@ class _HomePageState extends State<HomePage> {
     _deepLinkSub = stream.listen(_handleDeepLink, onError: (_) {});
   }
 
-  Uri? _lastHandledLink;
-
   void _handleDeepLink(Uri uri) {
-    // uriLinkStream can also surface the cold-start link getInitialLink already
-    // yielded — de-dupe so we never stack two pairing screens for one launch URI.
-    if (uri == _lastHandledLink) return;
+    // A repeat of a link the open screen already holds is dropped by the screen
+    // itself (it compares the form); _pairingOpen is what stops stacking.
     final PairingQr qr;
     try {
       qr = PairingQr.parse(uri.toString());
     } on FormatException {
       return; // not a pairing link — ignore
     }
-    _lastHandledLink = uri;
     _openPairing(initialQr: qr);
   }
 
@@ -238,6 +237,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _deepLinkSub?.cancel();
+    _incomingQr.dispose();
     super.dispose();
   }
 
@@ -330,13 +330,24 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _openPairing({PairingQr? initialQr}) async {
-    if (_pairingOpen) return;
+    if (_pairingOpen) {
+      // Never stack a second screen: fill the open one instead. A 401 repair
+      // request carries no QR and leaves the fields alone.
+      if (initialQr != null) _incomingQr.value = initialQr;
+      return;
+    }
     _pairingOpen = true;
+    // Seed before the push: the screen reads it in initState, so a link that
+    // lands before its first build is not lost (and no stale one carries over).
+    _incomingQr.value = initialQr;
     try {
       final result = await Navigator.of(context).push<PairedServer>(
         MaterialPageRoute(
           builder: (_) => PairingScreen(
-              service: widget.service, store: widget.store, initialQr: initialQr),
+              service: widget.service,
+              store: widget.store,
+              initialQr: initialQr,
+              incomingQr: _incomingQr),
         ),
       );
       if (result != null && mounted) {
