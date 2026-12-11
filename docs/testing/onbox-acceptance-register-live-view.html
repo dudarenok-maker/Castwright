@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="214" data-publish-id="07c292aebe18"></div>
+  <div hidden data-published-as="215" data-publish-id="2daeadca1c8b"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">56</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">54</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">7</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -213,7 +213,7 @@
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->5<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->14<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->12<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -961,7 +961,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">14 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">12 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -977,20 +977,6 @@
         </ul>
         <p><strong>Proven so far:</strong> PR #821 merged 2026-06-15. Windows on-box testing since then found and fixed real Pinokio-runtime bugs (#1458, #1484, #1508, #1528 closed 2026-07-08 to 2026-07-11; #1513 fixed the <code>server/.env</code> load path). The Node pin itself is pinned by <code>pinokio-scripts/lib/node-pin.test.js</code>.</p>
         <p class="src">A clean macOS machine with Pinokio, plus a short Windows follow-up &#183; 20&#8211;40 min for the macOS install alone &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/822">#822</a> (open), PR <a href="https://github.com/dudarenok-maker/Castwright/pull/821">#821</a>, escalated by <a href="https://github.com/dudarenok-maker/Castwright/issues/1859">#1859</a> &#183; criteria in <code>docs/features/218-pinokio-installer.md</code>, &#8220;On-box manual acceptance (Windows + macOS)&#8221;, open-verification items 1 (native Stop), 2 (Node pin), 3 and 4 (venv from conda, API spelling)</p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">E2</span><span class="iname">LAN HTTPS on by default (plan 250)</span><span class="risk low">Phone + host</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>Trusting the mkcert root CA and pairing from a phone&#39;s own OS trust store is a device-side flow no desktop browser reproduces.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-        <li>On a real phone, install the mkcert root CA and complete pairing over <code>castwright.local</code>. The host&#39;s Admin panel, &quot;Authorize a device&quot;, generates the pairing QR code and link (<code>https://castwright.local/#/pair?c=…</code>). The pairing must complete on the phone with no certificate warning.</li>
-        <li>Plan 250 step 4&#39;s second half: delete the certs, set <code>LAN_HTTPS=1</code> and boot. The server boots HTTP with the missing-cert warning, with no crash. The 2026-09-06 <code>LAN_HTTPS=0</code> run covered only the first half. Run this bullet last, or restore the certs before the phone bullet, because without them the box serves loopback HTTP only and phone pairing cannot work. To &quot;delete&quot; them, move the <code>certs/</code> folder (under <code>APP_RUN_DIR</code>, or <code>&lt;repo&gt;/.run/</code> when that is unset) aside and move it back afterwards; the warning itself names both expected files. If they are lost, <code>npm run install:cert-mobile</code> (the command the warning names) generates them again.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> 2026-09-06, on the host with a real <code>npm run start:lan</code> boot (non-default <code>LAN_HTTPS_PORT=9443</code>): the cert-provisioned log line printed; <code>https://castwright.local:9443/</code> loaded the full app with no cert warning; forcing <code>LAN_HTTPS=0</code> degraded to plain HTTP with <code>/api/info</code> returning 200 and no crash. Evidence: <code>docs/testing/onbox-human-checkpoint-results/step4-e2-e3-e8.md</code>. On 2026-12-11 the CA install and pairing completed via <code>castwright.local</code> through the :443 forwarder, with mDNS substituted by Chrome <code>--host-resolver-rules</code>, and the no-cert fallback to http loopback was observed (evidence: <code>onbox-2026-12-11/E2.md</code>, <code>onbox-2026-12-11/E2-nocert-server.log.txt</code>). Still owed: real mDNS resolution of <code>castwright.local</code> on a phone.</p>
-        <p><strong>Setup:</strong> A real phone plus the host. Shipped 2026-07-12.</p>
-        <p><strong>Criteria:</strong> <code>docs/features/250-lan-https-default.md</code>, section &quot;On-box acceptance (owed)&quot;.</p>
       </div>
     </details>
     <details class="item">
@@ -1138,22 +1124,6 @@
         <p><strong>Proven so far:</strong> On 2026-12-11, on the Android emulator (positions read from <code>dumpsys media_session</code>): a paused phone takes the newer place (a web PUT to chapter 3 at 100 s showed as <code>PAUSED position=100000</code> within 20 s, and after 4 s of play the server held 104.015 s, not the older place); a playing phone does not jump (position advanced 116447 to 136646 in its own chapter after a web PUT elsewhere); and a book switch keeps the pulled place (350000 held across a switch and back). Evidence: <code>onbox-2026-12-11/E118-E119-E120-E122-E124.md</code>.</p>
         <p><strong>Setup:</strong> A paired Android phone running the companion build from this branch (<code>npm run apk:companion</code>) and the LAN server (HTTPS, paired); no GPU.</p>
         <p><strong>Criteria:</strong> The bullets above; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4722">#4722</a>.</p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">E123</span><span class="iname">Devices behind the :443 forwarder each get their own rate limit</span><span class="risk">two LAN devices and the host running start:lan with the :443 forwarder bound; no GPU</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The automated tests drive real sockets and a real TLS server on loopback aliases inside one process. Nothing automated proves the real <code>start:lan</code> boot, the privileged <code>:443</code> bind, mDNS resolution of <code>castwright.local</code>, or two physical devices on the LAN getting separate buckets.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-        <li><strong>Device A is limited.</strong> On <code>npm run build &amp;&amp; npm run start:lan</code> with the forwarder bound (the server log has no <code>[lan-port-forwarder] could not bind :443</code> line), on device A open <code>https://castwright.local</code> with no port and try to pair with a wrong code six times. The sixth attempt is refused as too many requests (HTTP 429, visible in the pairing screen&#39;s error or the browser&#39;s network panel).</li>
-        <li><strong>Device B is not.</strong> Within the same minute, on device B (a different phone, an emulator or another computer on the LAN), open <code>https://castwright.local</code> and pair with a valid code. It succeeds.</li>
-        <li><strong>No dropped connections.</strong> Through the whole session the server log has no <code>[proxy-protocol] dropped a forwarded connection</code> line, and the app loads normally on both devices through <code>https://castwright.local</code> and on the host through <code>https://localhost:8443</code>.</li>
-        <li><strong>The host through the forwarder is still a LAN device.</strong> On the host, <code>https://localhost</code> with no port (through the forwarder) behaves exactly as before #1309: it is treated as a LAN device, not as the host itself, so it asks to be paired (or works once paired) rather than getting the host&#39;s no-pairing access.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> On 2026-12-11 five wrong-code pairing attempts from one IP returned 401 and the next returned 429; device B got 201 in the same window; and no connection was dropped (evidence: <code>onbox-2026-12-11/E123.md</code>, <code>onbox-2026-12-11/E123-server.log.txt</code>). Still owed: a separately-paired host, meaning a second physical or separately-paired LAN device.</p>
-        <p><strong>Setup:</strong> <code>start:lan</code> with <code>LAN_HTTPS=1</code> and the cert installed on both devices (plan 239&#39;s walkthrough steps 1 and 8); two devices on the same LAN; no GPU, sidecar or analyzer.</p>
-        <p><strong>Criteria:</strong> The bullets above; plan 239 manual step 12; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/1309">#1309</a>.</p>
       </div>
     </details>
     <details class="item">

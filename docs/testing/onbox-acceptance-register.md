@@ -62,13 +62,13 @@ A row another lane published to the live view has to be carried by every later p
 | **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 12 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**56 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**54 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -867,21 +867,6 @@ The Pinokio installer scripts talk to the real Pinokio runtime, which no automat
 
 **Criteria:** `docs/features/218-pinokio-installer.md`, section "On-box manual acceptance (Windows + macOS)": open-verification item 1 (native Stop reaps the sidecar), item 2 (the Node pin and the one-Update lag), items 3 and 4 (venv from conda, API spelling). Issue [#822](https://github.com/dudarenok-maker/Castwright/issues/822), PR [#821](https://github.com/dudarenok-maker/Castwright/pull/821), escalation [#1859](https://github.com/dudarenok-maker/Castwright/issues/1859).
 
-### E2 · LAN HTTPS on by default (plan 250)
-
-Trusting the mkcert root CA and pairing from a phone's own OS trust store is a device-side flow no desktop browser reproduces.
-
-**Owed:**
-
-- On a real phone, install the mkcert root CA and complete pairing over `castwright.local`. The host's Admin panel, "Authorize a device", generates the pairing QR code and link (`https://castwright.local/#/pair?c=…`). The pairing must complete on the phone with no certificate warning.
-- Plan 250 step 4's second half: delete the certs, set `LAN_HTTPS=1` and boot. The server boots HTTP with the missing-cert warning, with no crash. The 2026-09-06 `LAN_HTTPS=0` run covered only the first half. Run this bullet last, or restore the certs before the phone bullet, because without them the box serves loopback HTTP only and phone pairing cannot work. To "delete" them, move the `certs/` folder (under `APP_RUN_DIR`, or `<repo>/.run/` when that is unset) aside and move it back afterwards; the warning itself names both expected files. If they are lost, `npm run install:cert-mobile` (the command the warning names) generates them again.
-
-**Proven so far:** 2026-09-06, on the host with a real `npm run start:lan` boot (non-default `LAN_HTTPS_PORT=9443`): the cert-provisioned log line printed; `https://castwright.local:9443/` loaded the full app with no cert warning; forcing `LAN_HTTPS=0` degraded to plain HTTP with `/api/info` returning 200 and no crash. Evidence: `docs/testing/onbox-human-checkpoint-results/step4-e2-e3-e8.md`. On 2026-12-11 the CA install and pairing completed via `castwright.local` through the :443 forwarder, with mDNS substituted by Chrome `--host-resolver-rules`, and the no-cert fallback to http loopback was observed (evidence: `onbox-2026-12-11/E2.md`, `onbox-2026-12-11/E2-nocert-server.log.txt`). Still owed: real mDNS resolution of `castwright.local` on a phone.
-
-**Setup:** A real phone plus the host. Shipped 2026-07-12.
-
-**Criteria:** `docs/features/250-lan-https-default.md`, section "On-box acceptance (owed)".
-
 ### E3 · Pair from `castwright.local` (plan 256)
 
 Pairing from the friendly hostname depends on how a real phone resolves and trusts `castwright.local`, and on a status-code question that needs an owner decision.
@@ -1036,23 +1021,6 @@ A resume-sync pull now re-seeks the book that is open in the phone's player, onl
 **Setup:** A paired Android phone running the companion build from this branch (`npm run apk:companion`) and the LAN server (HTTPS, paired); no GPU.
 
 **Criteria:** The bullets above; issue [#4722](https://github.com/dudarenok-maker/Castwright/issues/4722).
-
-### E123 · Devices behind the :443 forwarder each get their own rate limit ([#1309](https://github.com/dudarenok-maker/Castwright/issues/1309)) · **two LAN devices and the host running start:lan with the :443 forwarder bound; no GPU**
-
-The automated tests drive real sockets and a real TLS server on loopback aliases inside one process. Nothing automated proves the real `start:lan` boot, the privileged `:443` bind, mDNS resolution of `castwright.local`, or two physical devices on the LAN getting separate buckets.
-
-**Owed:**
-
-- **Device A is limited.** On `npm run build && npm run start:lan` with the forwarder bound (the server log has no `[lan-port-forwarder] could not bind :443` line), on device A open `https://castwright.local` with no port and try to pair with a wrong code six times. The sixth attempt is refused as too many requests (HTTP 429, visible in the pairing screen's error or the browser's network panel).
-- **Device B is not.** Within the same minute, on device B (a different phone, an emulator or another computer on the LAN), open `https://castwright.local` and pair with a valid code. It succeeds.
-- **No dropped connections.** Through the whole session the server log has no `[proxy-protocol] dropped a forwarded connection` line, and the app loads normally on both devices through `https://castwright.local` and on the host through `https://localhost:8443`.
-- **The host through the forwarder is still a LAN device.** On the host, `https://localhost` with no port (through the forwarder) behaves exactly as before #1309: it is treated as a LAN device, not as the host itself, so it asks to be paired (or works once paired) rather than getting the host's no-pairing access.
-
-**Proven so far:** On 2026-12-11 five wrong-code pairing attempts from one IP returned 401 and the next returned 429; device B got 201 in the same window; and no connection was dropped (evidence: `onbox-2026-12-11/E123.md`, `onbox-2026-12-11/E123-server.log.txt`). Still owed: a separately-paired host, meaning a second physical or separately-paired LAN device.
-
-**Setup:** `start:lan` with `LAN_HTTPS=1` and the cert installed on both devices (plan 239's walkthrough steps 1 and 8); two devices on the same LAN; no GPU, sidecar or analyzer.
-
-**Criteria:** The bullets above; plan 239 manual step 12; issue [#1309](https://github.com/dudarenok-maker/Castwright/issues/1309).
 
 ### E124 · Unfolding the companion while Android Auto plays another book leaves that book playing ([#5393](https://github.com/dudarenok-maker/Castwright/issues/5393)) · **a foldable Android phone or tablet (or the foldable emulator) and Android Auto (a car or the Desktop Head Unit); no GPU needed**
 
