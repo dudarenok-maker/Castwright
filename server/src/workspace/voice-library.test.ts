@@ -99,10 +99,7 @@ describe('voice-library manifest store', () => {
     const entries = await vl.listEntries();
 
     expect(entries.map((e) => e.voiceUuid)).toEqual(['good-1']);
-    expect(warnSpy).not.toHaveBeenCalledWith(
-      expect.stringContaining('_candidates'),
-      expect.anything(),
-    );
+    expect(warnSpy).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
 
