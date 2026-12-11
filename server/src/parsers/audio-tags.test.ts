@@ -203,16 +203,54 @@ describe('tagHtmlEmphasis', () => {
     expect(tagHtmlEmphasis('<em>…and then</em>')).toBe('[emphatic] …and then');
   });
 
+  /* #5662: every unterminated / unclosed shape stays linear at EVERY extractor
+     version (a pinned book re-runs the tagger on each hydrate). Inputs are sized
+     so the quadratic form takes seconds; the budget is wide and a linear scan
+     takes milliseconds. */
+  const LINEAR_BUDGET_MS = 500;
   it.each([
-    ['<', '<'],
-    ['<i', '<i'],
-    ['<i ', '<i '],
-    ['<span', '<span'],
-  ])('stays linear on a 40k-character unterminated %j run (#5662)', (_name, unit) => {
-    const input = unit.repeat(Math.ceil(40000 / unit.length));
+    ['unterminated `<i` run', '<i'.repeat(40000), '<i'.repeat(40000)],
+    ['`<i` run closed only by a stray </i>', `${'<i'.repeat(40000)} </i>`, `${'<i'.repeat(40000)} </i>`],
+    ['unclosed `<i>x` run', '<i>x'.repeat(40000), '<i>x'.repeat(40000)],
+    ['issue repro `<a` run then `>`', `${'<a'.repeat(20000)}>…`, `${'<a'.repeat(20000)}>…`],
+    ['word-glued `<span ` run', 'x<span '.repeat(20000), 'x<span '.repeat(20000)],
+  ])('stays linear on a %s at every extractor version (#5662)', (_name, input, expected) => {
+    for (const v of [1, 2, 3]) {
+      const t0 = performance.now();
+      const out = htmlEmphasisAt(input, v);
+      const ms = performance.now() - t0;
+      expect(out).toBe(expected);
+      expect(ms, `v${v}`).toBeLessThan(LINEAR_BUDGET_MS);
+    }
+  });
+
+  it('stays linear when the leading-punctuation body is an unterminated `<` run at v3 (#5662)', () => {
+    const input = `x<em>, ${'<'.repeat(40000)}</em>`;
     const t0 = performance.now();
-    expect(tagHtmlEmphasis(input)).toBe(input);
-    expect(performance.now() - t0).toBeLessThan(300);
+    expect(htmlEmphasisAt(input, 3)).toBe(`x, ${'<'.repeat(40000)}`);
+    expect(performance.now() - t0).toBeLessThan(LINEAR_BUDGET_MS);
+  });
+
+  /* The linear form must not change a pinned book's output: an emphasis tag
+     missing its `>` still ends at the next `>` (the generic strip does the
+     same), so no word is dropped from the text. */
+  it.each([
+    ['<p><i <b>bold</b> text</i></p>', '<p>[emphatic] bold</b> text</p>', '[emphatic] bold text'],
+    [
+      '<p>A <em class="x" <strong>loud</strong> word</em> end.</p>',
+      '<p>A [emphatic] loud</strong> word end.</p>',
+      'A [emphatic] loud word end.',
+    ],
+    [
+      '<p>Start <b <i>soft</i> middle</b> finish.</p>',
+      '<p>Start [emphatic] soft</i> middle finish.</p>',
+      'Start [emphatic] soft middle finish.',
+    ],
+  ])('keeps the words of an emphasis tag missing its `>` (%j) at every version (#5662)', (html, tagged, stripped) => {
+    for (const v of [1, 2, 3]) {
+      expect(htmlEmphasisAt(html, v)).toBe(tagged);
+      expect(stripHtml(html, v)).toBe(stripped);
+    }
   });
 
   it('rejoins a word with apostrophes or digits as one token (#5563)', () => {
