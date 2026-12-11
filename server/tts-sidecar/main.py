@@ -4525,9 +4525,9 @@ _QWEN_WIDE_PEAK_MB = 6144
 # The cold "asr" seed above (400 MB) is sized for the small default tiers
 # (tiny/base/small). It is not a reasonable cold-load prior for large(-v3):
 # faster-whisper/CTranslate2 large-v3 typically needs well over 1x what
-# tiny/base need. Deliberately conservative — same caveat as asr.warm's
-# 128 MB entry above (#2094). A real on-box large-v3 cold load peaked at
-# 2,371 and 2,339 MiB (2026-12-04), and a squeezed card refused this seed on
+# tiny/base need. Deliberately conservative (#2094); unlike asr.warm's
+# unmeasurable 128 MB entry above, this seed was measured: a real on-box
+# large-v3 cold load peaked at 2,371 and 2,339 MiB (2026-12-04), and a squeezed card refused this seed on
 # 2026-12-11 (register row A110 was discharged and removed from the register
 # — #3347/#3357).
 _ASR_SMALL_MODEL_TAGS = ("tiny", "base", "small")

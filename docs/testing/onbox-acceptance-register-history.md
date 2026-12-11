@@ -30,7 +30,7 @@ Run on 2026-12-11 on `main` @ 2f696284 by Claude (Opus 5.5 in the main session, 
 
 ### A142 narrowed (#4324)
 
-2026-12-11, Claude on-box run: commit spans (render 0.043 to 0.075 s, Reject 0.035 s, splice 0.049 s, Accept 0.026 s), exclude (both cases), restructure (reorder, merge, a `FileShare.Read` held-file merge recovered in 1.3 s) and the export fence (`book_busy`) are recorded. Owed: the held-file merge under `FileShare.None` (#5621), a timed slow-commit overlap for the waiter bullet, and a reworded scoring-span clause. Evidence: [`onbox-2026-12-11/A142.md`](onbox-2026-12-11/A142.md).
+2026-12-11, Claude on-box run: commit spans (render 0.043 to 0.069 s, Reject 0.035 s, splice 0.049 to 0.075 s, Accept 0.026 s), exclude (both cases), restructure (reorder, merge, a `FileShare.Read` held-file merge recovered in 1.3 s) and the export fence (`book_busy`) are recorded. Owed: the held-file merge under `FileShare.None` (#5621), a timed slow-commit overlap for the waiter bullet, and a reworded scoring-span clause. Evidence: [`onbox-2026-12-11/A142.md`](onbox-2026-12-11/A142.md).
 
 ### A140 and E9 narrowed
 
