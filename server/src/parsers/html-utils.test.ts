@@ -359,6 +359,54 @@ describe('stripHtml — empty spacer blocks stay inside a word at extractor v3 (
     );
   });
 
+  /* Only a spacer INSIDE a word is deleted: its closer is otherwise the only
+     thing separating two inline runs. The literals are main's version-3
+     output (and version 2's) for each shape. Mutation: delete every empty
+     block and each of these glues its runs. */
+  it.each([
+    [
+      'TOC entry (Calibre FB2)',
+      '<ul><li><a href="#t1">Dmitry Emets</a><ul><li class="calibre5"></li><li><a href="#t2">Chapter One</a></li></ul></li></ul>',
+      'Dmitry Emets\n\nChapter One',
+    ],
+    [
+      'sentence break',
+      '<body>He left.<div class="sp"></div>She stayed.</body>',
+      'He left.\n\nShe stayed.',
+    ],
+    [
+      'emphasis after the spacer',
+      '<body>Chapter One<div class="sp"></div><em>It</em> was cold.</body>',
+      'Chapter One\n\n[emphatic] It was cold.',
+    ],
+    [
+      'self-closed tag before its parent closer',
+      '<div>He left.<div class="pb"/></div><div>She stayed.</div>',
+      'He left.\n\nShe stayed.',
+    ],
+    [
+      'one-letter word before the spacer, block closer between',
+      '<p>A</p><div class="s"></div>he rain.',
+      'A\n\nhe rain.',
+    ],
+  ])('keeps the break at version 3: %s', (_label, html, expected) => {
+    expect(stripHtml(html, 3)).toBe(expected);
+  });
+
+  it('joins a letter and an apostrophe-led remainder', () => {
+    expect(stripHtml('<p><span class="c">R</span><div class="s"></div>’hllor is a god.</p>', 3)).toBe(
+      'R’hllor is a god.',
+    );
+    expect(stripHtml("<p>R<div class=\"s\"></div>'hllor is a god.</p>", 3)).toBe(
+      "R'hllor is a god.",
+    );
+  });
+
+  /* Mutation: drop the `i` flag and the uppercase tags stop matching. */
+  it('matches uppercase tag names', () => {
+    expect(stripHtml('<P>T<DIV CLASS="a"></DIV>he rain.</P>', 3)).toBe('The rain.');
+  });
+
   it('keeps the paragraph breaks of non-empty blocks', () => {
     const html =
       '<div class="paragraph">First paragraph.</div><div class="paragraph">Second one.</div><div class="paragraph">Third.</div>';
