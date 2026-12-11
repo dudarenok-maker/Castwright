@@ -167,6 +167,39 @@ describe('tagHtmlEmphasis', () => {
   it('passes through unrelated tags', () => {
     expect(tagHtmlEmphasis('<p>hi</p>')).toBe('<p>hi</p>');
   });
+
+  it('keeps the tag before a word when the element opens mid-word (#5563)', () => {
+    expect(tagHtmlEmphasis('<span class="dropcaps">Q</span><em>UINCE went home.</em>')).toBe(
+      '<span class="dropcaps">[emphatic] Q</span>UINCE went home.',
+    );
+    expect(tagHtmlEmphasis('un<em>believable</em> tale')).toBe('[emphatic] unbelievable tale');
+  });
+
+  it('puts the tag after leading punctuation and its space (#5563)', () => {
+    expect(tagHtmlEmphasis('herself<em>, that is it</em>')).toBe('herself, [emphatic] that is it');
+  });
+
+  it('emits no tag when the body is only punctuation (#5563)', () => {
+    expect(tagHtmlEmphasis('worst<em>?</em>\u201d')).toBe('worst?\u201d');
+  });
+
+  it('still tags a normal leading emphasis followed by punctuation (#5563)', () => {
+    expect(tagHtmlEmphasis('<em>Wow</em>, she said.')).toBe('[emphatic] Wow, she said.');
+  });
+});
+
+describe('rewriteQuoteSpans pairing resets per line (#5564)', () => {
+  it('a stray ASCII quote does not invert pairing on the next paragraph', () => {
+    expect(
+      tagExcitedDialog('Stray " quote here.\nHe saw "glimmers", as sick men do! Then left.'),
+    ).toBe('Stray " quote here.\nHe saw "glimmers", as sick men do! Then left.');
+  });
+
+  it('still pairs a quote on the line after a stray one', () => {
+    expect(tagExcitedDialog('Stray " here.\nHe said "Go now!" and left.')).toBe(
+      'Stray " here.\nHe said "[excited] Go now!" and left.',
+    );
+  });
 });
 
 describe('audio-tags — non-English quotes + Unicode case (seam 3c)', () => {

@@ -23,6 +23,14 @@ describe('stripHtml — tag stripping', () => {
   });
 });
 
+describe('stripHtml — emphasis opening mid-word (#5563)', () => {
+  it('rejoins a drop-cap opener and tags the whole word', () => {
+    const html =
+      '<p><span class="dropcaps">Q</span><em><span class="small">UINCE</span> went home.</em></p>';
+    expect(stripHtml(html, 2)).toBe('[emphatic] QUINCE went home.');
+  });
+});
+
 describe('stripHtml — numeric character references', () => {
   it('decodes the hex apostrophe &#x27; (the Coalfall regression)', () => {
     expect(stripHtml('<p>You&#x27;ll have to make do with the second.</p>', 1)).toBe(

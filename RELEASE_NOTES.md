@@ -1,3 +1,14 @@
+# Castwright 1.17.0
+
+**What's new in 1.17.0**
+
+- **Words are no longer split by an emphasis marker at the start of some EPUB and Kindle chapters.** A chapter that opens with a decorative first letter, or emphasis that starts on a comma or question mark, now reads as whole words.
+- **One stray quotation mark no longer throws off the rest of a chapter's dialogue.** Each paragraph is read on its own.
+
+**Upgrading**
+
+- A book you imported before this update keeps its old paragraphs. To get the fix for one of them, use Re-parse manuscript (this clears its cast and audio, as it always has) or import the file again.
+
 # Castwright 1.16.0
 
 **What's new in 1.16.0**

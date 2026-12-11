@@ -76,11 +76,13 @@ function rewriteQuoteSpans(text: string, transform: (inner: string) => string): 
       continue;
     }
     let j = i + 1;
-    while (j < text.length && !QUOTE_CLOSES.includes(text[j])) j++;
+    // A paragraph break ends the scan: an ASCII `"` opens AND closes, so one
+    // stray quote would otherwise invert pairing for the rest of the chapter.
+    while (j < text.length && !QUOTE_CLOSES.includes(text[j]) && text[j] !== '\n') j++;
     const inner = text.slice(i + 1, j);
-    const closer = j < text.length ? text[j] : '';
+    const closer = j < text.length && text[j] !== '\n' ? text[j] : '';
     out += ch + (inner ? transform(inner) : inner) + closer;
-    i = j < text.length ? j + 1 : j;
+    i = closer ? j + 1 : j;
   }
   return out;
 }
@@ -152,7 +154,29 @@ export function tagMarkdownEmphasis(text: string): string {
    `[emphatic] …` inline. Run BEFORE general HTML stripping so the
    tag boundaries are still visible. */
 export function tagHtmlEmphasis(html: string): string {
-  return html.replace(/<(em|i|strong|b)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, (_m, _tag, body: string) =>
-    body.trim() ? `[emphatic] ${body}` : body,
-  );
+  return html.replace(HTML_EMPHASIS_RE, (_m, lead: string | undefined, _tag, body: string) => {
+    const head = lead ?? '';
+    if (!body.trim()) return head + body;
+    // Body opens on punctuation (`herself<em>, that is it</em>`): the tag goes
+    // after the punctuation + its space, or nowhere if nothing but punctuation.
+    const punct = EMPHASIS_LEADING_PUNCT_RE.exec(body);
+    if (punct) {
+      const rest = body.slice(punct[0].length);
+      if (!/[\p{L}\p{N}]/u.test(rest.replace(/<[^>]*>/g, ''))) return head + body;
+      return `${head}${punct[0]}[emphatic] ${rest}`;
+    }
+    // A word glued to the element's opening (drop cap: `Q</span><em>UINCE…`):
+    // the tag belongs before the rejoined word, not inside it.
+    if (head && /^\p{L}/u.test(body.replace(/^(?:<[^>]*>)+/, ''))) {
+      return `[emphatic] ${head}${body}`;
+    }
+    return `${head}[emphatic] ${body}`;
+  });
 }
+
+/* Group 1 = a word (plus inline closers such as `</span>`) butted against the
+   element's opening, group 2 = the tag name, group 3 = the body. */
+const HTML_EMPHASIS_RE =
+  /((?<![\p{L}\p{M}])[\p{L}\p{M}]+(?:<\/?(?:span|a|small|abbr|sup|sub|u|font|big)\b[^>]*>)*)?<(em|i|strong|b)\b[^>]*>([\s\S]*?)<\/\2\s*>/giu;
+const EMPHASIS_LEADING_PUNCT_RE =
+  /^(?:<[^>]*>|\s)*[.,?!;:\u201d\u2019\u00bb\u300d\u300f\u2026)\]]+(?:<[^>]*>|\s)*/;
