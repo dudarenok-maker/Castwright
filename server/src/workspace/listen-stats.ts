@@ -13,7 +13,9 @@ export interface StatsPutBody { sessionId: string; days: StatsDayInput[]; }
 
 const MAX_DAYS_PER_PUT = 366;
 const MAX_SECONDS_PER_DAY = 86400;
-const FUTURE_SKEW_MS = 5 * 60 * 1000;
+// Days are keyed by the phone's LOCAL date, so a phone east of UTC sends a date
+// whose UTC midnight is still ahead of us — by at most the largest offset, UTC+14.
+const MAX_TZ_OFFSET_AHEAD_MS = 14 * 60 * 60 * 1000;
 const PAST_FLOOR_MS = Date.parse('2020-01-01T00:00:00Z');
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -41,7 +43,7 @@ export function validateStatsBody(raw: unknown, now: number): string | null {
       return 'day.date must be a valid calendar date';
     }
     const t = Date.parse(day.date);
-    if (t > now + FUTURE_SKEW_MS) return 'day.date is too far in the future';
+    if (t > now + MAX_TZ_OFFSET_AHEAD_MS) return 'day.date is too far in the future';
     if (t < PAST_FLOOR_MS) return 'day.date is too far in the past';
     if (typeof day.seconds !== 'number' || !Number.isFinite(day.seconds) || day.seconds < 0 || day.seconds > MAX_SECONDS_PER_DAY) {
       return `day.seconds must be a finite number in [0, ${MAX_SECONDS_PER_DAY}]`;

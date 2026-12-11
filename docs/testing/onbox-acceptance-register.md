@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 34 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**54 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**55 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -470,6 +470,20 @@ the context: a context shift, an early stop, or an error.
 - **Ollama to llama.cpp `-c 16384` (bullet 2), the parts that held:** the switch happened, and there was no context-shift line and no "exceeds the available context size" line; every slot showed `truncated=0` and the largest `prompt_n + predicted_n` was 14195, under 16384.
 - **Bullet 2, still owed:** 4 of 16 requests stopped at the app's own `max_tokens` with 2.2k to 5.7k tokens free ([#5625](https://github.com/dudarenok-maker/Castwright/issues/5625) B2), and the attribution was aborted at 6 of 13 sections, so "completes" is unproven.
 
+### A114 · Revisions server ownership (plan [286](../features/286-revisions-client-cutover.md), [Castwright#3400](https://github.com/dudarenok-maker/Castwright/issues/3400)/[#3397](https://github.com/dudarenok-maker/Castwright/issues/3397)) · **GPU box, real sidecar, a real rendered book**
+
+`revisions.json` is now server-owned: accept, reject and dismiss go through per-op routes, pending comes only from the server, and every render records or drops a chapter's A/B state itself. This closes the #3397 gap (a Fix-audio or regen take finishing while you were on another book used to come back stuck "rendering" or without an A/B prompt). Mock-mode equivalents are pinned by `e2e/revision-ops.spec.ts`, `e2e/revisions-book-switch.spec.ts` and `e2e/profile-regen-preview-recorded.spec.ts`; only a real sidecar and a real rendered book prove the rest.
+
+**Owed**, against a real rendered book:
+
+- Splice a character's lines (Fix audio), switch to a different book before it finishes, come back: the A/B prompt is there and playable. Re-run owed after the M4A encode fix ([#5593](https://github.com/dudarenok-maker/Castwright/issues/5593); the 2026-12-11 run used an M4A book whose B take was 3 s): on an M4A book, rendered afresh, the B take is the chapter's length.
+
+**Proven so far:** On 2026-12-11 on the 2-card box (Claude Sonnet, real sidecar and Qwen; evidence `onbox-2026-12-11/A114.md`): the other eight walkthrough steps passed, namely Accept, Reject, Reject during a generation (409 `chapter_busy`), a profile-regen preview with Approve and Reject, a restructure merge, a legacy pending entry accepted on one chapter and rejected on another, a legacy stuck entry, and the "Preview ready" toast. Bullet 1 held for the A/B prompt surviving a book switch, but its B take was the truncated one ([#5593](https://github.com/dudarenok-maker/Castwright/issues/5593)), so "playable" is what the re-run below settles.
+
+**Setup:** the GPU box, a real sidecar and a real rendered book (no mock mode).
+
+**Criteria:** plan 286's "Manual acceptance walkthrough" and its nine steps. Issues [#3400](https://github.com/dudarenok-maker/Castwright/issues/3400) and [#3397](https://github.com/dudarenok-maker/Castwright/issues/3397); open decisions OD20, OD27, OD28, OD29, OD30, OD31 in the plan.
+
 ### A120 · "Don't reuse" gives a declined series character its own voice, and a redesign leaves the earlier book's voice untouched ([#3992](https://github.com/dudarenok-maker/Castwright/issues/3992), PR #4007) · **one GPU box: Qwen sidecar, a two-book series**
 
 The automated tests prove the decline-time separation against fixture workspaces. Only a real Qwen sidecar shows that the earlier book's voice is audibly unchanged after the later book's character is declined and redesigned, and that the later book's own voice plays. Set up a series where Book 2 has a character linked to a Book 1 character's Qwen voice (same `voiceUuid`), with at least one emotion variant designed on Book 1's character. Take a listing of `voices/qwen/` (sizes and mtimes) before starting. "Book 3" and "Book 4" below are further books linked in a chain (Book 3 to Book 2, Book 4 to Book 3).
@@ -686,6 +700,7 @@ The automated tests prove the restore, accept and scoring writes over temp books
 
 - **An ear check of the restored and the accepted M4A.** Both were only transport-proven so far (an HTTP 206 and a probed duration). Play the restored original after a Reject and the new take after an Accept and confirm each plays through.
 - **A positive control for the boot re-decode log line.** Make `audioRenderedAt` differ from `synthesizedAt` for a chapter and restart, and confirm the `do not describe the live audio` line does appear, so that its absence in the clean run means something.
+- **Re-run on a fresh render after the M4A encode fix ([#5593](https://github.com/dudarenok-maker/Castwright/issues/5593)).** On a freshly rendered M4A book, `ffmpeg -v error -i <chapter>.m4a -f null -` prints nothing for the new file. Splice one character's lines on a chapter over four minutes: the new take keeps the chapter's length (within a second of before; the failing 2026-12-11 run went from 03:47 to 00:03, where about 03:46 was expected) and every segment keeps distinct `startSec`/`endSec`. Then Reject, splice again and Accept.
 
 **Proven so far:** On 2026-12-11 (Claude Sonnet on a real M4A book, evidence `onbox-2026-12-11/A140.md`): Reject restored the original md5, with no `.previous`, journal, `.next-*` or `.discard-*` files left and the timeline reading `[rejected]`. Accept kept the new take. A scoring pass finished 2 of 2 chapters and 11 of 11 characters with no `the take changed while it was being scored` or `a take journal names it` lines. The boot no-re-decode check held: `audioRenderedAt` equalled `synthesizedAt` and `audioTakeId` was unchanged across a restart; this is absence-only, because no positive control showed the decode line. Fresh M4A renders show AAC decode errors under `ffmpeg -v error` ([#5593](https://github.com/dudarenok-maker/Castwright/issues/5593)). The same issue records that the recipe's own "splice one sentence" step collapsed the M4A chapter to 3.4 s, so the Reject proven here restored the original from a broken take, and the bullet-1 recipe is currently unhealthy on M4A.
 
