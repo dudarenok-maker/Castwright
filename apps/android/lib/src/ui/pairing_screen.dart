@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../data/pairing_service.dart';
@@ -12,13 +13,21 @@ import '../brand.dart';
 /// user can review before pairing.
 class PairingScreen extends StatefulWidget {
   const PairingScreen(
-      {super.key, required this.service, required this.store, this.initialQr});
+      {super.key,
+      required this.service,
+      required this.store,
+      this.initialQr,
+      this.incomingQr});
 
   final PairingService service;
   final PairingStore store;
 
   /// When opened from a deep link, pre-fills the form for review before pairing.
   final PairingQr? initialQr;
+
+  /// Deep links that arrive while this screen is showing; each one re-fills
+  /// the form. Owned (and disposed) by the caller.
+  final ValueListenable<PairingQr?>? incomingQr;
 
   @override
   State<PairingScreen> createState() => _PairingScreenState();
@@ -31,19 +40,55 @@ class _PairingScreenState extends State<PairingScreen> {
   bool _busy = false;
   String? _error;
 
+  /// The deep-link QR currently filling the form (drives the confirm banner and
+  /// the read-only host).
+  PairingQr? _linkQr;
+
+  /// A link that arrived mid-request: held so the form stays fixed under the
+  /// in-flight pair, then applied once it ends (unless it paired).
+  PairingQr? _heldQr;
+
   @override
   void initState() {
     super.initState();
-    final qr = widget.initialQr;
-    if (qr != null) {
-      _host.text = qr.hostPort;
-      _code.text = qr.code;
-      _fpTag.text = qr.fpTag;
-    }
+    // The caller seeds incomingQr before the route is built, so a link that
+    // lands in that gap is not lost; initialQr covers a caller that does not.
+    final qr = widget.incomingQr?.value ?? widget.initialQr;
+    if (qr != null) _applyLink(qr);
+    widget.incomingQr?.addListener(_onIncomingQr);
   }
+
+  void _applyLink(PairingQr qr) {
+    _linkQr = qr;
+    _host.text = qr.hostPort;
+    _code.text = qr.code;
+    _fpTag.text = qr.fpTag;
+    _error = null;
+  }
+
+  void _onIncomingQr() {
+    final qr = widget.incomingQr?.value;
+    if (qr == null) return;
+    // The same link re-delivered (getInitialLink then uriLinkStream can both
+    // surface one launch URI) is a no-op only while the form still holds it;
+    // after a scan or an edit moved the form off it, it applies again. Mid-
+    // flight the form is what is in flight, so the same test covers that.
+    if (_formHolds(qr)) return;
+    if (_busy) {
+      _heldQr = qr;
+      return;
+    }
+    setState(() => _applyLink(qr));
+  }
+
+  bool _formHolds(PairingQr qr) =>
+      _host.text.trim() == qr.hostPort &&
+      _code.text.trim() == qr.code &&
+      _fpTag.text.trim() == qr.fpTag;
 
   @override
   void dispose() {
+    widget.incomingQr?.removeListener(_onIncomingQr);
     _host.dispose();
     _code.dispose();
     _fpTag.dispose();
@@ -51,6 +96,7 @@ class _PairingScreenState extends State<PairingScreen> {
   }
 
   Future<void> _pair() async {
+    var paired = false;
     setState(() {
       _busy = true;
       _error = null;
@@ -63,13 +109,21 @@ class _PairingScreenState extends State<PairingScreen> {
           conn.server.copyWith(pairedAt: DateTime.now().toIso8601String());
       await widget.store.save(stamped);
       await widget.store.saveCaPem(conn.caPem);
+      paired = true;
       if (mounted) Navigator.of(context).pop(stamped);
     } on PairingException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } on FormatException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      final held = _heldQr;
+      _heldQr = null;
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          if (held != null && !paired) _applyLink(held);
+        });
+      }
     }
   }
 
@@ -80,11 +134,11 @@ class _PairingScreenState extends State<PairingScreen> {
       MaterialPageRoute(builder: (_) => const QrScanScreen()),
     );
     if (qr != null && mounted) {
+      // The in-app scanner is the trusted path: fill the fields, but drop the
+      // deep-link banner and read-only host so a wrong host stays correctable.
       setState(() {
-        _host.text = qr.hostPort;
-        _code.text = qr.code;
-        _fpTag.text = qr.fpTag;
-        _error = null;
+        _applyLink(qr);
+        _linkQr = null;
       });
     }
   }
@@ -108,7 +162,7 @@ class _PairingScreenState extends State<PairingScreen> {
                     ),
               ),
             ),
-            if (widget.initialQr != null)
+            if (_linkQr != null)
               Container(
                 key: const Key('pair-host-banner'),
                 margin: const EdgeInsets.only(bottom: 12),
@@ -118,7 +172,7 @@ class _PairingScreenState extends State<PairingScreen> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  'Pairing with ${widget.initialQr!.hostPort} — confirm this is your computer before continuing.',
+                  'Pairing with ${_linkQr!.hostPort} — confirm this is your computer before continuing.',
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
               ),
@@ -135,7 +189,7 @@ class _PairingScreenState extends State<PairingScreen> {
             TextField(
                 key: const Key('field-host'),
                 controller: _host,
-                readOnly: widget.initialQr != null,
+                readOnly: _linkQr != null,
                 decoration:
                     const InputDecoration(labelText: 'Server (host:port)')),
             TextField(
