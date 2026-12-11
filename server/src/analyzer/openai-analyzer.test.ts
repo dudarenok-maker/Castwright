@@ -255,6 +255,15 @@ describe('OpenAIAnalyzer (#3084 PR 3b)', () => {
     expect(fixes.some((f) => 'endpointField' in f && f.endpointField?.endpointId === 'lab')).toBe(true);
   });
 
+  it('a reasoning overflow from the units call carries the endpoint id (#2366)', async () => {
+    const url = await start(overflowReply);
+    const err = await new OpenAIAnalyzer({ endpoint: endpoint(url), apiKey: null, model: 'qwen3:30b' })
+      .runStage2ChapterUnits(ID, 1, '# p', {})
+      .then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(errors.AnalyzerReasoningOverflowError);
+    expect((err as AnalyzerReasoningOverflowError).endpointId).toBe('lab');
+  });
+
   it('an escalation-path overflow is stamped with the endpoint id before it is reported onward (3b.1b)', async () => {
     const url = await start(overflowReply);
     const overflows: AnalyzerReasoningOverflowError[] = [];

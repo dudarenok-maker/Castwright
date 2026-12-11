@@ -38,6 +38,8 @@ export type HandoffKey =
   | '2'
   | `2-ch${number}`
   | `2-ch${number}-c${number}`
+  | `c2-ch${number}`
+  | `c2-ch${number}-c${number}`
   | `emotion-ch${number}`
   | `review-ch${number}`
   | `instruct-ch${number}`
@@ -60,6 +62,13 @@ export type HandoffKey =
     overwriting them; it says nothing about which call PRODUCED it. */
 export function stage2HandoffKey(chapterId: number, seq?: number): HandoffKey {
   return seq === undefined ? `2-ch${chapterId}` : `2-ch${chapterId}-c${seq}`;
+}
+
+/** #2366 (plan 298) — the key of a numbered-units stage-2 call. Its own, because
+    writeInbox removes the previous reply under a key: a full-text fallback under
+    `2-ch{n}` must not delete the units reply that explains it. */
+export function stage2UnitsHandoffKey(chapterId: number, seq?: number): HandoffKey {
+  return seq === undefined ? `c2-ch${chapterId}` : `c2-ch${chapterId}-c${seq}`;
 }
 
 async function ensureDirs(): Promise<void> {

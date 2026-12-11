@@ -101,6 +101,10 @@ export class OpenAIAnalyzer extends TransportAnalyzer {
     return this.withEndpointId(() => super.runStage2Chapter(...args));
   }
 
+  runStage2ChapterUnits(...args: Parameters<TransportAnalyzer['runStage2ChapterUnits']>): ReturnType<TransportAnalyzer['runStage2ChapterUnits']> {
+    return this.withEndpointId(() => super.runStage2ChapterUnits(...args));
+  }
+
   runEmotionChapter(...args: Parameters<TransportAnalyzer['runEmotionChapter']>): ReturnType<TransportAnalyzer['runEmotionChapter']> {
     return this.withEndpointId(() => super.runEmotionChapter(...args));
   }

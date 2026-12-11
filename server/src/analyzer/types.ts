@@ -8,6 +8,7 @@ import type {
   Stage3ChapterOutput,
   EscalationOutput,
   NonStoryClassificationOutput,
+  Stage2UnitsOutput,
 } from '../handoff/schemas.js';
 
 import type { RawEvalTiming } from './analyzer-eval-stats.js';
@@ -99,6 +100,15 @@ export interface Analyzer {
     promptMd: string,
     call: StageCall,
   ): Promise<Stage2ChapterOutput>;
+  /* #2366 (plan 298) — stage 2 in the numbered-units shape: one tuple per
+     server-built unit of the prompt, no sentence text. OPTIONAL: a caller runs
+     the full-text shape against an analyzer without it. */
+  runStage2ChapterUnits?(
+    manuscriptId: string,
+    chapterId: number,
+    promptMd: string,
+    call: StageCall,
+  ): Promise<Stage2UnitsOutput>;
   /* fs-33 — emotion-only backfill. Reads a chapter's already-attributed
      sentences and returns ONLY {sentenceId, emotion} for the sentences it
      assigns a delivery emotion. Never re-attributes (no characterId/text in

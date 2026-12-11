@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { writeInbox, stage2HandoffKey, inboxPath, outboxPath } from './protocol.js';
+import { basename } from 'node:path';
+import { writeInbox, stage2HandoffKey, stage2UnitsHandoffKey, inboxPath, outboxPath } from './protocol.js';
 
 describe('writeInbox', () => {
   it('rejects a traversal manuscriptId before writing', async () => {
@@ -35,5 +36,21 @@ describe('stage2HandoffKey', () => {
 
   it('does not collide across chapters', () => {
     expect(stage2HandoffKey(1, 2)).not.toBe(stage2HandoffKey(2, 1));
+  });
+});
+
+/* #2366 (plan 298) — the units call has its own key, so a full-text fallback
+   under `2-ch{n}` cannot delete the reply that explains it. */
+describe('stage2UnitsHandoffKey', () => {
+  it('returns c2-ch{n}, numbered like the full-text key', () => {
+    expect(stage2UnitsHandoffKey(3)).toBe('c2-ch3');
+    expect(stage2UnitsHandoffKey(3, 2)).toBe('c2-ch3-c2');
+  });
+
+  it('writes a file the full-text A/B diff does not pick up', () => {
+    /* The file NAME, as the diff reads a directory listing. */
+    const file = basename(outboxPath('mns_x', stage2UnitsHandoffKey(3)));
+    expect(file.endsWith('-stagec2-ch3.json')).toBe(true);
+    expect(file).not.toMatch(/stage2.*-ch\d+\.json$/);
   });
 });

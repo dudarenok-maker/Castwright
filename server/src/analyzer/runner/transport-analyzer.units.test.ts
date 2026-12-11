@@ -1,0 +1,35 @@
+/* #2366 (plan 298 task 6) — what the units call hands the stage runner. */
+
+import { describe, it, expect, vi } from 'vitest';
+import { TransportAnalyzer } from './transport-analyzer.js';
+import type { StageRunner } from './stage-runner.js';
+import { stage2UnitsGrammarSchema, stage2UnitsSchema } from '../../handoff/schemas.js';
+import type { StageCall } from '../types.js';
+
+const REPLY = { u: [['Leave', 'oduvan']] };
+
+async function unitsSpec(call: StageCall) {
+  const runStage = vi.fn().mockResolvedValue(REPLY);
+  const analyzer = new TransportAnalyzer({ runStage } as unknown as StageRunner);
+  const out = await analyzer.runStage2ChapterUnits('m', 3, '# units', call);
+  expect(out).toBe(REPLY);
+  expect(runStage).toHaveBeenCalledTimes(1);
+  expect(runStage.mock.calls[0][1]).toBe(call);
+  return runStage.mock.calls[0][0];
+}
+
+describe('TransportAnalyzer.runStage2ChapterUnits', () => {
+  it('sends the units skill, the loose grammar, the strict validation schema and the c2 key', async () => {
+    const spec = await unitsSpec({});
+    expect(spec.manuscriptId).toBe('m');
+    expect(spec.promptMd).toBe('# units');
+    expect(spec.skillName).toBe('per_chapter_stage2_units');
+    expect(spec.grammarSchema).toBe(stage2UnitsGrammarSchema);
+    expect(spec.validationSchema).toBe(stage2UnitsSchema);
+    expect(spec.key).toBe('c2-ch3');
+  });
+
+  it('numbers the key from stage2CallSeq', async () => {
+    expect((await unitsSpec({ stage2CallSeq: 2 })).key).toBe('c2-ch3-c2');
+  });
+});

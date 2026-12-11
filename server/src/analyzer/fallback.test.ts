@@ -5,8 +5,12 @@
    the local stack is reachable but broken — surfacing the error forces
    the operator to fix the root cause. */
 
-import { describe, it, expect, vi } from 'vitest';
-import { FallbackAnalyzer } from './index.js';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { FallbackAnalyzer, selectAnalyzer } from './index.js';
+import { OllamaAnalyzer } from './ollama.js';
+import { OpenAIAnalyzer } from './openai.js';
+import { _resetUserSettingsCache, _setUserSettingsCacheForTest } from '../workspace/user-settings.js';
+import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
 import { LocalUnreachableError, AnalysisAbortedError } from './ollama.js';
 import type { Analyzer, StageCall } from './index.js';
 import type {
@@ -389,5 +393,47 @@ describe('FallbackAnalyzer — keyed on AnalyzerUnreachableError (#3084 wave 1)'
     const fallback = makeAnalyzer({});
     await expect(new FallbackAnalyzer(primary, fallback).runStage2Chapter('m', 1, 'p', {})).rejects.toBe(httpErr);
     expect(fallback.runStage2Chapter).not.toHaveBeenCalled();
+  });
+});
+
+/* #2366 (plan 298) — the units method routes exactly as runStage2Chapter does. */
+describe('FallbackAnalyzer.runStage2ChapterUnits', () => {
+  const UNITS = { u: [['Once', 'n']] as Array<[string, string]> };
+
+  afterEach(() => {
+    _resetUserSettingsCache();
+    vi.restoreAllMocks();
+  });
+
+  it("lands on the fallback's units method when the primary is unreachable, guarded as stage 2", async () => {
+    const primaryUnits = vi.fn(() => Promise.reject(new LocalUnreachableError('down')));
+    const fallbackUnits = vi.fn(() => Promise.resolve(UNITS));
+    const primary = { ...makeAnalyzer({}), runStage2ChapterUnits: primaryUnits };
+    const fallback = { ...makeAnalyzer({}), runStage2ChapterUnits: fallbackUnits };
+    const guard = vi.fn();
+    const call: StageCall = { inputBody: '1: Once' };
+
+    const out = await new FallbackAnalyzer(primary, fallback, undefined, guard).runStage2ChapterUnits('m', 1, '# p', call);
+
+    expect(out).toBe(UNITS);
+    expect(primaryUnits).toHaveBeenCalledTimes(1);
+    expect(fallbackUnits).toHaveBeenCalledWith('m', 1, '# p', call);
+    expect(guard).toHaveBeenCalledWith('stage2', '# p', '1: Once');
+    expect(fallback.runStage2Chapter).not.toHaveBeenCalled();
+  });
+
+  it("is forwarded by the fallback target's lazy proxy", async () => {
+    const lab = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'cuda:0', contextTokens: 32768 });
+    _setUserSettingsCacheForTest({
+      analyzerEndpoints: [lab],
+      analyzerEndpointKeys: {},
+      configOverrides: { 'analyzer.fallback.target': 'openai:lab::qwen3-30b' },
+    });
+    vi.spyOn(OllamaAnalyzer.prototype, 'runStage2ChapterUnits').mockRejectedValue(new LocalUnreachableError('down'));
+    const target = vi.spyOn(OpenAIAnalyzer.prototype, 'runStage2ChapterUnits').mockResolvedValue(UNITS);
+
+    const { analyzer } = selectAnalyzer({ model: 'qwen3.5:4b' });
+    await expect(analyzer.runStage2ChapterUnits!('m', 1, 'p', {})).resolves.toBe(UNITS);
+    expect(target).toHaveBeenCalledWith('m', 1, 'p', {});
   });
 });
