@@ -320,3 +320,171 @@ describe('stripHtml — named block closers at extractor v2 (#4217)', () => {
     expect(stripHtml(html, 1)).not.toBe(stripHtml(html, 2));
   });
 });
+
+describe('stripHtml — empty spacer blocks stay inside a word at extractor v3 (#5512)', () => {
+  /* Real shapes from the reported books: a decorative first letter, an EMPTY
+     block as spacer, then the rest of the word. v2 turns the spacer's closer
+     into a paragraph break and splits the word. */
+  const hunters =
+    '<p class="calibre_25"><div class="calibre6"><span class="calibre_26"><span class="calibre_27">T</span></span><div class="calibre_5"></div>he fat Reverend Mother stood.</div></p>';
+  const huntersMobi =
+    '<p height="8em" align="justify"><font><span height="-0em"><font size="+3" color="#C0C0C0">T</font></span><div height="-0em"></div>he fat Reverend Mother stood.</font></p>';
+  const dance =
+    '<p height="0em" width="0em"><span height="0em"><font size="7">H</font></span><div height="0em"></div>is candle had guttered out.</p>';
+
+  /* Mutation: drop the empty-block removal and each row splits after the letter. */
+  it.each([
+    ['Hunters .epub', hunters, 'The fat Reverend Mother stood.'],
+    ['Hunters .mobi', huntersMobi, 'The fat Reverend Mother stood.'],
+    ['Dance .mobi', dance, 'His candle had guttered out.'],
+    ['whitespace-only spacer', '<p>T<div class="x"> </div>he rain.</p>', 'The rain.'],
+    ['spacer with a newline', '<p>T<div class="x">\n</div>he rain.</p>', 'The rain.'],
+    ['empty list item', '<p>T<li></li>he rain.</p>', 'The rain.'],
+    ['empty heading', '<p>T<h2 class="s"></h2>he rain.</p>', 'The rain.'],
+  ])('joins the word at version 3: %s', (_label, html, expected) => {
+    expect(stripHtml(html, 3)).toBe(expected);
+  });
+
+  it('removes the spacer even inside emphasis-tagged markup', () => {
+    expect(stripHtml('<p><em>T<div class="s"></div>he rain.</em></p>', 3)).toBe(
+      '[emphatic] The rain.',
+    );
+  });
+
+  /* The removal runs BEFORE tagHtmlEmphasis: a word never rejoins across a
+     block boundary there (#5563), so a spacer left in place would stop it. */
+  it('lets an emphasis element rejoin a letter across a spacer', () => {
+    expect(stripHtml('<p><span>Q</span><div class="s"></div><em>UINCE</em> spoke.</p>', 3)).toBe(
+      '[emphatic] QUINCE spoke.',
+    );
+  });
+
+  /* Only a spacer INSIDE a word is deleted: its closer is otherwise the only
+     thing separating two inline runs. The literals are main's version-3
+     output (and version 2's) for each shape. Mutation: delete every empty
+     block and each of these glues its runs. */
+  it.each([
+    [
+      'TOC entry (Calibre FB2)',
+      '<ul><li><a href="#t1">Dmitry Emets</a><ul><li class="calibre5"></li><li><a href="#t2">Chapter One</a></li></ul></li></ul>',
+      'Dmitry Emets\n\nChapter One',
+    ],
+    [
+      'sentence break',
+      '<body>He left.<div class="sp"></div>She stayed.</body>',
+      'He left.\n\nShe stayed.',
+    ],
+    [
+      'emphasis after the spacer',
+      '<body>Chapter One<div class="sp"></div><em>It</em> was cold.</body>',
+      'Chapter One\n\n[emphatic] It was cold.',
+    ],
+    [
+      'self-closed tag before its parent closer',
+      '<div>He left.<div class="pb"/></div><div>She stayed.</div>',
+      'He left.\n\nShe stayed.',
+    ],
+    [
+      'one-letter word before the spacer, block closer between',
+      '<p>A</p><div class="s"></div>he rain.',
+      'A\n\nhe rain.',
+    ],
+  ])('keeps the break at version 3: %s', (_label, html, expected) => {
+    expect(stripHtml(html, 3)).toBe(expected);
+  });
+
+  /* A one-letter WORD is not a drop cap: the letter must be the first letter of
+     its inline run. The literals are main's version-3 output. Mutation: lookbehind
+     back to `(?<!\p{L}(?:INLINE)*)` and each of these glues. */
+  it.each([
+    ['roman numeral after a word', '<p>Part I<div class="sp"></div>Chapter One</p>', 'Part I\n\nChapter One'],
+    [
+      'letter heading',
+      '<div class="h">Book V<div class="sp"></div>The Return</div>',
+      'Book V\n\nThe Return',
+    ],
+    [
+      'figure label',
+      '<figure><figcaption>Figure A</figcaption></figure><div class="sp"></div>Next paragraph.',
+      'Figure A\n\nNext paragraph.',
+    ],
+    ['article "a"', '<p>It was a<div class="pb"></div>dark night.</p>', 'It was a\n\ndark night.'],
+    [
+      'Cyrillic one-letter word',
+      '<p>где был и я<div class="sp"></div>Ушёл домой.</p>',
+      'где был и я\n\nУшёл домой.',
+    ],
+  ])('keeps the break after a one-letter word at version 3: %s', (_label, html, expected) => {
+    expect(stripHtml(html, 3)).toBe(expected);
+  });
+
+  /* Mutation: drop the `(?<!\/)` guard and `[^>]*` swallows the self-close, so the
+     parent's `</div>` is taken as the spacer's closer and the word glues. */
+  it('does not treat a self-closed opener as the spacer', () => {
+    expect(stripHtml('<div>T<div class="pb"/></div>he rain.', 3)).toBe('T\n\nhe rain.');
+  });
+
+  /* Mutation: empty INLINE_TAG's exclusion list and `ul`/`li`/`br` count as
+     inline tags, so the lone letter reaches across them. */
+  it('does not reach across list or line-break tags', () => {
+    expect(
+      stripHtml(
+        '<ul><li><a href="#a">Part I</a><ul><li class="calibre5"></li><li><a href="#b">Chapter One</a></li></ul></li></ul>',
+        3,
+      ),
+    ).toBe('Part I\n\nChapter One');
+    expect(stripHtml('<p><span>T</span><div class="s"></div><br/>he rain.</p>', 3)).toBe(
+      'T\n\nhe rain.',
+    );
+  });
+
+  /* Mutation: drop the trailing letter lookahead and a drop cap glues to
+     opening punctuation. */
+  it('needs a letter after the spacer', () => {
+    expect(
+      stripHtml('<p><span class="dc">I</span><div class="s"></div>“Run!” she said.</p>', 3),
+    ).toBe('I\n\n“Run!” she said.');
+  });
+
+  it('joins a letter and an entity-spelled apostrophe remainder (real Dance markup)', () => {
+    expect(
+      stripHtml(
+        '<p><span><font size="7">R</font></span><div height="0em"></div>&#x2019;hllor,&#x201D; sang Melisandre.</p>',
+        3,
+      ),
+    ).toBe('R’hllor,” sang Melisandre.');
+    for (const apos of ['&#8217;', '&rsquo;', '&#39;', '&#x27;', '&apos;', '&#X2019;']) {
+      expect(stripHtml(`<p>R<div class="s"></div>${apos}hllor.</p>`, 3)).toMatch(/^R.hllor\.$/u);
+    }
+  });
+
+  it('joins a letter and an apostrophe-led remainder', () => {
+    expect(stripHtml('<p><span class="c">R</span><div class="s"></div>’hllor is a god.</p>', 3)).toBe(
+      'R’hllor is a god.',
+    );
+    expect(stripHtml("<p>R<div class=\"s\"></div>'hllor is a god.</p>", 3)).toBe(
+      "R'hllor is a god.",
+    );
+  });
+
+  /* Mutation: drop the `i` flag and the uppercase tags stop matching. */
+  it('matches uppercase tag names', () => {
+    expect(stripHtml('<P>T<DIV CLASS="a"></DIV>he rain.</P>', 3)).toBe('The rain.');
+  });
+
+  it('keeps the paragraph breaks of non-empty blocks', () => {
+    const html =
+      '<div class="paragraph">First paragraph.</div><div class="paragraph">Second one.</div><div class="paragraph">Third.</div>';
+    expect(stripHtml(html, 3)).toBe('First paragraph.\n\nSecond one.\n\nThird.');
+  });
+
+  /* The literals are main's version-2 output: v2 pins books imported on
+     1.16.0, so the spacer must keep splitting there. Mutation: gate the
+     removal at >= 2 and every row joins. */
+  it('keeps the split at version 2', () => {
+    expect(stripHtml(hunters, 2)).toBe('T\n\nhe fat Reverend Mother stood.');
+    expect(stripHtml(huntersMobi, 2)).toBe('T\n\nhe fat Reverend Mother stood.');
+    expect(stripHtml(dance, 2)).toBe('H\n\nis candle had guttered out.');
+    expect(stripHtml('<p>T<div class="x"> </div>he rain.</p>', 2)).toBe('T\n\nhe rain.');
+  });
+});
