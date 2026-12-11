@@ -318,11 +318,11 @@ Run by / date / SHA:
 
 1. Endpoint (context ≥ 64k) primary, target `local` with `num_ctx` ≤ 16k; stop `llama-server` during phase 0.
    Per target chunk: `prompt_eval_count` ___ `eval_count` ___ `num_ctx` ___ `done_reason` ___ context shift or error ___
-   Result:
+   Result: **FAIL (2026-12-11, Claude Sonnet, 2-card box)** — 7 of 39 target chunks ended `done_reason: length` with `prompt_eval_count + eval_count` == `num_ctx` 16384 and truncated JSON; the run ended `analyzer-truncated` ([#5625](https://github.com/dudarenok-maker/Castwright/issues/5625) B1; label and copy defect [#5626](https://github.com/dudarenok-maker/Castwright/issues/5626)). Evidence: `onbox-2026-12-11/A117.md`.
 2. Ollama primary, llama.cpp target started with `-c 16384`; stop Ollama mid-run.
    Per request: `timings.prompt_n` ___ `timings.predicted_n` ___ context-shift or "exceeds the available context size" lines ___
-   Result:
-3. A chunk the target cannot take: input-too-large failure (or escalation-skip warning) logged, no request in the target's log. Result:
+   Result: **NARROW (2026-12-11, Claude Sonnet, 2-card box)** — the switch happened with no context-shift or "exceeds the available context size" line, every slot `truncated=0`, max `prompt_n + predicted_n` 14195 (under 16384); but 4 of 16 requests stopped at the app's own `max_tokens` with 2.2k to 5.7k tokens free ([#5625](https://github.com/dudarenok-maker/Castwright/issues/5625) B2), and the attribution was aborted at 6 of 13 sections, so completion is unproven. Evidence: `onbox-2026-12-11/A117.md`.
+3. A chunk the target cannot take: input-too-large failure (or escalation-skip warning) logged, no request in the target's log. Result: **PASS (2026-12-11, Claude Sonnet, 2-card box)** — refused with the target-too-small sentence at `num_ctx` 16384 and 2048 with zero requests reaching Ollama; still refused at 32768, sent at 65536; the emotion pass does not split and the escalation skip-warning path was not exercised. Evidence: `onbox-2026-12-11/A117.md`.
 
 Run by / date / SHA:
 

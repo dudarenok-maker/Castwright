@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="218" data-publish-id="fb9e69b91518"></div>
+  <div hidden data-published-as="220" data-publish-id="d9f7b73be6f6"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -561,8 +561,19 @@
     <details class="item">
       <summary><span class="num">A117</span><span class="iname">Fallback to a smaller context leaves room to answer</span><span class="risk">llama.cpp endpoint ≥64k + Ollama num_ctx ≤16k, one GPU</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>After a fallback switch from a large-context primary to a smaller-context target (endpoint → Ollama, then Ollama → llama.cpp), every chunk the target receives finishes with prompt plus output under its context: no context shift, no early stop, no context-size error, no truncated JSON. A chunk the target cannot take is refused before it is sent. Record the prompt and output token counts each server reports per chunk.</p>
-        <p>Criteria: <code>docs/testing/3084-openai-analyzer-onbox-acceptance.md</code> § Fallback to a smaller context. #3084, <a href="https://github.com/dudarenok-maker/Castwright/pull/3710">PR #3710</a>.</p>
+        <p>After a fallback switch, chunks sized for the primary&#39;s larger context reach a smaller one. The pre-send guard (Task 3d.4b) measures each body against the target pass&#39;s budget, so every prompt it lets through should leave the target room for the instructions and the answer. The automated tests use fake analyzers. Only real servers show what happens when prompt plus output approach the context: a context shift, an early stop, or an error.</p>
+        <ul>
+        <li><strong>Endpoint → Ollama.</strong> Primary: the llama.cpp endpoint (context ≥ 64k), <code>analyzer.fallback.target</code> = <code>local</code>, Ollama <code>num_ctx</code> ≤ 16k. Analyse a long chapter and stop <code>llama-server</code> during phase 0. After the switch announcement, record for every chunk the target receives the <code>prompt_eval_count</code> and <code>eval_count</code> Ollama reports against <code>num_ctx</code>, and its <code>done_reason</code>. Expect <code>prompt_eval_count + eval_count</code> under <code>num_ctx</code> on every chunk, no <code>done_reason: length</code>, and no truncated JSON. Run 2026-12-11: <strong>FAILED as written</strong> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5625">#5625</a> B1, which owes a design decision; the label and copy defect is <a href="https://github.com/dudarenok-maker/Castwright/issues/5626">#5626</a>): 7 of 39 target chunks ended <code>done_reason: length</code> with <code>prompt_eval_count + eval_count</code> equal to <code>num_ctx</code> (16384) and the run ended <code>analyzer-truncated</code>.</li>
+        <li><strong>Ollama → llama.cpp.</strong> Swap the roles: Ollama as the primary with a large <code>num_ctx</code>, and the llama.cpp endpoint started with a small context (<code>-c 16384</code>) as the target. Stop Ollama mid-run. For each request record <code>timings.prompt_n</code> and <code>timings.predicted_n</code> from the response, and any context-shift line or &quot;exceeds the available context size&quot; error in the <code>llama-server</code> log. Expect none, and the attribution to complete. Run 2026-12-11: <strong>narrowed</strong>, the attribution was not seen to complete (see Proven so far and <a href="https://github.com/dudarenok-maker/Castwright/issues/5625">#5625</a> B2).</li>
+        <li>Criteria: <code>docs/testing/3084-openai-analyzer-onbox-acceptance.md</code> § &quot;Fallback to a smaller context&quot;.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> On 2026-12-11 on the 2-card box (Claude Sonnet; evidence <code>onbox-2026-12-11/A117.md</code> and <code>onbox-2026-12-11/A117-logs/</code>, run sheet section 8 filled in):</p>
+        <ul>
+        <li><strong>Refused, not sent (bullet 3): proven.</strong> With the primary dead, the oversized chunk was refused with the target-too-small sentence at <code>numCtx</code> 16384 and at 2048, and zero requests reached Ollama. The refusal tracks size: still refused at 32768, sent at 65536 (the control). The emotion pass does not split, and the escalation skip-warning path was not exercised.</li>
+        <li>**Ollama to llama.cpp <code>-c 16384</code> (bullet 2), the parts that held:** the switch happened, and there was no context-shift line and no &quot;exceeds the available context size&quot; line; every slot showed <code>truncated=0</code> and the largest <code>prompt_n + predicted_n</code> was 14195, under 16384.</li>
+        <li><strong>Bullet 2, still owed:</strong> 4 of 16 requests stopped at the app&#39;s own <code>max_tokens</code> with 2.2k to 5.7k tokens free (<a href="https://github.com/dudarenok-maker/Castwright/issues/5625">#5625</a> B2), and the attribution was aborted at 6 of 13 sections, so &quot;completes&quot; is unproven.</li>
+        </ul>
+        <p class="src"><a href="https://github.com/dudarenok-maker/Castwright/issues/3084">#3084</a> · PR <a href="https://github.com/dudarenok-maker/Castwright/pull/3710">#3710</a></p>
       </div>
     </details>
     <details class="item">

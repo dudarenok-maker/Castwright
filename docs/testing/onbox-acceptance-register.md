@@ -456,17 +456,19 @@ the context: a context shift, an early stop, or an error.
   phase 0. After the switch announcement, record for every chunk the target receives the
   `prompt_eval_count` and `eval_count` Ollama reports against `num_ctx`, and its `done_reason`.
   Expect `prompt_eval_count + eval_count` under `num_ctx` on every chunk, no `done_reason: length`,
-  and no truncated JSON.
+  and no truncated JSON. Run 2026-12-11: **FAILED as written** ([#5625](https://github.com/dudarenok-maker/Castwright/issues/5625) B1, which owes a design decision; the label and copy defect is [#5626](https://github.com/dudarenok-maker/Castwright/issues/5626)): 7 of 39 target chunks ended `done_reason: length` with `prompt_eval_count + eval_count` equal to `num_ctx` (16384) and the run ended `analyzer-truncated`.
 - **Ollama → llama.cpp.** Swap the roles: Ollama as the primary with a large `num_ctx`, and the
   llama.cpp endpoint started with a small context (`-c 16384`) as the target. Stop Ollama mid-run.
   For each request record `timings.prompt_n` and `timings.predicted_n` from the response, and any
   context-shift line or "exceeds the available context size" error in the `llama-server` log.
-  Expect none, and the attribution to complete.
-- **Refused, not sent.** Lower the target's context until a chunk cannot be split further, and run
-  annotate-emotion over a chapter sized for the primary: the chapter fails with the input-too-large
-  copy (or, for an escalation window, the skip warning is logged), and the target's own log shows
-  no request for it.
+  Expect none, and the attribution to complete. Run 2026-12-11: **narrowed**, the attribution was not seen to complete (see Proven so far and [#5625](https://github.com/dudarenok-maker/Castwright/issues/5625) B2).
 - Criteria: `docs/testing/3084-openai-analyzer-onbox-acceptance.md` § "Fallback to a smaller context".
+
+**Proven so far:** On 2026-12-11 on the 2-card box (Claude Sonnet; evidence `onbox-2026-12-11/A117.md` and `onbox-2026-12-11/A117-logs/`, run sheet section 8 filled in):
+
+- **Refused, not sent (bullet 3): proven.** With the primary dead, the oversized chunk was refused with the target-too-small sentence at `numCtx` 16384 and at 2048, and zero requests reached Ollama. The refusal tracks size: still refused at 32768, sent at 65536 (the control). The emotion pass does not split, and the escalation skip-warning path was not exercised.
+- **Ollama to llama.cpp `-c 16384` (bullet 2), the parts that held:** the switch happened, and there was no context-shift line and no "exceeds the available context size" line; every slot showed `truncated=0` and the largest `prompt_n + predicted_n` was 14195, under 16384.
+- **Bullet 2, still owed:** 4 of 16 requests stopped at the app's own `max_tokens` with 2.2k to 5.7k tokens free ([#5625](https://github.com/dudarenok-maker/Castwright/issues/5625) B2), and the attribution was aborted at 6 of 13 sections, so "completes" is unproven.
 
 ### A118 · Endpoint reasoning styles take effect on llama-swap ([#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), wave 5a) · **one GPU box: llama-swap serving a Qwen3.6 model**
 
