@@ -3,10 +3,13 @@
 **What's new in 1.17.0**
 
 - **Words are no longer split by an emphasis marker at the start of some EPUB and Kindle chapters.** A chapter that opens with a decorative first letter, or emphasis that starts on a comma or question mark, now reads as whole words.
+- **An apostrophe written as `&#X27;` now reads as an apostrophe.** Some books spell it with a capital X in the code, and it used to come through as that literal text.
+- **A decorative first letter no longer splits its word into a paragraph of its own.** When a chapter opens with a large first letter and an empty spacer before the rest of the word, the word now reads whole instead of "T" on one line and "he fat…" on the next. Names that open with an apostrophe, like R’hllor, join too. A first letter followed by a space after the spacer is not covered yet.
 - **One stray quotation mark no longer throws off the rest of a chapter's dialogue.** Quote pairing starts fresh at each paragraph, and a quote that wraps onto the next line still reads as one quote.
 - **A pairing link now fills in a pairing screen that's already open.** Scan the code on your computer and the details appear on your phone, ready for you to check, with nothing to type.
 - **Dragging the progress bar in the Android app stays on the chapter you can see.** While another book was playing, a drag on the book you were looking at could move it to a chapter you weren't looking at and un-finish it. It no longer does either: if the book has already moved on, the rest of that drag is ignored.
 - **Your place in a streamed book now follows you to your other devices.** A book you only streamed on your phone never told Castwright where you stopped; now it does.
+- **Two books that share an export no longer lose it from the list.** If a repair left two books with the same export, one of them could show nothing to download; both now list and download their own. A book you delete and add again also starts with an empty export list.
 - **Listening time syncs from time zones ahead of UTC.** Castwright used to turn away your phone's listening time for part of each day because your date was already tomorrow by its reckoning. It now accepts it.
 - **No more spurious error about voice-clone candidates at startup.** If you had ever cloned a voice from a sample, the server logged a confusing error about a missing file each time it started. It no longer does.
 - **Longer chapters in M4A books are now saved correctly.** If your book was set to M4A, a longer chapter could be saved damaged, and re-recording one character's lines then replaced the whole chapter with only those lines. New chapters are written properly, and if a saved chapter can't be read back in full, a re-record or an Audio-QA repair now stops and asks you to generate it again. MP3 and Opus books were not affected.
@@ -15,7 +18,7 @@
 
 **Upgrading**
 
-- A book you imported before this update keeps its current text, so its cast, audio and chapter edits stay lined up. The two text fixes apply to books you import from now on. To get them for an existing book, use Re-parse manuscript (this clears its cast and audio, as it always has) or import the file again.
+- A book you imported before this update keeps its current text, so its cast, audio and chapter edits stay lined up. The four text fixes apply to books you import from now on. To get them for an existing book, use Re-parse manuscript (this clears its cast and audio, as it always has) or import the file again.
 - M4A chapters made before this update are not repaired. If your book is set to M4A, generate its longer chapters again.
 
 # Castwright 1.16.0
