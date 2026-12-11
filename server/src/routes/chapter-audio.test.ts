@@ -1090,3 +1090,54 @@ describe('fs-10 — title segment pass-through', () => {
     expect(res.body.segments[0].sentenceId).toBeUndefined();
   });
 });
+
+describe('chapter-audio sendFile callback: client abort vs real failure (#5669)', () => {
+  /* Drive the callback directly: `res.sendFile` is stubbed to hand it a
+     constructed error, then the response is ended so supertest returns. */
+  function stubSendFile(err: Error) {
+    return vi
+      .spyOn(express.response, 'sendFile')
+      .mockImplementation(function (this: express.Response, _p: unknown, _o: unknown, cb?: (e?: Error) => void) {
+        cb?.(err);
+        if (!this.writableEnded) this.end();
+      } as never);
+  }
+
+  beforeEach(() => {
+    resetAudio();
+    writeMp3();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetAudio();
+  });
+
+  it('a client abort (ECONNABORTED) is not logged at error level and does not throw', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const dbgSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    stubSendFile(Object.assign(new Error('Request aborted'), { code: 'ECONNABORTED' }));
+    const res = await request(app).get(`/api/books/${bookId}/chapters/1/audio.mp3`);
+    expect(errSpy).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(dbgSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('a real send failure still logs at error level and answers its status', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    stubSendFile(Object.assign(new Error('Not Found'), { status: 404 }));
+    const res = await request(app).get(`/api/books/${bookId}/chapters/1/audio.mp3`);
+    expect(res.status).toBe(404);
+    expect(errSpy).toHaveBeenCalledTimes(1);
+    expect(String(errSpy.mock.calls[0][0])).toContain('[chapter-audio] sendFile failed for');
+    expect(errSpy.mock.calls[0][1]).toEqual({ status: 404 });
+  });
+
+  it('a generic error still logs at error level with status 500', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    stubSendFile(new Error('disk exploded'));
+    const res = await request(app).get(`/api/books/${bookId}/chapters/1/audio.mp3`);
+    expect(res.status).toBe(500);
+    expect(String(errSpy.mock.calls[0][0])).toContain('sendFile failed');
+    expect(errSpy.mock.calls[0][1]).toEqual({ status: 500 });
+  });
+});
