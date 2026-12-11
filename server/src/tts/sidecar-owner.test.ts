@@ -10,6 +10,7 @@ import {
   claimSidecarOwnership,
   enforceSingleSidecarOwner,
   findConflictingOwner,
+  getProcessStartId,
   getProcessStartMs,
   isPortListening,
   isProcessAlive,
@@ -255,6 +256,16 @@ describe('claimSidecarOwnership', () => {
       port: 9000,
       startedAt: '2026-06-23T12:00:00.000Z',
     });
+  });
+
+  it('records the owner process start identity as procStart (#5531)', () => {
+    claimSidecarOwnership({ runDir, pid: 555, ppid: 7, port: 9000, startIdFn: () => 'ticks:123' });
+    expect(readSidecarOwner(runDir, 9000)?.procStart).toBe('ticks:123');
+  });
+
+  it('writes no procStart when the identity cannot be read', () => {
+    claimSidecarOwnership({ runDir, pid: 555, ppid: 7, port: 9000, startIdFn: () => null });
+    expect(readSidecarOwner(runDir, 9000)).not.toHaveProperty('procStart');
   });
 
   it('overwrites a prior note', () => {
@@ -1042,6 +1053,7 @@ describe('stale owner after a hard kill (#5531)', () => {
       ppid: 8,
       port: 9000,
       portListeningFn: async () => false,
+      startIdFn: () => null,
       log,
       exit,
       nowIso: () => 'fresh',
@@ -1098,6 +1110,71 @@ describe('stale owner after a hard kill (#5531)', () => {
     expect(startTimeFn).not.toHaveBeenCalled();
   });
 
+  describe('a note carrying procStart (clock-step-proof identity)', () => {
+    const stepNote = { ...staleNote, procStart: 'ID-A' };
+
+    it('refuses while the holder still reads the recorded identity, even when a +60 s clock step shifts its wall-clock start', () => {
+      writeNote(stepNote);
+      // The raw identity is unchanged; only the wall-clock-derived start moved forward.
+      const startTimeFn = vi.fn(() => T0 + 60_000);
+      const { ok, exit } = enforce({ aliveFn: () => true, startTimeFn, startIdFn: () => 'ID-A' });
+      expect(ok).toBe(false);
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(startTimeFn).not.toHaveBeenCalled();
+      expect(readSidecarOwner(runDir, 9000)).toEqual(stepNote);
+    });
+
+    it('takes over when the holder reads a different identity (pid reused)', () => {
+      writeNote(stepNote);
+      const { ok, exit } = enforce({
+        aliveFn: () => true,
+        // Started "before" the note by wall clock: only the identity says it is stale.
+        startTimeFn: () => T0 - 60_000,
+        startIdFn: () => 'ID-B',
+      });
+      expect(ok).toBe(true);
+      expect(exit).not.toHaveBeenCalled();
+      expect(readSidecarOwner(runDir, 9000)).toMatchObject({ pid: 200 });
+    });
+
+    it('refuses when the holder identity cannot be read (fail closed)', () => {
+      writeNote(stepNote);
+      const { ok, exit } = enforce({
+        aliveFn: () => true,
+        startTimeFn: () => T0 + 60_000,
+        startIdFn: () => null,
+      });
+      expect(ok).toBe(false);
+      expect(exit).toHaveBeenCalledWith(1);
+    });
+
+    it('refuses when the identity lookup throws', () => {
+      writeNote(stepNote);
+      const { ok } = enforce({
+        aliveFn: () => true,
+        startIdFn: (): never => {
+          throw new Error('lookup failed');
+        },
+      });
+      expect(ok).toBe(false);
+    });
+
+    it('does not look the identity up for a dead pid', () => {
+      writeNote(stepNote);
+      const startIdFn = vi.fn(() => 'ID-B');
+      const { ok } = enforce({ aliveFn: () => false, startIdFn });
+      expect(ok).toBe(true);
+      expect(startIdFn).not.toHaveBeenCalledWith(100); // only the new claim reads (its own pid)
+    });
+
+    it('removes a legacy note whose procStart no longer matches its pid holder', () => {
+      writeFileSync(legacySidecarOwnerPath(runDir), JSON.stringify(stepNote), 'utf8');
+      const { ok } = enforce({ aliveFn: () => true, startIdFn: () => 'ID-B' });
+      expect(ok).toBe(true);
+      expect(() => readFileSync(legacySidecarOwnerPath(runDir), 'utf8')).toThrow();
+    });
+  });
+
   it('removes a legacy note whose pid is now held by a process that started after it', () => {
     writeFileSync(legacySidecarOwnerPath(runDir), JSON.stringify(staleNote), 'utf8');
     const { ok, exit } = enforce({ aliveFn: () => true, startTimeFn: () => T0 + 60_000 });
@@ -1133,9 +1210,48 @@ describe('start-time check with the production defaults (#5531, real lookup on t
     expect(ms!).toBeGreaterThan(Date.now() - 24 * 60 * 60_000);
   }, 10_000);
 
+  it('reads a start time that matches this process uptime (accuracy oracle)', () => {
+    const ms = getProcessStartMs(process.pid);
+    expect(ms).not.toBeNull();
+    // Tolerance covers /proc btime truncation and ps lstart's 1 s resolution.
+    expect(Math.abs(ms! - (Date.now() - process.uptime() * 1000))).toBeLessThan(2500);
+  }, 10_000);
+
   it('answers null for a pid that does not exist', () => {
     expect(getProcessStartMs(2_147_483_646)).toBeNull();
+    expect(getProcessStartId(2_147_483_646)).toBeNull();
   }, 10_000);
+
+  it('reads the same raw start identity twice for one live process', () => {
+    const id = getProcessStartId(process.pid);
+    expect(id).toBeTruthy();
+    expect(getProcessStartId(process.pid)).toBe(id);
+  }, 20_000);
+
+  it('claim records the real procStart of the calling process', () => {
+    claimSidecarOwnership({ runDir, pid: process.pid, ppid: 8, port: 9000, portListeningFn: async () => false });
+    expect(readSidecarOwner(runDir, 9000)?.procStart).toBe(getProcessStartId(process.pid));
+  }, 20_000);
+
+  it('enforce refuses a live holder whose real procStart matches, and takes over on a mismatch', async () => {
+    const child = spawnSleeper();
+    try {
+      await once(child, 'spawn');
+      const id = getProcessStartId(child.pid!);
+      expect(id).toBeTruthy();
+      writeNote({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo(), procStart: id });
+      const refused = opts();
+      expect(enforceSingleSidecarOwner(refused)).toBe(false);
+      expect(refused.exit).toHaveBeenCalledWith(1);
+
+      writeNote({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo(), procStart: `${id}0` });
+      const taken = opts();
+      expect(enforceSingleSidecarOwner(taken)).toBe(true);
+      expect(readSidecarOwner(runDir, 9000)?.pid).toBe(200);
+    } finally {
+      child.kill();
+    }
+  }, 30_000);
 
   it('enforce takes over a note whose pid is held by a process started after the note', async () => {
     const child = spawnSleeper();
@@ -1167,11 +1283,35 @@ describe('start-time check with the production defaults (#5531, real lookup on t
     }
   }, 20_000);
 
-  it('enforce refuses a live process that started before the note, whatever it is called', () => {
-    // This very test process, with a note written "now": it began earlier.
-    writeNote({ pid: process.pid, ppid: 7, port: 9000, startedAt: new Date().toISOString() });
-    const o = opts();
-    expect(enforceSingleSidecarOwner(o)).toBe(false);
-    expect(o.exit).toHaveBeenCalledWith(1);
+  it('enforce takes over from a node holder when the legacy note is an hour old', async () => {
+    // Same executable as the new server: a name check would refuse this.
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    try {
+      await once(child, 'spawn');
+      writeNote({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo() });
+      const o = opts();
+      expect(enforceSingleSidecarOwner(o)).toBe(true);
+      expect(o.exit).not.toHaveBeenCalled();
+      expect(readSidecarOwner(runDir, 9000)?.pid).toBe(200);
+    } finally {
+      child.kill();
+    }
+  }, 20_000);
+
+  it('enforce refuses a live non-node holder that started before the note, whatever it is called', async () => {
+    const child = spawnSleeper();
+    try {
+      await once(child, 'spawn');
+      // Written after the holder started, so the holder can be its writer.
+      writeNote({ pid: child.pid, ppid: 7, port: 9000, startedAt: new Date(Date.now() + 100).toISOString() });
+      const o = opts();
+      expect(enforceSingleSidecarOwner(o)).toBe(false);
+      expect(o.exit).toHaveBeenCalledWith(1);
+    } finally {
+      child.kill();
+    }
   }, 20_000);
 });
