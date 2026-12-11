@@ -32,16 +32,23 @@ const CHAPTER =
   '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>' +
   '<div class="p">First para one.</div><div class="p">First para two.</div></body></html>';
 
+/* #5563 shapes: version 3 changed their text, so a book below 3 must not move. */
+const EMPHASIS_CHAPTER =
+  '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>' +
+  '<p>She was listening to her<em>, that was the trouble</em>.</p><p>Five.</p></body></html>';
+let chapterHtml = CHAPTER;
+
 beforeEach(() => {
   removeManuscript('m_extractor_pin');
   delete bookState.stamp;
+  chapterHtml = CHAPTER;
 });
 
 async function hydrate() {
   const dir = mkdtempSync(join(tmpdir(), 'extractor-pin-'));
   process.env.TEST_BOOK_DIR = dir;
   try {
-    const bytes = await buildEpub([CHAPTER]);
+    const bytes = await buildEpub([chapterHtml]);
     writeFileSync(join(dir, 'manuscript.epub'), bytes);
     const record = await getOrHydrateManuscript('m_extractor_pin');
     return { record, bytes };
@@ -67,6 +74,27 @@ describe('hydrateFromDisk — extractor pin', () => {
     const v2 = await parseEpub(bytes, { fileName: 'manuscript.epub', extractorVersion: 2 });
     expect(record!.sourceText).toBe(v2.sourceText);
     expect(record!.sourceText).toContain('\n\n');
+  });
+
+  it.each([undefined, 2])(
+    'P4: a book stamped %s keeps its pre-#5563 emphasis text on hydrate',
+    async (stamp) => {
+      if (stamp !== undefined) bookState.stamp = stamp;
+      chapterHtml = EMPHASIS_CHAPTER;
+      const { record } = await hydrate();
+      expect(record!.chapterHints.map((h) => h.body)).toEqual([
+        'She was listening to her[emphatic] , that was the trouble.\n\nFive.',
+      ]);
+    },
+  );
+
+  it('P5: a book stamped 3 hydrates with the #5563 emphasis text', async () => {
+    bookState.stamp = 3;
+    chapterHtml = EMPHASIS_CHAPTER;
+    const { record } = await hydrate();
+    expect(record!.chapterHints.map((h) => h.body)).toEqual([
+      'She was listening to her, [emphatic] that was the trouble.\n\nFive.',
+    ]);
   });
 
   it('P3: extractorVersionOf defaults to 1 and reads the stamp', () => {
