@@ -271,6 +271,16 @@ describe('forEachMatchingCastCharacter re-list: a mid-walk move that hid no book
     const { a0, a2, x, k0, k1 } = threeAuthors(2);
     /* Z is confirmed but outside the series filter: no step handles it, so only the re-list's scope test clears it. */
     const z = seed(a0, 'S3', 'Z', 'z-book', true);
+    /* Each of these differs from the filter on ONE axis only, so a scope test that checks just
+       the author, just the series, or drops the standalone exclusion lets one of them through. */
+    const sameAuthor = seed(a2, 'S3', 'ZA', 'za-book', true);
+    const sameSeries = seed(a0, 'S2', 'ZS', 'zs-book', true);
+    const standalone = seed(a2, 'S2', 'ZT', 'zt-book', true);
+    const standaloneState = paths.stateJsonPath(standalone);
+    writeFileSync(
+      standaloneState,
+      JSON.stringify({ ...JSON.parse(readFileSync(standaloneState, 'utf8')), isStandalone: true }),
+    );
     /* An unconfirmed book moves while the second author is read: the epoch rises, nothing in scope is hidden. */
     onReadOf(k1, 1, moveBook(`${a0}__s__k`.toLowerCase(), k0, [a0, 'S', 'K2']));
 
@@ -279,7 +289,7 @@ describe('forEachMatchingCastCharacter re-list: a mid-walk move that hid no book
     ).resolves.toBe(1);
     expect(fired()).toBe(true);
     expect(wasWritten(x)).toBe(true);
-    expect(wasWritten(z)).toBe(false);
+    for (const d of [z, sameAuthor, sameSeries, standalone]) expect(wasWritten(d)).toBe(false);
   });
 });
 
