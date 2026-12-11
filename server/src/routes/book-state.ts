@@ -92,6 +92,7 @@ import {
   withBookPathClaim,
 } from '../workspace/book-op-lock.js';
 import { forgetRepairedBook } from '../workspace/repaired-book-gate.js';
+import { forgetBookExports } from './export.js';
 import {
   manuscriptFingerprint,
   sameFingerprint,
@@ -2709,11 +2710,29 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
           code: 'book_changed',
         });
       }
-      if (statelessRemoved) await pruneQueue();
+      if (statelessRemoved) {
+        /* Same eviction as the main path (#5511 export rows, #3713 gate entry): this id is derived from the
+           folder path, so it misses a book renamed by Library Edit (the folder moved, the bookId was kept),
+           whose rows and gate entry stay under the old id (#5618). */
+        forgetBookExports(req.params.bookId);
+        await forgetRepairedBook(req.params.bookId);
+        await pruneQueue();
+      }
       res.status(204).end();
       return;
     }
     const { state } = outcome;
+    /* The book is gone from the library the moment `removed` is known, so its id-keyed in-memory state goes
+       first, before any await below that can reject (a transient lock on the analysis-cache `rm` answers 500
+       with the folder already removed, and a re-created book under this id would otherwise inherit it).
+       #5511: its export rows; #3713: a gated book takes its gate entry with it (a fresh import minted with
+       the same id must not inherit the refusal). `forgetRepairedBook` drops the entry in memory
+       synchronously and returns the persist, which never rejects; it is awaited here, ahead of the cache
+       clear, so the on-disk gate is written before anything that can throw. */
+    if (outcome.removed === 'removed') {
+      forgetBookExports(req.params.bookId);
+      await forgetRepairedBook(req.params.bookId);
+    }
     /* `'gone'` means the book was already nowhere when the removal ran (moved or
        deleted out of process while this queued): `state` is then a stale
        snapshot, and its manuscript id may now belong to a book that still
@@ -2721,9 +2740,6 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
     if (outcome.removed === 'removed' && state?.manuscriptId) {
       await clearAnalysisCache(state.manuscriptId);
     }
-    /* #3713: a gated book that is deleted takes its gate entry with it (a fresh import minted with the
-       same id must not inherit the refusal). */
-    if (outcome.removed === 'removed') await forgetRepairedBook(req.params.bookId);
     await pruneQueue();
     if (outcome.partly) {
       const refusal = bookOpRefusal(outcome.partly, 'delete')!;
