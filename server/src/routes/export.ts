@@ -1195,7 +1195,10 @@ async function runExportJob(
     (DELETE) already knows no export job is registered for the book. It acts
     only at DELETE: a folder removed outside the app (Explorer, a sync client)
     never reaches it, so those rows stay listed on a re-imported book until a
-    restart. Left open on purpose (#5618): closing it means deciding whether
+    restart. A book renamed by Library Edit and then deleted from its
+    unreadable row is a second gap: the stateless eviction uses the
+    path-derived id, not the id the rows were keyed by. Both left open on
+    purpose (#5618): closing it means deciding whether
     `rehydrateBook` drops rows whose manifest is gone, and an in-memory row
     whose manifest write failed is deliberately kept authoritative today. */
 export function forgetBookExports(bookId: string): void {
