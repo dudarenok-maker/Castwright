@@ -18,7 +18,7 @@ const _listenedAt = '2026-06-06T12:30:00Z';
 
 class _CountingApi implements ManifestApi {
   _CountingApi({this.offline = false});
-  final bool offline;
+  bool offline;
   int detailCalls = 0;
 
   @override
@@ -91,8 +91,10 @@ void main() {
 
   tearDown(() => lib.close());
 
+  late SyncController lastSync;
+
   ResumeSyncService make(_CountingApi api) {
-    final sync = SyncController(
+    final sync = lastSync = SyncController(
       manifestApi: api,
       localLibrary: lib,
       chapterDownloader: ChapterDownloader(
@@ -133,6 +135,22 @@ void main() {
     await make(_CountingApi()).syncBook('b1');
 
     expect(progress.puts.single, 'b1|4|30.0|$_listenedAt');
+  });
+
+  test('a detail first cached offline (local stand-in) is replaced once online',
+      () async {
+    await downloadRow('u1', 3);
+    await store.savePlayback('b1', 'u2', 30000, _listenedAt);
+    final api = _CountingApi(offline: true);
+    final svc = make(api);
+    await lastSync.ensureDetail('b1'); // what the offline library screen does
+    api.offline = false; // the network is back; AutoSync runs
+
+    await svc.syncBook('b1');
+
+    expect(progress.puts.single, 'b1|4|30.0|$_listenedAt');
+    // The real detail now serves the playlist too.
+    expect(lastSync.chaptersOf('b1').map((c) => c.uuid), ['u1', 'u2']);
   });
 
   test('a downloaded chapter never asks the server', () async {

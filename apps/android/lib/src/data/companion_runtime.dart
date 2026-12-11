@@ -397,7 +397,7 @@ ChapterIdResolver chapterIdResolverFor(DriftLocalLibrary library, SyncController
         if (c.uuid == uuid) return c.chapterId;
       }
       try {
-        await sync.ensureDetail(bookId);
+        await sync.ensureServerDetail(bookId); // not a cached offline stand-in
       } catch (_) {
         return null; // no detail reachable: nothing to key the PUT by (unchanged behaviour)
       }
