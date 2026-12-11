@@ -74,6 +74,21 @@ export function decodeNamedEntities(s: string): string {
     .replace(/\u00a0/g, ' ');
 }
 
+/* #5512 — an empty (or whitespace-only) block element between a decorative
+   first letter and the rest of its word. Matches only that shape: the lookbehind
+   wants a single letter (not preceded by another letter, inline tags allowed
+   around it) and the lookahead a letter, or an apostrophe and a letter (`R’hllor`),
+   again past any inline tags. The opener must not be self-closed (`<div/>` has no
+   closer of its own, `[^>]*` alone would swallow the parent's). */
+const BLOCK_TAGS = 'div|li|blockquote|h[1-6]|dd|dt|section|article';
+const INLINE_TAG = `<\\/?(?!(?:${BLOCK_TAGS}|p|br|hr|ul|ol|table|tr|td|th|body)\\b)[a-z][^>]*>`;
+const IN_WORD_SPACER_RE = new RegExp(
+  `(?=<(?:${BLOCK_TAGS})\\b)(?<=(?<!\\p{L}(?:${INLINE_TAG})*)\\p{L}(?:${INLINE_TAG})*)` +
+    `<(${BLOCK_TAGS})\\b[^>]*(?<!\\/)>\\s*<\\/\\1\\s*>` +
+    `(?=(?:${INLINE_TAG})*['\u2019]?\\p{L})`,
+  'giu',
+);
+
 /* Strip HTML tags from a chapter body, decode common entities, and convert
    block-level breaks to plain-text newlines. Folds `<em>/<i>/<strong>/<b>`
    into a leading `[emphatic] ` tag via tagHtmlEmphasis before stripping so the
@@ -87,17 +102,19 @@ export function decodeNamedEntities(s: string): string {
    strips any non-newline whitespace (spaces, tabs, CR, U+00A0) on both sides
    of every newline, so nested blocks collapse to single paragraph breaks with
    no empty or indented paragraphs. Opening tags still add no break. From
-   version 3 an empty (or whitespace-only) block element is deleted first, so a
+   version 3 an empty (or whitespace-only) block element is deleted first ONLY
+   where it sits inside a word (a one-letter run before it, a letter or an
+   apostrophe and a letter after it, inline tags allowed in between), so a
    spacer between a decorative first letter and the rest of its word no longer
-   splits the word into its own paragraph (#5512). Below 2 the code path is
+   splits the word into its own paragraph (#5512). Any other empty block keeps
+   its closer's paragraph break: it can be the only thing separating two
+   inline text runs (a Calibre table-of-contents `<li></li>`), and a
+   self-closed `<div/>` is never matched. Below 2 the code path is
    exactly the version-1 behaviour. */
 export function stripHtml(html: string, extractorVersion: number): string {
   /* #5512 — before tagHtmlEmphasis too, so an emphasis element can rejoin a
      letter across the spacer. */
-  const source =
-    extractorVersion >= 3
-      ? html.replace(/<(div|li|blockquote|h[1-6]|dd|dt|section|article)\b[^>]*>\s*<\/\1\s*>/gi, '')
-      : html;
+  const source = extractorVersion >= 3 ? html.replace(IN_WORD_SPACER_RE, '') : html;
   let s = tagHtmlEmphasis(source, extractorVersion)
     .replace(/<\s*br\s*\/?>/gi, '\n')
     /* #1679 — <hr> is the most common EPUB/MOBI scene-break glyph; the generic
