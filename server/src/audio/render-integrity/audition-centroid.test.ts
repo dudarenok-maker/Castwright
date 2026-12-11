@@ -569,7 +569,7 @@ describe('the audition renders name themselves in the server log (#5532)', () =>
     expect(line).toContain(`up to ${AUDITION_POOL_TARGET_N + AUDITION_POOL_MARGIN} audition clip(s)`);
     expect(line).toContain('voice af_sarah');
     expect(line).toContain('coqui-xtts-v2');
-    expect(line).toContain('0 real anchor(s)');
+    expect(line).toContain('0 real anchor(s) from the book used');
     expect(line).not.toContain('in total if the blend');
     expect(order[0]).toBe('log');
   });
@@ -583,7 +583,7 @@ describe('the audition renders name themselves in the server log (#5532)', () =>
     expect(referenceLines()[0]).toContain(
       "up to 6 audition clip(s), 8 in total if the blend with the book's lines splits",
     );
-    expect(referenceLines()[0]).toContain('2 real anchor(s)');
+    expect(referenceLines()[0]).toContain('2 real anchor(s) from the book used');
   });
 
   it('states the total ceiling that a split blend can render up to', async () => {

@@ -252,7 +252,7 @@ export async function auditionCentroid(
     const splitNote =
       existingAnchors.length > 0 ? `, ${globalBudget} in total if the blend with the book's lines splits` : '';
     console.log(
-      `[render-integrity] speaker-check reference: rendering up to ${phaseAEnd} audition clip(s)${splitNote} of voice ${voiceName} on ${modelKey} (${existingAnchors.length} real anchor(s) in the book). This is the speaker check's own reference, not a repair.`,
+      `[render-integrity] speaker-check reference: rendering up to ${phaseAEnd} audition clip(s)${splitNote} of voice ${voiceName} on ${modelKey} (${existingAnchors.length} real anchor(s) from the book used). This is the speaker check's own reference, not a repair.`,
     );
   }
   try {
