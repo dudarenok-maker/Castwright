@@ -28,6 +28,7 @@ import {
   AnalyzerEndpointMissingError,
   AnalyzerTargetInputTooLargeError,
   AnalyzerTruncatedError,
+  markServedBy,
   TargetInputOverBudgetError,
   type TransportKind,
 } from './errors.js';
@@ -416,6 +417,7 @@ export class FallbackAnalyzer implements Analyzer {
     try {
       return await run(this.fallback);
     } catch (second) {
+      markServedBy(second, 'fallback');
       if (second instanceof AnalyzerTruncatedError) second.servedByFallback = true;
       if (second instanceof AnalyzerUnreachableError) second.message = `${reason}; the fallback is unreachable too: ${second.message}`;
       throw second;
@@ -443,6 +445,7 @@ export class FallbackAnalyzer implements Analyzer {
     } catch (err) {
       if (err instanceof AnalysisAbortedError) throw err;
       if (err instanceof AnalyzerUnreachableError) return await this.switchTo(err, call, onTarget, check);
+      markServedBy(err, 'primary');
       throw err;
     }
   }

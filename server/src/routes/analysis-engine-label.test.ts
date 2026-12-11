@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { engineLabel, engineFallbackMsPerChar, runMainAnalyzerJob, runSubsetAnalyzerJob, type AnalysisJob } from './analysis.js';
 import { FallbackAnalyzer, RunFallbackSwitch, fallbackSwitchKey, type Analyzer, type AnalyzerSelection } from '../analyzer/index.js';
-import { AnalyzerTruncatedError, AnalyzerUnreachableError } from '../analyzer/errors.js';
+import { AnalyzerInvalidOutputError, AnalyzerTruncatedError, AnalyzerUnreachableError } from '../analyzer/errors.js';
 import { ANALYSIS_CACHE_VERSION, clearAnalysisCache, saveAnalysisCache } from '../store/analysis-cache.js';
 import { getManuscript, putManuscript, removeManuscript } from '../store/manuscripts.js';
 import { _resetUserSettingsCache, _setUserSettingsCacheForTest } from '../workspace/user-settings.js';
@@ -75,7 +75,8 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
     };
   }
 
-  async function run(kind: 'main' | 'subset') {
+  type Pair = [Partial<Analyzer>, Partial<Analyzer>];
+  async function run(kind: 'main' | 'subset', over: { phase0?: Pair; phase1?: Pair } = {}) {
     _setUserSettingsCacheForTest({
       analyzerEndpoints: [analyzerEndpointSchema.parse({ id: 'lab', name: 'A117 primary', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'any', contextTokens: 32768 })],
     });
@@ -92,8 +93,10 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
       chapterHints,
     });
     const sw = new RunFallbackSwitch();
-    const phase0 = selection(sw, { runStage1Chapter: down }, { runStage1Chapter: castOk });
-    const phase1 = selection(sw, { runStage2Chapter: down }, { runStage2Chapter: truncates });
+    const [p0Primary, p0Target] = over.phase0 ?? [{ runStage1Chapter: down }, { runStage1Chapter: castOk }];
+    const [p1Primary, p1Target] = over.phase1 ?? [{ runStage2Chapter: down }, { runStage2Chapter: truncates }];
+    const phase0 = selection(sw, p0Primary, p0Target);
+    const phase1 = selection(sw, p1Primary, p1Target);
     phase1Factory.build = () => phase1;
     const events: Array<{ kind: string; message?: string }> = [];
     const job = {
@@ -151,6 +154,36 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
     expect(text).toContain(`attributing sentences via ${TARGET}`);
     const error = events.find((e) => e.kind === 'error');
     expect(error?.message).toContain(`${TARGET} truncated the response`);
+  }, 60_000);
+
+  /* A call already running on the primary can fail after a sibling call tripped the switch: the primary served
+     it, so its failure names the primary, not whoever the run has switched to since. Only the main run has two
+     calls in flight (the subset run walks its chapters one at a time). */
+  const after = (ms: number, make: () => Error) => new Promise<never>((_, reject) => setTimeout(() => reject(make()), ms));
+  const downAfter5 = () => after(5, () => new AnalyzerUnreachableError('connect ECONNREFUSED', 'openai'));
+  const invalidAfter80 = () => after(80, () => new AnalyzerInvalidOutputError('openai', 'qwen38', 'characters', 'bad shape', 'json'));
+  const failedFor = (events: Array<{ kind: string; message?: string }>, chapterId: number, phase: string) =>
+    events.find((e) => e.kind === 'chapter-failed' && (e as { chapterId?: number }).chapterId === chapterId && (e as { phase?: string }).phase === phase);
+
+  it('main run: a phase-0 primary call in flight when a sibling trips the switch names the primary', async () => {
+    const { events } = await run('main', {
+      phase0: [{ runStage1Chapter: ((_m: string, chapterId: number) => (chapterId === 1 ? downAfter5() : invalidAfter80())) as never }, { runStage1Chapter: castOk }],
+    });
+    const message = failedFor(events, 2, 'cast')?.message;
+    expect(message).toContain(PRIMARY);
+    expect(message).not.toContain(TARGET);
+  }, 60_000);
+
+  it('main run: a phase-1 primary call in flight when a sibling trips the switch names the primary', async () => {
+    /* The target's own failure for chapter 1 lands after chapter 2's, so chapter 2 is recorded before the run halts. */
+    const slowTruncate = () => after(300, () => new AnalyzerTruncatedError('ollama', 'length', 10));
+    const { events } = await run('main', {
+      phase0: [{ runStage1Chapter: castOk }, { runStage1Chapter: castOk }],
+      phase1: [{ runStage2Chapter: ((_m: string, chapterId: number) => (chapterId === 1 ? downAfter5() : invalidAfter80())) as never }, { runStage2Chapter: slowTruncate as never }],
+    });
+    const message = failedFor(events, 2, 'attribution')?.message;
+    expect(message).toContain(PRIMARY);
+    expect(message).not.toContain(TARGET);
   }, 60_000);
 
   it.each(['main', 'subset'] as const)('%s run: the switch is logged once although both phases relabel', async (kind) => {
