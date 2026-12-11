@@ -220,7 +220,7 @@ export function tagHtmlEmphasis(html: string, extractorVersion: number): string 
 
 /* An apostrophe as the source spells it: literal, or an entity (tagHtmlEmphasis
    runs before entity decoding). */
-const APOS = "(?:['\\u2019]|&(?:rsquo|apos|#0*39|#0*8217|#x0*2019);)";
+export const APOS = "(?:['\\u2019]|&(?:rsquo|apos|#0*39|#0*8217|#x0*2019);)";
 const HTML_EMPHASIS_BODY_JOIN_RE = new RegExp(`^${APOS}?[\\p{L}\\p{M}\\p{N}]`, 'iu');
 
 /* Group 1 = a word (letters, digits, inner apostrophes: `it’s`, `O'Brien`,
