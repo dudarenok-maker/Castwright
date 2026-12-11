@@ -7,7 +7,7 @@
 - **A pairing link now fills in a pairing screen that's already open.** Scan the code on your computer and the details appear on your phone, ready for you to check, with nothing to type.
 - **Dragging the progress bar in the Android app stays on the chapter you can see.** While another book was playing, a drag on the book you were looking at could move it to a chapter you weren't looking at and un-finish it. It no longer does either: if the book has already moved on, the rest of that drag is ignored.
 - **Your place in a streamed book now follows you to your other devices.** A book you only streamed on your phone never told Castwright where you stopped; now it does.
-- **Castwright starts again after being force-closed.** It could refuse to start, saying another copy was already running when none was. Castwright now checks whether the program holding the old copy's slot started after it, and carries on if so.
+- **Castwright starts again after being force-closed.** It could refuse to start, saying another copy was already running when none was. Castwright now remembers exactly which program held the old copy's slot, and carries on when something else has taken its place.
 - **Listening time syncs from time zones ahead of UTC.** Castwright used to turn away your phone's listening time for part of each day because your date was already tomorrow by its reckoning. It now accepts it.
 - **No more spurious error about voice-clone candidates at startup.** If you had ever cloned a voice from a sample, the server logged a confusing error about a missing file each time it started. It no longer does.
 
