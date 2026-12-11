@@ -35,13 +35,26 @@ vi.mock('pdf-parse', () => ({
   },
 }));
 
-import { parsePdf } from './pdf.js';
+import { parsePdf as parsePdfAt } from './pdf.js';
+import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
+
+/* parsePdf takes the book's extractor version (#5564); these cases run at the current one. */
+const parsePdf = (buf: Buffer, opts: { fileName?: string }) =>
+  parsePdfAt(buf, { ...opts, extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION });
 
 beforeEach(() => {
   pdfResult = { text: '', info: {}, outline: null };
 });
 
 describe('parsePdf', () => {
+  it('passes the extractor version to the quote detectors (#5564)', async () => {
+    setPdf({ text: 'Stray " here.\n\nHe said "Go now!" and left.', info: {} });
+    const v2 = await parsePdfAt(Buffer.from(''), { fileName: 'x.pdf', extractorVersion: 2 });
+    const v3 = await parsePdfAt(Buffer.from(''), { fileName: 'x.pdf', extractorVersion: 3 });
+    expect(v2.chapters[0].body).toBe('Stray " here.\n\nHe said "Go now!" and left.');
+    expect(v3.chapters[0].body).toBe('Stray " here.\n\nHe said "[excited] Go now!" and left.');
+  });
+
   it('returns format: "pdf"', async () => {
     setPdf({ text: 'Chapter 1\nHello.', info: {} });
     const out = await parsePdf(Buffer.from(''), { fileName: 'x.pdf' });

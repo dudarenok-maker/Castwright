@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { stage2Schema, type Stage1Output, type Stage2Output } from '../handoff/schemas.js';
 import { parseText } from '../parsers/text.js';
+import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 import { buildStage2ChapterInbox, buildStage2ChunkInbox } from '../routes/analysis.js';
 import {
   extractPromptBody,
@@ -19,6 +20,7 @@ const read = (relative: string) => readFileSync(new URL(relative, import.meta.ur
 
 const coalfall = parseText(read('../__fixtures__/the-coalfall-commission.md'), {
   format: 'markdown',
+  extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION,
 }).chapters.find((c) => c.title.startsWith('Chapter One'))!;
 const chapter = { id: 1, title: coalfall.title, body: coalfall.body };
 

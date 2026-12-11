@@ -17,15 +17,15 @@ The server-side parser scans manuscript text and injects `[shouting]`, `[excited
 
 ## Invariants to preserve
 
-- **`[shouting]` rule** (`tagShoutingDialog`): triggers on dialog spans (between `"`/`"`/`"`) whose letter content is entirely uppercase, has ≥2 consecutive uppercase letters, AND has either ≥4 total letters OR ≥2 letters with `!` present. So `"HELP!"`, `"GET OUT!"`, `"NO!"` tag; `"OK"` and `"AC"` do not. (`server/src/parsers/audio-tags.ts:28-35`).
-- **De-normalisation**: shouted runs are title-cased (`"HELP!"` → `[shouting] Help!`) so TTS reads words, not letters (`audio-tags.ts:40-42`).
-- **`[excited]` rule** (`tagExcitedDialog`): dialog containing `!`, NOT already tagged, NOT a shouting run. So `"Wait — you mean it!"` → `[excited]`; `"GO!"` → `[shouting]` (excited skipped). (`audio-tags.ts:86-93`).
-- **`[hesitant]` rule** (`tagHesitantDialog`): dialog starting OR ending with `…` or `..+`, NOT already tagged. So `"…I don't know."` → `[hesitant]`; `"Wait…"` → `[hesitant]`. (`audio-tags.ts:102-108`).
+- **`[shouting]` rule** (`tagShoutingDialog`): triggers on dialog spans (between `"`/`"`/`"`) whose letter content is entirely uppercase, has ≥2 consecutive uppercase letters, AND has either ≥4 total letters OR ≥2 letters with `!` present. So `"HELP!"`, `"GET OUT!"`, `"NO!"` tag; `"OK"` and `"AC"` do not. (`server/src/parsers/audio-tags.ts:49-56`).
+- **De-normalisation**: shouted runs are title-cased (`"HELP!"` → `[shouting] Help!`) so TTS reads words, not letters (`audio-tags.ts:61-63`).
+- **`[excited]` rule** (`tagExcitedDialog`): dialog containing `!`, NOT already tagged, NOT a shouting run. So `"Wait — you mean it!"` → `[excited]`; `"GO!"` → `[shouting]` (excited skipped). (`audio-tags.ts:133-144`).
+- **`[hesitant]` rule** (`tagHesitantDialog`): dialog starting OR ending with `…` or `..+`, NOT already tagged. So `"…I don't know."` → `[hesitant]`; `"Wait…"` → `[hesitant]`. (`audio-tags.ts:150-163`).
 - **Precedence**: `shouting > excited > hesitant > emphatic`. A dialog line with both `!` and `…` becomes `[excited]` (commit `b4e3e9c` added the explicit excited-skips-hesitant guard via the `LEADING_TAG_RE` check on each subsequent pass).
-- **Idempotence**: `LEADING_TAG_RE = /^\s*\[[a-z]+\]/i` (`audio-tags.ts:20`); every detector skips spans that already start with any audio tag. Re-running the pipeline never produces double tags.
-- **Markdown emphasis** (`tagMarkdownEmphasis`): `**bold**`, `__bold__`, `*em*`, `_em_` → `[emphatic] body`. Single-char and double-char are handled in the right order so `**foo**` is not half-consumed (`audio-tags.ts:115-131`).
-- **HTML emphasis** (`tagHtmlEmphasis`): `<em>`, `<i>`, `<strong>`, `<b>` (with optional attributes) → `[emphatic] body`. Must run BEFORE general HTML stripping (`audio-tags.ts:136-141`).
-- **Quote scanner** (`rewriteQuoteSpans`): supports straight `"` and smart `"`/`"`; unterminated quotes are tolerated (don't crash); nested punctuation inside quotes is preserved verbatim (`audio-tags.ts:50-68`).
+- **Idempotence**: `LEADING_TAG_RE = /^\s*\[[a-z]+\]/i` (`audio-tags.ts:41`); every detector skips spans that already start with any audio tag. Re-running the pipeline never produces double tags.
+- **Markdown emphasis** (`tagMarkdownEmphasis`): `**bold**`, `__bold__`, `*em*`, `_em_` → `[emphatic] body`. Single-char and double-char are handled in the right order so `**foo**` is not half-consumed (`audio-tags.ts:170-186`).
+- **HTML emphasis** (`tagHtmlEmphasis`): `<em>`, `<i>`, `<strong>`, `<b>` (with optional attributes) → `[emphatic] body`. Must run BEFORE general HTML stripping (`audio-tags.ts:192-219`). From extractor version 3 (#5563, `parsers/version.ts`): an element that opens inside a word (drop cap `Q</span><em>UINCE`, `it’s<em>not</em>`, `10<em>th</em>`) rejoins the whole word with the tag before it; one that opens on punctuation after a word puts the tag after the punctuation, or drops it for a punctuation-only body. A word never rejoins across a block tag. Below 3 the output is unchanged.
+- **Quote scanner** (`rewriteQuoteSpans`): supports straight `"` and smart `"`/`"`; unterminated quotes are tolerated (don't crash); nested punctuation inside quotes is preserved verbatim (`audio-tags.ts:71-103`). From extractor version 3 (#5564) the scan stops at a paragraph break (a blank line), so a stray `"` cannot invert pairing beyond its paragraph; a single newline is a soft wrap and does not stop it. Below 3 pairing runs across the whole chapter as before.
 
 ## Acceptance walkthrough
 

@@ -27,11 +27,16 @@ user-facing, brand-voice notes live separately in RELEASE_NOTES.md (#/release-no
 
 release-notes-next-version: 1.17.0
 
-Cycle opened 2026-12-11 (v1.16.0 shipped 2026-12-09; first PR of the new
-cycle reopens this file per CONTRIBUTING.md "Release notes"). Populated
-PR-by-PR as the v1.17.0 cycle progresses — do not reconstruct from git
-history at cut time.
+Cycle opened 2026-12-11 (v1.16.0 shipped; first PR of the new cycle reopens
+this file per CONTRIBUTING.md "Release notes"). Populated PR-by-PR as the
+v1.17.0 cycle progresses — do not reconstruct from git history at cut time.
 -->
+
+## 🛠️ Fixes
+
+- **EPUB/MOBI: the `[emphatic]` tag no longer splits a word or lands on punctuation.** `tagHtmlEmphasis` now rejoins a word the emphasis element opens inside (a drop-cap `<span>Q</span><em>UINCE…</em>` gives `[emphatic] QUINCE…`, not `Q[emphatic] UINCE…`; a word with apostrophes or digits such as `it’s` or `10th` rejoins whole), puts the tag after the leading punctuation and space when the element opens on punctuation after a word (`herself<em>, that is it</em>` gives `herself, [emphatic] that is it`), and emits no tag for a punctuation-only body after a word. Emphasis with no word glued in front (`<em>’Twas</em>`, `<em>…and then</em>`) is tagged as before, and a word never rejoins across a block boundary (#5563).
+- **Quote pairing restarts at every paragraph.** `rewriteQuoteSpans` (the `[shouting]` / `[excited]` / `[hesitant]` dialogue detectors) treated `"` as opener and closer across the whole chapter, so one stray `"` inverted pairing for the rest of it and tags landed after a closing quote. The scan now stops at a paragraph break (a blank line); a single newline (a hard-wrapped line, a `<br>`) is a soft wrap and a quote still pairs across it (#5564).
+- **Both fixes are extractor version 3, so existing books keep their text.** `MANUSCRIPT_EXTRACTOR_VERSION` moves 2 → 3 and the version now reaches `tagHtmlEmphasis` (via `stripHtml`), `parseText` / `parsePdf` and the quote detectors in every format. A book stamped 1 or 2 (or unstamped) re-reads byte-identically on hydrate, title refresh and restructure, so saved sentences and restructure split points stay aligned; new imports and an explicit Re-parse manuscript or manuscript replace get version 3. Pinned by `parsers/extractor-version-3.parity.test.ts` and `store/manuscripts.extractor-pin.test.ts` (#5563, #5564).
 
 ## 📱 Companion app
 
