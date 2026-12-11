@@ -96,7 +96,7 @@ const ALLOWED_PLAIN = new Map<string, { reads: number; why: string }>([
     'workspace/move-relist.ts',
     {
       reads: 1,
-      why: 'the duplicate-bookId holder count (#5552) reads state.json lock-free and writes nothing, so it must not use the recovering read (which can write a recovered copy and is mocked in tests)',
+      why: 'the duplicate-bookId holder count (#5552) reads state.json lock-free and writes nothing, so it must not use the recovering read, which can write a recovered copy; a state it cannot read, or an absent one beside a .bak.1, marks the count uncertain and the walk refuses on any move',
     },
   ],
 ]);

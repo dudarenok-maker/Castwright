@@ -197,6 +197,37 @@ describe('DELETE clearing: duplicate-bookId twins (#3714)', () => {
     expect(usesVoice(at(t.a0, 'S', 'T'))).toBe(true);
   });
 
+  /* P4 with T2's state.json recoverable from `.bak.1`: the walk, the resolver and the move all see
+     T2 as a twin, so the holder count must not read it as "no book" (#5552 pass 1). */
+  it.each([
+    ['corrupt main', (sp: string) => writeFileSync(sp, '{ not json')],
+    ['missing main (stranded book)', (sp: string) => rmSync(sp)],
+  ])('P4c. twin T2 recoverable from .bak.1 (%s): the count is uncertain, so any epoch rise refuses', async (_n, break_) => {
+    const t = threeBooks(false, false);
+    const t1 = seed(t.a0, 'S', 'T', 'dup-twin', true, true);
+    const t2 = seed(t.a2, 'S', 'T', 'dup-twin', true, true);
+    const sp = paths.stateJsonPath(t2);
+    writeFileSync(sp + '.bak.1', readFileSync(sp, 'utf8'));
+    break_(sp);
+    onRead(t.b(t.a1), 1, async () => {
+      rmSync(t1, { recursive: true, force: true });
+      await moveBook('dup-twin', t2, [t.a0, 'S', 'T'])();
+    });
+
+    await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
+    expect(usesVoice(at(t.a0, 'S', 'T'))).toBe(true);
+  });
+
+  it('P4d. a folder with no state.json and no backup is not an uncertain count: an unrelated move does not refuse', async () => {
+    const t = threeBooks(true, true);
+    mkdirSync(join(paths.BOOKS_ROOT, t.a0, 'S', 'Empty'), { recursive: true });
+    onRead(t.b(t.a1), 1, moveBook(t.id(t.a0), t.b(t.a0), [t.a0, 'S', 'B-renamed']));
+
+    await expect(usage.clearLibraryVoiceReferences(UUID)).resolves.toBeUndefined();
+    expect(fired()).toBe(true);
+  });
+
   it('P4b. a twin already in the known-duplicate set: any epoch rise refuses', async () => {
     const t = threeBooks(false, false);
     const solo = seed(t.a1, 'S', 'T', 'dup-solo', true, true);

@@ -250,6 +250,31 @@ describe('forEachMatchingCastCharacter re-list: a confirmed, in-scope book no st
     expect(fired()).toBe(true);
     expect(wasWritten(at(a0, 'S', 'T'))).toBe(false); // what a resolve would have hidden
   });
+
+  /* P4 with T2's state.json recoverable from `.bak.1`: the holder count must not read it as "no book". */
+  it.each([
+    ['corrupt main', (sp: string) => writeFileSync(sp, '{ not json')],
+    ['missing main (stranded book)', (sp: string) => rmSync(sp)],
+  ])('P4c. twin T2 recoverable from .bak.1 (%s): the count is uncertain, so any epoch rise refuses (#5552)', async (_n, break_) => {
+    const id = 'dup__twin';
+    for (const a of ['Au1', 'Au2', 'Au3']) seed(a, 'S', 'P', `${a}__p`.toLowerCase(), false);
+    const [a0, a1, a2] = listed(paths.BOOKS_ROOT);
+    const t1 = seed(a0, 'S', 'T', id, true);
+    const t2 = seed(a2, 'S', 'T', id, true);
+    const sp = paths.stateJsonPath(t2);
+    writeFileSync(sp + '.bak.1', readFileSync(sp, 'utf8'));
+    break_(sp);
+    onReadOf(at(a1, 'S', 'P'), 1, async () => {
+      rmSync(t1, { recursive: true, force: true });
+      await moveBook(id, t2, [a0, 'S', 'T'])();
+    });
+
+    await expect(
+      voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never),
+    ).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
+    expect(wasWritten(at(a0, 'S', 'T'))).toBe(false);
+  });
 });
 
 describe('forEachMatchingCastCharacter re-list: a mid-walk move that hid no book is NOT refused', () => {
