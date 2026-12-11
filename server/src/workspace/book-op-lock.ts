@@ -194,6 +194,11 @@ export function __bookDirIndexForTest(): Map<string, string> {
   return bookDirById;
 }
 
+/** True when a locked full-tree resolve has seen `bookId` in two folders (#5552). */
+export function isKnownDuplicateBookId(bookId: string): boolean {
+  return duplicateBookIds.has(bookId);
+}
+
 /** Test-only: the duplicate-bookId verdicts. */
 export function __duplicateBookIdsForTest(): Set<string> {
   return duplicateBookIds;

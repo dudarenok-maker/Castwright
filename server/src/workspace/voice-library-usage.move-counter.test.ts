@@ -168,17 +168,43 @@ describe('DELETE clearing: a rename queued behind a cleared book does not over-r
 });
 
 describe('DELETE clearing: duplicate-bookId twins (#3714)', () => {
-  it('4. twins both cleared, then an unrelated move: not refused (the folder, not the shared id, vouches for each)', async () => {
+  it('4. twins both cleared, then an unrelated move: refused (fail closed for a duplicated id, #5552)', async () => {
     const t = threeBooks(false, false);
     const t1 = seed(t.a1, 'S', 'T', 'dup-twin', true, true);
     const t2 = seed(t.a2, 'S', 'T', 'dup-twin', true, true);
-    /* An unconfirmed book moves while the second twin is read: the epoch rises, nothing is hidden. */
+    /* An unconfirmed book moves while the second twin is read: the epoch rises. The folder-keyed
+       skips cannot tell twins apart, so a walk that touched the duplicated id refuses. */
     onRead(t2, 1, moveBook(t.id(t.a0), t.b(t.a0), [t.a0, 'S', 'B2']));
 
-    await expect(usage.clearLibraryVoiceReferences(UUID)).resolves.toBeUndefined();
+    await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
     expect(fired()).toBe(true);
     expect(usesVoice(t1)).toBe(false);
     expect(usesVoice(t2)).toBe(false);
+  });
+
+  it('P4. twin T1 cleared then deleted, twin T2 renamed onto its folder: refused, never left behind', async () => {
+    const t = threeBooks(false, false);
+    const t1 = seed(t.a0, 'S', 'T', 'dup-twin', true, true);
+    const t2 = seed(t.a2, 'S', 'T', 'dup-twin', true, true);
+    onRead(t.b(t.a1), 1, async () => {
+      rmSync(t1, { recursive: true, force: true });
+      await moveBook('dup-twin', t2, [t.a0, 'S', 'T'])();
+    });
+
+    await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
+    /* What a resolve would have hidden. */
+    expect(usesVoice(at(t.a0, 'S', 'T'))).toBe(true);
+  });
+
+  it('P4b. a twin already in the known-duplicate set: any epoch rise refuses', async () => {
+    const t = threeBooks(false, false);
+    const solo = seed(t.a1, 'S', 'T', 'dup-solo', true, true);
+    bookOp.__duplicateBookIdsForTest().add('dup-solo');
+    onRead(solo, 1, moveBook(t.id(t.a0), t.b(t.a0), [t.a0, 'S', 'B2']));
+
+    await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
   });
 });
 
