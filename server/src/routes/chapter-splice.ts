@@ -359,11 +359,6 @@ chapterSpliceRouter.post(
       rerecordSentences = sentences;
     }
 
-    /* Concurrency: displace any in-flight regen of this chapter — only now that
-       the splice is validated (M2: a refused splice kills no render). A splice
-       that a newer render has already reached ends here and leaves it running. */
-    if (controller.signal.aborted) return fail(SPLICE_DISPLACED_ERROR);
-    abortInFlightChapterJob(bookId, chapterId);
     const attempt: CommitAttempt = { committed: 'no' };
     /* Set once the new take is known to be live, whatever fails after that. */
     let takeLanded = false;
@@ -376,8 +371,16 @@ chapterSpliceRouter.post(
 
       const sampleRate = segFile.sampleRate;
       const decodedPcm = await decodeAudioToPcm(baseRead.audio, sampleRate);
-      /* #5593 — before any synthesis or staging. */
+      /* #5593 — before any synthesis or staging, and before the abort below: this
+         refusal's advice is "generate the chapter again", so it must not kill a
+         running render first (M2). */
       assertDecodedBaseMatchesSegments(decodedPcm.length, sampleRate, segFile.segments, segFile.durationSec);
+
+      /* Concurrency: displace any in-flight regen of this chapter — only now that
+         the splice is validated (M2: a refused splice kills no render). A splice
+         that a newer render has already reached ends here and leaves it running. */
+      if (controller.signal.aborted) return fail(SPLICE_DISPLACED_ERROR);
+      abortInFlightChapterJob(bookId, chapterId);
 
       let replacements: SegmentReplacement[];
       let defaultEngine: TtsEngine = engineForModelKey(finalizeModelKey);

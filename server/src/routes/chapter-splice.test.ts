@@ -1789,6 +1789,8 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — short decoded 
     const segPath = join(shortAudioRoot, `${SLUG}.segments.json`);
     const audioBefore = readFileSync(audioPath);
     const segBefore = readFileSync(segPath);
+    const abortMock = vi.mocked((await import('./generation.js')).abortInFlightChapterJob);
+    abortMock.mockClear();
     vi.mocked(mp3.decodeAudioToPcm).mockResolvedValueOnce(tone(3, 9000));
 
     const res = await request(app)
@@ -1799,6 +1801,8 @@ describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — short decoded 
     const failed = events.find((e) => e.type === 'chapter_failed');
     expect(failed, `expected chapter_failed, got ${res.text}`).toBeTruthy();
     expect(failed!.errorReason).toContain('Generate the chapter again');
+    /* The refusal advises regenerating, so it must not kill a running render first. */
+    expect(abortMock).not.toHaveBeenCalled();
     expect(events.some((e) => e.type === 'splice_complete')).toBe(false);
     expect(synthMock).not.toHaveBeenCalled();
     expect(prepareSpy).not.toHaveBeenCalled();

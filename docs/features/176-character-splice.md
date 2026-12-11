@@ -36,7 +36,7 @@ Chapter audio is loudness-normalised to a fixed integrated target (−16 LUFS) o
 4. `decodeAudioToPcm` MUST force `-ar <segments.sampleRate>` so the decoded grid matches the timings the cut points are computed from.
 5. Gain is sample-count-preserving (`applyGainToPcm`), so a remix never shifts downstream timings or changes duration.
 6. A splice and a full regen of the same chapter mutually displace each other (`chapter-job-coordination.ts` + `abortInFlightChapterJob`) — they must never both write the chapter's files.
-7. The splice and audio-QA repair routes MUST call `assertDecodedBaseMatchesSegments` right after decoding the base, so a decode shorter than its segments is refused before any offset is applied (#5593).
+7. The splice and audio-QA repair routes MUST call `assertDecodedBaseMatchesSegments` right after decoding the base, so a decode shorter than its segments is refused before any offset is applied (#5593). In the splice route that is also before `abortInFlightChapterJob`: a refusal advising "generate the chapter again" must not first kill the running render that would fix it (M2).
 
 ## Test plan
 
