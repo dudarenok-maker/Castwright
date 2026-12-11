@@ -4,10 +4,13 @@
 
 - **Words are no longer split by an emphasis marker at the start of some EPUB and Kindle chapters.** A chapter that opens with a decorative first letter, or emphasis that starts on a comma or question mark, now reads as whole words.
 - **One stray quotation mark no longer throws off the rest of a chapter's dialogue.** Quote pairing starts fresh at each paragraph, and a quote that wraps onto the next line still reads as one quote.
+- **A pairing link now fills in a pairing screen that's already open.** Scan the code on your computer and the details appear on your phone, ready for you to check, with nothing to type.
 - **Dragging the progress bar in the Android app stays on the chapter you can see.** While another book was playing, a drag on the book you were looking at could move it to a chapter you weren't looking at and un-finish it. It no longer does either: if the book has already moved on, the rest of that drag is ignored.
 - **Your place in a streamed book now follows you to your other devices.** A book you only streamed on your phone never told Castwright where you stopped; now it does.
+- **Listening time syncs from time zones ahead of UTC.** Castwright used to turn away your phone's listening time for part of each day because your date was already tomorrow by its reckoning. It now accepts it.
 - **No more spurious error about voice-clone candidates at startup.** If you had ever cloned a voice from a sample, the server logged a confusing error about a missing file each time it started. It no longer does.
 - **Longer chapters in M4A books are now saved correctly.** If your book was set to M4A, a longer chapter could be saved damaged, and re-recording one character's lines then replaced the whole chapter with only those lines. New chapters are written properly, and if a saved chapter can't be read back in full, a re-record or an Audio-QA repair now stops and asks you to generate it again. MP3 and Opus books were not affected.
+- **Deleting a voice from your library no longer stops with a retry message over a book with no characters, just because a book was renamed at the same moment.**
 
 **Upgrading**
 
