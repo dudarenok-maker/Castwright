@@ -27,7 +27,7 @@
  *      a client-only stub, mark every completion finished so a closed or
  *      never-opened preview stays re-openable, and re-run the open path on
  *      arrival at the preview's book. See plan
- *      docs/features/286-revisions-client-cutover.md Task 24.
+ *      docs/features/archive/286-revisions-client-cutover.md Task 24.
  *
  * Skipped under VITE_USE_MOCKS=true? — NO. The mock SSE depends on a long-lived
  * caller; the runner (opened by the dispatcher) is that caller. */
