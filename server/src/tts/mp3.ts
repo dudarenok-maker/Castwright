@@ -46,7 +46,8 @@ import {
 
 /** Supported output container/codec.
  *  - `'mp3'` — MPEG-2 Layer III via libmp3lame (LAME VBR V2 default).
- *  - `'aac-m4a'` — AAC-LC in an M4A (mp4 audio, raw via ipod muxer) container.
+ *  - `'aac-m4a'` — AAC-LC in an M4A (mp4 audio, fragmented, via the `mp4`
+ *    muxer — not `ipod`) container, encoded to a seekable temp file (#5593).
  *    Uses libfdk_aac when ffmpeg was built with it; otherwise the native
  *    `aac` encoder. Target ≈ 128 kbps.
  *  - `'opus'` — Opus in an Ogg container at 96 kbps VBR (`-application audio`).
