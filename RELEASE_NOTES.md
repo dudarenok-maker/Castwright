@@ -3,7 +3,7 @@
 **What's new in 1.17.0**
 
 - **Words are no longer split by an emphasis marker at the start of some EPUB and Kindle chapters.** A chapter that opens with a decorative first letter, or emphasis that starts on a comma or question mark, now reads as whole words.
-- **A decorative first letter no longer breaks the first sentence of a chapter in two.** A chapter that opens with a large first letter in its own block now reads as one paragraph, so the letter stays with its word.
+- **A decorative first letter no longer splits its word into a paragraph of its own.** When a chapter opens with a large first letter and an empty spacer before the rest of the word, the word now reads whole instead of "T" on one line and "he fat…" on the next.
 - **One stray quotation mark no longer throws off the rest of a chapter's dialogue.** Quote pairing starts fresh at each paragraph, and a quote that wraps onto the next line still reads as one quote.
 - **Dragging the progress bar in the Android app stays on the chapter you can see.** While another book was playing, a drag on the book you were looking at could move it to a chapter you weren't looking at and un-finish it. It no longer does either: if the book has already moved on, the rest of that drag is ignored.
 - **Your place in a streamed book now follows you to your other devices.** A book you only streamed on your phone never told Castwright where you stopped; now it does.
