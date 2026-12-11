@@ -105,6 +105,10 @@ class _PairingScreenState extends State<PairingScreen> {
       final qr = PairingQr.checked(
           _host.text.trim(), _code.text.trim(), _fpTag.text.trim());
       final conn = await widget.service.pair(qr, label: 'Companion');
+      // The user backed out while the request was in flight (#5616): the screen is gone and
+      // HomePage will not adopt the result, so persisting it would leave saved credentials the
+      // running app never boots. Discard the pair.
+      if (!mounted) return;
       final stamped =
           conn.server.copyWith(pairedAt: DateTime.now().toIso8601String());
       await widget.store.save(stamped);
