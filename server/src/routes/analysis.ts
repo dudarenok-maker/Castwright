@@ -3440,12 +3440,21 @@ function stage2RosterEntry(c: Stage1Output['characters'][number]): {
   return { id: c.id, name: c.name, role: c.role, ...(c.aliases?.length ? { aliases: c.aliases } : {}) };
 }
 
+/* #2366 — what closes the instructions of both builders' units variant, in place
+   of the `chapterId` sentence: that shape carries no chapter id. */
+const STAGE2_UNITS_CLOSING = `Reply in the numbered-units shape, \`{"u":[[w,who],…]}\`: one tuple per
+numbered line, in order, where \`w\` echoes that line's first word. Return ONLY a
+JSON object matching the schema. No prose, no code fences.`;
+
+/* `unitLines` (the body as numbered units, `renderUnitLines`) selects the units
+   variant of either builder. */
 export function buildStage2ChapterInbox(
   manuscriptId: string,
   title: string,
   stage1: Stage1Output,
   chapter: { id: number; title: string; body: string },
   firstPersonId: string | null,
+  unitLines?: string,
 ): string {
   const firstPersonBlock = firstPersonId
     ? `## First-person narrator
@@ -3462,11 +3471,19 @@ chapterId: ${chapter.id}
 
 # Stage 2 — Sentence attribution (Chapter ${chapter.id})
 
-For every sentence in the single chapter below, return the speaking character
+${
+  unitLines === undefined
+    ? `For every sentence in the single chapter below, return the speaking character
 (or 'narrator' for non-dialogue prose) as a single JSON object.
 
 All \`chapterId\` values in the output MUST be \`${chapter.id}\`. Return ONLY a
-JSON object matching the schema. No prose, no code fences.
+JSON object matching the schema. No prose, no code fences.`
+    : `The single chapter below is split into numbered units, one per line. Return one
+entry for each numbered unit, naming the speaking character (or 'narrator' for
+non-dialogue prose), as a single JSON object.
+
+${STAGE2_UNITS_CLOSING}`
+}
 
 ## Manuscript
 
@@ -3494,7 +3511,7 @@ ${STAGE2_ATTRIBUTION_RULES}
 
 ${firstPersonBlock}## Chapter ${chapter.id} — ${chapter.title}
 
-${chapter.body}
+${unitLines ?? chapter.body}
 `;
 }
 
@@ -3515,6 +3532,7 @@ export function buildStage2ChunkInbox(
   precedingContext: string | null,
   firstPersonId: string | null,
   lastSpeakerId: string | null,
+  unitLines?: string,
 ): string {
   const contextBlock = precedingContext
     ? `## Preceding context (already attributed — do NOT include in your output)
@@ -3551,12 +3569,21 @@ chapterId: ${chapter.id}
 
 # Stage 2 — Sentence attribution (Chapter ${chapter.id}, section)
 
-This is ONE SECTION of a large chapter. For every sentence in the **section to
+${
+  unitLines === undefined
+    ? `This is ONE SECTION of a large chapter. For every sentence in the **section to
 attribute** below, return the speaking character (or 'narrator' for non-dialogue
 prose) as a single JSON object.
 
 All \`chapterId\` values in the output MUST be \`${chapter.id}\`. Return ONLY a
-JSON object matching the schema. No prose, no code fences.
+JSON object matching the schema. No prose, no code fences.`
+    : `This is ONE SECTION of a large chapter. The **section to attribute** below is
+split into numbered units, one per line. Return one entry for each numbered unit,
+naming the speaking character (or 'narrator' for non-dialogue prose), as a single
+JSON object.
+
+${STAGE2_UNITS_CLOSING}`
+}
 
 ## Manuscript
 
@@ -3581,7 +3608,7 @@ ${STAGE2_ATTRIBUTION_RULES_CHUNK}
 
 ${contextBlock}${seedBlock}${firstPersonBlock}## Section to attribute (Chapter ${chapter.id} — ${chapter.title})
 
-${subBody}
+${unitLines ?? subBody}
 `;
 }
 

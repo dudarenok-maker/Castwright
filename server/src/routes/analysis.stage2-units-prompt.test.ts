@@ -45,3 +45,52 @@ describe('stage-2 inbox builders without unit lines', () => {
     expect(chunkInbox(context, 'wren', 'wren')).toMatchSnapshot();
   });
 });
+
+describe('stage-2 inbox builders with unit lines', () => {
+  const unitLines = '1: "Hold fast,"\n2: said Wren.';
+  const variants = [
+    {
+      name: 'chapter',
+      body: chapter.body,
+      heading: '## Chapter 3 — The Crossing',
+      prompt: buildStage2ChapterInbox('m-1', 'Synthetic Book', stage1, chapter, null, unitLines),
+    },
+    {
+      name: 'chunk',
+      body: subBody,
+      heading: '## Section to attribute (Chapter 3 — The Crossing)',
+      prompt: buildStage2ChunkInbox(
+        'm-1',
+        'Synthetic Book',
+        stage1,
+        chapter,
+        subBody,
+        context,
+        null,
+        null,
+        unitLines,
+      ),
+    },
+  ];
+
+  it.each(variants)('$name: ends on the numbered lines, not the raw body', (variant) => {
+    expect(variant.prompt.endsWith(`${variant.heading}\n\n${unitLines}\n`)).toBe(true);
+    expect(variant.prompt).not.toContain(variant.body);
+  });
+
+  it.each(variants)('$name: asks for one entry per unit in the units shape', ({ prompt }) => {
+    const flat = prompt.replace(/\s+/g, ' ');
+    expect(flat).toContain('Return one entry for each numbered unit');
+    expect(flat).toContain('numbered-units shape');
+    expect(flat).toContain("`w` echoes that line's first word");
+    expect(flat).not.toContain('For every sentence in the');
+    expect(flat).not.toContain('All `chapterId` values');
+    expect(prompt).toContain('\nchapterId: 3\n');
+  });
+
+  it('leaves the preceding context of a chunk un-numbered', () => {
+    expect(variants[1].prompt).toContain(
+      `Do NOT emit any sentences for this text.\n\n${context}\n\n## Section to attribute`,
+    );
+  });
+});

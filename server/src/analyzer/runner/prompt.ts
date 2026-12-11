@@ -78,7 +78,10 @@ export async function loadSkill(skill: SkillName): Promise<string> {
    skillName — when 'instruct_annotation' and the manuscript is non-English,
    appends a short Stage-3 reinforcement clause (mirrors the castFields guards
    in languagePreamble: local models need system-level reinforcement even when
-   the skill already states the rule). English output is byte-identical. */
+   the skill already states the rule). English output is byte-identical.
+
+   'per_chapter_stage2_units' (#2366) gets its field-name example from its own
+   fields: that reply has no `chapterId`, and naming one invites it. */
 export function buildSystemInstruction(skill: string, language?: string, skillName?: string): string {
   /* Stage-3 reinforcement: fires ONLY for instruct_annotation + non-English.
      The skill already covers this rule, but local models reliably miss it
@@ -87,7 +90,11 @@ export function buildSystemInstruction(skill: string, language?: string, skillNa
     skillName === 'instruct_annotation' && language && isNonEnglish(language)
       ? '\n\nFor THIS pass: write each vocalization\'s `text` in the manuscript\'s language (using its native orthography and script); write every `instruct` field in English.'
       : '';
-  return `You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.${languagePreamble(language)}${stage3Clause}
+  const fieldExample =
+    skillName === 'per_chapter_stage2_units'
+      ? '`u`, not `units`; `who`, not `speaker`'
+      : '`name`, not `character_name`; `chapterId`, not `chapter_id`';
+  return `You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. ${fieldExample}). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.${languagePreamble(language)}${stage3Clause}
 
 ---
 

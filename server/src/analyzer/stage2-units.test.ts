@@ -27,6 +27,7 @@ import {
   splitUnitSentences,
   UNIT_LANGUAGES,
   type Stage2Unit,
+  renderUnitLines,
 } from './stage2-units.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 
@@ -784,5 +785,16 @@ describe('rehydrateUnitsStage2 evidence shift (EV-RUN)', () => {
     const u = shiftedAt(from, 1);
     expect(u).not.toEqual(reply);
     expect(accepted(rebuild(coalfallBody, units, u)).evRun.shifted).toBe(false);
+  });
+});
+
+describe('renderUnitLines', () => {
+  it('numbers one unit per line, blank between paragraphs, tags kept', () => {
+    const body = '“Leave it,” said Wren.\n\nThe kettle had already boiled [emphatic] twice.';
+    const units = buildStage2Units(body, roster, conventionsFor('en')!);
+
+    expect(renderUnitLines(body, units)).toBe(
+      '1: “Leave it,”\n2: said Wren.\n\n3: The kettle had already boiled [emphatic] twice.',
+    );
   });
 });

@@ -19,3 +19,12 @@ describe('buildSystemInstruction for every skill but the units one', () => {
     expect(buildSystemInstruction('SKILL BODY', 'ru', skillName)).toMatchSnapshot('ru');
   });
 });
+
+describe('buildSystemInstruction for the units skill', () => {
+  it('takes its field-name example from the units reply, with no chapterId', () => {
+    const system = buildSystemInstruction('SKILL BODY', 'en', 'per_chapter_stage2_units');
+    expect(system).not.toContain('chapterId');
+    expect(system).toContain('(e.g. `u`, not `units`; `who`, not `speaker`)');
+    expect(system).toContain('# SKILL\n\nSKILL BODY');
+  });
+});

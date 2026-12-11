@@ -171,6 +171,17 @@ export function buildStage2Units(
   return units;
 }
 
+/** The body as the model sees it: `<id>: <raw unit slice>` one per line, parser
+    tags kept, a blank line between paragraphs. */
+export function renderUnitLines(body: string, units: Stage2Unit[]): string {
+  return units
+    .map((unit, i) => {
+      const gap = i > 0 && unit.paragraph !== units[i - 1].paragraph ? '\n' : '';
+      return `${gap}${unit.id}: ${body.slice(unit.start, unit.end)}`;
+    })
+    .join('\n');
+}
+
 /** A speaker id as ids are compared: trimmed, NFKC, case-folded. */
 export const normaliseSpeakerId = (id: string): string => id.trim().normalize('NFKC').toLowerCase();
 
