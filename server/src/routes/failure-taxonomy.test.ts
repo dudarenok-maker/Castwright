@@ -540,6 +540,13 @@ describe('classifyAnalysisFailure (run-level, ports describeError verbatim — s
     expect(r.userMessage).toContain('smaller STAGE1_CHUNK_CHAR_BUDGET');
     expect(r.userMessage).not.toContain('STAGE2_CHUNK_CHAR_BUDGET');
   });
+  it('the shared analyzer-truncated remediation names the right budget for each phase', () => {
+    const { remediation } = FAILURE_REMEDIATIONS['analyzer-truncated'];
+    expect(remediation).toContain('STAGE1_CHUNK_CHAR_BUDGET');
+    expect(remediation).toContain('STAGE2_CHUNK_CHAR_BUDGET');
+    expect(remediation).toMatch(/STAGE1_CHUNK_CHAR_BUDGET[^.]*(cast|character)/i);
+    expect(remediation).toMatch(/STAGE2_CHUNK_CHAR_BUDGET[^.]*attribution/i);
+  });
   it('a phase-1 truncation keeps naming STAGE2_CHUNK_CHAR_BUDGET', () => {
     const r = classifyAnalysisFailure(new AnalyzerTruncatedError('ollama', 'length', 10), 'Ollama (qwen3.5:4b)', { phase: 1 });
     expect(r.userMessage).toContain('Lower STAGE2_CHUNK_CHAR_BUDGET and retry.');
