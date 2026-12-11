@@ -4399,6 +4399,14 @@ function servingLabel(job: AnalysisJob, selection: AnalyzerSelection, engine: An
   return engineLabel(engine, modelId);
 }
 
+/* #5626 — the model id a throttle event names: whoever the throttled call runs on (`servedBy`, from FallbackAnalyzer),
+   else the phase's current model. */
+function servingModelId(selection: AnalyzerSelection, current: string, servedBy?: 'primary' | 'fallback'): string {
+  if (servedBy === 'primary') return selection.model;
+  if (servedBy === 'fallback' && selection.fallbackModel) return selection.fallbackModel;
+  return current;
+}
+
 /* #5626 — the switch is logged once per run, whichever phase's onFallback gets there first. */
 function logFallbackSwitch(job: AnalysisJob, tag: 'analysis' | 'analysis-subset', manuscriptId: string, selection: AnalyzerSelection, reason: string): void {
   if (job.fallbackSwitch?.claimAnnouncement(fallbackSwitchKey(selection)) ?? true) console.log(`[${tag}] ${manuscriptId}: ${reason}`); // #3084 P30 — never silent
@@ -7120,12 +7128,12 @@ async function runMainAnalyzerJobBody(
               chapterIndex: i + 1,
             });
           },
-          onThrottle: (waitMs, reason) => {
+          onThrottle: (waitMs, reason, servedBy) => {
             send({
               kind: 'throttle',
               phaseId: 0,
               chapterIndex: i + 1,
-              model: activeModelId,
+              model: servingModelId(selection, activeModelId, servedBy),
               waitMs,
               reason,
             });
@@ -8162,12 +8170,12 @@ async function runMainAnalyzerJobBody(
             chapterIndex: i + 1,
           });
         },
-        onThrottle: (waitMs, reason) => {
+        onThrottle: (waitMs, reason, servedBy) => {
           send({
             kind: 'throttle',
             phaseId: 1,
             chapterIndex: i + 1,
-            model: phase1ModelId,
+            model: servingModelId(phase1Selection, phase1ModelId, servedBy),
             waitMs,
             reason,
           });
@@ -10343,12 +10351,12 @@ async function runSubsetAnalyzerJobBody(
         language: bookLanguage,
         onWaiting: () => emitHeartbeat(0, ch.id),
         onChunk: (info) => emitHeartbeat(0, ch.id, info),
-        onThrottle: (waitMs, reason) => {
+        onThrottle: (waitMs, reason, servedBy) => {
           send({
             kind: 'throttle',
             phaseId: 0,
             chapterIndex: ch.id,
-            model: subsetModelId,
+            model: servingModelId(selection, subsetModelId, servedBy),
             waitMs,
             reason,
           });
@@ -10814,12 +10822,12 @@ async function runSubsetAnalyzerJobBody(
               }
               logFallbackSwitch(job, 'analysis-subset', manuscriptId, phase1Selection, reason);
             },
-            onThrottle: (waitMs, reason) => {
+            onThrottle: (waitMs, reason, servedBy) => {
               send({
                 kind: 'throttle',
                 phaseId: 1,
                 chapterIndex: ch.id,
-                model: phase1ModelId,
+                model: servingModelId(phase1Selection, phase1ModelId, servedBy),
                 waitMs,
                 reason,
               });

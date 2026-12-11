@@ -218,6 +218,18 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
     expect(error?.message).not.toContain(TARGET);
   }, 60_000);
 
+  it('main run: the throttle event of a primary call backing off after a sibling switched the run names the primary model', async () => {
+    const backsOff = async (_m: string, chapterId: number, _p: string, call: { onThrottle?: (ms: number, reason: string) => void }) => {
+      if (chapterId === 1) return downAfter5();
+      await new Promise((r) => setTimeout(r, 40));
+      call.onThrottle?.(2000, 'retry-after'); // a 429/5xx backoff over 1 s, as transport-retry reports it
+      return invalidAfter80();
+    };
+    const { events } = await run('main', { phase0: [{ runStage1Chapter: backsOff as never }, { runStage1Chapter: castOk }] });
+    const throttle = events.find((e) => e.kind === 'throttle') as { model?: string } | undefined;
+    expect(throttle?.model).toBe(PRIMARY_MODEL);
+  }, 60_000);
+
   it('main run: the still-waiting line of a primary call a sibling has since switched away from names the primary', async () => {
     const realNow = Date.now.bind(Date);
     let skew = 0;

@@ -362,14 +362,15 @@ export function fallbackNames(
 }
 
 /* #5626 — the call as the side that runs it sees it, so what the call reports names whoever it actually ran on, not
-   whoever the run has switched to since: the waiting tick carries the side, and a reasoning overflow reported through
+   whoever the run has switched to since: the waiting tick and a throttle backoff carry the side, and a reasoning overflow reported through
    the hook (an escalation window; it is stored and rethrown later, never thrown from here) is tagged like a thrown error. */
 function servedByCall(call: StageCall, side: 'primary' | 'fallback'): StageCall {
-  const { onWaiting, onReasoningOverflow } = call;
-  if (!onWaiting && !onReasoningOverflow) return call;
+  const { onWaiting, onThrottle, onReasoningOverflow } = call;
+  if (!onWaiting && !onThrottle && !onReasoningOverflow) return call;
   return {
     ...call,
     ...(onWaiting ? { onWaiting: (elapsedMs: number) => onWaiting(elapsedMs, side) } : {}),
+    ...(onThrottle ? { onThrottle: (waitMs: number, reason: Parameters<NonNullable<StageCall['onThrottle']>>[1]) => onThrottle(waitMs, reason, side) } : {}),
     ...(onReasoningOverflow
       ? {
           onReasoningOverflow: (err: Parameters<NonNullable<StageCall['onReasoningOverflow']>>[0]) => {
