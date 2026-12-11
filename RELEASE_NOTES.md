@@ -1,3 +1,17 @@
+# Castwright 1.17.0
+
+**What's new in 1.17.0**
+
+- **Words are no longer split by an emphasis marker at the start of some EPUB and Kindle chapters.** A chapter that opens with a decorative first letter, or emphasis that starts on a comma or question mark, now reads as whole words.
+- **One stray quotation mark no longer throws off the rest of a chapter's dialogue.** Quote pairing starts fresh at each paragraph, and a quote that wraps onto the next line still reads as one quote.
+- **Dragging the progress bar in the Android app stays on the chapter you can see.** While another book was playing, a drag on the book you were looking at could move it to a chapter you weren't looking at and un-finish it. It no longer does either: if the book has already moved on, the rest of that drag is ignored.
+- **Your place in a streamed book now follows you to your other devices.** A book you only streamed on your phone never told Castwright where you stopped; now it does.
+- **Castwright starts again after being force-closed.** It could refuse to start, saying another copy was already running when none was.
+
+**Upgrading**
+
+- A book you imported before this update keeps its current text, so its cast, audio and chapter edits stay lined up. The two text fixes apply to books you import from now on. To get them for an existing book, use Re-parse manuscript (this clears its cast and audio, as it always has) or import the file again.
+
 # Castwright 1.16.0
 
 **What's new in 1.16.0**
@@ -109,7 +123,6 @@
 - **Installing Qwen or Whisper from the app works on installs that were updated in-app,** and the first-time setup checklist no longer calls a healthy voice engine incomplete.
 - **Castwright no longer says it failed to start when it started fine.** If your computer had the HTTPS certificates but not the mkcert tool, Castwright now recognises its own running copy.
 - **If Castwright's server ever stops on a serious internal error, it leaves a diagnostic report in your logs folder,** so the cause can be tracked down. It includes your computer's name, folder paths and network addresses, so look it over before you share it.
-- **Castwright starts again after being force-closed.** It could refuse to start, saying another copy was already running when none was.
 
 # Castwright 1.15.0
 

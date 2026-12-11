@@ -1110,7 +1110,7 @@ describe('identifyProcess (#5531, real lookup on this platform)', () => {
     const child =
       process.platform === 'win32'
         ? spawn('ping', ['-n', '30', '127.0.0.1'], { stdio: 'ignore', windowsHide: true })
-        : spawn('sleep', ['30'], { stdio: 'ignore' });
+        : spawn('sleep', ['30'], { stdio: 'ignore', windowsHide: true });
     try {
       await once(child, 'spawn');
       expect(identifyProcess(child.pid!)).toBe('unrelated');

@@ -171,7 +171,14 @@ async function tryEpub2Parse(filePath: string, opts: EpubOpts): Promise<ParsedMa
       // Drop the leading title heading from the body so it isn't spoken twice
       // (title beat + body opening line) — see {@link stripTitleHeading}.
       const body = tagHesitantDialog(
-        tagExcitedDialog(tagShoutingDialog(stripHtml(stripTitleHeading(html, chTitle), opts.extractorVersion))),
+        tagExcitedDialog(
+          tagShoutingDialog(
+            stripHtml(stripTitleHeading(html, chTitle), opts.extractorVersion),
+            opts.extractorVersion,
+          ),
+          opts.extractorVersion,
+        ),
+        opts.extractorVersion,
       );
       if (!body) continue;
       chapters.push({
@@ -317,7 +324,14 @@ async function parseEpubRawZip(bytes: Buffer, opts: EpubOpts): Promise<ParsedMan
     // Drop the leading title heading so it isn't spoken twice — see
     // {@link stripTitleHeading}.
     const body = tagHesitantDialog(
-      tagExcitedDialog(tagShoutingDialog(stripHtml(stripTitleHeading(bodyHtml, chTitle), opts.extractorVersion))),
+      tagExcitedDialog(
+        tagShoutingDialog(
+          stripHtml(stripTitleHeading(bodyHtml, chTitle), opts.extractorVersion),
+          opts.extractorVersion,
+        ),
+        opts.extractorVersion,
+      ),
+      opts.extractorVersion,
     );
     if (!body) continue;
     chapters.push({

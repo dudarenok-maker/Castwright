@@ -198,7 +198,7 @@ function lookupProcessName(pid: number): string | null {
     const tasklist = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tasklist.exe');
     const csv = run(tasklist, ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH']);
     // A match is `"image","pid",...`; "no tasks" is a localised, unquoted line.
-    const row = /^"([^"]+)","(\d+)"/m.exec(csv);
+    const row = /^\u0022([^\u0022]+)\u0022,\u0022(\d+)\u0022/m.exec(csv);
     return row && Number(row[2]) === pid ? row[1] : null;
   }
   return run('/bin/ps', ['-p', String(pid), '-o', 'comm=']).trim() || null;
