@@ -368,6 +368,13 @@ export function fallbackNames(
    29): if the local daemon is *reachable* but misbehaving, surface the error so
    the operator can fix it. Don't silently consume Gemini quota on a flaky local
    stack. */
+/* #5626 — the call as the side that runs it sees it: the waiting tick says which side that is, so a still-waiting
+   line names whoever is actually waited on, not whoever the run has switched to since. */
+function servedByCall(call: StageCall, side: 'primary' | 'fallback'): StageCall {
+  const { onWaiting } = call;
+  return onWaiting ? { ...call, onWaiting: (elapsedMs) => onWaiting(elapsedMs, side) } : call;
+}
+
 export class FallbackAnalyzer implements Analyzer {
   /* #3084 wave 3d review (owner decision) — the switch is STICKY for the RUN: after the first
      AnalyzerUnreachableError every later call, of this selection and of every other selection of the
@@ -398,7 +405,7 @@ export class FallbackAnalyzer implements Analyzer {
   private async switchTo<T>(
     err: AnalyzerUnreachableError,
     call: StageCall,
-    run: (fallback: Analyzer) => Promise<T>,
+    run: (fallback: Analyzer, call: StageCall) => Promise<T>,
     check?: { pass: FallbackPass; prompt: string },
   ): Promise<T> {
     const reason = fallbackReason(err, this.names);
@@ -411,12 +418,12 @@ export class FallbackAnalyzer implements Analyzer {
   private async runOnTarget<T>(
     reason: string,
     call: StageCall,
-    run: (fallback: Analyzer) => Promise<T>,
+    run: (fallback: Analyzer, call: StageCall) => Promise<T>,
     check?: { pass: FallbackPass; prompt: string },
   ): Promise<T> {
     if (check) this.guard?.(check.pass, check.prompt, call.inputBody); // throws before the target runs when over its budget
     try {
-      return await run(this.fallback);
+      return await run(this.fallback, servedByCall(call, 'fallback'));
     } catch (second) {
       markServedBy(second, 'fallback');
       if (second instanceof AnalyzerTruncatedError) second.servedByFallback = true;
@@ -430,8 +437,8 @@ export class FallbackAnalyzer implements Analyzer {
   private async route<T>(
     call: StageCall,
     check: { pass: FallbackPass; prompt: string },
-    onPrimary: (primary: Analyzer) => Promise<T>,
-    onTarget: (fallback: Analyzer) => Promise<T>,
+    onPrimary: (primary: Analyzer, call: StageCall) => Promise<T>,
+    onTarget: (fallback: Analyzer, call: StageCall) => Promise<T>,
   ): Promise<T> {
     const switched = this.run.switch.reasonFor(this.run.key);
     if (switched !== undefined) {
@@ -442,7 +449,7 @@ export class FallbackAnalyzer implements Analyzer {
       return this.runOnTarget(switched, call, onTarget, check);
     }
     try {
-      return await onPrimary(this.primary);
+      return await onPrimary(this.primary, servedByCall(call, 'primary'));
     } catch (err) {
       if (err instanceof AnalysisAbortedError) throw err;
       if (err instanceof AnalyzerUnreachableError) return await this.switchTo(err, call, onTarget, check);
@@ -452,32 +459,32 @@ export class FallbackAnalyzer implements Analyzer {
   }
 
   runStage1(manuscriptId: string, promptMd: string, call: StageCall): Promise<Stage1Output> {
-    const run = (a: Analyzer) => a.runStage1(manuscriptId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runStage1(manuscriptId, promptMd, c);
     return this.route(call, { pass: 'stage1-book', prompt: promptMd }, run, run);
   }
 
   runStage1Chapter(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<Stage1ChapterOutput> {
-    const run = (a: Analyzer) => a.runStage1Chapter(manuscriptId, chapterId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runStage1Chapter(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'stage1', prompt: promptMd }, run, run);
   }
 
   runStage2Chapter(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<Stage2ChapterOutput> {
-    const run = (a: Analyzer) => a.runStage2Chapter(manuscriptId, chapterId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runStage2Chapter(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'stage2', prompt: promptMd }, run, run);
   }
 
   runEmotionChapter(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<EmotionAnnotationOutput> {
-    const run = (a: Analyzer) => a.runEmotionChapter(manuscriptId, chapterId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runEmotionChapter(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'emotion', prompt: promptMd }, run, run);
   }
 
   runScriptReviewChapter(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<ScriptReviewOutput> {
-    const run = (a: Analyzer) => a.runScriptReviewChapter(manuscriptId, chapterId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runScriptReviewChapter(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'script-review', prompt: promptMd }, run, run);
   }
 
   runStage3Chapter(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<Stage3ChapterOutput> {
-    const run = (a: Analyzer) => a.runStage3Chapter(manuscriptId, chapterId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runStage3Chapter(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'stage3', prompt: promptMd }, run, run);
   }
 
@@ -488,12 +495,12 @@ export class FallbackAnalyzer implements Analyzer {
     prompt: string,
     call: StageCall,
   ): Promise<EscalationOutput | null> {
-    const run = (a: Analyzer) => a.runAttributionEscalation(manuscriptId, chapterId, windowIndex, prompt, call);
+    const run = (a: Analyzer, c: StageCall) => a.runAttributionEscalation(manuscriptId, chapterId, windowIndex, prompt, c);
     return this.route(call, { pass: 'escalation', prompt }, run, run);
   }
 
   runNonStoryClassification(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<NonStoryClassificationOutput> {
-    const run = (a: Analyzer) => a.runNonStoryClassification!(manuscriptId, chapterId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runNonStoryClassification!(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'non-story', prompt: promptMd }, run, run);
   }
 }

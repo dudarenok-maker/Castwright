@@ -27,7 +27,8 @@ export interface StageChunkInfo {
 }
 
 export interface StageCall {
-  onWaiting?: (elapsedMs: number) => void;
+  /** `servedBy` (#5626): set by FallbackAnalyzer — which side of the fallback this call runs on. */
+  onWaiting?: (elapsedMs: number, servedBy?: 'primary' | 'fallback') => void;
   /** Fired per streamed chunk from the model. */
   onChunk?: (info: StageChunkInfo) => void;
   /** Fired once per Ollama chat() call with that call's decode timing. The

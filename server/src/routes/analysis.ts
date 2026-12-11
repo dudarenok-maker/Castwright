@@ -4387,9 +4387,10 @@ function setPhaseEngine(job: AnalysisJob, phase: 0 | 1, engine: AnalysisEngine):
    already switched away from the same primary and this phase's next call will go straight to the target.
    A failure names whoever served THAT request (`err`'s tag, set by FallbackAnalyzer): a call still in flight
    on the primary can fail after a sibling call tripped the switch, and it was the primary's failure. */
-function servingLabel(job: AnalysisJob, selection: AnalyzerSelection, engine: AnalysisEngine, modelId: string, err?: unknown): string {
+function servingLabel(job: AnalysisJob, selection: AnalyzerSelection, engine: AnalysisEngine, modelId: string, who?: unknown): string {
   const { fallbackEngine, fallbackModel } = selection;
-  const servedBy = servedByOf(err);
+  /* `who` is a failure (tagged by FallbackAnalyzer) or, for a waiting tick, the side the call runs on. */
+  const servedBy = who === 'primary' || who === 'fallback' ? who : servedByOf(who);
   if (servedBy === 'primary') return engineLabel(selection.engine, selection.model);
   if (servedBy === 'fallback' && fallbackEngine && fallbackModel) return engineLabel(fallbackEngine, fallbackModel);
   if (fallbackEngine && fallbackModel && job.fallbackSwitch?.reasonFor(fallbackSwitchKey(selection)) !== undefined) {
@@ -7075,7 +7076,7 @@ async function runMainAnalyzerJobBody(
         const castCall: StageCall = {
           signal: abortController.signal,
           language: bookLanguage,
-          onWaiting: () => {
+          onWaiting: (_elapsedMs, servedBy) => {
             /* elapsed is now derived chapter-wide in sendCastLiveTick (the
        chunker calls the model per section, so the per-call elapsed
        would reset mid-chapter). */
@@ -7093,7 +7094,7 @@ async function runMainAnalyzerJobBody(
                 warnedSilenceAt = Date.now();
                 log(
                   0,
-                  `Chapter ${i + 1}/${totalCastChapters} — no response from ${analyzerLabel()} in ${humanSeconds(sinceLastChunk)}, still waiting.`,
+                  `Chapter ${i + 1}/${totalCastChapters} — no response from ${analyzerLabel(servedBy)} in ${humanSeconds(sinceLastChunk)}, still waiting.`,
                 );
               }
             } else {

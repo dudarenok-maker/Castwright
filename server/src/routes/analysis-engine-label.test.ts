@@ -193,6 +193,27 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
     expect(message).not.toContain(TARGET);
   }, 60_000);
 
+  it('main run: the still-waiting line of a primary call a sibling has since switched away from names the primary', async () => {
+    const realNow = Date.now.bind(Date);
+    let skew = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
+    try {
+      const waitsOnPrimary = async (_m: string, chapterId: number, _p: string, call: { onWaiting?: (ms: number) => void }) => {
+        if (chapterId === 1) return downAfter5();
+        await new Promise((r) => setTimeout(r, 40));
+        skew += 60_000; // past the silence threshold, with the sibling's switch already tripped
+        call.onWaiting?.(60_000);
+        return invalidAfter80();
+      };
+      const { events } = await run('main', { phase0: [{ runStage1Chapter: waitsOnPrimary as never }, { runStage1Chapter: castOk }] });
+      const waiting = events.find((e) => e.kind === 'log' && /no response from/.test(e.message ?? ''));
+      expect(waiting?.message).toContain(PRIMARY);
+      expect(waiting?.message).not.toContain(TARGET);
+    } finally {
+      clock.mockRestore();
+    }
+  }, 60_000);
+
   /* The per-chapter failure sites, each pinned on its own: a failure the fallback target served names the target. */
   it.each(['main', 'subset'] as const)('%s run: a phase-0 chapter failure the fallback target served names the target', async (kind) => {
     const targetInvalid = async (): Promise<never> => {
