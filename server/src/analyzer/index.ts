@@ -27,6 +27,7 @@ import {
   AnalyzerUnreachableError,
   AnalyzerEndpointMissingError,
   AnalyzerTargetInputTooLargeError,
+  AnalyzerTruncatedError,
   TargetInputOverBudgetError,
   type TransportKind,
 } from './errors.js';
@@ -104,6 +105,14 @@ export class RunFallbackSwitch {
   /** The first switch wins; a later trip of the same key keeps the first reason. */
   trip(key: string, reason: string): void {
     if (!this.reasons.has(key)) this.reasons.set(key, reason);
+  }
+  private readonly claimed = new Set<string>();
+  /** #5626 — true for the first caller with this reason in the run. Every selection's `onFallback` fires so
+      its own job state relabels; only the one granted here writes the log line. */
+  claimAnnouncement(reason: string): boolean {
+    if (this.claimed.has(reason)) return false;
+    this.claimed.add(reason);
+    return true;
   }
 }
 
@@ -407,6 +416,7 @@ export class FallbackAnalyzer implements Analyzer {
     try {
       return await run(this.fallback);
     } catch (second) {
+      if (second instanceof AnalyzerTruncatedError) second.servedByFallback = true;
       if (second instanceof AnalyzerUnreachableError) second.message = `${reason}; the fallback is unreachable too: ${second.message}`;
       throw second;
     }

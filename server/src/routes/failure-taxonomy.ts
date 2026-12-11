@@ -1240,7 +1240,9 @@ export function classifyAnalysisFailure(
   if (err instanceof AnalyzerTruncatedError) {
     return withCopy(
       'analyzer-truncated',
-      `${modelLabel} truncated the response (${err.reason}) — a chapter section is too large for one attribution call. Lower STAGE2_CHUNK_CHAR_BUDGET and retry.`,
+      `${modelLabel} truncated the response (${err.reason}) — a chapter section is too large for one attribution call. Lower STAGE2_CHUNK_CHAR_BUDGET and retry.${
+        err.servedByFallback ? ' The fallback target served this request; a smaller target model may need a smaller STAGE2_CHUNK_CHAR_BUDGET.' : ''
+      }`,
       `engine=${err.engine} reason=${err.reason} bytes=${err.receivedBytes}${
         err.outputTokens ? ` tokens=${err.outputTokens}` : ''
       }`,

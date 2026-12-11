@@ -99,6 +99,8 @@ export function endpoint404Hint(err: unknown): string {
    AnalyzerUnreachableError blocks above. */
 export class AnalyzerTruncatedError extends Error {
   readonly code = 'ANALYZER_TRUNCATED';
+  /** #5626 — set by FallbackAnalyzer when the fallback target served the truncated request. */
+  servedByFallback?: boolean;
   constructor(
     /** Which engine truncated. */
     public readonly engine: TransportKind,

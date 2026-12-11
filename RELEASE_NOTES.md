@@ -9,6 +9,7 @@
 - **Your place in a streamed book now follows you to your other devices.** A book you only streamed on your phone never told Castwright where you stopped; now it does.
 - **Listening time syncs from time zones ahead of UTC.** Castwright used to turn away your phone's listening time for part of each day because your date was already tomorrow by its reckoning. It now accepts it.
 - **No more spurious error about voice-clone candidates at startup.** If you had ever cloned a voice from a sample, the server logged a confusing error about a missing file each time it started. It no longer does.
+- **Analysis now names the model that is really doing the work.** If your main analyzer stops answering and the fallback takes over, the progress lines and any error name the fallback, and a cut-off reply tells you a smaller fallback model may need smaller sections.
 
 **Upgrading**
 
