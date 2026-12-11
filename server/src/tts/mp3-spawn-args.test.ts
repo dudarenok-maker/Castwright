@@ -166,7 +166,9 @@ describe('encodePcmToAudio spawn args', () => {
      non-seekable `pipe:1`) so libmp3lame can seek back and write the Xing VBR
      header. Without it, players estimate duration from a sampled bitrate and
      inflate it ~7x. We assert the output target is a temp file path and that
-     `-write_xing 1` is present; AAC/Opus keep streaming to stdout. */
+     `-write_xing 1` is present. AAC/M4A also writes to a temp file (#5593: the
+     piped fragmented MP4 is damaged on a long chapter); Opus keeps streaming to
+     stdout. */
   describe('mp3 output target', () => {
     it('writes mp3 to a seekable temp file, not pipe:1, with -write_xing 1', async () => {
       const { encodePcmToAudio } = await import('./mp3.js');
@@ -183,9 +185,21 @@ describe('encodePcmToAudio spawn args', () => {
       expect(args[xingIdx + 1]).toBe('1');
     });
 
-    it.each(['aac-m4a', 'opus'] as const)('keeps %s streaming to pipe:1', async (format) => {
+    it('writes aac-m4a to a seekable .m4a temp file, not pipe:1 (#5593)', async () => {
       const { encodePcmToAudio } = await import('./mp3.js');
-      await encodePcmToAudio(Buffer.alloc(2), 24_000, { format, quality: 2 });
+      await encodePcmToAudio(Buffer.alloc(2), 24_000, { format: 'aac-m4a', quality: 2 });
+
+      const args = spawnMock.mock.calls[0][1] as string[];
+      const outTarget = args[args.length - 1];
+      expect(outTarget).toContain('audiobook-encode-');
+      expect(outTarget.endsWith('.m4a')).toBe(true);
+      expect(args[args.indexOf('-movflags') + 1]).toBe('+empty_moov+frag_keyframe+faststart');
+      expect(args).not.toContain('-write_xing');
+    });
+
+    it('keeps opus streaming to pipe:1', async () => {
+      const { encodePcmToAudio } = await import('./mp3.js');
+      await encodePcmToAudio(Buffer.alloc(2), 24_000, { format: 'opus', quality: 2 });
 
       const args = spawnMock.mock.calls[0][1] as string[];
       expect(args[args.length - 1]).toBe('pipe:1');

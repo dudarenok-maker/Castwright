@@ -359,3 +359,43 @@ describe('DELETE clearing: a move still in flight when the walk ends is waited o
     }
   });
 });
+
+/* A confirmed book whose cast has no characters is never yielded by the walk, so
+   no step marks it handled; it holds nothing to clear, so the re-list must not
+   count it as a book the walk missed. */
+const emptyCast = (dir: string) => writeFileSync(paths.castJsonPath(dir), JSON.stringify({ characters: [] }));
+
+describe('DELETE clearing: a confirmed book with no characters does not make a move refuse (#5491 C)', () => {
+  it('C1. a character-less confirmed book, then a cleared book renamed during the walk: clears every book', async () => {
+    const t = threeBooks(true, true);
+    emptyCast(seed(t.a2, 'S', 'E', 'e-book', true, false));
+    onRead(t.b(t.a1), 1, moveBook(t.id(t.a0), t.b(t.a0), [t.a0, 'S', 'B-renamed']));
+
+    await expect(usage.clearLibraryVoiceReferences(UUID)).resolves.toBeUndefined();
+    expect(fired()).toBe(true);
+    expect(usesVoice(at(t.a0, 'S', 'B-renamed'))).toBe(false);
+    expect(usesVoice(t.b(t.a1))).toBe(false);
+    expect(usesVoice(t.b(t.a2))).toBe(false);
+  });
+
+  it('C2. the character-less confirmed book is itself moved into a folder the walk had listed: not refused', async () => {
+    const t = hiddenBook();
+    emptyCast(t.x);
+    onRead(t.b(t.a1), 1, moveBook('x-book', t.x, [t.a0, 'S', 'X']));
+
+    await expect(usage.clearLibraryVoiceReferences(UUID)).resolves.toBeUndefined();
+    expect(fired()).toBe(true);
+  });
+
+  it('C3. the re-list does nothing while the epoch is unchanged, and refuses the same library once a move raised it', async () => {
+    const t = threeBooks(false, false);
+    seed(t.a1, 'S', 'N', 'n-book', true, true);
+    const before = bookOp.bookMoveState().epoch;
+    const relistFrom = (epoch: number) => relist.refuseIfMoveHidAnyBook(epoch, relist.newWalkTrack(), () => true);
+
+    await expect(relistFrom(before)).resolves.toBeUndefined();
+
+    await moveBook(t.id(t.a0), t.b(t.a0), [t.a0, 'S', 'B2'])();
+    await expect(relistFrom(before)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+  });
+});
