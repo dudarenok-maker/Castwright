@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../domain/sync_manifest.dart';
 import 'chapter_downloader.dart' show RangeFetch, RangeResponse;
-import 'listen_stats_service.dart' show ListenStatsApi, StatDay;
+import 'listen_stats_service.dart' show ListenStatsApi, ListenStatsRejected, StatDay;
 import 'pairing_service.dart' show Connection;
 import 'resume_sync_service.dart' show ListenProgressApi, RemoteProgress;
 import 'sync_engine.dart' show ManifestApi;
@@ -356,8 +356,14 @@ class _ApiListenStatsApi implements ListenStatsApi {
     String bookId, {
     required String sessionId,
     required List<StatDay> days,
-  }) =>
-      _client.putListenStats(bookId, sessionId: sessionId, days: days);
+  }) async {
+    try {
+      await _client.putListenStats(bookId, sessionId: sessionId, days: days);
+    } on ApiException catch (e) {
+      if (e.statusCode == 400) throw ListenStatsRejected(e.message);
+      rethrow;
+    }
+  }
 }
 
 /// Wraps [ApiClient] as the resume sync's [ListenProgressApi].
