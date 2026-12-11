@@ -1308,6 +1308,21 @@ recite:
     (Numbered 96 after #4497's 95, which is already on main; no other open PR
     holds a number.)
 
+97. **A version gate written against the version current at branch time, kept
+    by a catch-up merge after a newer, unreleased version landed on main** —
+    PR #5575 pass 1 (#5512): the dropcap join was gated `extractorVersion >=
+    2` while 2 was the current version. #5572 then added version 3 (unreleased)
+    on main, the catch-up merge kept `>= 2`, and the change rewrote version 2,
+    which v1.16.0 shipped and which pins every book imported on it (a re-read
+    at the stamp dropped a paragraph beneath saved sentences). The suite stayed
+    green because the version-2 parity pin's only dropcap was inline, a shape
+    the change leaves alone. Checkable: after any merge from main, re-read
+    every gate the PR adds against `MANUSCRIPT_EXTRACTOR_VERSION` on main and
+    against the last tag's value; a gate at or below the last released version
+    changes a pinned output. Test by pinning the shipped versions on the exact
+    shapes the change touches, with literals recorded from main, and make the
+    gate slide back to the lower version to see the pin go red.
+
 ### Keeping the catalogue current
 
 A catalogue written once is a snapshot that decays, and the next new shape
