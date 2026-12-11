@@ -406,6 +406,22 @@ describeIfFfmpeg('encodePcmToAudio fixes the tag on the encode path (#4573)', ()
     expect(mp3StartPadShortfall(out)).toBe(0);
     expect(storedCrcAt(out, ENC_24K_MONO)).toBe(tagCrc(out, 45, ENC_24K_MONO));
   });
+
+  /* #5593: the repair is MP3-only. A real M4A never matches it, so the same
+     readback swap hands the m4a path bytes the repair WOULD rewrite. */
+  it('returns the aac-m4a readback bytes untouched', async () => {
+    const real = await encodePcmToAudio(sinePcm(24_000, 0.5), 24_000, { format: 'aac-m4a' });
+    expect(real.subarray(4, 8).toString('latin1')).toBe('ftyp');
+
+    const repairable = readFileSync(toneFixture(24));
+    const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    fsMock.readFile.mockImplementationOnce((async (p: string, ...rest: unknown[]) => {
+      await (actual.readFile as (...a: unknown[]) => Promise<Buffer>)(p, ...rest);
+      return Buffer.from(repairable);
+    }) as never);
+    const out = await encodePcmToAudio(sinePcm(24_000, 0.5), 24_000, { format: 'aac-m4a' });
+    expect(out.equals(repairable)).toBe(true);
+  });
 });
 
 /* A 1 s clip at 24 / 16 / 8 kHz - 0.25 s silence, 0.5 s 440 Hz tone, 0.25 s
@@ -549,6 +565,45 @@ describeIfFfmpeg('encodePcmToAudio writes the correct LAME encoder delay (#4573)
     for (let i = sampleRate; i < sampleRate * 2; i++) peak = Math.max(peak, Math.abs(out.readInt16LE(i * 2)));
     expect(peak).toBeLessThan(200);
   });
+});
+
+/* Seeded noise under a 4 Hz envelope: non-silent, not a pure tone, and the
+   same bytes on every run. */
+function noisePcm(sampleRate: number, seconds: number): Buffer {
+  const pcm = Buffer.alloc(sampleRate * seconds * 2);
+  let seed = 5593;
+  let low = 0;
+  for (let i = 0; i < pcm.length / 2; i++) {
+    seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+    low = 0.7 * low + 0.3 * (seed / 0x8000_0000 - 1);
+    const envelope = 0.55 + 0.45 * Math.sin((2 * Math.PI * 4 * i) / sampleRate);
+    pcm.writeInt16LE(Math.round(low * envelope * 16_000), i * 2);
+  }
+  return pcm;
+}
+
+describeIfFfmpeg('encodePcmToAudio AAC/M4A long chapter (#5593)', () => {
+  it('an aac-m4a chapter of four minutes decodes back to its full length (#5593)', async () => {
+    const sampleRate = 24_000;
+    /* 230 s, not 240: on ffmpeg 8.1.1 the old piped encode was broken at every
+       length tried from 180 s to 480 s except 240 s exactly, so a 240 s clip
+       cannot fail. */
+    const pcm = noisePcm(sampleRate, 230);
+    const encoded = await encodePcmToAudio(pcm, sampleRate, { format: 'aac-m4a' });
+
+    const piped = await decodeAudioToPcm(encoded, sampleRate);
+    expect(Math.abs(piped.length - pcm.length)).toBeLessThanOrEqual(pcm.length / 100);
+
+    const dir = mkdtempSync(join(tmpdir(), 'm4a-long-'));
+    try {
+      const file = join(dir, 'long.m4a');
+      writeFileSync(file, encoded);
+      const fromFile = await decodeAudioFileToPcm(file, sampleRate);
+      expect(Math.abs(fromFile.length - pcm.length)).toBeLessThanOrEqual(pcm.length / 100);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
 });
 
 /* writeChapterPeaksFile coverage (plan 56). No ffmpeg dependency — this is

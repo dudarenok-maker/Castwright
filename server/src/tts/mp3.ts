@@ -6,10 +6,11 @@
 
    Format dispatch (plan 72): the `format` discriminator selects MP3
    (LAME, default), AAC/M4A (libfdk_aac or native AAC) or Opus (libopus).
-   The AAC/Opus builders stream to stdout (`pipe:1`); the MP3 builder writes
+   The Opus builder streams to stdout (`pipe:1`); the MP3 builder writes
    to a seekable temp file instead so libmp3lame can seek back and stamp the
    Xing/Info VBR header (plan 109 — a non-seekable pipe drops it and players
-   then estimate, and badly inflate, the duration). `encodePcmToAudio` reads
+   then estimate, and badly inflate, the duration), and so does the AAC/M4A
+   builder, whose piped output is damaged (#5593). `encodePcmToAudio` reads
    the temp file back so all three formats return a Buffer to the caller.
 
    ffmpeg is a hard runtime dep; scripts/start-app.ps1 preflights it. We do
@@ -123,12 +124,12 @@ interface FfmpegBuildOpts {
   /** When set, injects `-af <loudnormFilter>` between input + codec args
    *  so EBU R128 normalisation runs across any codec branch. Plan 71. */
   loudnormFilter?: string | null;
-  /** When set, the MP3 builder writes the encode to this seekable file path
-   *  instead of `pipe:1`. Required for libmp3lame to seek back and write the
+  /** When set, the MP3 and AAC builders write the encode to this seekable file
+   *  path instead of `pipe:1`. Required for libmp3lame to seek back and write the
    *  Xing/Info VBR header — a non-seekable pipe drops it, leaving players to
-   *  estimate (and wildly inflate) the duration. Plan 109. AAC/Opus paths
-   *  ignore this and keep streaming to stdout (they carry reliable duration
-   *  metadata without a seek-back). */
+   *  estimate (and wildly inflate) the duration. Plan 109. AAC needs it because
+   *  the MP4 written to a pipe is damaged on a long chapter (#5593). The Opus
+   *  path ignores this and keeps streaming to stdout. */
   outputPath?: string;
 }
 
@@ -188,13 +189,10 @@ function buildMp3FfmpegArgs(opts: FfmpegBuildOpts): string[] {
  *  mode 4 ≈ 128 kbps) when available, else falls back to the native AAC
  *  encoder at constant 128 kbps.
  *
- *  M4A output cannot stream to stdout directly — the mp4 / ipod muxers
- *  need a seekable output to write the moov atom in-place. We work around
- *  this by writing a fragmented MP4 stream (`-movflags
- *  +empty_moov+frag_keyframe`) which IS pipe-friendly, then `+faststart`
- *  (folded into the same `-movflags` arg) re-ranges the box order so the
- *  file is streaming-playable. Container is `.m4a` (mp4 audio) via the
- *  `ipod` muxer. */
+ *  Writes to `opts.outputPath` (a seekable temp file): the fragmented MP4
+ *  that ffmpeg writes to a non-seekable stdout is damaged for a chapter of
+ *  about three minutes and more (#5593). Falls back to `pipe:1` when no path
+ *  is supplied. Container is `.m4a` (mp4 audio) via the `mp4` muxer. */
 function buildAacFfmpegArgs(opts: FfmpegBuildOpts): string[] {
   const useFdk = hasLibFdkAac();
   return [
@@ -214,7 +212,7 @@ function buildAacFfmpegArgs(opts: FfmpegBuildOpts): string[] {
     '-ar',
     String(opts.sampleRate),
     ...(useFdk ? ['-c:a', 'libfdk_aac', '-vbr', '4'] : ['-c:a', 'aac', '-b:a', '128k']),
-    /* Fragmented mp4 so the muxer can stream to stdout: `empty_moov`
+    /* Fragmented mp4: `empty_moov`
        skips the seek-back-and-write-moov dance; `frag_keyframe` starts a
        new fragment at every keyframe (audio-only streams have every
        frame as a keyframe, so this approximates per-frame fragments).
@@ -224,7 +222,7 @@ function buildAacFfmpegArgs(opts: FfmpegBuildOpts): string[] {
     '+empty_moov+frag_keyframe+faststart',
     '-f',
     'mp4',
-    'pipe:1',
+    opts.outputPath ?? 'pipe:1',
   ];
 }
 
@@ -332,23 +330,24 @@ export async function encodePcmToAudio(
   }
 
   /* MP3 must encode to a seekable file so libmp3lame can write the Xing VBR
-     header (see buildMp3FfmpegArgs). A unique temp path per call — pid+ts
+     header (see buildMp3FfmpegArgs), and AAC/M4A because its piped output is
+     damaged (see buildAacFfmpegArgs). A unique temp path per call — pid+ts
      alone can collide when concurrent multi-book generation encodes
-     simultaneously, so a random suffix guarantees uniqueness. AAC/Opus stay
+     simultaneously, so a random suffix guarantees uniqueness. Opus stays
      on `pipe:1`. Plan 109. */
-  const mp3OutPath =
-    format === 'mp3'
-      ? join(
+  const seekableOutPath =
+    format === 'opus'
+      ? null
+      : join(
           tmpdir(),
-          `audiobook-encode-${process.pid}-${Date.now()}-${randomUUID().slice(0, 8)}.${format}`,
-        )
-      : null;
+          `audiobook-encode-${process.pid}-${Date.now()}-${randomUUID().slice(0, 8)}.${audioExtForFormat(format)}`,
+        );
 
   const builderOpts: FfmpegBuildOpts = {
     sampleRate,
     quality,
     loudnormFilter,
-    ...(mp3OutPath ? { outputPath: mp3OutPath } : {}),
+    ...(seekableOutPath ? { outputPath: seekableOutPath } : {}),
   };
 
   let args: string[];
@@ -411,20 +410,20 @@ export async function encodePcmToAudio(
   } catch (err) {
     /* On encode failure (spawn error / non-zero exit) clean up any partial
        temp file ffmpeg may have left behind before rethrowing. Plan 109. */
-    if (mp3OutPath) await unlink(mp3OutPath).catch(() => {});
+    if (seekableOutPath) await unlink(seekableOutPath).catch(() => {});
     throw err;
   }
 
-  /* MP3 was written to a seekable temp file (so the Xing header landed);
-     read it back into the Buffer this function contracts to return, then
-     remove the temp. AAC/Opus stream to stdout as before. Plan 109. */
+  /* MP3 and AAC/M4A were written to a seekable temp file; read it back into
+     the Buffer this function contracts to return, then remove the temp. Opus
+     streams to stdout as before. Plan 109. */
   let encoded: Buffer;
-  if (mp3OutPath) {
+  if (seekableOutPath) {
     try {
-      encoded = await readFile(mp3OutPath);
-      fixLameEncoderDelayInPlace(encoded);
+      encoded = await readFile(seekableOutPath);
+      if (format === 'mp3') fixLameEncoderDelayInPlace(encoded);
     } finally {
-      await unlink(mp3OutPath).catch(() => {});
+      await unlink(seekableOutPath).catch(() => {});
     }
   } else {
     encoded = encodeResult.encoded;
