@@ -1,3 +1,9 @@
+# Castwright 1.17.0
+
+**What's new in 1.17.0**
+
+- **If a voice check keeps your graphics card busy after a chapter finishes, the log now says why.** With the speaker check on, Castwright records a few short lines in a voice that doesn't have enough of its own in your book yet, so it has something to compare against. It always did; the log just never said so.
+
 # Castwright 1.16.0
 
 **What's new in 1.16.0**
