@@ -37,6 +37,9 @@ const SKILL_FILES = {
   /* #1447 — chapter-level non-story classification (Signal 2). Not user-forkable
      (omitted from SKILL_TO_PROMPT_ID) — reads straight from skills/. */
   non_story_classification: 'audiobook-non-story-classification.md',
+  /* #2366 — stage 2 in the numbered-units shape. Not user-forkable: a fork of
+     prompt.sentenceAttribution describes the full-text shape. */
+  per_chapter_stage2_units: 'audiobook-sentence-attribution-units.md',
 } as const;
 export type SkillName = keyof typeof SKILL_FILES;
 
