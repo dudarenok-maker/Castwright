@@ -191,6 +191,10 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
     const message = failedFor(events, 2, 'attribution')?.message;
     expect(message).toContain(PRIMARY);
     expect(message).not.toContain(TARGET);
+    /* Chapter 2's primary failure halts the run, so the terminal error names it too. */
+    const terminal = events.find((e) => e.kind === 'error')?.message;
+    expect(terminal).toContain(PRIMARY);
+    expect(terminal).not.toContain(TARGET);
   }, 60_000);
 
   it('main run: a reasoning overflow the primary reported before a sibling switched the run still names the primary', async () => {
