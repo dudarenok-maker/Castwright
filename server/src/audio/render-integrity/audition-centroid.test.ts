@@ -598,6 +598,56 @@ describe('the audition renders name themselves in the server log (#5532)', () =>
     expect(synthCalls).toBeLessThanOrEqual(AUDITION_POOL_TARGET_N + AUDITION_POOL_MARGIN);
   });
 
+  describe('with evidence quotes, an under-floor clip is retried (a second /synthesize call)', () => {
+    const withQuotes: AuditionCharacter = { ...CHARACTER, hint: { evidence: ['No.', 'Yes, sir.', 'Go on.'] } };
+    const statedCalls = (line: string): number => Number(/up to (\d+) \/synthesize calls/.exec(line)?.[1]);
+
+    it('states a /synthesize bound that holds when every clip retries and clears the floor', async () => {
+      let n = 0;
+      const shortThenLong = async (): Promise<SynthesizeOutput> => {
+        synthCalls++;
+        return makeSynthOut(n++ % 2 === 0 ? BELOW_FLOOR_PCM : ABOVE_FLOOR_PCM);
+      };
+
+      await auditionCentroid(withQuotes, { synthFn: shortThenLong, embedFn });
+
+      expect(referenceLines()).toHaveLength(1);
+      expect(referenceLines()[0]).toContain('retried once with a longer line');
+      expect(synthCalls).toBeGreaterThan(AUDITION_POOL_TARGET_N + AUDITION_POOL_MARGIN - 1);
+      expect(synthCalls).toBeLessThanOrEqual(statedCalls(referenceLines()[0]));
+    });
+
+    it('states a /synthesize bound that holds when nothing ever clears the floor', async () => {
+      const alwaysShort = async (): Promise<SynthesizeOutput> => {
+        synthCalls++;
+        return makeSynthOut(BELOW_FLOOR_PCM);
+      };
+
+      await auditionCentroid(withQuotes, { synthFn: alwaysShort, embedFn });
+
+      expect(synthCalls).toBe(16);
+      expect(synthCalls).toBeLessThanOrEqual(statedCalls(referenceLines()[0]));
+    });
+
+    it('states the bound for the blend that splits too', async () => {
+      const existingAnchors = [axisVec(0, 0), axisVec(0, 1)];
+      let n = 0;
+      const shortThenLong = async (): Promise<SynthesizeOutput> => {
+        synthCalls++;
+        return makeSynthOut(n++ % 2 === 0 ? BELOW_FLOOR_PCM : ABOVE_FLOOR_PCM);
+      };
+
+      await auditionCentroid(withQuotes, { synthFn: shortThenLong, embedFn, existingAnchors });
+
+      expect(synthCalls).toBeLessThanOrEqual(statedCalls(referenceLines()[0]));
+    });
+
+    it('adds no retry note when there is no second quote to retry with', async () => {
+      await auditionCentroid(CHARACTER, { synthFn, embedFn });
+      expect(referenceLines()[0]).not.toContain('/synthesize');
+    });
+  });
+
   it('says nothing when the pool is already full and nothing renders', async () => {
     const existingAnchors = Array.from({ length: AUDITION_POOL_TARGET_N }, (_, i) => axisVec(0, i));
 

@@ -242,6 +242,14 @@ export async function auditionCentroid(
   // cycle position rather than restarting it.
   const texts = buildAuditionTexts(voice, hint, cleaned, globalBudget);
 
+  /** With a second quote to extend with, each under-floor clip costs a second
+   *  `/synthesize` call (renderAndEmbed's retry), so an operator matching this
+   *  line to the sidecar's own lines needs the call bound, not just the clips. */
+  const retryNote = (clips: number): string =>
+    cleaned.length > 1
+      ? `; each under-length clip is retried once with a longer line, so up to ${2 * clips} /synthesize calls`
+      : '';
+
   const newEmbeddings: Float32Array[] = [];
   let attemptsUsed = 0;
 
@@ -252,7 +260,7 @@ export async function auditionCentroid(
     const splitNote =
       existingAnchors.length > 0 ? `, ${globalBudget} in total if the blend with the book's lines splits` : '';
     console.log(
-      `[render-integrity] speaker-check reference: rendering up to ${phaseAEnd} audition clip(s)${splitNote} of voice ${voiceName} on ${modelKey} (${existingAnchors.length} real anchor(s) from the book used). This is the speaker check's own reference, not a repair.`,
+      `[render-integrity] speaker-check reference: rendering up to ${phaseAEnd} audition clip(s)${splitNote} of voice ${voiceName} on ${modelKey} (${existingAnchors.length} real anchor(s) from the book used)${retryNote(existingAnchors.length > 0 ? globalBudget : phaseAEnd)}. This is the speaker check's own reference, not a repair.`,
     );
   }
   try {
@@ -285,7 +293,7 @@ export async function auditionCentroid(
   // budget stacked on top of phase A's).
   if (existingAnchors.length >= targetN) {
     console.log(
-      `[render-integrity] speaker-check reference: rendering up to ${globalBudget} audition clip(s) of voice ${voiceName} on ${modelKey} (the ${existingAnchors.length} real anchor(s) in the book split two ways). This is the speaker check's own reference, not a repair.`,
+      `[render-integrity] speaker-check reference: rendering up to ${globalBudget} audition clip(s) of voice ${voiceName} on ${modelKey} (the ${existingAnchors.length} real anchor(s) in the book split two ways)${retryNote(globalBudget)}. This is the speaker check's own reference, not a repair.`,
     );
   }
   try {
