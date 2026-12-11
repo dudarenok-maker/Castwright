@@ -4,7 +4,19 @@ import { stage1Schema, type Stage1Output } from '../handoff/schemas.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 import { parseText } from '../parsers/text.js';
 import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
-import { buildStage2Units, splitUnitSentences, UNIT_LANGUAGES } from './stage2-units.js';
+import {
+  buildStage2Units,
+  classifyEchoes,
+  echoStrayLimit,
+  EV_RUN_LENGTH,
+  findShiftRuns,
+  normaliseEcho,
+  normaliseSpeakerId,
+  SH_RUN_LENGTH,
+  splitUnitSentences,
+  UNIT_LANGUAGES,
+  type Stage2Unit,
+} from './stage2-units.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 
 const pieces = (text: string, lang = 'en'): string[] =>
@@ -211,5 +223,197 @@ describe('buildStage2Units evidence', () => {
 
   it('takes none from a weak, beat-only tag', () => {
     expect(unitsOf('"Go." Oduvan nodded.')[0]).not.toHaveProperty('evidence');
+  });
+});
+
+/* One unit per line of the body. */
+const lineUnits = (lines: string[]): { body: string; units: Stage2Unit[] } => {
+  let at = 0;
+  const units = lines.map((line, i): Stage2Unit => {
+    const start = at;
+    at += line.length + 1;
+    return { id: i + 1, start, end: start + line.length, paragraph: i, kind: 'speech' };
+  });
+  return { body: lines.join('\n'), units };
+};
+const classes = (lines: string[], echoes: string[]) => {
+  const { body, units } = lineUnits(lines);
+  return classifyEchoes(body, units, echoes);
+};
+
+describe('normaliseEcho', () => {
+  it('takes the first word token, tags cut, case-folded, with a straight apostrophe', () => {
+    expect(normaliseEcho('[excited] Run, you fools')).toBe('run');
+    expect(normaliseEcho('"Don’t')).toBe("don't");
+    expect(normaliseEcho('well-known')).toBe('well');
+  });
+
+  it('is null when there is no word', () => {
+    expect(normaliseEcho('')).toBeNull();
+    expect(normaliseEcho('... [laughs]')).toBeNull();
+  });
+});
+
+describe('echoStrayLimit', () => {
+  it('is 5% of the units, rounded down, and never below 1', () => {
+    expect(echoStrayLimit(40)).toBe(2);
+    expect(echoStrayLimit(59)).toBe(2);
+    expect(echoStrayLimit(10)).toBe(1);
+  });
+});
+
+describe('classifyEchoes', () => {
+  it.each([
+    ['"Leave it,"', 'Leave'],
+    ['[excited] Run, you fools.', 'Run'],
+    ['Mr. Fedgewick left.', 'mr'],
+    ['well-known to all.', 'well-known'],
+    ["'Tis late.", '’Tis'],
+  ])('counts the unit %s as own for the echo %s', (unit, echo) => {
+    expect(classes([unit], [echo])).toEqual(['own']);
+  });
+
+  it('counts a case-only difference as own', () => {
+    expect(classes(['Leave it.'], ['LEAVE'])).toEqual(['own']);
+  });
+
+  it('counts a difference of apostrophe glyph as own', () => {
+    expect(classes(['Don’t go.', "Can't stay."], ["Don't", 'Can’t'])).toEqual(['own', 'own']);
+  });
+
+  it("counts the previous or the next unit's first word as neighbour", () => {
+    const lines = ['Alpha one.', 'Bravo two.', 'Charlie three.'];
+    expect(classes(lines, ['Bravo', 'Alpha', 'Bravo'])).toEqual([
+      'neighbour',
+      'neighbour',
+      'neighbour',
+    ]);
+    expect(classes(lines, ['Alpha', 'Charlie', 'Charlie'])).toEqual(['own', 'neighbour', 'own']);
+  });
+
+  it('counts an echo matching both its own unit and a neighbour as own', () => {
+    expect(classes(['He ran.', 'He hid.'], ['He', 'He'])).toEqual(['own', 'own']);
+  });
+
+  it('counts any other word, and an empty echo, as stray', () => {
+    const lines = ['Alpha one.', 'Bravo two.', 'Charlie three.'];
+    expect(classes(lines, ['Charlie', '', 'Charlei'])).toEqual(['stray', 'stray', 'stray']);
+  });
+});
+
+describe('normaliseSpeakerId', () => {
+  it('trims, applies NFKC and case-folds', () => {
+    expect(normaliseSpeakerId('  Ｏduvan ')).toBe('oduvan');
+  });
+});
+
+describe('findShiftRuns', () => {
+  const ev = (reply: Array<string | undefined>, expected: Array<string | undefined>) =>
+    findShiftRuns(expected, reply, EV_RUN_LENGTH);
+  const none = { shifted: false, longest: 0, offset: null, atUnit: null, runs: [] };
+
+  it('uses a run of 2 for tag evidence and 3 for shadow mode', () => {
+    expect([EV_RUN_LENGTH, SH_RUN_LENGTH]).toEqual([2, 3]);
+  });
+
+  it('finds nothing in a reply that agrees everywhere', () => {
+    expect(ev(['a', 'b', 'c'], ['a', 'b', 'c'])).toEqual(none);
+  });
+
+  it('accepts one disagreement that the neighbour speaker would fix (run 1)', () => {
+    /* Unit 2 is wrong as it stands and right one entry later. */
+    expect(ev(['n', 'x', 'a'], [undefined, 'a', undefined])).toEqual({
+      shifted: false,
+      longest: 1,
+      offset: 1,
+      atUnit: 2,
+      runs: [],
+    });
+  });
+
+  it('does not let a unit where as-is and offset are both right extend or break a run', () => {
+    /* Units 1 and 3 are fixed by +1; unit 2 is right both ways. */
+    expect(ev(['x', 'b', 'b', 'c'], ['b', 'b', 'c', undefined])).toEqual({
+      shifted: true,
+      longest: 2,
+      offset: 1,
+      atUnit: 1,
+      runs: [{ offset: 1, units: [0, 2] }],
+    });
+  });
+
+  it('resets the run at a unit where only as-is is right', () => {
+    /* Units 1 and 3 are fixed by +1; unit 2 is right only as it stands. */
+    const result = ev(['x', 'a', 'z', 'c'], ['a', 'a', 'c', undefined]);
+    expect(result).toEqual({ shifted: false, longest: 1, offset: 1, atUnit: 1, runs: [] });
+  });
+
+  it('finds a shift of -1, where entry k holds the answer of unit k+1', () => {
+    expect(ev(['b', 'c', 'd', 'd'], [undefined, 'b', 'c', undefined])).toEqual({
+      shifted: true,
+      longest: 2,
+      offset: -1,
+      atUnit: 2,
+      runs: [{ offset: -1, units: [1, 2] }],
+    });
+  });
+
+  it('compares normalised ids', () => {
+    expect(ev(['N', 'A', 'B'], ['a', 'b', undefined])).toMatchObject({
+      shifted: true,
+      longest: 2,
+      offset: 1,
+      atUnit: 1,
+    });
+  });
+
+  it('walks to the end, reporting the longest run and every run of the length', () => {
+    /* +1 fixes units 1-2, unit 4 is right only as it stands, then +1 fixes 6-8. */
+    const expected = ['a', 'b', undefined, 'c', undefined, 'd', 'e', 'f', undefined];
+    const reply = ['x', 'a', 'b', 'c', 'z', 'y', 'd', 'e', 'f'];
+    expect(ev(reply, expected)).toEqual({
+      shifted: true,
+      longest: 3,
+      offset: 1,
+      atUnit: 6,
+      runs: [
+        { offset: 1, units: [0, 1] },
+        { offset: 1, units: [5, 6, 7] },
+      ],
+    });
+  });
+
+  it('skips an index undefined in the reply like one undefined in expected', () => {
+    /* The next entry matches, so reading either index would extend a run. */
+    expect(ev([undefined, 'a'], ['a', undefined])).toEqual(none);
+    expect(ev(['x', 'a'], [undefined, undefined])).toEqual(none);
+  });
+
+  it('reports +1 when +1 and -1 have equal runs', () => {
+    const expected = [undefined, 'a', 'b', undefined, undefined, 'c', 'd', undefined];
+    /* Units 2-3 are fixed by -1, units 6-7 by +1. */
+    const reply = ['a', 'b', 'x', undefined, undefined, 'y', 'c', 'd'];
+    expect(ev(reply, expected)).toEqual({
+      shifted: true,
+      longest: 2,
+      offset: 1,
+      atUnit: 6,
+      runs: [
+        { offset: 1, units: [5, 6] },
+        { offset: -1, units: [1, 2] },
+      ],
+    });
+  });
+
+  it('applies the run length it is given', () => {
+    const expected = ['a', 'b', undefined];
+    const reply = ['x', 'a', 'b'];
+    expect(findShiftRuns(expected, reply, SH_RUN_LENGTH)).toEqual({
+      shifted: false,
+      longest: 2,
+      offset: 1,
+      atUnit: 1,
+      runs: [],
+    });
   });
 });

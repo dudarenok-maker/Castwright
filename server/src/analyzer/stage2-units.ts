@@ -14,7 +14,7 @@ import type {
   SpanEvidence,
 } from './dialogue-structure/types.js';
 import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
-import { cutTags, cutTagsWithMap } from './stage2-compact.js';
+import { cutTags, cutTagsWithMap, WORD_TOKEN_RE } from './stage2-compact.js';
 
 /** Languages the units shape is switched on for. */
 export const UNIT_LANGUAGES: readonly string[] = ['en'];
@@ -170,7 +170,91 @@ export function buildStage2Units(
   return units;
 }
 
-const normaliseSpeakerId = (id: string): string => id.trim().normalize('NFKC').toLowerCase();
+/** A speaker id as ids are compared: trimmed, NFKC, case-folded. */
+export const normaliseSpeakerId = (id: string): string => id.trim().normalize('NFKC').toLowerCase();
+
+/** The first word of `text` as the drift echo compares it: parser tags cut,
+    case-folded, `’` read as `'`. Null when it holds no word. */
+export function normaliseEcho(text: string): string | null {
+  const word = cutTags(text).match(WORD_TOKEN_RE)?.[0];
+  return word ? word.toLowerCase().replaceAll('’', "'") : null;
+}
+
+/** How many of a call's units may carry a neighbour or stray echo. */
+export const echoStrayLimit = (unitCount: number): number =>
+  Math.max(1, Math.floor(0.05 * unitCount));
+
+/** Per unit, whether its echo is its own first word (also when a neighbour
+    shares that word), the first word of the unit before or after it, or
+    neither. `echoes[i]` belongs to `units[i]`. */
+export function classifyEchoes(
+  body: string,
+  units: Stage2Unit[],
+  echoes: string[],
+): Array<'own' | 'neighbour' | 'stray'> {
+  const firstWords = units.map((u) => normaliseEcho(body.slice(u.start, u.end)));
+  return units.map((_, i) => {
+    const echo = normaliseEcho(echoes[i]);
+    if (echo === null) return 'stray';
+    if (echo === firstWords[i]) return 'own';
+    return echo === firstWords[i - 1] || echo === firstWords[i + 1] ? 'neighbour' : 'stray';
+  });
+}
+
+/** Shift run lengths: against tag evidence (EV-RUN), and against a full-text
+    reply in shadow mode (SH-RUN). */
+export const EV_RUN_LENGTH = 2;
+export const SH_RUN_LENGTH = 3;
+
+/** What the shift walk found. `offset` +1 means entry k holds unit k−1's
+    answer; `atUnit` is the unit id the longest run starts at; each of `runs`
+    lists the 0-based indices of the units that extended it. */
+export type ShiftRun = {
+  shifted: boolean;
+  longest: number;
+  offset: 1 | -1 | null;
+  atUnit: number | null;
+  runs: Array<{ offset: 1 | -1; units: number[] }>;
+};
+
+/** Looks for stretches where `reply` matches `expected` only when read one
+    entry away. A unit undefined on either side, or one where the as-is and
+    offset readings are both right or both wrong, neither extends nor breaks a
+    run. Both offsets are walked to the end; +1 wins a tie. */
+export function findShiftRuns(
+  expected: Array<string | undefined>,
+  reply: Array<string | undefined>,
+  runLength: number,
+): ShiftRun {
+  const normalise = (id: string | undefined) =>
+    id === undefined ? undefined : normaliseSpeakerId(id);
+  const want = expected.map(normalise);
+  const got = reply.map(normalise);
+  const result: ShiftRun = { shifted: false, longest: 0, offset: null, atUnit: null, runs: [] };
+  for (const offset of [1, -1] as const) {
+    let run: number[] = [];
+    const close = (): void => {
+      if (run.length > result.longest) {
+        result.longest = run.length;
+        result.offset = offset;
+        result.atUnit = run[0] + 1;
+      }
+      if (run.length >= runLength) result.runs.push({ offset, units: run });
+      run = [];
+    };
+    for (let i = 0; i < want.length; i++) {
+      if (want[i] === undefined || got[i] === undefined) continue;
+      const asIs = got[i] === want[i];
+      const shifted = got[i + offset] === want[i];
+      if (asIs === shifted) continue;
+      if (shifted) run.push(i);
+      else close();
+    }
+    close();
+  }
+  result.shifted = result.longest >= runLength;
+  return result;
+}
 
 /** For each character of a tag-cut body, the sentence that covers it. */
 function paintSentences(
