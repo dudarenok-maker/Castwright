@@ -15,7 +15,7 @@ import {
 } from '../tts/detect-language.js';
 import { loadAnalysisCache, cachePath, type AnalysisCache } from './analysis-cache.js';
 import { readAnalysisState } from './analysis-state.js';
-import { getOrHydrateManuscript } from './manuscripts.js';
+import { buildManuscriptRecord, getManuscript } from './manuscripts.js';
 import { loadCastIdHistory, type CastIdHistory } from './cast-id-history.js';
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
 import {
@@ -115,7 +115,12 @@ export async function loadMeasurementInputs(bookDir: string): Promise<Measuremen
     }
   }
 
-  const manuscript = manuscriptId ? await getOrHydrateManuscript(manuscriptId) : undefined;
+  /* #5586: this read path writes nothing under the book folder. Never look the
+     book up by id: that runs the scan's lazy heal, which rewrites state.json. */
+  const manuscript =
+    state && manuscriptId
+      ? (getManuscript(manuscriptId) ?? (await buildManuscriptRecord(bookDir, state)))
+      : undefined;
   const hasManuscript = manuscript !== undefined;
 
   const excludedIds = new Set<number>();
