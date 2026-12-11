@@ -31,7 +31,8 @@ export type ParseWorkerMessage =
   | { ok: false; error: SerializedParseError };
 
 /** A parser rejection flattened for the thread hop. `kind` picks the class the
-    main side rebuilds; `code`/`syscall`/`path`/`errno` are the Node fs fields a
+    main side rebuilds (for kind `Error`, `name` picks a built-in subclass);
+    `code`/`syscall`/`path`/`errno` are the Node fs fields a
     structured clone of an Error would not reliably keep. */
 export interface SerializedParseError {
   kind: 'UnusableEpubError' | 'DrmProtectedError' | 'UnusableMediaError' | 'Error';
@@ -78,6 +79,12 @@ function unusable(format: 'epub' | 'mobi', message: string): UnusableMediaError 
   return e;
 }
 
+/* A closed list: the name comes from another thread, so it is never used to
+   look up a global. */
+const BUILT_IN_ERRORS = new Map<string, ErrorConstructor>(
+  [TypeError, RangeError, SyntaxError, ReferenceError, EvalError, URIError].map((c) => [c.name, c]),
+);
+
 function rebuildError(s: SerializedParseError): Error {
   let e: Error;
   if (s.kind === 'DrmProtectedError') e = new DrmProtectedError(s.message);
@@ -86,8 +93,10 @@ function rebuildError(s: SerializedParseError): Error {
     e = new UnusableMediaError(s.message);
     e.name = s.name;
   } else {
-    e = new Error(s.message);
+    const Ctor = BUILT_IN_ERRORS.get(s.name) ?? Error;
+    e = new Ctor(s.message);
     e.name = s.name;
+    if (s.stack !== undefined) e.stack = s.stack;
     const fs = e as Error & { code?: string; syscall?: string; path?: string; errno?: number };
     if (s.code !== undefined) fs.code = s.code;
     if (s.syscall !== undefined) fs.syscall = s.syscall;
