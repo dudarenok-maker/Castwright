@@ -38,6 +38,8 @@ class _PairingScreenState extends State<PairingScreen> {
   final _code = TextEditingController();
   final _fpTag = TextEditingController();
   bool _busy = false;
+  // #5616: true only while a finished pair's credentials are being saved; back is ignored then.
+  bool _persisting = false;
   String? _error;
 
   /// The deep-link QR currently filling the form (drives the confirm banner and
@@ -109,6 +111,7 @@ class _PairingScreenState extends State<PairingScreen> {
       // HomePage will not adopt the result, so persisting it would leave saved credentials the
       // running app never boots. Discard the pair.
       if (!mounted) return;
+      setState(() => _persisting = true);
       final stamped =
           conn.server.copyWith(pairedAt: DateTime.now().toIso8601String());
       await widget.store.save(stamped);
@@ -125,6 +128,7 @@ class _PairingScreenState extends State<PairingScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
+          _persisting = false;
           if (held != null && !paired) _applyLink(held);
         });
       }
@@ -149,77 +153,80 @@ class _PairingScreenState extends State<PairingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Pair a device')),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text(
-                brandTaglineShort,
-                key: const Key('pair-tagline'),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-              ),
-            ),
-            if (_linkQr != null)
-              Container(
-                key: const Key('pair-host-banner'),
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.secondaryContainer,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  'Pairing with ${_linkQr!.hostPort} — confirm this is your computer before continuing.',
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ),
-            const Text('Scan the pairing QR shown on the desktop, or enter the '
-                'details manually.'),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              key: const Key('scan-qr'),
-              onPressed: _busy ? null : _scan,
-              icon: const Icon(Icons.qr_code_scanner),
-              label: const Text('Scan QR'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-                key: const Key('field-host'),
-                controller: _host,
-                readOnly: _linkQr != null,
-                decoration:
-                    const InputDecoration(labelText: 'Server (host:port)')),
-            TextField(
-                key: const Key('field-code'),
-                controller: _code,
-                decoration: const InputDecoration(labelText: 'Pairing code')),
-            TextField(
-                key: const Key('field-fptag'),
-                controller: _fpTag,
-                decoration:
-                    const InputDecoration(labelText: 'Fingerprint tag')),
-            const SizedBox(height: 16),
-            if (_error != null)
+    return PopScope(
+      canPop: !_persisting,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Pair a device')),
+        body: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: Text(
-                  _error!,
-                  key: const Key('pair-error'),
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  brandTaglineShort,
+                  key: const Key('pair-tagline'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                 ),
               ),
-            FilledButton(
-              onPressed: _busy ? null : _pair,
-              child: Text(_busy ? 'Pairing…' : 'Pair'),
-            ),
-          ],
+              if (_linkQr != null)
+                Container(
+                  key: const Key('pair-host-banner'),
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'Pairing with ${_linkQr!.hostPort} — confirm this is your computer before continuing.',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              const Text('Scan the pairing QR shown on the desktop, or enter the '
+                  'details manually.'),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                key: const Key('scan-qr'),
+                onPressed: _busy ? null : _scan,
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('Scan QR'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                  key: const Key('field-host'),
+                  controller: _host,
+                  readOnly: _linkQr != null,
+                  decoration:
+                      const InputDecoration(labelText: 'Server (host:port)')),
+              TextField(
+                  key: const Key('field-code'),
+                  controller: _code,
+                  decoration: const InputDecoration(labelText: 'Pairing code')),
+              TextField(
+                  key: const Key('field-fptag'),
+                  controller: _fpTag,
+                  decoration:
+                      const InputDecoration(labelText: 'Fingerprint tag')),
+              const SizedBox(height: 16),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    _error!,
+                    key: const Key('pair-error'),
+                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  ),
+                ),
+              FilledButton(
+                onPressed: _busy ? null : _pair,
+                child: Text(_busy ? 'Pairing…' : 'Pair'),
+              ),
+            ],
+          ),
         ),
       ),
     );

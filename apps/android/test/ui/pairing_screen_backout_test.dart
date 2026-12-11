@@ -14,10 +14,16 @@ import 'package:flutter_test/flutter_test.dart';
 class FakeStore implements PairingStore {
   PairedServer? saved;
   String? savedCaPem;
+
+  /// When set, `save` waits on it so a test can hold the persist window open.
+  Completer<void>? saveGate;
   @override
   Future<PairedServer?> load() async => saved;
   @override
-  Future<void> save(PairedServer server) async => saved = server;
+  Future<void> save(PairedServer server) async {
+    if (saveGate != null) await saveGate!.future;
+    saved = server;
+  }
   @override
   Future<void> clear() async => saved = null;
   @override
@@ -142,5 +148,63 @@ void main() {
 
     expect(store.saved, isNull);
     expect(find.widgetWithText(FilledButton, 'Pair a device'), findsOneWidget);
+  });
+
+  testWidgets('(f) back during the persist window is ignored; the result still arrives',
+      (tester) async {
+    final store = FakeStore()..saveGate = Completer<void>();
+    final gate = Completer<RedeemResult>();
+    await open(tester, _service(gate), store);
+    await _fillAndPair(tester);
+
+    gate.complete(const RedeemResult(token: 'tok', caFingerprint: 'AB:CD'));
+    await tester.pump();
+
+    await tester.pageBack();
+    await tester.pump();
+    expect(find.byType(PairingScreen), findsOneWidget);
+
+    store.saveGate!.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PairingScreen), findsNothing);
+    expect(popped, isTrue);
+    expect(pushed, isNotNull);
+    expect(pushed!.token, 'tok');
+    expect(store.savedCaPem, isNotNull);
+  });
+
+  testWidgets('(h) after a failed pair, back works again', (tester) async {
+    final store = FakeStore();
+    final gate = Completer<RedeemResult>();
+    await open(tester, _service(gate), store);
+    await _fillAndPair(tester);
+
+    gate.completeError(const RedeemRejected());
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pair-error')), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(PairingScreen), findsNothing);
+  });
+
+  testWidgets('(i) a save that fails after the persist window opened re-enables back',
+      (tester) async {
+    final store = FakeStore()..saveGate = Completer<void>();
+    final gate = Completer<RedeemResult>();
+    await open(tester, _service(gate), store);
+    await _fillAndPair(tester);
+
+    gate.complete(const RedeemResult(token: 'tok', caFingerprint: 'AB:CD'));
+    await tester.pump();
+
+    store.saveGate!.completeError(const FormatException('disk full'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pair-error')), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(PairingScreen), findsNothing);
   });
 }
