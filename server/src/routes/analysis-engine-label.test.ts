@@ -250,6 +250,13 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
     expect(message).not.toContain(PRIMARY);
   }, 60_000);
 
+  it.each(['main', 'subset'] as const)('%s run: a phase-0 truncation names the stage-1 chunk budget', async (kind) => {
+    const { events } = await run(kind, { phase0: [{ runStage1Chapter: down }, { runStage1Chapter: truncates as never }] });
+    const message = failedFor(events, 1, 'cast')?.message;
+    expect(message).toContain('Lower STAGE1_CHUNK_CHAR_BUDGET');
+    expect(message).not.toContain('STAGE2_CHUNK_CHAR_BUDGET');
+  }, 60_000);
+
   it('subset run: a phase-1 chapter failure the fallback target served names the target', async () => {
     const { events } = await run('subset');
     expect(failedFor(events, 1, 'attribution')?.message).toContain(`${TARGET} truncated`);
