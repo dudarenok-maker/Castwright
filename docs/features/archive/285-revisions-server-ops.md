@@ -133,7 +133,7 @@ Also out of scope: the chapter-take lifecycle (#3456) and the fsck m4a/ogg fix (
 
 PR 1 (server, dark) merged `ce142a3c` (2026-10-04, PR #3504). PR 2 (client
 cutover, plan 286) merged `4c109a86` (2026-10-18, PR #3594). The on-box
-acceptance row A114 (the OD18 gate that held this plan `active`) was run on
+acceptance row A114 (since removed from the register; the OD18 gate that held this plan `active`) was run on
 2026-12-11 and its one re-run bullet on 2026-12-12; it was discharged and
 removed from the register, so the plan is `stable`.
 

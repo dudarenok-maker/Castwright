@@ -104,7 +104,7 @@ Real backend, preview step: to preview CH 03 first while analysis is running, cl
 ## Ship notes
 
 PR 2 (client cutover) merged `4c109a86` (2026-10-18, PR #3594), `Closes #3400`
-and `Closes #3397`. The on-box acceptance row A114 (added in Task 31, the OD18
+and `Closes #3397`. The on-box acceptance row A114 (since removed from the register; added in Task 31, the OD18
 gate that held this plan `active`) was run on 2026-12-11 and its one re-run
 bullet on 2026-12-12, then discharged and removed from the register, so the
 plan is `stable`. The walkthrough's real-backend half also covers the "Preview
