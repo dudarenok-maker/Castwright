@@ -94,6 +94,10 @@ export interface SidecarOwnerNote {
   port: number;
   /** ISO timestamp ownership was claimed (informational/diagnostic). */
   startedAt: string;
+  /** The owner process's raw start identity (`getProcessStartId`), recorded at
+      claim (#5531). Unlike `startedAt` it is not wall-clock-derived, so a clock
+      step cannot move it. Absent on notes written by older versions. */
+  procStart?: string;
 }
 
 export function sidecarOwnerPath(runDir: string, port: number): string {
@@ -124,6 +128,7 @@ export function readSidecarOwner(runDir: string, port: number): SidecarOwnerNote
       ppid: typeof p.ppid === 'number' ? p.ppid : -1,
       port: typeof p.port === 'number' ? p.port : port,
       startedAt: typeof p.startedAt === 'string' ? p.startedAt : '',
+      ...(typeof p.procStart === 'string' && p.procStart ? { procStart: p.procStart } : {}),
     };
   } catch {
     return null; // corrupt JSON
@@ -147,6 +152,7 @@ function readLegacySidecarOwner(runDir: string): SidecarOwnerNote | null {
       ppid: typeof p.ppid === 'number' ? p.ppid : -1,
       port: typeof p.port === 'number' ? p.port : 9000,
       startedAt: typeof p.startedAt === 'string' ? p.startedAt : '',
+      ...(typeof p.procStart === 'string' && p.procStart ? { procStart: p.procStart } : {}),
     };
   } catch {
     return null; // corrupt JSON
@@ -171,92 +177,136 @@ export function isProcessAlive(pid: number, killFn: typeof process.kill = proces
 const START_TIME_TIMEOUT_MS = 5000;
 
 /** How far after the note's `startedAt` a pid's holder must have started
-    before the note is treated as stale. Absorbs clock steps and the 1 s
-    granularity of `ps -o lstart` / `/proc`; a reuse inside the margin is
-    refused (fail closed). */
+    before a note WITHOUT `procStart` (written by an older version) is treated
+    as stale. Covers the 1 s granularity of `ps -o lstart` / `/proc` only: it
+    does NOT absorb a wall-clock step. A forward step between the owner's start
+    and a later check can read a live owner as reused, which is why a note
+    records a clock-step-proof `procStart` and only legacy notes use this rule.
+    A reuse inside the margin is refused (fail closed). */
 export const START_TIME_MARGIN_MS = 2000;
 
 /** Clock ticks per second assumed for `/proc/<pid>/stat` when `getconf
     CLK_TCK` is unavailable (the value on every mainstream Linux). */
 const DEFAULT_CLK_TCK = 100;
 
-const runCapture = (file: string, args: string[]): string =>
+/** Offset between the Windows FILETIME epoch (1601) and the Unix epoch, in ms. */
+const FILETIME_UNIX_OFFSET_MS = 11644473600000;
+
+const runCapture = (
+  file: string,
+  args: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): string =>
   execFileSync(file, args, {
     encoding: 'utf8',
     timeout: START_TIME_TIMEOUT_MS,
     killSignal: 'SIGKILL',
     stdio: ['ignore', 'pipe', 'ignore'],
     windowsHide: true,
+    env,
   });
 
-function linuxStartMs(pid: number): number | null {
-  const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-  // `comm` (field 2) may hold spaces and parens, so split after the LAST ')':
-  // the remainder begins at field 3, which puts field 22 (starttime) at index 19.
-  const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]);
-  const btime = Number(/^btime (\d+)$/m.exec(readFileSync('/proc/stat', 'utf8'))?.[1]);
-  let clk = DEFAULT_CLK_TCK;
-  try {
-    const got = Number(runCapture('getconf', ['CLK_TCK']).trim());
-    if (got > 0) clk = got;
-  } catch {
-    /* keep the default */
+/** The holder's RAW start identity, as the platform reports it (throws when it
+    can't): Linux `/proc/<pid>/stat` field 22 (boot-relative ticks); Windows the
+    CIM `Win32_Process.CreationDate` as a FILETIME (CIM answers for processes of
+    other accounts, where `Get-Process` is access-denied); macOS the `ps -o
+    lstart=` string under `LC_ALL=C` (BSD ps formats it with the locale, which
+    `Date.parse` cannot read for e.g. German or French). */
+function readRawStart(pid: number): string {
+  if (process.platform === 'linux') {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // `comm` (field 2) may hold spaces and parens, so split after the LAST ')':
+    // the remainder begins at field 3, which puts field 22 (starttime) at index 19.
+    return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
   }
-  return Number.isFinite(ticks) && Number.isFinite(btime) ? (btime + ticks / clk) * 1000 : null;
+  if (process.platform === 'win32') {
+    const powershell = join(
+      process.env.SystemRoot ?? 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    );
+    // No such process -> null -> the method call throws -> non-zero exit.
+    return runCapture(powershell, [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" -ErrorAction Stop).CreationDate.ToFileTimeUtc()`,
+    ]).trim();
+  }
+  // macOS / BSD: `lstart` is local time with one-second resolution.
+  return runCapture('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
+    ...process.env,
+    LC_ALL: 'C',
+  }).trim();
 }
 
-/** When the process now holding `pid` started (epoch ms), or null when it
-    can't be told (no such process, access denied, lookup failed or timed out).
-    Synchronous because the ownership check runs synchronously at boot. */
+/** Epoch ms of the raw start identity `raw`, or NaN when it can't be told. */
+function rawStartToMs(raw: string): number {
+  if (process.platform === 'linux') {
+    let clk = DEFAULT_CLK_TCK;
+    try {
+      const got = Number(runCapture('getconf', ['CLK_TCK']).trim());
+      if (got > 0) clk = got;
+    } catch {
+      /* keep the default */
+    }
+    const btime = Number(/^btime (\d+)$/m.exec(readFileSync('/proc/stat', 'utf8'))?.[1]);
+    return (btime + Number(raw) / clk) * 1000;
+  }
+  if (process.platform === 'win32') return Number(raw) / 10_000 - FILETIME_UNIX_OFFSET_MS;
+  return Date.parse(raw);
+}
+
+/** The raw, clock-step-proof start identity of the process now holding `pid`
+    (see `readRawStart`), or null when it can't be told (no such process,
+    access denied, lookup failed or timed out). Two reads of the same process
+    compare equal; a reused pid reads differently. Synchronous because the
+    ownership check runs synchronously at boot. */
+export function getProcessStartId(pid: number): string | null {
+  try {
+    const raw = readRawStart(pid);
+    return raw !== '' && raw !== 'undefined' ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/** When the process now holding `pid` started (epoch ms; wall-clock-derived on
+    Linux), or null when it can't be told. */
 export function getProcessStartMs(pid: number): number | null {
   try {
-    let ms: number;
-    if (process.platform === 'linux') {
-      const v = linuxStartMs(pid);
-      if (v === null) return null;
-      ms = v;
-    } else if (process.platform === 'win32') {
-      const powershell = join(
-        process.env.SystemRoot ?? 'C:\\Windows',
-        'System32',
-        'WindowsPowerShell',
-        'v1.0',
-        'powershell.exe',
-      );
-      // Access denied makes StartTime throw -> non-zero exit -> null (unknown).
-      ms = Number(
-        runCapture(powershell, [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          `[DateTimeOffset]::new((Get-Process -Id ${pid} -ErrorAction Stop).StartTime).ToUnixTimeMilliseconds()`,
-        ]).trim(),
-      );
-    } else {
-      // macOS / BSD: `lstart` is local time with one-second resolution.
-      ms = Date.parse(runCapture('/bin/ps', ['-o', 'lstart=', '-p', String(pid)]).trim());
-    }
+    const ms = rawStartToMs(readRawStart(pid));
     return Number.isFinite(ms) && ms > 0 ? ms : null;
   } catch {
     return null;
   }
 }
 
-/** True only when the live holder of `pid` PROVABLY started after the note
-    was written (#5531): a pid the OS has since handed to a new process cannot
-    be the server that wrote the note. A genuine owner always started before it
-    wrote its note, whatever its executable is called. Every doubt (unparseable
-    `startedAt`, unknown start time, a throwing `startTimeFn`) leaves the pid
-    standing as the owner. */
+/** True only when the live holder of `pid` PROVABLY is not the process that
+    wrote the note (#5531): the OS has since handed the pid to a new process.
+    Never looks at an executable name.
+    - A note with `procStart`: the holder's raw start identity must DIFFER. An
+      unreadable identity leaves the pid standing as the owner.
+    - A legacy note (no `procStart`): the holder must have started more than
+      `START_TIME_MARGIN_MS` after the note's `startedAt`. A genuine owner
+      always started before it wrote its note.
+    Every doubt (unparseable `startedAt`, unknown start, a throwing lookup)
+    leaves the pid standing as the owner. */
 function isReusedPid(
-  pid: number,
-  noteStartedAt: string,
+  note: SidecarOwnerNote,
   startTimeFn: (pid: number) => number | null,
+  startIdFn: (pid: number) => string | null,
 ): boolean {
-  const noted = Date.parse(noteStartedAt);
-  if (!Number.isFinite(noted)) return false;
   try {
-    const started = startTimeFn(pid);
+    if (note.procStart) {
+      const id = startIdFn(note.pid);
+      return id !== null && id !== note.procStart;
+    }
+    const noted = Date.parse(note.startedAt);
+    if (!Number.isFinite(noted)) return false;
+    const started = startTimeFn(note.pid);
     return started !== null && Number.isFinite(started) && started > noted + START_TIME_MARGIN_MS;
   } catch {
     return false;
@@ -373,6 +423,7 @@ export interface ClaimOpts {
   nowIso?: () => string;
   aliveFn?: (pid: number) => boolean;
   startTimeFn?: (pid: number) => number | null;
+  startIdFn?: (pid: number) => string | null;
   portListeningFn?: (port: number) => Promise<boolean>;
 }
 
@@ -411,6 +462,9 @@ export function claimSidecarOwnership(opts: ClaimOpts): void {
     nowIso = () => new Date().toISOString(),
     aliveFn = isProcessAlive,
     startTimeFn = getProcessStartMs,
+    // The claim names the calling server; only its own identity is ever worth
+    // reading (a foreign pid passed in a test would just cost a lookup).
+    startIdFn = (p: number) => (p === process.pid ? getProcessStartId(p) : null),
     portListeningFn = isPortListening,
   } = opts;
   mkdirSync(runDir, { recursive: true });
@@ -418,7 +472,14 @@ export function claimSidecarOwnership(opts: ClaimOpts): void {
   // Write the port-keyed note FIRST, before any cleanup of the legacy note.
   // This ensures we always have a record of ownership, even if cleanup fails or
   // a crash occurs during this function.
-  const note: SidecarOwnerNote = { pid, ppid, port, startedAt: nowIso() };
+  const procStart = startIdFn(pid);
+  const note: SidecarOwnerNote = {
+    pid,
+    ppid,
+    port,
+    startedAt: nowIso(),
+    ...(procStart ? { procStart } : {}),
+  };
   writeFileSync(sidecarOwnerPath(runDir, port), JSON.stringify(note), 'utf8');
 
   // #2754 N3b: Clean up the legacy note if its port matches AND it's safe to delete.
@@ -432,7 +493,7 @@ export function claimSidecarOwnership(opts: ClaimOpts): void {
       legacyOwner.pid === pid ||
       (legacyOwner.ppid > 0 && legacyOwner.ppid === ppid) ||
       !aliveFn(legacyOwner.pid) ||
-      isReusedPid(legacyOwner.pid, legacyOwner.startedAt, startTimeFn);
+      isReusedPid(legacyOwner, startTimeFn, startIdFn);
 
     if (isSafeToDelete) {
       try {
@@ -474,6 +535,7 @@ export interface ConflictCheckOpts {
   port?: number;
   aliveFn?: (pid: number) => boolean;
   startTimeFn?: (pid: number) => number | null;
+  startIdFn?: (pid: number) => string | null;
 }
 
 /** A LIVE, FOREIGN owner, or null. Not a conflict when: there is no note; the
@@ -492,9 +554,10 @@ export function findConflictingOwner(opts: ConflictCheckOpts): SidecarOwnerNote 
     port = sidecarPort(),
     aliveFn = isProcessAlive,
     startTimeFn = getProcessStartMs,
+    startIdFn = getProcessStartId,
   } = opts;
   const isLiveOwner = (note: SidecarOwnerNote) =>
-    aliveFn(note.pid) && !isReusedPid(note.pid, note.startedAt, startTimeFn);
+    aliveFn(note.pid) && !isReusedPid(note, startTimeFn, startIdFn);
 
   // Check the port-keyed note (current version)
   const owner = readSidecarOwner(runDir, port);
@@ -525,6 +588,7 @@ export interface EnforceOwnerOpts {
   port?: number;
   aliveFn?: (pid: number) => boolean;
   startTimeFn?: (pid: number) => number | null;
+  startIdFn?: (pid: number) => string | null;
   portListeningFn?: (port: number) => Promise<boolean>;
   log?: (msg: string) => void;
   exit?: (code: number) => void;
@@ -545,12 +609,13 @@ export function enforceSingleSidecarOwner(opts: EnforceOwnerOpts): boolean {
     port = sidecarPort(),
     aliveFn,
     startTimeFn,
+    startIdFn,
     portListeningFn,
     log = (m) => console.error(m),
     exit = (c) => process.exit(c),
     nowIso,
   } = opts;
-  const conflict = findConflictingOwner({ runDir, pid, ppid, port, aliveFn, startTimeFn });
+  const conflict = findConflictingOwner({ runDir, pid, ppid, port, aliveFn, startTimeFn, startIdFn });
   if (conflict) {
     // #2754 N3a: Determine which file the conflict came from (port-keyed vs legacy)
     // so the FATAL message names the correct file for deletion.
@@ -576,6 +641,7 @@ export function enforceSingleSidecarOwner(opts: EnforceOwnerOpts): boolean {
     nowIso,
     aliveFn,
     startTimeFn,
+    startIdFn,
     portListeningFn,
   });
   return true;
