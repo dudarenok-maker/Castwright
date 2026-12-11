@@ -16,6 +16,8 @@ import {
   isProcessAlive,
   legacySidecarOwnerPath,
   pruneStaleNotesSafely,
+  rawStartToMs,
+  readRawStart,
   readSidecarOwner,
   releaseSidecarOwnership,
   resolveSidecarPort,
@@ -1169,7 +1171,8 @@ describe('stale owner after a hard kill (#5531)', () => {
 
     it('removes a legacy note whose procStart no longer matches its pid holder', () => {
       writeFileSync(legacySidecarOwnerPath(runDir), JSON.stringify(stepNote), 'utf8');
-      const { ok } = enforce({ aliveFn: () => true, startIdFn: () => 'ID-B' });
+      // The holder of the legacy note's pid reads ID-B; the new claim's own pid reads ID-200.
+      const { ok } = enforce({ aliveFn: () => true, startIdFn: (p) => (p === 100 ? 'ID-B' : 'ID-200') });
       expect(ok).toBe(true);
       expect(() => readFileSync(legacySidecarOwnerPath(runDir), 'utf8')).toThrow();
     });
@@ -1314,4 +1317,59 @@ describe('start-time check with the production defaults (#5531, real lookup on t
       child.kill();
     }
   }, 20_000);
+});
+
+describe('claim race and identity read hardening (#5531 pass 3)', () => {
+  const rival = { pid: 300, ppid: 9, port: 9000, startedAt: 'rival', procStart: 'R' };
+
+  it('reads its own identity BEFORE the conflict check, so a rival that claims meanwhile is refused and left intact', () => {
+    const log = vi.fn();
+    const exit = vi.fn();
+    const ok = enforceSingleSidecarOwner({
+      runDir,
+      pid: 200,
+      ppid: 8,
+      port: 9000,
+      aliveFn: () => true,
+      portListeningFn: async () => false,
+      log,
+      exit,
+      nowIso: () => 'fresh',
+      // The slow own-identity lookup is the window: a rival claims during it.
+      startIdFn: (p) => {
+        if (p === 200) {
+          writeNote(rival);
+          return 'ID-200';
+        }
+        return p === 300 ? 'R' : null;
+      },
+    });
+    expect(ok).toBe(false);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(readSidecarOwner(runDir, 9000)).toEqual(rival);
+  });
+
+  it('claim writes a procStart passed in, without reading it again', () => {
+    const startIdFn = vi.fn(() => 'NOT-USED');
+    claimSidecarOwnership({ runDir, pid: 200, ppid: 8, port: 9000, procStart: 'GIVEN', startIdFn, portListeningFn: async () => false });
+    expect(readSidecarOwner(runDir, 9000)?.procStart).toBe('GIVEN');
+    expect(startIdFn).not.toHaveBeenCalledWith(200);
+  });
+
+  it('runs the macOS ps read under LC_ALL=C and TZ=UTC (lstart renders in the reader zone)', () => {
+    const run = vi.fn(() => 'Thu Dec 11 08:41:43 2026\n');
+    expect(readRawStart(42, 'darwin', run)).toBe('Thu Dec 11 08:41:43 2026');
+    expect(run).toHaveBeenCalledWith('/bin/ps', ['-o', 'lstart=', '-p', '42'], expect.objectContaining({ LC_ALL: 'C', TZ: 'UTC' }));
+  });
+
+  it('derives the macOS epoch ms in UTC, whatever zone this process runs in', () => {
+    expect(rawStartToMs('Thu Dec 11 08:41:43 2026', 'darwin')).toBe(Date.UTC(2026, 11, 11, 8, 41, 43));
+    expect(rawStartToMs('Thu Dec  3 08:41:43 2026', 'darwin')).toBe(Date.UTC(2026, 11, 3, 8, 41, 43));
+  });
+
+  it('answers null (fail closed) when a short /proc stat line yields no start field', () => {
+    const raw = () => readRawStart(1, 'linux', vi.fn(), () => '1 (a) S 1 2 3');
+    expect(raw()).toBeUndefined();
+    expect(getProcessStartId(1, raw)).toBeNull();
+  });
 });
