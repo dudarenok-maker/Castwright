@@ -1,0 +1,362 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { ShadowRecord } from './stage2-units.js';
+import { aggregateShadowRecords, readShadowRecords } from './stage2-units-aggregate.js';
+
+/* Hand-built records: counts and tokens only, no book text. */
+type Compared = NonNullable<ShadowRecord['unitsVsFullA']>;
+type Report = ShadowRecord['calls']['units']['usage'][number];
+
+const compared = (over: Partial<Compared> = {}): Compared => ({
+  comparedChars: 2000,
+  agreeingChars: 1980,
+  emotionAgreeingChars: 1900,
+  unlocatedChars: { a: 0, b: 0 },
+  ...over,
+});
+const report = (outputTokens?: number, reasoningTokens?: number): Report => ({
+  usage: outputTokens === undefined ? undefined : { outputTokens, reasoningTokens },
+  kind: 'ollama',
+  model: 'm',
+});
+const noRun = { shifted: false, longest: 0, offset: null, atUnit: null, runs: [] };
+const timing = { startedAt: null, endedAt: null };
+
+/* A clean accepted call: units 22 output tokens, fullA 100, fullB 100. */
+function rec(over: Partial<ShadowRecord> = {}): ShadowRecord {
+  return {
+    unitCount: 30,
+    verdict: 'accepted',
+    detail: null,
+    fullA: { ok: true, errorClass: null, sentenceCount: 31 },
+    fullB: { ok: true, errorClass: null, sentenceCount: 31 },
+    runnerRetry: false,
+    unitsVsFullA: compared(),
+    fullBVsFullA: compared(),
+    evRun: noRun,
+    echo: { own: 30, neighbour: 0, stray: 0 },
+    shRun: noRun,
+    shRunClasses: [],
+    controlShRun: noRun,
+    splits: 0,
+    serverStampedEmotions: 0,
+    mixedUnits: 0,
+    calls: {
+      units: { ...timing, usage: [report(22)] },
+      fullA: { ...timing, usage: [report(100)] },
+      fullB: { ...timing, usage: [report(100)] },
+    },
+    ...over,
+  };
+}
+const many = (n: number, make: (i: number) => ShadowRecord = () => rec()): ShadowRecord[] =>
+  Array.from({ length: n }, (_, i) => make(i));
+/* A units call that was rejected, with fullA's tokens counted as the fallback. */
+const rejected = (verdict: string): ShadowRecord =>
+  rec({ verdict, unitsVsFullA: null, shRun: null, shRunClasses: null });
+
+describe('aggregateShadowRecords: the baseline', () => {
+  it('passes 100 clean calls over 200,000 compared characters', () => {
+    const out = aggregateShadowRecords(many(100));
+    expect(out).toMatchObject({
+      verdict: 'pass',
+      callsAttempted: 100,
+      rejectRate: 0,
+      comparedChars: 200_000,
+      excludedFromBar2: [],
+      shiftAccepted: [],
+      excludedFromTokens: [],
+    });
+    expect(out.tokenRatio).toBeCloseTo(0.22, 10);
+    expect(out.unitsDisagreement).toBeCloseTo(0.01, 10);
+    expect(out.controlDisagreement).toBeCloseTo(0.01, 10);
+    expect(out.emotionDisagreement.units).toBeCloseTo(0.05, 10);
+  });
+});
+
+describe('bar 1: reject rate', () => {
+  const unitsRejects = (n: number) => many(n, () => rejected('shifted'));
+  const thrown = (cls: string) => rejected(cls);
+
+  it('counts U-rule rejects (U5 included), InvalidOutput and Truncated over every gate-passing call', () => {
+    const records = [
+      rejected('length-mismatch'),
+      rejected('shifted'),
+      rejected('echo-mismatch'),
+      thrown('AnalyzerInvalidOutputError'),
+      thrown('AnalyzerTruncatedError'),
+      ...many(95),
+    ];
+    const out = aggregateShadowRecords(records);
+    expect(out.rejectRate).toBe(0.05);
+    expect(out.rejectsByReason).toEqual({
+      'length-mismatch': 1,
+      shifted: 1,
+      'echo-mismatch': 1,
+      AnalyzerInvalidOutputError: 1,
+      AnalyzerTruncatedError: 1,
+    });
+  });
+
+  it('fails above 5% only because the thrown classes count', () => {
+    /* 3 U-rule rejects + 3 thrown = 6%; counting only U-rule rejects would read 3% and pass. */
+    const records = [
+      ...unitsRejects(3),
+      thrown('AnalyzerInvalidOutputError'),
+      thrown('AnalyzerInvalidOutputError'),
+      thrown('AnalyzerTruncatedError'),
+      ...many(100),
+    ];
+    const out = aggregateShadowRecords(records);
+    expect(out.rejectRate).toBeCloseTo(6 / 106, 10);
+    expect(out.verdict).toBe('fail');
+  });
+
+  it('does not count an unrelated thrown class as a reject, but still as an attempt', () => {
+    const out = aggregateShadowRecords([rejected('ECONNRESET'), ...many(99)]);
+    expect(out.rejectRate).toBe(0);
+    expect(out.callsAttempted).toBe(100);
+  });
+});
+
+describe('bar 2: speaker disagreement against the same-run control', () => {
+  const withDisagreement = (units: number, control: number): ShadowRecord[] =>
+    many(100, () =>
+      rec({
+        unitsVsFullA: compared({ agreeingChars: 2000 - units }),
+        fullBVsFullA: compared({ agreeingChars: 2000 - control }),
+      }),
+    );
+
+  it('passes at the control plus 0.5 points and fails past it', () => {
+    /* control 2% (40 of 2000), units 2.5% (50 of 2000): exactly at the margin. */
+    expect(aggregateShadowRecords(withDisagreement(50, 40)).verdict).toBe('pass');
+    expect(aggregateShadowRecords(withDisagreement(51, 40)).verdict).toBe('fail');
+  });
+
+  it('measures against the control, not against zero', () => {
+    /* 2.3% against a 2% control passes; against 0 it would be 1.8 points over and fail. */
+    const out = aggregateShadowRecords(withDisagreement(46, 40));
+    expect(out.controlDisagreement).toBeCloseTo(0.02, 10);
+    expect(out.unitsDisagreement).toBeCloseTo(0.023, 10);
+    expect(out.verdict).toBe('pass');
+  });
+
+  it('leaves a record whose fullB threw out of both pools and lists it', () => {
+    const bad = rec({
+      fullB: { ok: false, errorClass: 'AnalyzerTruncatedError', sentenceCount: null },
+      fullBVsFullA: null,
+      unitsVsFullA: compared({ agreeingChars: 0 }),
+    });
+    const out = aggregateShadowRecords([bad, ...many(100)], ['bad.shadow.json']);
+    expect(out.excludedFromBar2).toEqual(['bad.shadow.json']);
+    expect(out.comparedChars).toBe(200_000);
+    expect(out.unitsDisagreement).toBeCloseTo(0.01, 10);
+    expect(out.verdict).toBe('pass');
+  });
+
+  it('leaves out a record more than 10% unlocated on either side of either comparison', () => {
+    const cases: Array<Partial<ShadowRecord>> = [
+      { unitsVsFullA: compared({ unlocatedChars: { a: 300, b: 0 } }) },
+      { unitsVsFullA: compared({ unlocatedChars: { a: 0, b: 300 } }) },
+      { fullBVsFullA: compared({ unlocatedChars: { a: 300, b: 0 } }) },
+      { fullBVsFullA: compared({ unlocatedChars: { a: 0, b: 300 } }) },
+    ];
+    for (const over of cases) {
+      const out = aggregateShadowRecords([rec(over), ...many(100)]);
+      expect(out.excludedFromBar2).toEqual(['#0']);
+      expect(out.comparedChars).toBe(200_000);
+    }
+    /* 200 of 2200 is under the line: kept. */
+    const kept = aggregateShadowRecords([
+      rec({ unitsVsFullA: compared({ unlocatedChars: { a: 200, b: 0 } }) }),
+    ]);
+    expect(kept.excludedFromBar2).toEqual([]);
+    expect(kept.unlocatedChars.units).toBe(200);
+  });
+});
+
+describe('bar 3: shift runs in accepted replies', () => {
+  const runs = [
+    { offset: 1 as const, units: [4, 5, 6] },
+    { offset: -1 as const, units: [10, 11, 12, 13] },
+    { offset: 1 as const, units: [20, 21, 22] },
+  ];
+  const shiftRun = { shifted: true, longest: 4, offset: -1 as const, atUnit: 11, runs };
+
+  it('lists every shift run, including one that is not the longest', () => {
+    const shifted = rec({ shRun: shiftRun, shRunClasses: ['shift', 'speech-only', 'shift'] });
+    const out = aggregateShadowRecords([shifted, ...many(99)], ['a.shadow.json']);
+    expect(out.shiftAccepted).toEqual([
+      { key: 'a.shadow.json', atUnit: 5, offset: 1 },
+      { key: 'a.shadow.json', atUnit: 21, offset: 1 },
+    ]);
+    expect(out.speechOnlyAccepted).toBe(1);
+    expect(out.verdict).toBe('fail');
+  });
+
+  it('counts speech-only runs and does not fail on them', () => {
+    const speechOnly = rec({ shRun: shiftRun, shRunClasses: ['speech-only', 'speech-only', 'speech-only'] });
+    const out = aggregateShadowRecords([speechOnly, ...many(99)]);
+    expect(out.speechOnlyAccepted).toBe(3);
+    expect(out.shiftAccepted).toEqual([]);
+    expect(out.verdict).toBe('pass');
+  });
+
+  it('reports the control false-flag rate from controlShRun', () => {
+    const flagged = rec({ controlShRun: { ...shiftRun, runs: [] } });
+    const out = aggregateShadowRecords([flagged, flagged, ...many(2), rec({ controlShRun: null })]);
+    expect(out.controlShRunRate).toBe(0.5);
+  });
+
+  it('sums mixed units and splits', () => {
+    const out = aggregateShadowRecords([rec({ mixedUnits: 2, splits: 1 }), rec({ mixedUnits: 3, splits: 4 })]);
+    expect(out).toMatchObject({ mixedUnits: 5, splits: 5 });
+  });
+});
+
+describe('bar 4: output-token ratio', () => {
+  it("never reads fullB's tokens", () => {
+    const heavyB = many(100, () =>
+      rec({
+        calls: {
+          units: { ...timing, usage: [report(22)] },
+          fullA: { ...timing, usage: [report(100)] },
+          fullB: { ...timing, usage: [report(100_000)] },
+        },
+      }),
+    );
+    expect(aggregateShadowRecords(heavyB).tokenRatio).toBeCloseTo(0.22, 10);
+  });
+
+  it('adds fullA for a non-accepted call, and both transport calls of a retried attempt', () => {
+    const retried = rec({
+      runnerRetry: true,
+      calls: {
+        units: { ...timing, usage: [report(30), report(30)] },
+        fullA: { ...timing, usage: [report(100)] },
+        fullB: { ...timing, usage: [report(100)] },
+      },
+    });
+    const fallback = rejected('echo-mismatch'); // units 22 + fullA 100 over fullA 100
+    const out = aggregateShadowRecords([retried, fallback]);
+    expect(out.tokenRatio).toBeCloseTo((60 + 22 + 100) / 200, 10);
+  });
+
+  it('fails the bar above 40%', () => {
+    const records = many(100, () =>
+      rec({
+        calls: {
+          units: { ...timing, usage: [report(41)] },
+          fullA: { ...timing, usage: [report(100)] },
+          fullB: { ...timing, usage: [report(100)] },
+        },
+      }),
+    );
+    expect(aggregateShadowRecords(records)).toMatchObject({ verdict: 'fail' });
+  });
+
+  const threw = rec({
+    verdict: 'AnalyzerInvalidOutputError',
+    unitsVsFullA: null,
+    calls: {
+      units: { ...timing, usage: [] },
+      fullA: { ...timing, usage: [report(100)] },
+      fullB: { ...timing, usage: [] },
+    },
+  });
+
+  it('leaves a call that threw before a transport result out of the pool and lists it', () => {
+    const out = aggregateShadowRecords([threw, ...many(100)], ['t.shadow.json']);
+    expect(out.excludedFromTokens).toEqual(['t.shadow.json']);
+    expect(out.tokenRatio).toBeCloseTo(0.22, 10);
+    expect(out.verdict).toBe('pass');
+  });
+
+  it('gives insufficient when more than 5% of attempted calls are so excluded', () => {
+    expect(aggregateShadowRecords([...many(5, () => threw), ...many(100)]).verdict).toBe('pass');
+    expect(aggregateShadowRecords([...many(6, () => threw), ...many(100)]).verdict).toBe('insufficient');
+  });
+
+  it('does not exclude a truncation that returned a transport result first', () => {
+    const truncated = rec({
+      verdict: 'AnalyzerTruncatedError',
+      unitsVsFullA: null,
+      calls: {
+        units: { ...timing, usage: [report(500)] },
+        fullA: { ...timing, usage: [report(100)] },
+        fullB: { ...timing, usage: [] },
+      },
+    });
+    const out = aggregateShadowRecords([truncated]);
+    expect(out.excludedFromTokens).toEqual([]);
+    expect(out.tokenRatio).toBeCloseTo(6, 10);
+  });
+
+  it('is null, listed, and insufficient (never pass) when a returned result lacks outputTokens', () => {
+    const noUsage = rec({
+      calls: {
+        units: { ...timing, usage: [report(undefined)] },
+        fullA: { ...timing, usage: [report(100)] },
+        fullB: { ...timing, usage: [] },
+      },
+    });
+    const out = aggregateShadowRecords([noUsage, ...many(99)], ['n.shadow.json']);
+    expect(out.tokenRatio).toBeNull();
+    expect(out.callsWithoutUsage).toEqual(['n.shadow.json']);
+    expect(out.verdict).toBe('insufficient');
+  });
+
+  it('lists a report with reasoningTokens above 0', () => {
+    const reasoning = rec({
+      calls: {
+        units: { ...timing, usage: [report(22)] },
+        fullA: { ...timing, usage: [report(100, 40)] },
+        fullB: { ...timing, usage: [] },
+      },
+    });
+    const out = aggregateShadowRecords([reasoning, rec({ calls: { ...rec().calls, units: { ...timing, usage: [report(22, 0)] } } })]);
+    expect(out.reasoningTokensSeen).toEqual(['#0']);
+  });
+});
+
+describe('minimum sample', () => {
+  it('gives insufficient at 99 attempted calls whatever the bars say, and can pass at 100', () => {
+    expect(aggregateShadowRecords(many(99, () => rec({ unitsVsFullA: compared({ comparedChars: 2100 }) }))).verdict).toBe(
+      'insufficient',
+    );
+    expect(aggregateShadowRecords(many(100)).verdict).toBe('pass');
+  });
+
+  it('gives insufficient at 199,999 compared characters, and can pass at 200,000', () => {
+    const short = many(100);
+    short[0] = rec({ unitsVsFullA: compared({ comparedChars: 1999 }) });
+    const out = aggregateShadowRecords(short);
+    expect(out.comparedChars).toBe(199_999);
+    expect(out.verdict).toBe('insufficient');
+    expect(aggregateShadowRecords(many(100)).comparedChars).toBe(200_000);
+  });
+
+  it('stays insufficient even when a bar would fail', () => {
+    expect(aggregateShadowRecords(many(10, () => rejected('shifted'))).verdict).toBe('insufficient');
+  });
+});
+
+describe('readShadowRecords', () => {
+  let dir = '';
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('reads every *.shadow.json and lists a malformed record in invalid', () => {
+    dir = mkdtempSync(join(tmpdir(), 'shadow-'));
+    writeFileSync(join(dir, 'm-stagec2-ch1.shadow.json'), JSON.stringify(rec()));
+    writeFileSync(join(dir, 'm-stagec2-ch2.shadow.json'), JSON.stringify({ unitCount: 3 }));
+    writeFileSync(join(dir, 'm-stagec2-ch3.shadow.json'), '{ not json');
+    writeFileSync(join(dir, 'm-stage2-ch1.json'), JSON.stringify(rec()));
+    const out = readShadowRecords(dir);
+    expect(out.records).toHaveLength(1);
+    expect(out.files).toEqual(['m-stagec2-ch1.shadow.json']);
+    expect(out.invalid).toEqual(['m-stagec2-ch2.shadow.json', 'm-stagec2-ch3.shadow.json']);
+  });
+});
