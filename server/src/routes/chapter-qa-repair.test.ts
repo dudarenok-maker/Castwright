@@ -84,6 +84,13 @@ vi.mock('./take-commit.js', async (importOriginal) => {
   return { ...real, commitRenderedTake: vi.fn(real.commitRenderedTake) };
 });
 
+/* #5593 — spy-wrap the decode so one test can hand the route a short base; every
+   other test still decodes for real. */
+vi.mock('../tts/mp3.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../tts/mp3.js')>();
+  return { ...real, decodeAudioToPcm: vi.fn(real.decodeAudioToPcm) };
+});
+
 /* Only exercised by the "acoustic-only rejection" describe block below (which
    turns on qa.speaker.autoRepair via SEG_SPK_AUTO_REPAIR for its own tests) —
    returns a vector orthogonal to that block's centroid fixture, so its
@@ -627,6 +634,38 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (fs-51 verdict persi
     it('a plain error keeps its own message behind the Audio-QA repair failed prefix', async () => {
       expect(await failPrepareWith(new Error('encoder exploded'))).toBe('Audio-QA repair failed: encoder exploded');
     });
+  });
+
+  it('#5593 — a decoded base shorter than its segments fails before any re-record and leaves the take byte-identical', async () => {
+    synthesiseChapterMock.mockReset();
+    synthesiseChapterMock.mockImplementation(async () => ({ pcm: tone(0.5, 12000), sampleRate: SR }));
+    const mp3 = await import('../tts/mp3.js');
+    const { bookId: id, chapterSlug } = await scaffoldVerdictBook('Short Decode Story');
+    const thisAudioRoot = audioDirFn(join(workspaceRoot, 'books', 'Verdict Author', 'Standalones', 'Short Decode Story'));
+    const audioPath = join(thisAudioRoot, `${chapterSlug}.mp3`);
+    const segPath = join(thisAudioRoot, `${chapterSlug}.segments.json`);
+    const segFile = JSON.parse(readFileSync(segPath, 'utf8'));
+    /* Already identified, so the base read has no legacy id to stamp. */
+    segFile.takeId = (await import('../workspace/chapter-take.js')).mintTakeId();
+    segFile.durationSec = 227;
+    segFile.segments[0].endSec = 100;
+    segFile.segments[1] = { ...segFile.segments[1], startSec: 100, endSec: 227 };
+    writeFileSync(segPath, JSON.stringify(segFile));
+    const audioBefore = readFileSync(audioPath);
+    const segBefore = readFileSync(segPath);
+    vi.mocked(mp3.decodeAudioToPcm).mockResolvedValueOnce(tone(3, 12000));
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
+      .send({ dryRun: false, modelKey: 'kokoro-v1' });
+
+    const events = parseSse(res.text);
+    const failed = events.find((e) => e.type === 'chapter_failed');
+    expect(failed, `expected chapter_failed, got ${res.text}`).toBeTruthy();
+    expect(failed!.errorReason).toContain('Generate the chapter again');
+    expect(synthesiseChapterMock).not.toHaveBeenCalled();
+    expect(readFileSync(audioPath).equals(audioBefore)).toBe(true);
+    expect(readFileSync(segPath).equals(segBefore)).toBe(true);
   });
 
   it('a failed repair (never becomes acceptable) still marks the segment suspect:true, not undefined', async () => {
