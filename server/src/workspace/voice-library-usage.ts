@@ -47,8 +47,8 @@ interface CastJson {
    (see scan-blind.ts). A read-only scan refuses on ANY move that began during
    the walk. A caller that takes each book's book-op inside the walk passes its
    `track` instead (#5426): a rename queued behind one book's step is expected
-   there, so the walk refuses only when a move hid a confirmed book it never
-   handled (move-relist.ts). */
+   there, so the walk refuses only when a move hid a confirmed book with
+   characters that it never handled (move-relist.ts). */
 async function* walkConfirmedCasts(track?: WalkTrack): AsyncGenerator<{
   bookDir: string;
   state: BookStateJson;
@@ -69,7 +69,12 @@ async function* walkConfirmedCasts(track?: WalkTrack): AsyncGenerator<{
       }
     }
   }
-  if (track) await refuseIfMoveHidAnyBook(startEpoch, track, () => true);
+  if (track)
+    await refuseIfMoveHidAnyBook(
+      startEpoch,
+      track,
+      async (_state, bookDir) => ((await readJson<CastJson>(castJsonPath(bookDir)))?.characters?.length ?? 0) > 0,
+    );
   else finishMoveGuard();
 }
 
