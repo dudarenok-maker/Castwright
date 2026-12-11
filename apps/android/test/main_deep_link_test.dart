@@ -215,7 +215,36 @@ void main() {
     expect(_fieldText(tester, 'field-code'), 'K7QF3M2P');
   });
 
-  testWidgets('a duplicate of the cold-start link does not stack a screen',
+  testWidgets('the same link re-delivered mid-flight is de-duped',
+      (tester) async {
+    final ca = Completer<String>();
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    await tester.pumpWidget(AudiobookCompanionApp(
+        store: _NoopStore(),
+        service: PairingService(fetchCa: (_) => ca.future),
+        deepLinks: links.stream));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Pair a device'));
+    await tester.pumpAndSettle();
+    links.add(Uri.parse(_linkA));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pair'));
+    await tester.pump();
+
+    // getInitialLink then uriLinkStream can both surface one launch URI. Without
+    // the de-dupe the repeat is held, then applied on failure, wiping A's error.
+    links.add(Uri.parse(_linkA));
+    await tester.pump();
+    ca.completeError(Exception('connect timed out to 192.168.1.5'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('pair-error')), findsOneWidget);
+    expect(find.byType(PairingScreen, skipOffstage: false), findsOneWidget);
+  });
+
+  testWidgets('a later Pair a device opens an empty, editable form',
       (tester) async {
     final links = StreamController<Uri>();
     addTearDown(links.close);
@@ -223,16 +252,48 @@ void main() {
         store: _NoopStore(), service: PairingService(), deepLinks: links.stream));
     await tester.pumpAndSettle();
 
-    // getInitialLink then uriLinkStream can both surface one launch URI.
-    links.add(Uri.parse(_linkA));
-    links.add(Uri.parse(_linkA));
+    await tester.tap(find.text('Pair a device'));
+    await tester.pumpAndSettle();
+    links.add(Uri.parse(_linkA)); // delivered INTO the open screen
+    await tester.pumpAndSettle();
+    tester.state<NavigatorState>(find.byType(Navigator)).pop(); // user backs out
     await tester.pumpAndSettle();
 
-    expect(find.byType(PairingScreen, skipOffstage: false), findsOneWidget);
-    expect(_fieldText(tester, 'field-host'), '192.168.1.5:8443');
+    await tester.tap(find.text('Pair a device'));
+    await tester.pumpAndSettle();
+
+    expect(_fieldText(tester, 'field-host'), '');
+    expect(_fieldText(tester, 'field-code'), '');
+    expect(find.byKey(const Key('pair-host-banner')), findsNothing);
+    expect(
+        tester.widget<TextField>(find.byKey(const Key('field-host'))).readOnly,
+        isFalse);
   });
 
-  testWidgets('Scan QR after a link keeps the banner on the scanned host',
+  testWidgets('a scan with no link leaves the host editable and no banner',
+      (tester) async {
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    await tester.pumpWidget(AudiobookCompanionApp(
+        store: _NoopStore(), service: PairingService(), deepLinks: links.stream));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Pair a device'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('scan-qr')));
+    tester.state<NavigatorState>(find.byType(Navigator)).pop(const PairingQr(
+        hostPort: '172.27.80.1:8443', code: 'ZZZZZZZZ', fpTag: '1CR5AYMZRKMGWCTR'));
+    await tester.pumpAndSettle();
+
+    expect(_fieldText(tester, 'field-host'), '172.27.80.1:8443');
+    expect(_fieldText(tester, 'field-code'), 'ZZZZZZZZ');
+    expect(find.byKey(const Key('pair-host-banner')), findsNothing);
+    expect(
+        tester.widget<TextField>(find.byKey(const Key('field-host'))).readOnly,
+        isFalse);
+  });
+
+  testWidgets('a scan after a link replaces it: no banner, host editable',
       (tester) async {
     final links = StreamController<Uri>();
     addTearDown(links.close);
@@ -251,9 +312,37 @@ void main() {
         hostPort: '192.168.1.9:8443', code: 'ZZZZZZZZ', fpTag: '1CR5AYMZRKMGWCTR'));
     await tester.pumpAndSettle();
 
+    // The in-app scanner is the trusted path: the link's lock does not outlive it.
     expect(_fieldText(tester, 'field-host'), '192.168.1.9:8443');
-    expect(find.textContaining('Pairing with 192.168.1.9:8443'), findsOneWidget);
+    expect(find.byKey(const Key('pair-host-banner')), findsNothing);
     expect(find.textContaining('192.168.1.5'), findsNothing);
+    expect(
+        tester.widget<TextField>(find.byKey(const Key('field-host'))).readOnly,
+        isFalse);
+  });
+
+  testWidgets('backing out mid-flight, then a failed pair, throws nothing',
+      (tester) async {
+    final ca = Completer<String>();
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    await tester.pumpWidget(AudiobookCompanionApp(
+        store: _NoopStore(),
+        service: PairingService(fetchCa: (_) => ca.future),
+        deepLinks: links.stream));
+    await tester.pumpAndSettle();
+
+    links.add(Uri.parse(_linkA));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pair'));
+    await tester.pump();
+    tester.state<NavigatorState>(find.byType(Navigator)).pop(); // system back
+    await tester.pumpAndSettle();
+
+    ca.completeError(Exception('connect timed out to 192.168.1.5'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a link clears an error left on the pairing screen',

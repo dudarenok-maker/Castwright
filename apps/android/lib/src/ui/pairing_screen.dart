@@ -102,9 +102,9 @@ class _PairingScreenState extends State<PairingScreen> {
       paired = true;
       if (mounted) Navigator.of(context).pop(stamped);
     } on PairingException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } on FormatException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } finally {
       final held = _heldQr;
       _heldQr = null;
@@ -124,8 +124,12 @@ class _PairingScreenState extends State<PairingScreen> {
       MaterialPageRoute(builder: (_) => const QrScanScreen()),
     );
     if (qr != null && mounted) {
-      // Via _applyLink so the banner and read-only host follow the scanned QR.
-      setState(() => _applyLink(qr));
+      // The in-app scanner is the trusted path: fill the fields, but drop the
+      // deep-link banner and read-only host so a wrong host stays correctable.
+      setState(() {
+        _applyLink(qr);
+        _linkQr = null;
+      });
     }
   }
 

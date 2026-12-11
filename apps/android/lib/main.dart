@@ -219,7 +219,8 @@ class _HomePageState extends State<HomePage> {
 
   void _handleDeepLink(Uri uri) {
     // uriLinkStream can also surface the cold-start link getInitialLink already
-    // yielded — de-dupe so we never stack two pairing screens for one launch URI.
+    // yielded — de-dupe so the repeat does not refill (and clear the error of)
+    // the screen that URI already opened. _pairingOpen is what stops stacking.
     if (uri == _lastHandledLink) return;
     final PairingQr qr;
     try {
