@@ -3,7 +3,7 @@
    chapter-label logic is identical between them. */
 
 import { decodeHTMLStrict } from 'entities';
-import { tagHtmlEmphasis } from './audio-tags.js';
+import { APOS, tagHtmlEmphasis } from './audio-tags.js';
 import { nonEnglishHeadingLexicon } from '../tts/language-registry.js';
 
 /* Decode numeric character references — both hex (`&#x27;`) and decimal
@@ -76,16 +76,20 @@ export function decodeNamedEntities(s: string): string {
 
 /* #5512 — an empty (or whitespace-only) block element between a decorative
    first letter and the rest of its word. Matches only that shape: the lookbehind
-   wants a single letter (not preceded by another letter, inline tags allowed
-   around it) and the lookahead a letter, or an apostrophe and a letter (`R’hllor`),
-   again past any inline tags. The opener must not be self-closed (`<div/>` has no
-   closer of its own, `[^>]*` alone would swallow the parent's). */
+   wants a single letter that is the first letter of its inline run (only
+   whitespace, punctuation and inline tags before it, back to a block tag or the
+   start, so a one-letter WORD such as `Part I` or `a` is not a drop cap) and the
+   lookahead a letter, or an apostrophe (literal or entity, `APOS`) and a letter
+   (`R’hllor`), again past any inline tags. The opener must not be self-closed
+   (`<div/>` has no closer of its own, `[^>]*` alone would swallow the parent's). */
 const BLOCK_TAGS = 'div|li|blockquote|h[1-6]|dd|dt|section|article';
 const INLINE_TAG = `<\\/?(?!(?:${BLOCK_TAGS}|p|br|hr|ul|ol|table|tr|td|th|body)\\b)[a-z][^>]*>`;
+/* `APOS` plus the hex spelling of U+0027 it does not list (the book may use any). */
+const SPACER_APOS = `(?:${APOS}|&#x0*27;)`;
 const IN_WORD_SPACER_RE = new RegExp(
-  `(?=<(?:${BLOCK_TAGS})\\b)(?<=(?<!\\p{L}(?:${INLINE_TAG})*)\\p{L}(?:${INLINE_TAG})*)` +
+  `(?=<(?:${BLOCK_TAGS})\\b)(?<=(?<!\\p{L}(?:\\s|${INLINE_TAG}|[^<>\\p{L}\\s])*)\\p{L}(?:${INLINE_TAG})*)` +
     `<(${BLOCK_TAGS})\\b[^>]*(?<!\\/)>\\s*<\\/\\1\\s*>` +
-    `(?=(?:${INLINE_TAG})*['\u2019]?\\p{L})`,
+    `(?=(?:${INLINE_TAG})*${SPACER_APOS}?\\p{L})`,
   'giu',
 );
 
@@ -103,8 +107,9 @@ const IN_WORD_SPACER_RE = new RegExp(
    of every newline, so nested blocks collapse to single paragraph breaks with
    no empty or indented paragraphs. Opening tags still add no break. From
    version 3 an empty (or whitespace-only) block element is deleted first ONLY
-   where it sits inside a word (a one-letter run before it, a letter or an
-   apostrophe and a letter after it, inline tags allowed in between), so a
+   where it sits inside a word (a lone first letter of its run before it, a letter
+   or an apostrophe, literal or entity such as `&#x2019;`, and a letter after it,
+   inline tags allowed in between), so a
    spacer between a decorative first letter and the rest of its word no longer
    splits the word into its own paragraph (#5512). Any other empty block keeps
    its closer's paragraph break: it can be the only thing separating two

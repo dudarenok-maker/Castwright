@@ -393,6 +393,71 @@ describe('stripHtml — empty spacer blocks stay inside a word at extractor v3 (
     expect(stripHtml(html, 3)).toBe(expected);
   });
 
+  /* A one-letter WORD is not a drop cap: the letter must be the first letter of
+     its inline run. The literals are main's version-3 output. Mutation: lookbehind
+     back to `(?<!\p{L}(?:INLINE)*)` and each of these glues. */
+  it.each([
+    ['roman numeral after a word', '<p>Part I<div class="sp"></div>Chapter One</p>', 'Part I\n\nChapter One'],
+    [
+      'letter heading',
+      '<div class="h">Book V<div class="sp"></div>The Return</div>',
+      'Book V\n\nThe Return',
+    ],
+    [
+      'figure label',
+      '<figure><figcaption>Figure A</figcaption></figure><div class="sp"></div>Next paragraph.',
+      'Figure A\n\nNext paragraph.',
+    ],
+    ['article "a"', '<p>It was a<div class="pb"></div>dark night.</p>', 'It was a\n\ndark night.'],
+    [
+      'Cyrillic one-letter word',
+      '<p>где был и я<div class="sp"></div>Ушёл домой.</p>',
+      'где был и я\n\nУшёл домой.',
+    ],
+  ])('keeps the break after a one-letter word at version 3: %s', (_label, html, expected) => {
+    expect(stripHtml(html, 3)).toBe(expected);
+  });
+
+  /* Mutation: drop the `(?<!\/)` guard and `[^>]*` swallows the self-close, so the
+     parent's `</div>` is taken as the spacer's closer and the word glues. */
+  it('does not treat a self-closed opener as the spacer', () => {
+    expect(stripHtml('<div>T<div class="pb"/></div>he rain.', 3)).toBe('T\n\nhe rain.');
+  });
+
+  /* Mutation: empty INLINE_TAG's exclusion list and `ul`/`li`/`br` count as
+     inline tags, so the lone letter reaches across them. */
+  it('does not reach across list or line-break tags', () => {
+    expect(
+      stripHtml(
+        '<ul><li><a href="#a">Part I</a><ul><li class="calibre5"></li><li><a href="#b">Chapter One</a></li></ul></li></ul>',
+        3,
+      ),
+    ).toBe('Part I\n\nChapter One');
+    expect(stripHtml('<p><span>T</span><div class="s"></div><br/>he rain.</p>', 3)).toBe(
+      'T\n\nhe rain.',
+    );
+  });
+
+  /* Mutation: drop the trailing letter lookahead and a drop cap glues to
+     opening punctuation. */
+  it('needs a letter after the spacer', () => {
+    expect(
+      stripHtml('<p><span class="dc">I</span><div class="s"></div>“Run!” she said.</p>', 3),
+    ).toBe('I\n\n“Run!” she said.');
+  });
+
+  it('joins a letter and an entity-spelled apostrophe remainder (real Dance markup)', () => {
+    expect(
+      stripHtml(
+        '<p><span><font size="7">R</font></span><div height="0em"></div>&#x2019;hllor,&#x201D; sang Melisandre.</p>',
+        3,
+      ),
+    ).toBe('R’hllor,” sang Melisandre.');
+    for (const apos of ['&#8217;', '&rsquo;', '&#39;', '&#x27;', '&apos;', '&#X2019;']) {
+      expect(stripHtml(`<p>R<div class="s"></div>${apos}hllor.</p>`, 3)).toMatch(/^R.hllor\.$/u);
+    }
+  });
+
   it('joins a letter and an apostrophe-led remainder', () => {
     expect(stripHtml('<p><span class="c">R</span><div class="s"></div>’hllor is a god.</p>', 3)).toBe(
       'R’hllor is a god.',
