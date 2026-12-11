@@ -1156,7 +1156,7 @@ function invalidOutputRemediation(
 export function classifyAnalysisFailure(
   err: unknown,
   modelLabel: string,
-  ctx?: { chapter?: { id: number; title?: string } },
+  ctx?: { chapter?: { id: number; title?: string }; phase?: 0 | 1 },
 ): AnalysisFailure {
   /* #2260 FINAL ROUND (B2) — FIRST, ahead of every other branch, because a
      lock-acquisition timeout is the one class here whose own message must never
@@ -1238,10 +1238,13 @@ export function classifyAnalysisFailure(
     );
   }
   if (err instanceof AnalyzerTruncatedError) {
+    /* The cast pass (phase 0) chunks by STAGE1_CHUNK_CHAR_BUDGET; attribution (phase 1, and any caller that
+       names no phase) by STAGE2_CHUNK_CHAR_BUDGET. */
+    const budget = ctx?.phase === 0 ? 'STAGE1_CHUNK_CHAR_BUDGET' : 'STAGE2_CHUNK_CHAR_BUDGET';
     return withCopy(
       'analyzer-truncated',
-      `${modelLabel} truncated the response (${err.reason}) — a chapter section is too large for one attribution call. Lower STAGE2_CHUNK_CHAR_BUDGET and retry.${
-        err.servedByFallback ? ' The fallback target served this request; a smaller target model may need a smaller STAGE2_CHUNK_CHAR_BUDGET.' : ''
+      `${modelLabel} truncated the response (${err.reason}) — a chapter section is too large for one attribution call. Lower ${budget} and retry.${
+        err.servedByFallback ? ` The fallback target served this request; a smaller target model may need a smaller ${budget}.` : ''
       }`,
       `engine=${err.engine} reason=${err.reason} bytes=${err.receivedBytes}${
         err.outputTokens ? ` tokens=${err.outputTokens}` : ''

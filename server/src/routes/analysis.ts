@@ -7258,7 +7258,7 @@ async function runMainAnalyzerJobBody(
           /* #4718 — log the classified (redacted, unwrapped) message, not the
              raw one: a Gemini error the SDK wrapped in a second envelope would
              print as doubly-escaped JSON here. */
-          const classified = classifyAnalysisFailure(chErr, analyzerLabel(chErr));
+          const classified = classifyAnalysisFailure(chErr, analyzerLabel(chErr), { phase: 0 });
           log(
             0,
             `❌ Chapter ${i + 1}/${totalCastChapters} cast FAILED — ${ch.title}: ${classified.userMessage}`,
@@ -8527,6 +8527,7 @@ async function runMainAnalyzerJobBody(
           setPendingAttribution(cache, failedId, true);
         }
         const classified = classifyAnalysisFailure(e, phase1AnalyzerLabel(e), {
+          phase: 1,
           chapter: { id: failedId, title: recordRef.chapterHints[i].title },
         });
         const attributionRecord = recordFailedChapter(cache, failedId, classified, 'attribution');
@@ -9481,6 +9482,7 @@ async function runMainAnalyzerJobBody(
       fixes,
     } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel(e), phase1TerminalLabel?.(e)), {
       chapter: terminalFailureChapter(job, e),
+      phase: job.failingPhase,
     });
     /* #3084 F7 — `fixes` travels on the SSE `error` event ONLY. `endJob`'s
        #3004 last-outcome record deliberately stays code+message (nothing on the
@@ -10486,7 +10488,7 @@ async function runSubsetAnalyzerJobBody(
         if (noteReasoningOverflow(job, structureBudget, chErr, { id: ch.id, title: ch.title }, 0)) throw chErr;
         chapterCast[ch.id] = [];
         cache.chapterCast = chapterCast;
-        const classified = classifyAnalysisFailure(chErr, analyzerLabel(chErr));
+        const classified = classifyAnalysisFailure(chErr, analyzerLabel(chErr), { phase: 0 });
         const castRecord = recordFailedChapter(cache, ch.id, classified, 'cast');
         await patchCacheInFailureCatch(manuscriptId, { fields: cacheFields(cache, SUBSET_PHASE0_FIELDS) }, ch.id);
         /* #4718 — the classified message, as in the main route's catch. */
@@ -10862,6 +10864,7 @@ async function runSubsetAnalyzerJobBody(
              it must not choose the model a later terminal failure names. */
           if (!(err instanceof UngroundedAttributionError)) job.failingPhase ??= 1;
           const classified = classifyAnalysisFailure(err, phase1AnalyzerLabel(err), {
+            phase: 1,
             chapter: { id: ch.id, title: ch.title },
           });
           const attributionRecord = recordFailedChapter(cache, ch.id, classified, 'attribution');
@@ -11686,6 +11689,7 @@ async function runSubsetAnalyzerJobBody(
       fixes,
     } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel(e), phase1TerminalLabel?.(e)), {
       chapter: terminalFailureChapter(job, e),
+      phase: job.failingPhase,
     });
     console.error('[analysis-subset] failed', {
       manuscriptId,

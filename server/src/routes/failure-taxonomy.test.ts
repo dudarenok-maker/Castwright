@@ -532,6 +532,19 @@ describe('classifyAnalysisFailure (run-level, ports describeError verbatim — s
     expect(r.userMessage).toContain('smaller STAGE2_CHUNK_CHAR_BUDGET');
     expect(r.detail).toContain('engine=ollama');
   });
+  it('#5626 — a phase-0 truncation names STAGE1_CHUNK_CHAR_BUDGET, not the stage-2 budget', () => {
+    const err = new AnalyzerTruncatedError('ollama', 'length', 10);
+    err.servedByFallback = true;
+    const r = classifyAnalysisFailure(err, 'Ollama (qwen3.5:4b)', { phase: 0 });
+    expect(r.userMessage).toContain('Lower STAGE1_CHUNK_CHAR_BUDGET and retry.');
+    expect(r.userMessage).toContain('smaller STAGE1_CHUNK_CHAR_BUDGET');
+    expect(r.userMessage).not.toContain('STAGE2_CHUNK_CHAR_BUDGET');
+  });
+  it('a phase-1 truncation keeps naming STAGE2_CHUNK_CHAR_BUDGET', () => {
+    const r = classifyAnalysisFailure(new AnalyzerTruncatedError('ollama', 'length', 10), 'Ollama (qwen3.5:4b)', { phase: 1 });
+    expect(r.userMessage).toContain('Lower STAGE2_CHUNK_CHAR_BUDGET and retry.');
+    expect(r.userMessage).not.toContain('STAGE1_CHUNK_CHAR_BUDGET');
+  });
   it('#5626 — a truncation by the primary does not mention a fallback target', () => {
     const r = classifyAnalysisFailure(new AnalyzerTruncatedError('ollama', 'length', 10), 'Ollama (qwen3.5:4b)');
     expect(r.userMessage).not.toContain('fallback');
