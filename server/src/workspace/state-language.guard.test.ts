@@ -269,8 +269,8 @@ function countRawStateWrites(
    write site; the re-list then moved out to workspace/move-relist.ts (shared with
    the DELETE walk, #5426 review pass 3), taking routes/voices.ts 5 -> 4 and
    joining move-relist.ts with 1 -- the same read, not a write site. #5552 then added a
-   second, plain (lock-free, read-only) `stateJsonPath` site in move-relist.ts (the
-   duplicate-bookId holder count). Asserted BOTH
+   second `stateJsonPath` site in move-relist.ts (the duplicate-bookId holder count:
+   a lock-free, write-free recovering read). Asserted BOTH
    ways; aliasing one file's import reddens that exact file (M5). */
 const G3_STATE_SITES: Record<string, number> = {
   'audio/render-integrity/aggregate.ts': 1,

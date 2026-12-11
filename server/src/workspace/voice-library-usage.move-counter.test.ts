@@ -15,6 +15,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { STATE_BACKUP_KEEP } from './state-migrate.js';
 
 interface Hook {
   path: string;
@@ -225,17 +226,21 @@ describe('DELETE clearing: duplicate-bookId twins (#3714)', () => {
     expect(usesVoice(at(t.a0, 'S', 'T'))).toBe(true);
   });
 
-  /* P4 with T2's state.json recoverable from `.bak.1`: the walk, the resolver and the move all see
-     T2 as a twin, so the holder count must not read it as "no book" (#5552 pass 1). */
-  it.each([
-    ['corrupt main', (sp: string) => writeFileSync(sp, '{ not json')],
-    ['missing main (stranded book)', (sp: string) => rmSync(sp)],
-  ])('P4c. twin T2 recoverable from .bak.1 (%s): the count is uncertain, so any epoch rise refuses', async (_n, break_) => {
+  /* P4 with T2's state.json recoverable from a backup slot (`.bak.1` to `.bak.STATE_BACKUP_KEEP`, every
+     slot the recovering readers use): the walk, the resolver and the move all see T2 as a twin, so the
+     holder count must read it the same way and not as "no book" (#5552 passes 1-2). */
+  const SLOTS = Array.from({ length: STATE_BACKUP_KEEP }, (_, i) => i + 1);
+  it.each(
+    SLOTS.flatMap((slot) => [
+      [slot, 'corrupt main', (sp: string) => writeFileSync(sp, '{ not json')] as const,
+      [slot, 'missing main (stranded book)', (sp: string) => rmSync(sp)] as const,
+    ]),
+  )('P4c. twin T2 recoverable from .bak.%i (%s): counted as a holder, so any epoch rise refuses', async (slot, _n, break_) => {
     const t = threeBooks(false, false);
     const t1 = seed(t.a0, 'S', 'T', 'dup-twin', true, true);
     const t2 = seed(t.a2, 'S', 'T', 'dup-twin', true, true);
     const sp = paths.stateJsonPath(t2);
-    writeFileSync(sp + '.bak.1', readFileSync(sp, 'utf8'));
+    writeFileSync(`${sp}.bak.${slot}`, readFileSync(sp, 'utf8'));
     break_(sp);
     onRead(t.b(t.a1), 1, async () => {
       rmSync(t1, { recursive: true, force: true });
@@ -245,6 +250,17 @@ describe('DELETE clearing: duplicate-bookId twins (#3714)', () => {
     await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
     expect(fired()).toBe(true);
     expect(usesVoice(at(t.a0, 'S', 'T'))).toBe(true);
+  });
+
+  it('P4e. an unrelated book with a corrupt but recoverable main is counted, not uncertain: an unrelated move does not refuse', async () => {
+    const t = threeBooks(true, true);
+    const sp = paths.stateJsonPath(t.b(t.a2));
+    writeFileSync(`${sp}.bak.1`, readFileSync(sp, 'utf8'));
+    writeFileSync(sp, '{ not json');
+    onRead(t.b(t.a1), 1, moveBook(t.id(t.a0), t.b(t.a0), [t.a0, 'S', 'B-renamed']));
+
+    await expect(usage.clearLibraryVoiceReferences(UUID)).resolves.toBeUndefined();
+    expect(fired()).toBe(true);
   });
 
   it('P4d. a folder with no state.json and no backup is not an uncertain count: an unrelated move does not refuse', async () => {

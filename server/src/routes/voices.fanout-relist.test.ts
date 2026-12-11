@@ -27,6 +27,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { STATE_BACKUP_KEEP } from '../workspace/state-migrate.js';
 
 interface Hook {
   path: string;
@@ -251,18 +252,22 @@ describe('forEachMatchingCastCharacter re-list: a confirmed, in-scope book no st
     expect(wasWritten(at(a0, 'S', 'T'))).toBe(false); // what a resolve would have hidden
   });
 
-  /* P4 with T2's state.json recoverable from `.bak.1`: the holder count must not read it as "no book". */
-  it.each([
-    ['corrupt main', (sp: string) => writeFileSync(sp, '{ not json')],
-    ['missing main (stranded book)', (sp: string) => rmSync(sp)],
-  ])('P4c. twin T2 recoverable from .bak.1 (%s): the count is uncertain, so any epoch rise refuses (#5552)', async (_n, break_) => {
+  /* P4 with T2's state.json recoverable from a backup slot (`.bak.1` to `.bak.STATE_BACKUP_KEEP`, every
+     slot the recovering readers use): the holder count must read it as a twin, not as "no book". */
+  const SLOTS = Array.from({ length: STATE_BACKUP_KEEP }, (_, i) => i + 1);
+  it.each(
+    SLOTS.flatMap((slot) => [
+      [slot, 'corrupt main', (sp: string) => writeFileSync(sp, '{ not json')] as const,
+      [slot, 'missing main (stranded book)', (sp: string) => rmSync(sp)] as const,
+    ]),
+  )('P4c. twin T2 recoverable from .bak.%i (%s): counted as a holder, so any epoch rise refuses (#5552)', async (slot, _n, break_) => {
     const id = 'dup__twin';
     for (const a of ['Au1', 'Au2', 'Au3']) seed(a, 'S', 'P', `${a}__p`.toLowerCase(), false);
     const [a0, a1, a2] = listed(paths.BOOKS_ROOT);
     const t1 = seed(a0, 'S', 'T', id, true);
     const t2 = seed(a2, 'S', 'T', id, true);
     const sp = paths.stateJsonPath(t2);
-    writeFileSync(sp + '.bak.1', readFileSync(sp, 'utf8'));
+    writeFileSync(`${sp}.bak.${slot}`, readFileSync(sp, 'utf8'));
     break_(sp);
     onReadOf(at(a1, 'S', 'P'), 1, async () => {
       rmSync(t1, { recursive: true, force: true });
@@ -281,6 +286,18 @@ describe('forEachMatchingCastCharacter re-list: a mid-walk move that hid no book
   it('5. a book written by its step and moved on afterwards is skipped by its bookId', async () => {
     /* X is walked (second author) and written; the move comes while the third author is read. */
     const { a0, x, k2 } = threeAuthors(1);
+    onReadOf(k2, 1, moveBook('x-book', x, [a0, 'S', 'X']));
+
+    await expect(voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never)).resolves.toBe(1);
+    expect(fired()).toBe(true);
+    expect(wasWritten(at(a0, 'S', 'X'))).toBe(true);
+  });
+
+  it('5b. an unrelated book with a corrupt but recoverable main is counted, not uncertain: the move does not refuse (#5552)', async () => {
+    const { a0, x, k2 } = threeAuthors(1);
+    const sp = paths.stateJsonPath(k2);
+    writeFileSync(`${sp}.bak.1`, readFileSync(sp, 'utf8'));
+    writeFileSync(sp, '{ not json');
     onReadOf(k2, 1, moveBook('x-book', x, [a0, 'S', 'X']));
 
     await expect(voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never)).resolves.toBe(1);

@@ -32,13 +32,12 @@
    Imports only leaf modules (paths, the move counters, the state reader and the
    scan-blind helpers), so both walkers can depend on it without a cycle. */
 
-import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { BOOKS_ROOT, stateJsonPath } from './paths.js';
 import { bookMoveState, isKnownDuplicateBookId } from './book-op-lock.js';
-import { readJson } from './state-io.js';
-import { readStateJsonWithRecovery } from './state-migrate.js';
+import { readJsonWithRecovery } from './state-io.js';
+import { readStateJsonWithRecovery, STATE_RECOVERY_READ } from './state-migrate.js';
 import { assertBookDirStillThere, listDirsStrict, ScanBlindError } from './scan-blind.js';
 import type { BookStateJson } from './scan.js';
 
@@ -49,9 +48,8 @@ export interface WalkTrack {
   duplicated: Set<string>;
   /* A step ran for an id in `duplicated`. */
   touchedDuplicate: boolean;
-  /* The holder count could not rule out a twin (#5552): a state.json it could not read, or
-     an absent one with a `.bak.1` the recovering readers would restore. Refuses like
-     `touchedDuplicate`. */
+  /* The holder count could not rule out a twin (#5552): a state.json it could not resolve
+     (a read that threw, or every backup slot corrupt). Refuses like `touchedDuplicate`. */
   countUncertain: boolean;
 }
 
@@ -88,18 +86,20 @@ async function countBookIdHolders(): Promise<{ holders: Map<string, number>; unc
   for (const authorName of await listDirsStrictAsync(BOOKS_ROOT)) {
     for (const seriesName of await listDirsStrictAsync(join(BOOKS_ROOT, authorName))) {
       for (const titleName of await listDirsStrictAsync(join(BOOKS_ROOT, authorName, seriesName))) {
-        /* Plain readJson, not readStateJsonWithRecovery: lock-free, writes nothing. A state it
-           cannot read, or an absent one beside a `.bak.1` the recovering readers (the walk, the
-           resolver, the move) would restore, is a book this count cannot see: it marks the
-           count uncertain instead, which refuses like a touched duplicate. */
+        /* The recovering read the walk, the resolver and the move use, so a twin they would restore
+           from any backup slot counts as a holder here too. It only reads (state-io.ts's
+           readJsonWithRecovery waits on markers and logs; it never writes), and takes STATE_RECOVERY_READ
+           rather than going through readStateJsonWithRecovery, whose calls the tests time as the walk's.
+           A state it cannot resolve at all (a read that throws, every slot corrupt) is a book this
+           count cannot see: it marks the count uncertain, which refuses like a touched duplicate. */
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
+        const path = stateJsonPath(bookDir);
         let state: BookStateJson | null = null;
         try {
-          state = await readJson<BookStateJson>(stateJsonPath(bookDir));
+          state = await readJsonWithRecovery<BookStateJson>(path, STATE_RECOVERY_READ);
         } catch {
           uncertain = true;
         }
-        if (!state && existsSync(`${stateJsonPath(bookDir)}.bak.1`)) uncertain = true;
         if (state?.bookId) holders.set(state.bookId, (holders.get(state.bookId) ?? 0) + 1);
       }
     }
@@ -115,8 +115,9 @@ async function countBookIdHolders(): Promise<{ holders: Map<string, number>; unc
    epoch rise alone is not enough, since a move that began during an earlier attempt can
    land its rename during this one (the counter's contract is epoch AND `inFlight` 0 at
    both ends). Each attempt therefore first waits (bounded) for moves in flight to land;
-   that wait throws when one does not. A folder whose state the count cannot read plainly
-   (corrupt, or absent beside a `.bak.1`) sets `track.countUncertain`. Lock-free reads only. */
+   that wait throws when one does not. A folder whose state the count cannot resolve with the
+   recovering read (it throws, or every backup slot is corrupt) sets `track.countUncertain`.
+   Lock-free, write-free reads only. */
 export async function markDuplicateBookIds(track: WalkTrack): Promise<void> {
   for (let attempt = 0; attempt < 2; attempt++) {
     await waitForMovesToSettle();

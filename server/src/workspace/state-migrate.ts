@@ -181,10 +181,13 @@ export async function updateStateJsonLocked(
  *  reads via `readJson` are still valid for callers that prefer the
  *  fast-fail diagnostic. */
 export async function readStateJsonWithRecovery(path: string): Promise<BookStateJson | null> {
-  /* `recoverMissing`: nothing deletes state.json on purpose, so an absent main
-     with a backup beside it is a stranded book, not a new one. */
-  return readJsonWithRecovery<BookStateJson>(path, {
-    keep: STATE_BACKUP_KEEP,
-    recoverMissing: true,
-  });
+  return readJsonWithRecovery<BookStateJson>(path, STATE_RECOVERY_READ);
 }
+
+/** The options of that read, shared with the one reader that must not go through
+ *  `readStateJsonWithRecovery` itself (move-relist.ts's duplicate-bookId count,
+ *  #5552: tests observe the walk's own reads on it) yet must agree with it on
+ *  which backup slots hold a book. `recoverMissing`: nothing deletes state.json
+ *  on purpose, so an absent main with a backup beside it is a stranded book, not
+ *  a new one. */
+export const STATE_RECOVERY_READ = { keep: STATE_BACKUP_KEEP, recoverMissing: true } as const;

@@ -46,7 +46,7 @@
    skipped by the tokenizer (tested below).
 
    Keyed on FILE AND COUNT, both directions, like the write guard. The
-   allowlist holds one entry today: workspace/move-relist.ts (#5552). */
+   allowlist is empty. */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
@@ -90,16 +90,12 @@ function scanFile(content: string): ScanResult | null {
 }
 
 /* Empty by design: every state.json reader in server/src recovers. A file that
-   scans clean must not be listed (the unmatched-key check below fails). */
-const ALLOWED_PLAIN = new Map<string, { reads: number; why: string }>([
-  [
-    'workspace/move-relist.ts',
-    {
-      reads: 1,
-      why: 'the duplicate-bookId holder count (#5552) reads state.json lock-free and writes nothing, so it must not use the recovering read, which can write a recovered copy; a state it cannot read, or an absent one beside a .bak.1, marks the count uncertain and the walk refuses on any move',
-    },
-  ],
-]);
+   scans clean must not be listed (the unmatched-key check below fails). The
+   duplicate-bookId holder count in workspace/move-relist.ts (#5552) reads through
+   readJsonWithRecovery with state-migrate's STATE_RECOVERY_READ options, so it
+   resolves the same backup slots as the walk (the primitive only reads, never
+   writes) and needs no entry. */
+const ALLOWED_PLAIN = new Map<string, { reads: number; why: string }>([]);
 
 describe('state.json reads go through the recovering read — static guard (#3625 pass 6)', () => {
   it('no plain read of state.json outside state-io.ts / state-migrate.ts, except the pinned allowlist', () => {
