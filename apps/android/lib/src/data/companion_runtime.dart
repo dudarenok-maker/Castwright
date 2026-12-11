@@ -357,6 +357,7 @@ class CompanionRuntime {
       autoDeleteFinished: settings.autoDeleteFinished,
       keepRecentBooks: settings.keepRecentBooks,
       protectedBookIds: {?justDownloadedBookId},
+      heldBookIds: {?player.currentBookId},
     );
     await library.applyEviction(plan);
   }

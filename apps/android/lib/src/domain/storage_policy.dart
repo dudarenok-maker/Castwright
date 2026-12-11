@@ -58,12 +58,17 @@ class EvictionPlan {
 /// Books in [protectedBookIds] (e.g. the one that was just downloaded) never
 /// have their finished chapter files dropped in step 1, so a re-download of a
 /// finished book is not deleted again right after it lands.
+///
+/// [heldBookIds] is the book the player holds: never has a file dropped and is
+/// never evicted, whatever its recency (#5535). Its bytes still count toward
+/// the total.
 EvictionPlan planStorageEviction({
   required List<BookUsage> books,
   required int capBytes,
   required bool autoDeleteFinished,
   required int keepRecentBooks,
   Set<String> protectedBookIds = const {},
+  Set<String> heldBookIds = const {},
 }) {
   // Per-book remaining bytes, reduced as we plan finished-file drops.
   final remaining = <String, int>{for (final b in books) b.bookId: b.totalBytes};
@@ -72,6 +77,7 @@ EvictionPlan planStorageEviction({
   if (autoDeleteFinished) {
     for (final b in books) {
       if (protectedBookIds.contains(b.bookId)) continue;
+      if (heldBookIds.contains(b.bookId)) continue;
       for (final c in b.chapters) {
         if (c.finished && c.bytes > 0) {
           drops.add(ChapterRef(b.bookId, c.uuid));
@@ -93,6 +99,7 @@ EvictionPlan planStorageEviction({
     // Eviction candidates, oldest first.
     final candidates = byRecencyDesc.reversed
         .where((b) => !protected.contains(b.bookId))
+        .where((b) => !heldBookIds.contains(b.bookId))
         .toList();
 
     for (final b in candidates) {
