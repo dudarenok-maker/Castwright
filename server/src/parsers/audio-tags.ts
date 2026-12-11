@@ -268,7 +268,6 @@ interface EmphasisFlavour {
   inlineCloser: RegExp;
   /** per emphasis tag: the first `</tag\s*>` from lastIndex */
   closers: RegExp[];
-  withHead: boolean;
 }
 
 function emphasisFlavour(flags: string, withHead: boolean): EmphasisFlavour {
@@ -280,7 +279,6 @@ function emphasisFlavour(flags: string, withHead: boolean): EmphasisFlavour {
     opener: new RegExp(EMPHASIS_OPEN, `y${flags}`),
     inlineCloser: new RegExp(INLINE_CLOSER_OPEN, `y${flags}`),
     closers: EMPHASIS_NAMES.map((name) => new RegExp(`<\\/${name}\\s*>`, `g${flags}`)),
-    withHead,
   };
 }
 const EMPHASIS_FLAVOUR_V1 = emphasisFlavour('i', false);
@@ -344,7 +342,12 @@ function replaceEmphasis(
     return end;
   };
 
-  // Per tag, the first opener position known to fail; it and every later opener fail.
+  /* Per tag, the first opener position known to fail; it and every later opener
+     fail. Marks can arrive out of position order (a word's closer run reaches ahead
+     to an opener, then an earlier opener inside that run's attributes is tried);
+     that stays correct because an opener at or past the mark is skipped before it
+     can write, so every write only lowers the mark, and a later opener's `>` is
+     never earlier than an earlier opener's. */
   const deadFrom = [Infinity, Infinity, Infinity, Infinity];
   let out = '';
   let copied = 0;
@@ -365,6 +368,9 @@ function replaceEmphasis(
     }
     const kind = name === undefined ? -1 : emphasisKind(name);
     if (kind < 0 || openAt >= deadFrom[kind]) {
+      // Step over a whole astral character: V8 moves a unicode-mode `lastIndex`
+      // that points inside a surrogate pair back to the pair's start, so `+ 1`
+      // would find the same candidate for ever.
       pos = start + (html.codePointAt(start)! > 0xffff ? 2 : 1);
       continue;
     }
@@ -374,6 +380,7 @@ function replaceEmphasis(
     const closed = gt < 0 ? null : closer.exec(html);
     if (!closed) {
       deadFrom[kind] = openAt;
+      // (same astral step as above)
       pos = start + (html.codePointAt(start)! > 0xffff ? 2 : 1);
       continue;
     }
