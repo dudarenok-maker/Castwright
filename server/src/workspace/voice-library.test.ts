@@ -89,6 +89,34 @@ describe('voice-library manifest store', () => {
     warnSpy.mockRestore();
   });
 
+  it('listEntries skips the _candidates staging folder without warning', async () => {
+    await vl.writeEntry(makeEntry({ voiceUuid: 'good-1' }));
+    const candidate = join(vl.voiceLibraryDir(), '_candidates', 'cand-1');
+    mkdirSync(candidate, { recursive: true });
+    writeFileSync(join(candidate, 'candidate.json'), '{}', 'utf8');
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const entries = await vl.listEntries();
+
+    expect(entries.map((e) => e.voiceUuid)).toEqual(['good-1']);
+    expect(warnSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it('listEntries still warns about a non-reserved dir with no voice.json', async () => {
+    mkdirSync(join(vl.voiceLibraryDir(), '_not-reserved'), { recursive: true });
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const entries = await vl.listEntries();
+
+    expect(entries).toEqual([]);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('_not-reserved'),
+      expect.anything(),
+    );
+    warnSpy.mockRestore();
+  });
+
   it('removeEntryDir deletes the entry directory recursively', async () => {
     const entry = makeEntry({ voiceUuid: 'to-remove' });
     await vl.writeEntry(entry);
