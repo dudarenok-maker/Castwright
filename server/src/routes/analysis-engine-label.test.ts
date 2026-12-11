@@ -197,7 +197,7 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
     expect(terminal).not.toContain(TARGET);
   }, 60_000);
 
-  it('main run: a reasoning overflow the primary reported before a sibling switched the run still names the primary', async () => {
+  it('main run: a reasoning overflow the primary reported after a sibling switched the run still names the primary', async () => {
     /* The overflow is reported through the call's hook (an escalation window) and stored; the terminal error is built
        later, after chapter 2's primary call found the primary unreachable and the target served it. */
     const stage2: Partial<Analyzer> = {
