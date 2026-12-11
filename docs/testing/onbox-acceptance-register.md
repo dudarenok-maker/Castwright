@@ -568,6 +568,7 @@ the context: a context shift, an early stop, or an error.
 **Owed**, against a real rendered book:
 
 1. Splice a character's lines (Fix audio), switch to a different book before it finishes, come back: the A/B prompt is there and playable.
+   Re-run owed after the M4A encode fix ([#5593](https://github.com/dudarenok-maker/Castwright/issues/5593); the 2026-12-11 run used an M4A book whose B take was 3 s): on an M4A book, rendered afresh, the B take is the chapter's length.
 2. **Commit selection** (accept): the chapter's `.previous.mp3` is gone and Revision History shows "Accepted".
 3. Re-splice the same chapter and **Reject**: the earlier take is live again and Revision History shows "Rejected".
 4. Reject while a generation is running on that book: refused with "This chapter is busy — try again when it finishes", pending entry unchanged.
@@ -897,6 +898,7 @@ The automated tests prove the restore, accept and scoring writes over temp books
 - **The next boot does not decode the chapter again.** Before restarting, `state.json`'s `audioRenderedAt` for the chapter equals the restored `<slug>.segments.json`'s `synthesizedAt` (the boot check decodes a chapter only when the two differ). Restart: neither `logs/server.log` nor `logs/server.err.log` has a `do not describe the live audio` or `state.json re-stamp failed` line for that chapter, and its `duration`, `audioRenderedAt` and `audioTakeId` are unchanged.
 - **Accept keeps the new take.** Render the chapter again with review on and Accept. The new take stays and plays, and the previous take is gone from `audio/`.
 - **A scoring pass completes.** Run a scoring pass over the book. It completes with its per-character commits: the QA report shows verdicts for the scored characters, and `logs/server.log` shows no `the take changed while it was being scored` or `a take journal names it` line.
+- **Re-run on a fresh render after the M4A encode fix ([#5593](https://github.com/dudarenok-maker/Castwright/issues/5593)).** On a freshly rendered M4A book, `ffmpeg -v error -i <chapter>.m4a -f null -` prints nothing for the new file. Splice one character's lines on a chapter over four minutes: the new take keeps the chapter's length (within a second of before; the failing 2026-12-11 run went from 03:47 to 00:03, where about 03:46 was expected) and every segment keeps distinct `startSec`/`endSec`. Then Reject, splice again and Accept.
 
 **Setup:** The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled (`qa.speaker.enabled`), and a real book set to the AAC/M4A format with a cast of at least two characters.
 

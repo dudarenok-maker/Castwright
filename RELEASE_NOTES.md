@@ -10,12 +10,14 @@
 - **Listening time syncs from time zones ahead of UTC.** Castwright used to turn away your phone's listening time for part of each day because your date was already tomorrow by its reckoning. It now accepts it.
 - **No more spurious error about voice-clone candidates at startup.** If you had ever cloned a voice from a sample, the server logged a confusing error about a missing file each time it started. It no longer does.
 - **If a long chapter in another language pushes your graphics card to its limit, the log now shows which batch of lines did it.** Castwright writes down how much video memory each batch of speech uses and how long its longest line is, so we can find out why a German chapter filled an 8 GB card when the English one didn't. Nothing about how chapters are voiced has changed. (#5578)
+- **Longer chapters in M4A books are now saved correctly.** If your book was set to M4A, a longer chapter could be saved damaged, and re-recording one character's lines then replaced the whole chapter with only those lines. New chapters are written properly, and if a saved chapter can't be read back in full, a re-record or an Audio-QA repair now stops and asks you to generate it again. MP3 and Opus books were not affected.
 - **If a voice check keeps your graphics card busy after a chapter finishes, the log now says why.** With the speaker check on, Castwright records a few short lines in a voice whose own lines in your book are too few, or too unlike each other, to judge by, so it has something to compare against. It always did; the log just never said so.
 - **Deleting a voice from your library no longer stops with a retry message over a book with no characters, just because a book was renamed at the same moment.**
 
 **Upgrading**
 
 - A book you imported before this update keeps its current text, so its cast, audio and chapter edits stay lined up. The two text fixes apply to books you import from now on. To get them for an existing book, use Re-parse manuscript (this clears its cast and audio, as it always has) or import the file again.
+- M4A chapters made before this update are not repaired. If your book is set to M4A, generate its longer chapters again.
 
 # Castwright 1.16.0
 

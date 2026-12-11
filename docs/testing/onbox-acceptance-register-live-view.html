@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="210" data-publish-id="cf82eb906664"></div>
+  <div hidden data-published-as="211" data-publish-id="45e9d032d57a"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -657,7 +657,7 @@
         <p><code>revisions.json</code> is now server-owned: accept, reject and dismiss go through per-op routes, pending comes only from the server, and every render records or drops a chapter&#39;s A/B state itself. This closes the #3397 gap (a Fix-audio or regen take finishing while you were on another book used to come back stuck &#8220;rendering&#8221; or without an A/B prompt). Mock-mode equivalents are pinned by <code>e2e/revision-ops.spec.ts</code>, <code>e2e/revisions-book-switch.spec.ts</code> and <code>e2e/profile-regen-preview-recorded.spec.ts</code>; only a real sidecar and a real rendered book prove the rest.</p>
         <p><strong>Owed</strong>, against a real rendered book:</p>
         <ul>
-          <li>Splice a character&#39;s lines (Fix audio), switch to a different book before it finishes, come back: the A/B prompt is there and playable.</li>
+          <li>Splice a character&#39;s lines (Fix audio), switch to a different book before it finishes, come back: the A/B prompt is there and playable. Re-run owed after the M4A encode fix (<a href="https://github.com/dudarenok-maker/Castwright/issues/5593">#5593</a>; the 2026-12-11 run used an M4A book whose B take was 3 s): on an M4A book, rendered afresh, the B take is the chapter&#39;s length.</li>
           <li><strong>Commit selection</strong> (accept): the chapter&#39;s <code>.previous.mp3</code> is gone and Revision History shows &#8220;Accepted&#8221;.</li>
           <li>Re-splice the same chapter and <strong>Reject</strong>: the earlier take is live again and Revision History shows &#8220;Rejected&#8221;.</li>
           <li>Reject while a generation is running on that book: refused with &#8220;This chapter is busy &#8212; try again when it finishes&#8221;, pending entry unchanged.</li>
@@ -998,6 +998,7 @@
           <li><strong>The next boot does not decode the chapter again.</strong> Before restarting, <code>state.json</code>&#39;s <code>audioRenderedAt</code> for the chapter equals the restored <code>&lt;slug&gt;.segments.json</code>&#39;s <code>synthesizedAt</code> (the boot check decodes a chapter only when the two differ). Restart: neither <code>logs/server.log</code> nor <code>logs/server.err.log</code> has a <code>do not describe the live audio</code> or <code>state.json re-stamp failed</code> line for that chapter, and its <code>duration</code>, <code>audioRenderedAt</code> and <code>audioTakeId</code> are unchanged.</li>
           <li><strong>Accept keeps the new take.</strong> Render the chapter again with review on and Accept. The new take stays and plays, and the previous take is gone from <code>audio/</code>.</li>
           <li><strong>A scoring pass completes.</strong> Run a scoring pass over the book. It completes with its per-character commits: the QA report shows verdicts for the scored characters, and <code>logs/server.log</code> shows no <code>the take changed while it was being scored</code> or <code>a take journal names it</code> line.</li>
+          <li><strong>Re-run on a fresh render after the M4A encode fix (<a href="https://github.com/dudarenok-maker/Castwright/issues/5593">#5593</a>).</strong> On a freshly rendered M4A book, <code>ffmpeg -v error -i &lt;chapter&gt;.m4a -f null -</code> prints nothing for the new file. Splice one character&#39;s lines on a chapter over four minutes: the new take keeps the chapter&#39;s length (within a second of before; the failing 2026-12-11 run went from 03:47 to 00:03, where about 03:46 was expected) and every segment keeps distinct <code>startSec</code>/<code>endSec</code>. Then Reject, splice again and Accept.</li>
         </ul>
         <p class="src">The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled (<code>qa.speaker.enabled</code>), and a real book set to the AAC/M4A format with a cast of at least two characters. &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/4321">#4321</a> &#183; criteria in plan <code>docs/features/295-chapter-take-lifecycle.md</code>, "Phase 3 on-box acceptance"</p>
       </div>
