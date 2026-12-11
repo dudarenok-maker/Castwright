@@ -214,6 +214,7 @@ describe('tagHtmlEmphasis', () => {
     ['it&rsquo;s<em>not</em>', 'it’snot'],
     ['it&#8217;s<em>not</em>', 'it’snot'],
     ['it&#x2019;s<em>not</em>', 'it’snot'],
+    ['it&#X2019;s<em>not</em>', 'it’snot'],
     ['don&apos;t<em>go</em>', "don'tgo"],
     ['it&#39;s<em>not</em>', "it'snot"],
     ['it<em>&rsquo;s</em>', 'it’s'],
@@ -223,6 +224,12 @@ describe('tagHtmlEmphasis', () => {
 
   it('keeps entity apostrophes untouched at extractor version 2', () => {
     expect(htmlEmphasisAt('it&rsquo;s<em>not</em>', 2)).toBe('it&rsquo;s[emphatic] not');
+  });
+
+  it('decodes uppercase-X hex references at v3 only', () => {
+    expect(stripHtml('A&#X2019;B', 3)).toBe('A’B');
+    expect(stripHtml('&#X41;', 3)).toBe('A');
+    expect(stripHtml('A&#X2019;B', 2)).toBe('A&#X2019;B');
   });
 
   it('processes a long apostrophe chain in linear time (#5563)', () => {

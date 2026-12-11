@@ -14,10 +14,12 @@ import { nonEnglishHeadingLexicon } from '../tts/language-registry.js';
    verifier's substring check, so a speaker whose evidence all carried
    apostrophes lost the cast entirely and his lines folded to the narrator
    (the Coalfall / Master Oduvan regression, 2026-06-09). Invalid or out-of-
-   range references are left untouched rather than dropped. */
-export function decodeNumericEntities(s: string): string {
+   range references are left untouched rather than dropped. `upperX` (extractor
+   version 3+) also accepts the uppercase `&#X..;` spelling — the `x` is
+   case-insensitive in HTML — which earlier versions leave literal. */
+export function decodeNumericEntities(s: string, upperX = false): string {
   return s
-    .replace(/&#x([0-9a-fA-F]+);/g, (m, hex) => codePointOr(m, parseInt(hex, 16)))
+    .replace(upperX ? /&#[xX]([0-9a-fA-F]+);/g : /&#x([0-9a-fA-F]+);/g, (m, hex) => codePointOr(m, parseInt(hex, 16)))
     .replace(/&#(\d+);/g, (m, dec) => codePointOr(m, parseInt(dec, 10)));
 }
 
@@ -105,7 +107,7 @@ export function stripHtml(html: string, extractorVersion: number): string {
     s = s.replace(/<[^>]+>/g, '');
   } while (s !== prev);
   s = decodeNamedEntities(s);
-  return decodeNumericEntities(s)
+  return decodeNumericEntities(s, extractorVersion >= 3)
     .replace(extractorVersion >= 2 ? /[^\S\n]*\n[^\S\n]*/g : /[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
