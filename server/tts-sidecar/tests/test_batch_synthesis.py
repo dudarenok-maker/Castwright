@@ -32,6 +32,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import types
 from pathlib import Path
 from typing import Any
@@ -606,6 +607,75 @@ def test_synthesize_batch_vram_before_excludes_the_lazy_1_7b_load(
 
     assert "vram_alloc_mb=1500->1900" in line
     assert "vram_reserved_mb=2101->6401" in line
+
+
+@pytest.mark.parametrize("model_name", ["0.6b", "1.7b"])
+def test_synthesize_batch_vram_after_is_not_moved_by_an_overlapping_batch(
+    qwen_batch_runtime, monkeypatch, caplog, model_name
+) -> None:
+    """#5578 — "after" is read inside `_synth_lock`, right after the forward. Batch
+    A's post-forward work (audio length) runs with the lock released; batch B's
+    forward lands in that gap and must not show up as A's climb."""
+    engine = qwen_batch_runtime["engine"]
+    if model_name == "1.7b":
+        model = _BatchFakeQwen("qwen3-1.7b-fake")
+        monkeypatch.setattr(engine, "_base17", model)
+        monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+        monkeypatch.setattr(
+            engine,
+            "_load_voice_prompt_17b",
+            lambda voice: ([_FakePromptItem(1000, "pangram")], "English", False),
+        )
+        voice = "p"
+    else:
+        _design(engine, "a")
+        model = engine._base
+        voice = "a"
+    reading = [(1500.4, 2100.9, 8586.0)]
+    forwards = [(1900.2, 6400.7, 8586.0), (3000.1, 8000.3, 8586.0)]
+    real_forward = model.generate_voice_clone
+
+    def forward(**kwargs: Any):
+        result = real_forward(**kwargs)
+        reading[0] = forwards.pop(0)
+        return result
+
+    a_in_audio = threading.Event()
+    b_done = threading.Event()
+    real_audio = main._audio_duration_ms
+    a_thread = []
+
+    def audio_ms(w, sr):
+        if threading.current_thread() is a_thread[0] and not a_in_audio.is_set():
+            a_in_audio.set()  # A has released the lock; let B's forward run now
+            assert b_done.wait(timeout=10)
+        return real_audio(w, sr)
+
+    monkeypatch.setattr(model, "generate_voice_clone", forward)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: reading[0])
+    monkeypatch.setattr(main, "_audio_duration_ms", audio_ms)
+    items = [{"voice": voice, "text": "Apple."}]
+
+    def run_b() -> None:
+        assert a_in_audio.wait(timeout=10)
+        engine.synthesize_batch(model_name, items)
+        b_done.set()
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        a = threading.Thread(target=lambda: engine.synthesize_batch(model_name, items))
+        a_thread.append(a)
+        b = threading.Thread(target=run_b)
+        a.start()
+        b.start()
+        a.join(timeout=20)
+        b.join(timeout=20)
+
+    lines = [r.getMessage() for r in caplog.records if "qwen batch synth:" in r.getMessage()]
+    assert len(lines) == 2, f"expected two batch-synth log lines, got {lines!r}"
+    assert any(
+        "vram_alloc_mb=1500->1900" in ln and "vram_reserved_mb=2101->6401" in ln
+        for ln in lines
+    ), f"batch A's line absorbed batch B's climb: {lines!r}"
 
 
 _FAILED_BATCH_LOG = re.compile(

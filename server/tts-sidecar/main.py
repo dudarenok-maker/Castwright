@@ -9506,6 +9506,9 @@ class QwenEngine(Engine):
                             model, items, texts, langs, load_ms, gen_start, _vram_before, e
                         )
                         raise
+                    # "after" is read here, still inside the lock, so a batch
+                    # waiting on it cannot land its forward in this one's window.
+                    _vram_after = _cuda_vram_mb()
                 gen_ms = (time.perf_counter() - gen_start) * 1000.0
         else:
             # ── 0.6B-Base batch path (default) ───────────────────────────────
@@ -9589,6 +9592,8 @@ class QwenEngine(Engine):
                         model, items, texts, langs, load_ms, gen_start, _vram_before, e
                     )
                     raise
+                # Read inside the lock, right after the forward (see 1.7B).
+                _vram_after = _cuda_vram_mb()
             gen_ms = (time.perf_counter() - gen_start) * 1000.0
         # Hard invariant: one wav per input item, in order. A mismatch means a
         # library API drift — fail loudly rather than silently misalign audio
@@ -9609,7 +9614,6 @@ class QwenEngine(Engine):
         # `batch synth` vs `synth` distinguishes them.
         audio_ms = sum(_audio_duration_ms(w, int(sr)) for w in wavs)
         n_voices = len({item.get("voice") for item in items})
-        _vram_after = _cuda_vram_mb()
         # The trailing tokens are the #5578 VRAM-climb evidence; append only.
         log.info(
             "qwen batch synth: model=%s items=%d voices=%d text_len=%d load_ms=%.1f "
