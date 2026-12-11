@@ -321,7 +321,7 @@ describe('stripHtml — named block closers at extractor v2 (#4217)', () => {
   });
 });
 
-describe('stripHtml — dropcaps stay joined at extractor v2 (#5512)', () => {
+describe('stripHtml — dropcaps stay joined at extractor v3 (#5512)', () => {
   const inline = '<p><span class="dropcap">O</span>n the day he died, the old man sang.</p>';
   const divCap = '<div class="dropcap">O</div><p>n the day he died.</p>';
   const pCap = '<p class="drop-cap">T</p><p>he rain fell.</p>';
@@ -344,18 +344,18 @@ describe('stripHtml — dropcaps stay joined at extractor v2 (#5512)', () => {
     ['span in a plain wrapper', '<div><span class="dropcap">T</span></div><p>he rain.</p>', 'The rain.'],
     ['Cyrillic letter', '<p class="dropcap">С</p><p>нег шёл.</p>', 'Снег шёл.'],
   ])('joins the letter to its word: %s', (_label, html, expected) => {
-    expect(stripHtml(html, 2)).toBe(expected);
+    expect(stripHtml(html, 3)).toBe(expected);
   });
 
   it('keeps emphasis on a wrapped letter, the same as an inline one', () => {
-    expect(stripHtml('<div class="dropcap"><b>T</b></div><p>he rain.</p>', 2)).toBe(
+    expect(stripHtml('<div class="dropcap"><b>T</b></div><p>he rain.</p>', 3)).toBe(
       '[emphatic] The rain.',
     );
   });
 
   it('keeps a space that belongs to the following text', () => {
-    expect(stripHtml('<div class="dropcap">I</div><p> was born.</p>', 2)).toBe('I was born.');
-    expect(stripHtml('<p><span class="dropcap">I</span> was born.</p>', 2)).toBe('I was born.');
+    expect(stripHtml('<div class="dropcap">I</div><p> was born.</p>', 3)).toBe('I was born.');
+    expect(stripHtml('<p><span class="dropcap">I</span> was born.</p>', 3)).toBe('I was born.');
   });
 
   it.each([
@@ -365,7 +365,7 @@ describe('stripHtml — dropcaps stay joined at extractor v2 (#5512)', () => {
     ['no text follows', '<p class="dropcap">I</p><hr/><p>Dark.</p>', 'I\n\n* * *\n\nDark.'],
     ['class only in another attribute', '<p data-class="dropcap">I</p><p>Dark.</p>', 'I\n\nDark.'],
   ])('leaves a one-letter paragraph alone: %s', (_label, html, expected) => {
-    expect(stripHtml(html, 2)).toBe(expected);
+    expect(stripHtml(html, 3)).toBe(expected);
   });
 
   /* The literals are main's version-1 output. Mutation: run the join for
@@ -376,3 +376,15 @@ describe('stripHtml — dropcaps stay joined at extractor v2 (#5512)', () => {
     );
   });
 });
+describe('stripHtml — block dropcaps at extractor v2 stay as v1.16.0 shipped them (#5512)', () => {
+  /* Version 2 pins books imported on 1.16.0, so its output must not change; the
+     join is version 3. The literals are main's version-2 output. Mutation: gate
+     joinDropcaps at >= 2 and both rows join. */
+  it('keeps the one-letter paragraph at version 2', () => {
+    expect(stripHtml('<p class="drop-cap">T</p><p>he rain fell.</p>', 2)).toBe('T\n\nhe rain fell.');
+    expect(stripHtml('<div class="dropcap">O</div><p>n the day he died.</p>', 2)).toBe(
+      'O\n\nn the day he died.',
+    );
+  });
+});
+
