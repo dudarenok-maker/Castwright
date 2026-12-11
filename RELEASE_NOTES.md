@@ -1,3 +1,9 @@
+# Castwright 1.17.0
+
+**What's new in 1.17.0**
+
+- **A pairing link now fills in a pairing screen that's already open.** Scan the code on your computer and the details appear on your phone, ready for you to check, with nothing to type.
+
 # Castwright 1.16.0
 
 **What's new in 1.16.0**

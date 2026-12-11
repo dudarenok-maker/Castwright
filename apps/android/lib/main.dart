@@ -188,6 +188,9 @@ class _HomePageState extends State<HomePage> {
 
   bool _pairingOpen = false;
 
+  /// Hands a deep-link QR to the pairing screen that is already showing.
+  final _incomingQr = ValueNotifier<PairingQr?>(null);
+
   bool _demoMode = false;
   String? _demoRoot;
 
@@ -238,6 +241,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _deepLinkSub?.cancel();
+    _incomingQr.dispose();
     super.dispose();
   }
 
@@ -330,13 +334,21 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _openPairing({PairingQr? initialQr}) async {
-    if (_pairingOpen) return;
+    if (_pairingOpen) {
+      // Never stack a second screen: fill the open one instead. A 401 repair
+      // request carries no QR and leaves the fields alone.
+      if (initialQr != null) _incomingQr.value = initialQr;
+      return;
+    }
     _pairingOpen = true;
     try {
       final result = await Navigator.of(context).push<PairedServer>(
         MaterialPageRoute(
           builder: (_) => PairingScreen(
-              service: widget.service, store: widget.store, initialQr: initialQr),
+              service: widget.service,
+              store: widget.store,
+              initialQr: initialQr,
+              incomingQr: _incomingQr),
         ),
       );
       if (result != null && mounted) {

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../data/pairing_service.dart';
@@ -12,13 +13,21 @@ import '../brand.dart';
 /// user can review before pairing.
 class PairingScreen extends StatefulWidget {
   const PairingScreen(
-      {super.key, required this.service, required this.store, this.initialQr});
+      {super.key,
+      required this.service,
+      required this.store,
+      this.initialQr,
+      this.incomingQr});
 
   final PairingService service;
   final PairingStore store;
 
   /// When opened from a deep link, pre-fills the form for review before pairing.
   final PairingQr? initialQr;
+
+  /// Deep links that arrive while this screen is showing; each one re-fills
+  /// the form. Owned (and disposed) by the caller.
+  final ValueListenable<PairingQr?>? incomingQr;
 
   @override
   State<PairingScreen> createState() => _PairingScreenState();
@@ -31,19 +40,34 @@ class _PairingScreenState extends State<PairingScreen> {
   bool _busy = false;
   String? _error;
 
+  /// The deep-link QR currently filling the form (drives the confirm banner and
+  /// the read-only host).
+  PairingQr? _linkQr;
+
   @override
   void initState() {
     super.initState();
     final qr = widget.initialQr;
-    if (qr != null) {
-      _host.text = qr.hostPort;
-      _code.text = qr.code;
-      _fpTag.text = qr.fpTag;
-    }
+    if (qr != null) _applyLink(qr);
+    widget.incomingQr?.addListener(_onIncomingQr);
+  }
+
+  void _applyLink(PairingQr qr) {
+    _linkQr = qr;
+    _host.text = qr.hostPort;
+    _code.text = qr.code;
+    _fpTag.text = qr.fpTag;
+    _error = null;
+  }
+
+  void _onIncomingQr() {
+    final qr = widget.incomingQr?.value;
+    if (qr != null) setState(() => _applyLink(qr));
   }
 
   @override
   void dispose() {
+    widget.incomingQr?.removeListener(_onIncomingQr);
     _host.dispose();
     _code.dispose();
     _fpTag.dispose();
@@ -108,7 +132,7 @@ class _PairingScreenState extends State<PairingScreen> {
                     ),
               ),
             ),
-            if (widget.initialQr != null)
+            if (_linkQr != null)
               Container(
                 key: const Key('pair-host-banner'),
                 margin: const EdgeInsets.only(bottom: 12),
@@ -118,7 +142,7 @@ class _PairingScreenState extends State<PairingScreen> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  'Pairing with ${widget.initialQr!.hostPort} — confirm this is your computer before continuing.',
+                  'Pairing with ${_linkQr!.hostPort} — confirm this is your computer before continuing.',
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
               ),
@@ -135,7 +159,7 @@ class _PairingScreenState extends State<PairingScreen> {
             TextField(
                 key: const Key('field-host'),
                 controller: _host,
-                readOnly: widget.initialQr != null,
+                readOnly: _linkQr != null,
                 decoration:
                     const InputDecoration(labelText: 'Server (host:port)')),
             TextField(
