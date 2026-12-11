@@ -6,7 +6,7 @@
  * is never required.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   auditionCentroid,
   AUDITION_POOL_TARGET_N,
@@ -528,5 +528,67 @@ describe('auditionCentroid', () => {
         expect(c.cloned).toBeUndefined();
       }
     });
+  });
+});
+
+describe('the audition renders name themselves in the server log (#5532)', () => {
+  let order: string[];
+  let lines: string[];
+  let synthCalls: number;
+  let embedIdx: number;
+  let logSpy: ReturnType<typeof vi.spyOn>;
+
+  const synthFn = async (): Promise<SynthesizeOutput> => {
+    order.push('synth');
+    synthCalls++;
+    return makeSynthOut(ABOVE_FLOOR_PCM);
+  };
+  const embedFn = async (): Promise<Float32Array> => axisVec(0, embedIdx++);
+  const referenceLines = () => lines.filter((l) => l.includes('speaker-check reference'));
+
+  beforeEach(() => {
+    order = [];
+    lines = [];
+    synthCalls = 0;
+    embedIdx = 0;
+    logSpy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      order.push('log');
+      lines.push(args.join(' '));
+    });
+  });
+  afterEach(() => {
+    logSpy.mockRestore();
+  });
+
+  it('names voice, tier and budget before the first render when there are no anchors', async () => {
+    await auditionCentroid(CHARACTER, { synthFn, embedFn });
+
+    expect(referenceLines()).toHaveLength(1);
+    const [line] = referenceLines();
+    expect(line).toContain('[render-integrity] speaker-check reference');
+    expect(line).toContain(`up to ${AUDITION_POOL_TARGET_N + AUDITION_POOL_MARGIN} audition clip(s)`);
+    expect(line).toContain('voice af_sarah');
+    expect(line).toContain('coqui-xtts-v2');
+    expect(line).toContain('0 real anchor(s)');
+    expect(order[0]).toBe('log');
+  });
+
+  it('counts the real anchors and shrinks the stated budget by them', async () => {
+    const existingAnchors = [axisVec(0, 0), axisVec(0, 1)];
+
+    await auditionCentroid(CHARACTER, { synthFn, embedFn, existingAnchors });
+
+    expect(referenceLines()).toHaveLength(1);
+    expect(referenceLines()[0]).toContain('up to 6 audition clip(s)');
+    expect(referenceLines()[0]).toContain('2 real anchor(s)');
+  });
+
+  it('says nothing when the pool is already full and nothing renders', async () => {
+    const existingAnchors = Array.from({ length: AUDITION_POOL_TARGET_N }, (_, i) => axisVec(0, i));
+
+    await auditionCentroid(CHARACTER, { synthFn, embedFn, existingAnchors });
+
+    expect(referenceLines()).toHaveLength(0);
+    expect(synthCalls).toBe(0);
   });
 });

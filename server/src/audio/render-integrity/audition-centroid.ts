@@ -248,6 +248,11 @@ export async function auditionCentroid(
   // ── Phase A: top up existing anchors to the target pool size ───────────
   const deficit = Math.max(0, targetN - existingAnchors.length);
   const phaseAEnd = deficit + margin;
+  if (existingAnchors.length < targetN) {
+    console.log(
+      `[render-integrity] speaker-check reference: rendering up to ${phaseAEnd} audition clip(s) of voice ${voiceName} on ${modelKey} (${existingAnchors.length} real anchor(s) in the book). This is the speaker check's own reference, not a repair.`,
+    );
+  }
   try {
     while (attemptsUsed < phaseAEnd && existingAnchors.length + newEmbeddings.length < targetN) {
       const i = attemptsUsed;
