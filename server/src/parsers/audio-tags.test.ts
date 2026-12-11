@@ -472,6 +472,7 @@ describe('tagHtmlEmphasis equals the original regexes (#5662)', () => {
       cwd: fileURLToPath(new URL('../..', import.meta.url)),
       encoding: 'utf8',
       timeout: 20_000,
+      windowsHide: true,
     });
     expect(r.error, 'timed out (looping)').toBeUndefined();
     expect(r.status, r.stderr).toBe(0);
