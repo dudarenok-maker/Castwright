@@ -1,3 +1,9 @@
+# Castwright 1.17.0
+
+**What's new in 1.17.0**
+
+- **Dragging the progress bar in the Android app stays on the chapter you can see.** While another book was playing, a drag on the book you were looking at could move it to a chapter you weren't looking at and un-finish it. It no longer does either: if the book has already moved on, the rest of that drag is ignored.
+
 # Castwright 1.16.0
 
 **What's new in 1.16.0**
