@@ -2,6 +2,7 @@
    into units the model attributes by position. Pure: no I/O, no model calls, no
    config reads. */
 
+import { z } from 'zod';
 import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
 import type { SentenceOutput, Stage1Output, Stage2UnitsOutput } from '../handoff/schemas.js';
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
@@ -14,6 +15,7 @@ import type {
   ParagraphEvidence,
   SpanEvidence,
 } from './dialogue-structure/types.js';
+import { REASONING_LEVELS } from './reasoning-level.js';
 import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
 import { cutTags, cutTagsWithMap, WORD_TOKEN_RE } from './stage2-compact.js';
 
@@ -528,3 +530,139 @@ export function rehydrateUnitsStage2(
     echo,
   };
 }
+
+type SpeakerMapComparison = ReturnType<typeof compareSpeakerMaps>;
+
+/** Shadow mode's measurements (plan task 11), all pure. `unitsVsFullA` and
+    `shRunClasses` exist only for an accepted reply (`rebuilt` non-null);
+    `shRun` whenever a reply parsed and fullA returned; `fullBVsFullA` and
+    `controlShRun` whenever both full calls returned. */
+export function compareUnitsWithFull(
+  body: string,
+  units: Stage2Unit[],
+  rebuilt: { sentences: SentenceOutput[]; splits: number; serverStampedEmotions: number } | null,
+  reply: Stage2UnitsOutput | null,
+  echoClasses: Array<'own' | 'neighbour' | 'stray'> | null,
+  fullA: SentenceOutput[] | null,
+  fullB: SentenceOutput[] | null,
+): {
+  unitsVsFullA: SpeakerMapComparison | null;
+  fullBVsFullA: SpeakerMapComparison | null;
+  shRun: ShiftRun | null;
+  shRunClasses: Array<'shift' | 'speech-only'> | null;
+  controlShRun: ShiftRun | null;
+  splits: number | null;
+  serverStampedEmotions: number | null;
+  mixedUnits: number | null;
+} {
+  const mappedA = fullA ? mapFullSpeakersOntoUnits(body, units, fullA) : null;
+  const shRun =
+    reply && mappedA
+      ? findShiftRuns(
+          mappedA.speakers,
+          reply.u.map(([, who]) => who),
+          SH_RUN_LENGTH,
+        )
+      : null;
+  /* A run is a real shift when one of the units that extended it is not
+     speech, or its echo points at a neighbour; else only speech units with
+     their own echoes moved, which a quote-only drift can explain. */
+  const shRunClasses =
+    rebuilt && shRun
+      ? shRun.runs.map((run): 'shift' | 'speech-only' =>
+          run.units.some((i) => units[i]?.kind !== 'speech' || echoClasses?.[i] === 'neighbour')
+            ? 'shift'
+            : 'speech-only',
+        )
+      : null;
+  const mappedB = fullA && fullB ? mapFullSpeakersOntoUnits(body, units, fullB) : null;
+  return {
+    unitsVsFullA: rebuilt && fullA ? compareSpeakerMaps(body, rebuilt.sentences, fullA) : null,
+    fullBVsFullA: fullA && fullB ? compareSpeakerMaps(body, fullB, fullA) : null,
+    shRun,
+    shRunClasses,
+    controlShRun:
+      mappedA && mappedB ? findShiftRuns(mappedA.speakers, mappedB.speakers, SH_RUN_LENGTH) : null,
+    splits: rebuilt?.splits ?? null,
+    serverStampedEmotions: rebuilt?.serverStampedEmotions ?? null,
+    mixedUnits: mappedA?.mixedUnits ?? null,
+  };
+}
+
+const shiftRunSchema = z.object({
+  shifted: z.boolean(),
+  longest: z.number().int().nonnegative(),
+  offset: z.union([z.literal(1), z.literal(-1)]).nullable(),
+  atUnit: z.number().int().positive().nullable(),
+  runs: z.array(
+    z.object({
+      offset: z.union([z.literal(1), z.literal(-1)]),
+      units: z.array(z.number().int().nonnegative()),
+    }),
+  ),
+});
+
+const speakerMapComparisonSchema = z.object({
+  comparedChars: z.number().int().nonnegative(),
+  agreeingChars: z.number().int().nonnegative(),
+  emotionAgreeingChars: z.number().int().nonnegative(),
+  unlocatedChars: z.object({
+    a: z.number().int().nonnegative(),
+    b: z.number().int().nonnegative(),
+  }),
+});
+
+/* One `onUsage` report as step 14 defined it. */
+const usageReportSchema = z.object({
+  usage: z
+    .object({
+      inputTokens: z.number().optional(),
+      outputTokens: z.number().optional(),
+      reasoningTokens: z.number().optional(),
+    })
+    .optional(),
+  kind: z.enum(['ollama', 'gemini', 'openai']),
+  model: z.string(),
+  reasoningLevel: z.enum(REASONING_LEVELS).optional(),
+});
+
+/* A full-text call's outcome: its result, or the class of what it threw. */
+const fullOutcomeSchema = z.object({
+  ok: z.boolean(),
+  errorClass: z.string().nullable(),
+  sentenceCount: z.number().int().nonnegative().nullable(),
+});
+
+const callTimingSchema = z.object({
+  startedAt: z.string().nullable(),
+  endedAt: z.string().nullable(),
+  usage: z.array(usageReportSchema),
+});
+
+/** What one shadow-mode call leaves on disk (plan "Shadow mode"). */
+export const shadowRecordSchema = z.object({
+  unitCount: z.number().int().nonnegative(),
+  /* `accepted`, a UnitsRejectReason, or the class of an error the units call threw. */
+  verdict: z.string(),
+  detail: z.string().nullable(),
+  fullA: fullOutcomeSchema,
+  fullB: fullOutcomeSchema,
+  /* The units call made two transport calls (two `onUsage` fires). */
+  runnerRetry: z.boolean(),
+  unitsVsFullA: speakerMapComparisonSchema.nullable(),
+  fullBVsFullA: speakerMapComparisonSchema.nullable(),
+  evRun: shiftRunSchema.nullable(),
+  echo: z.object({ own: z.number(), neighbour: z.number(), stray: z.number() }).nullable(),
+  shRun: shiftRunSchema.nullable(),
+  shRunClasses: z.array(z.enum(['shift', 'speech-only'])).nullable(),
+  controlShRun: shiftRunSchema.nullable(),
+  splits: z.number().int().nonnegative().nullable(),
+  serverStampedEmotions: z.number().int().nonnegative().nullable(),
+  mixedUnits: z.number().int().nonnegative().nullable(),
+  calls: z.object({
+    units: callTimingSchema,
+    fullA: callTimingSchema,
+    fullB: callTimingSchema,
+  }),
+});
+export type ShadowRecord = z.infer<typeof shadowRecordSchema>;
