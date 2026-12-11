@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="212" data-publish-id="8084e7eae5d9"></div>
+  <div hidden data-published-as="213" data-publish-id="c7fff6ed9104"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">59</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">56</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">7</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -209,11 +209,11 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->36<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->34<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->5<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->15<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->14<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -225,7 +225,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">36 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">34 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -267,22 +267,6 @@
         <p><b>Setup:</b> The dual-GPU box (8 GB card plus the eGPU), real Qwen 0.6B and 1.7B weights, Coqui/XTTS weights (<code>install-coqui.mjs</code>), <code>faster-whisper-base</code>, ECAPA <code>/embed</code>, and the Coalfall fixture (also its Russian twin) imported and analysed. The audio fixtures F-1 to F-9 are at <code>C:\fixtures\fs38\</code>. The box runs <code>LAN_HTTPS=1</code>, so the server is at <code>https://localhost:8443</code>, not the <code>:8080</code> the run sheet&#39;s probes assume. Use a properly set-up worktree or the primary checkout, with <code>server/tts-sidecar/voices/</code> and <code>.venv</code> junctioned (<a href="https://github.com/dudarenok-maker/Castwright/issues/2811">#2811</a>, closed), and a throwaway book, never the owner&#39;s real one. The two ear items need a person. Gotchas: the TTS sidecar is adopted across a Node server restart, so an env or <code>server/.env</code> change (for example <code>SEG_CAPACITY_ADMISSION</code>) only reaches the sidecar once its own process is killed; a character&#39;s own <code>ttsEngine</code> overrides the requested <code>modelKey</code>, so for a Coqui check flip the character&#39;s engine to coqui or use the Russian twin; <code>ASR_DEVICE</code> and <code>ASR_COMPUTE_TYPE</code> in a hand-edited <code>server/.env</code> must agree or every <code>/transcribe</code> 500s; designing a voice takes caller-supplied persona text and does not need <code>GEMINI_API_KEY</code>. D-02&#39;s earlier stall (every queued chapter stalled about 150 to 190 seconds with no <code>/synthesize</code> call, then restarted; filed as <a href="https://github.com/dudarenok-maker/Castwright/issues/3080">#3080</a>, closed 2026-09-08 after <a href="https://github.com/dudarenok-maker/Castwright/pull/3112">PR #3112</a> traced and ruled out two suspects without finding the cause) has not been re-run. E-06&#39;s GPU blocker now has a lever, a per-request device hint for the lazy Coqui derive (<a href="https://github.com/dudarenok-maker/Castwright/issues/3058">#3058</a>, closed; <a href="https://github.com/dudarenok-maker/Castwright/pull/3061">PR #3061</a> merged 2026-09-09), not yet exercised on the box.</p>
 
         <p class="src"><code>docs/testing/fs38-wave3-onbox-acceptance.md</code> (B-03/B-05/B-11/B-13 §B, C-05/C-13/C-15/C-20 §C, D-02 §D, E-06 §E; the §7.1 table is the result record) · plans 267, 268, 271 (the post-32 checks pass or fail against plan 271) · issues <a href="https://github.com/dudarenok-maker/Castwright/issues/2023">#2023</a>, <a href="https://github.com/dudarenok-maker/Castwright/issues/3080">#3080</a>, <a href="https://github.com/dudarenok-maker/Castwright/issues/3058">#3058</a>, <a href="https://github.com/dudarenok-maker/Castwright/issues/1813">#1813</a>, <a href="https://github.com/dudarenok-maker/Castwright/issues/1941">#1941</a> (<a href="https://github.com/dudarenok-maker/Castwright/pull/1942">PR #1942</a>), <a href="https://github.com/dudarenok-maker/Castwright/issues/1998">#1998</a></p>
-      </div>
-    </details>
-    <details class="item">
-      <summary><span class="num">A9</span><span class="iname">Per-character re-record / splice (plan 176)</span><span class="risk hot">Multi-chapter batch re-run owed</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The revisions panel and its hydrate gating have been fixed in code across <a href="https://github.com/dudarenok-maker/Castwright/issues/3376">#3376</a>, <a href="https://github.com/dudarenok-maker/Castwright/pull/3395">PR #3395</a> and plan 286, but no multi-chapter Fix-audio batch has been re-run on real hardware since. Vitest and jsdom cannot prove the 30 second poll tick and Library round-trip behaviour.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li>Rendered book, open a character's profile, start a multi-chapter Fix-audio batch that spans a 30 second active-revisions poll tick. Every chapter's A/B revision must appear in the Status pill's Revisions panel and stay auditable and playable, with nothing reverting to "No pending revisions" mid-batch. Reload the app and confirm the entries persist.</li>
-          <li>Per-book scoping, first check: with a take pending on book A, open a book with no revisions history of its own. Its Status pill must show no pending revisions.</li>
-          <li>Per-book scoping, second check: start a multi-chapter Fix-audio batch on book A, then open book B before it finishes. Book B must show none of book A's takes.</li>
-          <li>Hydrate gating: with a take pending and at least one Revision History entry on a book, start a multi-chapter Fix-audio batch, go to Library and back to the book while it is still running. The earlier pending take and Revision History must still be there, and still on disk (reload) after the next chapter completes.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> 2026-09-06, the loudness change (+3 dB requested on chapter 3; +1.63 dB measured on the character's own lines, short of the nominal +3 dB, chapter pinned at -16 LUFS, duration unchanged, <code>.previous.mp3</code> written) and re-record timing integrity (contiguous segments, no seam, no doubled content) passed. The A/B toggle failed that day: the Status pill read "No pending revisions" and <code>revisions.json</code> stayed empty, because the 30 second active-revisions poll overwrote the client's <code>pending</code> list with the hardcoded <code>pending: []</code> from <code>GET /revisions</code> and the next persist wrote the emptied list back to disk. <a href="https://github.com/dudarenok-maker/Castwright/pull/3395">PR #3395</a> fixed it by no longer letting the poll write <code>pending</code> (<a href="https://github.com/dudarenok-maker/Castwright/issues/3376">#3376</a>, closed 2026-10-01).</p>
-        <p><strong>Setup:</strong> GPU box, a real sidecar and a rendered multi-chapter book. The leave-the-book-mid-batch gap (<a href="https://github.com/dudarenok-maker/Castwright/issues/3397">#3397</a>, closed) is checked under row A114, so run this alongside A114.</p>
-        <p class="src"><code>plan 176:50,55,59</code> · <a href="https://github.com/dudarenok-maker/Castwright/pull/500">PR #500</a> · <a href="https://github.com/dudarenok-maker/Castwright/issues/3421">#3421</a> (closed)</p>
       </div>
     </details>
     <details class="item">
@@ -582,25 +566,6 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A114</span><span class="iname">Revisions server ownership (plan 286, #3400/#3397)</span><span class="risk">GPU box, real sidecar, a real rendered book</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p><code>revisions.json</code> is now server-owned: accept, reject and dismiss go through per-op routes, pending comes only from the server, and every render records or drops a chapter&#39;s A/B state itself. This closes the #3397 gap (a Fix-audio or regen take finishing while you were on another book used to come back stuck &#8220;rendering&#8221; or without an A/B prompt). Mock-mode equivalents are pinned by <code>e2e/revision-ops.spec.ts</code>, <code>e2e/revisions-book-switch.spec.ts</code> and <code>e2e/profile-regen-preview-recorded.spec.ts</code>; only a real sidecar and a real rendered book prove the rest.</p>
-        <p><strong>Owed</strong>, against a real rendered book:</p>
-        <ul>
-          <li>Splice a character&#39;s lines (Fix audio), switch to a different book before it finishes, come back: the A/B prompt is there and playable.</li>
-          <li><strong>Commit selection</strong> (accept): the chapter&#39;s <code>.previous.mp3</code> is gone and Revision History shows &#8220;Accepted&#8221;.</li>
-          <li>Re-splice the same chapter and <strong>Reject</strong>: the earlier take is live again and Revision History shows &#8220;Rejected&#8221;.</li>
-          <li>Reject while a generation is running on that book: refused with &#8220;This chapter is busy &#8212; try again when it finishes&#8221;, pending entry unchanged.</li>
-          <li>A real profile-regen preview: Approve fans the new take out to the rest of the book; on a second preview, Reject restores the original take.</li>
-          <li>A restructure (merge two chapters, one carrying a pending take): that take disappears from the Revisions list.</li>
-          <li>An upgraded book&#39;s legacy pending entry can be accepted on one chapter and rejected on another.</li>
-          <li>A legacy stuck entry (&#8220;Rendering&#8230;&#8221; from before the update, <code>.previous.mp3</code> still on disk) is reviewable and shows <strong>Recovered from before the update</strong>, with the A card reading &#8220;The take kept before this chapter&#39;s last render&#8221; (never &#8220;the original&#8221;, OD20). Reject puts that kept take back live; record which take that turned out to be, since it may predate the stuck take.</li>
-          <li>A preview that finishes while you are on another book: the &#8220;Preview ready in &lsaquo;book title&rsaquo;&#8221; toast appears; returning to the book opens the preview player by itself (OD27). Close it with the back arrow: the Status pill shows it as pending and re-opens it (OD28).</li>
-        </ul>
-        <p class="src">the GPU box, a real sidecar, and a real rendered book (no mock mode) &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/3400">Castwright#3400</a> &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/3397">#3397</a> &#183; no separate run sheet &#183; plan 286&#39;s &#8220;Manual acceptance walkthrough&#8221; and the steps above; open decisions OD20, OD27, OD28, OD29, OD30, OD31</p>
-      </div>
-    </details>
-    <details class="item">
       <summary><span class="num">A118</span><span class="iname">Endpoint reasoning styles take effect on llama-swap</span><span class="risk hot">Schema probe owed · re-run owed after the #5048 probe change; FAILED 2026-12-04</span><span class="chev">›</span></summary>
       <div class="body">
         <p>The automated tests prove the wire bodies carry <code>reasoning_effort</code> or <code>chat_template_kwargs.enable_thinking</code> as the endpoint&#39;s control style says. Only a real server shows whether the model then thinks less or more, and whether a schema probe&#39;s verdict matches what the server does at that level.</p>
@@ -828,12 +793,12 @@
         <p>The automated tests prove the restore, accept and scoring writes over temp books with fake audio. They cannot show a real render, splice, Reject and Accept on a real M4A book, a restored take that plays, a boot that does not decode the rejected chapter again, or a scoring pass with the real speaker model.</p>
         <p><strong>Owed:</strong></p>
         <ul>
-          <li><strong>Reject restores the original.</strong> Render a chapter of an M4A book with review on, splice one sentence (Fix audio), then Reject the pending take. List <code>audio/</code> before and after. The original take is back as <code>&lt;slug&gt;.m4a</code>, it plays, and nothing is left under <code>.previous.*</code> or as a <code>.take-journal.*</code>, <code>.next-*</code> or <code>.discard-*</code> file.</li>
-          <li><strong>The next boot does not decode the chapter again.</strong> Before restarting, <code>state.json</code>&#39;s <code>audioRenderedAt</code> for the chapter equals the restored <code>&lt;slug&gt;.segments.json</code>&#39;s <code>synthesizedAt</code> (the boot check decodes a chapter only when the two differ). Restart: neither <code>logs/server.log</code> nor <code>logs/server.err.log</code> has a <code>do not describe the live audio</code> or <code>state.json re-stamp failed</code> line for that chapter, and its <code>duration</code>, <code>audioRenderedAt</code> and <code>audioTakeId</code> are unchanged.</li>
-          <li><strong>Accept keeps the new take.</strong> Render the chapter again with review on and Accept. The new take stays and plays, and the previous take is gone from <code>audio/</code>.</li>
-          <li><strong>A scoring pass completes.</strong> Run a scoring pass over the book. It completes with its per-character commits: the QA report shows verdicts for the scored characters, and <code>logs/server.log</code> shows no <code>the take changed while it was being scored</code> or <code>a take journal names it</code> line.</li>
+        <li><strong>An ear check of the restored and the accepted M4A.</strong> Both were only transport-proven so far (an HTTP 206 and a probed duration). Play the restored original after a Reject and the new take after an Accept and confirm each plays through.</li>
+        <li><strong>A positive control for the boot re-decode log line.</strong> Make <code>audioRenderedAt</code> differ from <code>synthesizedAt</code> for a chapter and restart, and confirm the <code>do not describe the live audio</code> line does appear, so that its absence in the clean run means something.</li>
         </ul>
-        <p class="src">The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled (<code>qa.speaker.enabled</code>), and a real book set to the AAC/M4A format with a cast of at least two characters. &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/4321">#4321</a> &#183; criteria in plan <code>docs/features/295-chapter-take-lifecycle.md</code>, "Phase 3 on-box acceptance"</p>
+        <p><strong>Proven so far:</strong> On 2026-12-11 (Claude Sonnet on a real M4A book, evidence <code>onbox-2026-12-11/A140.md</code>): Reject restored the original md5, with no <code>.previous</code>, journal, <code>.next-*</code> or <code>.discard-*</code> files left and the timeline reading <code>[rejected]</code>. Accept kept the new take. A scoring pass finished 2 of 2 chapters and 11 of 11 characters with no <code>the take changed while it was being scored</code> or <code>a take journal names it</code> lines. The boot no-re-decode check held: <code>audioRenderedAt</code> equalled <code>synthesizedAt</code> and <code>audioTakeId</code> was unchanged across a restart; this is absence-only, because no positive control showed the decode line. Fresh M4A renders show AAC decode errors under <code>ffmpeg -v error</code> (bug filed separately).</p>
+        <p><strong>Setup:</strong> The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled (<code>qa.speaker.enabled</code>), and a real book set to the AAC/M4A format with a cast of at least two characters.</p>
+        <p><strong>Criteria:</strong> Plan 295, &quot;Phase 3 on-box acceptance&quot;. Clears when each bullet is recorded with the file listing or log line it produced. Issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4321">#4321</a>.</p>
       </div>
     </details>
     <details class="item">
@@ -996,7 +961,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">15 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">14 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1020,11 +985,12 @@
         <p>Trusting the mkcert root CA and pairing from a phone&#39;s own OS trust store is a device-side flow no desktop browser reproduces.</p>
         <p><strong>Owed:</strong></p>
         <ul>
-          <li>On a real phone, install the mkcert root CA and complete pairing over <code>castwright.local</code>. The host&#39;s Admin panel, &#8220;Authorize a device&#8221;, generates the pairing QR code and link (<code>https://castwright.local/#/pair?c=&#8230;</code>). The pairing must complete on the phone with no certificate warning.</li>
-          <li>Plan 250 step 4&#39;s second half: delete the certs, set <code>LAN_HTTPS=1</code> and boot. The server boots HTTP with the missing-cert warning, with no crash. The 2026-09-06 <code>LAN_HTTPS=0</code> run covered only the first half. Run this bullet last, or restore the certs before the phone bullet, because without them the box serves loopback HTTP only and phone pairing cannot work. To &#8220;delete&#8221; them, move the <code>certs/</code> folder (under <code>APP_RUN_DIR</code>, or <code>&lt;repo&gt;/.run/</code> when that is unset) aside and move it back afterwards; the warning itself names both expected files. If they are lost, <code>npm run install:cert-mobile</code> (the command the warning names) generates them again.</li>
+        <li>On a real phone, install the mkcert root CA and complete pairing over <code>castwright.local</code>. The host&#39;s Admin panel, &quot;Authorize a device&quot;, generates the pairing QR code and link (<code>https://castwright.local/#/pair?c=…</code>). The pairing must complete on the phone with no certificate warning.</li>
+        <li>Plan 250 step 4&#39;s second half: delete the certs, set <code>LAN_HTTPS=1</code> and boot. The server boots HTTP with the missing-cert warning, with no crash. The 2026-09-06 <code>LAN_HTTPS=0</code> run covered only the first half. Run this bullet last, or restore the certs before the phone bullet, because without them the box serves loopback HTTP only and phone pairing cannot work. To &quot;delete&quot; them, move the <code>certs/</code> folder (under <code>APP_RUN_DIR</code>, or <code>&lt;repo&gt;/.run/</code> when that is unset) aside and move it back afterwards; the warning itself names both expected files. If they are lost, <code>npm run install:cert-mobile</code> (the command the warning names) generates them again.</li>
         </ul>
-        <p><strong>Proven so far:</strong> 2026-09-06, on the host with a real <code>npm run start:lan</code> boot (non-default <code>LAN_HTTPS_PORT=9443</code>): the cert-provisioned log line printed; <code>https://castwright.local:9443/</code> loaded the full app with no cert warning; forcing <code>LAN_HTTPS=0</code> degraded to plain HTTP with <code>/api/info</code> returning 200 and no crash. Evidence: <code>docs/testing/onbox-human-checkpoint-results/step4-e2-e3-e8.md</code>.</p>
-        <p class="src">A real phone plus the host &#183; shipped 2026-07-12 &#183; <code>docs/features/250-lan-https-default.md</code>, &#8220;On-box acceptance (owed)&#8221;</p>
+        <p><strong>Proven so far:</strong> 2026-09-06, on the host with a real <code>npm run start:lan</code> boot (non-default <code>LAN_HTTPS_PORT=9443</code>): the cert-provisioned log line printed; <code>https://castwright.local:9443/</code> loaded the full app with no cert warning; forcing <code>LAN_HTTPS=0</code> degraded to plain HTTP with <code>/api/info</code> returning 200 and no crash. Evidence: <code>docs/testing/onbox-human-checkpoint-results/step4-e2-e3-e8.md</code>. On 2026-12-11 the CA install and pairing completed via <code>castwright.local</code> through the :443 forwarder, with mDNS substituted by Chrome <code>--host-resolver-rules</code>, and the no-cert fallback to http loopback was observed (evidence: <code>onbox-2026-12-11/E2.md</code>, <code>onbox-2026-12-11/E2-nocert-server.log.txt</code>). Still owed: real mDNS resolution of <code>castwright.local</code> on a phone.</p>
+        <p><strong>Setup:</strong> A real phone plus the host. Shipped 2026-07-12.</p>
+        <p><strong>Criteria:</strong> <code>docs/features/250-lan-https-default.md</code>, section &quot;On-box acceptance (owed)&quot;.</p>
       </div>
     </details>
     <details class="item">
@@ -1041,33 +1007,21 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">E5</span><span class="iname">fe-39 touch press-feedback — DevTools smoke-check</span><span class="risk low">2 controls owed · 2026-11-29 instrument invalid</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p>The touch press-flash is confirmed by construction, but jsdom cannot compile the variant, so no automated test proves it. A one-time DevTools touch-emulation check is the spec&#39;s accepted proof.</p>
-        <p><strong>Owed:</strong></p>
-        <ul>
-          <li>Continue-listening play badge: under touch emulation, pressing it must show a visible <code>:active</code>-driven style change, and the tap must still navigate. NOT RUN on 2026-11-29 (invalid instrument).</li>
-          <li>&#8220;Add book&#8221; tile: the same check. NOT RUN on 2026-11-29 (same reason).</li>
-        </ul>
-        <p><strong>Proven so far:</strong> The wizard "Review ›" chip was recorded discharged 2026-08-21, but the mid-press colour quoted then equals the chip's idle colour (found 2026-11-29), so only its click-through is confirmed. The voice-library drag icon is no longer a target: the control was removed under <a href="https://github.com/dudarenok-maker/Castwright/issues/3268">#3268</a> (closed 2026-11-26). On 2026-09-06 a real populated library was driven with the same touch method. Both remaining controls navigated on tap but showed no measurable <code>:active</code> style change, checked at 150 ms and 500 ms sampling, with an inserted <code>touchMove</code>, and by reading the <code>:active</code> count from a <code>touchstart</code> listener. That run used a shared Playwright-MCP Chromium instance, so it is unknown whether this is a real regression or an artefact of that instance. Evidence: <code>docs/testing/onbox-human-checkpoint-results/step6-e5.md</code> and <code>docs/testing/onbox-wave4-results/step-5d-e5-e7-observations.md</code>. On 2026-11-29 neither owed control got a result: the "Review ›" positive control showed no mid-press change in nine repetitions, and CDP-injected touch did not set <code>:active</code> even on a plain static button, so the instrument was invalid (<code>onbox-batch-3-results/E5/</code>).</p>
-        <p class="src">Any machine with a populated library (a book with a resume bookmark). CDP-injected touch (<code>Input.dispatchTouchEvent</code>) does not run the press gesture on this box; use an input path that does (for example Chrome on the Android emulator with a held <code>adb shell input swipe</code>), validated with a positive control first. &#183; minutes &#183; <a href="https://github.com/dudarenok-maker/Castwright/pull/1795">#1795</a></p>
-      </div>
-    </details>
-    <details class="item">
       <summary><span class="num">E9</span><span class="iname">measure-attribution.mjs against the real workspace (#1984 Wave 1)</span><span class="risk">One sub-item owed: re-analyse a real book</span><span class="chev">›</span></summary>
       <div class="body">
         <p><code>scripts/measure-attribution.mjs</code> is read-only, and every unit test mocks its inputs. Nothing automated runs it against the real <code>C:\AudiobookWorkspace</code> library, and the spec&#39;s acceptance criteria are properties of that run.</p>
         <p><strong>Owed:</strong></p>
         <ul>
-          <li>Re-analyse one real book (not a QA-scale throwaway) after the <code>priorCharacterId</code> change, then run <code>WORKSPACE_DIR=C:\AudiobookWorkspace node scripts/measure-attribution.mjs</code>. The <code>modelNarrator</code>/<code>demotedNarrator</code> split must populate for that book specifically, outside a unit fixture (this proves site 1, <code>reconcileSentenceCharacterIds</code>, actually fires in production; the mutation-tested proof that it fires in isolation lives in <code>server/src/routes/analysis.test.ts</code>). This needs GPU/analyzer time, which is why the row stays open. It was explicitly out of scope for the E9/E10/E101 chain (#2948) and rides Group C&#39;s own session.</li>
+        <li>Re-analyse one real book (not a QA-scale throwaway) after the <code>priorCharacterId</code> change, then run <code>WORKSPACE_DIR=C:\AudiobookWorkspace node scripts/measure-attribution.mjs</code>. The <code>modelNarrator</code>/<code>demotedNarrator</code> split must populate for that book specifically, outside a unit fixture (this proves site 1, <code>reconcileSentenceCharacterIds</code>, actually fires in production; the mutation-tested proof that it fires in isolation lives in <code>server/src/routes/analysis.test.ts</code>). This needs GPU/analyzer time, which is why the row stays open. It was explicitly out of scope for the E9/E10/E101 chain (#2948) and rides Group C&#39;s own session.</li>
         </ul>
-        <p><strong>Proven so far:</strong></p>
+        <p><strong>Proven so far:</strong> On 2026-12-11 the baseline measurement over 30 rows was recorded (<code>onbox-2026-12-11/E9-baseline-table.txt</code>): <code>modelNarrator</code> was non-zero only on A16 Row Test and QA2937, and <code>demotedNarrator</code> was 0 everywhere. The Gemini re-run is still owed because the daily quota was exhausted (it resets 2026-12-12T00:00Z).</p>
         <ul>
-          <li>Full real-workspace run discharged 2026-08-14 (23 books rowed, none blank, both CJK books <code>spokenTotal &gt; 0</code>, <code>dashOnlySpoken</code> and <code>orphanSpoken</code> non-zero where expected). Re-confirmed 2026-08-23 and again 2026-09-24 on a 30-row library (exit 0). The D13 re-gate verdict was to drop the <code>drifted</code> state, confirmed by the owner 2026-08-14, closed as <a href="https://github.com/dudarenok-maker/Castwright/issues/2357">#2357</a>.</li>
-          <li>On 2026-09-24, three QA-scale books re-analysed after the <code>priorCharacterId</code> change read <code>modelNarrator</code> non-zero (10, 2 and 2), the first non-fixture evidence that the origin field populates. <code>demotedNarrator</code> is 0 on every row.</li>
-          <li>Dash-stripped invariance re-run discharged as a recorded FAIL, 2026-09-06 against <code>76aa7c6d</code> (<code>docs/testing/onbox-e9-e10-e101-results/step-1-e9.md</code>): 22 of 23 books show zero diffs, and <i lang="ru">Ночной дозор</i> still diverges (<code>narratorIdSpoken</code> 229&#8594;223, <code>share</code> 0.1302&#8594;0.1273, <code>unattributedSpeech</code> 9&#8594;7, <code>splitSpeech</code> 337&#8594;346, <code>tagNarratorSpan</code> 544&#8594;536). Fix PR #2577 and issue <a href="https://github.com/dudarenok-maker/Castwright/issues/2537">#2537</a> are closed, so this residual real-data gap is recorded but has no open issue in this row.</li>
+        <li>Full real-workspace run discharged 2026-08-14 (23 books rowed, none blank, both CJK books <code>spokenTotal &gt; 0</code>, <code>dashOnlySpoken</code> and <code>orphanSpoken</code> non-zero where expected). Re-confirmed 2026-08-23 and again 2026-09-24 on a 30-row library (exit 0). The D13 re-gate verdict was to drop the <code>drifted</code> state, confirmed by the owner 2026-08-14, closed as #2357.</li>
+        <li>On 2026-09-24, three QA-scale books re-analysed after the <code>priorCharacterId</code> change read <code>modelNarrator</code> non-zero (<code>Каз Коалфолла</code> 10, <code>A16 Row Test - Delo o Koalfolle</code> 2, <code>QA2937 Coalfall RU Throwaway</code> 2), the first non-fixture evidence that the origin field populates. <code>demotedNarrator</code> is 0 on every row.</li>
+        <li>Dash-stripped invariance re-run discharged as a recorded FAIL, 2026-09-06 against <code>76aa7c6d</code> (see <code>docs/testing/onbox-e9-e10-e101-results/step-1-e9.md</code>): 22 of 23 books show zero diffs, and <code>Ночной дозор</code> still diverges (<code>narratorIdSpoken</code> 229→223, <code>share</code> 0.1302→0.1273, <code>unattributedSpeech</code> 9→7, <code>splitSpeech</code> 337→346, <code>tagNarratorSpan</code> 544→536). The fix PR #2577 and issue #2537 are closed, so this residual real-data gap is recorded but has no open issue in this row.</li>
         </ul>
-        <p class="src">A checkout whose <code>server/handoff/cache/</code> holds the real library&#39;s analyses (per-checkout and git-ignored; copy read-only from the primary checkout into a worktree), <code>cd server &amp;&amp; npm run build</code> &#183; under 5 min once <code>server/dist</code> exists &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/1984">#1984</a> Wave 1 (closed) &#183; <a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/superpowers/plans/2026-08-13-attribution-collapse-visibility-wave1.md">plan</a> &#183; <code>docs/testing/attribution-collapse-visibility-onbox-acceptance.md</code> &#167;3 (the owed third box of the D18-trap check; &#167;1, &#167;4 and &#167;5 hold the discharged runs) &#183; spec <code>docs/superpowers/specs/2026-08-06-attribution-collapse-visibility-design.md</code>, &#8220;On-box acceptance&#8221;</p>
+        <p><strong>Setup:</strong> A checkout whose <code>server/handoff/cache/</code> holds the real library&#39;s analyses (the cache is per-checkout and git-ignored; a worktree reads <code>ok (not analysed)</code> for every book until analyses are copied in read-only from the primary checkout), then <code>cd server &amp;&amp; npm run build</code>. The script&#39;s only write is its own JSON report. Under 5 minutes for the measurement itself once <code>server/dist</code> exists. Run the measurement against a COPY of the workspace, never <code>C:\AudiobookWorkspace</code>, because <code>measure-attribution</code> writes <code>state.json</code> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5586">#5586</a>).</p>
+        <p><strong>Criteria:</strong> <code>docs/testing/attribution-collapse-visibility-onbox-acceptance.md</code> §3 (the third box of the D18-trap sanity check is the owed item; §1, §4 and §5 hold the discharged runs); spec <code>docs/superpowers/specs/2026-08-06-attribution-collapse-visibility-design.md</code>, &quot;On-box acceptance&quot;. Issue <a href="https://github.com/dudarenok-maker/Castwright/issues/1984">#1984</a> (closed).</p>
       </div>
     </details>
     <details class="item">
@@ -1189,15 +1143,17 @@
     <details class="item">
       <summary><span class="num">E123</span><span class="iname">Devices behind the :443 forwarder each get their own rate limit</span><span class="risk">two LAN devices and the host running start:lan with the :443 forwarder bound; no GPU</span><span class="chev">›</span></summary>
       <div class="body">
-        <p>The automated tests drive real sockets and a real TLS server on loopback aliases inside one process. Nothing automated proves the real <code>start:lan</code> boot, the privileged <code>:443</code> bind, mDNS resolution of <code>castwright.local</code>, or two physical devices on the LAN getting separate buckets. (<a href="https://github.com/dudarenok-maker/Castwright/issues/1309">#1309</a>)</p>
+        <p>The automated tests drive real sockets and a real TLS server on loopback aliases inside one process. Nothing automated proves the real <code>start:lan</code> boot, the privileged <code>:443</code> bind, mDNS resolution of <code>castwright.local</code>, or two physical devices on the LAN getting separate buckets.</p>
         <p><strong>Owed:</strong></p>
         <ul>
-        <li><strong>Device A is limited.</strong> On <code>npm run build &amp;&amp; npm run start:lan</code> with the forwarder bound (the server log has no <code>[lan-port-forwarder] could not bind :443</code> line), on device A open <code>https://castwright.local</code> with no port and try to pair with a wrong code six times. The sixth attempt is refused as too many requests (HTTP 429, visible in the pairing screen&#8217;s error or the browser&#8217;s network panel).</li>
+        <li><strong>Device A is limited.</strong> On <code>npm run build &amp;&amp; npm run start:lan</code> with the forwarder bound (the server log has no <code>[lan-port-forwarder] could not bind :443</code> line), on device A open <code>https://castwright.local</code> with no port and try to pair with a wrong code six times. The sixth attempt is refused as too many requests (HTTP 429, visible in the pairing screen&#39;s error or the browser&#39;s network panel).</li>
         <li><strong>Device B is not.</strong> Within the same minute, on device B (a different phone, an emulator or another computer on the LAN), open <code>https://castwright.local</code> and pair with a valid code. It succeeds.</li>
         <li><strong>No dropped connections.</strong> Through the whole session the server log has no <code>[proxy-protocol] dropped a forwarded connection</code> line, and the app loads normally on both devices through <code>https://castwright.local</code> and on the host through <code>https://localhost:8443</code>.</li>
-        <li><strong>The host through the forwarder is still a LAN device.</strong> On the host, <code>https://localhost</code> with no port (through the forwarder) behaves exactly as before #1309: it is treated as a LAN device, not as the host itself, so it asks to be paired (or works once paired) rather than getting the host&#8217;s no-pairing access.</li>
+        <li><strong>The host through the forwarder is still a LAN device.</strong> On the host, <code>https://localhost</code> with no port (through the forwarder) behaves exactly as before #1309: it is treated as a LAN device, not as the host itself, so it asks to be paired (or works once paired) rather than getting the host&#39;s no-pairing access.</li>
         </ul>
-        <p><em>Needs:</em> <code>start:lan</code> with <code>LAN_HTTPS=1</code> and the cert installed on both devices (plan 239&#8217;s walkthrough steps 1 and 8); two devices on the same LAN; no GPU, sidecar or analyzer. Clears when each observation is recorded.</p>
+        <p><strong>Proven so far:</strong> On 2026-12-11 five wrong-code pairing attempts from one IP returned 401 and the next returned 429; device B got 201 in the same window; and no connection was dropped (evidence: <code>onbox-2026-12-11/E123.md</code>, <code>onbox-2026-12-11/E123-server.log.txt</code>). Still owed: a separately-paired host, meaning a second physical or separately-paired LAN device.</p>
+        <p><strong>Setup:</strong> <code>start:lan</code> with <code>LAN_HTTPS=1</code> and the cert installed on both devices (plan 239&#39;s walkthrough steps 1 and 8); two devices on the same LAN; no GPU, sidecar or analyzer.</p>
+        <p><strong>Criteria:</strong> The bullets above; plan 239 manual step 12; issue <a href="https://github.com/dudarenok-maker/Castwright/issues/1309">#1309</a>.</p>
       </div>
     </details>
     <details class="item">

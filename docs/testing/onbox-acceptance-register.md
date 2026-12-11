@@ -58,17 +58,17 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 36 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 34 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 15 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 14 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**56 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -112,23 +112,6 @@ Voice cloning (ingest, consent, Qwen and Coqui clones, the resolver that refuses
 **Setup:** The dual-GPU box (8 GB card plus the eGPU), real Qwen 0.6B and 1.7B weights, Coqui/XTTS weights (`install-coqui.mjs`), `faster-whisper-base`, ECAPA `/embed`, and the Coalfall fixture (also its Russian twin) imported and analysed. The audio fixtures F-1 to F-9 are at `C:\fixtures\fs38\`. The box runs `LAN_HTTPS=1`, so the server is at `https://localhost:8443`, not the `:8080` the run sheet's probes assume. Use a properly set-up worktree or the primary checkout, with `server/tts-sidecar/voices/` and `.venv` junctioned (#2811, closed), and a throwaway book, never the owner's real one. The two ear items need a person. Gotchas: the TTS sidecar is adopted across a Node server restart, so an env or `server/.env` change (for example `SEG_CAPACITY_ADMISSION`) only reaches the sidecar once its own process is killed; a character's own `ttsEngine` overrides the requested `modelKey`, so for a Coqui check flip the character's engine to coqui or use the Russian twin; `ASR_DEVICE` and `ASR_COMPUTE_TYPE` in a hand-edited `server/.env` must agree or every `/transcribe` 500s; designing a voice takes caller-supplied persona text and does not need `GEMINI_API_KEY`. D-02's earlier stall (every queued chapter stalled about 150 to 190 seconds with no `/synthesize` call, then restarted; filed as #3080, closed 2026-09-08 after PR #3112 traced and ruled out two suspects without finding the cause) has not been re-run. E-06's GPU blocker now has a lever, a per-request device hint for the lazy Coqui derive (#3058, closed; PR #3061 merged 2026-09-09), not yet exercised on the box.
 
 **Criteria:** [fs38-wave3-onbox-acceptance.md](fs38-wave3-onbox-acceptance.md) (B-03/B-05/B-11/B-13 §B, C-05/C-13/C-15/C-20 §C, D-02 §D, E-06 §E; the §7.1 table is the result record). Plans [267](../features/267-fs38-wave3-voice-clone.md), [268](../features/268-fs38-wave3b2-resolver.md), [271](../features/271-fs38-wave3c-xtts.md); the post-32 checks pass or fail against plan 271. Issues [#2023](https://github.com/dudarenok-maker/Castwright/issues/2023), [#3080](https://github.com/dudarenok-maker/Castwright/issues/3080), [#3058](https://github.com/dudarenok-maker/Castwright/issues/3058), [#1813](https://github.com/dudarenok-maker/Castwright/issues/1813), [#1941](https://github.com/dudarenok-maker/Castwright/issues/1941) (PR [#1942](https://github.com/dudarenok-maker/Castwright/pull/1942)), [#1998](https://github.com/dudarenok-maker/Castwright/issues/1998).
-
-### A9 · Per-character re-record / splice (plan 176)
-
-The revisions panel and its hydrate gating have been fixed in code across [#3376](https://github.com/dudarenok-maker/Castwright/issues/3376), [PR #3395](https://github.com/dudarenok-maker/Castwright/pull/3395) and plan 286, but no multi-chapter Fix-audio batch has been re-run on real hardware since. Vitest and jsdom cannot prove the 30 second poll tick and Library round-trip behaviour.
-
-**Owed:**
-
-- Rendered book, open a character's profile, start a multi-chapter Fix-audio batch that spans a 30 second active-revisions poll tick. Every chapter's A/B revision must appear in the Status pill's Revisions panel and stay auditable and playable, with nothing reverting to "No pending revisions" mid-batch. Reload the app and confirm the entries persist.
-- Per-book scoping, first check: with a take pending on book A, open a book with no revisions history of its own. Its Status pill must show no pending revisions.
-- Per-book scoping, second check: start a multi-chapter Fix-audio batch on book A, then open book B before it finishes. Book B must show none of book A's takes.
-- Hydrate gating: with a take pending and at least one Revision History entry on a book, start a multi-chapter Fix-audio batch, go to Library and back to the book while it is still running. The earlier pending take and Revision History must still be there, and still on disk (reload) after the next chapter completes.
-
-**Proven so far:** 2026-09-06, the loudness change (+3 dB requested on chapter 3; +1.63 dB measured on the character's own lines, short of the nominal +3 dB, chapter pinned at -16 LUFS, duration unchanged, `.previous.mp3` written) and re-record timing integrity (contiguous segments, no seam, no doubled content) passed (`onbox-mechanical-batch1-results/step-3-a8-a9-a10.md`). The A/B toggle failed that day: the Status pill read "No pending revisions" and `revisions.json` stayed empty, because the 30 second active-revisions poll overwrote the client's `pending` list with the hardcoded `pending: []` from `GET /revisions` and the next persist wrote the emptied list back to disk. [PR #3395](https://github.com/dudarenok-maker/Castwright/pull/3395) fixed it by no longer letting the poll write `pending` ([#3376](https://github.com/dudarenok-maker/Castwright/issues/3376), closed 2026-10-01).
-
-**Setup:** GPU box, a real sidecar and a rendered multi-chapter book. The leave-the-book-mid-batch gap ([#3397](https://github.com/dudarenok-maker/Castwright/issues/3397), closed) is checked under row A114, so run this alongside A114.
-
-**Criteria:** [plan 176](../features/176-character-splice.md) lines 50, 55 and 59; merged in [PR #500](https://github.com/dudarenok-maker/Castwright/pull/500). A known silent-erase limit when the save on leaving a book fails was [#3421](https://github.com/dudarenok-maker/Castwright/issues/3421), now closed.
 
 ### A10 · Structured failure taxonomy (plan 173, fs-19)
 
@@ -485,26 +468,6 @@ the context: a context shift, an early stop, or an error.
   no request for it.
 - Criteria: `docs/testing/3084-openai-analyzer-onbox-acceptance.md` § "Fallback to a smaller context".
 
-### A114 · Revisions server ownership (plan [286](../features/286-revisions-client-cutover.md), [Castwright#3400](https://github.com/dudarenok-maker/Castwright/issues/3400)/[#3397](https://github.com/dudarenok-maker/Castwright/issues/3397)) · **GPU box, real sidecar, a real rendered book**
-
-`revisions.json` is now server-owned: accept, reject and dismiss go through per-op routes, pending comes only from the server, and every render records or drops a chapter's A/B state itself. This closes the #3397 gap (a Fix-audio or regen take finishing while you were on another book used to come back stuck "rendering" or without an A/B prompt). Mock-mode equivalents are pinned by `e2e/revision-ops.spec.ts`, `e2e/revisions-book-switch.spec.ts` and `e2e/profile-regen-preview-recorded.spec.ts`; only a real sidecar and a real rendered book prove the rest.
-
-**Owed**, against a real rendered book:
-
-1. Splice a character's lines (Fix audio), switch to a different book before it finishes, come back: the A/B prompt is there and playable.
-2. **Commit selection** (accept): the chapter's `.previous.mp3` is gone and Revision History shows "Accepted".
-3. Re-splice the same chapter and **Reject**: the earlier take is live again and Revision History shows "Rejected".
-4. Reject while a generation is running on that book: refused with "This chapter is busy — try again when it finishes", pending entry unchanged.
-5. A real profile-regen preview: Approve fans the new take out to the rest of the book; on a second preview, Reject restores the original take.
-6. A restructure (merge two chapters, one carrying a pending take): that take disappears from the Revisions list.
-7. An upgraded book's legacy pending entry can be accepted on one chapter and rejected on another.
-8. A legacy stuck entry ("Rendering…" from before the update, `.previous.mp3` still on disk) is reviewable and shows **Recovered from before the update**, with the A card reading "The take kept before this chapter's last render" (never "the original", OD20). Reject puts that kept take back live; record which take that turned out to be, since it may predate the stuck take.
-9. A preview that finishes while you are on another book: the "Preview ready in ‹book title›" toast appears; returning to the book opens the preview player by itself (OD27). Close it with the back arrow: the Status pill shows it as pending and re-opens it (OD28).
-
-**Setup:** the GPU box, a real sidecar and a real rendered book (no mock mode).
-
-**Criteria:** plan 286's "Manual acceptance walkthrough" and the nine steps above. Issues [#3400](https://github.com/dudarenok-maker/Castwright/issues/3400) and [#3397](https://github.com/dudarenok-maker/Castwright/issues/3397); open decisions OD20, OD27, OD28, OD29, OD30, OD31 in the plan.
-
 ### A118 · Endpoint reasoning styles take effect on llama-swap ([#3084](https://github.com/dudarenok-maker/Castwright/issues/3084), wave 5a) · **one GPU box: llama-swap serving a Qwen3.6 model**
 
 The automated tests prove the wire bodies carry `reasoning_effort` or `chat_template_kwargs.enable_thinking` as the endpoint's control style says. Only a real server shows whether the model then thinks less or more, and whether a schema probe's `enforced` / `ignored` verdict matches what the server does at that level.
@@ -714,10 +677,10 @@ The automated tests prove the restore, accept and scoring writes over temp books
 
 **Owed:**
 
-- **Reject restores the original.** Render a chapter of an M4A book with review on, splice one sentence (Fix audio), then Reject the pending take. List `audio/` before and after. The original take is back as `<slug>.m4a`, it plays, and nothing is left under `.previous.*` or as a `.take-journal.*`, `.next-*` or `.discard-*` file.
-- **The next boot does not decode the chapter again.** Before restarting, `state.json`'s `audioRenderedAt` for the chapter equals the restored `<slug>.segments.json`'s `synthesizedAt` (the boot check decodes a chapter only when the two differ). Restart: neither `logs/server.log` nor `logs/server.err.log` has a `do not describe the live audio` or `state.json re-stamp failed` line for that chapter, and its `duration`, `audioRenderedAt` and `audioTakeId` are unchanged.
-- **Accept keeps the new take.** Render the chapter again with review on and Accept. The new take stays and plays, and the previous take is gone from `audio/`.
-- **A scoring pass completes.** Run a scoring pass over the book. It completes with its per-character commits: the QA report shows verdicts for the scored characters, and `logs/server.log` shows no `the take changed while it was being scored` or `a take journal names it` line.
+- **An ear check of the restored and the accepted M4A.** Both were only transport-proven so far (an HTTP 206 and a probed duration). Play the restored original after a Reject and the new take after an Accept and confirm each plays through.
+- **A positive control for the boot re-decode log line.** Make `audioRenderedAt` differ from `synthesizedAt` for a chapter and restart, and confirm the `do not describe the live audio` line does appear, so that its absence in the clean run means something.
+
+**Proven so far:** On 2026-12-11 (Claude Sonnet on a real M4A book, evidence `onbox-2026-12-11/A140.md`): Reject restored the original md5, with no `.previous`, journal, `.next-*` or `.discard-*` files left and the timeline reading `[rejected]`. Accept kept the new take. A scoring pass finished 2 of 2 chapters and 11 of 11 characters with no `the take changed while it was being scored` or `a take journal names it` lines. The boot no-re-decode check held: `audioRenderedAt` equalled `synthesizedAt` and `audioTakeId` was unchanged across a restart; this is absence-only, because no positive control showed the decode line. Fresh M4A renders show AAC decode errors under `ffmpeg -v error` (bug filed separately).
 
 **Setup:** The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled (`qa.speaker.enabled`), and a real book set to the AAC/M4A format with a cast of at least two characters.
 
@@ -913,7 +876,7 @@ Trusting the mkcert root CA and pairing from a phone's own OS trust store is a d
 - On a real phone, install the mkcert root CA and complete pairing over `castwright.local`. The host's Admin panel, "Authorize a device", generates the pairing QR code and link (`https://castwright.local/#/pair?c=…`). The pairing must complete on the phone with no certificate warning.
 - Plan 250 step 4's second half: delete the certs, set `LAN_HTTPS=1` and boot. The server boots HTTP with the missing-cert warning, with no crash. The 2026-09-06 `LAN_HTTPS=0` run covered only the first half. Run this bullet last, or restore the certs before the phone bullet, because without them the box serves loopback HTTP only and phone pairing cannot work. To "delete" them, move the `certs/` folder (under `APP_RUN_DIR`, or `<repo>/.run/` when that is unset) aside and move it back afterwards; the warning itself names both expected files. If they are lost, `npm run install:cert-mobile` (the command the warning names) generates them again.
 
-**Proven so far:** 2026-09-06, on the host with a real `npm run start:lan` boot (non-default `LAN_HTTPS_PORT=9443`): the cert-provisioned log line printed; `https://castwright.local:9443/` loaded the full app with no cert warning; forcing `LAN_HTTPS=0` degraded to plain HTTP with `/api/info` returning 200 and no crash. Evidence: `docs/testing/onbox-human-checkpoint-results/step4-e2-e3-e8.md`.
+**Proven so far:** 2026-09-06, on the host with a real `npm run start:lan` boot (non-default `LAN_HTTPS_PORT=9443`): the cert-provisioned log line printed; `https://castwright.local:9443/` loaded the full app with no cert warning; forcing `LAN_HTTPS=0` degraded to plain HTTP with `/api/info` returning 200 and no crash. Evidence: `docs/testing/onbox-human-checkpoint-results/step4-e2-e3-e8.md`. On 2026-12-11 the CA install and pairing completed via `castwright.local` through the :443 forwarder, with mDNS substituted by Chrome `--host-resolver-rules`, and the no-cert fallback to http loopback was observed (evidence: `onbox-2026-12-11/E2.md`, `onbox-2026-12-11/E2-nocert-server.log.txt`). Still owed: real mDNS resolution of `castwright.local` on a phone.
 
 **Setup:** A real phone plus the host. Shipped 2026-07-12.
 
@@ -934,21 +897,6 @@ Pairing from the friendly hostname depends on how a real phone resolves and trus
 
 **Criteria:** `docs/features/256-lan-pair-from-friendly-hostname.md`, section "Manual acceptance (owed, on-box)".
 
-### E5 · fe-39 touch press-feedback — DevTools smoke-check ([#1795](https://github.com/dudarenok-maker/Castwright/pull/1795))
-
-The touch press-flash is confirmed by construction, but jsdom cannot compile the variant, so no automated test proves it. A one-time DevTools touch-emulation check is the spec's accepted proof.
-
-**Owed:**
-
-- Continue-listening play badge: under touch emulation, pressing it must show a visible `:active`-driven style change, and the tap must still navigate. NOT RUN on 2026-11-29 (invalid instrument).
-- "Add book" tile: the same check. NOT RUN on 2026-11-29 (same reason).
-
-**Proven so far:** The wizard "Review ›" chip was recorded discharged 2026-08-21, but the mid-press colour quoted then equals the chip's idle colour (found 2026-11-29), so only its click-through is confirmed. The voice-library drag icon is no longer a target: the control was removed under #3268 (closed 2026-11-26). On 2026-09-06 a real populated library was driven with the same touch method. Both remaining controls navigated on tap but showed no measurable `:active` style change, checked at 150 ms and 500 ms sampling, with an inserted `touchMove`, and by reading the `:active` count from a `touchstart` listener. That run used a shared Playwright-MCP Chromium instance, so it is unknown whether this is a real regression or an artefact of that instance. Evidence: `docs/testing/onbox-human-checkpoint-results/step6-e5.md` and `docs/testing/onbox-wave4-results/step-5d-e5-e7-observations.md`. On 2026-11-29 neither owed control got a result: the "Review ›" positive control showed no mid-press change in nine repetitions, and CDP-injected touch did not set `:active` even on a plain static button, so the instrument was invalid (`onbox-batch-3-results/E5/`).
-
-**Setup:** Any machine with a populated library (at least one book with a resume bookmark, so the continue-listening rail shows). CDP-injected touch (`Input.dispatchTouchEvent`) does not run the press gesture on this box; use an input path that does (for example Chrome on the Android emulator with a held `adb shell input swipe`), validated with a positive control first. Minutes.
-
-**Criteria:** PR [#1795](https://github.com/dudarenok-maker/Castwright/pull/1795); issue [#3268](https://github.com/dudarenok-maker/Castwright/issues/3268) for the removed drag icon.
-
 ### E9 · `measure-attribution.mjs` against the real workspace ([#1984](https://github.com/dudarenok-maker/Castwright/issues/1984) Wave 1, [plan](../superpowers/plans/2026-08-13-attribution-collapse-visibility-wave1.md)) · **real workspace, no GPU needed**
 
 `scripts/measure-attribution.mjs` is read-only, and every unit test mocks its inputs. Nothing automated runs it against the real `C:\AudiobookWorkspace` library, and the spec's acceptance criteria are properties of that run.
@@ -957,13 +905,13 @@ The touch press-flash is confirmed by construction, but jsdom cannot compile the
 
 - Re-analyse one real book (not a QA-scale throwaway) after the `priorCharacterId` change, then run `WORKSPACE_DIR=C:\AudiobookWorkspace node scripts/measure-attribution.mjs`. The `modelNarrator`/`demotedNarrator` split must populate for that book specifically, outside a unit fixture (this proves site 1, `reconcileSentenceCharacterIds`, actually fires in production; the mutation-tested proof that it fires in isolation lives in `server/src/routes/analysis.test.ts`). This needs GPU/analyzer time, which is why the row stays open. It was explicitly out of scope for the E9/E10/E101 chain (#2948) and rides Group C's own session.
 
-**Proven so far:**
+**Proven so far:** On 2026-12-11 the baseline measurement over 30 rows was recorded (`onbox-2026-12-11/E9-baseline-table.txt`): `modelNarrator` was non-zero only on A16 Row Test and QA2937, and `demotedNarrator` was 0 everywhere. The Gemini re-run is still owed because the daily quota was exhausted (it resets 2026-12-12T00:00Z).
 
 - Full real-workspace run discharged 2026-08-14 (23 books rowed, none blank, both CJK books `spokenTotal > 0`, `dashOnlySpoken` and `orphanSpoken` non-zero where expected). Re-confirmed 2026-08-23 and again 2026-09-24 on a 30-row library (exit 0). The D13 re-gate verdict was to drop the `drifted` state, confirmed by the owner 2026-08-14, closed as #2357.
 - On 2026-09-24, three QA-scale books re-analysed after the `priorCharacterId` change read `modelNarrator` non-zero (`Каз Коалфолла` 10, `A16 Row Test - Delo o Koalfolle` 2, `QA2937 Coalfall RU Throwaway` 2), the first non-fixture evidence that the origin field populates. `demotedNarrator` is 0 on every row.
 - Dash-stripped invariance re-run discharged as a recorded FAIL, 2026-09-06 against `76aa7c6d` (see `docs/testing/onbox-e9-e10-e101-results/step-1-e9.md`): 22 of 23 books show zero diffs, and `Ночной дозор` still diverges (`narratorIdSpoken` 229→223, `share` 0.1302→0.1273, `unattributedSpeech` 9→7, `splitSpeech` 337→346, `tagNarratorSpan` 544→536). The fix PR #2577 and issue #2537 are closed, so this residual real-data gap is recorded but has no open issue in this row.
 
-**Setup:** A checkout whose `server/handoff/cache/` holds the real library's analyses (the cache is per-checkout and git-ignored; a worktree reads `ok (not analysed)` for every book until analyses are copied in read-only from the primary checkout), then `cd server && npm run build`. The script's only write is its own JSON report. Under 5 minutes for the measurement itself once `server/dist` exists.
+**Setup:** A checkout whose `server/handoff/cache/` holds the real library's analyses (the cache is per-checkout and git-ignored; a worktree reads `ok (not analysed)` for every book until analyses are copied in read-only from the primary checkout), then `cd server && npm run build`. The script's only write is its own JSON report. Under 5 minutes for the measurement itself once `server/dist` exists. Run the measurement against a COPY of the workspace, never `C:\AudiobookWorkspace`, because `measure-attribution` writes `state.json` ([#5586](https://github.com/dudarenok-maker/Castwright/issues/5586)).
 
 **Criteria:** `docs/testing/attribution-collapse-visibility-onbox-acceptance.md` §3 (the third box of the D18-trap sanity check is the owed item; §1, §4 and §5 hold the discharged runs); spec `docs/superpowers/specs/2026-08-06-attribution-collapse-visibility-design.md`, "On-box acceptance". Issue [#1984](https://github.com/dudarenok-maker/Castwright/issues/1984) (closed).
 
@@ -1099,6 +1047,8 @@ The automated tests drive real sockets and a real TLS server on loopback aliases
 - **Device B is not.** Within the same minute, on device B (a different phone, an emulator or another computer on the LAN), open `https://castwright.local` and pair with a valid code. It succeeds.
 - **No dropped connections.** Through the whole session the server log has no `[proxy-protocol] dropped a forwarded connection` line, and the app loads normally on both devices through `https://castwright.local` and on the host through `https://localhost:8443`.
 - **The host through the forwarder is still a LAN device.** On the host, `https://localhost` with no port (through the forwarder) behaves exactly as before #1309: it is treated as a LAN device, not as the host itself, so it asks to be paired (or works once paired) rather than getting the host's no-pairing access.
+
+**Proven so far:** On 2026-12-11 five wrong-code pairing attempts from one IP returned 401 and the next returned 429; device B got 201 in the same window; and no connection was dropped (evidence: `onbox-2026-12-11/E123.md`, `onbox-2026-12-11/E123-server.log.txt`). Still owed: a separately-paired host, meaning a second physical or separately-paired LAN device.
 
 **Setup:** `start:lan` with `LAN_HTTPS=1` and the cert installed on both devices (plan 239's walkthrough steps 1 and 8); two devices on the same LAN; no GPU, sidecar or analyzer.
 

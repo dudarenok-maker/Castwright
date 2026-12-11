@@ -1,0 +1,14 @@
+data: {"type":"warning","code":"dual_model_off_multi_engine","message":"This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on \"Keep both voice engines loaded\" in Admin → Model Manager → Voice engine avoids engine-swap latency.","engines":["coqui","qwen"]}
+
+data: {"type":"resume_from","resumeFromCompletedChapterIds":[4]}
+
+data: {"type":"chapter_complete","chapterId":4,"characterId":null,"progress":1,"currentLine":227,"totalLines":227,"audioModelKey":"qwen3-tts-1.7b"}
+
+data: {"type":"progress","chapterId":3,"characterId":null,"progress":0.01,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.005,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"idle"}
+
