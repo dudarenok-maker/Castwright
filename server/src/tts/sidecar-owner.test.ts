@@ -10,7 +10,7 @@ import {
   claimSidecarOwnership,
   enforceSingleSidecarOwner,
   findConflictingOwner,
-  identifyProcess,
+  getProcessStartMs,
   isPortListening,
   isProcessAlive,
   legacySidecarOwnerPath,
@@ -18,6 +18,7 @@ import {
   readSidecarOwner,
   releaseSidecarOwnership,
   resolveSidecarPort,
+  START_TIME_MARGIN_MS,
   sidecarOwnerPath,
 } from './sidecar-owner.js';
 
@@ -406,7 +407,7 @@ describe('claimSidecarOwnership', () => {
         nowIso: () => 'reload',
         // Mock aliveFn to report that legacy process (200) is alive but others are dead
         aliveFn: (p: number) => p === 200,
-        identityFn: () => 'node',
+        startTimeFn: () => null,
       });
       // Port-keyed note updated to new pid 101
       expect(readSidecarOwner(runDir, 9000)?.pid).toBe(101);
@@ -724,7 +725,7 @@ describe('releaseSidecarOwnership', () => {
 describe('findConflictingOwner', () => {
   const alive = () => true;
   const dead = () => false;
-  const isNode = () => 'node' as const;
+  const unknownStart = () => null;
 
   it('returns null when there is no note', () => {
     expect(findConflictingOwner({ runDir, pid: 1, ppid: 1, aliveFn: alive })).toBeNull();
@@ -752,7 +753,7 @@ describe('findConflictingOwner', () => {
       pid: 200,
       ppid: 8,
       aliveFn: alive,
-      identityFn: isNode,
+      startTimeFn: unknownStart,
     });
     expect(conflict?.pid).toBe(100);
   });
@@ -769,7 +770,7 @@ describe('findConflictingOwner', () => {
       ppid: 9,
       port: 9000,
       aliveFn: (pid) => pid === 100,
-      identityFn: isNode,
+      startTimeFn: unknownStart,
     });
     expect(conflict?.pid).toBe(100);
   });
@@ -817,7 +818,7 @@ describe('findConflictingOwner', () => {
       ppid: 8, // different ppid
       port: 9000, // same port as legacy note
       aliveFn: () => true, // legacy owner is alive
-      identityFn: isNode,
+      startTimeFn: unknownStart,
     });
     expect(conflict?.pid).toBe(100);
   });
@@ -874,7 +875,7 @@ describe('enforceSingleSidecarOwner', () => {
       pid: 200,
       ppid: 8,
       aliveFn: () => true,
-      identityFn: () => 'node',
+      startTimeFn: () => null,
       log,
       exit,
     });
@@ -937,7 +938,7 @@ describe('enforceSingleSidecarOwner', () => {
       ppid: 8,
       port: 9000,
       aliveFn: () => true,
-      identityFn: () => 'node',
+      startTimeFn: () => null,
       log,
       exit,
     });
@@ -975,7 +976,7 @@ describe('enforceSingleSidecarOwner', () => {
       ppid: 8,
       port: 9000,
       aliveFn: () => true,
-      identityFn: () => 'node',
+      startTimeFn: () => null,
       log,
       exit,
     });
@@ -1029,6 +1030,9 @@ describe('enforceSingleSidecarOwner', () => {
 });
 
 describe('stale owner after a hard kill (#5531)', () => {
+  const T0 = Date.parse('2026-01-01T00:00:00.000Z');
+  const staleNote = { pid: 100, ppid: 7, port: 9000, startedAt: new Date(T0).toISOString() };
+  const claimed = { pid: 200, ppid: 8, port: 9000, startedAt: 'fresh' };
   const enforce = (extra: Partial<Parameters<typeof enforceSingleSidecarOwner>[0]> = {}) => {
     const log = vi.fn();
     const exit = vi.fn();
@@ -1045,50 +1049,58 @@ describe('stale owner after a hard kill (#5531)', () => {
     });
     return { ok, log, exit };
   };
-  const staleNote = { pid: 100, ppid: 7, port: 9000, startedAt: 'old' };
-  const claimed = { pid: 200, ppid: 8, port: 9000, startedAt: 'fresh' };
 
-  it('replaces a note naming a dead pid, without looking up its identity', () => {
+  it('replaces a note naming a dead pid, without looking up its start time', () => {
     writeNote(staleNote);
-    const identityFn = vi.fn();
-    const { ok, exit } = enforce({ aliveFn: () => false, identityFn });
+    const startTimeFn = vi.fn();
+    const { ok, exit } = enforce({ aliveFn: () => false, startTimeFn });
     expect(ok).toBe(true);
     expect(exit).not.toHaveBeenCalled();
-    expect(identityFn).not.toHaveBeenCalled();
+    expect(startTimeFn).not.toHaveBeenCalled();
     expect(readSidecarOwner(runDir, 9000)).toEqual(claimed);
   });
 
-  it('replaces a note whose pid was reused by an unrelated process', () => {
+  it('replaces a note whose pid is now held by a process that started after the note', () => {
     writeNote(staleNote);
-    const identityFn = vi.fn(() => 'unrelated' as const);
-    const { ok, exit } = enforce({ aliveFn: () => true, identityFn });
-    expect(identityFn).toHaveBeenCalledWith(100);
+    const startTimeFn = vi.fn(() => T0 + START_TIME_MARGIN_MS + 1);
+    const { ok, exit } = enforce({ aliveFn: () => true, startTimeFn });
+    expect(startTimeFn).toHaveBeenCalledWith(100);
     expect(ok).toBe(true);
     expect(exit).not.toHaveBeenCalled();
     expect(readSidecarOwner(runDir, 9000)).toEqual(claimed);
   });
 
   it.each([
-    ['is a node process', () => 'node' as const],
-    ['cannot be identified', () => 'unknown' as const],
+    ['started before the note', () => T0 - 60_000],
+    ['started within the clock-step margin after the note', () => T0 + START_TIME_MARGIN_MS],
+    ['has an unknown start time', () => null],
     [
-      'makes the identity lookup throw',
+      'makes the start-time lookup throw',
       (): never => {
         throw new Error('lookup failed');
       },
     ],
-  ])('still refuses when the live owner %s', (_label, identityFn) => {
+  ])('still refuses when the live owner %s', (_label, startTimeFn) => {
     writeNote(staleNote);
-    const { ok, log, exit } = enforce({ aliveFn: () => true, identityFn });
+    const { ok, log, exit } = enforce({ aliveFn: () => true, startTimeFn });
     expect(ok).toBe(false);
     expect(exit).toHaveBeenCalledWith(1);
     expect(log).toHaveBeenCalledWith(expect.stringContaining('FATAL'));
     expect(readSidecarOwner(runDir, 9000)).toEqual(staleNote);
   });
 
-  it('removes a legacy note whose pid was reused by an unrelated process', () => {
+  it('still refuses when the note has no parseable startedAt, without a lookup', () => {
+    writeNote({ ...staleNote, startedAt: '' });
+    const startTimeFn = vi.fn(() => T0 + 10 * 60_000);
+    const { ok, exit } = enforce({ aliveFn: () => true, startTimeFn });
+    expect(ok).toBe(false);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(startTimeFn).not.toHaveBeenCalled();
+  });
+
+  it('removes a legacy note whose pid is now held by a process that started after it', () => {
     writeFileSync(legacySidecarOwnerPath(runDir), JSON.stringify(staleNote), 'utf8');
-    const { ok, exit } = enforce({ aliveFn: () => true, identityFn: () => 'unrelated' });
+    const { ok, exit } = enforce({ aliveFn: () => true, startTimeFn: () => T0 + 60_000 });
     expect(ok).toBe(true);
     expect(exit).not.toHaveBeenCalled();
     expect(() => readFileSync(legacySidecarOwnerPath(runDir), 'utf8')).toThrow();
@@ -1096,26 +1108,70 @@ describe('stale owner after a hard kill (#5531)', () => {
   });
 });
 
-describe('identifyProcess (#5531, real lookup on this platform)', () => {
-  // The lookup itself is bounded by IDENTITY_TIMEOUT_MS (5 s).
-  it('identifies the current process as node', () => {
-    expect(identifyProcess(process.pid)).toBe('node');
+describe('start-time check with the production defaults (#5531, real lookup on this platform)', () => {
+  // The lookup is bounded by START_TIME_TIMEOUT_MS (5 s); PowerShell start-up is slow on Windows.
+  const spawnSleeper = () =>
+    process.platform === 'win32'
+      ? spawn('ping', ['-n', '30', '127.0.0.1'], { stdio: 'ignore', windowsHide: true })
+      : spawn('sleep', ['30'], { stdio: 'ignore', windowsHide: true });
+  const hourAgo = () => new Date(Date.now() - 60 * 60_000).toISOString();
+  const opts = (extra: Partial<Parameters<typeof enforceSingleSidecarOwner>[0]> = {}) => ({
+    runDir,
+    pid: 200,
+    ppid: 8,
+    port: 9000,
+    portListeningFn: async () => false,
+    log: vi.fn(),
+    exit: vi.fn(),
+    ...extra,
+  });
+
+  it('reads the start time of the current process as a moment in the past', () => {
+    const ms = getProcessStartMs(process.pid);
+    expect(ms).not.toBeNull();
+    expect(ms!).toBeLessThan(Date.now());
+    expect(ms!).toBeGreaterThan(Date.now() - 24 * 60 * 60_000);
   }, 10_000);
 
-  it('answers unknown for a pid that does not exist', () => {
-    expect(identifyProcess(2_147_483_646)).toBe('unknown');
+  it('answers null for a pid that does not exist', () => {
+    expect(getProcessStartMs(2_147_483_646)).toBeNull();
   }, 10_000);
 
-  it('identifies a live non-node process as unrelated', async () => {
-    const child =
-      process.platform === 'win32'
-        ? spawn('ping', ['-n', '30', '127.0.0.1'], { stdio: 'ignore', windowsHide: true })
-        : spawn('sleep', ['30'], { stdio: 'ignore', windowsHide: true });
+  it('enforce takes over a note whose pid is held by a process started after the note', async () => {
+    const child = spawnSleeper();
     try {
       await once(child, 'spawn');
-      expect(identifyProcess(child.pid!)).toBe('unrelated');
+      writeNote({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo() });
+      const o = opts();
+      expect(enforceSingleSidecarOwner(o)).toBe(true);
+      expect(o.exit).not.toHaveBeenCalled();
+      expect(readSidecarOwner(runDir, 9000)?.pid).toBe(200);
     } finally {
       child.kill();
     }
-  }, 10_000);
+  }, 20_000);
+
+  it('claim removes a legacy note whose pid is held by a process started after it', async () => {
+    const child = spawnSleeper();
+    try {
+      await once(child, 'spawn');
+      writeFileSync(
+        legacySidecarOwnerPath(runDir),
+        JSON.stringify({ pid: child.pid, ppid: 7, port: 9000, startedAt: hourAgo() }),
+        'utf8',
+      );
+      claimSidecarOwnership({ runDir, pid: 200, ppid: 8, port: 9000, portListeningFn: async () => false });
+      expect(() => readFileSync(legacySidecarOwnerPath(runDir), 'utf8')).toThrow();
+    } finally {
+      child.kill();
+    }
+  }, 20_000);
+
+  it('enforce refuses a live process that started before the note, whatever it is called', () => {
+    // This very test process, with a note written "now": it began earlier.
+    writeNote({ pid: process.pid, ppid: 7, port: 9000, startedAt: new Date().toISOString() });
+    const o = opts();
+    expect(enforceSingleSidecarOwner(o)).toBe(false);
+    expect(o.exit).toHaveBeenCalledWith(1);
+  }, 20_000);
 });
