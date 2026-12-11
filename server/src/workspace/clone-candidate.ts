@@ -5,7 +5,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { voiceLibraryDir } from './voice-library.js';
+import { CANDIDATES_DIR_NAME, voiceLibraryDir } from './voice-library.js';
 import { safeSegment, assertContained, sanitizeIdSegment } from '../util/safe-path.js';
 import type { VoiceLibraryEntry } from './voice-library.js';
 
@@ -17,7 +17,7 @@ export interface CloneCandidate {
 }
 
 function candidatesRoot(): string {
-  return join(voiceLibraryDir(), '_candidates');
+  return join(voiceLibraryDir(), CANDIDATES_DIR_NAME);
 }
 export function candidateDir(candidateId: string): string {
   const root = candidatesRoot();

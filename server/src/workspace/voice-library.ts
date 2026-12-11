@@ -119,6 +119,10 @@ function isValidEntry(value: unknown): value is VoiceLibraryEntry {
   return Boolean(v.voiceUuid && v.name && v.provenance);
 }
 
+/** Clone-candidate staging folder under the library root (clone-candidate.ts).
+    It is not a voice entry, so `listEntries` skips it. */
+export const CANDIDATES_DIR_NAME = '_candidates';
+
 /** Per-entry directory, contained under voiceLibraryDir(). */
 export function entryDir(voiceUuid: string): string {
   const root = voiceLibraryDir();
@@ -321,13 +325,15 @@ export async function updateEntry(
 
 /** List every valid entry in the library. A directory whose manifest is
     missing, unparseable, or structurally invalid is skipped (with a
-    console.warn) rather than failing the whole listing. */
+    console.warn) rather than failing the whole listing. The candidate
+    staging folder is skipped silently. */
 export async function listEntries(): Promise<VoiceLibraryEntry[]> {
   const root = voiceLibraryDir();
   if (!existsSync(root)) return [];
   const names = await readdir(root);
   const out: VoiceLibraryEntry[] = [];
   for (const name of names) {
+    if (name === CANDIDATES_DIR_NAME) continue;
     try {
       const raw = await readFile(join(entryDir(name), 'voice.json'), 'utf8');
       const parsed = JSON.parse(raw) as unknown;
