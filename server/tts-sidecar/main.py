@@ -9419,6 +9419,7 @@ class QwenEngine(Engine):
             raise RuntimeError("synthesize_batch called with no items.")
 
         load_start = time.perf_counter()
+        _vram_before = _cuda_vram_mb()
         texts: list[str] = []
         langs: list[str] = []
         prompts: list[Any] = []
@@ -9591,11 +9592,17 @@ class QwenEngine(Engine):
         # `batch synth` vs `synth` distinguishes them.
         audio_ms = sum(_audio_duration_ms(w, int(sr)) for w in wavs)
         n_voices = len({item.get("voice") for item in items})
+        _vram_after = _cuda_vram_mb()
+        # The trailing tokens are the #5578 VRAM-climb evidence; append only.
         log.info(
             "qwen batch synth: model=%s items=%d voices=%d text_len=%d load_ms=%.1f "
-            "gen_ms=%.0f audio_ms=%.0f rtf=%.2f",
+            "gen_ms=%.0f audio_ms=%.0f rtf=%.2f "
+            "max_text_len=%d langs=%s vram_alloc_mb=%s vram_reserved_mb=%s",
             model, len(items), n_voices, sum(len(t) for t in texts), load_ms,
             gen_ms, audio_ms, (gen_ms / audio_ms if audio_ms > 0 else 0.0),
+            max(len(t) for t in texts), ",".join(sorted(set(langs))) or "-",
+            _fmt_vram_delta(_vram_before[0], _vram_after[0]),
+            _fmt_vram_delta(_vram_before[1], _vram_after[1]),
         )
         pcms = [
             _float_audio_to_int16_le(
@@ -10636,6 +10643,13 @@ def _cuda_vram_mb() -> tuple[Optional[float], Optional[float], Optional[float]]:
         return (allocated, reserved, total)
     except Exception:
         return (None, None, None)
+
+
+def _fmt_vram_delta(before: Optional[float], after: Optional[float]) -> str:
+    """`<before>-><after>` in whole MB for a log line; `n/a` if either is unknown."""
+    if before is None or after is None:
+        return "n/a"
+    return f"{round(before)}->{round(after)}"
 
 
 def _cuda_vram_mb_per_device() -> dict[str, dict[str, float]]:

@@ -447,7 +447,8 @@ def test_empty_batch_raises(qwen_batch_runtime) -> None:
 
 _BATCH_LOG = re.compile(
     r"qwen batch synth: model=\S+ items=(\d+) voices=(\d+) text_len=(\d+) "
-    r"load_ms=[0-9.]+ gen_ms=[0-9.]+ audio_ms=[0-9.]+ rtf=([0-9.]+)"
+    r"load_ms=[0-9.]+ gen_ms=[0-9.]+ audio_ms=[0-9.]+ rtf=([0-9.]+) "
+    r"max_text_len=(\d+) langs=\S+ vram_alloc_mb=\S+ vram_reserved_mb=\S+"
 )
 
 
@@ -480,6 +481,97 @@ def test_synthesize_batch_logs_aggregate_rtf(qwen_batch_runtime, caplog) -> None
     assert int(m.group(2)) == 2  # distinct voices (a appears twice, b once)
     assert int(m.group(3)) == len("Apple.") + len("Banana!!") + len("Cat")  # text_len
     float(m.group(4))  # rtf parses as a float
+    assert int(m.group(5)) == len("Banana!!")  # max_text_len
+    # The fake torch has no CUDA, so both VRAM tokens read n/a.
+    assert "vram_alloc_mb=n/a vram_reserved_mb=n/a" in lines[0]
+
+
+def _fake_vram_readings(monkeypatch, model: Any) -> None:
+    """`_cuda_vram_mb()` reads low until `model` has run its forward, high after.
+    Keyed on the forward, not on call order, so two reads taken back to back
+    (both before it) cannot pass as a before/after pair."""
+    reading = [(1500.4, 2100.9, 8586.0)]
+    real = model.generate_voice_clone
+
+    def forward(**kwargs: Any):
+        result = real(**kwargs)
+        reading[0] = (1900.2, 6400.7, 8586.0)
+        return result
+
+    monkeypatch.setattr(model, "generate_voice_clone", forward)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: reading[0])
+
+
+def _batch_line(engine, model: str, items: list, caplog) -> str:
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine.synthesize_batch(model, items)
+    lines = [r.getMessage() for r in caplog.records if "qwen batch synth:" in r.getMessage()]
+    assert len(lines) == 1, f"expected exactly one batch-synth log line, got {lines!r}"
+    return lines[0]
+
+
+def test_synthesize_batch_log_carries_vram_before_and_after(
+    qwen_batch_runtime, monkeypatch, caplog
+) -> None:
+    """#5578 — the line carries the card's allocated/reserved MB around the forward."""
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    _fake_vram_readings(monkeypatch, engine._base)
+
+    line = _batch_line(engine, "0.6b", [{"voice": "a", "text": "Apple."}], caplog)
+
+    assert "vram_alloc_mb=1500->1900" in line
+    assert "vram_reserved_mb=2101->6401" in line
+
+
+def test_synthesize_batch_1_7b_log_carries_vram_before_and_after(
+    qwen_batch_runtime, monkeypatch, caplog
+) -> None:
+    """#5578 — the 1.7B branch shares the perf line, so it carries the tokens too."""
+    engine = qwen_batch_runtime["engine"]
+    fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
+    monkeypatch.setattr(engine, "_base17", fake17)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(
+        engine,
+        "_load_voice_prompt_17b",
+        lambda voice: ([_FakePromptItem(1000, "pangram")], "English", False),
+    )
+    _fake_vram_readings(monkeypatch, fake17)
+
+    line = _batch_line(engine, "1.7b", [{"voice": "p", "text": "Hello."}], caplog)
+
+    assert "model=1.7b " in line
+    assert "vram_alloc_mb=1500->1900" in line
+    assert "vram_reserved_mb=2101->6401" in line
+
+
+def test_synthesize_batch_log_lists_sorted_distinct_languages(
+    qwen_batch_runtime, caplog
+) -> None:
+    """#5578 — `langs` is the sorted set of the per-item languages actually used."""
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")  # manifest language: English
+    items = [
+        {"voice": "a", "text": "Hallo.", "language": "German"},
+        {"voice": "a", "text": "Hello."},
+        {"voice": "a", "text": "Welt.", "language": "German"},
+    ]
+
+    line = _batch_line(engine, "0.6b", items, caplog)
+
+    assert " langs=English,German " in line
+
+
+def test_synthesize_batch_vram_telemetry_is_read_only() -> None:
+    """#5578 — measurement only: resetting torch's peak stats would corrupt the
+    admission controller's footprint learning, and `empty_cache` would change the
+    behaviour being measured."""
+    import inspect
+
+    src = inspect.getsource(main.QwenEngine.synthesize_batch)
+    assert "reset_peak_memory_stats" not in src
+    assert "empty_cache" not in src
 
 
 # ── HTTP surface: the length-prefixed binary frame ───────────────────────
