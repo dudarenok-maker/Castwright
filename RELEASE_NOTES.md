@@ -1,3 +1,9 @@
+# Castwright 1.17.0
+
+**What's new in 1.17.0**
+
+- **Your place in a streamed book now follows you to your other devices.** A book you only streamed on your phone never told Castwright where you stopped; now it does.
+
 # Castwright 1.16.0
 
 **What's new in 1.16.0**
