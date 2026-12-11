@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">78</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">80</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">6</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -210,10 +210,10 @@
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
       <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->49<!-- END GENERATED:glance:A --></td></tr>
-      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->6<!-- END GENERATED:glance:B --></td></tr>
+      <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->7<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
-      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->20<!-- END GENERATED:glance:E --></td></tr>
+      <tr><td><a href="#ge">E</a></td><td>Not the GPU box — a phone, a Mac, a browser</td><td><!-- BEGIN GENERATED:glance:E -->21<!-- END GENERATED:glance:E --></td></tr>
       <tr><td><a href="#gg">G</a></td><td>GitHub Actions itself — the runner IS the prerequisite</td><td><!-- BEGIN GENERATED:glance:G -->0<!-- END GENERATED:glance:G --></td></tr>
       <tr><td><a href="#gh">H</a></td><td>No hardware — needs a real full-length all-kana ja manuscript this corpus lacks</td><td><!-- BEGIN GENERATED:glance:H -->1<!-- END GENERATED:glance:H --></td></tr>
     </tbody>
@@ -1041,7 +1041,7 @@
   <!-- B -->
   <section class="group" id="gb">
     <header>
-      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">6 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">B</span> Local Ollama analyzer only <span class="gcount">7 rows</span></h3>
       <p class="setup">
         A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a
         <strong>CPU-only sub-case</strong>, the only check here that wants the analyzer off the GPU.
@@ -1144,6 +1144,23 @@
         <p class="src">a real local Ollama daemon with three models, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/5127">#5127</a>, plan 301 &#183; criteria in this row and plan <code>docs/features/301-analysis-model-precedence.md</code> (Task 9)</p>
       </div>
     </details>
+    <details class="item">
+      <summary><span class="num">B112</span><span class="iname">Stage-2 numbered units on a real local model</span><span class="risk">the eGPU box, local analyzer at its usual context size, no TTS sidecar</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>The numbered-units shape for stage 2 (<code>analyzer.stage2.outputShape</code>, default <code>full</code>) is pinned by unit tests against mocks. Only a real model can show whether its reject rate, speaker agreement, shift runs and token saving clear the go bars that gate the default flip. <code>shadow</code> makes a units call, today&#39;s full-text call (fullA) and a second full-text call (fullB, the control) for every call that passes the gate. English only; neither this row nor the Group E row can be run by an agent task, and both must pass before the default-flip PR.</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li>Schema probe: one <code>shadow</code> call on Ollama and on the OpenAI-compatible endpoint (structured output on, then off); each request accepted with <code>stage2UnitsGrammarSchema</code>, each reply parsed under <code>stage2UnitsSchema</code> with exactly N entries, and whether it came back minified recorded.</li>
+        <li><code>shadow</code> on chapters of two English books (copies) and on <em>The Coalfall Commission</em>, until the minimum sample is reached (100 units-attempted calls and 200,000 compared characters). Record from the shadow records: reject rate and reasons, runner retries, units-vs-fullA and fullB-vs-fullA speaker and emotion disagreement, <code>unlocatedChars</code> and excluded records, <code>serverStampedEmotions</code>, SH-RUN flags by class (<code>shift</code> / <code>speech-only</code>) with run position, the <code>controlShRun</code> rate, <code>evRun</code>, echo counts, splits used, mixed units, the token ratio (reasoning off), and wall clock.</li>
+        <li><code>compact</code> on the same chapters. Record wall clock per chapter, the count of <code>fallback</code> lines, and the narrator share against the <code>full</code> run. Run the walkthrough&#39;s steps 2 to 4.</li>
+        <li>Endpoint leg: <code>shadow</code> then <code>compact</code> on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.</li>
+        <li>Gate legs, each after clearing the handoff directory: with the knob at <code>compact</code>, a Russian chapter logs <code>skipped: language=ru</code> once and writes no <code>stagec2-ch*</code> file; with <code>prompt.sentenceAttribution</code> forked, the fork skip line appears once and no <code>stagec2-ch*</code> file is written; with <code>analyzer.structure.enabled</code> off, <code>skipped: analyzer.structure.enabled is off</code> appears once and no <code>stagec2-ch*</code> file is written.</li>
+        <li>Pass (the go bars, as defined in the plan&#39;s "Rollout"; the script&#39;s verdict is not <code>insufficient</code>): reject rate ≤ 5%; pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA + 0.5 points; zero <code>shift</code> runs in accepted replies (every run, not only the longest); no stored sentence carries a <code>[tag]</code>; pooled output-token ratio ≤ 0.40 with reasoning off, fallbacks and rejects included. Wall clock and with-reasoning figures are reported, not bars.</li>
+        </ul>
+        <p>Setup: The eGPU box, local analyzer at its usual context size (model recorded), structure engine on, <code>allowCloudFallback</code> off, two English books the operator owns. Reasoning off. Every measured run on a copy of the book.</p>
+        <p class="src">a real local model on the eGPU box, no TTS sidecar &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/2366">#2366</a>, plan 298 &#183; run sheet <code>docs/testing/2366-stage2-units-onbox-acceptance.md</code> (section 4); every figure from <code>npx tsx server/scripts/stage2-units-aggregate.ts</code></p>
+      </div>
+    </details>
   </section>
 
   <!-- C -->
@@ -1196,7 +1213,7 @@
   <!-- E -->
   <section class="group" id="ge">
     <header>
-      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">20 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">E</span> Not the GPU box <span class="gcount">21 rows</span></h3>
       <p class="setup">A phone, a Mac, a browser, a Gemini key, or only the real workspace. Independent of the GPU sessions.</p>
     </header>
     <details class="item">
@@ -1488,6 +1505,18 @@
         <li><strong>The transport switches too.</strong> Repeat the fold and car steps (A paused from the car), unfold, and press play in the pane showing D: the play button reads play, D plays and the car&#8217;s A stops. Repeat once more and use the slider or +/-30 s instead: the player switches to D. A finished D pressed inside its finish window (the last 10 s of its last chapter, plus one skip-back) stays finished; pressed from earlier in the book, it is released.</li>
         </ul>
         <p><em>Needs:</em> a foldable Android phone or tablet, or the Android Studio foldable emulator, running the companion build from this branch (<code>npm run apk:companion</code>), paired with the LAN server (HTTPS); Android Auto through a car or the Desktop Head Unit; no GPU. Clears when each observation is recorded.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">E125</span><span class="iname">Stage-2 numbered units on Gemini</span><span class="risk">any machine with a Gemini API key; no GPU</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>The Gemini leg of the same go-bar measurement as B112: the units shape on a real Gemini model, in JSON mode with no schema (the default) and in <code>schema</code> mode. English only; it cannot be run by an agent task. (<a href="https://github.com/dudarenok-maker/Castwright/issues/2366">#2366</a>, plan 298)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+        <li>Schema probe (<code>json</code> and <code>schema</code>), then <code>shadow</code> to the minimum sample, then <code>compact</code> on <em>The Coalfall Commission</em> and one chapter of an English book, with <code>analyzer.gemini.structuredOutput</code> at its default <code>json</code> and again at <code>schema</code>. Record the same figures as the Group B row, plus any <code>RECITATION</code> block in either shape and the runner-retry count in <code>json</code> mode.</li>
+        <li>Pass: the same go bars; no new block reason.</li>
+        </ul>
+        <p><em>Needs:</em> any machine, a Gemini key, the analyzer engine set to Gemini. Reasoning off. Every measured run on a copy of the book. Run sheet <code>docs/testing/2366-stage2-units-onbox-acceptance.md</code> (section 5). Clears when the script&#8217;s report is recorded.</p>
       </div>
     </details>
 

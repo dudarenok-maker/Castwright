@@ -32,6 +32,10 @@ this file per CONTRIBUTING.md "Release notes"). Populated PR-by-PR as the
 v1.17.0 cycle progresses — do not reconstruct from git history at cut time.
 -->
 
+## ✨ Headline features
+
+- **Stage 2 can return numbered units instead of re-emitting every sentence (opt-in, English only).** The new `analyzer.stage2.outputShape` setting (`full` / `shadow` / `compact`, default `full`, so nothing changes until it is switched) lets the server split each stage-2 call's body into numbered units and ask the model for one minified `[firstWord, speaker]` tuple per unit, about 22% of today's output tokens on 109 measured English calls. A reply that fails any rebuild rule (U1 to U5, the run checks) is discarded and the same span is repeated in the full-text shape. `shadow` makes the units call, today's call and a second full-text control call, and writes a `.shadow.json` record per call; `server/scripts/stage2-units-aggregate.ts` turns those into the four go bars for the later default flip. Two on-box rows (B112, E125) and a run sheet (`docs/testing/2366-stage2-units-onbox-acceptance.md`) record the owed measurement (#2366).
+
 ## 🛠️ Fixes
 
 - **A parse failure keeps its built-in error class through the parse worker.** The main-thread bridge (`parse-in-worker.ts`) rebuilt every non-`Unusable*` worker error as a plain `Error`, so a library-thrown `TypeError` / `RangeError` lost its class and its stack. It now rebuilds the built-ins by name from a closed list and restores the worker's stack, so the `[import] parse failed` and `[manuscripts] upload failed` logs show the parser's real stack. HTTP statuses and bodies are unchanged. Pinned by `parse-in-worker.error-class.test.ts` and a truncated-MOBI `RangeError` case in `parse-in-worker.parity.test.ts` (#5513, PR #5541).
