@@ -2,8 +2,9 @@
    into units the model attributes by position. Pure: no I/O, no model calls, no
    config reads. */
 
-import type { Stage1Output } from '../handoff/schemas.js';
+import type { SentenceOutput, Stage1Output } from '../handoff/schemas.js';
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
+import { locateSentenceRanges } from './dialogue-structure/aligner.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 import { buildNameIndex } from './dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from './dialogue-structure/parser.js';
@@ -13,6 +14,7 @@ import type {
   SpanEvidence,
 } from './dialogue-structure/types.js';
 import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
+import { cutTags, cutTagsWithMap } from './stage2-compact.js';
 
 /** Languages the units shape is switched on for. */
 export const UNIT_LANGUAGES: readonly string[] = ['en'];
@@ -166,4 +168,87 @@ export function buildStage2Units(
     }
   });
   return units;
+}
+
+const normaliseSpeakerId = (id: string): string => id.trim().normalize('NFKC').toLowerCase();
+
+/** For each character of a tag-cut body, the sentence that covers it. */
+function paintSentences(
+  cutBody: string,
+  sentences: SentenceOutput[],
+): Array<SentenceOutput | undefined> {
+  const painted = new Array<SentenceOutput | undefined>(cutBody.length);
+  const needles = sentences.map((s) => ({ text: cutTags(s.text) }));
+  locateSentenceRanges(needles, cutBody).forEach((range, i) => {
+    if (range) painted.fill(sentences[i], range.start, range.end);
+  });
+  return painted;
+}
+
+/** How far two sentence lists agree on who speaks each non-whitespace character
+    of `body`, parser tags excluded. Only characters both lists place are
+    compared; `unlocatedChars` counts the ones each list leaves unplaced. */
+export function compareSpeakerMaps(
+  body: string,
+  a: SentenceOutput[],
+  b: SentenceOutput[],
+): {
+  comparedChars: number;
+  agreeingChars: number;
+  emotionAgreeingChars: number;
+  unlocatedChars: { a: number; b: number };
+} {
+  const { text } = cutTagsWithMap(body);
+  const paintedA = paintSentences(text, a);
+  const paintedB = paintSentences(text, b);
+  const result = {
+    comparedChars: 0,
+    agreeingChars: 0,
+    emotionAgreeingChars: 0,
+    unlocatedChars: { a: 0, b: 0 },
+  };
+  for (let at = 0; at < text.length; at++) {
+    if (/\s/u.test(text[at])) continue;
+    const left = paintedA[at];
+    const right = paintedB[at];
+    if (!left) result.unlocatedChars.a++;
+    if (!right) result.unlocatedChars.b++;
+    if (!left || !right) continue;
+    result.comparedChars++;
+    if (normaliseSpeakerId(left.characterId) === normaliseSpeakerId(right.characterId)) {
+      result.agreeingChars++;
+    }
+    if ((left.emotion ?? 'neutral') === (right.emotion ?? 'neutral')) {
+      result.emotionAgreeingChars++;
+    }
+  }
+  return result;
+}
+
+/** Per unit, the speaker of the full-text sentence that covers most of it, or
+    undefined when no sentence was placed on it. `mixedUnits` counts the units
+    whose placed characters carry more than one speaker. */
+export function mapFullSpeakersOntoUnits(
+  body: string,
+  units: Stage2Unit[],
+  full: SentenceOutput[],
+): { speakers: Array<string | undefined>; mixedUnits: number } {
+  const { text, kept } = cutTagsWithMap(body);
+  const painted = paintSentences(text, full);
+  const covered = units.map(() => new Map<SentenceOutput, number>());
+  let index = 0;
+  for (let at = 0; at < text.length; at++) {
+    while (index < units.length && kept[at] >= units[index].end) index++;
+    const sentence = painted[at];
+    if (!sentence || /\s/u.test(text[at])) continue;
+    if (index >= units.length || kept[at] < units[index].start) continue;
+    covered[index].set(sentence, (covered[index].get(sentence) ?? 0) + 1);
+  }
+  let mixedUnits = 0;
+  const speakers = covered.map((counts) => {
+    const ids = new Set([...counts.keys()].map((s) => normaliseSpeakerId(s.characterId)));
+    if (ids.size > 1) mixedUnits++;
+    return [...counts].sort((x, y) => y[1] - x[1])[0]?.[0].characterId;
+  });
+  return { speakers, mixedUnits };
 }
