@@ -203,7 +203,7 @@ export function tagHtmlEmphasis(html: string, extractorVersion: number): string 
     if (!head) return `[emphatic] ${body}`;
     // The body continues the glued word (drop cap `Q</span><em>UINCE…`,
     // `it<em>’s</em>`): the tag belongs before the rejoined word, not inside it.
-    if (/^['\u2019]?[\p{L}\p{M}\p{N}]/u.test(body.replace(/^(?:<[^>]*>)+/, ''))) {
+    if (HTML_EMPHASIS_BODY_JOIN_RE.test(body.replace(/^(?:<[^>]*>)+/, ''))) {
       return `[emphatic] ${head}${body}`;
     }
     // Body opens on punctuation (`herself<em>, that is it</em>`): the tag goes
@@ -218,12 +218,21 @@ export function tagHtmlEmphasis(html: string, extractorVersion: number): string 
   });
 }
 
+/* An apostrophe as the source spells it: literal, or an entity (tagHtmlEmphasis
+   runs before entity decoding). */
+const APOS = "(?:['\\u2019]|&(?:rsquo|apos|#0*39|#0*8217|#x0*2019);)";
+const HTML_EMPHASIS_BODY_JOIN_RE = new RegExp(`^${APOS}?[\\p{L}\\p{M}\\p{N}]`, 'iu');
+
 /* Group 1 = a word (letters, digits, inner apostrophes: `it’s`, `O'Brien`,
    `10`) plus inline closers such as `</span>`, butted against the element's
    opening; group 2 = the tag name, group 3 = the body. Block tags (`</p>`,
    `</div>`, `<br>`, ...) are not in the inline list, so a word never rejoins
-   across a block boundary. */
-const HTML_EMPHASIS_RE =
-  /((?<![\p{L}\p{M}\p{N}])[\p{L}\p{M}\p{N}]+(?:['\u2019][\p{L}\p{M}\p{N}]+)*(?:<\/?(?:span|a|small|abbr|sup|sub|u|font|big)\b[^>]*>)*)?<(em|i|strong|b)\b[^>]*>([\s\S]*?)<\/\2\s*>/giu;
+   across a block boundary. The head may not start after a letter or after
+   `letter + apostrophe` (a lookbehind, so a long `a'a'a'...` chain is scanned
+   once from its first letter, not once per letter: no quadratic backtracking). */
+const HTML_EMPHASIS_RE = new RegExp(
+  `((?<![\\p{L}\\p{M}\\p{N}]|[\\p{L}\\p{M}\\p{N}]${APOS})[\\p{L}\\p{M}\\p{N}]+(?:${APOS}[\\p{L}\\p{M}\\p{N}]+)*(?:<\\/?(?:span|a|small|abbr|sup|sub|u|font|big)\\b[^>]*>)*)?<(em|i|strong|b)\\b[^>]*>([\\s\\S]*?)<\\/\\2\\s*>`,
+  'giu',
+);
 const EMPHASIS_LEADING_PUNCT_RE =
   /^(?:<[^>]*>|\s)*[.,?!;:\u201d\u2019\u00bb\u300d\u300f\u2026)\]]+(?:<[^>]*>|\s)*/;

@@ -825,7 +825,7 @@ describe('POST /api/import — EPUB with an empty href (#4239)', () => {
      href), so it answered 415. #4217's version-2 entity decode makes the raw-zip
      reader resolve the chapter files, so the book now imports. Mutation: the
      staging parse passes LEGACY_EXTRACTOR_VERSION and this answers 415. */
-  it('imports an `&amp;`-named EPUB with an empty href under extractor v2', async () => {
+  it('imports an `&amp;`-named EPUB with an empty href under the current extractor (v2 or later)', async () => {
     const plain =
       '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><p>Plain prose, nothing odd.</p></body></html>';
     const empty =
@@ -869,7 +869,7 @@ describe('POST /api/import — EPUB with an empty href (#4239)', () => {
    since #5563/#5564) and the created book is stamped. Mutations: the staging parse passing LEGACY_EXTRACTOR_VERSION loses
    the blank line between div paragraphs; dropping the `manuscriptExtractorVersion`
    line in POST /api/books leaves the stamp undefined. */
-describe('POST /api/import + /api/books — extractor v2 (#4217)', () => {
+describe('POST /api/import + /api/books — the current extractor version (#4217)', () => {
   it('I1: splits div paragraphs and stamps the current manuscriptExtractorVersion in state.json', async () => {
     const chapter =
       '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>' +

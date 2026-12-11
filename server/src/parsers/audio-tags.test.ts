@@ -210,6 +210,38 @@ describe('tagHtmlEmphasis', () => {
     expect(tagHtmlEmphasis('it<em>’s</em> fair')).toBe('[emphatic] it’s fair');
   });
 
+  it.each([
+    ['it&rsquo;s<em>not</em>', 'it’snot'],
+    ['it&#8217;s<em>not</em>', 'it’snot'],
+    ['it&#x2019;s<em>not</em>', 'it’snot'],
+    ['don&apos;t<em>go</em>', "don'tgo"],
+    ['it&#39;s<em>not</em>', "it'snot"],
+    ['it<em>&rsquo;s</em>', 'it’s'],
+  ])('rejoins an entity-encoded apostrophe word: %s (#5563)', (html, word) => {
+    expect(stripHtml(`<p>${html} fair</p>`, V)).toBe(`[emphatic] ${word} fair`);
+  });
+
+  it('keeps entity apostrophes untouched at extractor version 2', () => {
+    expect(htmlEmphasisAt('it&rsquo;s<em>not</em>', 2)).toBe('it&rsquo;s[emphatic] not');
+  });
+
+  it('processes a long apostrophe chain in linear time (#5563)', () => {
+    const cases = [
+      "a'".repeat(20_000) + '<em>x</em>',
+      'a’'.repeat(10_000) + '<em>x</em>',
+      'a&rsquo;'.repeat(5_000) + '<em>x</em>',
+      "a'".repeat(20_000) + ' no emphasis',
+    ];
+    for (const c of cases) {
+      const t0 = performance.now();
+      tagHtmlEmphasis(c);
+      expect(performance.now() - t0).toBeLessThan(200);
+    }
+    // heads unchanged: the whole chain rejoins as one word
+    expect(tagHtmlEmphasis("a'a'a<em>x</em>")).toBe("[emphatic] a'a'ax");
+    expect(tagHtmlEmphasis('a&rsquo;a<em>x</em>')).toBe('[emphatic] a&rsquo;ax');
+  });
+
   it('never rejoins a word across a block boundary (#5563)', () => {
     for (const gap of ['</p><p>', '</div>', '<br/>', '</li>', '</h2>']) {
       expect(tagHtmlEmphasis(`word${gap}<em>Next</em>`)).toBe(`word${gap}[emphatic] Next`);
