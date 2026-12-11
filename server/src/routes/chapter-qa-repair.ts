@@ -76,7 +76,7 @@ import { loadAnalysisCache } from '../store/analysis-cache.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
-import { spliceChapterSegments, secToByteOffset, type SegmentReplacement } from '../audio/splice-chapter.js';
+import { assertDecodedBaseMatchesSegments, spliceChapterSegments, secToByteOffset, type SegmentReplacement } from '../audio/splice-chapter.js';
 import {
   buildSynthReplacements,
   isRerecordableSegment,
@@ -206,6 +206,7 @@ chapterQaRepairRouter.post(
     try {
       const sampleRate = segFile.sampleRate;
       const decodedPcm = await decodeAudioToPcm(baseRead.audio, sampleRate);
+      assertDecodedBaseMatchesSegments(decodedPcm.length, sampleRate, segFile.segments, segFile.durationSec);
 
       /* Sentence text per id (best-effort) — drives the duration-drift check.
          Absent cache only weakens that one signal; the silence/RMS checks still
