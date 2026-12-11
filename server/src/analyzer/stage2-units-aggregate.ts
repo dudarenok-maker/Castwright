@@ -4,7 +4,7 @@
    calculation. `aggregateShadowRecords` is pure; `readShadowRecords` only lists a
    directory and reads its `*.shadow.json` files. It does not reuse
    `readHandoffCalls`, whose `REPLY_NAME` does not see these files. */
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { shadowRecordSchema, type ShadowRecord } from './stage2-units.js';
 
@@ -267,4 +267,94 @@ export function aggregateShadowRecords(records: ShadowRecord[], keys?: string[])
     mixedUnits,
     splits,
   };
+}
+
+/* Inbox file of one stage-2 call: `<manuscriptId>-stage{2|c2|f2}-ch<N>[-c<seq>].md`
+   (`inboxPath` in handoff/protocol.ts). `writeInbox` overwrites it on every call, so a
+   fresh mtime is a fresh call. */
+const INBOX_FILE_RE = /-stage(2|c2|f2)-ch(\d+)(?:-c(\d+))?\.md$/;
+
+export type RunCallsReport = {
+  pass: boolean;
+  perChapter: Record<number, { stage2: number; stagec2: number; stagef2: number }>;
+};
+
+/** Run proof (plan 298 decision N11): counts, per measured chapter, the inbox files
+    newer than `runStart`. `full` passes when each chapter has at least one fresh stage-2
+    file; `shadow` also needs, for every fresh stage-2 file, a fresh `stagec2` and a
+    fresh `stagef2` file with the same chunk suffix. */
+export function checkRunCalls(
+  inboxDir: string,
+  runStart: Date,
+  chapterIds: number[],
+  mode: 'full' | 'shadow',
+): RunCallsReport {
+  const since = runStart.getTime();
+  const fresh = new Map<number, { stage2: Set<string>; stagec2: Set<string>; stagef2: Set<string> }>();
+  for (const id of chapterIds) {
+    fresh.set(id, { stage2: new Set(), stagec2: new Set(), stagef2: new Set() });
+  }
+  for (const name of readdirSync(inboxDir)) {
+    const m = INBOX_FILE_RE.exec(name);
+    if (!m) continue;
+    const bucket = fresh.get(Number(m[2]));
+    if (!bucket) continue;
+    if (statSync(join(inboxDir, name)).mtimeMs < since) continue;
+    const kind = m[1] === '2' ? 'stage2' : m[1] === 'c2' ? 'stagec2' : 'stagef2';
+    bucket[kind].add(m[3] ?? '');
+  }
+  const perChapter: RunCallsReport['perChapter'] = {};
+  let pass = true;
+  for (const id of chapterIds) {
+    const b = fresh.get(id)!;
+    perChapter[id] = { stage2: b.stage2.size, stagec2: b.stagec2.size, stagef2: b.stagef2.size };
+    if (b.stage2.size === 0) pass = false;
+    if (mode === 'shadow') {
+      for (const suffix of b.stage2) {
+        if (!b.stagec2.has(suffix) || !b.stagef2.has(suffix)) pass = false;
+      }
+    }
+  }
+  return { pass, perChapter };
+}
+
+/** The aggregate as the CLI prints it: the figures, one per line. */
+export function formatAggregateReport(
+  a: ShadowAggregate,
+  invalid: string[] = [],
+): string {
+  const pct = (n: number) => `${(n * 100).toFixed(2)}%`;
+  const lines = [
+    `verdict: ${a.verdict}`,
+    `calls attempted: ${a.callsAttempted} (minimum ${MIN_ATTEMPTED_CALLS})`,
+    `compared chars: ${a.comparedChars} (minimum ${MIN_COMPARED_CHARS})`,
+    `bar 1 reject rate: ${pct(a.rejectRate)} (max ${pct(MAX_REJECT_RATE)}) ${JSON.stringify(a.rejectsByReason)}`,
+    `bar 2 disagreement: units ${pct(a.unitsDisagreement)} vs control ${pct(a.controlDisagreement)} + ${pct(BAR2_MARGIN)}`,
+    `unlocated chars: units ${a.unlocatedChars.units}, control ${a.unlocatedChars.control}`,
+    `emotion disagreement: units ${pct(a.emotionDisagreement.units)}, control ${pct(a.emotionDisagreement.control)}`,
+    `bar 3 shift runs in accepted replies: ${a.shiftAccepted.length}`,
+    `speech-only runs accepted: ${a.speechOnlyAccepted}`,
+    `control SH-RUN rate: ${pct(a.controlShRunRate)}`,
+    `bar 4 token ratio: ${a.tokenRatio === null ? 'null' : pct(a.tokenRatio)} (max ${pct(MAX_TOKEN_RATIO)})`,
+    `mixed units: ${a.mixedUnits}, splits: ${a.splits}`,
+  ];
+  const lists: Array<[string, string[]]> = [
+    ['excluded from bar 2', a.excludedFromBar2],
+    ['excluded from tokens', a.excludedFromTokens],
+    ['calls without usage', a.callsWithoutUsage],
+    ['reasoning tokens seen', a.reasoningTokensSeen],
+    ['invalid records', invalid],
+  ];
+  for (const [label, list] of lists) if (list.length > 0) lines.push(`${label}: ${list.join(', ')}`);
+  for (const s of a.shiftAccepted) lines.push(`shift: ${s.key} at unit ${s.atUnit} offset ${s.offset}`);
+  return `${lines.join('\n')}\n`;
+}
+
+/** The run-proof report the CLI prints. */
+export function formatRunCallsReport(r: RunCallsReport): string {
+  const lines = [`run proof: ${r.pass ? 'pass' : 'FAIL'}`];
+  for (const [id, c] of Object.entries(r.perChapter)) {
+    lines.push(`chapter ${id}: stage2 ${c.stage2}, stagec2 ${c.stagec2}, stagef2 ${c.stagef2}`);
+  }
+  return `${lines.join('\n')}\n`;
 }

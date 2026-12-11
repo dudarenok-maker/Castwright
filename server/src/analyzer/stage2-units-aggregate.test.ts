@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ShadowRecord } from './stage2-units.js';
-import { aggregateShadowRecords, readShadowRecords } from './stage2-units-aggregate.js';
+import { aggregateShadowRecords, checkRunCalls, readShadowRecords } from './stage2-units-aggregate.js';
 
 /* Hand-built records: counts and tokens only, no book text. */
 type Compared = NonNullable<ShadowRecord['unitsVsFullA']>;
@@ -358,5 +358,55 @@ describe('readShadowRecords', () => {
     expect(out.records).toHaveLength(1);
     expect(out.files).toEqual(['m-stagec2-ch1.shadow.json']);
     expect(out.invalid).toEqual(['m-stagec2-ch2.shadow.json', 'm-stagec2-ch3.shadow.json']);
+  });
+});
+
+describe('checkRunCalls', () => {
+  let dir = '';
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const runStart = new Date('2026-12-12T10:00:00Z');
+  const touch = (name: string, fresh: boolean) => {
+    const p = join(dir, name);
+    writeFileSync(p, 'x');
+    const t = new Date(runStart.getTime() + (fresh ? 60_000 : -60_000));
+    utimesSync(p, t, t);
+  };
+
+  it('fails a chapter whose only stage-2 file is older than runStart', () => {
+    dir = mkdtempSync(join(tmpdir(), 'inbox-'));
+    touch('m-stage2-ch3.md', false);
+    const out = checkRunCalls(dir, runStart, [3], 'full');
+    expect(out.pass).toBe(false);
+    expect(out.perChapter[3]).toEqual({ stage2: 0, stagec2: 0, stagef2: 0 });
+  });
+
+  it('passes full mode on one fresh stage-2 file, and fails a chapter with none', () => {
+    dir = mkdtempSync(join(tmpdir(), 'inbox-'));
+    touch('m-stage2-ch3.md', true);
+    expect(checkRunCalls(dir, runStart, [3], 'full').pass).toBe(true);
+    expect(checkRunCalls(dir, runStart, [3, 4], 'full').pass).toBe(false);
+  });
+
+  it('in shadow fails a fresh stage2 file with no fresh stagef2 file', () => {
+    dir = mkdtempSync(join(tmpdir(), 'inbox-'));
+    touch('m-stage2-ch3.md', true);
+    touch('m-stagec2-ch3.md', true);
+    touch('m-stagef2-ch3.md', false);
+    expect(checkRunCalls(dir, runStart, [3], 'shadow').pass).toBe(false);
+  });
+
+  it('in shadow passes one fresh stage2, stagec2 and stagef2 per chapter, chunked or not', () => {
+    dir = mkdtempSync(join(tmpdir(), 'inbox-'));
+    for (const ch of [3, 4]) {
+      touch(`m-stage2-ch${ch}.md`, true);
+      touch(`m-stagec2-ch${ch}.md`, true);
+      touch(`m-stagef2-ch${ch}.md`, true);
+    }
+    touch('m-stage2-ch5-c1.md', true);
+    touch('m-stagec2-ch5-c1.md', true);
+    touch('m-stagef2-ch5-c1.md', true);
+    const out = checkRunCalls(dir, runStart, [3, 4, 5], 'shadow');
+    expect(out.pass).toBe(true);
+    expect(out.perChapter[5]).toEqual({ stage2: 1, stagec2: 1, stagef2: 1 });
   });
 });
