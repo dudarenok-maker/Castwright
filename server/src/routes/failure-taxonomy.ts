@@ -1243,7 +1243,7 @@ export function classifyAnalysisFailure(
     const budget = ctx?.phase === 0 ? 'STAGE1_CHUNK_CHAR_BUDGET' : 'STAGE2_CHUNK_CHAR_BUDGET';
     return withCopy(
       'analyzer-truncated',
-      `${modelLabel} truncated the response (${err.reason}) — a chapter section is too large for one attribution call. Lower ${budget} and retry.${
+      `${modelLabel} truncated the response (${err.reason}) — a chapter section is too large for one ${ctx?.phase === 0 ? 'cast-detection' : 'attribution'} call. Lower ${budget} and retry.${
         err.servedByFallback ? ` The fallback target served this request; a smaller target model may need a smaller ${budget}.` : ''
       }`,
       `engine=${err.engine} reason=${err.reason} bytes=${err.receivedBytes}${
