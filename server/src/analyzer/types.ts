@@ -12,7 +12,9 @@ import type {
 } from '../handoff/schemas.js';
 
 import type { RawEvalTiming } from './analyzer-eval-stats.js';
-import type { AnalyzerReasoningOverflowError } from './errors.js';
+import type { AnalyzerReasoningOverflowError, TransportKind } from './errors.js';
+import type { ReasoningLevel } from './reasoning-level.js';
+import type { TransportUsage } from './runner/transport-usage.js';
 
 export interface StageChunkInfo {
   /** Total bytes of model output received so far. */
@@ -35,6 +37,15 @@ export interface StageCall {
       analysis route accumulates these per pass (see withPassEval). Only the
       local Ollama analyzer fires it; Gemini never does. */
   onEvalTiming?: (t: RawEvalTiming) => void;
+  /** #2366 — fired by StageRunner.send once per transport call, before the finish
+      mapping (so a truncated call still reports), with that call's `usage`
+      (undefined when the transport carried none). */
+  onUsage?: (report: {
+    usage: TransportUsage | undefined;
+    kind: TransportKind;
+    model: string;
+    reasoningLevel?: ReasoningLevel;
+  }) => void;
   /** Optional abort signal — when the caller (the analysis route) sees its
       SSE client disconnect, it aborts the controller so the analyzer can
       tear down the in-flight Ollama/Gemini request instead of running on
