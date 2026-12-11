@@ -7,10 +7,12 @@
 - **Dragging the progress bar in the Android app stays on the chapter you can see.** While another book was playing, a drag on the book you were looking at could move it to a chapter you weren't looking at and un-finish it. It no longer does either: if the book has already moved on, the rest of that drag is ignored.
 - **Your place in a streamed book now follows you to your other devices.** A book you only streamed on your phone never told Castwright where you stopped; now it does.
 - **No more spurious error about voice-clone candidates at startup.** If you had ever cloned a voice from a sample, the server logged a confusing error about a missing file each time it started. It no longer does.
+- **Longer chapters in M4A books are now saved correctly.** If your book was set to M4A, a longer chapter could be saved damaged, and re-recording one character's lines then replaced the whole chapter with only those lines. New chapters are written properly, and if a saved chapter can't be read back in full, a re-record or an Audio-QA repair now stops and asks you to generate it again. MP3 and Opus books were not affected.
 
 **Upgrading**
 
 - A book you imported before this update keeps its current text, so its cast, audio and chapter edits stay lined up. The two text fixes apply to books you import from now on. To get them for an existing book, use Re-parse manuscript (this clears its cast and audio, as it always has) or import the file again.
+- M4A chapters made before this update are not repaired. If your book is set to M4A, generate its longer chapters again.
 
 # Castwright 1.16.0
 
