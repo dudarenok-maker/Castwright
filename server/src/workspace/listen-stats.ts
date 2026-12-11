@@ -43,7 +43,7 @@ export function validateStatsBody(raw: unknown, now: number): string | null {
       return 'day.date must be a valid calendar date';
     }
     const t = Date.parse(day.date);
-    if (t > now + MAX_TZ_OFFSET_AHEAD_MS)return 'day.date is too far in the future';
+    if (t > now + MAX_TZ_OFFSET_AHEAD_MS) return 'day.date is too far in the future';
     if (t < PAST_FLOOR_MS) return 'day.date is too far in the past';
     if (typeof day.seconds !== 'number' || !Number.isFinite(day.seconds) || day.seconds < 0 || day.seconds > MAX_SECONDS_PER_DAY) {
       return `day.seconds must be a finite number in [0, ${MAX_SECONDS_PER_DAY}]`;
