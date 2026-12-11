@@ -17,6 +17,9 @@ import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
 import { dedupeRosterByName, EMPTY_DEDUP_CONSTRAINTS } from '../analyzer/roster-dedup.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 import { parseText } from '../parsers/text.js';
+import { createStage2ShapeLatch } from '../analyzer/stage2-output-shape.js';
+import { captureChapterStages } from '../analyzer/attribution-eval/run-eval.js';
+import { resolveCapacity } from '../analyzer/capacity.js';
 import { attributeChapterStage2 } from './analysis.js';
 
 vi.mock('../config/prompts.js', async (importOriginal) => {
@@ -74,7 +77,9 @@ function baseDouble(runStage2Chapter: Analyzer['runStage2Chapter']): Analyzer {
   };
 }
 
-function run(analyzer: Analyzer, chapter = CHAPTER) {
+type SeamOptions = Partial<Parameters<typeof attributeChapterStage2>[0]>;
+
+function run(analyzer: Analyzer, chapter = CHAPTER, options: SeamOptions = {}) {
   return attributeChapterStage2({
     analyzer,
     manuscriptId: 'm1',
@@ -82,6 +87,7 @@ function run(analyzer: Analyzer, chapter = CHAPTER) {
     stage1: STAGE1,
     chapter,
     stageCall: { language: 'en' } as StageCall,
+    ...options,
   });
 }
 
@@ -149,8 +155,10 @@ function unitsDouble(units: UnitsFn = async (_m, _c, _p, call) => goodReply(call
 
 describe('attributeChapterStage2 — output shape `compact`', () => {
   let log: MockInstance<typeof console.log>;
-  const fallbackLines = () =>
-    log.mock.calls.map((args) => String(args[0])).filter((line) => line.includes('fallback reason='));
+  const logLines = (part: string) =>
+    log.mock.calls.map((args) => String(args[0])).filter((line) => line.includes(part));
+  const fallbackLines = () => logLines('fallback reason=');
+  const skipLines = () => logLines('[analysis:stage2-units] skipped:');
 
   beforeEach(() => {
     vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'compact');
@@ -204,12 +212,105 @@ describe('attributeChapterStage2 — output shape `compact`', () => {
   ])('falls back to one full-text call on %s', async (_name, reason, units) => {
     const expected = await fullTextRun();
     const double = unitsDouble(units);
-    const result = await run(double.analyzer);
+    /* Full-text calls already made at each reset: [0] is "once, before it". */
+    const fullCallsAtReset: number[] = [];
+    const result = await run(double.analyzer, CHAPTER, {
+      onStreamReset: () => fullCallsAtReset.push(double.full.mock.calls.length),
+    });
 
+    expect(fullCallsAtReset).toEqual([0]);
     expect(double.units).toHaveBeenCalledTimes(1);
     expect(double.full.mock.calls).toEqual([expected.call]);
     expect(result.sentences).toEqual(expected.sentences);
     expect(fallbackLines()).toEqual([`[analysis:stage2-units] ch=1 seq=0 fallback reason=${reason}`]);
+  });
+
+  it('does not reset the stream when the units reply is good', async () => {
+    const onStreamReset = vi.fn();
+    await run(unitsDouble().analyzer, CHAPTER, { onStreamReset });
+
+    expect(onStreamReset).not.toHaveBeenCalled();
+  });
+
+  /* Two chapters of one analysis run: one latch, so one skip line. */
+  async function twoChapters(analyzer: Analyzer, options: SeamOptions = {}) {
+    const stage2ShapeLatch = createStage2ShapeLatch();
+    const first = await run(analyzer, CHAPTER, { ...options, stage2ShapeLatch });
+    await run(analyzer, CHAPTER, { ...options, stage2ShapeLatch });
+    return first;
+  }
+
+  it('runs full text with the engine off, logging the skip once per run', async () => {
+    vi.mocked(configValue).mockImplementation(<T extends number | boolean | string>(key: string) =>
+      key === 'analyzer.structure.enabled' ? (false as T) : realConfigValue<T>(key),
+    );
+    const expected = await fullTextRun();
+    const double = unitsDouble();
+    const result = await twoChapters(double.analyzer);
+
+    expect(double.units).not.toHaveBeenCalled();
+    expect(double.full).toHaveBeenCalledTimes(2);
+    expect(result.sentences).toEqual(expected.sentences);
+    expect(skipLines()).toEqual([
+      '[analysis:stage2-units] skipped: analyzer.structure.enabled is off',
+    ]);
+  });
+
+  it('runs full text for `ru`, logging the skip once per run', async () => {
+    const double = unitsDouble();
+    await twoChapters(double.analyzer, { stageCall: { language: 'ru' } as StageCall });
+
+    expect(double.units).not.toHaveBeenCalled();
+    expect(double.full).toHaveBeenCalledTimes(2);
+    expect(skipLines()).toEqual(['[analysis:stage2-units] skipped: language=ru']);
+  });
+
+  it('runs full text on a forked attribution prompt, logging the skip once per run', async () => {
+    vi.mocked(readPrompt).mockResolvedValueOnce({
+      id: 'prompt.sentenceAttribution',
+      text: 'mine',
+      defaultText: 't',
+      isForked: true,
+    } as Awaited<ReturnType<typeof readPrompt>>);
+    const double = unitsDouble();
+    await twoChapters(double.analyzer);
+
+    expect(double.units).not.toHaveBeenCalled();
+    expect(double.full).toHaveBeenCalledTimes(2);
+    expect(skipLines()).toEqual([
+      '[analysis:stage2-units] skipped: prompt.sentenceAttribution is forked',
+    ]);
+  });
+
+  it('skips the gate entirely when the caller overrides the shape to `full`', async () => {
+    /* `ru` would log a skip line if the gate ran at all. */
+    const double = unitsDouble();
+    await run(double.analyzer, CHAPTER, { outputShapeOverride: 'full' });
+    await run(double.analyzer, CHAPTER, {
+      outputShapeOverride: 'full',
+      stageCall: { language: 'ru' } as StageCall,
+    });
+
+    expect(double.units).not.toHaveBeenCalled();
+    expect(double.full).toHaveBeenCalledTimes(2);
+    expect(skipLines()).toEqual([]);
+  });
+
+  it('keeps the attribution eval on full text', async () => {
+    const double = unitsDouble();
+    await captureChapterStages({
+      analyzer: double.analyzer,
+      manuscriptId: 'm1',
+      title: 'The Coalfall Commission',
+      chapterId: 1,
+      chapterText: BODY,
+      roster: { characters: STAGE1.characters },
+      stageCall: { language: 'en' } as StageCall,
+      capacity: resolveCapacity({ engine: 'gemini', model: 'm' }),
+    });
+
+    expect(double.units).not.toHaveBeenCalled();
+    expect(double.full).toHaveBeenCalled();
   });
 
   it('lets AnalyzerTruncatedError reach the re-split, with no full-text call', async () => {

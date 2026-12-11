@@ -3738,6 +3738,12 @@ export async function attributeChapterStage2(opts: {
   /* #2366 — one per analysis run, so each units skip reason is logged once and
      the prompt-fork check is read once. Omitted: a fresh latch per call. */
   stage2ShapeLatch?: Stage2ShapeLatch;
+  /* #2366 — fired once before a units call's full-text fallback starts: the
+     reply streamed so far is discarded, so a live sentence count must restart. */
+  onStreamReset?: () => void;
+  /* #2366 — a measurement caller (the attribution eval) pins full text: the
+     units gate is not consulted, whatever the knob says. */
+  outputShapeOverride?: 'full';
   /* #2254 — internal test/measurement seam for 1A, NOT a setting: no registry
      key, no env var, no route reads it. Passed to parseChapterStructure. */
   structureOptions?: ParseChapterOptions;
@@ -3847,12 +3853,14 @@ export async function attributeChapterStage2(opts: {
     /* #2366 (plan 298, "Seam, fallback, knob"). 'shadow' also runs full text
        here: the registry rejects the value until step 17 of the #2366 chain
        adds it together with the shadow run. */
-    const shape = await resolveStage2Shape(
-      configValue<string>('analyzer.stage2.outputShape'),
-      opts.stageCall.language,
-      structureEnabled,
-      shapeLatch,
-    );
+    const shape =
+      opts.outputShapeOverride ??
+      (await resolveStage2Shape(
+        configValue<string>('analyzer.stage2.outputShape'),
+        opts.stageCall.language,
+        structureEnabled,
+        shapeLatch,
+      ));
     if (shape !== 'units' || !fpConventions || !opts.analyzer.runStage2ChapterUnits) {
       return fullText();
     }
@@ -3864,6 +3872,7 @@ export async function attributeChapterStage2(opts: {
       console.log(
         `[analysis:stage2-units] ch=${opts.chapter.id} seq=${callSeq ?? 0} fallback reason=${reason}`,
       );
+      opts.onStreamReset?.();
       return fullText();
     };
     const unitLines = renderUnitLines(subBody, units);
@@ -6353,6 +6362,8 @@ async function runMainAnalyzerJobBody(
        chapter's attributeChapterStage2 call below, so the cap is per-BOOK
        (`analyzer.structure.maxWindowsPerBook`), not silently reset per chapter. */
     const structureBudget = { remainingWindows: configValue<number>('analyzer.structure.maxWindowsPerBook') };
+    /* #2366 — one per run too: each units skip reason is logged once per book. */
+    const stage2ShapeLatch = createStage2ShapeLatch();
     /* srv-59 Task 9b (review follow-up) — build the 'cloud' escalation
        analyzer ONCE per book (mirrors structureBudget above), not per chapter:
        a per-chapter build constructed a throwaway GeminiAnalyzer (and re-warned
@@ -8279,7 +8290,14 @@ async function runMainAnalyzerJobBody(
         // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
         capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
         structureBudget,
+        stage2ShapeLatch,
         escalationAnalyzer,
+        // A units reply was discarded: its streamed count must not carry into the
+        // full-text call that replaces it.
+        onStreamReset: () => {
+          const slot = inFlight.get(i);
+          if (slot) slot.inflightSentences = 0;
+        },
         // Section START: record this section's char count and total. Do NOT add
         // it to committedChars yet — committedChars must stay in lockstep with
         // committedSentences (completed sections only), or the rate dilutes and
@@ -10213,6 +10231,8 @@ async function runSubsetAnalyzerJobBody(
        chapter's attributeChapterStage2 call in this subset/retry job, mirroring
        the main route's per-book budget above. */
     const structureBudget = { remainingWindows: configValue<number>('analyzer.structure.maxWindowsPerBook') };
+    /* #2366 — one units-gate latch for this subset/retry job, as in the main route. */
+    const stage2ShapeLatch = createStage2ShapeLatch();
     /* srv-59 Task 9b (review follow-up) — build the 'cloud' escalation
        analyzer ONCE for this subset/retry job, mirroring the main route. */
     const escalationAnalyzer =
@@ -10864,6 +10884,7 @@ async function runSubsetAnalyzerJobBody(
           // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
           capacity: resolveCapacity({ engine: phase1Engine, model: phase1ModelId }),
           structureBudget,
+          stage2ShapeLatch,
           escalationAnalyzer,
           stageCall: {
             signal: abortController.signal,
