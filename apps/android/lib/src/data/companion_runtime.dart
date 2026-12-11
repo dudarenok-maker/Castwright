@@ -281,11 +281,12 @@ class CompanionRuntime {
         api,
         onRepairNeeded: onRepairNeeded ?? () {},
       ),
-      runSync: () async {
-        final books = await library.listBooks();
-        await resumeSync.syncAll([for (final b in books) b.bookId]);
-        await sync.backfillMissingPeaks();
-      },
+      runSync: autoSyncPass(
+        library: library,
+        resumeSync: resumeSync,
+        sync: sync,
+        enforceStorageCap: () => runtimeRef.enforceStorageCap(),
+      ),
       flushStats: statsFlush.flush,
     );
     final connectivitySub =
@@ -383,6 +384,26 @@ class CompanionRuntime {
     await library.close();
   }
 }
+
+/// One auto-sync pass (#5535): flush resume for every local book, backfill waveforms,
+/// then run the storage policy so a finished chapter is reclaimed on the next sync
+/// (the book the player holds is never touched, see [planStorageEviction]).
+Future<void> Function() autoSyncPass({
+  required DriftLocalLibrary library,
+  required ResumeSyncService resumeSync,
+  required SyncController sync,
+  required Future<void> Function() enforceStorageCap,
+}) =>
+    () async {
+      final books = await library.listBooks();
+      await resumeSync.syncAll([for (final b in books) b.bookId]);
+      await sync.backfillMissingPeaks();
+      try {
+        await enforceStorageCap();
+      } catch (_) {
+        // best-effort: a storage error must not skip the stats flush that follows the pass
+      }
+    };
 
 /// [CompanionRuntime.activateBook]'s two outgoing-book bindings, apart so a test
 /// can pin them: an unchanged position is not rewritten, and the outgoing
