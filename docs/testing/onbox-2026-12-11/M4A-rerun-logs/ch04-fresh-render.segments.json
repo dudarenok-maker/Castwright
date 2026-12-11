@@ -1,0 +1,5231 @@
+{
+  "bookId": "castwright__standalones__the-coalfall-commission",
+  "chapterId": 4,
+  "chapterTitle": "Chapter Two — The Pour",
+  "durationSec": 783.9308333333333,
+  "sampleRate": 24000,
+  "modelKey": "qwen3-tts-0.6b",
+  "synthesizedAt": "2026-12-11T21:12:42.982Z",
+  "castHistorySeq": 0,
+  "segments": [
+    {
+      "groupIndex": -1,
+      "characterId": "narrator",
+      "sentenceIds": [],
+      "startSec": 1.5,
+      "endSec": 3.82,
+      "kind": "title",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 0,
+      "characterId": "narrator",
+      "sentenceIds": [
+        1
+      ],
+      "textHash": "5ofn0d",
+      "startSec": 5.32,
+      "endSec": 12.44,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10790191315803101,
+        "longestSilenceSec": 0.520625,
+        "durationSec": 7.12,
+        "expectedSec": 8
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 1,
+      "characterId": "narrator",
+      "sentenceIds": [
+        2
+      ],
+      "textHash": "i2njw",
+      "startSec": 12.44,
+      "endSec": 17.24,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09229438855520469,
+        "longestSilenceSec": 0.3189166666666667,
+        "durationSec": 4.8,
+        "expectedSec": 5.642857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 2,
+      "characterId": "narrator",
+      "sentenceIds": [
+        3
+      ],
+      "textHash": "zet66a",
+      "startSec": 17.24,
+      "endSec": 26.36,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.1009659236936261,
+        "longestSilenceSec": 0.27708333333333335,
+        "durationSec": 9.12,
+        "expectedSec": 11.571428571428571
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 3,
+      "characterId": "narrator",
+      "sentenceIds": [
+        4
+      ],
+      "textHash": "9ce80u",
+      "startSec": 26.36,
+      "endSec": 28.84,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08900174576622823,
+        "longestSilenceSec": 0.4673333333333333,
+        "durationSec": 2.48,
+        "expectedSec": 2.2142857142857144
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 4,
+      "characterId": "narrator",
+      "sentenceIds": [
+        5
+      ],
+      "textHash": "9jg2en",
+      "startSec": 28.84,
+      "endSec": 34.6,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09785391044394849,
+        "longestSilenceSec": 0.26195833333333335,
+        "durationSec": 5.76,
+        "expectedSec": 7
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 5,
+      "characterId": "narrator",
+      "sentenceIds": [
+        6
+      ],
+      "textHash": "j2yate",
+      "startSec": 34.6,
+      "endSec": 38.2,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0787062247293963,
+        "longestSilenceSec": 0.36154166666666665,
+        "durationSec": 3.6,
+        "expectedSec": 3.7142857142857144
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 6,
+      "characterId": "tam-hollis",
+      "sentenceIds": [
+        7
+      ],
+      "textHash": "9kx9xz",
+      "startSec": 38.2,
+      "endSec": 39.800041666666665,
+      "voiceName": "qwen-4334e74258ae41239764d",
+      "baseVoiceName": "qwen-4334e74258ae41239764d",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09945540482400776,
+        "longestSilenceSec": 0.337875,
+        "durationSec": 1.6000416666666666,
+        "expectedSec": 1.6428571428571428
+      },
+      "resolvedCharacterId": "tam-hollis",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 7,
+      "characterId": "narrator",
+      "sentenceIds": [
+        8
+      ],
+      "textHash": "lw0sau",
+      "startSec": 39.800041666666665,
+      "endSec": 44.36004166666667,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11118672860686447,
+        "longestSilenceSec": 0.11229166666666666,
+        "durationSec": 4.56,
+        "expectedSec": 6
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 8,
+      "characterId": "narrator",
+      "sentenceIds": [
+        9
+      ],
+      "textHash": "vitkli",
+      "startSec": 44.36004166666667,
+      "endSec": 52.04004166666667,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10065998797144976,
+        "longestSilenceSec": 0.5282916666666667,
+        "durationSec": 7.68,
+        "expectedSec": 8.5
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 9,
+      "characterId": "tam-hollis",
+      "sentenceIds": [
+        10
+      ],
+      "textHash": "z5puk4",
+      "startSec": 52.04004166666667,
+      "endSec": 56.92004166666667,
+      "voiceName": "qwen-4334e74258ae41239764d",
+      "baseVoiceName": "qwen-4334e74258ae41239764d",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11753568514784243,
+        "longestSilenceSec": 0.22541666666666665,
+        "durationSec": 4.88,
+        "expectedSec": 5.214285714285714
+      },
+      "resolvedCharacterId": "tam-hollis",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 10,
+      "characterId": "maerin",
+      "sentenceIds": [
+        11
+      ],
+      "textHash": "l915op",
+      "startSec": 56.92004166666667,
+      "endSec": 58.04004166666667,
+      "voiceName": "qwen-c52cec715f5642f7af0c8",
+      "baseVoiceName": "qwen-c52cec715f5642f7af0c8",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.03951273866411545,
+        "longestSilenceSec": 0.18970833333333334,
+        "durationSec": 1.12,
+        "expectedSec": 0.9285714285714286
+      },
+      "resolvedCharacterId": "maerin",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 11,
+      "characterId": "narrator",
+      "sentenceIds": [
+        12
+      ],
+      "textHash": "2ezd40",
+      "startSec": 58.04004166666667,
+      "endSec": 60.520041666666664,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10047497313449885,
+        "longestSilenceSec": 0.5376666666666666,
+        "durationSec": 2.48,
+        "expectedSec": 2.2857142857142856
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 12,
+      "characterId": "maerin",
+      "sentenceIds": [
+        13
+      ],
+      "textHash": "j7jsqc",
+      "startSec": 60.520041666666664,
+      "endSec": 64.68004166666667,
+      "voiceName": "qwen-c52cec715f5642f7af0c8",
+      "baseVoiceName": "qwen-c52cec715f5642f7af0c8",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07751420566927511,
+        "longestSilenceSec": 0.689125,
+        "durationSec": 4.16,
+        "expectedSec": 4.857142857142857
+      },
+      "resolvedCharacterId": "maerin",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 13,
+      "characterId": "tam-hollis",
+      "sentenceIds": [
+        14
+      ],
+      "textHash": "efiv9q",
+      "startSec": 64.68004166666667,
+      "endSec": 68.04008333333333,
+      "voiceName": "qwen-4334e74258ae41239764d",
+      "baseVoiceName": "qwen-4334e74258ae41239764d",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09729026670152803,
+        "longestSilenceSec": 0.2504166666666667,
+        "durationSec": 3.3600416666666666,
+        "expectedSec": 3.2857142857142856
+      },
+      "resolvedCharacterId": "tam-hollis",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 14,
+      "characterId": "narrator",
+      "sentenceIds": [
+        15
+      ],
+      "textHash": "ae3plr",
+      "startSec": 68.04008333333333,
+      "endSec": 72.92008333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.1027556388344902,
+        "longestSilenceSec": 0.4665416666666667,
+        "durationSec": 4.88,
+        "expectedSec": 4.857142857142857
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 15,
+      "characterId": "narrator",
+      "sentenceIds": [
+        16
+      ],
+      "textHash": "6uxwqq",
+      "startSec": 72.92008333333334,
+      "endSec": 75.72008333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10401769467128016,
+        "longestSilenceSec": 0.35029166666666667,
+        "durationSec": 2.8,
+        "expectedSec": 3
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 16,
+      "characterId": "tam-hollis",
+      "sentenceIds": [
+        17
+      ],
+      "textHash": "rurqb4",
+      "startSec": 75.72008333333333,
+      "endSec": 79.720125,
+      "voiceName": "qwen-4334e74258ae41239764d",
+      "baseVoiceName": "qwen-4334e74258ae41239764d",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07036308983020904,
+        "longestSilenceSec": 0.324,
+        "durationSec": 4.000041666666666,
+        "expectedSec": 3.9285714285714284
+      },
+      "resolvedCharacterId": "tam-hollis",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 17,
+      "characterId": "wren",
+      "sentenceIds": [
+        18
+      ],
+      "textHash": "d0pq3d",
+      "startSec": 79.720125,
+      "endSec": 81.080125,
+      "voiceName": "qwen-dcf959bc701d4e90acd84",
+      "baseVoiceName": "qwen-dcf959bc701d4e90acd84",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07395366235847062,
+        "longestSilenceSec": 0.2995833333333333,
+        "durationSec": 1.36,
+        "expectedSec": 1.2857142857142858
+      },
+      "resolvedCharacterId": "wren",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 18,
+      "characterId": "narrator",
+      "sentenceIds": [
+        19
+      ],
+      "textHash": "vw12ax",
+      "startSec": 81.080125,
+      "endSec": 82.040125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.041518530827557645,
+        "longestSilenceSec": 0.2659166666666667,
+        "durationSec": 0.96,
+        "expectedSec": 0.7857142857142857
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 19,
+      "characterId": "tam-hollis",
+      "sentenceIds": [
+        20
+      ],
+      "textHash": "xyprxc",
+      "startSec": 82.040125,
+      "endSec": 84.120125,
+      "voiceName": "qwen-4334e74258ae41239764d",
+      "baseVoiceName": "qwen-4334e74258ae41239764d",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10092076655426442,
+        "longestSilenceSec": 0.44858333333333333,
+        "durationSec": 2.08,
+        "expectedSec": 2.2142857142857144
+      },
+      "resolvedCharacterId": "tam-hollis",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 20,
+      "characterId": "narrator",
+      "sentenceIds": [
+        21
+      ],
+      "textHash": "jl6s3b",
+      "startSec": 84.120125,
+      "endSec": 87.560125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08328839869388488,
+        "longestSilenceSec": 0.15225,
+        "durationSec": 3.44,
+        "expectedSec": 3.642857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 21,
+      "characterId": "narrator",
+      "sentenceIds": [
+        22
+      ],
+      "textHash": "229anh",
+      "startSec": 87.560125,
+      "endSec": 94.360125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11172989123840472,
+        "longestSilenceSec": 0.44183333333333336,
+        "durationSec": 6.8,
+        "expectedSec": 7.5
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 22,
+      "characterId": "narrator",
+      "sentenceIds": [
+        23
+      ],
+      "textHash": "oe5kwd",
+      "startSec": 94.360125,
+      "endSec": 101.400125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09678091874041701,
+        "longestSilenceSec": 0.526875,
+        "durationSec": 7.04,
+        "expectedSec": 8
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 23,
+      "characterId": "narrator",
+      "sentenceIds": [
+        24
+      ],
+      "textHash": "uyp6jt",
+      "startSec": 101.400125,
+      "endSec": 109.000125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0944744849698278,
+        "longestSilenceSec": 0.5139583333333333,
+        "durationSec": 7.6,
+        "expectedSec": 8.357142857142858
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 24,
+      "characterId": "narrator",
+      "sentenceIds": [
+        25
+      ],
+      "textHash": "n1rlo7",
+      "startSec": 109.000125,
+      "endSec": 115.960125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08880480537623449,
+        "longestSilenceSec": 0.41491666666666666,
+        "durationSec": 6.96,
+        "expectedSec": 8.642857142857142
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 25,
+      "characterId": "widow-casper",
+      "sentenceIds": [
+        26
+      ],
+      "textHash": "4bm0up",
+      "startSec": 115.960125,
+      "endSec": 118.680125,
+      "voiceName": "qwen-f1e9c2132e3148b39d886",
+      "baseVoiceName": "qwen-f1e9c2132e3148b39d886",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07635485793594145,
+        "longestSilenceSec": 0.9444583333333333,
+        "durationSec": 2.72,
+        "expectedSec": 1.9285714285714286
+      },
+      "resolvedCharacterId": "widow-casper",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 26,
+      "characterId": "narrator",
+      "sentenceIds": [
+        27
+      ],
+      "textHash": "3r4lak",
+      "startSec": 118.680125,
+      "endSec": 119.640125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.028098254638636265,
+        "longestSilenceSec": 0.298,
+        "durationSec": 0.96,
+        "expectedSec": 0.6428571428571429
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 27,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        28
+      ],
+      "textHash": "9c69kz",
+      "startSec": 119.640125,
+      "endSec": 122.200125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11269204609889462,
+        "longestSilenceSec": 0.2504166666666667,
+        "durationSec": 2.56,
+        "expectedSec": 2.857142857142857
+      }
+    },
+    {
+      "groupIndex": 28,
+      "characterId": "narrator",
+      "sentenceIds": [
+        29
+      ],
+      "textHash": "f9ex80",
+      "startSec": 122.200125,
+      "endSec": 123.640125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.054672465839908944,
+        "longestSilenceSec": 0.5034166666666666,
+        "durationSec": 1.44,
+        "expectedSec": 1.1428571428571428
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 29,
+      "characterId": "widow-casper",
+      "sentenceIds": [
+        30
+      ],
+      "textHash": "vmjoyy",
+      "startSec": 123.640125,
+      "endSec": 125.080125,
+      "voiceName": "qwen-f1e9c2132e3148b39d886",
+      "baseVoiceName": "qwen-f1e9c2132e3148b39d886",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.04495567387637715,
+        "longestSilenceSec": 0.31275,
+        "durationSec": 1.44,
+        "expectedSec": 1.0714285714285714
+      },
+      "resolvedCharacterId": "widow-casper",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 30,
+      "characterId": "narrator",
+      "sentenceIds": [
+        31
+      ],
+      "textHash": "k4r2si",
+      "startSec": 125.080125,
+      "endSec": 131.000125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07649112464745175,
+        "longestSilenceSec": 0.6135416666666667,
+        "durationSec": 5.92,
+        "expectedSec": 5.5
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 31,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        32
+      ],
+      "textHash": "nx2sbn",
+      "startSec": 131.000125,
+      "endSec": 140.920125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.05323654456611413,
+        "longestSilenceSec": 0.5437083333333333,
+        "durationSec": 9.92,
+        "expectedSec": 12.428571428571429
+      }
+    },
+    {
+      "groupIndex": 32,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        33
+      ],
+      "textHash": "n8ylcz",
+      "startSec": 140.920125,
+      "endSec": 142.200125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0745201180091274,
+        "longestSilenceSec": 0.31595833333333334,
+        "durationSec": 1.28,
+        "expectedSec": 0.9285714285714286
+      }
+    },
+    {
+      "groupIndex": 33,
+      "characterId": "narrator",
+      "sentenceIds": [
+        34
+      ],
+      "textHash": "myhpol",
+      "startSec": 142.200125,
+      "endSec": 145.400125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08857699748266047,
+        "longestSilenceSec": 0.160375,
+        "durationSec": 3.2,
+        "expectedSec": 3.9285714285714284
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 34,
+      "characterId": "narrator",
+      "sentenceIds": [
+        35
+      ],
+      "textHash": "ql2ed5",
+      "startSec": 145.400125,
+      "endSec": 151.240125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08978255119158844,
+        "longestSilenceSec": 0.5178333333333334,
+        "durationSec": 5.84,
+        "expectedSec": 6.571428571428571
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 35,
+      "characterId": "narrator",
+      "sentenceIds": [
+        36
+      ],
+      "textHash": "qywg8h",
+      "startSec": 151.240125,
+      "endSec": 163.000125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11703568425958961,
+        "longestSilenceSec": 0.389625,
+        "durationSec": 11.76,
+        "expectedSec": 14.5
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 36,
+      "characterId": "narrator",
+      "sentenceIds": [
+        37
+      ],
+      "textHash": "ujb0z1",
+      "startSec": 163.000125,
+      "endSec": 165.320125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10854225675062104,
+        "longestSilenceSec": 0.301625,
+        "durationSec": 2.32,
+        "expectedSec": 2.4285714285714284
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 37,
+      "characterId": "narrator",
+      "sentenceIds": [
+        38
+      ],
+      "textHash": "uw2gaj",
+      "startSec": 165.320125,
+      "endSec": 167.400125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07864174448634592,
+        "longestSilenceSec": 0.64075,
+        "durationSec": 2.08,
+        "expectedSec": 1.8571428571428572
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 38,
+      "characterId": "narrator",
+      "sentenceIds": [
+        39
+      ],
+      "textHash": "72clnr",
+      "startSec": 167.400125,
+      "endSec": 171.000125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09549137074806596,
+        "longestSilenceSec": 0.681625,
+        "durationSec": 3.6,
+        "expectedSec": 4.428571428571429
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 39,
+      "characterId": "brann-weir",
+      "sentenceIds": [
+        40
+      ],
+      "textHash": "v8li8x",
+      "startSec": 171.000125,
+      "endSec": 172.760125,
+      "voiceName": "qwen-646185bc06f9437db88bc",
+      "baseVoiceName": "qwen-646185bc06f9437db88bc",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.057357144322178005,
+        "longestSilenceSec": 0.4101666666666667,
+        "durationSec": 1.76,
+        "expectedSec": 1.9285714285714286
+      },
+      "resolvedCharacterId": "brann-weir",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 40,
+      "characterId": "berrin-weir",
+      "sentenceIds": [
+        41
+      ],
+      "textHash": "o4zm7",
+      "startSec": 172.760125,
+      "endSec": 174.120125,
+      "voiceName": "qwen-5fc748d516a24bf7b54a1",
+      "baseVoiceName": "qwen-5fc748d516a24bf7b54a1",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08426390340716712,
+        "longestSilenceSec": 0.242125,
+        "durationSec": 1.36,
+        "expectedSec": 1.2857142857142858
+      },
+      "resolvedCharacterId": "berrin-weir",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 41,
+      "characterId": "brann-weir",
+      "sentenceIds": [
+        42
+      ],
+      "textHash": "drv8ym",
+      "startSec": 174.120125,
+      "endSec": 177.800125,
+      "voiceName": "qwen-646185bc06f9437db88bc",
+      "baseVoiceName": "qwen-646185bc06f9437db88bc",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0762448941782101,
+        "longestSilenceSec": 0.5284583333333334,
+        "durationSec": 3.68,
+        "expectedSec": 4.285714285714286
+      },
+      "resolvedCharacterId": "brann-weir",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 42,
+      "characterId": "berrin-weir",
+      "sentenceIds": [
+        43
+      ],
+      "textHash": "psvatz",
+      "startSec": 177.800125,
+      "endSec": 181.560125,
+      "voiceName": "qwen-5fc748d516a24bf7b54a1",
+      "baseVoiceName": "qwen-5fc748d516a24bf7b54a1",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07255338490878495,
+        "longestSilenceSec": 0.5635,
+        "durationSec": 3.76,
+        "expectedSec": 2.7142857142857144
+      },
+      "resolvedCharacterId": "berrin-weir",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 43,
+      "characterId": "brann-weir",
+      "sentenceIds": [
+        44
+      ],
+      "textHash": "nrr7x2",
+      "startSec": 181.560125,
+      "endSec": 185.640125,
+      "voiceName": "qwen-646185bc06f9437db88bc",
+      "baseVoiceName": "qwen-646185bc06f9437db88bc",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06125280098177773,
+        "longestSilenceSec": 0.6162916666666667,
+        "durationSec": 4.08,
+        "expectedSec": 4.428571428571429
+      },
+      "resolvedCharacterId": "brann-weir",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 44,
+      "characterId": "berrin-weir",
+      "sentenceIds": [
+        45
+      ],
+      "textHash": "f0q8bs",
+      "startSec": 185.640125,
+      "endSec": 188.840125,
+      "voiceName": "qwen-5fc748d516a24bf7b54a1",
+      "baseVoiceName": "qwen-5fc748d516a24bf7b54a1",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07950129528006895,
+        "longestSilenceSec": 0.5289166666666667,
+        "durationSec": 3.2,
+        "expectedSec": 2.7142857142857144
+      },
+      "resolvedCharacterId": "berrin-weir",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 45,
+      "characterId": "brann-weir",
+      "sentenceIds": [
+        46
+      ],
+      "textHash": "gishs3",
+      "startSec": 188.840125,
+      "endSec": 193.160125,
+      "voiceName": "qwen-646185bc06f9437db88bc",
+      "baseVoiceName": "qwen-646185bc06f9437db88bc",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.049287857599300613,
+        "longestSilenceSec": 0.45758333333333334,
+        "durationSec": 4.32,
+        "expectedSec": 5.285714285714286
+      },
+      "resolvedCharacterId": "brann-weir",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 46,
+      "characterId": "berrin-weir",
+      "sentenceIds": [
+        47
+      ],
+      "textHash": "pfekq",
+      "startSec": 193.160125,
+      "endSec": 195.960125,
+      "voiceName": "qwen-5fc748d516a24bf7b54a1",
+      "baseVoiceName": "qwen-5fc748d516a24bf7b54a1",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09131481483214024,
+        "longestSilenceSec": 0.5799583333333334,
+        "durationSec": 2.8,
+        "expectedSec": 2.5
+      },
+      "resolvedCharacterId": "berrin-weir",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 47,
+      "characterId": "brann-weir",
+      "sentenceIds": [
+        48
+      ],
+      "textHash": "skxpuf",
+      "startSec": 195.960125,
+      "endSec": 197.400125,
+      "voiceName": "qwen-646185bc06f9437db88bc",
+      "baseVoiceName": "qwen-646185bc06f9437db88bc",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.16067531203251117,
+        "longestSilenceSec": 0.222875,
+        "durationSec": 1.44,
+        "expectedSec": 1
+      },
+      "resolvedCharacterId": "brann-weir",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 48,
+      "characterId": "oduvan",
+      "sentenceIds": [
+        49
+      ],
+      "textHash": "gpctpl",
+      "startSec": 197.400125,
+      "endSec": 198.440125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11403258834677318,
+        "longestSilenceSec": 0.42333333333333334,
+        "durationSec": 1.04,
+        "expectedSec": 0.8571428571428571
+      }
+    },
+    {
+      "groupIndex": 49,
+      "characterId": "narrator",
+      "sentenceIds": [
+        50
+      ],
+      "textHash": "lendei",
+      "startSec": 198.440125,
+      "endSec": 202.280125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08132624780988383,
+        "longestSilenceSec": 0.23216666666666666,
+        "durationSec": 3.84,
+        "expectedSec": 3.642857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 50,
+      "characterId": "oduvan",
+      "sentenceIds": [
+        51
+      ],
+      "textHash": "ehcj40",
+      "startSec": 202.280125,
+      "endSec": 205.800125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09139544042638117,
+        "longestSilenceSec": 0.507875,
+        "durationSec": 3.52,
+        "expectedSec": 3.357142857142857
+      }
+    },
+    {
+      "groupIndex": 51,
+      "characterId": "narrator",
+      "sentenceIds": [
+        52
+      ],
+      "textHash": "fj4umw",
+      "startSec": 205.800125,
+      "endSec": 211.400125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08678888430184492,
+        "longestSilenceSec": 0.4225,
+        "durationSec": 5.6,
+        "expectedSec": 7
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 52,
+      "characterId": "narrator",
+      "sentenceIds": [
+        53
+      ],
+      "textHash": "qm7pg",
+      "startSec": 211.400125,
+      "endSec": 218.440125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08049484447425549,
+        "longestSilenceSec": 0.41683333333333333,
+        "durationSec": 7.04,
+        "expectedSec": 7.285714285714286
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 53,
+      "characterId": "narrator",
+      "sentenceIds": [
+        54
+      ],
+      "textHash": "r4rsbo",
+      "startSec": 218.440125,
+      "endSec": 228.680125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09321580353510059,
+        "longestSilenceSec": 0.31854166666666667,
+        "durationSec": 10.24,
+        "expectedSec": 11.142857142857142
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 54,
+      "characterId": "father-lessom",
+      "sentenceIds": [
+        55
+      ],
+      "textHash": "acao3g",
+      "startSec": 228.680125,
+      "endSec": 234.120125,
+      "voiceName": "qwen-1333d776ef3b4e72acaa1",
+      "baseVoiceName": "qwen-1333d776ef3b4e72acaa1",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0310172094688557,
+        "longestSilenceSec": 0.6781666666666667,
+        "durationSec": 5.44,
+        "expectedSec": 5.5
+      },
+      "resolvedCharacterId": "father-lessom",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 55,
+      "characterId": "narrator",
+      "sentenceIds": [
+        56
+      ],
+      "textHash": "phr36w",
+      "startSec": 234.120125,
+      "endSec": 237.240125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08240021650619063,
+        "longestSilenceSec": 0.5540833333333334,
+        "durationSec": 3.12,
+        "expectedSec": 2.9285714285714284
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 56,
+      "characterId": "father-lessom",
+      "sentenceIds": [
+        57
+      ],
+      "textHash": "4rji7c",
+      "startSec": 237.240125,
+      "endSec": 238.200125,
+      "voiceName": "qwen-1333d776ef3b4e72acaa1",
+      "baseVoiceName": "qwen-1333d776ef3b4e72acaa1",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.011484617637772249,
+        "longestSilenceSec": 0.39870833333333333,
+        "durationSec": 0.96,
+        "expectedSec": 0.5714285714285714
+      },
+      "resolvedCharacterId": "father-lessom",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 57,
+      "characterId": "widow-casper",
+      "sentenceIds": [
+        58
+      ],
+      "textHash": "lwouo2",
+      "startSec": 238.200125,
+      "endSec": 239.640125,
+      "voiceName": "qwen-f1e9c2132e3148b39d886",
+      "baseVoiceName": "qwen-f1e9c2132e3148b39d886",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08707459400587167,
+        "longestSilenceSec": 0.25666666666666665,
+        "durationSec": 1.44,
+        "expectedSec": 1.3571428571428572
+      },
+      "resolvedCharacterId": "widow-casper",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 58,
+      "characterId": "narrator",
+      "sentenceIds": [
+        59
+      ],
+      "textHash": "e5e82s",
+      "startSec": 239.640125,
+      "endSec": 241.480125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.05774423625749719,
+        "longestSilenceSec": 0.4989166666666667,
+        "durationSec": 1.84,
+        "expectedSec": 1.2857142857142858
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 59,
+      "characterId": "widow-casper",
+      "sentenceIds": [
+        60
+      ],
+      "textHash": "n75ty6",
+      "startSec": 241.480125,
+      "endSec": 245.080125,
+      "voiceName": "qwen-f1e9c2132e3148b39d886",
+      "baseVoiceName": "qwen-f1e9c2132e3148b39d886",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.05641561821139761,
+        "longestSilenceSec": 0.5439166666666667,
+        "durationSec": 3.6,
+        "expectedSec": 3.5
+      },
+      "resolvedCharacterId": "widow-casper",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 60,
+      "characterId": "narrator",
+      "sentenceIds": [
+        61
+      ],
+      "textHash": "hk7wod",
+      "startSec": 245.080125,
+      "endSec": 246.520125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09175274401435413,
+        "longestSilenceSec": 0.3020833333333333,
+        "durationSec": 1.44,
+        "expectedSec": 1.0714285714285714
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 61,
+      "characterId": "narrator",
+      "sentenceIds": [
+        62
+      ],
+      "textHash": "2ij7q7",
+      "startSec": 246.520125,
+      "endSec": 255.640125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09805182056989833,
+        "longestSilenceSec": 0.5468333333333333,
+        "durationSec": 9.12,
+        "expectedSec": 9.642857142857142
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 62,
+      "characterId": "narrator",
+      "sentenceIds": [
+        63
+      ],
+      "textHash": "spbw0f",
+      "startSec": 255.640125,
+      "endSec": 266.040125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08854935849746982,
+        "longestSilenceSec": 0.40779166666666666,
+        "durationSec": 10.4,
+        "expectedSec": 13.214285714285714
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 63,
+      "characterId": "narrator",
+      "sentenceIds": [
+        64
+      ],
+      "textHash": "11eqf6",
+      "startSec": 266.040125,
+      "endSec": 277.080125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09701885122445847,
+        "longestSilenceSec": 0.26575,
+        "durationSec": 11.04,
+        "expectedSec": 13.428571428571429
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 64,
+      "characterId": "ivo",
+      "sentenceIds": [
+        65
+      ],
+      "textHash": "37r653",
+      "startSec": 277.080125,
+      "endSec": 278.280125,
+      "voiceName": "qwen-42ea409af5594a2f8d564",
+      "baseVoiceName": "qwen-42ea409af5594a2f8d564",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08074516440586564,
+        "longestSilenceSec": 0.17833333333333334,
+        "durationSec": 1.2,
+        "expectedSec": 1.2142857142857142
+      },
+      "resolvedCharacterId": "ivo",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 65,
+      "characterId": "ivo",
+      "sentenceIds": [
+        66
+      ],
+      "textHash": "ujdu9e",
+      "startSec": 278.280125,
+      "endSec": 280.040125,
+      "voiceName": "qwen-42ea409af5594a2f8d564",
+      "baseVoiceName": "qwen-42ea409af5594a2f8d564",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.05812498803749866,
+        "longestSilenceSec": 0.19995833333333332,
+        "durationSec": 1.76,
+        "expectedSec": 1.5714285714285714
+      },
+      "resolvedCharacterId": "ivo",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 66,
+      "characterId": "ivo",
+      "sentenceIds": [
+        67
+      ],
+      "textHash": "8x3jfh",
+      "startSec": 280.040125,
+      "endSec": 286.120125,
+      "voiceName": "qwen-42ea409af5594a2f8d564",
+      "baseVoiceName": "qwen-42ea409af5594a2f8d564",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08469608217820011,
+        "longestSilenceSec": 0.22183333333333333,
+        "durationSec": 6.08,
+        "expectedSec": 7.142857142857143
+      },
+      "resolvedCharacterId": "ivo",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 67,
+      "characterId": "ivo",
+      "sentenceIds": [
+        68
+      ],
+      "textHash": "vcseuz",
+      "startSec": 286.120125,
+      "endSec": 287.640125,
+      "voiceName": "qwen-42ea409af5594a2f8d564",
+      "baseVoiceName": "qwen-42ea409af5594a2f8d564",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.021988140875625384,
+        "longestSilenceSec": 0.42391666666666666,
+        "durationSec": 1.52,
+        "expectedSec": 0.7142857142857143
+      },
+      "resolvedCharacterId": "ivo",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 68,
+      "characterId": "narrator",
+      "sentenceIds": [
+        69
+      ],
+      "textHash": "j0iivx",
+      "startSec": 287.640125,
+      "endSec": 291.240125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10476993927570268,
+        "longestSilenceSec": 0.39275,
+        "durationSec": 3.6,
+        "expectedSec": 4.142857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 69,
+      "characterId": "ivo",
+      "sentenceIds": [
+        70
+      ],
+      "textHash": "l38ntu",
+      "startSec": 291.240125,
+      "endSec": 294.840125,
+      "voiceName": "qwen-42ea409af5594a2f8d564",
+      "baseVoiceName": "qwen-42ea409af5594a2f8d564",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09891857203576643,
+        "longestSilenceSec": 0.7290833333333333,
+        "durationSec": 3.6,
+        "expectedSec": 2.2857142857142856
+      },
+      "resolvedCharacterId": "ivo",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 70,
+      "characterId": "ivo",
+      "sentenceIds": [
+        71
+      ],
+      "textHash": "wajgb6",
+      "startSec": 294.840125,
+      "endSec": 296.440125,
+      "voiceName": "qwen-42ea409af5594a2f8d564",
+      "baseVoiceName": "qwen-42ea409af5594a2f8d564",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.034119207903564715,
+        "longestSilenceSec": 0.4880833333333333,
+        "durationSec": 1.6,
+        "expectedSec": 0.6428571428571429
+      },
+      "resolvedCharacterId": "ivo",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 71,
+      "characterId": "ivo",
+      "sentenceIds": [
+        72
+      ],
+      "textHash": "14aj0m",
+      "startSec": 296.440125,
+      "endSec": 298.440125,
+      "voiceName": "qwen-42ea409af5594a2f8d564",
+      "baseVoiceName": "qwen-42ea409af5594a2f8d564",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06207208587786517,
+        "longestSilenceSec": 0.47604166666666664,
+        "durationSec": 2,
+        "expectedSec": 1.5
+      },
+      "resolvedCharacterId": "ivo",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 72,
+      "characterId": "oduvan",
+      "sentenceIds": [
+        73
+      ],
+      "textHash": "r4mwl",
+      "startSec": 298.440125,
+      "endSec": 300.360125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07979805264507515,
+        "longestSilenceSec": 0.5454166666666667,
+        "durationSec": 1.92,
+        "expectedSec": 1.2857142857142858
+      }
+    },
+    {
+      "groupIndex": 73,
+      "characterId": "oduvan",
+      "sentenceIds": [
+        74
+      ],
+      "textHash": "1vq4sg",
+      "startSec": 300.360125,
+      "endSec": 303.800125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.12485961347297371,
+        "longestSilenceSec": 0.7437083333333333,
+        "durationSec": 3.44,
+        "expectedSec": 2.5
+      }
+    },
+    {
+      "groupIndex": 74,
+      "characterId": "narrator",
+      "sentenceIds": [
+        75
+      ],
+      "textHash": "ie0qn3",
+      "startSec": 303.800125,
+      "endSec": 305.240125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08573390516432831,
+        "longestSilenceSec": 0.43845833333333334,
+        "durationSec": 1.44,
+        "expectedSec": 0.8571428571428571
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 75,
+      "characterId": "oduvan",
+      "sentenceIds": [
+        76
+      ],
+      "textHash": "u475sr",
+      "startSec": 305.240125,
+      "endSec": 306.680125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11450443484090349,
+        "longestSilenceSec": 0.4675416666666667,
+        "durationSec": 1.44,
+        "expectedSec": 1.1428571428571428
+      }
+    },
+    {
+      "groupIndex": 76,
+      "characterId": "ivo",
+      "sentenceIds": [
+        77
+      ],
+      "textHash": "pa9pxt",
+      "startSec": 306.680125,
+      "endSec": 309.400125,
+      "voiceName": "qwen-42ea409af5594a2f8d564",
+      "baseVoiceName": "qwen-42ea409af5594a2f8d564",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08681568588189366,
+        "longestSilenceSec": 0.42733333333333334,
+        "durationSec": 2.72,
+        "expectedSec": 2.5
+      },
+      "resolvedCharacterId": "ivo",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 77,
+      "characterId": "narrator",
+      "sentenceIds": [
+        78
+      ],
+      "textHash": "335dbf",
+      "startSec": 309.400125,
+      "endSec": 313.240125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09611410742732417,
+        "longestSilenceSec": 0.22925,
+        "durationSec": 3.84,
+        "expectedSec": 5.857142857142857
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 78,
+      "characterId": "narrator",
+      "sentenceIds": [
+        79
+      ],
+      "textHash": "pmrvtf",
+      "startSec": 313.240125,
+      "endSec": 323.880125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.1073280973864856,
+        "longestSilenceSec": 0.53075,
+        "durationSec": 10.64,
+        "expectedSec": 12.428571428571429
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 79,
+      "characterId": "narrator",
+      "sentenceIds": [
+        80
+      ],
+      "textHash": "stib8v",
+      "startSec": 323.880125,
+      "endSec": 325.960125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11065565028666918,
+        "longestSilenceSec": 0.2728333333333333,
+        "durationSec": 2.08,
+        "expectedSec": 2.9285714285714284
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 80,
+      "characterId": "narrator",
+      "sentenceIds": [
+        81
+      ],
+      "textHash": "b039ik",
+      "startSec": 325.960125,
+      "endSec": 327.640125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10112032571876377,
+        "longestSilenceSec": 0.19308333333333333,
+        "durationSec": 1.68,
+        "expectedSec": 1.4285714285714286
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 81,
+      "characterId": "narrator",
+      "sentenceIds": [
+        82
+      ],
+      "textHash": "g8747c",
+      "startSec": 327.640125,
+      "endSec": 331.400125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10189691778001288,
+        "longestSilenceSec": 0.4091666666666667,
+        "durationSec": 3.76,
+        "expectedSec": 3.857142857142857
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 82,
+      "characterId": "maerin",
+      "sentenceIds": [
+        83
+      ],
+      "textHash": "zfk5pr",
+      "startSec": 331.400125,
+      "endSec": 332.680125,
+      "voiceName": "qwen-c52cec715f5642f7af0c8",
+      "baseVoiceName": "qwen-c52cec715f5642f7af0c8",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.05546051142101805,
+        "longestSilenceSec": 0.65425,
+        "durationSec": 1.28,
+        "expectedSec": 0.5
+      },
+      "resolvedCharacterId": "maerin",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 83,
+      "characterId": "narrator",
+      "sentenceIds": [
+        84
+      ],
+      "textHash": "y5re29",
+      "startSec": 332.680125,
+      "endSec": 335.720125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09437698622195143,
+        "longestSilenceSec": 0.3934166666666667,
+        "durationSec": 3.04,
+        "expectedSec": 2.5
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 84,
+      "characterId": "maerin",
+      "sentenceIds": [
+        85
+      ],
+      "textHash": "g7oqev",
+      "startSec": 335.720125,
+      "endSec": 336.840125,
+      "voiceName": "qwen-c52cec715f5642f7af0c8",
+      "baseVoiceName": "qwen-c52cec715f5642f7af0c8",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07574025035184923,
+        "longestSilenceSec": 0.29575,
+        "durationSec": 1.12,
+        "expectedSec": 1.2857142857142858
+      },
+      "resolvedCharacterId": "maerin",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 85,
+      "characterId": "sela",
+      "sentenceIds": [
+        86
+      ],
+      "textHash": "1hr4pa",
+      "startSec": 336.840125,
+      "endSec": 338.120125,
+      "voiceName": "qwen-141ff105686148c4ab882",
+      "baseVoiceName": "qwen-141ff105686148c4ab882",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06683291588537582,
+        "longestSilenceSec": 0.5257083333333333,
+        "durationSec": 1.28,
+        "expectedSec": 1
+      },
+      "resolvedCharacterId": "sela",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 86,
+      "characterId": "narrator",
+      "sentenceIds": [
+        87
+      ],
+      "textHash": "xlnnd5",
+      "startSec": 338.120125,
+      "endSec": 344.600125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09450997146715882,
+        "longestSilenceSec": 0.5316666666666666,
+        "durationSec": 6.48,
+        "expectedSec": 7.571428571428571
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 87,
+      "characterId": "narrator",
+      "sentenceIds": [
+        88
+      ],
+      "textHash": "cxlev8",
+      "startSec": 344.600125,
+      "endSec": 346.200125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11451244863366762,
+        "longestSilenceSec": 0.5980833333333333,
+        "durationSec": 1.6,
+        "expectedSec": 1.5714285714285714
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 88,
+      "characterId": "narrator",
+      "sentenceIds": [
+        89
+      ],
+      "textHash": "4uc63v",
+      "startSec": 346.200125,
+      "endSec": 352.360125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09910459882542588,
+        "longestSilenceSec": 0.35175,
+        "durationSec": 6.16,
+        "expectedSec": 7.214285714285714
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 89,
+      "characterId": "narrator",
+      "sentenceIds": [
+        90
+      ],
+      "textHash": "mx1j4a",
+      "startSec": 352.360125,
+      "endSec": 355.080125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.125106380608207,
+        "longestSilenceSec": 0.432625,
+        "durationSec": 2.72,
+        "expectedSec": 3
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 90,
+      "characterId": "tam-hollis",
+      "sentenceIds": [
+        91
+      ],
+      "textHash": "nib604",
+      "startSec": 355.080125,
+      "endSec": 355.960125,
+      "voiceName": "qwen-4334e74258ae41239764d",
+      "baseVoiceName": "qwen-4334e74258ae41239764d",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07191627076639212,
+        "longestSilenceSec": 0.20620833333333333,
+        "durationSec": 0.88,
+        "expectedSec": 0.6428571428571429
+      },
+      "resolvedCharacterId": "tam-hollis",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 91,
+      "characterId": "narrator",
+      "sentenceIds": [
+        92
+      ],
+      "textHash": "kc8oxi",
+      "startSec": 355.960125,
+      "endSec": 356.840125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.05425891020136317,
+        "longestSilenceSec": 0.14429166666666668,
+        "durationSec": 0.88,
+        "expectedSec": 0.6428571428571429
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 92,
+      "characterId": "widow-casper",
+      "sentenceIds": [
+        93
+      ],
+      "textHash": "5dqgcr",
+      "startSec": 356.840125,
+      "endSec": 358.920125,
+      "voiceName": "qwen-f1e9c2132e3148b39d886",
+      "baseVoiceName": "qwen-f1e9c2132e3148b39d886",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.05164241520192809,
+        "longestSilenceSec": 0.733875,
+        "durationSec": 2.08,
+        "expectedSec": 0.9285714285714286
+      },
+      "resolvedCharacterId": "widow-casper",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 93,
+      "characterId": "narrator",
+      "sentenceIds": [
+        94
+      ],
+      "textHash": "e5e82s",
+      "startSec": 358.920125,
+      "endSec": 360.600125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.05323882110373715,
+        "longestSilenceSec": 0.42933333333333334,
+        "durationSec": 1.68,
+        "expectedSec": 1.2857142857142858
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 94,
+      "characterId": "brann-weir",
+      "sentenceIds": [
+        95
+      ],
+      "textHash": "u2h59q",
+      "startSec": 360.600125,
+      "endSec": 361.320125,
+      "voiceName": "qwen-646185bc06f9437db88bc",
+      "baseVoiceName": "qwen-646185bc06f9437db88bc",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08713868323034948,
+        "longestSilenceSec": 0.13283333333333333,
+        "durationSec": 0.72,
+        "expectedSec": 0.6428571428571429
+      },
+      "resolvedCharacterId": "brann-weir",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 95,
+      "characterId": "narrator",
+      "sentenceIds": [
+        96
+      ],
+      "textHash": "mnt24b",
+      "startSec": 361.320125,
+      "endSec": 362.680125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.05263555514758573,
+        "longestSilenceSec": 0.24333333333333335,
+        "durationSec": 1.36,
+        "expectedSec": 0.7857142857142857
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 96,
+      "characterId": "berrin-weir",
+      "sentenceIds": [
+        97
+      ],
+      "textHash": "4ui21f",
+      "startSec": 362.680125,
+      "endSec": 364.360125,
+      "voiceName": "qwen-5fc748d516a24bf7b54a1",
+      "baseVoiceName": "qwen-5fc748d516a24bf7b54a1",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07765958421977207,
+        "longestSilenceSec": 0.19508333333333333,
+        "durationSec": 1.68,
+        "expectedSec": 1.2857142857142858
+      },
+      "resolvedCharacterId": "berrin-weir",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 97,
+      "characterId": "narrator",
+      "sentenceIds": [
+        98
+      ],
+      "textHash": "f6xpo2",
+      "startSec": 364.360125,
+      "endSec": 368.920125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.095669134664391,
+        "longestSilenceSec": 0.25558333333333333,
+        "durationSec": 4.56,
+        "expectedSec": 3.9285714285714284
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 98,
+      "characterId": "sela",
+      "sentenceIds": [
+        99
+      ],
+      "textHash": "e051o2",
+      "startSec": 368.920125,
+      "endSec": 370.520125,
+      "voiceName": "qwen-141ff105686148c4ab882",
+      "baseVoiceName": "qwen-141ff105686148c4ab882",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.052628256940554105,
+        "longestSilenceSec": 0.14945833333333333,
+        "durationSec": 1.6,
+        "expectedSec": 1.5714285714285714
+      },
+      "resolvedCharacterId": "sela",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 99,
+      "characterId": "narrator",
+      "sentenceIds": [
+        100
+      ],
+      "textHash": "vxc1a1",
+      "startSec": 370.520125,
+      "endSec": 371.640125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08474437155339075,
+        "longestSilenceSec": 0.2952916666666667,
+        "durationSec": 1.12,
+        "expectedSec": 0.7142857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 100,
+      "characterId": "narrator",
+      "sentenceIds": [
+        101
+      ],
+      "textHash": "b6ajh",
+      "startSec": 371.640125,
+      "endSec": 373.160125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0696382251089402,
+        "longestSilenceSec": 0.32545833333333335,
+        "durationSec": 1.52,
+        "expectedSec": 1.0714285714285714
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 101,
+      "characterId": "narrator",
+      "sentenceIds": [
+        102
+      ],
+      "textHash": "rsvgu4",
+      "startSec": 373.160125,
+      "endSec": 375.080125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07753356872906839,
+        "longestSilenceSec": 0.36395833333333333,
+        "durationSec": 1.92,
+        "expectedSec": 1.8571428571428572
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 102,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        103
+      ],
+      "textHash": "342ttx",
+      "startSec": 375.080125,
+      "endSec": 375.800125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0533751545055039,
+        "longestSilenceSec": 0.20820833333333333,
+        "durationSec": 0.72,
+        "expectedSec": 0.42857142857142855
+      }
+    },
+    {
+      "groupIndex": 103,
+      "characterId": "narrator",
+      "sentenceIds": [
+        104
+      ],
+      "textHash": "f9ex80",
+      "startSec": 375.800125,
+      "endSec": 376.760125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06635728789251939,
+        "longestSilenceSec": 0.19533333333333333,
+        "durationSec": 0.96,
+        "expectedSec": 1.1428571428571428
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 104,
+      "characterId": "sela",
+      "sentenceIds": [
+        105
+      ],
+      "textHash": "ctelxp",
+      "startSec": 376.760125,
+      "endSec": 378.920125,
+      "voiceName": "qwen-141ff105686148c4ab882",
+      "baseVoiceName": "qwen-141ff105686148c4ab882",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07108841059712241,
+        "longestSilenceSec": 0.46929166666666666,
+        "durationSec": 2.16,
+        "expectedSec": 2.4285714285714284
+      },
+      "resolvedCharacterId": "sela",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 105,
+      "characterId": "sela",
+      "sentenceIds": [
+        106
+      ],
+      "textHash": "zfk5fo",
+      "startSec": 378.920125,
+      "endSec": 379.880125,
+      "voiceName": "qwen-141ff105686148c4ab882",
+      "baseVoiceName": "qwen-141ff105686148c4ab882",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09709550946159845,
+        "longestSilenceSec": 0.309375,
+        "durationSec": 0.96,
+        "expectedSec": 0.5
+      },
+      "resolvedCharacterId": "sela",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 106,
+      "characterId": "narrator",
+      "sentenceIds": [
+        107
+      ],
+      "textHash": "1re60r",
+      "startSec": 379.880125,
+      "endSec": 382.120125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.12485249146710145,
+        "longestSilenceSec": 0.40291666666666665,
+        "durationSec": 2.24,
+        "expectedSec": 2.642857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 107,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        108
+      ],
+      "textHash": "o4n951",
+      "startSec": 382.120125,
+      "endSec": 384.280125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06876404295468572,
+        "longestSilenceSec": 0.40308333333333335,
+        "durationSec": 2.16,
+        "expectedSec": 1.9285714285714286
+      }
+    },
+    {
+      "groupIndex": 108,
+      "characterId": "narrator",
+      "sentenceIds": [
+        109
+      ],
+      "textHash": "f9ex7y",
+      "startSec": 384.280125,
+      "endSec": 385.480125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06165406923465904,
+        "longestSilenceSec": 0.28325,
+        "durationSec": 1.2,
+        "expectedSec": 1.1428571428571428
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 109,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        110
+      ],
+      "textHash": "t83cu9",
+      "startSec": 385.480125,
+      "endSec": 387.400125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07758643494656707,
+        "longestSilenceSec": 0.31704166666666667,
+        "durationSec": 1.92,
+        "expectedSec": 2.642857142857143
+      }
+    },
+    {
+      "groupIndex": 110,
+      "characterId": "narrator",
+      "sentenceIds": [
+        111
+      ],
+      "textHash": "o3sggp",
+      "startSec": 387.400125,
+      "endSec": 390.440125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10791862424404568,
+        "longestSilenceSec": 0.23454166666666668,
+        "durationSec": 3.04,
+        "expectedSec": 2.857142857142857
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 111,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        112
+      ],
+      "textHash": "lfhi1s",
+      "startSec": 390.440125,
+      "endSec": 392.200125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.037587692598368756,
+        "longestSilenceSec": 0.3945,
+        "durationSec": 1.76,
+        "expectedSec": 0.35714285714285715
+      }
+    },
+    {
+      "groupIndex": 112,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        113
+      ],
+      "textHash": "k3vx8i",
+      "startSec": 392.200125,
+      "endSec": 393.880125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07050730442885093,
+        "longestSilenceSec": 0.4815833333333333,
+        "durationSec": 1.68,
+        "expectedSec": 1.5714285714285714
+      }
+    },
+    {
+      "groupIndex": 113,
+      "characterId": "sela",
+      "sentenceIds": [
+        114
+      ],
+      "textHash": "6f3p6",
+      "startSec": 393.880125,
+      "endSec": 395.480125,
+      "voiceName": "qwen-141ff105686148c4ab882",
+      "baseVoiceName": "qwen-141ff105686148c4ab882",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09037511305863381,
+        "longestSilenceSec": 0.5200416666666666,
+        "durationSec": 1.6,
+        "expectedSec": 1.7857142857142858
+      },
+      "resolvedCharacterId": "sela",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 114,
+      "characterId": "narrator",
+      "sentenceIds": [
+        115
+      ],
+      "textHash": "3r4lam",
+      "startSec": 395.480125,
+      "endSec": 396.440125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08233648720307467,
+        "longestSilenceSec": 0.242,
+        "durationSec": 0.96,
+        "expectedSec": 0.6428571428571429
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 115,
+      "characterId": "sela",
+      "sentenceIds": [
+        116
+      ],
+      "textHash": "s0nlw7",
+      "startSec": 396.440125,
+      "endSec": 397.960125,
+      "voiceName": "qwen-141ff105686148c4ab882",
+      "baseVoiceName": "qwen-141ff105686148c4ab882",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08986955097015532,
+        "longestSilenceSec": 0.29108333333333336,
+        "durationSec": 1.52,
+        "expectedSec": 1.8571428571428572
+      },
+      "resolvedCharacterId": "sela",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 116,
+      "characterId": "sela",
+      "sentenceIds": [
+        117
+      ],
+      "textHash": "xy80p9",
+      "startSec": 397.960125,
+      "endSec": 398.920125,
+      "voiceName": "qwen-141ff105686148c4ab882",
+      "baseVoiceName": "qwen-141ff105686148c4ab882",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.05299370211461071,
+        "longestSilenceSec": 0.325625,
+        "durationSec": 0.96,
+        "expectedSec": 0.5
+      },
+      "resolvedCharacterId": "sela",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 117,
+      "characterId": "narrator",
+      "sentenceIds": [
+        118
+      ],
+      "textHash": "jyaaa",
+      "startSec": 398.920125,
+      "endSec": 400.840125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08578175587781973,
+        "longestSilenceSec": 0.653,
+        "durationSec": 1.92,
+        "expectedSec": 1
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 118,
+      "characterId": "narrator",
+      "sentenceIds": [
+        119
+      ],
+      "textHash": "wfp0mx",
+      "startSec": 400.840125,
+      "endSec": 402.040125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08916590927397582,
+        "longestSilenceSec": 0.2425,
+        "durationSec": 1.2,
+        "expectedSec": 0.9285714285714286
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 119,
+      "characterId": "narrator",
+      "sentenceIds": [
+        120
+      ],
+      "textHash": "lc8cjj",
+      "startSec": 402.040125,
+      "endSec": 409.800125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10508661736632241,
+        "longestSilenceSec": 0.4779583333333333,
+        "durationSec": 7.76,
+        "expectedSec": 8.285714285714286
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 120,
+      "characterId": "narrator",
+      "sentenceIds": [
+        121
+      ],
+      "textHash": "xkjhc7",
+      "startSec": 409.800125,
+      "endSec": 417.160125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0967762721131039,
+        "longestSilenceSec": 0.4814583333333333,
+        "durationSec": 7.36,
+        "expectedSec": 9.714285714285714
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 121,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        122
+      ],
+      "textHash": "7vpm4v",
+      "startSec": 417.160125,
+      "endSec": 418.280125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06688525930201036,
+        "longestSilenceSec": 0.2821666666666667,
+        "durationSec": 1.12,
+        "expectedSec": 0.8571428571428571
+      }
+    },
+    {
+      "groupIndex": 122,
+      "characterId": "narrator",
+      "sentenceIds": [
+        123
+      ],
+      "textHash": "t40zht",
+      "startSec": 418.280125,
+      "endSec": 419.240125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.05705296838265589,
+        "longestSilenceSec": 0.12829166666666666,
+        "durationSec": 0.96,
+        "expectedSec": 0.5714285714285714
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 123,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        124
+      ],
+      "textHash": "7wznax",
+      "startSec": 419.240125,
+      "endSec": 420.440125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06695913343013644,
+        "longestSilenceSec": 0.10675,
+        "durationSec": 1.2,
+        "expectedSec": 1.3571428571428572
+      }
+    },
+    {
+      "groupIndex": 124,
+      "characterId": "sela",
+      "sentenceIds": [
+        125
+      ],
+      "textHash": "1y6bkk",
+      "startSec": 420.440125,
+      "endSec": 422.520125,
+      "voiceName": "qwen-141ff105686148c4ab882",
+      "baseVoiceName": "qwen-141ff105686148c4ab882",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07108352736614752,
+        "longestSilenceSec": 0.38604166666666667,
+        "durationSec": 2.08,
+        "expectedSec": 0.9285714285714286
+      },
+      "resolvedCharacterId": "sela",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 125,
+      "characterId": "narrator",
+      "sentenceIds": [
+        126
+      ],
+      "textHash": "vxc1a1",
+      "startSec": 422.520125,
+      "endSec": 423.400125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.03584038770887956,
+        "longestSilenceSec": 0.12695833333333334,
+        "durationSec": 0.88,
+        "expectedSec": 0.7142857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 126,
+      "characterId": "sela",
+      "sentenceIds": [
+        127
+      ],
+      "textHash": "faa06h",
+      "startSec": 423.400125,
+      "endSec": 425.480125,
+      "voiceName": "qwen-141ff105686148c4ab882",
+      "baseVoiceName": "qwen-141ff105686148c4ab882",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07073509262779143,
+        "longestSilenceSec": 0.17770833333333333,
+        "durationSec": 2.08,
+        "expectedSec": 2.0714285714285716
+      },
+      "resolvedCharacterId": "sela",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 127,
+      "characterId": "narrator",
+      "sentenceIds": [
+        128
+      ],
+      "textHash": "lynt7l",
+      "startSec": 425.480125,
+      "endSec": 434.120125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11102792733651862,
+        "longestSilenceSec": 0.4814583333333333,
+        "durationSec": 8.64,
+        "expectedSec": 11.285714285714286
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 128,
+      "characterId": "narrator",
+      "sentenceIds": [
+        129
+      ],
+      "textHash": "u19ikx",
+      "startSec": 434.120125,
+      "endSec": 437.720125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08624752739762678,
+        "longestSilenceSec": 0.7449166666666667,
+        "durationSec": 3.6,
+        "expectedSec": 3.7142857142857144
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 129,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        130
+      ],
+      "textHash": "wzg8tg",
+      "startSec": 437.720125,
+      "endSec": 440.600125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11961259871625779,
+        "longestSilenceSec": 0.34970833333333334,
+        "durationSec": 2.88,
+        "expectedSec": 3
+      }
+    },
+    {
+      "groupIndex": 130,
+      "characterId": "narrator",
+      "sentenceIds": [
+        131
+      ],
+      "textHash": "6tfz3a",
+      "startSec": 440.600125,
+      "endSec": 442.040125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07763373636726896,
+        "longestSilenceSec": 0.4685416666666667,
+        "durationSec": 1.44,
+        "expectedSec": 1.1428571428571428
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 131,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        132
+      ],
+      "textHash": "j4c70d",
+      "startSec": 442.040125,
+      "endSec": 444.120125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06171423660433213,
+        "longestSilenceSec": 0.592625,
+        "durationSec": 2.08,
+        "expectedSec": 1.7857142857142858
+      }
+    },
+    {
+      "groupIndex": 132,
+      "characterId": "sela",
+      "sentenceIds": [
+        133
+      ],
+      "textHash": "z0fwjf",
+      "startSec": 444.120125,
+      "endSec": 446.760125,
+      "voiceName": "qwen-141ff105686148c4ab882",
+      "baseVoiceName": "qwen-141ff105686148c4ab882",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06008078044171745,
+        "longestSilenceSec": 0.391,
+        "durationSec": 2.64,
+        "expectedSec": 3.0714285714285716
+      },
+      "resolvedCharacterId": "sela",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 133,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        134
+      ],
+      "textHash": "572bfs",
+      "startSec": 446.760125,
+      "endSec": 448.600125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06084139719717667,
+        "longestSilenceSec": 0.7094166666666667,
+        "durationSec": 1.84,
+        "expectedSec": 1.0714285714285714
+      }
+    },
+    {
+      "groupIndex": 134,
+      "characterId": "narrator",
+      "sentenceIds": [
+        135
+      ],
+      "textHash": "v39xf6",
+      "startSec": 448.600125,
+      "endSec": 453.160125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10525244849630316,
+        "longestSilenceSec": 0.2115,
+        "durationSec": 4.56,
+        "expectedSec": 6.142857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 135,
+      "characterId": "narrator",
+      "sentenceIds": [
+        136
+      ],
+      "textHash": "ik6mg6",
+      "startSec": 453.160125,
+      "endSec": 464.200125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09778158795593071,
+        "longestSilenceSec": 0.37995833333333334,
+        "durationSec": 11.04,
+        "expectedSec": 13.357142857142858
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 136,
+      "characterId": "hart",
+      "sentenceIds": [
+        137
+      ],
+      "textHash": "lz3u41",
+      "startSec": 464.200125,
+      "endSec": 466.046125,
+      "voiceName": "Claribel Dervla",
+      "baseVoiceName": "Claribel Dervla",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.12237478042826104,
+        "longestSilenceSec": 0.5990833333333333,
+        "durationSec": 1.846,
+        "expectedSec": 1.5
+      },
+      "resolvedCharacterId": "hart",
+      "renderedModelKey": "coqui-xtts-v2"
+    },
+    {
+      "groupIndex": 137,
+      "characterId": "narrator",
+      "sentenceIds": [
+        138
+      ],
+      "textHash": "9eybu4",
+      "startSec": 466.046125,
+      "endSec": 468.686125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0974900652281357,
+        "longestSilenceSec": 0.4031666666666667,
+        "durationSec": 2.64,
+        "expectedSec": 2.2857142857142856
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 138,
+      "characterId": "oduvan",
+      "sentenceIds": [
+        139
+      ],
+      "textHash": "cgvb1s",
+      "startSec": 468.686125,
+      "endSec": 470.206125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09420646024942453,
+        "longestSilenceSec": 0.5702083333333333,
+        "durationSec": 1.52,
+        "expectedSec": 1.5714285714285714
+      }
+    },
+    {
+      "groupIndex": 139,
+      "characterId": "oduvan",
+      "sentenceIds": [
+        140
+      ],
+      "textHash": "2v36rl",
+      "startSec": 470.206125,
+      "endSec": 472.286125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10315888969442417,
+        "longestSilenceSec": 0.9160416666666666,
+        "durationSec": 2.08,
+        "expectedSec": 1.3571428571428572
+      }
+    },
+    {
+      "groupIndex": 140,
+      "characterId": "narrator",
+      "sentenceIds": [
+        141
+      ],
+      "textHash": "ie0qn5",
+      "startSec": 472.286125,
+      "endSec": 473.406125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06913389482807812,
+        "longestSilenceSec": 0.18954166666666666,
+        "durationSec": 1.12,
+        "expectedSec": 0.8571428571428571
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 141,
+      "characterId": "narrator",
+      "sentenceIds": [
+        142
+      ],
+      "textHash": "eg11le",
+      "startSec": 473.406125,
+      "endSec": 480.686125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10170744055604175,
+        "longestSilenceSec": 0.30504166666666666,
+        "durationSec": 7.28,
+        "expectedSec": 8.642857142857142
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 142,
+      "characterId": "narrator",
+      "sentenceIds": [
+        143
+      ],
+      "textHash": "lzh5fg",
+      "startSec": 480.686125,
+      "endSec": 490.046125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08935798006561364,
+        "longestSilenceSec": 0.599,
+        "durationSec": 9.36,
+        "expectedSec": 10.642857142857142
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 143,
+      "characterId": "narrator",
+      "sentenceIds": [
+        144
+      ],
+      "textHash": "q7rkew",
+      "startSec": 490.046125,
+      "endSec": 491.486125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06631297513685802,
+        "longestSilenceSec": 0.15654166666666666,
+        "durationSec": 1.44,
+        "expectedSec": 1.5714285714285714
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 144,
+      "characterId": "narrator",
+      "sentenceIds": [
+        145
+      ],
+      "textHash": "g8l23p",
+      "startSec": 491.486125,
+      "endSec": 496.446125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08873663471409383,
+        "longestSilenceSec": 0.48704166666666665,
+        "durationSec": 4.96,
+        "expectedSec": 4.785714285714286
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 145,
+      "characterId": "narrator",
+      "sentenceIds": [
+        146
+      ],
+      "textHash": "ks5o1q",
+      "startSec": 496.446125,
+      "endSec": 500.366125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07561432002874238,
+        "longestSilenceSec": 0.6867083333333334,
+        "durationSec": 3.92,
+        "expectedSec": 3.4285714285714284
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 146,
+      "characterId": "narrator",
+      "sentenceIds": [
+        147
+      ],
+      "textHash": "qgxfvd",
+      "startSec": 500.366125,
+      "endSec": 514.126125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.1025733263833175,
+        "longestSilenceSec": 0.4685416666666667,
+        "durationSec": 13.76,
+        "expectedSec": 17.071428571428573
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 147,
+      "characterId": "narrator",
+      "sentenceIds": [
+        148
+      ],
+      "textHash": "byn7gh",
+      "startSec": 514.126125,
+      "endSec": 518.446125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10427702921799324,
+        "longestSilenceSec": 0.22358333333333333,
+        "durationSec": 4.32,
+        "expectedSec": 5.571428571428571
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 148,
+      "characterId": "narrator",
+      "sentenceIds": [
+        149
+      ],
+      "textHash": "cq2v1y",
+      "startSec": 518.446125,
+      "endSec": 523.966125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09659246130934696,
+        "longestSilenceSec": 0.5196666666666667,
+        "durationSec": 5.52,
+        "expectedSec": 6.5
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 149,
+      "characterId": "oduvan",
+      "sentenceIds": [
+        150
+      ],
+      "textHash": "t46kf4",
+      "startSec": 523.966125,
+      "endSec": 525.806125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06338070094728414,
+        "longestSilenceSec": 0.4663333333333333,
+        "durationSec": 1.84,
+        "expectedSec": 1.8571428571428572
+      }
+    },
+    {
+      "groupIndex": 150,
+      "characterId": "narrator",
+      "sentenceIds": [
+        151
+      ],
+      "textHash": "sghezs",
+      "startSec": 525.806125,
+      "endSec": 530.286125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09432775941478902,
+        "longestSilenceSec": 0.6122083333333334,
+        "durationSec": 4.48,
+        "expectedSec": 5.214285714285714
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 151,
+      "characterId": "oduvan",
+      "sentenceIds": [
+        152
+      ],
+      "textHash": "vl2cd5",
+      "startSec": 530.286125,
+      "endSec": 531.646125,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07968369572455676,
+        "longestSilenceSec": 0.30925,
+        "durationSec": 1.36,
+        "expectedSec": 1.1428571428571428
+      }
+    },
+    {
+      "groupIndex": 152,
+      "characterId": "narrator",
+      "sentenceIds": [
+        153
+      ],
+      "textHash": "pb20dj",
+      "startSec": 531.646125,
+      "endSec": 533.166125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.05682222242370787,
+        "longestSilenceSec": 0.3205,
+        "durationSec": 1.52,
+        "expectedSec": 1.2142857142857142
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 153,
+      "characterId": "narrator",
+      "sentenceIds": [
+        154
+      ],
+      "textHash": "mpl0cz",
+      "startSec": 533.166125,
+      "endSec": 541.086125,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09102621013299467,
+        "longestSilenceSec": 0.686125,
+        "durationSec": 7.92,
+        "expectedSec": 10.142857142857142
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 154,
+      "characterId": "sela",
+      "sentenceIds": [
+        155
+      ],
+      "textHash": "504kn1",
+      "startSec": 541.086125,
+      "endSec": 543.0061666666667,
+      "voiceName": "qwen-141ff105686148c4ab882",
+      "baseVoiceName": "qwen-141ff105686148c4ab882",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07755138328415263,
+        "longestSilenceSec": 0.2514166666666667,
+        "durationSec": 1.9200416666666666,
+        "expectedSec": 2.2142857142857144
+      },
+      "resolvedCharacterId": "sela",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 155,
+      "characterId": "narrator",
+      "sentenceIds": [
+        156
+      ],
+      "textHash": "az73x2",
+      "startSec": 543.0061666666667,
+      "endSec": 545.4061666666666,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07083606111972325,
+        "longestSilenceSec": 0.33216666666666667,
+        "durationSec": 2.4,
+        "expectedSec": 2.9285714285714284
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 156,
+      "characterId": "wren",
+      "sentenceIds": [
+        157
+      ],
+      "textHash": "uxhc3j",
+      "startSec": 545.4061666666666,
+      "endSec": 547.6461666666667,
+      "voiceName": "qwen-dcf959bc701d4e90acd84",
+      "baseVoiceName": "qwen-dcf959bc701d4e90acd84",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10318398138661286,
+        "longestSilenceSec": 0.5975416666666666,
+        "durationSec": 2.24,
+        "expectedSec": 2.357142857142857
+      },
+      "resolvedCharacterId": "wren",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 157,
+      "characterId": "narrator",
+      "sentenceIds": [
+        158
+      ],
+      "textHash": "w0fkgg",
+      "startSec": 547.6461666666667,
+      "endSec": 548.5261666666667,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.045633316120485795,
+        "longestSilenceSec": 0.20158333333333334,
+        "durationSec": 0.88,
+        "expectedSec": 0.7142857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 158,
+      "characterId": "sela",
+      "sentenceIds": [
+        159
+      ],
+      "textHash": "ccy8db",
+      "startSec": 548.5261666666667,
+      "endSec": 550.0461666666666,
+      "voiceName": "qwen-141ff105686148c4ab882",
+      "baseVoiceName": "qwen-141ff105686148c4ab882",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0710647625673931,
+        "longestSilenceSec": 0.4085,
+        "durationSec": 1.52,
+        "expectedSec": 1.2857142857142858
+      },
+      "resolvedCharacterId": "sela",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 159,
+      "characterId": "wren",
+      "sentenceIds": [
+        160
+      ],
+      "textHash": "lf9dxj",
+      "startSec": 550.0461666666666,
+      "endSec": 551.3261666666667,
+      "voiceName": "qwen-dcf959bc701d4e90acd84",
+      "baseVoiceName": "qwen-dcf959bc701d4e90acd84",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07425042208392532,
+        "longestSilenceSec": 0.7798333333333334,
+        "durationSec": 1.28,
+        "expectedSec": 0.35714285714285715
+      },
+      "resolvedCharacterId": "wren",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 160,
+      "characterId": "narrator",
+      "sentenceIds": [
+        161
+      ],
+      "textHash": "w0fkgg",
+      "startSec": 551.3261666666667,
+      "endSec": 552.1261666666667,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06091806306282717,
+        "longestSilenceSec": 0.143875,
+        "durationSec": 0.8,
+        "expectedSec": 0.7142857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 161,
+      "characterId": "wren",
+      "sentenceIds": [
+        162
+      ],
+      "textHash": "mcxg9l",
+      "startSec": 552.1261666666667,
+      "endSec": 553.6461666666667,
+      "voiceName": "qwen-dcf959bc701d4e90acd84",
+      "baseVoiceName": "qwen-dcf959bc701d4e90acd84",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10001573280511124,
+        "longestSilenceSec": 0.33791666666666664,
+        "durationSec": 1.52,
+        "expectedSec": 1.2857142857142858
+      },
+      "resolvedCharacterId": "wren",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 162,
+      "characterId": "narrator",
+      "sentenceIds": [
+        163
+      ],
+      "textHash": "j3jajw",
+      "startSec": 553.6461666666667,
+      "endSec": 565.3261666666667,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11863581807846141,
+        "longestSilenceSec": 0.3692916666666667,
+        "durationSec": 11.68,
+        "expectedSec": 17.928571428571427
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 163,
+      "characterId": "narrator",
+      "sentenceIds": [
+        164
+      ],
+      "textHash": "ymhzg7",
+      "startSec": 565.3261666666667,
+      "endSec": 569.4061666666666,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11051474977595428,
+        "longestSilenceSec": 0.2932916666666667,
+        "durationSec": 4.08,
+        "expectedSec": 4.285714285714286
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 164,
+      "characterId": "hart",
+      "sentenceIds": [
+        165
+      ],
+      "textHash": "h2678i",
+      "startSec": 569.4061666666666,
+      "endSec": 571.1135,
+      "voiceName": "Claribel Dervla",
+      "baseVoiceName": "Claribel Dervla",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11212425483778865,
+        "longestSilenceSec": 0.590625,
+        "durationSec": 1.7073333333333334,
+        "expectedSec": 2.0714285714285716
+      },
+      "resolvedCharacterId": "hart",
+      "renderedModelKey": "coqui-xtts-v2"
+    },
+    {
+      "groupIndex": 165,
+      "characterId": "narrator",
+      "sentenceIds": [
+        166
+      ],
+      "textHash": "s0jl9q",
+      "startSec": 571.1135,
+      "endSec": 574.1535,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.1015821348639265,
+        "longestSilenceSec": 0.421625,
+        "durationSec": 3.04,
+        "expectedSec": 3
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 166,
+      "characterId": "brann-weir",
+      "sentenceIds": [
+        167
+      ],
+      "textHash": "ya5qg",
+      "startSec": 574.1535,
+      "endSec": 578.4735,
+      "voiceName": "qwen-646185bc06f9437db88bc",
+      "baseVoiceName": "qwen-646185bc06f9437db88bc",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07554587067856004,
+        "longestSilenceSec": 0.5605,
+        "durationSec": 4.32,
+        "expectedSec": 4.642857142857143
+      },
+      "resolvedCharacterId": "brann-weir",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 167,
+      "characterId": "brann-weir",
+      "sentenceIds": [
+        168
+      ],
+      "textHash": "bbugcu",
+      "startSec": 578.4735,
+      "endSec": 579.7535,
+      "voiceName": "qwen-646185bc06f9437db88bc",
+      "baseVoiceName": "qwen-646185bc06f9437db88bc",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06714292657372717,
+        "longestSilenceSec": 0.4068333333333333,
+        "durationSec": 1.28,
+        "expectedSec": 1.5
+      },
+      "resolvedCharacterId": "brann-weir",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 168,
+      "characterId": "narrator",
+      "sentenceIds": [
+        169
+      ],
+      "textHash": "kipcms",
+      "startSec": 579.7535,
+      "endSec": 581.7535,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07013212987992379,
+        "longestSilenceSec": 0.07370833333333333,
+        "durationSec": 2,
+        "expectedSec": 2.5
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 169,
+      "characterId": "hart",
+      "sentenceIds": [
+        170
+      ],
+      "textHash": "drh2q7",
+      "startSec": 581.7535,
+      "endSec": 584.3035,
+      "voiceName": "Claribel Dervla",
+      "baseVoiceName": "Claribel Dervla",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10069770246935811,
+        "longestSilenceSec": 0.5977916666666667,
+        "durationSec": 2.55,
+        "expectedSec": 2.2142857142857144
+      },
+      "resolvedCharacterId": "hart",
+      "renderedModelKey": "coqui-xtts-v2"
+    },
+    {
+      "groupIndex": 170,
+      "characterId": "narrator",
+      "sentenceIds": [
+        171
+      ],
+      "textHash": "vphi77",
+      "startSec": 584.3035,
+      "endSec": 585.5835,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07339953538629479,
+        "longestSilenceSec": 0.484625,
+        "durationSec": 1.28,
+        "expectedSec": 0.7142857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 171,
+      "characterId": "hart",
+      "sentenceIds": [
+        172
+      ],
+      "textHash": "omqs74",
+      "startSec": 585.5835,
+      "endSec": 587.2908333333334,
+      "voiceName": "Claribel Dervla",
+      "baseVoiceName": "Claribel Dervla",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10404263465899172,
+        "longestSilenceSec": 0.56075,
+        "durationSec": 1.7073333333333334,
+        "expectedSec": 1.5714285714285714
+      },
+      "resolvedCharacterId": "hart",
+      "renderedModelKey": "coqui-xtts-v2"
+    },
+    {
+      "groupIndex": 172,
+      "characterId": "narrator",
+      "sentenceIds": [
+        173
+      ],
+      "textHash": "3yn666",
+      "startSec": 587.2908333333334,
+      "endSec": 590.3308333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09386749370231268,
+        "longestSilenceSec": 0.6429583333333333,
+        "durationSec": 3.04,
+        "expectedSec": 3.2857142857142856
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 173,
+      "characterId": "narrator",
+      "sentenceIds": [
+        174
+      ],
+      "textHash": "xllhh7",
+      "startSec": 590.3308333333333,
+      "endSec": 596.3308333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0918327049356116,
+        "longestSilenceSec": 0.5667083333333334,
+        "durationSec": 6,
+        "expectedSec": 6.285714285714286
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 174,
+      "characterId": "widow-casper",
+      "sentenceIds": [
+        175
+      ],
+      "textHash": "jjsk7j",
+      "startSec": 596.3308333333333,
+      "endSec": 597.4508333333333,
+      "voiceName": "qwen-f1e9c2132e3148b39d886",
+      "baseVoiceName": "qwen-f1e9c2132e3148b39d886",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07947646215996912,
+        "longestSilenceSec": 0.08383333333333333,
+        "durationSec": 1.12,
+        "expectedSec": 1.1428571428571428
+      },
+      "resolvedCharacterId": "widow-casper",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 175,
+      "characterId": "narrator",
+      "sentenceIds": [
+        176
+      ],
+      "textHash": "klgnzu",
+      "startSec": 597.4508333333333,
+      "endSec": 600.7308333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0731166490168778,
+        "longestSilenceSec": 0.305125,
+        "durationSec": 3.28,
+        "expectedSec": 2.642857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 176,
+      "characterId": "widow-casper",
+      "sentenceIds": [
+        177
+      ],
+      "textHash": "f8lg76",
+      "startSec": 600.7308333333333,
+      "endSec": 601.7708333333334,
+      "voiceName": "qwen-f1e9c2132e3148b39d886",
+      "baseVoiceName": "qwen-f1e9c2132e3148b39d886",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.04082666710355741,
+        "longestSilenceSec": 0.320125,
+        "durationSec": 1.04,
+        "expectedSec": 0.9285714285714286
+      },
+      "resolvedCharacterId": "widow-casper",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 177,
+      "characterId": "father-lessom",
+      "sentenceIds": [
+        178
+      ],
+      "textHash": "3ku9w0",
+      "startSec": 601.7708333333334,
+      "endSec": 602.7308333333333,
+      "voiceName": "qwen-1333d776ef3b4e72acaa1",
+      "baseVoiceName": "qwen-1333d776ef3b4e72acaa1",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.054161800012819804,
+        "longestSilenceSec": 0.535625,
+        "durationSec": 0.96,
+        "expectedSec": 0.42857142857142855
+      },
+      "resolvedCharacterId": "father-lessom",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 178,
+      "characterId": "father-lessom",
+      "sentenceIds": [
+        179
+      ],
+      "textHash": "amxb7f",
+      "startSec": 602.7308333333333,
+      "endSec": 606.5708333333333,
+      "voiceName": "qwen-1333d776ef3b4e72acaa1",
+      "baseVoiceName": "qwen-1333d776ef3b4e72acaa1",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10447323513922202,
+        "longestSilenceSec": 0.5370416666666666,
+        "durationSec": 3.84,
+        "expectedSec": 4.357142857142857
+      },
+      "resolvedCharacterId": "father-lessom",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 179,
+      "characterId": "narrator",
+      "sentenceIds": [
+        180
+      ],
+      "textHash": "98l92u",
+      "startSec": 606.5708333333333,
+      "endSec": 612.0108333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09177025883922874,
+        "longestSilenceSec": 0.5515833333333333,
+        "durationSec": 5.44,
+        "expectedSec": 5.714285714285714
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 180,
+      "characterId": "father-lessom",
+      "sentenceIds": [
+        181
+      ],
+      "textHash": "x480pu",
+      "startSec": 612.0108333333334,
+      "endSec": 614.0908333333333,
+      "voiceName": "qwen-1333d776ef3b4e72acaa1",
+      "baseVoiceName": "qwen-1333d776ef3b4e72acaa1",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10728655585137743,
+        "longestSilenceSec": 0.38208333333333333,
+        "durationSec": 2.08,
+        "expectedSec": 2.357142857142857
+      },
+      "resolvedCharacterId": "father-lessom",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 181,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        182
+      ],
+      "textHash": "g67mly",
+      "startSec": 614.0908333333333,
+      "endSec": 615.5308333333334,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0831733075166773,
+        "longestSilenceSec": 0.359,
+        "durationSec": 1.44,
+        "expectedSec": 1.3571428571428572
+      }
+    },
+    {
+      "groupIndex": 182,
+      "characterId": "narrator",
+      "sentenceIds": [
+        183
+      ],
+      "textHash": "vbxs6i",
+      "startSec": 615.5308333333334,
+      "endSec": 617.4508333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.06565583811295135,
+        "longestSilenceSec": 0.19920833333333332,
+        "durationSec": 1.92,
+        "expectedSec": 2.4285714285714284
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 183,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        184
+      ],
+      "textHash": "toqh7v",
+      "startSec": 617.4508333333333,
+      "endSec": 620.3308333333333,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08850946020162286,
+        "longestSilenceSec": 0.8807916666666666,
+        "durationSec": 2.88,
+        "expectedSec": 2.5714285714285716
+      }
+    },
+    {
+      "groupIndex": 184,
+      "characterId": "narrator",
+      "sentenceIds": [
+        185
+      ],
+      "textHash": "3tbgwe",
+      "startSec": 620.3308333333333,
+      "endSec": 624.2508333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10109516539100134,
+        "longestSilenceSec": 0.31204166666666666,
+        "durationSec": 3.92,
+        "expectedSec": 5
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 185,
+      "characterId": "narrator",
+      "sentenceIds": [
+        186
+      ],
+      "textHash": "te0vu8",
+      "startSec": 624.2508333333334,
+      "endSec": 628.2508333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09691863761485184,
+        "longestSilenceSec": 0.3893333333333333,
+        "durationSec": 4,
+        "expectedSec": 3.642857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 186,
+      "characterId": "wren",
+      "sentenceIds": [
+        187
+      ],
+      "textHash": "c17ut6",
+      "startSec": 628.2508333333334,
+      "endSec": 630.5708333333333,
+      "voiceName": "qwen-dcf959bc701d4e90acd84",
+      "baseVoiceName": "qwen-dcf959bc701d4e90acd84",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11534984990687777,
+        "longestSilenceSec": 0.42183333333333334,
+        "durationSec": 2.32,
+        "expectedSec": 2.7857142857142856
+      },
+      "resolvedCharacterId": "wren",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 187,
+      "characterId": "narrator",
+      "sentenceIds": [
+        188
+      ],
+      "textHash": "6wd6zf",
+      "startSec": 630.5708333333333,
+      "endSec": 631.5308333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0586081708023554,
+        "longestSilenceSec": 0.27770833333333333,
+        "durationSec": 0.96,
+        "expectedSec": 0.7142857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 188,
+      "characterId": "wren",
+      "sentenceIds": [
+        189
+      ],
+      "textHash": "qoohpg",
+      "startSec": 631.5308333333334,
+      "endSec": 632.5708333333333,
+      "voiceName": "qwen-dcf959bc701d4e90acd84",
+      "baseVoiceName": "qwen-dcf959bc701d4e90acd84",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07919170302758387,
+        "longestSilenceSec": 0.33008333333333334,
+        "durationSec": 1.04,
+        "expectedSec": 0.7857142857142857
+      },
+      "resolvedCharacterId": "wren",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 189,
+      "characterId": "wren",
+      "sentenceIds": [
+        190
+      ],
+      "textHash": "je8wke",
+      "startSec": 632.5708333333333,
+      "endSec": 637.2908333333334,
+      "voiceName": "qwen-dcf959bc701d4e90acd84",
+      "baseVoiceName": "qwen-dcf959bc701d4e90acd84",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09828885550793257,
+        "longestSilenceSec": 1.02725,
+        "durationSec": 4.72,
+        "expectedSec": 4.571428571428571
+      },
+      "resolvedCharacterId": "wren",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 190,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        191
+      ],
+      "textHash": "vkz2wk",
+      "startSec": 637.2908333333334,
+      "endSec": 639.1308333333334,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07136111774593597,
+        "longestSilenceSec": 0.3777916666666667,
+        "durationSec": 1.84,
+        "expectedSec": 2.5
+      }
+    },
+    {
+      "groupIndex": 191,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        192
+      ],
+      "textHash": "gwgijj",
+      "startSec": 639.1308333333334,
+      "endSec": 640.1708333333333,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07954520700670858,
+        "longestSilenceSec": 0.40679166666666666,
+        "durationSec": 1.04,
+        "expectedSec": 0.7142857142857143
+      }
+    },
+    {
+      "groupIndex": 192,
+      "characterId": "narrator",
+      "sentenceIds": [
+        193
+      ],
+      "textHash": "xvp0ry",
+      "startSec": 640.1708333333333,
+      "endSec": 641.3708333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0454241605151969,
+        "longestSilenceSec": 0.23408333333333334,
+        "durationSec": 1.2,
+        "expectedSec": 1
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 193,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        194
+      ],
+      "textHash": "i4uxcs",
+      "startSec": 641.3708333333333,
+      "endSec": 647.3708333333333,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08372084801095243,
+        "longestSilenceSec": 0.5215833333333333,
+        "durationSec": 6,
+        "expectedSec": 6.857142857142857
+      }
+    },
+    {
+      "groupIndex": 194,
+      "characterId": "narrator",
+      "sentenceIds": [
+        195
+      ],
+      "textHash": "gip6vw",
+      "startSec": 647.3708333333333,
+      "endSec": 654.2508333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07649503979043028,
+        "longestSilenceSec": 0.6515833333333333,
+        "durationSec": 6.88,
+        "expectedSec": 8.357142857142858
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 195,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        196
+      ],
+      "textHash": "bs0img",
+      "startSec": 654.2508333333334,
+      "endSec": 658.4908333333333,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09253057377802455,
+        "longestSilenceSec": 0.5115,
+        "durationSec": 4.24,
+        "expectedSec": 6
+      }
+    },
+    {
+      "groupIndex": 196,
+      "characterId": "wren",
+      "sentenceIds": [
+        197
+      ],
+      "textHash": "ytmgwf",
+      "startSec": 658.4908333333333,
+      "endSec": 659.9308333333333,
+      "voiceName": "qwen-dcf959bc701d4e90acd84",
+      "baseVoiceName": "qwen-dcf959bc701d4e90acd84",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10655461843216912,
+        "longestSilenceSec": 0.6719166666666667,
+        "durationSec": 1.44,
+        "expectedSec": 0.8571428571428571
+      },
+      "resolvedCharacterId": "wren",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 197,
+      "characterId": "narrator",
+      "sentenceIds": [
+        198
+      ],
+      "textHash": "y8o3vb",
+      "startSec": 659.9308333333333,
+      "endSec": 661.8508333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10401655527796783,
+        "longestSilenceSec": 0.09683333333333333,
+        "durationSec": 1.92,
+        "expectedSec": 1.5
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 198,
+      "characterId": "wren",
+      "sentenceIds": [
+        199
+      ],
+      "textHash": "gkl4dh",
+      "startSec": 661.8508333333333,
+      "endSec": 663.3708333333333,
+      "voiceName": "qwen-dcf959bc701d4e90acd84",
+      "baseVoiceName": "qwen-dcf959bc701d4e90acd84",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10026027902316442,
+        "longestSilenceSec": 0.2005,
+        "durationSec": 1.52,
+        "expectedSec": 1.5714285714285714
+      },
+      "resolvedCharacterId": "wren",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 199,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        200
+      ],
+      "textHash": "h2geky",
+      "startSec": 663.3708333333333,
+      "endSec": 664.0908333333333,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.048667154161615066,
+        "longestSilenceSec": 0.24433333333333335,
+        "durationSec": 0.72,
+        "expectedSec": 0.6428571428571429
+      }
+    },
+    {
+      "groupIndex": 200,
+      "characterId": "narrator",
+      "sentenceIds": [
+        201
+      ],
+      "textHash": "f9ex80",
+      "startSec": 664.0908333333333,
+      "endSec": 665.3708333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0694208072390736,
+        "longestSilenceSec": 0.35620833333333335,
+        "durationSec": 1.28,
+        "expectedSec": 1.1428571428571428
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 201,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        202
+      ],
+      "textHash": "ypgaee",
+      "startSec": 665.3708333333333,
+      "endSec": 668.4108333333334,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08809074141736783,
+        "longestSilenceSec": 0.5874166666666667,
+        "durationSec": 3.04,
+        "expectedSec": 2.142857142857143
+      }
+    },
+    {
+      "groupIndex": 202,
+      "characterId": "widow-casper",
+      "sentenceIds": [
+        203
+      ],
+      "textHash": "6xiysi",
+      "startSec": 668.4108333333334,
+      "endSec": 674.8108333333333,
+      "voiceName": "qwen-f1e9c2132e3148b39d886",
+      "baseVoiceName": "qwen-f1e9c2132e3148b39d886",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0783761870845951,
+        "longestSilenceSec": 0.2795,
+        "durationSec": 6.4,
+        "expectedSec": 8.071428571428571
+      },
+      "resolvedCharacterId": "widow-casper",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 203,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        204
+      ],
+      "textHash": "okdxum",
+      "startSec": 674.8108333333333,
+      "endSec": 677.8508333333333,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08233036359548011,
+        "longestSilenceSec": 0.7556666666666667,
+        "durationSec": 3.04,
+        "expectedSec": 2.642857142857143
+      }
+    },
+    {
+      "groupIndex": 204,
+      "characterId": "narrator",
+      "sentenceIds": [
+        205
+      ],
+      "textHash": "xvp0ry",
+      "startSec": 677.8508333333333,
+      "endSec": 679.2908333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.038899391557571134,
+        "longestSilenceSec": 0.313125,
+        "durationSec": 1.44,
+        "expectedSec": 1
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 205,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        206
+      ],
+      "textHash": "512zyl",
+      "startSec": 679.2908333333334,
+      "endSec": 681.4508333333333,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.04870402542917257,
+        "longestSilenceSec": 0.764625,
+        "durationSec": 2.16,
+        "expectedSec": 1.3571428571428572
+      }
+    },
+    {
+      "groupIndex": 206,
+      "characterId": "narrator",
+      "sentenceIds": [
+        207
+      ],
+      "textHash": "8akodi",
+      "startSec": 681.4508333333333,
+      "endSec": 691.2108333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10295210061286494,
+        "longestSilenceSec": 0.278875,
+        "durationSec": 9.76,
+        "expectedSec": 12.357142857142858
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 207,
+      "characterId": "narrator",
+      "sentenceIds": [
+        208
+      ],
+      "textHash": "33a0im",
+      "startSec": 691.2108333333333,
+      "endSec": 695.5308333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10057206942791223,
+        "longestSilenceSec": 0.7504583333333333,
+        "durationSec": 4.32,
+        "expectedSec": 3.857142857142857
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 208,
+      "characterId": "narrator",
+      "sentenceIds": [
+        209
+      ],
+      "textHash": "vkctzq",
+      "startSec": 695.5308333333334,
+      "endSec": 704.3308333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09861128533986273,
+        "longestSilenceSec": 0.32366666666666666,
+        "durationSec": 8.8,
+        "expectedSec": 10.428571428571429
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 209,
+      "characterId": "narrator",
+      "sentenceIds": [
+        210
+      ],
+      "textHash": "p2cpv5",
+      "startSec": 704.3308333333333,
+      "endSec": 706.9708333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10418132452703933,
+        "longestSilenceSec": 0.42645833333333333,
+        "durationSec": 2.64,
+        "expectedSec": 2.357142857142857
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 210,
+      "characterId": "narrator",
+      "sentenceIds": [
+        211
+      ],
+      "textHash": "4cgsxr",
+      "startSec": 706.9708333333333,
+      "endSec": 713.9308333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09543850602323826,
+        "longestSilenceSec": 0.634625,
+        "durationSec": 6.96,
+        "expectedSec": 7
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 211,
+      "characterId": "narrator",
+      "sentenceIds": [
+        212
+      ],
+      "textHash": "dwrku6",
+      "startSec": 713.9308333333333,
+      "endSec": 716.0108333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09195848027497995,
+        "longestSilenceSec": 0.248875,
+        "durationSec": 2.08,
+        "expectedSec": 3.142857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 212,
+      "characterId": "oduvan",
+      "sentenceIds": [
+        213
+      ],
+      "textHash": "4fzb8z",
+      "startSec": 716.0108333333334,
+      "endSec": 717.9308333333333,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10362638206837613,
+        "longestSilenceSec": 0.5047916666666666,
+        "durationSec": 1.92,
+        "expectedSec": 1.7857142857142858
+      }
+    },
+    {
+      "groupIndex": 213,
+      "characterId": "narrator",
+      "sentenceIds": [
+        214
+      ],
+      "textHash": "b5534x",
+      "startSec": 717.9308333333333,
+      "endSec": 719.2908333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.03572264846470434,
+        "longestSilenceSec": 0.45970833333333333,
+        "durationSec": 1.36,
+        "expectedSec": 0.5714285714285714
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 214,
+      "characterId": "tam-hollis",
+      "sentenceIds": [
+        215
+      ],
+      "textHash": "o62vb5",
+      "startSec": 719.2908333333334,
+      "endSec": 721.5308333333334,
+      "voiceName": "qwen-4334e74258ae41239764d",
+      "baseVoiceName": "qwen-4334e74258ae41239764d",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.051323719174035505,
+        "longestSilenceSec": 0.050041666666666665,
+        "durationSec": 2.24,
+        "expectedSec": 2.7142857142857144
+      },
+      "resolvedCharacterId": "tam-hollis",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 215,
+      "characterId": "tam-hollis",
+      "sentenceIds": [
+        216
+      ],
+      "textHash": "uu8q6f",
+      "startSec": 721.5308333333334,
+      "endSec": 722.8908333333334,
+      "voiceName": "qwen-4334e74258ae41239764d",
+      "baseVoiceName": "qwen-4334e74258ae41239764d",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0835836352500591,
+        "longestSilenceSec": 0.08533333333333333,
+        "durationSec": 1.36,
+        "expectedSec": 2.142857142857143
+      },
+      "resolvedCharacterId": "tam-hollis",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 216,
+      "characterId": "narrator",
+      "sentenceIds": [
+        217
+      ],
+      "textHash": "f1jg3y",
+      "startSec": 722.8908333333334,
+      "endSec": 727.8508333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08770368033123653,
+        "longestSilenceSec": 0.3042916666666667,
+        "durationSec": 4.96,
+        "expectedSec": 5.642857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 217,
+      "characterId": "tam-hollis",
+      "sentenceIds": [
+        218
+      ],
+      "textHash": "mgcc3o",
+      "startSec": 727.8508333333333,
+      "endSec": 733.2108333333333,
+      "voiceName": "qwen-4334e74258ae41239764d",
+      "baseVoiceName": "qwen-4334e74258ae41239764d",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09085298215595337,
+        "longestSilenceSec": 0.33845833333333336,
+        "durationSec": 5.36,
+        "expectedSec": 5.714285714285714
+      },
+      "resolvedCharacterId": "tam-hollis",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 218,
+      "characterId": "narrator",
+      "sentenceIds": [
+        219
+      ],
+      "textHash": "f14ocf",
+      "startSec": 733.2108333333333,
+      "endSec": 741.1308333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10272921959985977,
+        "longestSilenceSec": 0.283,
+        "durationSec": 7.92,
+        "expectedSec": 10.214285714285714
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 219,
+      "characterId": "narrator",
+      "sentenceIds": [
+        220
+      ],
+      "textHash": "chiih0",
+      "startSec": 741.1308333333334,
+      "endSec": 751.2908333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.10333381872980305,
+        "longestSilenceSec": 0.5719583333333333,
+        "durationSec": 10.16,
+        "expectedSec": 11.857142857142858
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 220,
+      "characterId": "narrator",
+      "sentenceIds": [
+        221
+      ],
+      "textHash": "vihv1y",
+      "startSec": 751.2908333333334,
+      "endSec": 756.4108333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08124621566878704,
+        "longestSilenceSec": 0.41725,
+        "durationSec": 5.12,
+        "expectedSec": 4.571428571428571
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 221,
+      "characterId": "narrator",
+      "sentenceIds": [
+        222
+      ],
+      "textHash": "gvzgas",
+      "startSec": 756.4108333333334,
+      "endSec": 764.6508333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09080124266998692,
+        "longestSilenceSec": 0.3509583333333333,
+        "durationSec": 8.24,
+        "expectedSec": 9.5
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 222,
+      "characterId": "narrator",
+      "sentenceIds": [
+        223
+      ],
+      "textHash": "jhqlgp",
+      "startSec": 764.6508333333334,
+      "endSec": 765.9308333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.07002685292458911,
+        "longestSilenceSec": 0.5170416666666666,
+        "durationSec": 1.28,
+        "expectedSec": 0.7142857142857143
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 223,
+      "characterId": "narrator",
+      "sentenceIds": [
+        224
+      ],
+      "textHash": "6huosu",
+      "startSec": 765.9308333333333,
+      "endSec": 769.7708333333334,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.0728384844565412,
+        "longestSilenceSec": 0.6082916666666667,
+        "durationSec": 3.84,
+        "expectedSec": 2.7857142857142856
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 224,
+      "characterId": "narrator",
+      "sentenceIds": [
+        225
+      ],
+      "textHash": "vly7xs",
+      "startSec": 769.7708333333334,
+      "endSec": 781.9308333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.11801524687553533,
+        "longestSilenceSec": 0.4093333333333333,
+        "durationSec": 12.16,
+        "expectedSec": 14
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    {
+      "groupIndex": 225,
+      "characterId": "coalfall",
+      "sentenceIds": [
+        226
+      ],
+      "textHash": "njm8m3",
+      "startSec": 781.9308333333333,
+      "endSec": 782.9708333333333,
+      "renderedFallbackCharacterId": "narrator",
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.08402606249603227,
+        "longestSilenceSec": 0.217875,
+        "durationSec": 1.04,
+        "expectedSec": 0.7857142857142857
+      }
+    },
+    {
+      "groupIndex": 226,
+      "characterId": "narrator",
+      "sentenceIds": [
+        227
+      ],
+      "textHash": "ep5j4b",
+      "startSec": 782.9708333333333,
+      "endSec": 783.9308333333333,
+      "voiceName": "qwen-8434989a52184d08be265",
+      "baseVoiceName": "qwen-8434989a52184d08be265",
+      "qa": {
+        "status": "ok",
+        "reasons": [],
+        "rms": 0.09337916944737022,
+        "longestSilenceSec": 0.26925,
+        "durationSec": 0.96,
+        "expectedSec": 0.5714285714285714
+      },
+      "resolvedCharacterId": "narrator",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    }
+  ],
+  "characterSnapshots": {
+    "narrator": {
+      "tone": {
+        "warmth": 40,
+        "pace": 50,
+        "authority": 60,
+        "emotion": 40
+      },
+      "gender": "neutral",
+      "ageRange": "adult",
+      "voiceEngine": "qwen",
+      "modelKey": "qwen3-tts-1.7b",
+      "resolvedVoiceName": "qwen-8434989a52184d08be265",
+      "attributes": [
+        "formal",
+        "measured",
+        "observational",
+        "rhythmic"
+      ],
+      "renderedAt": "2026-12-11T21:12:42.982Z",
+      "renderedEngine": "qwen",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    "wren": {
+      "tone": {
+        "warmth": 50,
+        "pace": 50,
+        "authority": 30,
+        "emotion": 40
+      },
+      "gender": "female",
+      "ageRange": "teen",
+      "voiceEngine": "qwen",
+      "modelKey": "qwen3-tts-1.7b",
+      "resolvedVoiceName": "qwen-dcf959bc701d4e90acd84",
+      "attributes": [
+        "direct",
+        "earnest",
+        "observant",
+        "reserved",
+        "young"
+      ],
+      "renderedAt": "2026-12-11T21:12:42.982Z",
+      "renderedEngine": "qwen",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    "maerin": {
+      "tone": {
+        "warmth": 50,
+        "pace": 50,
+        "authority": 70,
+        "emotion": 40
+      },
+      "gender": "female",
+      "ageRange": "adult",
+      "voiceEngine": "qwen",
+      "modelKey": "qwen3-tts-1.7b",
+      "resolvedVoiceName": "qwen-c52cec715f5642f7af0c8",
+      "attributes": [
+        "authoritative",
+        "clipped",
+        "firm",
+        "protective",
+        "steady",
+        "urgent"
+      ],
+      "renderedAt": "2026-12-11T21:12:42.982Z",
+      "renderedEngine": "qwen",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    "tam-hollis": {
+      "tone": {
+        "warmth": 70,
+        "pace": 70,
+        "authority": 20,
+        "emotion": 60
+      },
+      "gender": "male",
+      "ageRange": "adult",
+      "voiceId": "tam-hollis",
+      "voiceEngine": "qwen",
+      "modelKey": "qwen3-tts-1.7b",
+      "resolvedVoiceName": "qwen-4334e74258ae41239764d",
+      "attributes": [
+        "anxious",
+        "garrulous",
+        "well-meaning"
+      ],
+      "renderedAt": "2026-12-11T21:12:42.982Z",
+      "renderedEngine": "qwen",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    "widow-casper": {
+      "tone": {
+        "warmth": 30,
+        "pace": 60,
+        "authority": 60,
+        "emotion": 50
+      },
+      "gender": "female",
+      "ageRange": "elderly",
+      "voiceEngine": "qwen",
+      "modelKey": "qwen3-tts-1.7b",
+      "resolvedVoiceName": "qwen-f1e9c2132e3148b39d886",
+      "attributes": [
+        "cynical",
+        "sharp",
+        "wise"
+      ],
+      "renderedAt": "2026-12-11T21:12:42.982Z",
+      "renderedEngine": "qwen",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    "brann-weir": {
+      "tone": {
+        "warmth": 50,
+        "pace": 50,
+        "authority": 30,
+        "emotion": 50
+      },
+      "gender": "male",
+      "ageRange": "adult",
+      "voiceEngine": "qwen",
+      "modelKey": "qwen3-tts-1.7b",
+      "resolvedVoiceName": "qwen-646185bc06f9437db88bc",
+      "attributes": [
+        "inquisitive",
+        "repetitive"
+      ],
+      "renderedAt": "2026-12-11T21:12:42.982Z",
+      "renderedEngine": "qwen",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    "berrin-weir": {
+      "tone": {
+        "warmth": 30,
+        "pace": 50,
+        "authority": 50,
+        "emotion": 30
+      },
+      "gender": "male",
+      "ageRange": "adult",
+      "voiceEngine": "qwen",
+      "modelKey": "qwen3-tts-1.7b",
+      "resolvedVoiceName": "qwen-5fc748d516a24bf7b54a1",
+      "attributes": [
+        "blunt",
+        "concise"
+      ],
+      "renderedAt": "2026-12-11T21:12:42.982Z",
+      "renderedEngine": "qwen",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    "father-lessom": {
+      "tone": {
+        "warmth": 60,
+        "pace": 40,
+        "authority": 40,
+        "emotion": 50
+      },
+      "gender": "male",
+      "ageRange": "adult",
+      "voiceEngine": "qwen",
+      "modelKey": "qwen3-tts-1.7b",
+      "resolvedVoiceName": "qwen-1333d776ef3b4e72acaa1",
+      "attributes": [
+        "formal",
+        "hesitant",
+        "pious"
+      ],
+      "renderedAt": "2026-12-11T21:12:42.982Z",
+      "renderedEngine": "qwen",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    "ivo": {
+      "tone": {
+        "warmth": 50,
+        "pace": 70,
+        "authority": 40,
+        "emotion": 40
+      },
+      "gender": "male",
+      "ageRange": "adult",
+      "voiceEngine": "qwen",
+      "modelKey": "qwen3-tts-1.7b",
+      "resolvedVoiceName": "qwen-42ea409af5594a2f8d564",
+      "attributes": [
+        "commercial",
+        "pragmatic",
+        "transient"
+      ],
+      "renderedAt": "2026-12-11T21:12:42.982Z",
+      "renderedEngine": "qwen",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    "sela": {
+      "tone": {
+        "warmth": 70,
+        "pace": 50,
+        "authority": 60,
+        "emotion": 50
+      },
+      "gender": "female",
+      "ageRange": "child",
+      "voiceEngine": "qwen",
+      "modelKey": "qwen3-tts-1.7b",
+      "resolvedVoiceName": "qwen-141ff105686148c4ab882",
+      "attributes": [
+        "bold",
+        "curious",
+        "matter-of-fact"
+      ],
+      "renderedAt": "2026-12-11T21:12:42.982Z",
+      "renderedEngine": "qwen",
+      "renderedModelKey": "qwen3-tts-1.7b"
+    },
+    "hart": {
+      "tone": {
+        "warmth": 40,
+        "pace": 30,
+        "authority": 50,
+        "emotion": 30
+      },
+      "gender": "male",
+      "ageRange": "adult",
+      "voiceEngine": "coqui",
+      "modelKey": "coqui-xtts-v2",
+      "resolvedVoiceName": "Claribel Dervla",
+      "attributes": [
+        "grounded",
+        "quiet"
+      ],
+      "renderedAt": "2026-12-11T21:12:42.982Z",
+      "renderedEngine": "coqui",
+      "renderedModelKey": "coqui-xtts-v2"
+    }
+  },
+  "qa": {
+    "status": "ok",
+    "reasons": [],
+    "measuredLufs": -16.3,
+    "truePeakDb": -1.3,
+    "durationSec": 783.9308333333333,
+    "expectedSec": 830.3571428571429,
+    "checkedAt": "2026-12-11T21:12:42.981Z"
+  },
+  "takeId": "6a3vjighjyplbm66"
+}

@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="222" data-publish-id="1eb8de134bed"></div>
+  <div hidden data-published-as="223" data-publish-id="8543fad0a6ff"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">55</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">54</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">7</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -209,7 +209,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->35<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->34<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->5<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -225,7 +225,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">35 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">34 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -577,19 +577,6 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">A114</span><span class="iname">Revisions server ownership (plan 286, #3400/#3397)</span><span class="risk">GPU box, real sidecar, a real rendered book</span><span class="chev">›</span></summary>
-      <div class="body">
-        <p><code>revisions.json</code> is now server-owned: accept, reject and dismiss go through per-op routes, pending comes only from the server, and every render records or drops a chapter&#39;s A/B state itself. This closes the #3397 gap (a Fix-audio or regen take finishing while you were on another book used to come back stuck &quot;rendering&quot; or without an A/B prompt). Mock-mode equivalents are pinned by <code>e2e/revision-ops.spec.ts</code>, <code>e2e/revisions-book-switch.spec.ts</code> and <code>e2e/profile-regen-preview-recorded.spec.ts</code>; only a real sidecar and a real rendered book prove the rest.</p>
-        <p><strong>Owed</strong>, against a real rendered book:</p>
-        <ul>
-        <li>Splice a character&#39;s lines (Fix audio), switch to a different book before it finishes, come back: the A/B prompt is there and playable. Re-run owed after the M4A encode fix (<a href="https://github.com/dudarenok-maker/Castwright/issues/5593">#5593</a>; the 2026-12-11 run used an M4A book whose B take was 3 s): on an M4A book, rendered afresh, the B take is the chapter&#39;s length.</li>
-        </ul>
-        <p><strong>Proven so far:</strong> On 2026-12-11 on the 2-card box (Claude Sonnet, real sidecar and Qwen; evidence <code>onbox-2026-12-11/A114.md</code>): the other eight walkthrough steps passed, namely Accept, Reject, Reject during a generation (409 <code>chapter_busy</code>), a profile-regen preview with Approve and Reject, a restructure merge, a legacy pending entry accepted on one chapter and rejected on another, a legacy stuck entry, and the &quot;Preview ready&quot; toast. Bullet 1 held for the A/B prompt surviving a book switch, but its B take was the truncated one (<a href="https://github.com/dudarenok-maker/Castwright/issues/5593">#5593</a>), so &quot;playable&quot; is what the re-run below settles.</p>
-        <p><strong>Setup:</strong> the GPU box, a real sidecar and a real rendered book (no mock mode).</p>
-        <p><strong>Criteria:</strong> plan 286&#39;s &quot;Manual acceptance walkthrough&quot; and its nine steps. Issues <a href="https://github.com/dudarenok-maker/Castwright/issues/3400">#3400</a> and <a href="https://github.com/dudarenok-maker/Castwright/issues/3397">#3397</a>; open decisions OD20, OD27, OD28, OD29, OD30, OD31 in the plan.</p>
-      </div>
-    </details>
-    <details class="item">
       <summary><span class="num">A120</span><span class="iname">&#8220;Don&#39;t reuse&#8221; gives a declined series character its own voice, and a redesign leaves the earlier book&#39;s voice untouched</span><span class="risk">Qwen sidecar, two-book series, one GPU</span><span class="chev">›</span></summary>
       <div class="body">
         <p>The automated tests prove the decline-time separation against fixture workspaces. Only a real Qwen sidecar shows that the earlier book&#39;s voice is audibly unchanged after the later book&#39;s character is declined and redesigned, and that the later book&#39;s own voice plays. Set up a series where Book 2 has a character linked to a Book 1 character&#39;s Qwen voice (same <code>voiceUuid</code>), with at least one emotion variant designed on Book 1&#39;s character. Take a listing of <code>voices/qwen/</code> (sizes and mtimes) before starting. &#8220;Book 3&#8221; and &#8220;Book 4&#8221; below are further books linked in a chain (Book 3 to Book 2, Book 4 to Book 3).</p>
@@ -822,9 +809,8 @@
         <ul>
         <li><strong>An ear check of the restored and the accepted M4A.</strong> Both were only transport-proven so far (an HTTP 206 and a probed duration). Play the restored original after a Reject and the new take after an Accept and confirm each plays through.</li>
         <li><strong>A positive control for the boot re-decode log line.</strong> Make <code>audioRenderedAt</code> differ from <code>synthesizedAt</code> for a chapter and restart, and confirm the <code>do not describe the live audio</code> line does appear, so that its absence in the clean run means something.</li>
-        <li><strong>Re-run on a fresh render after the M4A encode fix ([#5593](https://github.com/dudarenok-maker/Castwright/issues/5593)).</strong> On a freshly rendered M4A book, <code>ffmpeg -v error -i &lt;chapter&gt;.m4a -f null -</code> prints nothing for the new file. Splice one character&#39;s lines on a chapter over four minutes: the new take keeps the chapter&#39;s length (within a second of before; the failing 2026-12-11 run went from 03:47 to 00:03, where about 03:46 was expected) and every segment keeps distinct <code>startSec</code>/<code>endSec</code>. Then Reject, splice again and Accept.</li>
         </ul>
-        <p><strong>Proven so far:</strong> On 2026-12-11 (Claude Sonnet on a real M4A book, evidence <code>onbox-2026-12-11/A140.md</code>): Reject restored the original md5, with no <code>.previous</code>, journal, <code>.next-*</code> or <code>.discard-*</code> files left and the timeline reading <code>[rejected]</code>. Accept kept the new take. A scoring pass finished 2 of 2 chapters and 11 of 11 characters with no <code>the take changed while it was being scored</code> or <code>a take journal names it</code> lines. The boot no-re-decode check held: <code>audioRenderedAt</code> equalled <code>synthesizedAt</code> and <code>audioTakeId</code> was unchanged across a restart; this is absence-only, because no positive control showed the decode line. Fresh M4A renders show AAC decode errors under <code>ffmpeg -v error</code> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5593">#5593</a>). The same issue records that the recipe&#39;s own &quot;splice one sentence&quot; step collapsed the M4A chapter to 3.4 s, so the Reject proven here restored the original from a broken take, and the bullet-1 recipe is currently unhealthy on M4A.</p>
+        <p><strong>Proven so far:</strong> On 2026-12-11 (Claude Sonnet on a real M4A book, evidence <code>onbox-2026-12-11/A140.md</code>): Reject restored the original md5, with no <code>.previous</code>, journal, <code>.next-*</code> or <code>.discard-*</code> files left and the timeline reading <code>[rejected]</code>. Accept kept the new take. A scoring pass finished 2 of 2 chapters and 11 of 11 characters with no <code>the take changed while it was being scored</code> or <code>a take journal names it</code> lines. The boot no-re-decode check held: <code>audioRenderedAt</code> equalled <code>synthesizedAt</code> and <code>audioTakeId</code> was unchanged across a restart; this is absence-only, because no positive control showed the decode line. Fresh M4A renders show AAC decode errors under <code>ffmpeg -v error</code> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5593">#5593</a>). The same issue records that the recipe&#39;s own &quot;splice one sentence&quot; step collapsed the M4A chapter to 3.4 s, so the Reject proven here restored the original from a broken take, and the bullet-1 recipe is currently unhealthy on M4A. On 2026-12-12 at build 3ba89c55 (#5632), on a freshly rendered M4A book (evidence <code>onbox-2026-12-11/M4A-rerun-2026-12-12.md</code> and <code>M4A-rerun-logs/</code>), the re-run passed on CH04: splice 1 of all 9 of Tam&#39;s lines took the chapter from 783.93 to 787.04 s with only Tam&#39;s segments changed and 228 distinct start times; Reject answered 200 with the original md5 back and no <code>.previous</code>, journal, <code>.next-*</code> or <code>.discard-*</code> files; splice 2 of one line (segment 91) gave 784.24 s (+0.31 s, inside the 1 s bound) with only that segment changed; Accept answered 200 with the live file, <code>segments.json</code> and <code>state.json</code> carrying the new take and the timeline reading rejected, accepted; resume-scoring answered 202 and the QA report finished 2 of 2 chapters and 11 of 11 characters scored with 0 embed failures. Caveat: scoring logged five &quot;the take changed while it was being scored; nothing written&quot; lines, two of them with no take change visible before them; the final pass finished clean (<a href="https://github.com/dudarenok-maker/Castwright/issues/5667">#5667</a>).</p>
         <p><strong>Setup:</strong> The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled (<code>qa.speaker.enabled</code>), and a real book set to the AAC/M4A format with a cast of at least two characters.</p>
         <p><strong>Criteria:</strong> Plan 295, &quot;Phase 3 on-box acceptance&quot;. Clears when each bullet is recorded with the file listing or log line it produced. Issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4321">#4321</a>.</p>
       </div>
