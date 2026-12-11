@@ -1,3 +1,9 @@
+# Castwright 1.17.0
+
+**What's new in 1.17.0**
+
+- **Deleting a voice from your library no longer stops with a retry message over a book with no characters, just because a book was renamed at the same moment.** (#5491)
+
 # Castwright 1.16.0
 
 **What's new in 1.16.0**
