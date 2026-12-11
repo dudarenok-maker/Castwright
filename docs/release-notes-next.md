@@ -39,6 +39,10 @@ v1.17.0 cycle progresses — do not reconstruct from git history at cut time.
 - **Quote pairing restarts at every paragraph.** `rewriteQuoteSpans` (the `[shouting]` / `[excited]` / `[hesitant]` dialogue detectors) treated `"` as opener and closer across the whole chapter, so one stray `"` inverted pairing for the rest of it and tags landed after a closing quote. The scan now stops at a paragraph break (a blank line); a single newline (a hard-wrapped line, a `<br>`) is a soft wrap and a quote still pairs across it (#5564).
 - **Both fixes are extractor version 3, so existing books keep their text.** `MANUSCRIPT_EXTRACTOR_VERSION` moves 2 → 3 and the version now reaches `tagHtmlEmphasis` (via `stripHtml`), `parseText` / `parsePdf` and the quote detectors in every format. A book stamped 1 or 2 (or unstamped) re-reads byte-identically on hydrate, title refresh and restructure, so saved sentences and restructure split points stay aligned; new imports and an explicit Re-parse manuscript or manuscript replace get version 3. Pinned by `parsers/extractor-version-3.parity.test.ts` and `store/manuscripts.extractor-pin.test.ts` (#5563, #5564).
 
+## 🔍 Diagnostics
+
+- **The sidecar's batched-synth log line now records the card's VRAM and the batch's longest text and languages (#5578).** `qwen batch synth:` appends `max_text_len`, `langs`, `vram_alloc_mb=<before>-><after>` and `vram_reserved_mb=<before>-><after>` (torch's allocated and reserved MB around the forward, `n/a` without CUDA). It is evidence for the German-chapter VRAM recycle reported on an 8 GB card (a German 80-line Standard chapter lifted reserved VRAM to about 8.4 GB where English held near 6 GB); the cause is not yet known and nothing about batching or recycling changed.
+
 ## 📱 Companion app
 
 - **A book you only streamed never saved your place for other devices (#5536).** The resume sync looked the chapter id up only in the local download rows, so a streamed chapter's position was never pushed. The lookup now falls back to the book detail, so a streamed-only or partly downloaded book's position pushes like a downloaded one's.

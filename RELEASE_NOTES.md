@@ -7,6 +7,7 @@
 - **Dragging the progress bar in the Android app stays on the chapter you can see.** While another book was playing, a drag on the book you were looking at could move it to a chapter you weren't looking at and un-finish it. It no longer does either: if the book has already moved on, the rest of that drag is ignored.
 - **Your place in a streamed book now follows you to your other devices.** A book you only streamed on your phone never told Castwright where you stopped; now it does.
 - **No more spurious error about voice-clone candidates at startup.** If you had ever cloned a voice from a sample, the server logged a confusing error about a missing file each time it started. It no longer does.
+- **If a long chapter in another language pushes your graphics card to its limit, the log now shows which batch of lines did it.** Castwright writes down how much video memory each batch of speech uses and how long its longest line is, so we can find out why a German chapter filled an 8 GB card when the English one didn't. Nothing about how chapters are voiced has changed. (#5578)
 
 **Upgrading**
 
