@@ -203,6 +203,18 @@ describe('tagHtmlEmphasis', () => {
     expect(tagHtmlEmphasis('<em>…and then</em>')).toBe('[emphatic] …and then');
   });
 
+  it.each([
+    ['<', '<'],
+    ['<i', '<i'],
+    ['<i ', '<i '],
+    ['<span', '<span'],
+  ])('stays linear on a 40k-character unterminated %j run (#5662)', (_name, unit) => {
+    const input = unit.repeat(Math.ceil(40000 / unit.length));
+    const t0 = performance.now();
+    expect(tagHtmlEmphasis(input)).toBe(input);
+    expect(performance.now() - t0).toBeLessThan(300);
+  });
+
   it('rejoins a word with apostrophes or digits as one token (#5563)', () => {
     expect(tagHtmlEmphasis('it’s<em>not</em> fair')).toBe('[emphatic] it’snot fair');
     expect(tagHtmlEmphasis("the O'Brien<em>s</em> came")).toBe("the [emphatic] O'Briens came");
