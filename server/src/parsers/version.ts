@@ -38,6 +38,12 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
 export const LEGACY_EXTRACTOR_VERSION = 1;
 export const MANUSCRIPT_EXTRACTOR_VERSION = 3;
 
+/* Every extractor version from the legacy one to the current: what the parse
+   worker parity harness (`scripts/parse-worker-parity.ts`) runs each book at. */
+export function extractorVersionsUpToCurrent(): number[] {
+  return Array.from({ length: MANUSCRIPT_EXTRACTOR_VERSION }, (_, i) => LEGACY_EXTRACTOR_VERSION + i);
+}
+
 /* The extractor version a book's source file is implicitly re-read with: its
    `state.json` stamp, or 1 when the stamp is absent (every pre-#4217 book). */
 export function extractorVersionOf(state: { manuscriptExtractorVersion?: number }): number {
