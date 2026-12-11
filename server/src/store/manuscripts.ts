@@ -183,8 +183,8 @@ async function hydrateFromDisk(manuscriptId: string): Promise<ManuscriptRecord |
    This does no book lookup and no self-heal: `findBookByManuscriptId` applies
    the scan's lazy heal, which writes state.json. A read-only caller (the #2254
    scanner's --dump) therefore builds the same record analysis and GET /state
-   read without writing from its own process. `hydrateFromDisk` is the only
-   production caller. */
+   read without writing from its own process. Production callers:
+   `hydrateFromDisk` and the attribution measurement read path (#5586). */
 export async function buildManuscriptRecord(
   bookDir: string,
   state: BookStateJson,
