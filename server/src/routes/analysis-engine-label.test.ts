@@ -129,7 +129,8 @@ describe('the run names the serving engine after a fallback switch (#5626)', () 
       return { events, text, announcements };
     } finally {
       logged.mockRestore();
-      process.env.STAGE2_COVERAGE_RETRIES = retries;
+      if (retries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
+      else process.env.STAGE2_COVERAGE_RETRIES = retries;
       removeManuscript(manuscriptId);
       await clearAnalysisCache(manuscriptId);
     }
