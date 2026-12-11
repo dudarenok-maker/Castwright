@@ -27,9 +27,17 @@
  * on different ports. The port is read once at startup and passed through to
  * both spawn-sidecar.ts and sidecar-owner.ts so they coordinate on the same port.
  */
-import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createConnection } from 'node:net';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 /** Last invalid LOCAL_TTS_PORT value we logged an error for. Prevents duplicate
     error messages when resolveSidecarPort() is called repeatedly with the same
@@ -166,6 +174,62 @@ export function isProcessAlive(pid: number, killFn: typeof process.kill = proces
   }
 }
 
+export type ProcessIdentity = 'node' | 'unrelated' | 'unknown';
+
+/** Hard bound on the identity lookup, so it can never hang start-up. */
+const IDENTITY_TIMEOUT_MS = 5000;
+
+/** Executable path or image name of a live pid, or null when it can't be told.
+    Synchronous because the ownership check runs synchronously at boot. */
+function lookupProcessName(pid: number): string | null {
+  if (process.platform === 'linux') {
+    // `exe`, not `comm`: Node can rename its main thread.
+    return readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, '');
+  }
+  const run = (file: string, args: string[]): string =>
+    execFileSync(file, args, {
+      encoding: 'utf8',
+      timeout: IDENTITY_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+  if (process.platform === 'win32') {
+    const tasklist = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tasklist.exe');
+    const csv = run(tasklist, ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH']);
+    // A match is `"image","pid",...`; "no tasks" is a localised, unquoted line.
+    const row = /^"([^"]+)","(\d+)"/m.exec(csv);
+    return row && Number(row[2]) === pid ? row[1] : null;
+  }
+  return run('/bin/ps', ['-p', String(pid), '-o', 'comm=']).trim() || null;
+}
+
+/** What kind of process holds a live `pid` (#5531). The OS reuses pids (readily
+    on Windows), so "alive" alone does not prove the pid in an owner note is
+    still the server that wrote it. Only the executable name is compared: a pid
+    reused by another node program still reads as `node` and is refused. Any
+    failure is `unknown`, which callers treat as a live owner. */
+export function identifyProcess(pid: number): ProcessIdentity {
+  try {
+    const found = lookupProcessName(pid);
+    if (!found) return 'unknown';
+    const bare = (path: string) => basename(path).toLowerCase().replace(/\.exe$/, '');
+    return ['node', 'nodejs', bare(process.execPath)].includes(bare(found)) ? 'node' : 'unrelated';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/** True only when a live pid is POSITIVELY some other program; every doubt
+    (including a throwing `identityFn`) leaves it standing as the owner. */
+function isReusedPid(pid: number, identityFn: (pid: number) => ProcessIdentity): boolean {
+  try {
+    return identityFn(pid) === 'unrelated';
+  } catch {
+    return false;
+  }
+}
+
 /** True if some process is currently accepting connections on `port` on this
     host. Used ONLY to gate safe reaping of a stale owner note (#2792): a dead
     recorded server pid does NOT prove the port is free, because the sidecar
@@ -275,6 +339,7 @@ export interface ClaimOpts {
   port?: number;
   nowIso?: () => string;
   aliveFn?: (pid: number) => boolean;
+  identityFn?: (pid: number) => ProcessIdentity;
   portListeningFn?: (port: number) => Promise<boolean>;
 }
 
@@ -291,7 +356,7 @@ export interface ClaimOpts {
     The legacy note is deleted ONLY if one of these is true:
     - Its pid is our own pid
     - Its ppid matches our lineage (same parent, e.g. tsx watch reload)
-    - Its pid is no longer alive
+    - Its pid is no longer alive, or now belongs to an unrelated process (#5531)
 
     This check is independent (not derived from findConflictingOwner's side effects),
     ensuring we never delete a live, foreign legacy owner's only record.
@@ -312,6 +377,7 @@ export function claimSidecarOwnership(opts: ClaimOpts): void {
     port = sidecarPort(),
     nowIso = () => new Date().toISOString(),
     aliveFn = isProcessAlive,
+    identityFn = identifyProcess,
     portListeningFn = isPortListening,
   } = opts;
   mkdirSync(runDir, { recursive: true });
@@ -326,13 +392,14 @@ export function claimSidecarOwnership(opts: ClaimOpts): void {
   // The legacy note is now superseded by the port-keyed note we just wrote.
   const legacyOwner = readLegacySidecarOwner(runDir);
   if (legacyOwner && legacyOwner.port === port) {
-    // Independent safety check: only delete if the legacy note's pid is ours, same lineage, or dead.
+    // Independent safety check: only delete if the legacy note's pid is ours, same lineage, dead, or reused.
     // This ensures we never delete a live foreign owner's only record, even if findConflictingOwner
     // didn't perform its full check (e.g., due to early exits on self/lineage paths).
     const isSafeToDelete =
       legacyOwner.pid === pid ||
       (legacyOwner.ppid > 0 && legacyOwner.ppid === ppid) ||
-      !aliveFn(legacyOwner.pid);
+      !aliveFn(legacyOwner.pid) ||
+      isReusedPid(legacyOwner.pid, identityFn);
 
     if (isSafeToDelete) {
       try {
@@ -373,11 +440,13 @@ export interface ConflictCheckOpts {
   ppid?: number;
   port?: number;
   aliveFn?: (pid: number) => boolean;
+  identityFn?: (pid: number) => ProcessIdentity;
 }
 
 /** A LIVE, FOREIGN owner, or null. Not a conflict when: there is no note; the
     note is our own pid; the note shares our lineage (a `tsx watch` reload — same
-    ppid, new pid); or the recorded owner is dead (stale note).
+    ppid, new pid); or the note is stale: its pid is dead, or now belongs to an
+    unrelated process (#5531).
 
     Checks both the port-keyed note and the legacy fixed-name note (pre-#2641)
     to detect conflicts across version upgrades. A legacy note is only a conflict
@@ -389,14 +458,17 @@ export function findConflictingOwner(opts: ConflictCheckOpts): SidecarOwnerNote 
     ppid = process.ppid,
     port = sidecarPort(),
     aliveFn = isProcessAlive,
+    identityFn = identifyProcess,
   } = opts;
+  const isLiveOwner = (ownerPid: number) =>
+    aliveFn(ownerPid) && !isReusedPid(ownerPid, identityFn);
 
   // Check the port-keyed note (current version)
   const owner = readSidecarOwner(runDir, port);
   if (owner) {
     if (owner.pid === pid) return null; // our own note
     if (owner.ppid > 0 && owner.ppid === ppid) return null; // same stack reloading (tsx watch)
-    if (aliveFn(owner.pid)) return owner;
+    if (isLiveOwner(owner.pid)) return owner;
   }
 
   // Check the legacy fixed-name note (pre-#2641 versions) for cross-version conflict detection.
@@ -407,7 +479,7 @@ export function findConflictingOwner(opts: ConflictCheckOpts): SidecarOwnerNote 
   if (legacyOwner && legacyOwner.port === port) {
     if (legacyOwner.pid === pid) return null; // our own legacy note
     if (legacyOwner.ppid > 0 && legacyOwner.ppid === ppid) return null; // same stack reloading
-    if (aliveFn(legacyOwner.pid)) return legacyOwner;
+    if (isLiveOwner(legacyOwner.pid)) return legacyOwner;
   }
 
   return null;
@@ -419,6 +491,7 @@ export interface EnforceOwnerOpts {
   ppid?: number;
   port?: number;
   aliveFn?: (pid: number) => boolean;
+  identityFn?: (pid: number) => ProcessIdentity;
   portListeningFn?: (port: number) => Promise<boolean>;
   log?: (msg: string) => void;
   exit?: (code: number) => void;
@@ -438,12 +511,13 @@ export function enforceSingleSidecarOwner(opts: EnforceOwnerOpts): boolean {
     ppid = process.ppid,
     port = sidecarPort(),
     aliveFn,
+    identityFn,
     portListeningFn,
     log = (m) => console.error(m),
     exit = (c) => process.exit(c),
     nowIso,
   } = opts;
-  const conflict = findConflictingOwner({ runDir, pid, ppid, port, aliveFn });
+  const conflict = findConflictingOwner({ runDir, pid, ppid, port, aliveFn, identityFn });
   if (conflict) {
     // #2754 N3a: Determine which file the conflict came from (port-keyed vs legacy)
     // so the FATAL message names the correct file for deletion.
@@ -461,6 +535,15 @@ export function enforceSingleSidecarOwner(opts: EnforceOwnerOpts): boolean {
     exit(1);
     return false; // reached only in tests where `exit` does not terminate
   }
-  claimSidecarOwnership({ runDir, pid, ppid, port, nowIso, aliveFn, portListeningFn });
+  claimSidecarOwnership({
+    runDir,
+    pid,
+    ppid,
+    port,
+    nowIso,
+    aliveFn,
+    identityFn,
+    portListeningFn,
+  });
   return true;
 }

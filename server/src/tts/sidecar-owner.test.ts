@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +10,7 @@ import {
   claimSidecarOwnership,
   enforceSingleSidecarOwner,
   findConflictingOwner,
+  identifyProcess,
   isPortListening,
   isProcessAlive,
   legacySidecarOwnerPath,
@@ -403,6 +406,7 @@ describe('claimSidecarOwnership', () => {
         nowIso: () => 'reload',
         // Mock aliveFn to report that legacy process (200) is alive but others are dead
         aliveFn: (p: number) => p === 200,
+        identityFn: () => 'node',
       });
       // Port-keyed note updated to new pid 101
       expect(readSidecarOwner(runDir, 9000)?.pid).toBe(101);
@@ -720,6 +724,7 @@ describe('releaseSidecarOwnership', () => {
 describe('findConflictingOwner', () => {
   const alive = () => true;
   const dead = () => false;
+  const isNode = () => 'node' as const;
 
   it('returns null when there is no note', () => {
     expect(findConflictingOwner({ runDir, pid: 1, ppid: 1, aliveFn: alive })).toBeNull();
@@ -742,7 +747,13 @@ describe('findConflictingOwner', () => {
 
   it('returns the owner when it is live AND a foreign lineage', () => {
     claimSidecarOwnership({ runDir, pid: 100, ppid: 7 });
-    const conflict = findConflictingOwner({ runDir, pid: 200, ppid: 8, aliveFn: alive });
+    const conflict = findConflictingOwner({
+      runDir,
+      pid: 200,
+      ppid: 8,
+      aliveFn: alive,
+      identityFn: isNode,
+    });
     expect(conflict?.pid).toBe(100);
   });
 
@@ -758,6 +769,7 @@ describe('findConflictingOwner', () => {
       ppid: 9,
       port: 9000,
       aliveFn: (pid) => pid === 100,
+      identityFn: isNode,
     });
     expect(conflict?.pid).toBe(100);
   });
@@ -805,6 +817,7 @@ describe('findConflictingOwner', () => {
       ppid: 8, // different ppid
       port: 9000, // same port as legacy note
       aliveFn: () => true, // legacy owner is alive
+      identityFn: isNode,
     });
     expect(conflict?.pid).toBe(100);
   });
@@ -861,6 +874,7 @@ describe('enforceSingleSidecarOwner', () => {
       pid: 200,
       ppid: 8,
       aliveFn: () => true,
+      identityFn: () => 'node',
       log,
       exit,
     });
@@ -923,6 +937,7 @@ describe('enforceSingleSidecarOwner', () => {
       ppid: 8,
       port: 9000,
       aliveFn: () => true,
+      identityFn: () => 'node',
       log,
       exit,
     });
@@ -960,6 +975,7 @@ describe('enforceSingleSidecarOwner', () => {
       ppid: 8,
       port: 9000,
       aliveFn: () => true,
+      identityFn: () => 'node',
       log,
       exit,
     });
@@ -1010,4 +1026,96 @@ describe('enforceSingleSidecarOwner', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(readSidecarOwner(runDir, 9010)).toBeNull();
   }, 3000);
+});
+
+describe('stale owner after a hard kill (#5531)', () => {
+  const enforce = (extra: Partial<Parameters<typeof enforceSingleSidecarOwner>[0]> = {}) => {
+    const log = vi.fn();
+    const exit = vi.fn();
+    const ok = enforceSingleSidecarOwner({
+      runDir,
+      pid: 200,
+      ppid: 8,
+      port: 9000,
+      portListeningFn: async () => false,
+      log,
+      exit,
+      nowIso: () => 'fresh',
+      ...extra,
+    });
+    return { ok, log, exit };
+  };
+  const staleNote = { pid: 100, ppid: 7, port: 9000, startedAt: 'old' };
+  const claimed = { pid: 200, ppid: 8, port: 9000, startedAt: 'fresh' };
+
+  it('replaces a note naming a dead pid, without looking up its identity', () => {
+    writeNote(staleNote);
+    const identityFn = vi.fn();
+    const { ok, exit } = enforce({ aliveFn: () => false, identityFn });
+    expect(ok).toBe(true);
+    expect(exit).not.toHaveBeenCalled();
+    expect(identityFn).not.toHaveBeenCalled();
+    expect(readSidecarOwner(runDir, 9000)).toEqual(claimed);
+  });
+
+  it('replaces a note whose pid was reused by an unrelated process', () => {
+    writeNote(staleNote);
+    const identityFn = vi.fn(() => 'unrelated' as const);
+    const { ok, exit } = enforce({ aliveFn: () => true, identityFn });
+    expect(identityFn).toHaveBeenCalledWith(100);
+    expect(ok).toBe(true);
+    expect(exit).not.toHaveBeenCalled();
+    expect(readSidecarOwner(runDir, 9000)).toEqual(claimed);
+  });
+
+  it.each([
+    ['is a node process', () => 'node' as const],
+    ['cannot be identified', () => 'unknown' as const],
+    [
+      'makes the identity lookup throw',
+      (): never => {
+        throw new Error('lookup failed');
+      },
+    ],
+  ])('still refuses when the live owner %s', (_label, identityFn) => {
+    writeNote(staleNote);
+    const { ok, log, exit } = enforce({ aliveFn: () => true, identityFn });
+    expect(ok).toBe(false);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('FATAL'));
+    expect(readSidecarOwner(runDir, 9000)).toEqual(staleNote);
+  });
+
+  it('removes a legacy note whose pid was reused by an unrelated process', () => {
+    writeFileSync(legacySidecarOwnerPath(runDir), JSON.stringify(staleNote), 'utf8');
+    const { ok, exit } = enforce({ aliveFn: () => true, identityFn: () => 'unrelated' });
+    expect(ok).toBe(true);
+    expect(exit).not.toHaveBeenCalled();
+    expect(() => readFileSync(legacySidecarOwnerPath(runDir), 'utf8')).toThrow();
+    expect(readSidecarOwner(runDir, 9000)).toEqual(claimed);
+  });
+});
+
+describe('identifyProcess (#5531, real lookup on this platform)', () => {
+  // The lookup itself is bounded by IDENTITY_TIMEOUT_MS (5 s).
+  it('identifies the current process as node', () => {
+    expect(identifyProcess(process.pid)).toBe('node');
+  }, 10_000);
+
+  it('answers unknown for a pid that does not exist', () => {
+    expect(identifyProcess(2_147_483_646)).toBe('unknown');
+  }, 10_000);
+
+  it('identifies a live non-node process as unrelated', async () => {
+    const child =
+      process.platform === 'win32'
+        ? spawn('ping', ['-n', '30', '127.0.0.1'], { stdio: 'ignore', windowsHide: true })
+        : spawn('sleep', ['30'], { stdio: 'ignore' });
+    try {
+      await once(child, 'spawn');
+      expect(identifyProcess(child.pid!)).toBe('unrelated');
+    } finally {
+      child.kill();
+    }
+  }, 10_000);
 });

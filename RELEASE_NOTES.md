@@ -109,6 +109,7 @@
 - **Installing Qwen or Whisper from the app works on installs that were updated in-app,** and the first-time setup checklist no longer calls a healthy voice engine incomplete.
 - **Castwright no longer says it failed to start when it started fine.** If your computer had the HTTPS certificates but not the mkcert tool, Castwright now recognises its own running copy.
 - **If Castwright's server ever stops on a serious internal error, it leaves a diagnostic report in your logs folder,** so the cause can be tracked down. It includes your computer's name, folder paths and network addresses, so look it over before you share it.
+- **Castwright starts again after being force-closed.** It could refuse to start, saying another copy was already running when none was.
 
 # Castwright 1.15.0
 
