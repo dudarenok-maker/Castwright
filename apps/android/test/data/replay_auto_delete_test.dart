@@ -320,6 +320,12 @@ void main() {
     expect(await hasAudio('A'), isTrue);
   });
 
+  // The library screen runs the policy once at mount (#5535). A test whose finished
+  // audio must still be there afterwards mounts with Auto-delete off and switches it
+  // back on once the screen has loaded.
+  void setAutoDelete(bool on) =>
+      runtime.settings = runtime.settings.copyWith(autoDeleteFinished: on);
+
   // Owner decision 2026-12-06 (#5110): the release gate is a TRULY finished
   // book. A book only removed from "Continue listening" mid-way keeps its ticks.
   testWidgets('selecting a book only hidden from the shelf keeps its chapter ticks',
@@ -332,6 +338,7 @@ void main() {
       await lib.setChapterFinished('A-u1', true);
       await lib.setBookHidden('A', true); // long-press "Remove from Continue listening"
     });
+    setAutoDelete(false);
     await tester.pumpWidget(MaterialApp(
       home: LibraryHomeScreen(
         runtime: runtime,
@@ -346,6 +353,7 @@ void main() {
       await tester.pump();
       if (find.byKey(const Key('book-A')).evaluate().isNotEmpty) break;
     }
+    setAutoDelete(true);
     await tester.tap(find.byKey(const Key('book-A')));
     await tester
         .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
@@ -405,6 +413,7 @@ void main() {
       await runtime.activateBook(loaded, title: 'Book $loaded'); // loaded, as after finishing
       await lib.markBookFinished('D'); // it plays to the end
     });
+    setAutoDelete(false);
     await tester.pumpWidget(MaterialApp(
       home: LibraryHomeScreen(
         runtime: runtime,
@@ -414,6 +423,7 @@ void main() {
       ),
     ));
     await waitForTile(tester, 'D');
+    setAutoDelete(true);
     await tester.tap(find.byKey(const Key('book-D')));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
     await tester.pump();

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../data/companion_runtime.dart';
@@ -53,6 +55,9 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
   @override
   void initState() {
     super.initState();
+    // #5535: reclaim finished chapters at launch, even offline. Never inside _refresh:
+    // _download refreshes straight after its own (just-downloaded-protected) pass.
+    unawaited(widget.runtime.enforceStorageCap().catchError((_) {}));
     _refresh();
   }
 
