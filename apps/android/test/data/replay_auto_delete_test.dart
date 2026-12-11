@@ -36,9 +36,14 @@ import 'package:castwright/src/domain/sync_manifest.dart';
 class _ProgressApi implements ListenProgressApi {
   /// What the server answers per book; unset books have no remote point.
   final Map<String, RemoteProgress> remote = {};
+
+  /// When set, D's pull does not answer until this completes.
+  Future<void>? gate;
   @override
-  Future<RemoteProgress?> getListenProgress(String bookId) async =>
-      remote[bookId];
+  Future<RemoteProgress?> getListenProgress(String bookId) async {
+    if (bookId == 'D') await gate;
+    return remote[bookId];
+  }
   @override
   Future<void> putListenProgress(String bookId,
       {required int chapterId,
@@ -1119,6 +1124,86 @@ void main() {
         expect(runtime.player.currentChapterUuid, 'D-u3');
         expect(engine.position.inMilliseconds, inInclusiveRange(95000, 112000));
         expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      });
+
+      // Finger down on the thumb and moved 20 px; the caller ends the gesture.
+      Future<TestGesture> startScrub(WidgetTester tester) async {
+        final slider =
+            tester.widget<Slider>(find.byKey(const Key('player-progress')));
+        final rect = tester.getRect(find.byKey(const Key('player-progress')));
+        final thumbX =
+            rect.left + 24 + (rect.width - 48) * (slider.value / slider.max);
+        final g = await tester.startGesture(Offset(thumbX, rect.center.dy));
+        await g.moveBy(const Offset(20, 0));
+        return g;
+      }
+
+      Future<void> expectRealPlaceAndFinished(WidgetTester tester) async {
+        expect(runtime.player.currentBookId, 'D');
+        expect(runtime.player.currentChapterUuid, 'D-u3');
+        expect(engine.position.inMilliseconds, closeTo(115000, 1000));
+        final saved = await tester.runAsync(() => lib.loadPlayback('D'));
+        expect(saved!.chapterUuid, 'D-u3');
+        expect(await tester.runAsync(() => lib.isBookFinished('D')), isTrue);
+      }
+
+      testWidgets('S3: a scrub still in progress when the activation and its pull finish keeps dropping, so D keeps its real place and stays finished',
+          (tester) async {
+        await crossedFinishedD(tester);
+        serverPoint('D-u3', 3, 115);
+        final g = await startScrub(tester);
+        await settleShell(tester); // finger still down
+        expect(runtime.player.currentBookId, 'D');
+        await g.moveBy(const Offset(4, 0));
+        await tester.pump();
+        await g.up();
+        await settleShell(tester);
+        await expectRealPlaceAndFinished(tester);
+      });
+
+      testWidgets('S4: a second scrub update that arrives while the activation is still running waits for it and is dropped',
+          (tester) async {
+        await crossedFinishedD(tester);
+        serverPoint('D-u3', 3, 115);
+        final pull = Completer<void>();
+        progressApi.gate = pull.future;
+        final g = await startScrub(tester);
+        await settleShell(tester);
+        // The window: the player already holds D, its pull has not answered.
+        expect(runtime.player.currentBookId, 'D');
+        expect(runtime.player.currentChapterUuid, 'D-u1');
+        await g.moveBy(const Offset(4, 0));
+        await tester.pump();
+        pull.complete();
+        await settleShell(tester);
+        await g.up();
+        await settleShell(tester);
+        await expectRealPlaceAndFinished(tester);
+      });
+
+      // Owner decision 2026-12-11 (#5468): the per-gesture rule holds on an
+      // uncrossed pane too.
+      testWidgets('S5: an auto-advance during a drag on an uncrossed pane drops the rest of that drag',
+          (tester) async {
+        await crossedFinishedD(tester);
+        await tester
+            .runAsync(() => runtime.activateBook('D', title: 'Book D'));
+        engine.emitPosition(const Duration(seconds: 30));
+        await settleShell(tester);
+        expect(runtime.player.currentBookId, 'D');
+        expect(runtime.player.currentChapterUuid, 'D-u1');
+        final g = await startScrub(tester);
+        await settleShell(tester);
+        engine.complete(); // chapter 1 ends with the finger still down
+        await settleShell(tester);
+        expect(runtime.player.currentChapterUuid, 'D-u2');
+        final landed = engine.position;
+        await g.moveBy(const Offset(4, 0));
+        await tester.pump();
+        await g.up();
+        await settleShell(tester);
+        expect(runtime.player.currentChapterUuid, 'D-u2');
+        expect(engine.position, landed);
       });
     });
 

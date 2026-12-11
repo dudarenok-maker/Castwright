@@ -270,9 +270,12 @@ class _PlayerPaneState extends State<PlayerPane> {
   /// another book (a remount left the car's book loaded) it first activates the
   /// book this pane shows; play, seek and skip then act on the listed chapters.
   /// Concurrent calls (a slider drag) share one activation. Returns whether it
-  /// activated.
+  /// activated; a call during an activation waits for it and returns its result.
   Future<bool> _activateShownBook() {
     final rt = widget.runtime!;
+    // First: the player switches books before the activation's pull finishes.
+    final inFlight = _activating;
+    if (inFlight != null) return inFlight;
     if (rt.player.currentBookId == widget.bookId) return Future.value(false);
     return _activating ??= (() async {
       await rt.activateBook(widget.bookId!, title: widget.title);
@@ -283,17 +286,22 @@ class _PlayerPaneState extends State<PlayerPane> {
 
   Future<bool>? _activating;
 
+  /// The chapter the transport drew when the current scrub began; seeks for
+  /// that gesture are dropped once the player is on another chapter.
+  String? _scrubChapter;
+
   /// Seek to [f] of the duration the control was drawn against ([maxMs]): the
   /// shown book's resume chapter while the player holds another book, so the
   /// activation loads that chapter and the seek lands on the same timeline.
   Future<void> _seekFraction(double f, int maxMs) async {
     final player = widget.runtime!.player;
     final ms = (f * maxMs).round();
-    final drawn = _drawnChapterUuid(player);
+    final drawn = _scrubChapter ?? _drawnChapterUuid(player);
     await _activateShownBook();
     // The activation's own pull can load another chapter than the drawn one;
     // the seek no longer means anything there, so leave the book at its real
-    // place and let the pane redraw it.
+    // place and let the pane redraw it. [drawn] is captured per gesture: later
+    // updates of a drag must not adopt the chapter the pane redrew meanwhile.
     if (player.currentChapterUuid != drawn) return;
     await player.seekTo(Duration(milliseconds: ms));
   }
@@ -539,6 +547,9 @@ class _PlayerPaneState extends State<PlayerPane> {
                         key: const Key('player-progress'),
                         value: v,
                         max: maxMs > 0 ? maxMs.toDouble() : 1.0,
+                        onChangeStart: (_) =>
+                            _scrubChapter = _drawnChapterUuid(player),
+                        onChangeEnd: (_) => _scrubChapter = null,
                         onChanged: maxMs > 0
                             ? (x) => _seekFraction(x / maxMs, maxMs)
                             : null,
