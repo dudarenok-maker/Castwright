@@ -327,6 +327,8 @@ void main() {
         isNot(BookDownloadState.notDownloaded));
 
     // Drop one chapter's audio: the rest is still on disk, still downloaded.
+    await lib.setChapterFinished('u1', true); // a plan only drops finished chapters
+    await lib.setChapterFinished('u2', true);
     await lib.applyEviction(
         const EvictionPlan(chapterFilesToDrop: [ChapterRef('b1', 'u1')], booksToEvict: []));
     expect((await c.loadLibrary()).single.downloadState,
