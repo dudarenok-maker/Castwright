@@ -1,6 +1,7 @@
 /* GeminiRateLimiter — sliding-window enforcement of RPM, TPM, RPD with
    AbortSignal cancellation, env-var overrides, and a daily-reset
-   boundary at UTC midnight. Uses Vitest fake timers so a 60-s wait
+   boundary (Pacific midnight for Gemini, UTC midnight for OpenAI-
+   compatible endpoint ids). Uses Vitest fake timers so a 60-s wait
    doesn't actually take 60 s. */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';

@@ -178,7 +178,7 @@ interface TpmEntry {
 interface ModelState {
   rpmWindow: number[]; // sliding 60-s window of acquire timestamps
   tpmWindow: TpmEntry[]; // sliding 60-s window of {ts, tokens}
-  rpdCount: number; // requests so far this UTC day
+  rpdCount: number; // requests so far this day (Pacific for Gemini, UTC for endpoints)
   rpdDayKey: string; // 'YYYY-MM-DD' (Pacific for Gemini, UTC for endpoints) — flip resets rpdCount
   /** Hard floor on the next acquire's timestamp, set by recordRejection.
       0 means no override; otherwise acquire waits until Date.now() >=
