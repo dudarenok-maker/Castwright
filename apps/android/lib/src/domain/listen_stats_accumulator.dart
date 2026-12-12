@@ -28,13 +28,19 @@ class BookHandoff {
 }
 
 /// Accumulates wall-clock listening time for a single book, bucketed by local
-/// date. Constructed with a [bookId], a [_now] clock returning ms-epoch ints,
+/// date. Constructed with a [bookId], a `now` clock returning ms-epoch ints,
 /// and a [_localDate] returning the current local date as `'YYYY-MM-DD'`.
 class StatsAccumulator {
-  StatsAccumulator(this._bookId, this._now, this._localDate);
+  /// [elapsedMs] is an optional monotonic ms source used only to measure
+  /// elapsed time; it defaults to [_now]. Production passes a stopwatch so a
+  /// wall-clock correction mid-play (a phone booted at 1970 jumping to the real
+  /// date) is not credited as listening time (#5597).
+  StatsAccumulator(this._bookId, int Function() now, this._localDate,
+      [int Function()? elapsedMs])
+      : _elapsedMs = elapsedMs ?? now;
 
   String _bookId;
-  final int Function() _now;
+  final int Function() _elapsedMs;
   final String Function() _localDate;
 
   /// The book this accumulator is currently targeting.
@@ -46,7 +52,7 @@ class StatsAccumulator {
 
   void _addElapsed() {
     if (!_playing) return;
-    final t = _now();
+    final t = _elapsedMs();
     final secs = (t - _lastCheckpoint) / 1000.0;
     final date = _localDate();
     _byDate[date] = (_byDate[date] ?? 0.0) + (secs < 0 ? 0.0 : secs);
@@ -57,7 +63,7 @@ class StatsAccumulator {
   void onPlay() {
     if (_playing) return;
     _playing = true;
-    _lastCheckpoint = _now();
+    _lastCheckpoint = _elapsedMs();
   }
 
   /// Add elapsed since last checkpoint and stop accruing.
@@ -99,7 +105,7 @@ class StatsAccumulator {
     );
     _byDate.clear();
     _bookId = nextBookId;
-    if (_playing) _lastCheckpoint = _now();
+    if (_playing) _lastCheckpoint = _elapsedMs();
     return prior;
   }
 }
