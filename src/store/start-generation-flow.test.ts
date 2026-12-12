@@ -4,6 +4,7 @@ import { castRendersOnQwen, startGenerationFlow } from './start-generation-flow'
 import { uiSlice, uiActions } from './ui-slice';
 import { castSlice } from './cast-slice';
 import { voiceLibrarySlice } from './voice-library-slice';
+import { voicesSlice } from './voices-slice';
 import type { Character } from '../lib/types';
 import type { VoiceLibraryEntry } from './voice-library-slice';
 import type { AppDispatch, RootState } from './index';
@@ -246,6 +247,46 @@ describe('startGenerationFlow thunk', () => {
       expect(types).not.toContain(uiActions.openStartGenPrompt({}).type);
       // The rejection was genuinely observed, not merely assumed absent.
       expect(store.getState().voiceLibrary.status).toBe('error');
+    });
+
+    it('a failed library fetch is still fail-open but falls through to the tier prompt for a Qwen cast with a designed library voice (#5766) — it must not start generation straight past "Choose voice model"', async () => {
+      vi.mocked(api.listVoiceLibrary).mockRejectedValueOnce(new Error('fetch failed'));
+      const cast = [
+        char({
+          ttsEngine: 'qwen',
+          overrideTtsVoices: { qwen: { name: 'qwen-v1', libraryUuid: 'v1', provenance: 'designed' } },
+        }),
+      ];
+      const store = configureStore({
+        reducer: {
+          ui: uiSlice.reducer,
+          cast: castSlice.reducer,
+          voiceLibrary: voiceLibrarySlice.reducer,
+          voices: voicesSlice.reducer,
+        },
+        preloadedState: {
+          ui: {
+            ...uiSlice.getInitialState(),
+            ttsModelKey: 'qwen3-tts-0.6b',
+            stage: { kind: 'ready', bookId: 'b1', view: 'manuscript', currentChapterId: 1, openProfileId: null },
+          } as never,
+          cast: { ...castSlice.getInitialState(), characters: cast },
+          voiceLibrary: voiceLibrarySlice.getInitialState(),
+          voices: voicesSlice.getInitialState(),
+        },
+      });
+      const dispatchSpy = vi.spyOn(store, 'dispatch');
+
+      await startGenerationFlow()(
+        store.dispatch as unknown as AppDispatch,
+        store.getState as unknown as () => RootState,
+      );
+
+      const types = dispatchSpy.mock.calls.map((c) => (c[0] as { type?: string })?.type);
+      expect(store.getState().voiceLibrary.status).toBe('error');
+      expect(types).toContain(uiActions.openStartGenPrompt().type);
+      expect(types).not.toContain(uiActions.requestStartGeneration().type);
+      expect(types).not.toContain(uiActions.openCloneReadinessGate({ bookId: 'b1' }).type);
     });
 
     it('skips fetchVoiceLibrary entirely for a plain cast with no cloned or legacy slot at all', async () => {

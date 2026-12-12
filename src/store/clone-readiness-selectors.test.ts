@@ -298,6 +298,37 @@ describe('linked copy of a cloned library voice (#5766)', () => {
     expect(selectCloneReadinessVerdicts(state([linked({ ttsEngine: 'kokoro' })], [designed]), 'b1')).toEqual([]);
   });
 
+  describe('non-English book engine rerouting', () => {
+    const ruBook = (eligibleTtsEngines: string[]) => ({ bookId: 'b1', language: 'ru', eligibleTtsEngines });
+    const withBook = (s: RootState, book: unknown): RootState =>
+      ({ ...s, library: { books: [book] } }) as unknown as RootState;
+    const ready = () => entry({ engines: { qwen: { status: 'ready', baseModel: 'x' } }, master: healthyMaster() });
+    const unrouted = () =>
+      linked({ ttsEngine: undefined, overrideTtsVoices: { qwen: { name: 'qwen-v1', libraryUuid: 'v1', provenance: 'designed' } } });
+
+    it('a Russian book with a Coqui session default routes a linked copy with no ttsEngine to Qwen: no false wrong-engine', () => {
+      const s = withBook(state([unrouted()], [ready()], 'coqui-xtts-v2'), ruBook(['qwen', 'coqui']));
+      expect(selectCloneReadinessVerdicts(s, 'b1')).toEqual([]);
+    });
+
+    it('a Kokoro-set character on a non-English book is moved back onto Qwen (Kokoro is not eligible): no false wrong-engine', () => {
+      const s = withBook(state([unrouted()].map((c) => ({ ...c, ttsEngine: 'kokoro' as const })), [ready()], 'qwen3-tts-0.6b'), ruBook(['qwen', 'coqui']));
+      expect(selectCloneReadinessVerdicts(s, 'b1')).toEqual([]);
+    });
+
+    it('an explicit Coqui ttsEngine on a non-English book still reports wrong-engine', () => {
+      const s = withBook(state([linked({ ttsEngine: 'coqui' })], [ready()]), ruBook(['qwen', 'coqui']));
+      expect(selectCloneReadinessVerdicts(s, 'b1')).toEqual([
+        expect.objectContaining({ reason: 'wrong-engine', engine: 'coqui', castOnEngine: 'qwen' }),
+      ]);
+    });
+
+    it('an English book keeps the plain resolution (Kokoro-set character is still wrong-engine)', () => {
+      const s = withBook(state([linked({ ttsEngine: 'kokoro' })], [ready()]), { bookId: 'b1', language: 'en', eligibleTtsEngines: ['qwen', 'kokoro', 'coqui'] });
+      expect(selectCloneReadinessVerdicts(s, 'b1')).toEqual([expect.objectContaining({ reason: 'wrong-engine' })]);
+    });
+  });
+
   it('does not mutate the store character, and castNeedsCloneCheck asks for the library fetch', () => {
     const c = linked();
     const e = entry({ master: healthyMaster(), consent: { revokedAt: 'x' } as VoiceLibraryEntry['consent'] });

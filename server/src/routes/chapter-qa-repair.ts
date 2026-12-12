@@ -68,7 +68,7 @@ import {
   type AsrClassification,
 } from '../tts/segment-asr-qa.js';
 import { resolveCharacterEngine } from '../tts/per-character-engine.js';
-import { nonEnglishEngineFor } from '../tts/clone-engines.js';
+import { hasClonedProvenance, nonEnglishEngineFor } from '../tts/clone-engines.js';
 import { isNonEnglish, sidecarLanguageName, resolveEligibleEngines } from '../tts/language.js';
 import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-language.js';
 import { ALL_TTS_ENGINES } from '../tts/model-keys.js';
@@ -526,7 +526,12 @@ chapterQaRepairRouter.post(
             const current = castResolver.resolve(charId)?.character;
             const currentVoiceName = current ? currentCastVoiceName(current, engine) : undefined;
             const currentModelKey = current ? currentCastModelKey(current, engine, modelKey) : undefined;
-            return auditionCentroidUsableForCurrent(row, currentVoiceName, currentModelKey);
+            return auditionCentroidUsableForCurrent(
+              row,
+              currentVoiceName,
+              currentModelKey,
+              current ? { cloned: hasClonedProvenance(current, engine), language: bookLanguage } : undefined,
+            );
           }),
         );
       /* #3362 pass-4 fix (🟠D / owner design b) — centroids/verdict rows are
