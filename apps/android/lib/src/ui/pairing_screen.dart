@@ -98,8 +98,9 @@ class _PairingScreenState extends State<PairingScreen> {
   Future<void> _pair() async {
     var paired = false;
     // The route this request belongs to. PopScope blocks back, but a programmatic pop, a route
-    // pushed on top or a deep link's new PairingScreen can still take it away; `mounted` alone
-    // stays true through the exit transition, so a late result would save and pop someone else's route.
+    // pushed on top can still take it away (a deep link mid-request is held in _heldQr, it never
+    // pushes a screen); `mounted` alone stays true through the exit transition, so a late result
+    // would save and pop someone else's route.
     final route = ModalRoute.of(context);
     bool stillOurs() => mounted && (route?.isCurrent ?? true);
     setState(() {

@@ -234,6 +234,30 @@ void main() {
     expect(popped, isFalse);
   });
 
+  testWidgets('(o) another route pushed on top during the persist window: the late pop does not remove it',
+      (tester) async {
+    final store = FakeStore()..saveGate = Completer<void>();
+    final gate = Completer<RedeemResult>();
+    await open(tester, _service(gate), store);
+    await _fillAndPair(tester);
+
+    // The request has returned and the save is pending, so the first route check has passed.
+    gate.complete(const RedeemResult(token: 'tok', caFingerprint: 'AB:CD'));
+    await tester.pump();
+
+    unawaited(tester
+        .state<NavigatorState>(find.byType(Navigator))
+        .push(MaterialPageRoute<void>(builder: (_) => const Text('on top'))));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    store.saveGate!.complete();
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('on top'), findsOneWidget);
+    expect(popped, isFalse);
+  });
+
   testWidgets('(l) whole app: route popped mid-flight, a late pair leaves the home screen showing',
       (tester) async {
     final store = FakeStore();
