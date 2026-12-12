@@ -440,17 +440,62 @@ function readAllZipEntries(bytes: Buffer): Promise<Map<string, Buffer>> {
 /** Return the inner HTML of <body> (epub2's getChapter does this on the
     primary path; the raw-zip path has the whole document). Drops
     <script>/<style> blocks whose text content would otherwise leak into the
-    stripped prose. Falls back to the whole input when there's no <body>. */
-function htmlBodyOnly(html: string): string {
-  const m = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html);
-  let body = m ? m[1] : html;
+    stripped prose. Falls back to the whole input when there's no <body>.
+    Exported for the differential test against the original regexes. */
+export function htmlBodyOnly(html: string): string {
+  /* `/<body\b[^>]*>([\s\S]*?)<\/body>/i`, linear (#5708): the opener ends at the
+     first `>` after it and its closer is the first `</body>` after that, so the
+     first `<body` decides for every later one. */
+  let body = html;
+  const open = /<body\b/i.exec(html);
+  if (open) {
+    const gt = html.indexOf('>', open.index + 5);
+    if (gt >= 0) {
+      BODY_CLOSE_RE.lastIndex = gt + 1;
+      const close = BODY_CLOSE_RE.exec(html);
+      if (close) body = html.slice(gt + 1, close.index);
+    }
+  }
   // Replace-until-stable: a single pass can leave a reconstructed script/style tag.
   let prev: string;
   do {
     prev = body;
-    body = body.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+    body = removeScriptAndStyle(body);
   } while (body !== prev);
   return body;
+}
+
+const BODY_CLOSE_RE = /<\/body>/gi;
+const SCRIPT_STYLE_OPEN_RE = /<(script|style)\b/gi;
+const SCRIPT_STYLE_CLOSE_RE = { script: /<\/script>/gi, style: /<\/style>/gi };
+
+/* `s.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')`, linear (#5708): an
+   opener ends at the first `>` after it and its closer is the first `</name>`
+   after that. When there is none for one opener there is none for any later
+   opener of the same name, so that name is finished. */
+function removeScriptAndStyle(s: string): string {
+  const open = SCRIPT_STYLE_OPEN_RE;
+  open.lastIndex = 0;
+  const finished = { script: false, style: false };
+  let out = '';
+  let copied = 0;
+  for (let m = open.exec(s); m; m = open.exec(s)) {
+    const name = m[1].toLowerCase() as 'script' | 'style';
+    if (finished[name]) continue;
+    const gt = s.indexOf('>', m.index + 1 + name.length);
+    if (gt < 0) break;
+    const closer = SCRIPT_STYLE_CLOSE_RE[name];
+    closer.lastIndex = gt + 1;
+    const c = closer.exec(s);
+    if (!c) {
+      finished[name] = true;
+      continue;
+    }
+    out += s.slice(copied, m.index);
+    copied = c.index + c[0].length;
+    open.lastIndex = copied;
+  }
+  return copied === 0 ? s : out + s.slice(copied);
 }
 
 /** Parse the NCX navMap into a map of (normalised zip path of the content

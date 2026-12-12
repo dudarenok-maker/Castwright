@@ -86,12 +86,71 @@ const BLOCK_TAGS = 'div|li|blockquote|h[1-6]|dd|dt|section|article';
 const INLINE_TAG = `<\\/?(?!(?:${BLOCK_TAGS}|p|br|hr|ul|ol|table|tr|td|th|body)\\b)[a-z][^>]*>`;
 /* `APOS` plus the hex spelling of U+0027 it does not list (the book may use any). */
 const SPACER_APOS = `(?:${APOS}|&#x0*27;)`;
-const IN_WORD_SPACER_RE = new RegExp(
+const SPACER_LOOKAHEAD = `(?=(?:${INLINE_TAG})*${SPACER_APOS}?\\p{L})`;
+/* The pattern is split at the opener's name so the part that scans forward can be
+   shared (#5708). Written as one expression it was
+   `<(B)\b[^>]*(?<!\/)>\s*<\/\1\s*>` + SPACER_LOOKAHEAD, and `[^>]*` made every
+   `<div` of a run with no `>` after it scan to the end of the text. Whether the
+   rest matches depends only on the first `>` after the name and on the name, so
+   `removeInWordSpacers` computes it once per `>` and name. */
+const SPACER_HEAD_RE = new RegExp(
   `(?=<(?:${BLOCK_TAGS})\\b)(?<=(?<!\\p{L}(?:\\s|${INLINE_TAG}|[^<>\\p{L}\\s])*)\\p{L}(?:${INLINE_TAG})*)` +
-    `<(${BLOCK_TAGS})\\b[^>]*(?<!\\/)>\\s*<\\/\\1\\s*>` +
-    `(?=(?:${INLINE_TAG})*${SPACER_APOS}?\\p{L})`,
+    `<(${BLOCK_TAGS})\\b`,
   'giu',
 );
+/* The rest of the pattern for one tag name, as written by the document: the
+   backreference `\1` and a literal copy of the name fold case the same way. */
+const spacerTailRes = new Map<string, RegExp>();
+function spacerTailRe(name: string): RegExp {
+  let re = spacerTailRes.get(name);
+  if (!re) {
+    re = new RegExp(`\\s*<\\/${name}\\s*>${SPACER_LOOKAHEAD}`, 'yiu');
+    spacerTailRes.set(name, re);
+  }
+  return re;
+}
+
+/* Deletes every match of the pattern the two parts above make up (head, then
+   the first `>` after the name not preceded by `/`, then `tail`), as one
+   `html.replace(pattern, '')` would, and with the same output. */
+function removeInWordSpacers(html: string): string {
+  const head = SPACER_HEAD_RE;
+  head.lastIndex = 0;
+  let out = '';
+  let copied = 0;
+  let gt = -2; // first `>` at or after the current opener's name; -1: there is none
+  const tails = new Map<string, number>(); // name -> end of the spacer, or -1, for that `>`
+  for (let m = head.exec(html); m; m = head.exec(html)) {
+    const at = m.index;
+    const nameEnd = at + 1 + m[1].length;
+    if (gt < nameEnd) {
+      gt = html.indexOf('>', nameEnd);
+      tails.clear();
+    }
+    if (gt < 0) break;
+    let end = -1;
+    if (html.charCodeAt(gt - 1) !== 47 /* / */) {
+      const known = tails.get(m[1]);
+      if (known === undefined) {
+        const tail = spacerTailRe(m[1]);
+        tail.lastIndex = gt + 1;
+        const tm = tail.exec(html);
+        end = tm ? gt + 1 + tm[0].length : -1;
+        tails.set(m[1], end);
+      } else {
+        end = known;
+      }
+    }
+    if (end < 0) {
+      head.lastIndex = at + 1;
+      continue;
+    }
+    out += html.slice(copied, at);
+    copied = end;
+    head.lastIndex = end;
+  }
+  return copied === 0 ? html : out + html.slice(copied);
+}
 
 /* Runs `re` over the text up to its last `>` only and appends the rest as is.
    Both patterns used below end at a `>`, so nothing can match after the last
@@ -101,6 +160,30 @@ const IN_WORD_SPACER_RE = new RegExp(
 function replaceUpToLastGt(s: string, re: RegExp, replacement: string): string {
   const lastGt = s.lastIndexOf('>');
   return lastGt < 0 ? s : s.slice(0, lastGt + 1).replace(re, replacement) + s.slice(lastGt + 1);
+}
+
+/* Version 2+ replaces each newline and the non-newline whitespace on both sides
+   of it with one newline; version 1 removes the spaces and tabs before each
+   newline. Same output as the two regexes this replaced, but a newline-free
+   whitespace run made them rescan the run from every character (#5708). The
+   non-newline whitespace class is exactly what `trim` removes, so each piece
+   between newlines is trimmed on the side(s) that touch one; with no newline
+   there is nothing to do. */
+function collapseSpaceAroundNewlines(s: string, bothSides: boolean): string {
+  const parts = s.split('\n');
+  const last = parts.length - 1;
+  if (last === 0) return s;
+  for (let i = 0; i <= last; i++) {
+    const piece = parts[i];
+    if (bothSides) {
+      parts[i] = i === 0 ? piece.trimEnd() : i === last ? piece.trimStart() : piece.trim();
+    } else if (i < last) {
+      let end = piece.length;
+      while (end > 0 && (piece.charCodeAt(end - 1) === 32 || piece.charCodeAt(end - 1) === 9)) end--;
+      if (end < piece.length) parts[i] = piece.slice(0, end);
+    }
+  }
+  return parts.join('\n');
 }
 
 /* Strip HTML tags from a chapter body, decode common entities, and convert
@@ -129,7 +212,7 @@ function replaceUpToLastGt(s: string, re: RegExp, replacement: string): string {
 export function stripHtml(html: string, extractorVersion: number): string {
   /* #5512 — before tagHtmlEmphasis too, so an emphasis element can rejoin a
      letter across the spacer. */
-  const source = extractorVersion >= 3 ? html.replace(IN_WORD_SPACER_RE, '') : html;
+  const source = extractorVersion >= 3 ? removeInWordSpacers(html) : html;
   let s = tagHtmlEmphasis(source, extractorVersion).replace(/<\s*br\s*\/?>/gi, '\n');
   /* #1679 — <hr> is the most common EPUB/MOBI scene-break glyph; the generic
      <[^>]+> strip below would erase it. Emit the canonical word-free line
@@ -146,22 +229,44 @@ export function stripHtml(html: string, extractorVersion: number): string {
     s = replaceUpToLastGt(s, /<[^>]+>/g, '');
   } while (s !== prev);
   s = decodeNamedEntities(s);
-  return decodeNumericEntities(s, extractorVersion >= 3)
-    .replace(extractorVersion >= 2 ? /[^\S\n]*\n[^\S\n]*/g : /[ \t]+\n/g, '\n')
+  return collapseSpaceAroundNewlines(decodeNumericEntities(s, extractorVersion >= 3), extractorVersion >= 2)
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+/* The first heading is what `/<h[1-3][^>]*>([\s\S]{0,400}?)<\/h[1-3]>/i` matched:
+   an opener `<h1`..`<h3`, the first `>` after it, then the nearest closer within
+   400 characters of that `>`. That depends on the `>` and not on the opener, so
+   every opener sharing one `>` shares the answer, and a run of unterminated
+   `<h1` was rescanned to the end from each of them (#5708). */
+const HEADING_OPEN_RE = /<h[1-3]/gi;
+const HEADING_CLOSE_RE = /<\/h[1-3]>/i;
+function findFirstHeading(html: string): { start: number; end: number; inner: string } | null {
+  const open = HEADING_OPEN_RE;
+  open.lastIndex = 0;
+  let gt = -2; // the first `>` after the last opener that failed
+  for (let m = open.exec(html); m; m = open.exec(html)) {
+    const from = m.index + 3;
+    if (gt >= from) continue; // same `>` as an opener that already failed
+    gt = html.indexOf('>', from);
+    if (gt < 0) return null; // no `>` for this opener means none for any later one
+    const window = html.slice(gt + 1, gt + 406); // 400 characters plus the 5-character closer
+    const c = HEADING_CLOSE_RE.exec(window);
+    if (c) return { start: m.index, end: gt + 1 + c.index + c[0].length, inner: window.slice(0, c.index) };
+  }
+  return null;
 }
 
 /* Pull the first h1/h2/h3 text from chapter HTML so we have a fallback
    when the NCX / spine title is missing or generic. Strips inline tags
    (`<em>`, `<strong>`, `<span>`) from the heading text and collapses
-   whitespace. Returns null when no heading is present in the first ~8 KB
-   of the document. */
-const FIRST_HEADING_RE = /<h[1-3][^>]*>([\s\S]{0,400}?)<\/h[1-3]>/i;
+   whitespace. Returns null when no heading is present: the heading's text
+   (between its tags) is at most 400 characters, but the document before it is
+   not bounded. */
 export function extractFirstHeading(html: string): string | null {
-  const m = FIRST_HEADING_RE.exec(html);
+  const m = findFirstHeading(html);
   if (!m) return null;
-  const raw = decodeNumericEntities(decodeNamedEntities(m[1].replace(/<[^>]+>/g, ' ')))
+  const raw = decodeNumericEntities(decodeNamedEntities(m.inner.replace(/<[^>]+>/g, ' ')))
     .replace(/\s+/g, ' ')
     .trim();
   if (raw.length === 0 || raw.length > 200) return null;
@@ -195,9 +300,9 @@ export function stripTitleHeading(html: string, resolvedTitle: string): string {
   const t = ` ${normaliseForTitleMatch(resolvedTitle)} `;
   const h = ` ${normaliseForTitleMatch(heading)} `;
   if (h.trim().length === 0 || !t.includes(h)) return html;
-  // FIRST_HEADING_RE is non-global, so this removes only the first heading —
-  // the same element extractFirstHeading just matched.
-  return html.replace(FIRST_HEADING_RE, '');
+  // Removes only the first heading — the same element extractFirstHeading just matched.
+  const m = findFirstHeading(html)!;
+  return html.slice(0, m.start) + html.slice(m.end);
 }
 
 /* "Chapter 1" / "Chapter IV" / "Chapter Twelve" / "Capítulo 3" / "Глава 2" etc.
