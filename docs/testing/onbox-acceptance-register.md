@@ -59,16 +59,16 @@ A row another lane published to the live view has to be carried by every later p
 | Group | Setup | Rows |
 |---|---|---|
 | **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 33 |
-| **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
+| **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
-| **E** | Not the GPU box (a phone, a Mac, a browser) | 11 |
+| **E** | Not the GPU box (a phone, a Mac, a browser) | 12 |
 | **G** | GitHub Actions itself (no physical hardware — the runner IS the prerequisite) | 0 |
 | **H** | No hardware — needs a real full-length all-kana ja manuscript, not yet in this repo's corpus | 1 |
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**52 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**54 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -702,7 +702,7 @@ The automated tests prove, with real ffmpeg, that an AAC/M4A encode is a normal 
 
 ## Group B — local Ollama analyzer only
 
-<!-- next-id: B112 -->
+<!-- next-id: B113 -->
 
 A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a CPU-only sub-case, the only check here that wants the analyzer off the GPU.
 
@@ -789,6 +789,25 @@ Recovery (mid-paragraph turn recovery in the structure engine) is on by default 
 
 ---
 
+### B112 · Stage-2 numbered units on a real local model ([#2366](https://github.com/dudarenok-maker/Castwright/issues/2366), plan [298](../features/298-stage2-compact-output.md)) · **the eGPU box, local analyzer at its usual context size, no TTS sidecar**
+
+The numbered-units shape for stage 2 (`analyzer.stage2.outputShape`, default `full`) is pinned by unit tests against mocks. Only a real model can show whether its reject rate, speaker agreement, shift runs and token saving clear the go bars that gate the default flip. `shadow` makes a units call, today's full-text call (fullA) and a second full-text call (fullB, the control) for every call that passes the gate. English only; neither this row nor the Group E row can be run by an agent task, and both must pass before the default-flip PR.
+
+**Owed:**
+
+- Schema probe: one `shadow` call on Ollama and on the OpenAI-compatible endpoint (structured output on, then off); each request accepted with `stage2UnitsGrammarSchema`, each reply parsed under `stage2UnitsSchema` with exactly N entries, and whether it came back minified recorded.
+- `shadow` on chapters of two English books (copies) and on *The Coalfall Commission*, until the minimum sample is reached (100 units-attempted calls and 200,000 compared characters). Record from the shadow records: reject rate and reasons, runner retries, units-vs-fullA and fullB-vs-fullA speaker and emotion disagreement, `unlocatedChars` and excluded records, `serverStampedEmotions`, SH-RUN flags by class (`shift` / `speech-only`) with run position, the `controlShRun` rate, `evRun`, echo counts, splits used, mixed units, the token ratio (reasoning off), and wall clock.
+- `compact` on the same chapters. Record wall clock per chapter, the count of `fallback` lines, and the narrator share against the `full` run. Run the walkthrough's steps 2 to 4.
+- Endpoint leg: `shadow` then `compact` on one English chapter through an OpenAI-compatible endpoint (llama-swap or llama.cpp), structured output on and off.
+- Gate legs, each after clearing the handoff directory: with the knob at `compact`, a Russian chapter logs `skipped: language=ru` once and writes no `stagec2-ch*` file; with `prompt.sentenceAttribution` forked, the fork skip line appears once and no `stagec2-ch*` file is written; with `analyzer.structure.enabled` off, `skipped: analyzer.structure.enabled is off` appears once and no `stagec2-ch*` file is written.
+- Pass (the go bars, as defined in the plan's "Rollout"; the script's verdict is not `insufficient`): reject rate ≤ 5%; pooled units-vs-fullA disagreement ≤ pooled fullB-vs-fullA + 0.5 points; zero `shift` runs in accepted replies (every run, not only the longest); no stored sentence carries a `[tag]`; pooled output-token ratio ≤ 0.40 with reasoning off, fallbacks and rejects included. Wall clock and with-reasoning figures are reported, not bars.
+
+**Setup:** The eGPU box, local analyzer at its usual context size (model recorded), structure engine on, `allowCloudFallback` off, two English books the operator owns. Reasoning off. Every measured run on a copy of the book.
+
+**Criteria:** Plan [298](../features/298-stage2-compact-output.md) "Shadow mode" and "Rollout"; run sheet [`2366-stage2-units-onbox-acceptance.md`](2366-stage2-units-onbox-acceptance.md) (section 4); issue [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366). Every figure comes from `npx tsx server/scripts/stage2-units-aggregate.ts`.
+
+---
+
 ## Group C — one *Ночной дозор* re-analysis session
 
 <!-- next-id: C101 -->
@@ -841,7 +860,7 @@ No rows owed. The group and its marker stay so a new multi-language row has some
 
 ## Group E — not the GPU box
 
-<!-- next-id: E125 -->
+<!-- next-id: E126 -->
 
 Acceptance that does not need the primary GPU box: a phone, a Mac, a browser, a Gemini key, or only the real workspace.
 
@@ -1015,6 +1034,19 @@ The tests drive the shell with a simulated window-size change and call the Andro
 **Setup:** A foldable Android phone or tablet, or the Android Studio foldable emulator, running the companion build from this branch (`npm run apk:companion`), paired with the LAN server (HTTPS); Android Auto through a car or the Desktop Head Unit; no GPU.
 
 **Criteria:** The bullets above; issue [#5393](https://github.com/dudarenok-maker/Castwright/issues/5393).
+
+### E125 · Stage-2 numbered units on Gemini ([#2366](https://github.com/dudarenok-maker/Castwright/issues/2366), plan [298](../features/298-stage2-compact-output.md)) · **any machine with a Gemini API key; no GPU**
+
+The Gemini leg of the same go-bar measurement as B112: the units shape on a real Gemini model, in JSON mode with no schema (the default) and in `schema` mode. English only; it cannot be run by an agent task.
+
+**Owed:**
+
+- Schema probe (`json` and `schema`), then `shadow` to the minimum sample in `json` mode and again to the same minimum in `schema` mode (each mode needs its own sample; the bars are read per mode), then `compact` on *The Coalfall Commission* and one chapter of an English book, with `analyzer.gemini.structuredOutput` at its default `json` and again at `schema`. Record the same figures as the Group B row, plus any `RECITATION` block in either shape and the runner-retry count in `json` mode.
+- Pass: the same go bars; no new block reason.
+
+**Setup:** Any machine, a Gemini key, the analyzer engine set to Gemini. Reasoning off. Every measured run on a copy of the book.
+
+**Criteria:** As the Group B row (B112); run sheet [`2366-stage2-units-onbox-acceptance.md`](2366-stage2-units-onbox-acceptance.md) (section 5); issue [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366).
 
 ## Group G — GitHub Actions itself
 

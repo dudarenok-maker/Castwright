@@ -1,0 +1,25 @@
+[
+  {
+    "id": "coalfall",
+    "name": "Coalfall",
+    "role": "The last dragon",
+    "color": "#b45309",
+    "aliases": ["dragon"]
+  },
+  { "id": "maerin", "name": "Maerin", "role": "Reeve", "color": "#0f766e", "aliases": ["reeve"] },
+  {
+    "id": "oduvan",
+    "name": "Oduvan",
+    "role": "Smith",
+    "color": "#4338ca",
+    "aliases": ["Master Oduvan"]
+  },
+  {
+    "id": "pell",
+    "name": "Pell Hollis",
+    "role": "Neighbour",
+    "color": "#65a30d",
+    "aliases": ["Pell"]
+  },
+  { "id": "wren", "name": "Wren", "role": "Apprentice", "color": "#be185d", "aliases": ["Sparrow"] }
+]

@@ -1,0 +1,800 @@
+import { readFileSync } from 'node:fs';
+import { describe, it, expect } from 'vitest';
+import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
+import {
+  stage1Schema,
+  stage2Schema,
+  stage2UnitsSchema,
+  type Stage1Output,
+  type Stage2UnitsOutput,
+} from '../handoff/schemas.js';
+import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
+import { parseText } from '../parsers/text.js';
+import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
+import { cutTags, WORD_TOKEN_RE } from './stage2-compact.js';
+import { words } from './stage2-coverage.js';
+import {
+  buildStage2Units,
+  classifyEchoes,
+  echoStrayLimit,
+  EV_RUN_LENGTH,
+  findShiftRuns,
+  mapFullSpeakersOntoUnits,
+  normaliseEcho,
+  normaliseSpeakerId,
+  rehydrateUnitsStage2,
+  SH_RUN_LENGTH,
+  splitUnitSentences,
+  UNIT_LANGUAGES,
+  type Stage2Unit,
+  renderUnitLines,
+} from './stage2-units.js';
+import { conventionsFor } from './dialogue-structure/lang/index.js';
+
+const pieces = (text: string, lang = 'en'): string[] =>
+  splitUnitSentences(text, lang).map((r) => text.slice(r.start, r.end));
+
+describe('SENTENCE_SPLIT_RE', () => {
+  it('carries no g flag, so sharing it keeps no lastIndex state', () => {
+    expect(SENTENCE_SPLIT_RE.flags).not.toContain('g');
+  });
+});
+
+describe('splitUnitSentences', () => {
+  it('splits after each sentence-ending mark', () => {
+    expect(pieces('He ran. She hid! Did he? Yes.')).toEqual([
+      'He ran.',
+      'She hid!',
+      'Did he?',
+      'Yes.',
+    ]);
+  });
+
+  it('keeps an abbreviation and an initial inside their sentence', () => {
+    expect(pieces('Mr. Fedgewick met Seamus T. Steepe. They left.')).toEqual([
+      'Mr. Fedgewick met Seamus T. Steepe.',
+      'They left.',
+    ]);
+  });
+
+  it('does not split after Dr. or Rev.', () => {
+    expect(pieces('Dr. No. Then Rev. Green spoke.')).toEqual(['Dr. No.', 'Then Rev. Green spoke.']);
+  });
+
+  it('does not split after any abbreviation seeded for English', () => {
+    const seeded = [
+      'Mr',
+      'Mrs',
+      'Ms',
+      'Dr',
+      'St',
+      'Prof',
+      'Sr',
+      'Jr',
+      'Capt',
+      'Lt',
+      'Col',
+      'Gen',
+      'Rev',
+    ];
+    expect(conventionsFor('en')?.abbreviations).toEqual(expect.arrayContaining(seeded));
+    for (const word of seeded) {
+      expect(pieces(`Ask ${word}. Hale today.`)).toEqual([`Ask ${word}. Hale today.`]);
+    }
+  });
+
+  it('keeps a single initial, but splits after a longer capitalised word', () => {
+    expect(pieces('J. Hale came. We saw NASA. It left.')).toEqual([
+      'J. Hale came.',
+      'We saw NASA.',
+      'It left.',
+    ]);
+  });
+
+  it('still splits when a closing mark follows the period', () => {
+    expect(pieces('"Ask for the Col." He left.')).toEqual(['"Ask for the Col."', 'He left.']);
+  });
+
+  it('does not split after an ellipsis character', () => {
+    expect(pieces('Wait… what? No.')).toEqual(['Wait… what?', 'No.']);
+  });
+
+  it('returns whitespace-trimmed offsets into the text', () => {
+    expect(splitUnitSentences('  One.\n  Two.  ', 'en')).toEqual([
+      { start: 2, end: 6 },
+      { start: 9, end: 13 },
+    ]);
+    expect(splitUnitSentences('   ', 'en')).toEqual([]);
+  });
+
+  it('throws for zh and ja, which need a CJK splitter', () => {
+    expect(() => splitUnitSentences('他走了。她留下。', 'zh')).toThrow(/zh/);
+    expect(() => splitUnitSentences('彼は去った。', 'ja-JP')).toThrow(/ja/);
+  });
+});
+
+describe('UNIT_LANGUAGES', () => {
+  it('contains neither zh nor ja', () => {
+    expect(UNIT_LANGUAGES).toEqual(['en']);
+    expect(UNIT_LANGUAGES).not.toContain('zh');
+    expect(UNIT_LANGUAGES).not.toContain('ja');
+  });
+});
+
+const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
+const coalfallBody = parseText(read('../__fixtures__/the-coalfall-commission.md'), {
+  format: 'markdown',
+  extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION,
+}).chapters.find((c) => c.title.startsWith('Chapter One'))!.body;
+const roster: Stage1Output['characters'] = stage1Schema.shape.characters.parse(
+  JSON.parse(read('./__fixtures__/stage2-units/coalfall-ch1.roster.json')),
+);
+
+const unitsOf = (body: string, lang = 'en') =>
+  buildStage2Units(body, roster, conventionsFor(lang)!).map((u) => ({
+    ...u,
+    text: body.slice(u.start, u.end),
+  }));
+const texts = (body: string, lang = 'en'): string[] => unitsOf(body, lang).map((u) => u.text);
+
+describe('buildStage2Units on Coalfall Chapter One', () => {
+  const units = unitsOf(coalfallBody);
+  const covering = (at: number) => units.filter((u) => at >= u.start && at < u.end).length;
+
+  it('puts every non-whitespace character of a worded paragraph in exactly one unit', () => {
+    let offset = 0;
+    const wrong: string[] = [];
+    for (const line of coalfallBody.split('\n')) {
+      if (/[\p{L}\p{N}]/u.test(line)) {
+        for (let i = 0; i < line.length; i++) {
+          if (/\S/u.test(line[i]) && covering(offset + i) !== 1)
+            wrong.push(`${offset + i}:${line[i]}`);
+        }
+      }
+      offset += line.length + 1;
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('covers the closing --- paragraph with no unit', () => {
+    const at = coalfallBody.lastIndexOf('---');
+    expect(at).toBeGreaterThan(0);
+    expect([at, at + 1, at + 2].map(covering)).toEqual([0, 0, 0]);
+  });
+
+  it('numbers ordered, non-overlapping, trimmed units 1..N, each holding a word', () => {
+    expect(units.length).toBeGreaterThan(40);
+    expect(units.map((u) => u.id)).toEqual(units.map((_, i) => i + 1));
+    for (const [i, u] of units.entries()) {
+      expect(u.end).toBeGreaterThan(u.start);
+      if (i > 0) expect(u.start).toBeGreaterThanOrEqual(units[i - 1].end);
+      expect(u.text).toBe(u.text.trim());
+      expect(u.text.replace(/\[excited\]\s*/g, '')).toMatch(/[\p{L}\p{N}]+(?:[’'][\p{L}\p{N}]+)*/u);
+    }
+  });
+
+  it('splits a tagged line into the quote and its tag, with the tag name as evidence', () => {
+    const at = units.findIndex((u) => u.text === '"Leave it,"');
+    expect(units.slice(at, at + 2)).toMatchObject([
+      { text: '"Leave it,"', kind: 'speech', evidence: 'oduvan' },
+      { text: 'said Master Oduvan, without looking up.', kind: 'tag' },
+    ]);
+    expect(units[at + 1]).not.toHaveProperty('evidence');
+    expect(units[at + 1].paragraph).toBe(units[at].paragraph);
+    expect(units[at - 1].paragraph).toBeLessThan(units[at].paragraph);
+  });
+});
+
+describe('buildStage2Units glyph and word-free rules', () => {
+  it('joins an empty quote pair to the previous unit', () => {
+    expect(texts('He said "" and left.')).toEqual(['He said ""', 'and left.']);
+  });
+
+  it('keeps an unclosed opening quote with its word', () => {
+    expect(texts('"Wait')).toEqual(['"Wait']);
+  });
+
+  it('joins a word-free piece at the start of a paragraph to the next unit', () => {
+    expect(texts('"" He left.')).toEqual(['"" He left.']);
+  });
+
+  it('yields no unit for a dash-only or scene-break paragraph', () => {
+    expect(texts('He ran.\n—\n* * *\nShe hid.')).toEqual(['He ran.', 'She hid.']);
+  });
+
+  it('keeps a word-free piece inside its own span (... Fine.)', () => {
+    expect(texts('He stopped. "... Fine."')).toEqual(['He stopped.', '"... Fine."']);
+  });
+
+  it('gives a span with no word, and its quotes, to the next unit', () => {
+    expect(texts('"..." He shrugged.')).toEqual(['"..." He shrugged.']);
+    expect(texts('"..." "Fine."')).toEqual(['"..." "Fine."']);
+  });
+
+  it('gives each quote to the speech span it touches directly ("A." "B.")', () => {
+    expect(texts('"A." "B."')).toEqual(['"A."', '"B."']);
+  });
+
+  it('keeps the closing quote with the speech it ends', () => {
+    expect(texts('"Go,"she said.')).toEqual(['"Go,"', 'she said.']);
+  });
+
+  it('does not count a parser tag as a word', () => {
+    expect(texts('Stop! [laughs]')).toEqual(['Stop! [laughs]']);
+  });
+
+  it('starts a Russian dash turn with its leading dash', () => {
+    expect(texts('— Идём, — сказала она.', 'ru')).toEqual(['— Идём,', '— сказала она.']);
+  });
+});
+
+describe('buildStage2Units evidence', () => {
+  it('inherits a strong tag name', () => {
+    expect(unitsOf('"Go." said Oduvan.')[0].evidence).toBe('oduvan');
+  });
+
+  it('takes none from a weak, beat-only tag', () => {
+    expect(unitsOf('"Go." Oduvan nodded.')[0]).not.toHaveProperty('evidence');
+  });
+});
+
+/* One unit per line of the body. */
+const lineUnits = (lines: string[]): { body: string; units: Stage2Unit[] } => {
+  let at = 0;
+  const units = lines.map((line, i): Stage2Unit => {
+    const start = at;
+    at += line.length + 1;
+    return { id: i + 1, start, end: start + line.length, paragraph: i, kind: 'speech' };
+  });
+  return { body: lines.join('\n'), units };
+};
+const classes = (lines: string[], echoes: string[]) => {
+  const { body, units } = lineUnits(lines);
+  return classifyEchoes(body, units, echoes);
+};
+
+describe('normaliseEcho', () => {
+  it('takes the first word token, tags cut, case-folded, with a straight apostrophe', () => {
+    expect(normaliseEcho('[excited] Run, you fools')).toBe('run');
+    expect(normaliseEcho('"Don’t')).toBe("don't");
+    expect(normaliseEcho('well-known')).toBe('well');
+  });
+
+  it('is null when there is no word', () => {
+    expect(normaliseEcho('')).toBeNull();
+    expect(normaliseEcho('... [laughs]')).toBeNull();
+  });
+});
+
+describe('echoStrayLimit', () => {
+  it('is 5% of the units, rounded down, and never below 1', () => {
+    expect(echoStrayLimit(40)).toBe(2);
+    expect(echoStrayLimit(59)).toBe(2);
+    expect(echoStrayLimit(10)).toBe(1);
+  });
+});
+
+describe('classifyEchoes', () => {
+  it.each([
+    ['"Leave it,"', 'Leave'],
+    ['[excited] Run, you fools.', 'Run'],
+    ['Mr. Fedgewick left.', 'mr'],
+    ['well-known to all.', 'well-known'],
+    ["'Tis late.", '’Tis'],
+  ])('counts the unit %s as own for the echo %s', (unit, echo) => {
+    expect(classes([unit], [echo])).toEqual(['own']);
+  });
+
+  it('counts a case-only difference as own', () => {
+    expect(classes(['Leave it.'], ['LEAVE'])).toEqual(['own']);
+  });
+
+  it('counts a difference of apostrophe glyph as own', () => {
+    expect(classes(['Don’t go.', "Can't stay."], ["Don't", 'Can’t'])).toEqual(['own', 'own']);
+  });
+
+  it("counts the previous or the next unit's first word as neighbour", () => {
+    const lines = ['Alpha one.', 'Bravo two.', 'Charlie three.'];
+    expect(classes(lines, ['Bravo', 'Alpha', 'Bravo'])).toEqual([
+      'neighbour',
+      'neighbour',
+      'neighbour',
+    ]);
+    expect(classes(lines, ['Alpha', 'Charlie', 'Charlie'])).toEqual(['own', 'neighbour', 'own']);
+  });
+
+  it('counts an echo matching both its own unit and a neighbour as own', () => {
+    expect(classes(['He ran.', 'He hid.'], ['He', 'He'])).toEqual(['own', 'own']);
+  });
+
+  it('counts any other word, and an empty echo, as stray', () => {
+    const lines = ['Alpha one.', 'Bravo two.', 'Charlie three.'];
+    expect(classes(lines, ['Charlie', '', 'Charlei'])).toEqual(['stray', 'stray', 'stray']);
+  });
+});
+
+describe('normaliseSpeakerId', () => {
+  it('trims, applies NFKC and case-folds', () => {
+    expect(normaliseSpeakerId('  Ｏduvan ')).toBe('oduvan');
+  });
+});
+
+describe('findShiftRuns', () => {
+  const ev = (reply: Array<string | undefined>, expected: Array<string | undefined>) =>
+    findShiftRuns(expected, reply, EV_RUN_LENGTH);
+  const none = { shifted: false, longest: 0, offset: null, atUnit: null, runs: [] };
+
+  it('uses a run of 2 for tag evidence and 3 for shadow mode', () => {
+    expect([EV_RUN_LENGTH, SH_RUN_LENGTH]).toEqual([2, 3]);
+  });
+
+  it('finds nothing in a reply that agrees everywhere', () => {
+    expect(ev(['a', 'b', 'c'], ['a', 'b', 'c'])).toEqual(none);
+  });
+
+  it('accepts one disagreement that the neighbour speaker would fix (run 1)', () => {
+    /* Unit 2 is wrong as it stands and right one entry later. */
+    expect(ev(['n', 'x', 'a'], [undefined, 'a', undefined])).toEqual({
+      shifted: false,
+      longest: 1,
+      offset: 1,
+      atUnit: 2,
+      runs: [],
+    });
+  });
+
+  it('does not let a unit where as-is and offset are both right extend or break a run', () => {
+    /* Units 1 and 3 are fixed by +1; unit 2 is right both ways. */
+    expect(ev(['x', 'b', 'b', 'c'], ['b', 'b', 'c', undefined])).toEqual({
+      shifted: true,
+      longest: 2,
+      offset: 1,
+      atUnit: 1,
+      runs: [{ offset: 1, units: [0, 2] }],
+    });
+  });
+
+  it('resets the run at a unit where only as-is is right', () => {
+    /* Units 1 and 3 are fixed by +1; unit 2 is right only as it stands. */
+    const result = ev(['x', 'a', 'z', 'c'], ['a', 'a', 'c', undefined]);
+    expect(result).toEqual({ shifted: false, longest: 1, offset: 1, atUnit: 1, runs: [] });
+  });
+
+  it('finds a shift of -1, where entry k holds the answer of unit k+1', () => {
+    expect(ev(['b', 'c', 'd', 'd'], [undefined, 'b', 'c', undefined])).toEqual({
+      shifted: true,
+      longest: 2,
+      offset: -1,
+      atUnit: 2,
+      runs: [{ offset: -1, units: [1, 2] }],
+    });
+  });
+
+  it('compares normalised ids', () => {
+    expect(ev(['N', 'A', 'B'], ['a', 'b', undefined])).toMatchObject({
+      shifted: true,
+      longest: 2,
+      offset: 1,
+      atUnit: 1,
+    });
+  });
+
+  it('walks to the end, reporting the longest run and every run of the length', () => {
+    /* +1 fixes units 1-2, unit 4 is right only as it stands, then +1 fixes 6-8. */
+    const expected = ['a', 'b', undefined, 'c', undefined, 'd', 'e', 'f', undefined];
+    const reply = ['x', 'a', 'b', 'c', 'z', 'y', 'd', 'e', 'f'];
+    expect(ev(reply, expected)).toEqual({
+      shifted: true,
+      longest: 3,
+      offset: 1,
+      atUnit: 6,
+      runs: [
+        { offset: 1, units: [0, 1] },
+        { offset: 1, units: [5, 6, 7] },
+      ],
+    });
+  });
+
+  it('skips an index undefined in the reply like one undefined in expected', () => {
+    /* The next entry matches, so reading either index would extend a run. */
+    expect(ev([undefined, 'a'], ['a', undefined])).toEqual(none);
+    expect(ev(['x', 'a'], [undefined, undefined])).toEqual(none);
+  });
+
+  it('reports +1 when +1 and -1 have equal runs', () => {
+    const expected = [undefined, 'a', 'b', undefined, undefined, 'c', 'd', undefined];
+    /* Units 2-3 are fixed by -1, units 6-7 by +1. */
+    const reply = ['a', 'b', 'x', undefined, undefined, 'y', 'c', 'd'];
+    expect(ev(reply, expected)).toEqual({
+      shifted: true,
+      longest: 2,
+      offset: 1,
+      atUnit: 6,
+      runs: [
+        { offset: 1, units: [5, 6] },
+        { offset: -1, units: [1, 2] },
+      ],
+    });
+  });
+
+  it('applies the run length it is given', () => {
+    const expected = ['a', 'b', undefined];
+    const reply = ['x', 'a', 'b'];
+    expect(findShiftRuns(expected, reply, SH_RUN_LENGTH)).toEqual({
+      shifted: false,
+      longest: 2,
+      offset: 1,
+      atUnit: 1,
+      runs: [],
+    });
+  });
+});
+
+type Entry = Stage2UnitsOutput['u'][number];
+
+/* Each unit's correct echo: its first word as it stands in the body. */
+const echoOf = (body: string, unit: Stage2Unit): string =>
+  cutTags(body.slice(unit.start, unit.end)).match(WORD_TOKEN_RE)![0];
+const replyFor = (
+  body: string,
+  units: Stage2Unit[],
+  who: (i: number) => string = () => 'narrator',
+): Entry[] => units.map((unit, i): Entry => [echoOf(body, unit), who(i)]);
+const rebuild = (body: string, units: Stage2Unit[], u: Entry[]) =>
+  rehydrateUnitsStage2(body, 7, units, stage2UnitsSchema.parse({ u }));
+const accepted = (result: ReturnType<typeof rebuild>) => {
+  if (!result.ok) throw new Error(`rejected ${result.reason}: ${result.detail}`);
+  return result;
+};
+const rejected = (result: ReturnType<typeof rebuild>) => {
+  if (result.ok) throw new Error('accepted');
+  return result;
+};
+
+const coalfall = (() => {
+  const units = buildStage2Units(coalfallBody, roster, conventionsFor('en')!);
+  const full = stage2Schema.parse(
+    JSON.parse(read('./__fixtures__/stage2-compact/coalfall-ch1.full.json')),
+  ).sentences;
+  const { speakers } = mapFullSpeakersOntoUnits(coalfallBody, units, full);
+  const reply = replyFor(coalfallBody, units, (i) => speakers[i]!);
+  return { units, speakers, reply };
+})();
+
+describe('rehydrateUnitsStage2 round trip on Coalfall', () => {
+  const { units, speakers, reply } = coalfall;
+  const result = accepted(rebuild(coalfallBody, units, reply));
+
+  it('leaves no unit unmapped and numbers the sentences 1..N in the given chapter', () => {
+    expect(speakers.filter((s) => s === undefined)).toEqual([]);
+    expect(result.sentences.map((s) => s.id)).toEqual(units.map((_, i) => i + 1));
+    expect(new Set(result.sentences.map((s) => s.chapterId))).toEqual(new Set([7]));
+    expect(result.sentences.map((s) => s.characterId)).toEqual(speakers);
+    expect(result).toMatchObject({
+      splits: 0,
+      echo: { own: units.length, neighbour: 0, stray: 0 },
+      evRun: { shifted: false },
+    });
+    expect(stage2Schema.safeParse({ sentences: result.sentences }).success).toBe(true);
+  });
+
+  it('tiles the body, with tag-free text cut from each unit', () => {
+    /* Invariant 4. */
+    expect(result.sentences.flatMap((s) => words(s.text))).toEqual(words(coalfallBody));
+    for (const [i, sentence] of result.sentences.entries()) {
+      const slice = coalfallBody.slice(units[i].start, units[i].end);
+      /* Invariants 5 and 11. */
+      expect(sentence.text).toBe(extractInlineEmotion(cutTags(slice)).text);
+      expect(sentence.text).not.toContain('[');
+      expect(sentence.text).toMatch(/[\p{L}\p{N}]/u);
+    }
+  });
+
+  it('keeps an opening quote with the words it introduces', () => {
+    /* Invariant 6. */
+    const texts = result.sentences.map((s) => s.text);
+    const openings = (text: string) => text.match(/(?<=^|\s)"(?=\p{L})/gu)?.length ?? 0;
+    expect(texts).toContain('"Leave it,"');
+    expect(openings(cutTags(coalfallBody))).toBeGreaterThan(5);
+    expect(texts.reduce((n, t) => n + openings(t), 0)).toBe(openings(cutTags(coalfallBody)));
+  });
+
+  const tagged = units.findIndex((u) =>
+    coalfallBody.slice(u.start, u.end).includes('[excited] Run, you fools'),
+  );
+
+  it("takes a unit's emotion from its tag when the reply gives none", () => {
+    expect(tagged).toBeGreaterThanOrEqual(0);
+    expect(result.sentences[tagged].text).toContain('Run, you fools');
+    expect(result.sentences[tagged].text).not.toContain('[');
+    expect(result.sentences[tagged].emotion).toBe('excited');
+    expect(result.serverStampedEmotions).toBeGreaterThanOrEqual(1);
+  });
+
+  it("keeps the reply's own emotion over the tag's", () => {
+    const u = [...reply];
+    u[tagged] = [u[tagged][0], u[tagged][1], { e: 'angry' }];
+    const own = accepted(rebuild(coalfallBody, units, u));
+    expect(own.sentences[tagged].emotion).toBe('angry');
+    expect(own.serverStampedEmotions).toBe(result.serverStampedEmotions - 1);
+  });
+
+  it('gives an absent confidence 0.9 and keeps a present one', () => {
+    const u = [...reply];
+    u[0] = [u[0][0], u[0][1], { c: 0.4 }];
+    const sentences = accepted(rebuild(coalfallBody, units, u)).sentences;
+    expect(sentences.slice(0, 2).map((s) => s.confidence)).toEqual([0.4, 0.9]);
+  });
+});
+
+/* One unit holding a split, as the real units builder cuts it. */
+const splitOf = (body: string, start: string, extras: object = {}, own: object = {}) => {
+  const units = buildStage2Units(body, roster, conventionsFor('en')!);
+  expect(units).toHaveLength(1);
+  return rebuild(body, units, [
+    [echoOf(body, units[0]), 'narrator', { ...own, split: { start, who: 'wren', ...extras } }],
+  ]);
+};
+
+describe('rehydrateUnitsStage2 splits', () => {
+  const kettle = 'The kettle had already boiled [emphatic] twice and Valkyrie laughed.';
+
+  it('cuts one unit into two sentences, dropping the tag', () => {
+    const result = accepted(splitOf(kettle, 'twice and Valkyrie'));
+    expect(result.splits).toBe(1);
+    expect(result.sentences).toEqual([
+      {
+        id: 1,
+        chapterId: 7,
+        characterId: 'narrator',
+        text: 'The kettle had already boiled',
+        confidence: 0.9,
+      },
+      {
+        id: 2,
+        chapterId: 7,
+        characterId: 'wren',
+        text: 'twice and Valkyrie laughed.',
+        confidence: 0.9,
+      },
+    ]);
+  });
+
+  it("starts the second part at the tag's position, so the tag's emotion goes with it", () => {
+    const result = accepted(splitOf(kettle.replace('emphatic', 'excited'), 'twice'));
+    expect(result.sentences.map((s) => s.emotion)).toEqual([undefined, 'excited']);
+    expect(result.serverStampedEmotions).toBe(1);
+  });
+
+  it("applies a split part's own confidence and emotion to that part", () => {
+    const result = accepted(splitOf(kettle, 'twice', { c: 0.3, e: 'sad' }, { c: 0.5, e: 'angry' }));
+    expect(result.sentences.map((s) => [s.confidence, s.emotion])).toEqual([
+      [0.5, 'angry'],
+      [0.3, 'sad'],
+    ]);
+  });
+
+  it.each([
+    ['He turned and said “Run now.', 'Run now', ['He turned and said', '“Run now.']],
+    ['He turned and said "[excited] Run now.', 'Run', ['He turned and said', '"Run now.']],
+    ['He waited,(then) he ran.', 'then', ['He waited,', '(then) he ran.']],
+  ])('moves the cut of %s left over what opens the second part', (body, start, parts) => {
+    const { body: line, units } = lineUnits([body]);
+    const result = accepted(
+      rebuild(line, units, [[echoOf(line, units[0]), 'a', { split: { start, who: 'b' } }]]),
+    );
+    expect(result.sentences.map((s) => s.text)).toEqual(parts);
+  });
+
+  it('leaves a closing quote on the first part', () => {
+    const { body, units } = lineUnits(['"Wait,"then he ran.']);
+    const result = accepted(
+      rebuild(body, units, [['Wait', 'a', { split: { start: 'then', who: 'b' } }]]),
+    );
+    expect(result.sentences.map((s) => s.text)).toEqual(['"Wait,"', 'then he ran.']);
+  });
+
+  it('matches the start on word tokens, across punctuation, tags and apostrophe glyphs', () => {
+    const { body, units } = lineUnits(['We sat until [sighs] they didn’t, come back.']);
+    const result = accepted(
+      rebuild(body, units, [['We', 'a', { split: { start: '"they didn\'t come', who: 'b' } }]]),
+    );
+    expect(result.sentences.map((s) => s.text)).toEqual([
+      'We sat until',
+      'they didn’t, come back.',
+    ]);
+  });
+
+  /* Unit 2 holds the words unit 1's split asks for. */
+  const two = lineUnits(['Alpha ran and ran home.', 'Bravo hid in the barn.']);
+  const withStart = (start: string) =>
+    rejected(
+      rebuild(two.body, two.units, [
+        ['Alpha', 'a', { split: { start, who: 'b' } }],
+        ['Bravo', 'a'],
+      ]),
+    );
+
+  it.each([
+    ['in the barn', 'split-not-found'],
+    ['Alpha ran', 'split-not-found'],
+    ['...', 'split-not-found'],
+    ['ran', 'split-ambiguous'],
+  ])('rejects the split start %s as %s', (start, reason) => {
+    const result = withStart(start);
+    expect(result.reason).toBe(reason);
+    expect(result.evRun).not.toBeNull();
+    expect(result.echo).toEqual({ own: 2, neighbour: 0, stray: 0 });
+  });
+});
+
+/* `count` units with distinct first words and no tag evidence. */
+const synthetic = (count: number) => {
+  const { body, units } = lineUnits(Array.from({ length: count }, (_, i) => `Word${i} was said.`));
+  return { body, units, reply: replyFor(body, units) };
+};
+const echoing = (u: Entry[], echoes: Record<number, string>): Entry[] =>
+  u.map((entry, i): Entry => (i in echoes ? [echoes[i], entry[1]] : entry));
+
+describe('rehydrateUnitsStage2 length and speakers', () => {
+  const { body, units, reply } = synthetic(10);
+
+  it.each([
+    ['one entry too few', reply.slice(1)],
+    ['one entry too many', [...reply, reply[0]]],
+    ['an empty u array', []],
+  ])('rejects %s as length-mismatch, with no echo or shift figures', (_, u) => {
+    expect(rejected(rebuild(body, units, u))).toMatchObject({
+      reason: 'length-mismatch',
+      evRun: null,
+      echo: null,
+    });
+  });
+
+  it.each([
+    ['an entry', ['Word0', '  '] as Entry],
+    ['a split', ['Word0', 'a', { split: { start: 'said', who: '  ' } }] as Entry],
+  ])('rejects a blank speaker on %s as empty-speaker', (_, entry) => {
+    const result = rejected(rebuild(body, units, [entry, ...reply.slice(1)]));
+    expect(result.reason).toBe('empty-speaker');
+    expect(result.evRun).not.toBeNull();
+    expect(result.echo).not.toBeNull();
+  });
+
+  it('counts a swapped entry as one stray', () => {
+    const u: Entry[] = [['narrator', 'Word0'], ...reply.slice(1)];
+    expect(accepted(rebuild(body, units, u)).echo).toEqual({ own: 9, neighbour: 0, stray: 1 });
+  });
+});
+
+describe('rehydrateUnitsStage2 drift echo (U5)', () => {
+  const forty = synthetic(40);
+  const outcome = (set: ReturnType<typeof synthetic>, echoes: Record<number, string>) =>
+    rebuild(set.body, set.units, echoing(set.reply, echoes));
+
+  it('rejects a dropped entry balanced by an extra one as shifted', () => {
+    const r = forty.reply;
+    const u = [...r.slice(0, 9), ...r.slice(10, 30), r[29], ...r.slice(30)];
+    expect(u).toHaveLength(40);
+    expect(rejected(rebuild(forty.body, forty.units, u))).toMatchObject({
+      reason: 'shifted',
+      echo: { neighbour: 20 },
+      evRun: { shifted: false },
+    });
+  });
+
+  it('accepts a single typo', () => {
+    expect(accepted(outcome(forty, { 5: 'Wrod5' })).echo).toEqual({
+      own: 39,
+      neighbour: 0,
+      stray: 1,
+    });
+  });
+
+  it('accepts strays up to 5% of 40 units and rejects one more', () => {
+    expect(accepted(outcome(forty, { 5: 'x', 9: '' })).echo.stray).toBe(2);
+    expect(rejected(outcome(forty, { 5: 'x', 9: '', 20: 'x' }))).toMatchObject({
+      reason: 'echo-mismatch',
+      echo: { stray: 3 },
+    });
+  });
+
+  it('allows one stray in 10 units', () => {
+    const ten = synthetic(10);
+    expect(accepted(outcome(ten, { 2: 'x' })).echo.stray).toBe(1);
+    expect(rejected(outcome(ten, { 2: 'x', 6: 'x' })).reason).toBe('echo-mismatch');
+  });
+
+  it('counts isolated neighbour echoes against the limit', () => {
+    expect(rejected(outcome(forty, { 5: 'Word6', 10: 'Word11', 20: 'Word19' }))).toMatchObject({
+      reason: 'echo-mismatch',
+      echo: { neighbour: 3, stray: 0 },
+    });
+    expect(accepted(outcome(forty, { 5: 'Word6', 20: 'x' })).echo).toEqual({
+      own: 38,
+      neighbour: 1,
+      stray: 1,
+    });
+  });
+
+  it('reads both sides of the echo the same way', () => {
+    const { body, units } = lineUnits([
+      '"Leave it,"',
+      '[excited] Run, you fools.',
+      'Mr. Fedgewick left.',
+      'well-known to all.',
+      "'Tis late.",
+      'Don’t go.',
+      "Can't stay.",
+      'He ran.',
+      'He hid.',
+    ]);
+    const echoes = ['Leave', 'Run', 'mr', 'well-known', '’Tis', "DON'T", 'Can’t', 'He', 'He'];
+    const u = echoes.map((w): Entry => [w, 'a']);
+    expect(accepted(rebuild(body, units, u)).echo).toEqual({ own: 9, neighbour: 0, stray: 0 });
+  });
+
+  it.each([1, -1])('rejects a 10-unit shift of %i on Coalfall that no evidence sees', (d) => {
+    const { units, reply } = coalfall;
+    const from = units.findIndex(
+      (_, i) => i > 0 && i + 10 < units.length && units.slice(i, i + 10).every((u) => !u.evidence),
+    );
+    expect(from).toBeGreaterThan(0);
+    const u = reply.map((entry, i) => (i >= from && i < from + 10 ? reply[i - d] : entry));
+    expect(rejected(rebuild(coalfallBody, units, u))).toMatchObject({
+      reason: 'shifted',
+      evRun: { shifted: false },
+    });
+  });
+});
+
+describe('rehydrateUnitsStage2 evidence shift (EV-RUN)', () => {
+  const { units, speakers, reply } = coalfall;
+  /* A 10-unit run takes its neighbours' speakers; the echoes stay correct. */
+  const shiftedAt = (from: number, d: number): Entry[] =>
+    reply.map((entry, i): Entry =>
+      i >= from && i < from + 10 ? [entry[0], speakers[i - d]!] : entry,
+    );
+  const changedEvidence = (from: number, d: number, length = 10): number =>
+    units.filter(
+      (u, i) => u.evidence && i >= from && i < from + length && speakers[i - d] !== speakers[i],
+    ).length;
+  const starts = Array.from({ length: units.length - 11 }, (_, i) => i + 1);
+
+  /* The changed units whose own answer moved to another entry of the run: a
+     unit on the run's far edge hands its answer to nobody. */
+  const visible = (from: number, d: number): number =>
+    changedEvidence(from, d) - changedEvidence(d === 1 ? from + 9 : from, d, 1);
+
+  it.each([1, -1])('rejects a 10-unit shift of %i that changes two evidence units', (d) => {
+    const from = starts.find((s) => visible(s, d) >= 2)!;
+    expect(changedEvidence(from, d)).toBeGreaterThanOrEqual(2);
+    const result = rejected(rebuild(coalfallBody, units, shiftedAt(from, d)));
+    expect(result).toMatchObject({
+      reason: 'shifted',
+      evRun: { shifted: true, offset: d },
+      echo: { neighbour: 0, stray: 0 },
+    });
+    expect(result.evRun!.atUnit).toBeGreaterThanOrEqual(from + 1);
+    expect(result.evRun!.atUnit).toBeLessThanOrEqual(from + 10);
+  });
+
+  it('blind spot: accepts a 10-unit shift that changes at most one evidence unit', () => {
+    const from = starts.find((s) => changedEvidence(s, 1) <= 1)!;
+    expect(changedEvidence(from, 1)).toBeLessThanOrEqual(1);
+    const u = shiftedAt(from, 1);
+    expect(u).not.toEqual(reply);
+    expect(accepted(rebuild(coalfallBody, units, u)).evRun.shifted).toBe(false);
+  });
+});
+
+describe('renderUnitLines', () => {
+  it('numbers one unit per line, blank between paragraphs, tags kept', () => {
+    const body = '“Leave it,” said Wren.\n\nThe kettle had already boiled [emphatic] twice.';
+    const units = buildStage2Units(body, roster, conventionsFor('en')!);
+
+    expect(renderUnitLines(body, units)).toBe(
+      '1: “Leave it,”\n2: said Wren.\n\n3: The kettle had already boiled [emphatic] twice.',
+    );
+  });
+});

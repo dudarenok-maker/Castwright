@@ -1,0 +1,243 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for emotion_annotation > en 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for emotion_annotation > ru 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+IMPORTANT: the manuscript text is in Russian (Cyrillic script). Quote evidence VERBATIM from the manuscript (do not translate or transliterate it). Keep all JSON field names and enum values in English exactly as the schema shows. When you output a character, ALWAYS include the \`tone\` object (integers 0–100 for warmth, pace, authority, emotion) estimated from how they speak — never omit it. Write the human-readable text — \`role\`, \`description\`, and each \`attributes\` tag, for every character INCLUDING the narrator — in Russian (Cyrillic script) (the manuscript's language), and always include a \`description\`. Dialogue is often marked with guillemets «…» or an em-dash —, not English "quotes". Characters may be named by first name, patronymic, surname, or diminutive (e.g. "Соня" for "Софья") — treat these as the same person. IMPORTANT: a dashed line that is a narrative TAG describing who spoke or what they did — e.g. «— сказал юноша.», «— тихо произнесла девушка.», «— Девушка улыбнулась.» (verbs like сказал/произнёс(ла)/воскликнул(а)/спросил(а)/засмеялся/улыбнулась/нахмурился) — is the narrator, NOT the speaker. Only the actually-spoken words belong to the speaker.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for instruct_annotation > en 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for instruct_annotation > ru 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+IMPORTANT: the manuscript text is in Russian (Cyrillic script). Quote evidence VERBATIM from the manuscript (do not translate or transliterate it). Keep all JSON field names and enum values in English exactly as the schema shows. When you output a character, ALWAYS include the \`tone\` object (integers 0–100 for warmth, pace, authority, emotion) estimated from how they speak — never omit it. Write the human-readable text — \`role\`, \`description\`, and each \`attributes\` tag, for every character INCLUDING the narrator — in Russian (Cyrillic script) (the manuscript's language), and always include a \`description\`. Dialogue is often marked with guillemets «…» or an em-dash —, not English "quotes". Characters may be named by first name, patronymic, surname, or diminutive (e.g. "Соня" for "Софья") — treat these as the same person. IMPORTANT: a dashed line that is a narrative TAG describing who spoke or what they did — e.g. «— сказал юноша.», «— тихо произнесла девушка.», «— Девушка улыбнулась.» (verbs like сказал/произнёс(ла)/воскликнул(а)/спросил(а)/засмеялся/улыбнулась/нахмурился) — is the narrator, NOT the speaker. Only the actually-spoken words belong to the speaker.
+
+For THIS pass: write each vocalization's \`text\` in the manuscript's language (using its native orthography and script); write every \`instruct\` field in English.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for non_story_classification > en 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for non_story_classification > ru 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+IMPORTANT: the manuscript text is in Russian (Cyrillic script). Quote evidence VERBATIM from the manuscript (do not translate or transliterate it). Keep all JSON field names and enum values in English exactly as the schema shows. When you output a character, ALWAYS include the \`tone\` object (integers 0–100 for warmth, pace, authority, emotion) estimated from how they speak — never omit it. Write the human-readable text — \`role\`, \`description\`, and each \`attributes\` tag, for every character INCLUDING the narrator — in Russian (Cyrillic script) (the manuscript's language), and always include a \`description\`. Dialogue is often marked with guillemets «…» or an em-dash —, not English "quotes". Characters may be named by first name, patronymic, surname, or diminutive (e.g. "Соня" for "Софья") — treat these as the same person. IMPORTANT: a dashed line that is a narrative TAG describing who spoke or what they did — e.g. «— сказал юноша.», «— тихо произнесла девушка.», «— Девушка улыбнулась.» (verbs like сказал/произнёс(ла)/воскликнул(а)/спросил(а)/засмеялся/улыбнулась/нахмурился) — is the narrator, NOT the speaker. Only the actually-spoken words belong to the speaker.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for per_chapter_stage1 > en 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for per_chapter_stage1 > ru 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+IMPORTANT: the manuscript text is in Russian (Cyrillic script). Quote evidence VERBATIM from the manuscript (do not translate or transliterate it). Keep all JSON field names and enum values in English exactly as the schema shows. When you output a character, ALWAYS include the \`tone\` object (integers 0–100 for warmth, pace, authority, emotion) estimated from how they speak — never omit it. Write the human-readable text — \`role\`, \`description\`, and each \`attributes\` tag, for every character INCLUDING the narrator — in Russian (Cyrillic script) (the manuscript's language), and always include a \`description\`. Dialogue is often marked with guillemets «…» or an em-dash —, not English "quotes". Characters may be named by first name, patronymic, surname, or diminutive (e.g. "Соня" for "Софья") — treat these as the same person. IMPORTANT: a dashed line that is a narrative TAG describing who spoke or what they did — e.g. «— сказал юноша.», «— тихо произнесла девушка.», «— Девушка улыбнулась.» (verbs like сказал/произнёс(ла)/воскликнул(а)/спросил(а)/засмеялся/улыбнулась/нахмурился) — is the narrator, NOT the speaker. Only the actually-spoken words belong to the speaker.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for per_chapter_stage2 > en 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for per_chapter_stage2 > ru 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+IMPORTANT: the manuscript text is in Russian (Cyrillic script). Quote evidence VERBATIM from the manuscript (do not translate or transliterate it). Keep all JSON field names and enum values in English exactly as the schema shows. When you output a character, ALWAYS include the \`tone\` object (integers 0–100 for warmth, pace, authority, emotion) estimated from how they speak — never omit it. Write the human-readable text — \`role\`, \`description\`, and each \`attributes\` tag, for every character INCLUDING the narrator — in Russian (Cyrillic script) (the manuscript's language), and always include a \`description\`. Dialogue is often marked with guillemets «…» or an em-dash —, not English "quotes". Characters may be named by first name, patronymic, surname, or diminutive (e.g. "Соня" for "Софья") — treat these as the same person. IMPORTANT: a dashed line that is a narrative TAG describing who spoke or what they did — e.g. «— сказал юноша.», «— тихо произнесла девушка.», «— Девушка улыбнулась.» (verbs like сказал/произнёс(ла)/воскликнул(а)/спросил(а)/засмеялся/улыбнулась/нахмурился) — is the narrator, NOT the speaker. Only the actually-spoken words belong to the speaker.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for script_review > en 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for script_review > ru 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+IMPORTANT: the manuscript text is in Russian (Cyrillic script). Quote evidence VERBATIM from the manuscript (do not translate or transliterate it). Keep all JSON field names and enum values in English exactly as the schema shows. When you output a character, ALWAYS include the \`tone\` object (integers 0–100 for warmth, pace, authority, emotion) estimated from how they speak — never omit it. Write the human-readable text — \`role\`, \`description\`, and each \`attributes\` tag, for every character INCLUDING the narrator — in Russian (Cyrillic script) (the manuscript's language), and always include a \`description\`. Dialogue is often marked with guillemets «…» or an em-dash —, not English "quotes". Characters may be named by first name, patronymic, surname, or diminutive (e.g. "Соня" for "Софья") — treat these as the same person. IMPORTANT: a dashed line that is a narrative TAG describing who spoke or what they did — e.g. «— сказал юноша.», «— тихо произнесла девушка.», «— Девушка улыбнулась.» (verbs like сказал/произнёс(ла)/воскликнул(а)/спросил(а)/засмеялся/улыбнулась/нахмурился) — is the narrator, NOT the speaker. Only the actually-spoken words belong to the speaker.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for undefined > en 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for undefined > ru 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+IMPORTANT: the manuscript text is in Russian (Cyrillic script). Quote evidence VERBATIM from the manuscript (do not translate or transliterate it). Keep all JSON field names and enum values in English exactly as the schema shows. When you output a character, ALWAYS include the \`tone\` object (integers 0–100 for warmth, pace, authority, emotion) estimated from how they speak — never omit it. Write the human-readable text — \`role\`, \`description\`, and each \`attributes\` tag, for every character INCLUDING the narrator — in Russian (Cyrillic script) (the manuscript's language), and always include a \`description\`. Dialogue is often marked with guillemets «…» or an em-dash —, not English "quotes". Characters may be named by first name, patronymic, surname, or diminutive (e.g. "Соня" for "Софья") — treat these as the same person. IMPORTANT: a dashed line that is a narrative TAG describing who spoke or what they did — e.g. «— сказал юноша.», «— тихо произнесла девушка.», «— Девушка улыбнулась.» (verbs like сказал/произнёс(ла)/воскликнул(а)/спросил(а)/засмеялся/улыбнулась/нахмурился) — is the narrator, NOT the speaker. Only the actually-spoken words belong to the speaker.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for whole_book_stage1 > en 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
+
+exports[`buildSystemInstruction for every skill but the units one > is byte-identical for whole_book_stage1 > ru 1`] = `
+"You are an automated worker, not a human. Follow the schema, rules, and JSON example in the SKILL section EXACTLY. Use the camelCase field names shown there (e.g. \`name\`, not \`character_name\`; \`chapterId\`, not \`chapter_id\`). Do NOT invent extra fields. Do NOT wrap the response in markdown fences. Your only output is a JSON object that conforms to the schema.
+
+IMPORTANT: the manuscript text is in Russian (Cyrillic script). Quote evidence VERBATIM from the manuscript (do not translate or transliterate it). Keep all JSON field names and enum values in English exactly as the schema shows. When you output a character, ALWAYS include the \`tone\` object (integers 0–100 for warmth, pace, authority, emotion) estimated from how they speak — never omit it. Write the human-readable text — \`role\`, \`description\`, and each \`attributes\` tag, for every character INCLUDING the narrator — in Russian (Cyrillic script) (the manuscript's language), and always include a \`description\`. Dialogue is often marked with guillemets «…» or an em-dash —, not English "quotes". Characters may be named by first name, patronymic, surname, or diminutive (e.g. "Соня" for "Софья") — treat these as the same person. IMPORTANT: a dashed line that is a narrative TAG describing who spoke or what they did — e.g. «— сказал юноша.», «— тихо произнесла девушка.», «— Девушка улыбнулась.» (verbs like сказал/произнёс(ла)/воскликнул(а)/спросил(а)/засмеялся/улыбнулась/нахмурился) — is the narrator, NOT the speaker. Only the actually-spoken words belong to the speaker.
+
+---
+
+# SKILL
+
+SKILL BODY
+
+---
+
+Return ONLY a single JSON object that matches the schema in the SKILL section. No prose. No code fences."
+`;
