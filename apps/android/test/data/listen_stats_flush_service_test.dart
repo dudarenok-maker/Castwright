@@ -243,7 +243,73 @@ void main() {
       expect(await db.pendingByBook(), isEmpty);
       await db.close();
     });
+
+    test('(g) a valid day rejected as too far in the future stays buffered '
+        'and lands once the server accepts it', () async {
+      final db = await seed([
+        ['2026-12-11', 600],
+        ['2026-12-12', 1800],
+      ]);
+      final api = _FutureBoundApi('2026-12-11');
+      final svc = ListenStatsFlushService(api: api, db: db);
+      await svc.flush();
+      expect(api.calls, ['b1|s1|2026-12-11:600']);
+      final left = (await db.pendingByBook())['b1']!['s1']!;
+      expect(left.map((r) => '${r.date}:${r.seconds}'), ['2026-12-12:1800']);
+      api.maxDate = '2026-12-12';
+      await svc.flush();
+      expect(api.calls.last, 'b1|s1|2026-12-12:1800');
+      expect(await db.pendingByBook(), isEmpty);
+      await db.close();
+    });
+
+    test('(h) a single-day group rejected as future stays buffered',
+        () async {
+      final db = await seed([
+        ['2026-12-12', 1800],
+      ]);
+      await ListenStatsFlushService(api: _FutureBoundApi('2026-12-11'), db: db)
+          .flush();
+      expect((await db.pendingByBook())['b1']!['s1']!, hasLength(1));
+      await db.close();
+    });
+
+    test('(i) seconds outside [0, 86400] are dropped as impossible', () async {
+      final db = await seed([
+        ['2026-06-13', 86401],
+        ['2026-06-14', 120],
+      ]);
+      final api = _FutureBoundApi('2026-12-31')..rejectLongDays = true;
+      await ListenStatsFlushService(api: api, db: db).flush();
+      expect(api.calls, ['b1|s1|2026-06-14:120']);
+      expect(await db.pendingByBook(), isEmpty);
+      await db.close();
+    });
   });
+}
+
+/// Throws [ListenStatsRejected] for a whole PUT when any day is after
+/// [maxDate] (the server's clock) or, with [rejectLongDays], over 86400 s.
+class _FutureBoundApi implements ListenStatsApi {
+  _FutureBoundApi(this.maxDate);
+  String maxDate;
+  bool rejectLongDays = false;
+  final List<String> calls = [];
+
+  @override
+  Future<void> putListenStats(
+    String bookId, {
+    required String sessionId,
+    required List<StatDay> days,
+  }) async {
+    if (days.any((d) => d.date.compareTo(maxDate) > 0)) {
+      throw const ListenStatsRejected('day.date is too far in the future');
+    }
+    if (rejectLongDays && days.any((d) => d.seconds > 86400)) {
+      throw const ListenStatsRejected('day.seconds is out of range');
+    }
+    calls.add('$bookId|$sessionId|${days.map((d) => '${d.date}:${d.seconds}').join(',')}');
+  }
 }
 
 /// Throws [ListenStatsRejected] for a whole PUT when any day is before 2020,

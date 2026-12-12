@@ -9,8 +9,10 @@ class StatDay {
   final int seconds;
 }
 
-/// The server refused the request itself (HTTP 400): re-sending the same body can never
-/// succeed, so the flush must isolate the offending day instead of retrying (#5597).
+/// The server refused the request itself (HTTP 400): re-sending the same body
+/// unchanged will not help, so the flush isolates the offending day (#5597). It
+/// drops only a day it can prove impossible; a day the server may accept later
+/// (e.g. one its clock calls too far in the future) stays buffered.
 class ListenStatsRejected implements Exception {
   const ListenStatsRejected([this.reason = '']);
   final String reason;
@@ -65,10 +67,15 @@ class ListenStatsFlushService {
           await _clear(bookId, sessionId, dayRows.map((r) => r.date).toList());
         } on ListenStatsRejected catch (e) {
           // The server validates the whole body and stored nothing. Find the
-          // offending day(s) one request at a time and drop only those (#5597).
+          // offending day(s) one request at a time (#5597). Drop only a day
+          // the client can prove impossible; any other rejected day (e.g. one
+          // the server's clock calls too far in the future) stays buffered.
           if (dayRows.length == 1) {
-            _logDropped(dayRows.single.date, bookId, e.reason);
-            await _clear(bookId, sessionId, [dayRows.single.date]);
+            final row = dayRows.single;
+            if (_isImpossible(row.date, row.seconds)) {
+              _logDropped(row.date, bookId, e.reason);
+              await _clear(bookId, sessionId, [row.date]);
+            }
             continue;
           }
           for (final row in dayRows) {
@@ -78,8 +85,10 @@ class ListenStatsFlushService {
                   days: [StatDay(date: row.date, seconds: row.seconds)]);
               await _clear(bookId, sessionId, [row.date]);
             } on ListenStatsRejected catch (e) {
-              _logDropped(row.date, bookId, e.reason);
-              await _clear(bookId, sessionId, [row.date]);
+              if (_isImpossible(row.date, row.seconds)) {
+                _logDropped(row.date, bookId, e.reason);
+                await _clear(bookId, sessionId, [row.date]);
+              }
             } on Exception {
               // Unreachable or failing server, not a rejection: keep this and
               // the remaining unsent rows for the next flush.
@@ -97,6 +106,12 @@ class ListenStatsFlushService {
   Future<void> _clear(String bookId, String sessionId, List<String> dates) =>
       _db.clearFlushedListenStats(
           sessionId: sessionId, bookId: bookId, dates: dates);
+
+  /// A day no server clock could ever accept: before the server's 2020-01-01
+  /// floor, or seconds outside one day. Dates are zero-padded YYYY-MM-DD, so a
+  /// string compare orders them.
+  static bool _isImpossible(String date, int seconds) =>
+      date.compareTo('2020-01-01') < 0 || seconds < 0 || seconds > 86400;
 
   void _logDropped(String date, String bookId, String reason) {
     if (kDebugMode) {
