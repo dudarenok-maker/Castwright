@@ -242,7 +242,13 @@ export async function main({
   const serverPort = resolveConfiguredServerPort(serverEnvPath);
   const basePorts = serverPort ? [serverPort] : [];
   const stillListening = [];
-  const portsToSweep = [...new Set(dirs.flatMap((dir) => buildPortsToSweep(basePorts, dir, serverEnvPath)))];
+  const portsToSweep = buildPortsToSweep(basePorts, dirs[0], serverEnvPath);
+  // A versioned install has a second run dir; its sidecar owner note names a port too.
+  for (const dir of dirs.slice(1)) {
+    for (const port of buildPortsToSweep([], dir, serverEnvPath)) {
+      if (!portsToSweep.includes(port)) portsToSweep.push(port);
+    }
+  }
   for (const port of portsToSweep) {
     if (await probe(port)) stillListening.push(port);
   }
