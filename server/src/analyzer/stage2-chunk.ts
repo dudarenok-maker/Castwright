@@ -29,6 +29,7 @@ import { AnalyzerTruncatedError, targetInputTooLargeOr } from './errors.js';
 import { configValue } from '../config/resolver.js';
 import { cloudBodyCharBudget, cloudBodyCharBudgetForCap } from './token-budget.js';
 import type { EngineCapacity } from './capacity.js';
+import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
 import {
   runStage2WithCoverageGuard,
   validateStage2Coverage,
@@ -195,7 +196,7 @@ export function splitBodyIntoChunks(body: string, charBudget: number): string[] 
     Latin path where a space is the correct inter-sentence separator. */
 export function splitParagraphIntoSentences(para: string, charBudget: number): string[] {
   if (para.length <= charBudget) return [para];
-  const sentences = para.split(/(?<=[.!?]["')\]]?)\s+/).filter(Boolean);
+  const sentences = para.split(SENTENCE_SPLIT_RE).filter(Boolean);
   if (sentences.length <= 1) {
     if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(para)) {
       const lang = /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(para) ? 'ja' : 'zh';

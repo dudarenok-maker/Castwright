@@ -3,24 +3,56 @@
    analysis.ts so each piece is unit-testable in isolation. See
    docs/superpowers/specs/2026-06-17-attribution-sentence-progress-design.md. */
 
+import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
+
 /** Heuristic per-chapter sentence total (the denominator seed). Splits on
-    sentence-ending punctuation, mirroring stage2-chunk's sentence regex.
+    sentence-ending punctuation, with the regex stage2-chunk also uses.
     Approximate by nature — the model may merge/split — so callers show it
     with a leading `~`. */
 export function countSentencesHeuristic(body: string): number {
   const trimmed = body.trim();
   if (!trimmed) return 0;
-  return trimmed.split(/(?<=[.!?]["')\]]?)\s+/).filter(Boolean).length;
+  return trimmed.split(SENTENCE_SPLIT_RE).filter(Boolean).length;
+}
+
+/* A units reply: its first JSON key is `u`. Some models open a code fence
+   despite the prompt, so one fence line may sit in front. */
+const UNITS_REPLY_HEAD_RE = /^\s*(?:```[^\n]*\n\s*)?\{\s*"u"\s*:/;
+
+/** One per tuple: each `[` that opens at bracket depth 2 outside strings (the
+    `u` array is depth 1). `body` is everything after the `"u":` key. */
+function countStreamedTuples(body: string): number {
+  let depth = 0;
+  let count = 0;
+  let inString = false;
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (inString) {
+      if (ch === '\\') i += 1;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+    } else if (ch === '[') {
+      depth += 1;
+      if (depth === 2) count += 1;
+    } else if (ch === ']') {
+      depth -= 1;
+    }
+  }
+  return count;
 }
 
 /** Count attributed sentences in ONE section's streamed (possibly partial)
-    JSON buffer, via the `"characterId":` key token (exactly one per sentence
-    object). The buffer resets per section (the engine re-inits its buffer each
+    JSON buffer. A units reply counts one per tuple. A full-text reply counts
+    the `"characterId":` key token (exactly one per sentence object); the full
+    key token (with colon) makes a stray substring in prose vanishingly
+    unlikely. The buffer resets per section (the engine re-inits its buffer each
     section call), so this is the IN-FLIGHT section count only — completed
-    sections are accounted exactly elsewhere. Counting the full key token (with
-    colon) makes a stray substring in prose vanishingly unlikely. */
+    sections are accounted exactly elsewhere. */
 export function countStreamedSentences(buffer: string): number {
   if (!buffer) return 0;
+  const unitsHead = UNITS_REPLY_HEAD_RE.exec(buffer);
+  if (unitsHead) return countStreamedTuples(buffer.slice(unitsHead[0].length));
   return (buffer.match(/"characterId"\s*:/g) ?? []).length;
 }
 

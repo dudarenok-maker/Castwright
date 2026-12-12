@@ -12,7 +12,7 @@ const classifier: RetryClassifier = {
   retryAfterMs: (err) => (err as { retryAfter?: number | null }).retryAfter ?? null,
 };
 function fakeLimiter() {
-  return { acquire: vi.fn(async (_model: string, _tokens: number) => undefined), recordActualTokens: vi.fn(), recordRejection: vi.fn() };
+  return { acquire: vi.fn(async (_model: string, _tokens: number) => undefined), recordActualTokens: vi.fn(), recordRejection: vi.fn(), recordDailyExhaustion: vi.fn() };
 }
 function opts(limiter: ReturnType<typeof fakeLimiter>, over: Record<string, unknown> = {}) {
   return {
@@ -58,13 +58,59 @@ describe('withTransportRetry (extracted from GeminiAnalyzer.generateWithLimiter)
     expect(limiter.recordRejection).toHaveBeenCalledWith('m', 2000);
   });
 
-  it('daily-quota blocks the limiter and throws DailyQuotaExhaustedError without retrying', async () => {
+  it('daily-quota marks the model exhausted and throws DailyQuotaExhaustedError without retrying', async () => {
     const limiter = fakeLimiter();
     const attempt = vi.fn().mockRejectedValue(tagged('daily-quota'));
-    await expect(withTransportRetry(attempt, opts(limiter))).rejects.toBeInstanceOf(DailyQuotaExhaustedError);
+    const err = await withTransportRetry(attempt, opts(limiter)).catch((e) => e);
+    expect(err).toBeInstanceOf(DailyQuotaExhaustedError);
     expect(attempt).toHaveBeenCalledTimes(1);
-    expect(limiter.recordRejection.mock.calls[0][0]).toBe('m');
-    expect(limiter.recordRejection.mock.calls[0][1]).toBeGreaterThan(0);
+    expect(limiter.recordDailyExhaustion).toHaveBeenCalledTimes(1);
+    const [model, resetAt] = limiter.recordDailyExhaustion.mock.calls[0] as unknown as [string, Date];
+    expect(model).toBe('m');
+    expect(resetAt).toBeInstanceOf(Date);
+    expect(resetAt.getTime()).toBe((err as DailyQuotaExhaustedError).resetAt.getTime());
+    expect(limiter.recordRejection).not.toHaveBeenCalled();
+  });
+
+  /* Gemini's daily quota resets at midnight Pacific, not UTC: a marker set to
+     UTC midnight expires hours before the quota is back, so a re-run in that
+     gap re-hits Google and re-marks the model for another day. */
+  it.each([
+    ['PST', '2026-12-12T20:00:00.000Z', '2026-12-13T08:00:00.000Z'],
+    ['PDT', '2026-06-12T20:00:00.000Z', '2026-06-13T07:00:00.000Z'],
+  ])('daily-quota records the next Pacific midnight (%s), not UTC midnight', async (_label, now, reset) => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(now));
+      const limiter = fakeLimiter();
+      const err = await withTransportRetry(vi.fn().mockRejectedValue(tagged('daily-quota')), opts(limiter)).catch(
+        (e) => e,
+      );
+      expect((err as DailyQuotaExhaustedError).resetAt.toISOString()).toBe(reset);
+      const [, resetAt] = limiter.recordDailyExhaustion.mock.calls[0] as unknown as [string, Date];
+      expect(resetAt.toISOString()).toBe(reset);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /* Endpoint ids (`openai:`) keep the UTC day (see nextDailyReset), so the
+     daily-quota branch must not stamp them with the Pacific boundary. */
+  it('daily-quota records the next UTC midnight for an openai: endpoint id, not Pacific midnight', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-12T20:00:00.000Z'));
+      const limiter = fakeLimiter();
+      const err = await withTransportRetry(
+        vi.fn().mockRejectedValue(tagged('daily-quota')),
+        opts(limiter, { model: 'openai:openrouter::some/model:free' }),
+      ).catch((e) => e);
+      expect((err as DailyQuotaExhaustedError).resetAt.toISOString()).toBe('2026-12-13T00:00:00.000Z');
+      const [, resetAt] = limiter.recordDailyExhaustion.mock.calls[0] as unknown as [string, Date];
+      expect(resetAt.toISOString()).toBe('2026-12-13T00:00:00.000Z');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(['abort', 'no-retry'] as const)('%s rethrows immediately', async (d) => {
