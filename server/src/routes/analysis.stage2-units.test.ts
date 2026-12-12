@@ -3,7 +3,8 @@
    test-double analyzer. */
 
 import { readFileSync } from 'node:fs';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import type { Analyzer, StageCall } from '../analyzer/index.js';
 import { stage1Schema, stage2Schema, type SentenceOutput, type Stage1Output } from '../handoff/schemas.js';
@@ -160,12 +161,23 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
   const readRecord = async () => shadowRecordSchema.parse(JSON.parse(await readFile(recordFile, 'utf8')));
   let log: MockInstance<typeof console.log>;
 
+  /* Every record any test here writes: the chunked ones (`-c1`, `-c2`) and a later run's
+     `.rN` copy too, not only `recordFile`. They land in the real handoff outbox. */
+  const clearRecords = async () => {
+    const outbox = dirname(recordFile);
+    for (const name of await readdir(outbox)) {
+      if (/^m1-stagec2-ch\d+(-c\d+)?(\.r\d+)?\.shadow\.json$/.test(name)) {
+        await rm(join(outbox, name), { force: true });
+      }
+    }
+  };
+
   beforeEach(async () => {
     vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'shadow');
     log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    await rm(recordFile, { force: true });
+    await clearRecords();
   });
-  afterEach(() => rm(recordFile, { force: true }));
+  afterEach(clearRecords);
 
   /* fullA = the paragraph sentences; fullB = narrator for everything but the first. */
   function shadowDouble(
