@@ -41,7 +41,7 @@ The sheet carries no book text. Keep every copied `inbox/` and `outbox/` outside
 5. **Prove the run made stage-2 calls, before copying anything.** On the live `server/handoff/inbox/`:
    `npx tsx server/scripts/stage2-units-aggregate.ts --check-calls server/handoff/inbox --chapters <ids> --run-start <iso> --mode shadow`
    It passes when each measured chapter has a stage-2 inbox file (`<manuscriptId>-stage2-ch<N>[-c<seq>].md`) newer than the run start and, in shadow, at least one `stagec2` and one `stagef2` file per stage-2 file. A failure voids the run.
-6. **After each run**, copy `server/handoff/inbox/` and `server/handoff/outbox/` out into **one directory per run** (for example `run-1/`, `run-2/`), then **delete every `*.shadow.json`** from the live outbox before the next run. The server never overwrites a shadow record: a second run that finds `<m>-stagec2-ch1.shadow.json` already there writes `<m>-stagec2-ch1.r2.shadow.json`, so a missed delete costs a duplicate, never a lost record. Pool the runs in 4.2 by passing every run directory.
+6. **After each run**, copy `server/handoff/inbox/` and `server/handoff/outbox/` out into **one directory per run** (for example `run-1/`, `run-2/`), then **delete every `*.shadow.json`** from the live outbox before the next run. The server never overwrites a shadow record: a second run that finds `<m>-stagec2-ch1.shadow.json` already there writes `<m>-stagec2-ch1.r2.shadow.json`, so a missed delete never loses a record. It does leave the old record in the live outbox, and the next run's copy then carries it: that record is a stranger to this row (a probe, another mode), and the aggregation drops only exact repeats, not strangers. Start each row's first measured run (4.2.1, 5.2) with the live outbox empty of `*.shadow.json`. Pool the runs in 4.2 by passing every run directory.
 7. **Before the forked-prompt, language and structure-engine-off checks**, clear the handoff directory, so "no `stagec2-ch*` file" is a statement about that run.
 8. **Minimum sample, per row:** at least 100 units-attempted calls and at least 200,000 compared characters in `unitsVsFullA`. Below either, the script's verdict is `insufficient` and the row is not a pass.
 
@@ -49,17 +49,17 @@ The sheet carries no book text. Keep every copied `inbox/` and `outbox/` outside
 
 ### 4.1 Schema probe, one call per engine (do this first)
 
-1. With the knob at `shadow`, analyse **one chapter** on Ollama (local) using rules 1 to 5 of section 3.
-2. Repeat on the OpenAI-compatible endpoint with structured output **on**, then **off**.
-3. For each, read that chapter's `stagec2` inbox file, its outbox file and its `.shadow.json`. It passes when the request was accepted with `stage2UnitsGrammarSchema`, the reply parsed under `stage2UnitsSchema` with exactly N entries each carrying an echo, and the reply was minified (one line).
+1. With the knob at `shadow`, analyse **one chapter** on Ollama (local) using rules 1 to 5 of section 3, then apply rule 6: copy `inbox/` and `outbox/` into their own `probe-<engine>/` directory (never one of the `--shadow` run directories) and delete every `*.shadow.json` from the live outbox.
+2. Repeat on the OpenAI-compatible endpoint with structured output **on**, then **off**, each time with rule 6 after it.
+3. For each, read that chapter's `stagec2` inbox file, its outbox file and its `.shadow.json`, from that engine's `probe-<engine>/` copy. It passes when the request was accepted with `stage2UnitsGrammarSchema`, the reply parsed under `stage2UnitsSchema` with exactly N entries each carrying an echo, and the reply was minified (one line).
 4. An engine that fails is recorded and left out of the later runs.
 
 Result: ______
 
 ### 4.2 `shadow` to the minimum sample
 
-1. With the knob at `shadow`, run chapters of two English books (copies) and of *The Coalfall Commission*, repeating sections 3.3 to 3.6 for each run until the sample reaches the minimum (3.8).
-2. Aggregate every run together by repeating `--shadow` once per run directory (the outbox copy from 3.6): `npx tsx server/scripts/stage2-units-aggregate.ts --shadow run-1/outbox --shadow run-2/outbox ...`. Pass every run of this row and no run of another row or mode. The report's `invalid` list and its per-record names carry the directory, so a record is traceable to its run.
+1. **Delete every `*.shadow.json`** from the live outbox. With the knob at `shadow`, run chapters of two English books (copies) and of *The Coalfall Commission*, repeating sections 3.3 to 3.6 for each run until the sample reaches the minimum (3.8).
+2. Aggregate every run together by repeating `--shadow` once per run directory (the outbox copy from 3.6): `npx tsx server/scripts/stage2-units-aggregate.ts --shadow run-1/outbox --shadow run-2/outbox ...`. Pass every run of this row and no run of another row or mode. The report's `invalid` list and its per-record names carry the directory, so a record is traceable to its run. A `duplicate records dropped: N` line means a record reached the pool twice; N above 0 means a directory was passed twice or a delete was missed, so check the run directories before trusting the figures.
 3. Record the report and the figures named in section 6.
 
 Result: ______
@@ -88,8 +88,8 @@ Result: ______
 
 ## 5. Group E row (E125): Gemini, no GPU
 
-1. Set the analyzer engine to Gemini. Do the schema probe (4.1) in `json` and then `schema` mode, with `analyzer.gemini.structuredOutput` set accordingly.
-2. `shadow` to the minimum sample (4.2) with `analyzer.gemini.structuredOutput` at its default `json`, then again to the same minimum with it at `schema`. `schema` mode needs its own shadow sample: the go bars are read per mode, never pooled across modes (aggregate each mode's runs on their own).
+1. Set the analyzer engine to Gemini. Do the schema probe (4.1) in `json` and then `schema` mode, with `analyzer.gemini.structuredOutput` set accordingly, applying rule 6 after each (into `probe-json/`, `probe-schema/`).
+2. Delete every `*.shadow.json` from the live outbox, then `shadow` to the minimum sample (4.2) with `analyzer.gemini.structuredOutput` at its default `json`, then, after deleting every `*.shadow.json` again, to the same minimum with it at `schema`. `schema` mode needs its own shadow sample: the go bars are read per mode, never pooled across modes (aggregate each mode's runs on their own).
 3. `compact` on *The Coalfall Commission* and one chapter of an English book, with `analyzer.gemini.structuredOutput` at its default `json` and again at `schema` (4.3).
 4. Record the same figures as the Group B row, plus any `RECITATION` block in either shape and the runner-retry count in `json` mode.
 
