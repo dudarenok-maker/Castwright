@@ -41,6 +41,13 @@ abstract class ListenStatsApi {
 /// clears the rows that were acknowledged. API failures are silently swallowed
 /// so the buffer survives for the next reconnect; because the PUT is idempotent
 /// (server uses max()), re-sending the same absolutes is always safe.
+///
+/// One exception to "clear only what was acknowledged": when the server refuses
+/// a day ([ListenStatsRejected], HTTP 400) and the client can prove that day
+/// impossible (dated before 2020-01-01, or seconds outside 0..86400), the row is
+/// cleared without an acknowledgement, since no later flush could succeed. Any
+/// other rejected day stays buffered for the next flush while the rest of the
+/// group still sends (#5597).
 class ListenStatsFlushService {
   ListenStatsFlushService({
     required this._api,
