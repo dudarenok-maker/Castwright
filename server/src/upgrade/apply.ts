@@ -28,7 +28,7 @@ import { resolveInstallProfile } from '../../tts-sidecar/scripts/accelerator-pro
 // @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
 import { planTorchPreinstall } from '../../tts-sidecar/scripts/install-torch.mjs';
 // @ts-expect-error — standalone install scripts ship no .d.ts; pure helpers are plain JS.
-import { planOrtSwap, applyOrtMarkerDelete, applyOrtMarkerWrite } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { planOrtSwap, ortRepairSteps, applyOrtMarkerDelete, applyOrtMarkerWrite } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 export interface ApplyContext {
   installRoot: string;
@@ -366,10 +366,24 @@ export function createApplySteps(
         releaseDir,
       );
       if (plan.action === 'swap') {
+        let stepIndex = 0;
         try {
-          for (const step of plan.steps) await runFn(venvPython, ['-m', 'pip', ...step], releaseDir);
+          for (const [i, step] of (plan.steps as string[][]).entries()) {
+            stepIndex = i;
+            await runFn(venvPython, ['-m', 'pip', ...step], releaseDir);
+          }
         } catch (err) {
           markerDel(opts.venvDir, plan);
+          // Past the plain uninstall the shared venv may hold no ORT at all and
+          // the OLD release keeps running on it: best-effort reinstall the GPU
+          // wheel, then surface the ORIGINAL failure.
+          for (const fix of ortRepairSteps(plan, stepIndex) as string[][]) {
+            try {
+              await runFn(venvPython, ['-m', 'pip', ...fix], releaseDir);
+            } catch {
+              /* best-effort; the original error is what the caller needs */
+            }
+          }
           throw err;
         }
         // Write LAST, only after every swap step succeeded.

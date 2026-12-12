@@ -26,7 +26,7 @@
  * the very DLLs the sidecar maps). Never spawns anything itself. */
 
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { planOrtSwap, applyOrtMarkerDelete, applyOrtMarkerWrite, ensureOrtMarker, sitePackagesDir, detectOrtOwner, findPlainOrtDistInfos } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { planOrtSwap, ortRepairSteps, applyOrtMarkerDelete, applyOrtMarkerWrite, ensureOrtMarker, sitePackagesDir, detectOrtOwner, findPlainOrtDistInfos } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 export type OrtRestoreOutcome =
   /** The profile wants plain onnxruntime — nothing to swap; any marker of ours is removed. */
@@ -63,13 +63,25 @@ export async function restoreOrtRuntime(deps: OrtRestoreDeps): Promise<OrtRestor
     return 'already-in-place';
   }
   applyOrtMarkerDelete(venvDir, plan);
+  let stepIndex = 0;
   try {
-    for (const step of plan.steps) {
+    for (const [i, step] of (plan.steps as string[][]).entries()) {
+      stepIndex = i;
       log(`[ort-restore] pip ${step.join(' ')}`);
       await runPip(step);
     }
   } catch (err) {
     applyOrtMarkerDelete(venvDir, plan);
+    // Past the plain uninstall the venv may hold no ORT at all - best-effort
+    // reinstall the GPU wheel, then surface the ORIGINAL failure.
+    for (const fix of ortRepairSteps(plan, stepIndex) as string[][]) {
+      try {
+        log(`[ort-restore] repair: pip ${fix.join(' ')}`);
+        await runPip(fix);
+      } catch {
+        /* best-effort; the original error is what the caller needs */
+      }
+    }
     throw err;
   }
   applyOrtMarkerWrite(venvDir, plan);

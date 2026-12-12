@@ -98,6 +98,30 @@ describe('pipInstall ORT marker wiring', () => {
     expect(h.calls).not.toContain('marker:write');
   });
 
+  it('a failing GPU install (first swap step) leaves plain onnxruntime installed: no uninstall, no repair', async () => {
+    const h = harness('nvidia');
+    h.deps.run.mockImplementation(async (_py: string, args: string[]) => {
+      h.calls.push(`pip ${args.join(' ')}`);
+      if (args.includes('--force-reinstall')) throw new Error('boom');
+    });
+    await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('boom');
+    expect(h.calls.filter((c) => c.includes('uninstall'))).toHaveLength(0);
+    expect(h.calls.filter((c) => c.includes('--force-reinstall'))).toHaveLength(1);
+  });
+
+  it('a failure after the plain uninstall reinstalls the GPU wheel (repair) and rethrows the original', async () => {
+    const h = harness('nvidia');
+    let reinstalls = 0;
+    h.deps.run.mockImplementation(async (_py: string, args: string[]) => {
+      h.calls.push(`pip ${args.join(' ')}`);
+      if (args.includes('--force-reinstall') && ++reinstalls === 2) throw new Error('relay failed');
+    });
+    await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('relay failed');
+    const swap = h.calls.filter((c) => c.includes('--force-reinstall') || c.includes('uninstall'));
+    expect(swap.map((c) => (c.includes('uninstall') ? 'U' : 'I'))).toEqual(['I', 'U', 'I', 'I']);
+    expect(h.deps.markerWrite).not.toHaveBeenCalled();
+  });
+
   it('on nvidia installs the overlay torch pins from the CUDA index BEFORE the overlay -r', async () => {
     const h = harness('nvidia');
     await h.steps.pipInstall(h.rel);

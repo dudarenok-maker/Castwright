@@ -275,7 +275,7 @@ describe('resolveRequired (shared by bootstrap-venv + apply.ts)', () => {
 
       // Extract the version constraint from the install step. The format is
       // 'onnxruntime-gpu>=X.Y,<X.Z'. Extract just the version numbers (e.g., "1.26" and "1.27").
-      const installStep = plan.steps[1];
+      const installStep = plan.steps[0];
       expect(installStep[0]).toBe('install');
       const packageSpec = installStep[installStep.length - 1]; // last arg is the package spec
       expect(packageSpec).toMatch(/^onnxruntime-gpu>=[\d.]+,<[\d.]+$/);

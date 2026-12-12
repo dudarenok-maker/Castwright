@@ -335,7 +335,7 @@ describe('CoquiInstallBootstrap', () => {
           spawned.push({ cmd, args: [...args] });
           if (args.includes('--force-reinstall')) {
             // The GPU wheel landing, as the real pip step would.
-            mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'));
+            mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true });
             writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Version: 1.26.0\n');
           }
           return makeFakeChild(0) as never;
@@ -347,13 +347,14 @@ describe('CoquiInstallBootstrap', () => {
       const venvPython = process.platform === 'win32' ? join('Scripts', 'python.exe') : join('bin', 'python');
       expect(spawned[0].cmd).toBe('node');
       expect(spawned[0].args[0]).toMatch(/install-coqui\.mjs$/);
-      expect(spawned.slice(1).map((s) => s.cmd.endsWith(venvPython))).toEqual([true, true, true]);
+      expect(spawned.slice(1).map((s) => s.cmd.endsWith(venvPython))).toEqual([true, true, true, true]);
       expect(spawned.slice(1).map((s) => s.args.slice(0, 3))).toEqual([
+        ['-m', 'pip', 'install'],
         ['-m', 'pip', 'uninstall'],
         ['-m', 'pip', 'install'],
         ['-m', 'pip', 'install'],
       ]);
-      expect(spawned[2].args).toContain('--force-reinstall');
+      expect(spawned[1].args).toContain('--force-reinstall');
       expect(existsSync(join(sp, 'onnxruntime-1.26.0.dist-info', 'INSTALLER'))).toBe(true); // marker written last
     });
 

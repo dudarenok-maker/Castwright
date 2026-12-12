@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { planOrtSwap, extraRuntimeSteps } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { planOrtSwap, extraRuntimeSteps, ortRepairSteps } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 describe('planOrtSwap', () => {
   // The overlay ALWAYS installs plain `onnxruntime` (kokoro-onnx's core dep). The
@@ -43,7 +43,8 @@ describe('planOrtSwap', () => {
     // Linux-only entry in its DLL list there), so pinning it here bought
     // nothing on this platform.
     expect(plan.steps).toEqual([
-      ['uninstall', '-y', 'onnxruntime', 'onnxruntime-gpu'],
+      ['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.26,<1.27'],
+      ['uninstall', '-y', 'onnxruntime'],
       ['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.26,<1.27'],
       [
         'install',
@@ -107,5 +108,36 @@ describe('planOrtSwap marker action', () => {
 
   it('the skip variant carries NO ortPackage — a write there would glob undefined', () => {
     expect(planOrtSwap('cpu', 'win32').ortPackage).toBeUndefined();
+  });
+});
+
+describe('planOrtSwap install-before-uninstall (#5771)', () => {
+  const plan = planOrtSwap('nvidia', 'win32');
+
+  it('lays the GPU wheel BEFORE it uninstalls plain onnxruntime, then lays it again', () => {
+    const kinds = plan.steps.map((s: string[]) => s[0]);
+    expect(kinds.slice(0, 3)).toEqual(['install', 'uninstall', 'install']);
+    expect(plan.steps[1]).toEqual(['uninstall', '-y', 'onnxruntime']);
+    expect(plan.steps[0]).toEqual(plan.steps[2]);
+    expect(plan.destructiveFrom).toBe(1);
+  });
+
+  it('no step before the plain uninstall removes anything', () => {
+    for (const s of plan.steps.slice(0, plan.destructiveFrom)) expect(s[0]).not.toBe('uninstall');
+  });
+
+  it('ortRepairSteps: nothing to repair when the failure precedes the uninstall', () => {
+    expect(ortRepairSteps(plan, 0)).toEqual([]);
+  });
+
+  it('ortRepairSteps: reinstalls the GPU wheel when the failure is at/after the uninstall', () => {
+    const fix = [['install', '--force-reinstall', '--no-deps', 'onnxruntime-gpu>=1.26,<1.27']];
+    expect(ortRepairSteps(plan, 1)).toEqual(fix);
+    expect(ortRepairSteps(plan, 2)).toEqual(fix);
+    expect(ortRepairSteps(plan, 3)).toEqual(fix);
+  });
+
+  it('ortRepairSteps: a skip plan never repairs', () => {
+    expect(ortRepairSteps(planOrtSwap('cpu', 'win32'), 5)).toEqual([]);
   });
 });
