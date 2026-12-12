@@ -48,6 +48,7 @@ import { ollamaModelDigest } from './ollama-digest.js';
 import { resolveCapacity, type EngineCapacity } from './capacity.js';
 import { resolveStage1ChunkCharBudget } from './stage1-chunk.js';
 import { resolveStage2ChunkCharBudget } from './stage2-chunk.js';
+import { outputAwareBodyCharCap } from './token-budget.js';
 import { chapterChunkBudget, OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS } from './chapter-chunker.js';
 
 export type { StageChunkInfo, StageCall, Analyzer } from './types.js';
@@ -242,18 +243,27 @@ export type FallbackInputGuard = (pass: FallbackPass, prompt: string, body?: str
 /* Callers that split on AnalyzerTruncatedError (stage1-chunk.ts, stage2-chunk.ts, script-review.ts). */
 const SPLITTING_PASSES: ReadonlySet<FallbackPass> = new Set(['stage1', 'stage2', 'script-review']);
 
+/* #5625 — an output-heavy pass's answer runs to about 3x its body's tokens, which the chunker budget does
+   not leave room for on a small window: a context-family target below 32,768 tokens is capped further. */
+function withOutputReserve(capacity: EngineCapacity, budget: number): number {
+  if (capacity.family !== 'context') return budget;
+  return Math.min(budget, outputAwareBodyCharCap(capacity.contextTokens) ?? Number.MAX_SAFE_INTEGER);
+}
+
 /* The budget the pass's chunker computes on this capacity: fraction × context at 2 chars/token, bounded
    by the pass's chunk ceiling and 3c.9's per-request cap (context family), or the body the per-request
-   token cap leaves (request-cap family). A pass with no chunker uses the stage it resembles. */
+   token cap leaves (request-cap family). A pass with no chunker uses the stage it resembles. The
+   output-heavy passes (stage2, escalation, script-review, emotion, stage3) also reserve output room on a
+   small context-family target (#5625); stage 1's nominal output is a small roster, so it does not. */
 function passBudgetChars(pass: FallbackPass, capacity: EngineCapacity, body: string): number {
   switch (pass) {
     case 'stage2':
     case 'escalation':
-      return resolveStage2ChunkCharBudget(capacity, body);
+      return withOutputReserve(capacity, resolveStage2ChunkCharBudget(capacity, body));
     case 'script-review':
     case 'emotion':
     case 'stage3':
-      return chapterChunkBudget(capacity, 0, body, OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS);
+      return withOutputReserve(capacity, chapterChunkBudget(capacity, 0, body, OUTPUT_HEAVY_CLOUD_RESERVED_TOKENS));
     case 'stage1':
     case 'stage1-book':
     case 'non-story':
@@ -262,7 +272,7 @@ function passBudgetChars(pass: FallbackPass, capacity: EngineCapacity, body: str
 }
 
 /* #3084 P30 — a chunk sized for the primary may be too big for the target. Measure it the way the
-   chunker does, against that pass's budget on the target, and refuse it before the target runs: a body
+   chunker does (plus the output reserve on a small target, #5625), against that pass's budget on the target, and refuse it before the target runs: a body
    within that budget leaves the target room for the instructions and the answer. A splitting pass gets
    a TargetInputOverBudgetError (a truncation its runner splits, and turns back into the refusal when it
    cannot split further); any other pass gets the AnalyzerTargetInputTooLargeError naming the target and
