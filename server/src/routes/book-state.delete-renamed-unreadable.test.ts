@@ -3,12 +3,41 @@
    rows) must be found from the folder's own export manifests and forgotten too, unless a readable twin
    still carries X. */
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+
+/* `rehydrateBook` already evicts a row whose manifest is gone (#5618), so a read through GET /exports cannot
+   tell whether DELETE called `forgetBookExports` itself. Spy on the call instead (the real function still runs). */
+const forgetSpy = vi.hoisted(() => vi.fn());
+vi.mock('./export.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./export.js')>();
+  return {
+    ...actual,
+    forgetBookExports: (id: string) => {
+      forgetSpy(id);
+      actual.forgetBookExports(id);
+    },
+  };
+});
+
+/* `peekBook` throws for a duplicate-id or unreadable verdict; a corrupt state.json is skipped by the scan
+   rather than thrown, so the fail-closed case is forced with a one-shot rejection (the real walk otherwise). */
+const peekFailure = vi.hoisted(() => ({ next: null as Error | null }));
+vi.mock('../workspace/book-op-lock.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/book-op-lock.js')>();
+  return {
+    ...actual,
+    peekBook: (...args: Parameters<typeof actual.peekBook>) => {
+      const err = peekFailure.next;
+      peekFailure.next = null;
+      return err ? Promise.reject(err) : actual.peekBook(...args);
+    },
+  };
+});
 
 const AUTHOR = 'Rename Gate Author';
 const SERIES = 'Standalones';
@@ -116,6 +145,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   resetJobs();
+  forgetSpy.mockClear();
   for (const id of [X, Y, Z]) await gateForget(id);
   rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true });
 });
@@ -158,6 +188,7 @@ describe('deleting a renamed book from its unreadable row (#5695)', () => {
     expect(del.status).toBe(204);
     expect(existsSync(dir)).toBe(false);
     expect(isRepaired(X)).toBe(true);
+    expect(forgetSpy).not.toHaveBeenCalledWith(X);
     const exportsRes = await request(app).get(`/api/books/${X}/exports`);
     expect(exportsRes.status).toBe(200);
   });
@@ -202,10 +233,24 @@ describe('deleting a renamed book from its unreadable row (#5695)', () => {
 
     const del = await request(app).delete(`/api/books/${Y}`);
     expect(del.status).toBe(204);
+    expect(forgetSpy).toHaveBeenCalledWith(X);
 
     writeState(dirOf(ORIGINAL), X, ORIGINAL, 'mns_5695_reborn');
     const after = await request(app).get(`/api/books/${X}/exports`);
     expect(after.status).toBe(200);
     expect(after.body).toEqual([]);
+  });
+
+  it('keeps the gate and the export rows when peekBook cannot settle the id (fail closed)', async () => {
+    const dir = scaffoldRenamed();
+    await registerRepaired(X, null);
+    breakState(dir);
+    peekFailure.next = new Error('duplicate or unreadable verdict');
+
+    const del = await request(app).delete(`/api/books/${Y}`);
+    expect(del.status).toBe(204);
+    expect(existsSync(dir)).toBe(false);
+    expect(isRepaired(X)).toBe(true);
+    expect(forgetSpy).not.toHaveBeenCalledWith(X);
   });
 });
