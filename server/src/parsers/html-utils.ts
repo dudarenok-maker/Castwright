@@ -99,7 +99,8 @@ const SPACER_HEAD_RE = new RegExp(
   'giu',
 );
 /* The rest of the pattern for one tag name, lowercased (the `i` flag folds the other
-   spellings, so 1,888 of them cost one regex and one scan, not 1,888): the
+   spellings, so the 1,888 spellings cost 14 keys, not 1,888: one per block-tag name, plus
+   one because `ſ` is already lowercase and keys its own): the
    backreference `\1` and a literal copy of the name fold case the same way. */
 const spacerTailRes = new Map<string, RegExp>();
 function spacerTailRe(name: string): RegExp {

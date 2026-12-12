@@ -573,7 +573,8 @@ export function htmlBodyOnly(html: string): string {
       if (close) body = html.slice(gt + 1, close.index);
     }
   }
-  // Replace-until-stable: a single pass can leave a reconstructed script/style tag.
+  // Replace-until-stable: a single pass can leave a reconstructed script/style tag. Still one
+  // pass per nesting level of a reconstructed tag, so quadratic on a deeply nested one (#5735).
   let prev: string;
   do {
     prev = body;
