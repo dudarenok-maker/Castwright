@@ -3514,7 +3514,7 @@ describe('the restructure settles its slugs first, with the presence test as an 
     expect(refused.body.error).not.toContain("this chapter's");
   });
 
-  it('(c4) a chapter file locked against reads fails the merge whole, up front, with nothing half-done (#5621)', async () => {
+  it('(c7) a chapter file locked against reads fails the merge whole, up front, with nothing half-done (#5621)', async () => {
     /* As on the box: chapter 3 is held, and the merge of [1, 2] renumbers it, so it is in the plan. */
     seedAudio('03-chapter-three');
     stripStamps();
