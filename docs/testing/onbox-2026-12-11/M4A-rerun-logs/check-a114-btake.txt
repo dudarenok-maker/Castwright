@@ -1,0 +1,27 @@
+== A114 B take (UI re-record Tam, CH03) 08:14:35 03-chapter-one-the-knock
+   29405 03-chapter-one-the-knock.embeddings.json
+   192 03-chapter-one-the-knock.lufs.json
+   3063574 03-chapter-one-the-knock.m4a
+   5743 03-chapter-one-the-knock.peaks.json
+   29405 03-chapter-one-the-knock.previous.embeddings.json
+   192 03-chapter-one-the-knock.previous.lufs.json
+   3040615 03-chapter-one-the-knock.previous.m4a
+   5768 03-chapter-one-the-knock.previous.peaks.json
+   47 03-chapter-one-the-knock.previous.render-integrity-attempted.json
+   3207 03-chapter-one-the-knock.previous.render-integrity.json
+   26773 03-chapter-one-the-knock.previous.segments.json
+   3207 03-chapter-one-the-knock.render-integrity.json
+   26798 03-chapter-one-the-knock.segments.json
+   108522 04-chapter-two-the-pour.embeddings.json
+   192 04-chapter-two-the-pour.lufs.json
+   10895816 04-chapter-two-the-pour.m4a
+   5744 04-chapter-two-the-pour.peaks.json
+   47 04-chapter-two-the-pour.render-integrity-attempted.json
+   143980 04-chapter-two-the-pour.segments.json
+   11574 render-integrity.centroids.json
+  md5 82cb19f1596819269774d3ba432873ef  bytes 3063574
+  ffprobe duration 219.642667
+  file-decode 'ffmpeg -v error -i <f> -f null -' lines=0 first=''
+  pipe-decode pcm_bytes=10541056 sec=219.605
+  segments.json durationSec 219.56266666666667 n 42 zeroLen 0 monotonic true first 1.5-4.06 last 206.44-219.48 takeId ganmrvi264dqivfw
+previous: md5 f7a639ffa17e1a2ac4073cd5ef989000 dur 219.542667

@@ -1,0 +1,49 @@
+0 %, 0 MiB
+[1;31m2026-12-10 06:46:33.4621452 [E:onnxruntime:Default, provider_bridge_ort.cc:2369 onnxruntime::TryGetProviderInfo_CUDA] E:\_work\1\s\onnxruntime\core\session\provider_bridge_ort.cc:1962 onnxruntime::ProviderLibrary::Get [ONNXRuntimeError] : 1 : FAIL : Error loading "C:\Claude\Projects\Audiobook-Generator\server\tts-sidecar\.venv\Lib\site-packages\onnxruntime\capi\onnxruntime_providers_cuda.dll" which depends on "cudnn64_9.dll" which is missing. (Error 126: "The specified module could not be found.")
+[m
+[0;93m2026-12-10 06:46:33.4627338 [W:onnxruntime:Default, onnxruntime_pybind_state.cc:1094 onnxruntime::python::CreateExecutionProviderFactoryInstance] Failed to create CUDAExecutionProvider. Require cuDNN 9.* and CUDA 12.*, and the latest MSVC runtime. Please install all dependencies as mentioned in the GPU requirements page (https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html#requirements), make sure they're in the PATH, and that your GPU is supported.[m
+[0;93m2026-12-10 06:46:55.0342738 [W:onnxruntime:, transformer_memcpy.cc:111 onnxruntime::MemcpyTransformer::ApplyImpl] 17 Memcpy nodes are added to the graph main_graph for CUDAExecutionProvider. It might have negative impact on performance (including unable to run CUDA graph). Set session_options.log_severity_level=1 to see the detail logs before this message.[m
+[0;93m2026-12-10 06:46:55.4707766 [W:onnxruntime:Default, scatter_nd.h:50 onnxruntime::cuda::ScatterNDWithAtomicReduction::ScatterNDWithAtomicReduction] ScatterND with reduction=='none' only guarantees to be correct if indices are not duplicated.[m
+ssssss.s
+=========================== short test summary info ===========================
+SKIPPED [1] tests\golden\test_cross_engine_sanity.py:102: Set GOLDEN_COQUI=1 to run the Coqui XTTS sanity check (lazy-loads weights).
+SKIPPED [1] tests\golden\test_cross_engine_sanity.py:116: Set GOLDEN_COQUI=1 to run the Coqui XTTS sanity check (lazy-loads weights).
+SKIPPED [1] tests\golden\test_cross_engine_sanity.py:130: Set GOLDEN_QWEN_VOICE=<voiceId> (an already-designed voice under voices/qwen/) to run the Qwen sanity check.
+SKIPPED [1] tests\golden\test_cross_engine_sanity.py:162: Set GOLDEN_XTTS_CLONE=<voiceUuid> (an already-cloned voice under voices/xtts/) to run the XTTS clone sanity check.
+SKIPPED [1] tests\golden\test_cross_engine_sanity.py:196: Set GOLDEN_XTTS_DESIGNED=<voiceUuid> (a voice cloned from a designed voice's synthetic calibration clip, under voices/xtts/) to run the XTTS designed-voice sanity check.
+SKIPPED [1] tests\golden\test_golden_regression.py:282: GOLDEN_BLESS set — recorded kokoro-baseline.json (not asserting this run).
+SKIPPED [1] tests\golden\test_golden_regression.py:365: GOLDEN_BLESS set — content is (re)recorded by the lengths test's bless step.
+'sox' is not recognized as an internal or external command,
+operable program or batch file.
+
+
+********
+Warning: flash-attn is not installed. Will only run the manual PyTorch version. Please install flash-attn for faster inference.
+********
+ 
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]
+Fetching 4 files: 100%|██████████| 4/4 [00:00<00:00, 629.37it/s]
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+
+Fetching 4 files:   0%|          | 0/4 [00:00<?, ?it/s]
+Fetching 4 files: 100%|██████████| 4/4 [00:00<?, ?it/s]
+Setting `pad_token_id` to `eos_token_id`:2150 for open-end generation.
+F
+================================== FAILURES ===================================
+__________________________ test_live_instruct_golden __________________________
+tests\golden\test_instruct_golden.py:554: in test_live_instruct_golden
+    _bless(measured)
+tests\golden\test_instruct_golden.py:418: in _bless
+    raise AssertionError(guard_reason)
+E   AssertionError: refusing to bless: loudness_dbfs would move beyond epsilon 0.4 (excited: 3.4300, angry: 3.0600, neutral: 1.5800, whisper: 1.4400, sad: 0.6400) -- was {'whisper': -31.17, 'neutral': -21.16, 'excited': -20.96, 'angry': -17.3, 'sad': -25.81}, now {'whisper': -29.73, 'neutral': -19.58, 'excited': -17.53, 'angry': -14.24, 'sad': -25.17} -- set GOLDEN_REBLESS_MEASUREMENTS=1 to confirm this is intentional
+------------------------------ Captured log call ------------------------------
+WARNING  sox:__init__.py:10 SoX could not be found!
+
+    If you do not have SoX, proceed here:
+     - - - http://sox.sourceforge.net/ - - -
+
+    If you do (or think that you should) have SoX, double-check your
+    path variables.
+EXIT=1 elapsed=00:01:56.7331900
+
+[exited with code 1]

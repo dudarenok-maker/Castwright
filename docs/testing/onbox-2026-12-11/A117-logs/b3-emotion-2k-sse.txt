@@ -1,0 +1,10 @@
+:ok
+
+data: {"kind":"phase","phaseId":0,"progress":0,"label":"Detecting emotions","chapterId":1,"chapterIndex":1,"totalChapters":1}
+
+data: {"kind":"chapter-failed","chapterId":1,"message":"prompt is larger than the fallback target Ollama (qwen3.5:9b) can take (context 2048 tokens)"}
+
+data: {"kind":"phase","phaseId":0,"progress":1,"label":"Done"}
+
+data: {"kind":"result","done":true,"annotatedChapters":0,"totalAnnotations":0}
+

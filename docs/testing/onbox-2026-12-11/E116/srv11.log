@@ -1,0 +1,85 @@
+
+> castwright@1.16.0 dev:server
+> npm --prefix server run dev
+
+
+> castwright-server@1.16.0 dev
+> node ../scripts/dev-server.mjs
+
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+2026-12-11 08:38:31.367 [server] diagnostic report on a fatal error -> C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\logs\node-reports
+2026-12-11 08:38:31.962 [repaired-book-gate] could not read the persisted gate; it will not be overwritten Error: EPERM: operation not permitted, open 'C:\Claude\Projects\castwright-workspace-dupbook\.repaired-book-gate.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async readGateFile (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\repaired-book-gate.ts:200:14)
+    at async ingestGateFile (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\repaired-book-gate.ts:220:16)
+    at async loadRepairedBookGate (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\repaired-book-gate.ts:214:3)
+    at async bootRepairDuplicateBookIds (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\index.ts:248:5)
+    at async main (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\index.ts:651:3)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\index.ts:808:3) {
+  errno: -4048,
+  code: 'EPERM',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-dupbook\\.repaired-book-gate.json'
+}
+2026-12-11 08:38:32.010 [duplicate-bookid] "derek-landy__skulduggery-pleasant__throwaway-beta" was carried by both C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\Throwaway Beta and C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\Throwaway Beta copy; C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\Throwaway Beta keeps it (ranked first), C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\Throwaway Beta copy is now "derek-landy__skulduggery-pleasant__throwaway-beta-copy"
+2026-12-11 08:38:32.011 [repaired-book-gate] could not read the persisted gate; it will not be overwritten Error: EPERM: operation not permitted, open 'C:\Claude\Projects\castwright-workspace-dupbook\.repaired-book-gate.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async readGateFile (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\repaired-book-gate.ts:200:14)
+    at async ingestGateFile (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\repaired-book-gate.ts:220:16)
+    at async write (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\repaired-book-gate.ts:148:7)
+    at async withBookOp.hintDir (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\duplicate-bookid-sweep.ts:401:13)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\book-op-lock.ts:487:18)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async curated (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\book-op-lock.ts:448:12)
+    at async repairDuplicateBookIds (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\duplicate-bookid-sweep.ts:362:24)
+    at async bootRepairDuplicateBookIds (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\index.ts:249:22)
+    at async main (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\index.ts:651:3)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\index.ts:808:3) {
+  errno: -4048,
+  code: 'EPERM',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-dupbook\\.repaired-book-gate.json'
+}
+2026-12-11 08:38:32.014 [repaired-book-gate] the persisted gate is unreadable; not overwriting it (gate holds for this process)
+2026-12-11 08:38:32.044 [duplicate-bookid] "derek-landy__skulduggery-pleasant__throwaway-gamma" was carried by both C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\Throwaway Gamma and C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\Throwaway Gamma copy; C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\Throwaway Gamma keeps it (ranked first), C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\Throwaway Gamma copy is now "derek-landy__skulduggery-pleasant__throwaway-gamma-copy"
+2026-12-11 08:38:32.044 [repaired-book-gate] could not read the persisted gate; it will not be overwritten Error: EPERM: operation not permitted, open 'C:\Claude\Projects\castwright-workspace-dupbook\.repaired-book-gate.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async readGateFile (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\repaired-book-gate.ts:200:14)
+    at async ingestGateFile (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\repaired-book-gate.ts:220:16)
+    at async write (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\repaired-book-gate.ts:148:7)
+    at async withBookOp.hintDir (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\duplicate-bookid-sweep.ts:401:13)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\book-op-lock.ts:487:18)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async curated (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\book-op-lock.ts:448:12)
+    at async repairDuplicateBookIds (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\duplicate-bookid-sweep.ts:362:24)
+    at async bootRepairDuplicateBookIds (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\index.ts:249:22)
+    at async main (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\index.ts:651:3)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\index.ts:808:3) {
+  errno: -4048,
+  code: 'EPERM',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-dupbook\\.repaired-book-gate.json'
+}
+2026-12-11 08:38:32.045 [repaired-book-gate] the persisted gate is unreadable; not overwriting it (gate holds for this process)
+2026-12-11 08:38:32.049 [duplicate-bookid] gave 2 book(s) a fresh id on startup (see the lines above).
+2026-12-11 08:38:32.060 [server] listening on http://localhost:8140
+2026-12-11 08:38:32.060 [server] workspace root: C:\Claude\Projects\castwright-workspace-dupbook
+2026-12-11 08:38:32.067 [server] LAN URL: http://192.168.86.55:8140
+2026-12-11 08:38:32.067 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-11 08:38:32.067 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-11 08:38:32.086 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)
+2026-12-11 08:38:50.881 [repaired-book-gate] could not read the persisted gate; it will not be overwritten Error: EPERM: operation not permitted, open 'C:\Claude\Projects\castwright-workspace-dupbook\.repaired-book-gate.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async readGateFile (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\repaired-book-gate.ts:200:14)
+    at async ingestGateFile (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\repaired-book-gate.ts:220:16)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\repaired-book-gate.ts:356:7)
+    at async repairedBookGate (C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\server\src\workspace\repaired-book-gate.ts:342:3) {
+  errno: -4048,
+  code: 'EPERM',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-dupbook\\.repaired-book-gate.json'
+}

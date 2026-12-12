@@ -1,0 +1,26 @@
+:ok
+
+data: {"kind":"phase","phaseId":0,"progress":0,"label":"Detecting emotions","chapterId":1,"chapterIndex":1,"totalChapters":1}
+
+data: {"kind":"heartbeat","phaseId":0,"chapterIndex":1,"receivedBytes":1,"elapsedMs":0,"sinceLastChunkMs":0}
+
+:ka
+
+data: {"kind":"annotation","chapterId":1,"annotations":[{"sentenceId":23,"emotion":"excited"},{"sentenceId":124,"emotion":"excited"},{"sentenceId":205,"emotion":"excited"}]}
+
+data: {"kind":"heartbeat","phaseId":0,"chapterIndex":1,"receivedBytes":1,"charsPerSec":1000,"elapsedMs":1,"sinceLastChunkMs":1}
+
+data: {"kind":"heartbeat","phaseId":0,"chapterIndex":1,"receivedBytes":557,"charsPerSec":278,"elapsedMs":2002,"sinceLastChunkMs":27}
+
+data: {"kind":"heartbeat","phaseId":0,"chapterIndex":1,"receivedBytes":1107,"charsPerSec":276,"elapsedMs":4006,"sinceLastChunkMs":9}
+
+data: {"kind":"heartbeat","phaseId":0,"chapterIndex":1,"receivedBytes":1680,"charsPerSec":279,"elapsedMs":6014,"sinceLastChunkMs":9}
+
+data: {"kind":"heartbeat","phaseId":0,"chapterIndex":1,"receivedBytes":2250,"charsPerSec":280,"elapsedMs":8022,"sinceLastChunkMs":9}
+
+data: {"kind":"annotation","chapterId":1,"annotations":[{"sentenceId":396,"emotion":"neutral"},{"sentenceId":397,"emotion":"neutral"},{"sentenceId":399,"emotion":"neutral"},{"sentenceId":402,"emotion":"neutral"},{"sentenceId":404,"emotion":"sad"},{"sentenceId":405,"emotion":"neutral"},{"sentenceId":406,"emotion":"neutral"},{"sentenceId":407,"emotion":"neutral"},{"sentenceId":409,"emotion":"neutral"},{"sentenceId":411,"emotion":"neutral"},{"sentenceId":413,"emotion":"neutral"},{"sentenceId":415,"emotion":"neutral"},{"sentenceId":417,"emotion":"neutral"},{"sentenceId":418,"emotion":"neutral"},{"sentenceId":420,"emotion":"sad"},{"sentenceId":421,"emotion":"sad"},{"sentenceId":423,"emotion":"neutral"},{"sentenceId":425,"emotion":"neutral"},{"sentenceId":432,"emotion":"neutral"},{"sentenceId":434,"emotion":"neutral"},{"sentenceId":435,"emotion":"excited"},{"sentenceId":437,"emotion":"angry"},{"sentenceId":439,"emotion":"neutral"},{"sentenceId":447,"emotion":"neutral"},{"sentenceId":450,"emotion":"neutral"},{"sentenceId":452,"emotion":"neutral"},{"sentenceId":453,"emotion":"neutral"},{"sentenceId":454,"emotion":"neutral"},{"sentenceId":456,"emotion":"neutral"},{"sentenceId":458,"emotion":"neutral"},{"sentenceId":460,"emotion":"neutral"},{"sentenceId":461,"emotion":"sad"},{"sentenceId":463,"emotion":"neutral"},{"sentenceId":465,"emotion":"neutral"},{"sentenceId":467,"emotion":"neutral"},{"sentenceId":473,"emotion":"angry"},{"sentenceId":475,"emotion":"neutral"},{"sentenceId":477,"emotion":"neutral"},{"sentenceId":478,"emotion":"neutral"},{"sentenceId":480,"emotion":"neutral"},{"sentenceId":481,"emotion":"neutral"},{"sentenceId":482,"emotion":"neutral"},{"sentenceId":483,"emotion":"neutral"},{"sentenceId":485,"emotion":"neutral"},{"sentenceId":486,"emotion":"neutral"},{"sentenceId":488,"emotion":"sad"},{"sentenceId":490,"emotion":"sad"}]}
+
+data: {"kind":"phase","phaseId":0,"progress":1,"label":"Done"}
+
+data: {"kind":"result","done":true,"annotatedChapters":1,"totalAnnotations":50}
+
