@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="227" data-publish-id="99a5204aa014"></div>
+  <div hidden data-published-as="228" data-publish-id="76ebedd53290"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -196,7 +196,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">54</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">55</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">7</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -209,7 +209,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->34<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->35<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->5<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->2<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -225,7 +225,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">34 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">35 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -836,6 +836,21 @@
         </ul>
         <p><strong>Setup:</strong> The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled, a real rendered book with review on and at least two characters. Scoring only scores chapters rendered with speaker QA on, and a pass that needs 8 audition centroids ran 18+ min on the 16 GB card with exclude refused <code>book_busy</code> the whole time.</p>
         <p><strong>Criteria:</strong> Plan 295, &quot;Phase 4 on-box acceptance&quot;. Clears when each bullet is recorded with the listing, timings or log lines it produced. Issue <a href="https://github.com/dudarenok-maker/Castwright/issues/4324">#4324</a>.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A143</span><span class="iname">Qwen 0.6B batch VRAM on a German chapter vs an English one is measured, so the 8 GB-card recycle has a named cause</span><span class="risk">single 8 GB card (the 4070 laptop with its display attached), real Qwen sidecar with the 0.6B installed, a German and an English book</span><span class="chev">&#8250;</span></summary>
+      <div class="body">
+        <p>On the single 8 GB RTX 4070 box, a German chapter of about 80 lines at Standard (Qwen 0.6B) drove torch reserved VRAM to 8892 MB and 8437 MB against an 8414 MB limit (exit 43), while the English book at Standard held near 6 GB (seen during an attempt at row A132, written up on <a href="https://github.com/dudarenok-maker/Castwright/pull/5540">PR #5540</a>&#39;s branch). Those runs were not clean: two overlapped another render, and none logged VRAM per batch. The automated tests cannot show what a real model does with real VRAM, so the cause is still unknown.</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>Clean German repro, QA off.</strong> Freshly recycled sidecar, no other render or mint, <code>qa.asr.enabled</code> and <code>qa.speaker.enabled</code> off, Standard (0.6B), the roughly 80-line chapter of the German book (<em>Der Auftrag von Coalfall</em>, a copy in a scratch workspace). Record every <code>qwen batch synth:</code> line (and any <code>qwen batch synth failed:</code> line, which a batch whose forward raised writes instead, with an <code>error=</code> token and no <code>audio_ms</code>/<code>rtf</code>) in <code>logs/tts.err.log</code> (stderr; <code>logs/tts.log</code> holds only access lines): <code>items</code>, <code>text_len</code>, <code>max_text_len</code>, <code>langs</code>, <code>vram_alloc_mb</code>, <code>vram_reserved_mb</code> (both read <code>before-&gt;after</code>), plus the watchdog&#39;s <code>sidecar memory: ... vram_reserved=... (peak ...)</code> lines. Say whether reserved crosses the 8414 MB limit.</li>
+          <li><strong>Same chapter, QA on.</strong> Repeat with per-sentence ASR QA on (note <code>qa.asr.device</code>, default <code>cpu</code>) and, separately, with the speaker check on. Record the change in peak reserved against the QA-off run.</li>
+          <li><strong>English control.</strong> The comparable chapter of the English book, same settings as the QA-off run: peak reserved, largest <code>max_text_len</code>, batch sizes.</li>
+          <li><strong>Read the cause off the lines.</strong> State which pattern they show: (a) reserved climbs with a wide or long-text batch (take the batch with the largest <code>vram_reserved_mb</code> jump and look at its <code>items</code> x <code>max_text_len</code>); (b) one batch has <code>gen_ms</code> / <code>audio_ms</code> far above its neighbours (a runaway decode); (c) reserved climbs steadily across similar-sized batches with <code>vram_alloc_mb</code> flat (allocator fragmentation, which <code>empty_cache</code> cannot compact on Windows: see the <code>_cuda_vram_mb</code> docstring in <code>server/tts-sidecar/main.py</code>); or (d) none of these, and the climb came from something else resident (check <code>GET /health</code>: <code>qwen_loaded</code>, <code>qwen_base17_loaded</code>, <code>model_loaded</code> for Coqui, <code>asr_loaded</code>, <code>spk_loaded</code>). The pattern named here is what the owner decides the fix from.</li>
+        </ul>
+        <p><strong>Proven so far:</strong> Nothing on the box. The pytest in <code>server/tts-sidecar/tests/test_batch_synthesis.py</code> proves the log fields&#39; format with fakes.</p>
+        <p class="src">The single 8 GB GPU box with the real Qwen sidecar (0.6B Base installed), the German book and the English book as copies in a scratch workspace (never the owner&#39;s workspace), a freshly started sidecar. &#183; <a href="https://github.com/dudarenok-maker/Castwright/issues/5578">#5578</a> &#183; criteria: this row, clears when each bullet is recorded with the log lines it produced and the last bullet names the pattern</p>
       </div>
     </details>
 

@@ -9486,17 +9486,30 @@ class QwenEngine(Engine):
                             "Qwen 1.7B-Base model was unloaded before this batch "
                             "render started — reload it and retry."
                         )
-                    with _codec_compiled_for_batch(base17):
-                        if live_instruct:
-                            # P-C1: EVERY item runs the raw instruct bypass in ONE
-                            # batched forward — heterogeneous per-item instruct_ids.
-                            wavs, sr = self._icl_instruct_synth_batch(
-                                prompt_lists, texts, instructs, langs
-                            )
-                        else:
-                            wavs, sr = base17.generate_voice_clone(
-                                text=texts, language=langs, voice_clone_prompt=prompts
-                            )
+                    # #5578 — "before" is read here, inside the lock and past the
+                    # lazy model load / prompt derivation, so the climb is the
+                    # forward's own, not the weights'.
+                    _vram_before = _cuda_vram_mb()
+                    try:
+                        with _codec_compiled_for_batch(base17):
+                            if live_instruct:
+                                # P-C1: EVERY item runs the raw instruct bypass in ONE
+                                # batched forward — heterogeneous per-item instruct_ids.
+                                wavs, sr = self._icl_instruct_synth_batch(
+                                    prompt_lists, texts, instructs, langs
+                                )
+                            else:
+                                wavs, sr = base17.generate_voice_clone(
+                                    text=texts, language=langs, voice_clone_prompt=prompts
+                                )
+                    except Exception as e:
+                        _log_batch_synth_failed(
+                            model, items, texts, langs, load_ms, gen_start, _vram_before, e
+                        )
+                        raise
+                    # "after" is read here, still inside the lock, so a batch
+                    # waiting on it cannot land its forward in this one's window.
+                    _vram_after = _cuda_vram_mb()
                 gen_ms = (time.perf_counter() - gen_start) * 1000.0
         else:
             # ── 0.6B-Base batch path (default) ───────────────────────────────
@@ -9568,10 +9581,20 @@ class QwenEngine(Engine):
                         "Qwen Base model was unloaded before this batch render "
                         "started — reload it and retry."
                     )
-                with _codec_compiled_for_batch(base):
-                    wavs, sr = base.generate_voice_clone(
-                        text=texts, language=langs, voice_clone_prompt=prompts
+                # #5578 — read inside the lock, past the lazy load (see 1.7B).
+                _vram_before = _cuda_vram_mb()
+                try:
+                    with _codec_compiled_for_batch(base):
+                        wavs, sr = base.generate_voice_clone(
+                            text=texts, language=langs, voice_clone_prompt=prompts
+                        )
+                except Exception as e:
+                    _log_batch_synth_failed(
+                        model, items, texts, langs, load_ms, gen_start, _vram_before, e
                     )
+                    raise
+                # Read inside the lock, right after the forward (see 1.7B).
+                _vram_after = _cuda_vram_mb()
             gen_ms = (time.perf_counter() - gen_start) * 1000.0
         # Hard invariant: one wav per input item, in order. A mismatch means a
         # library API drift — fail loudly rather than silently misalign audio
@@ -9592,11 +9615,16 @@ class QwenEngine(Engine):
         # `batch synth` vs `synth` distinguishes them.
         audio_ms = sum(_audio_duration_ms(w, int(sr)) for w in wavs)
         n_voices = len({item.get("voice") for item in items})
+        # The trailing tokens are the #5578 VRAM-climb evidence; append only.
         log.info(
             "qwen batch synth: model=%s items=%d voices=%d text_len=%d load_ms=%.1f "
-            "gen_ms=%.0f audio_ms=%.0f rtf=%.2f",
+            "gen_ms=%.0f audio_ms=%.0f rtf=%.2f "
+            "max_text_len=%d langs=%s vram_alloc_mb=%s vram_reserved_mb=%s",
             model, len(items), n_voices, sum(len(t) for t in texts), load_ms,
             gen_ms, audio_ms, (gen_ms / audio_ms if audio_ms > 0 else 0.0),
+            max(len(t) for t in texts), ",".join(sorted(set(langs))) or "-",
+            _fmt_vram_delta(_vram_before[0], _vram_after[0]),
+            _fmt_vram_delta(_vram_before[1], _vram_after[1]),
         )
         pcms = [
             _float_audio_to_int16_le(
@@ -10637,6 +10665,42 @@ def _cuda_vram_mb() -> tuple[Optional[float], Optional[float], Optional[float]]:
         return (allocated, reserved, total)
     except Exception:
         return (None, None, None)
+
+
+def _fmt_vram_delta(before: Optional[float], after: Optional[float]) -> str:
+    """`<before>-><after>` in whole MB for a log line; `n/a` if either is unknown."""
+    if before is None or after is None:
+        return "n/a"
+    return f"{round(before)}->{round(after)}"
+
+
+def _log_batch_synth_failed(
+    model: str,
+    items: list,
+    texts: list,
+    langs: list,
+    load_ms: float,
+    gen_start: float,
+    vram_before: tuple,
+    err: BaseException,
+) -> None:
+    """#5578 — the `qwen batch synth failed:` twin of the success line, for a batch
+    whose forward raised (an OOM is the batch the telemetry is for). Same tokens as
+    `qwen batch synth:` minus `audio_ms`/`rtf` (no wavs came back), plus `error=`.
+    The caller re-raises; this only logs."""
+    vram_after = _cuda_vram_mb()
+    log.warning(
+        "qwen batch synth failed: model=%s items=%d voices=%d text_len=%d load_ms=%.1f "
+        "gen_ms=%.0f max_text_len=%d langs=%s vram_alloc_mb=%s vram_reserved_mb=%s "
+        "error=%s",
+        model, len(items), len({item.get("voice") for item in items}),
+        sum(len(t) for t in texts), load_ms,
+        (time.perf_counter() - gen_start) * 1000.0,
+        max(len(t) for t in texts), ",".join(sorted(set(langs))) or "-",
+        _fmt_vram_delta(vram_before[0], vram_after[0]),
+        _fmt_vram_delta(vram_before[1], vram_after[1]),
+        type(err).__name__,
+    )
 
 
 def _cuda_vram_mb_per_device() -> dict[str, dict[str, float]]:
