@@ -14232,8 +14232,23 @@ export interface operations {
                 };
             };
             /**
-             * @description Parsing or replacing failed (including the book's state file being
-             *     unreadable right now, or lock contention). The message never
+             * @description The file is an unsupported, DRM-protected or unreadable manuscript
+             *     (nothing was written). The message never carries a path.
+             */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
+            /**
+             * @description Replacing failed for a reason other than an unsupported,
+             *     DRM-protected or unreadable file (including the book's state file
+             *     being unreadable right now, or lock contention). The message never
              *     carries a path.
              */
             500: {
