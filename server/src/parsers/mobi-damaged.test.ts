@@ -93,40 +93,127 @@ describe('MOBI with a huge malformed TOC chunk (pass-1 review: stack overflow / 
   }, 30_000);
 });
 
-describe('repairTocFragment is linear on hostile input (pass-1 review)', () => {
-  const BUDGET_MS = 500;
+describe('repairTocFragment is linear on hostile input (pass-1 and pass-2 reviews)', () => {
+  /* Two kinds of check, both with a wide margin between the linear and the
+     quadratic cost so a busy box cannot flip them. A shape whose linear cost is
+     a few ms gets an absolute budget a hundred times that. A shape big enough to
+     be noisy is judged by SCALING instead: 8x the input must cost far less than
+     the 64x or more a quadratic scan takes (measured 88x and 126x; linear sits at
+     6-10x in a quiet run, so the bar of 40x clears both with room). Each side is
+     the best of several runs, so one stalled run cannot flip it. */
+  const BUDGET_MS = 1000;
   const time = (html: string) => {
     const t0 = performance.now();
     const out = repairTocFragment(html);
     return { ms: performance.now() - t0, out };
   };
+  const scalesLinearly = (shape: (n: number) => string, n: number) => {
+    const small = shape(n);
+    const large = shape(8 * n);
+    let smallMs = Infinity;
+    for (let i = 0; i < 3; i++) smallMs = Math.min(smallMs, time(small).ms);
+    let largeMs = Infinity;
+    for (let i = 0; i < 2; i++) largeMs = Math.min(largeMs, time(large).ms);
+    expect(largeMs / Math.max(smallMs, 10)).toBeLessThan(40);
+  };
 
   it('1.1 MB of unclosed <p> after a stray closer', () => {
-    const { ms } = time('</div>' + '<p>Some text <i>it</i> more.'.repeat(40_000));
-    expect(ms).toBeLessThan(BUDGET_MS);
+    scalesLinearly((n) => '</div>' + '<p>Some text <i>it</i> more.'.repeat(n), 5_000);
   });
 
   it('220 KB of unclosed <p> then as many stray closers', () => {
-    const { ms } = time('<p>x'.repeat(20_000) + '</font>'.repeat(20_000));
-    expect(ms).toBeLessThan(BUDGET_MS);
+    scalesLinearly((n) => '<p>x'.repeat(n) + '</font>'.repeat(n), 2_500);
   });
 
   it('a lone "<" followed by 160K word characters', () => {
-    const { ms } = time('<' + 'a'.repeat(160_000));
-    expect(ms).toBeLessThan(BUDGET_MS);
+    expect(time('<' + 'a'.repeat(160_000)).ms).toBeLessThan(BUDGET_MS);
   });
 
   it('thousands of unterminated quoted attributes', () => {
-    const { ms } = time('<a b="x '.repeat(40_000));
-    expect(ms).toBeLessThan(BUDGET_MS);
+    expect(time('<a b="x '.repeat(40_000)).ms).toBeLessThan(BUDGET_MS);
+  });
+
+  /* An opener with no terminator after it used to scan to the end of the chunk,
+     once per opener. The four kinds below measured 24 s, 40 s, 12 s and 8 s at
+     these sizes before the fix. The `<!x` run starts with a stray closer so the
+     library's strict parser stops at once: that parser is itself quadratic on a
+     long unterminated `<!x...` (the library pays the same on main), and this test
+     is about the repair scan. */
+  it.each([
+    ['unterminated comments', (n: number) => '<!--'.repeat(n), 20_000],
+    ['unterminated CDATA sections', (n: number) => '<![CDATA['.repeat(n), 20_000],
+    ['unterminated <! declarations', (n: number) => '</x>' + '<!x'.repeat(n), 20_000],
+    ['unterminated <? instructions', (n: number) => '<?'.repeat(n), 30_000],
+    ['comment openers each followed by a stray >', (n: number) => '<p><!--c>x</p>'.repeat(n), 20_000],
+  ])('%s', (_n, shape, n) => {
+    expect(time(shape(n)).ms).toBeLessThan(BUDGET_MS);
   });
 
   it('gives up (undefined) past the nesting bound instead of building a deep tree', () => {
     expect(repairTocFragment('<div>'.repeat(5000))).toBeUndefined();
   });
 
+  it('gives up on a well-formed chunk nested past the bound (the library recurses once per level)', () => {
+    expect(repairTocFragment('<div>'.repeat(5000) + '</div>'.repeat(5000))).toBeUndefined();
+  });
+
   it('closes an open <p> when the next <p> opens, so paragraphs do not nest', () => {
     expect(repairTocFragment('<p>A<p>B</div>')).toBe('<p>A</p><p>B</p>');
+  });
+});
+
+describe('repairTocFragment branches pinned by pass-2 mutants', () => {
+  it('terminates on a stray closer after a balanced pair (<p>A</p></p>)', () => {
+    expect(repairTocFragment('<p>A</p></p>')).toBe('<p>A</p>');
+  });
+
+  it('closes a differently-cased opener with the opener\'s own spelling', () => {
+    expect(repairTocFragment('<P><a filepos=1>A</a></p>')).toBe('<P><a filepos="1">A</a></P>');
+  });
+
+  it('drops a comment that ends in three hyphens', () => {
+    expect(repairTocFragment('<p><!-- x ---><a filepos=1>A</a></p>')).toBe('<p><a filepos="1">A</a></p>');
+  });
+});
+
+describe('MOBI TOC chunks that used to kill the import (pass-2 review)', () => {
+  it.each([
+    ['a stray closer then bare text', '</div>Contents'],
+    ['a stray closer then a newline', '</div>\n'],
+    ['stray closers around text', '</div></div>Table of Contents</font>'],
+    ['bare text with a bare ampersand', 'Contents & Index'],
+    ['well-formed bare text', 'Contents'],
+    ['a lone comment', '<!-- toc -->'],
+    ['a NUL character reference', '<p>Part &#0; one</p>'],
+    ['a character reference past U+10FFFF', '<p>Part &#1114112; one</p>'],
+    ['attributes with no space between them', '<p><a b="1"c="2" filepos="0000000099">x</a></p>'],
+    ['40,000 unterminated comment openers', '<!--'.repeat(40_000)],
+    ['40,000 unterminated CDATA openers', '<![CDATA['.repeat(40_000)],
+  ])('imports with %s as the TOC chunk', async (_n, toc) => {
+    const parsed = await parse(bookWithToc(toc));
+    expect(parsed.chapters.map((c) => c.body).join('\n')).toContain('The only chapter body.');
+  }, 30_000);
+
+  it('drops the TOC (undefined) when the repaired chunk still fails the strict parse', () => {
+    expect(repairTocFragment('<p>Part &#0; one</p>')).toBeUndefined();
+    expect(repairTocFragment('<p>Part &#1114112; one</p>')).toBeUndefined();
+  });
+
+  it('spaces attributes that run together', () => {
+    expect(repairTocFragment('<a b="1"c="2">x</a>')).toBe('<a b="1" c="2">x</a>');
+  });
+});
+
+describe('repairTocFragment returns what the library already accepts verbatim (pass-2 review)', () => {
+  it.each([
+    ['a named HTML entity', '<p>One&mdash;Two</p>'],
+    ['another named entity', '<p>caf&eacute; &nbsp; &rsquo;</p>'],
+    ['a void tag with its own closer', '<p>A<br></br>B</p>'],
+    ['an empty comment', '<p><!----></p>'],
+    ['whitespace after the <', '< p>A</p>'],
+    ['a processing instruction', '<p><?pi x?>A</p>'],
+  ])('%s', (_n, ok) => {
+    expect(repairTocFragment(ok)).toBe(ok);
   });
 });
 
