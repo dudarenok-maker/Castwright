@@ -1,5 +1,5 @@
-/* #5703 step 2 - a cloud escalation's reasoning overflow is tagged 'escalation' at its store site
-   (noteReasoningOverflow), so the terminal headline names the phase model AND the escalation model.
+/* #5703 step 2 - a cloud escalation's reasoning overflow is tagged 'escalation' where
+   attributeChapterStage2 chooses the window's analyzer, so the terminal headline names the phase model AND the escalation model.
    Route level, for both the main and the subset route. The harness is analysis.reasoning-overflow.test.ts's
    (kept out of that file: the file-wide GeminiAnalyzer mock below would reach its other cases).
 
