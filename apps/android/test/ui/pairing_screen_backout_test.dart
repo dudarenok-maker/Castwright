@@ -8,8 +8,9 @@ import 'package:castwright/src/ui/pairing_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// #5616: backing out of the pairing screen while a pair is in flight means
-// "cancel": a pair that completes after the screen has gone is discarded.
+// #5616: back is blocked for the whole pair request (system back and the app-bar
+// arrow alike), so a user cannot leave while the desktop is redeeming the code.
+// Once the request ends, success pops the result and failure re-enables back.
 
 class FakeStore implements PairingStore {
   PairedServer? saved;
@@ -76,24 +77,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('(a) back-out mid-flight saves nothing', (tester) async {
-    final store = FakeStore();
-    final gate = Completer<RedeemResult>();
-    await open(tester, _service(gate), store);
-    await _fillAndPair(tester);
-
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    expect(find.byType(PairingScreen), findsNothing);
-
-    gate.complete(const RedeemResult(token: 'tok', caFingerprint: 'AB:CD'));
-    await tester.pumpAndSettle();
-
-    expect(store.saved, isNull);
-    expect(store.savedCaPem, isNull);
-  });
-
-  testWidgets('(b) back-out mid-flight, then the pair fails: no exception',
+  testWidgets('(a) back mid-flight is blocked; the pair completes and returns its result',
       (tester) async {
     final store = FakeStore();
     final gate = Completer<RedeemResult>();
@@ -101,12 +85,38 @@ void main() {
     await _fillAndPair(tester);
 
     await tester.pageBack();
+    await tester.pump();
+    expect(find.byType(PairingScreen), findsOneWidget);
+    expect(popped, isFalse);
+
+    gate.complete(const RedeemResult(token: 'tok', caFingerprint: 'AB:CD'));
     await tester.pumpAndSettle();
+
+    expect(find.byType(PairingScreen), findsNothing);
+    expect(popped, isTrue);
+    expect(pushed, isNotNull);
+    expect(pushed!.token, 'tok');
+    expect(store.saved, isNotNull);
+    expect(store.savedCaPem, isNotNull);
+  });
+
+  testWidgets('(b) back mid-flight is blocked, then the pair fails: error shown, no exception',
+      (tester) async {
+    final store = FakeStore();
+    final gate = Completer<RedeemResult>();
+    await open(tester, _service(gate), store);
+    await _fillAndPair(tester);
+
+    await tester.pageBack();
+    await tester.pump();
+    expect(find.byType(PairingScreen), findsOneWidget);
 
     gate.completeError(const RedeemRejected());
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
+    expect(find.byType(PairingScreen), findsOneWidget);
+    expect(find.byKey(const Key('pair-error')), findsOneWidget);
     expect(store.saved, isNull);
     expect(store.savedCaPem, isNull);
   });
@@ -128,7 +138,7 @@ void main() {
     expect(pushed!.token, 'tok');
   });
 
-  testWidgets('(d) whole app: home stays on its prior state after a back-out',
+  testWidgets('(d) whole app: back mid-flight is blocked and the pair is adopted',
       (tester) async {
     final store = FakeStore();
     final gate = Completer<RedeemResult>();
@@ -141,13 +151,14 @@ void main() {
     await _fillAndPair(tester);
 
     await tester.pageBack();
-    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(find.byType(PairingScreen), findsOneWidget);
 
     gate.complete(const RedeemResult(token: 'tok', caFingerprint: 'AB:CD'));
     await tester.pumpAndSettle();
 
-    expect(store.saved, isNull);
-    expect(find.widgetWithText(FilledButton, 'Pair a device'), findsOneWidget);
+    expect(store.saved, isNotNull);
+    expect(find.byType(PairingScreen), findsNothing);
   });
 
   testWidgets('(f) back during the persist window is ignored; the result still arrives',

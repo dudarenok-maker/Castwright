@@ -38,8 +38,6 @@ class _PairingScreenState extends State<PairingScreen> {
   final _code = TextEditingController();
   final _fpTag = TextEditingController();
   bool _busy = false;
-  // #5616: true only while a finished pair's credentials are being saved; back is ignored then.
-  bool _persisting = false;
   String? _error;
 
   /// The deep-link QR currently filling the form (drives the confirm banner and
@@ -107,11 +105,6 @@ class _PairingScreenState extends State<PairingScreen> {
       final qr = PairingQr.checked(
           _host.text.trim(), _code.text.trim(), _fpTag.text.trim());
       final conn = await widget.service.pair(qr, label: 'Companion');
-      // The user backed out while the request was in flight (#5616): the screen is gone and
-      // HomePage will not adopt the result, so persisting it would leave saved credentials the
-      // running app never boots. Discard the pair.
-      if (!mounted) return;
-      setState(() => _persisting = true);
       final stamped =
           conn.server.copyWith(pairedAt: DateTime.now().toIso8601String());
       await widget.store.save(stamped);
@@ -128,7 +121,6 @@ class _PairingScreenState extends State<PairingScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _persisting = false;
           if (held != null && !paired) _applyLink(held);
         });
       }
@@ -153,8 +145,11 @@ class _PairingScreenState extends State<PairingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // #5616: back is blocked for the whole pair request, because the desktop redeems the code
+    // during it and leaving mid-way would orphan a device there. It works again once the
+    // request succeeds or fails.
     return PopScope(
-      canPop: !_persisting,
+      canPop: !_busy,
       child: Scaffold(
         appBar: AppBar(title: const Text('Pair a device')),
         body: Padding(
