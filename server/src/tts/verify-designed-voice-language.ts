@@ -9,6 +9,10 @@
    `forbidKokoroFallback` gate then blocks (the user re-designs it in the book's
    language).
 
+   Cloned slots are exempt (a clone's language is the speaker's own), including
+   a `designed`-labelled slot whose library entry is a clone: callers relabel
+   those in memory first (mark-linked-clone-slots.ts, #5766).
+
    Extracted from generation.ts so both the full-chapter generate path AND the
    fs-26 splice re-record path apply the identical re-check (fs-32c). */
 
@@ -17,8 +21,6 @@ import { qwenVoiceSidecarPath } from '../workspace/paths.js';
 import type { CastCharacter } from './synthesise-chapter.js';
 import { qwenStorageKey } from './voice-mapping.js';
 import { hasClonedProvenance } from './clone-engines.js';
-import { readEntry as readLibraryEntry } from '../workspace/voice-library.js';
-import type { VoiceLibraryEntry } from '../workspace/voice-library.js';
 
 /** A character whose designed Qwen voice was cleared because its baked manifest
     language didn't match the book's language. */
@@ -30,7 +32,9 @@ export interface ClearedVoice {
 }
 
 /** Clear any reused designed Qwen voice whose baked manifest language doesn't
-    match the book's. `expectedLang` is the sidecar language WORD
+    match the book's (read at the slot's own `qwen-<libraryUuid>` key when it
+    has one). Cloned slots, including linked clone copies relabelled by
+    `markLinkedCloneSlots`, are never cleared. `expectedLang` is the sidecar language WORD
     (`sidecarLanguageName(bookLanguage)`); `bookLanguage` is the raw BCP-47 tag,
     used only for the warning text. Mutates the cast in place and returns the
     list of characters whose voices were cleared. Returns `[]` when nothing was
@@ -39,7 +43,6 @@ export async function clearMismatchedDesignedVoices(
   cast: CastCharacter[],
   expectedLang: string,
   bookLanguage: string,
-  readEntry: (uuid: string) => Promise<VoiceLibraryEntry | null> = readLibraryEntry,
 ): Promise<ClearedVoice[]> {
   const cleared: ClearedVoice[] = [];
   for (const c of cast) {
@@ -58,19 +61,16 @@ export async function clearMismatchedDesignedVoices(
     if (hasClonedProvenance(c, 'qwen')) continue;
     const designedName = c.overrideTtsVoices?.qwen?.name;
     if (!designedName) continue;
-    /* #5766 — a slot still labelled `designed` can point at a library entry the
-       #4952 auto-link relabelled `cloned` (cast slots are not rewritten). After
-       a revoke its manifest is gone, so the manifest check below would delete
-       the slot and the character would render in a fallback voice.
-       resolveDesignedVoicesForChapter's revoked check must see it instead. A
-       missing or unreadable entry keeps the old behaviour (clear). */
+    /* #5766 — a library-assigned slot's voice (and its manifest) lives at
+       qwen-<libraryUuid> (voice-mapping.ts), not under the character's own
+       key. A slot the #4952 auto-link pointed at a cloned entry has already
+       been relabelled `cloned` in memory (markLinkedCloneSlots) and skipped
+       above. */
     const linkedUuid = c.overrideTtsVoices?.qwen?.libraryUuid;
-    if (typeof linkedUuid === 'string' && linkedUuid) {
-      const entry = await readEntry(linkedUuid).catch(() => null);
-      if (entry?.provenance === 'cloned') continue;
-    }
+    const storageKey =
+      typeof linkedUuid === 'string' && linkedUuid ? `qwen-${linkedUuid}` : qwenStorageKey(c, c.id);
     const manifest = await readJson<{ language?: string }>(
-      qwenVoiceSidecarPath(qwenStorageKey(c, c.id)),
+      qwenVoiceSidecarPath(storageKey),
     ).catch(() => null);
     if (!manifest || manifest.language !== expectedLang) {
       if (c.overrideTtsVoices?.qwen) delete c.overrideTtsVoices.qwen;
