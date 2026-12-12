@@ -18,7 +18,7 @@
 - **If a voice check keeps your graphics card busy after a chapter finishes, the log now says why.** With the speaker check on, Castwright records a few short lines in a voice whose own lines in your book are too few, or too unlike each other, to judge by, so it has something to compare against. It always did; the log just never said so.
 - **Deleting a voice from your library no longer stops with a retry message over a book with no characters, just because a book was renamed at the same moment.**
 - **A malformed book no longer stalls the import.** A book file with a long run of broken, unclosed tags in its text could make the import crawl for seconds while it marked emphasis and stripped tags; that now takes a few milliseconds, and the text comes out exactly as before.
-- **Kindle books that failed to import with an obscure error now import.** Books with a table of contents the importer could not read, or a picture it could not place, no longer stop with a cryptic message. A Kindle file that was saved empty (an interrupted download) is now refused with a plain "damaged or incomplete, re-download it" message.
+- **Kindle books that failed to import with an obscure error now import.** Books with a table of contents the importer could not read, or a picture it could not place, no longer stop with a cryptic message. A Kindle or EPUB file that was saved empty (an interrupted download) is now refused with a plain "damaged or incomplete, re-download it" message.
 
 **Upgrading**
 
