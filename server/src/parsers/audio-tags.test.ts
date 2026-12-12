@@ -1,7 +1,10 @@
 // Pairs with docs/features/archive/08-audio-tag-auto-detection.md (audio-tag detection layer).
 
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  APOS,
   AUDIO_TAGS,
   tagShoutingDialog as shoutingAt,
   tagExcitedDialog as excitedAt,
@@ -203,6 +206,56 @@ describe('tagHtmlEmphasis', () => {
     expect(tagHtmlEmphasis('<em>…and then</em>')).toBe('[emphatic] …and then');
   });
 
+  /* #5662: every unterminated / unclosed shape stays linear at EVERY extractor
+     version (a pinned book re-runs the tagger on each hydrate). Inputs are sized
+     so the quadratic form takes seconds; the budget is wide and a linear scan
+     takes milliseconds. */
+  const LINEAR_BUDGET_MS = 500;
+  it.each([
+    ['unterminated `<i` run', '<i'.repeat(40000), '<i'.repeat(40000)],
+    ['`<i` run closed only by a stray </i>', `${'<i'.repeat(40000)} </i>`, `${'<i'.repeat(40000)} </i>`],
+    ['unclosed `<i>x` run', '<i>x'.repeat(40000), '<i>x'.repeat(40000)],
+    ['issue repro `<a` run then `>`', `${'<a'.repeat(20000)}>…`, `${'<a'.repeat(20000)}>…`],
+    ['word-glued `<span ` run', 'x<span '.repeat(20000), 'x<span '.repeat(20000)],
+  ])('stays linear on a %s at every extractor version (#5662)', (_name, input, expected) => {
+    for (const v of [1, 2, 3]) {
+      const t0 = performance.now();
+      const out = htmlEmphasisAt(input, v);
+      const ms = performance.now() - t0;
+      expect(out).toBe(expected);
+      expect(ms, `v${v}`).toBeLessThan(LINEAR_BUDGET_MS);
+    }
+  });
+
+  it('stays linear when the leading-punctuation body is an unterminated `<` run at v3 (#5662)', () => {
+    const input = `x<em>, ${'<'.repeat(40000)}</em>`;
+    const t0 = performance.now();
+    expect(htmlEmphasisAt(input, 3)).toBe(`x, ${'<'.repeat(40000)}`);
+    expect(performance.now() - t0).toBeLessThan(LINEAR_BUDGET_MS);
+  });
+
+  /* The linear form must not change a pinned book's output: an emphasis tag
+     missing its `>` still ends at the next `>` (the generic strip does the
+     same), so no word is dropped from the text. */
+  it.each([
+    ['<p><i <b>bold</b> text</i></p>', '<p>[emphatic] bold</b> text</p>', '[emphatic] bold text'],
+    [
+      '<p>A <em class="x" <strong>loud</strong> word</em> end.</p>',
+      '<p>A [emphatic] loud</strong> word end.</p>',
+      'A [emphatic] loud word end.',
+    ],
+    [
+      '<p>Start <b <i>soft</i> middle</b> finish.</p>',
+      '<p>Start [emphatic] soft</i> middle finish.</p>',
+      'Start [emphatic] soft middle finish.',
+    ],
+  ])('keeps the words of an emphasis tag missing its `>` (%j) at every version (#5662)', (html, tagged, stripped) => {
+    for (const v of [1, 2, 3]) {
+      expect(htmlEmphasisAt(html, v)).toBe(tagged);
+      expect(stripHtml(html, v)).toBe(stripped);
+    }
+  });
+
   it('rejoins a word with apostrophes or digits as one token (#5563)', () => {
     expect(tagHtmlEmphasis('it’s<em>not</em> fair')).toBe('[emphatic] it’snot fair');
     expect(tagHtmlEmphasis("the O'Brien<em>s</em> came")).toBe("the [emphatic] O'Briens came");
@@ -347,5 +400,218 @@ describe('audio-tags — non-English quotes + Unicode case (seam 3c)', () => {
   it('tags shouting dialogue inside CJK double corner-bracket 『…』 quotes (fs-59 W3)', () => {
     const out = tagShoutingDialog('『GET OUT!』');
     expect(out).toBe('『[shouting] Get Out!』');
+  });
+});
+
+/* #5662 — tagHtmlEmphasis was a regex until the linear matcher replaced it, and
+   the regex was its own specification. The two original expressions are kept
+   here, verbatim, as an oracle: the matcher must return exactly what they did at
+   every extractor version (v1/v2 share the headless expression, v3 rejoins a
+   word). */
+describe('tagHtmlEmphasis equals the original regexes (#5662)', () => {
+  const L = '\\p{L}\\p{M}\\p{N}';
+  const V12_RE = /<(em|i|strong|b)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
+  const V3_RE = new RegExp(
+    `((?<![${L}]|[${L}]${APOS})[${L}]+(?:${APOS}[${L}]+)*(?:<\\/?(?:span|a|small|abbr|sup|sub|u|font|big)\\b[^>]*>)*)?<(em|i|strong|b)\\b[^>]*>([\\s\\S]*?)<\\/\\2\\s*>`,
+    'giu',
+  );
+  const BODY_JOIN_RE = new RegExp(`^${APOS}?[${L}]`, 'iu');
+  const LEADING_PUNCT_RE =
+    /^(?:<[^>]*>|\s)*[.,?!;:\u201d\u2019\u00bb\u300d\u300f\u2026)\]]+(?:<[^>]*>|\s)*/;
+  function oracle(html: string, v: number): string {
+    if (v < 3) {
+      return html.replace(V12_RE, (_m, _tag, body: string) => (body.trim() ? `[emphatic] ${body}` : body));
+    }
+    return html.replace(V3_RE, (_m, lead: string | undefined, _tag, body: string) => {
+      const head = lead ?? '';
+      if (!body.trim()) return head + body;
+      if (!head) return `[emphatic] ${body}`;
+      if (BODY_JOIN_RE.test(body.replace(/^(?:<[^>]*>)+/, ''))) return `[emphatic] ${head}${body}`;
+      const punct = LEADING_PUNCT_RE.exec(body);
+      if (punct) {
+        const rest = body.slice(punct[0].length);
+        if (!/[\p{L}\p{N}]/u.test(rest.replace(/<[^>]*>/g, ''))) return head + body;
+        return `${head}${punct[0]}[emphatic] ${rest}`;
+      }
+      return `${head}[emphatic] ${body}`;
+    });
+  }
+
+  // The review's one-line mutants, each with the input that tells it from the regex.
+  it.each([
+    ['an opener that never closes does not block the other tags', '<p><i>never closed <b>bold</b> end</p>', [1, 2, 3]],
+    ['an out-of-order dead mark is keyed on the opener, not the word', 'w<span <i><i </i>>', [3]],
+    ['U+017F matches the `s` of `strong` at v3', '<\u017ftrong>x</strong>', [3]],
+    ['the leading-punctuation scan stops at the last `>`', 'w<em>, -<x></em>', [3]],
+    ['a long unclosed tag run with one closer run stays memoised', `x${'<a y'.repeat(6000)}>${'</a>'.repeat(6000)}`, [3]],
+  ] as [string, string, number[]][])('%s', (name, input, versions) => {
+    for (const v of versions) {
+      const t0 = performance.now();
+      const out = htmlEmphasisAt(input, v);
+      const ms = performance.now() - t0;
+      expect(out, `v${v}`).toBe(oracle(input, v));
+      if (!name.includes('memoised')) expect(out, `v${v} rewrites`).not.toBe(input);
+      expect(ms, `v${v}`).toBeLessThan(500);
+    }
+  });
+
+  it('pins the literal outputs of the two inputs whose result is least obvious', () => {
+    expect(htmlEmphasisAt('w<span <i><i </i>>', 3)).toBe('w<span [emphatic] <i >');
+    expect(htmlEmphasisAt('w<em>, -<x></em>', 3)).toBe('w, -<x>');
+  });
+
+  /* A unicode-mode `lastIndex` that points inside a surrogate pair is moved back
+     to the pair's start, so advancing by one code unit past an astral character
+     finds the same candidate for ever. A synchronous loop never yields to the test
+     timeout, so this runs in a child process that can be killed. */
+  it('advances past an astral character instead of looping on it', () => {
+    const audioTags = pathToFileURL(fileURLToPath(new URL('./audio-tags.ts', import.meta.url))).href;
+    const code = `import { tagHtmlEmphasis as t } from ${JSON.stringify(audioTags)};
+      console.log(JSON.stringify([1, 2, 3].map((v) => t('\\u{1d400}<x> \\u{1d400}<i>a</i>', v))));`;
+    const r = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], {
+      cwd: fileURLToPath(new URL('../..', import.meta.url)),
+      encoding: 'utf8',
+      timeout: 20_000,
+      windowsHide: true,
+    });
+    expect(r.error, 'timed out (looping)').toBeUndefined();
+    expect(r.status, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual(
+      [1, 2, 3].map((v) => oracle('\u{1d400}<x> \u{1d400}<i>a</i>', v)),
+    );
+  });
+
+  describe('seeded differential', () => {
+    // mulberry32: deterministic, so a failure names a reproducible case.
+    function rng(seed: number): () => number {
+      let a = seed >>> 0;
+      return () => {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const EMPH = ['em', 'i', 'b', 'strong', 'EM', 'I', 'B', 'Strong', '\u017ftrong', 'eM'];
+    const INLINE = ['span', 'a', 'small', 'abbr', 'sup', 'sub', 'u', 'font', 'big', 'SPAN', 'A'];
+    const OTHER = ['p', 'div', 'br', 'img', 'emx', 'span2', 'i-x', 'h1'];
+    const ATTRS = ['', ' ', ' class="x"', ' title="a>b"', ' title="a<b"', ' x=<i>', ' <b', ' <i ', '/', ' \n', ' title="</i>"', ' <em>'];
+    const WORDS = ['a', 'Q', 'it', 'He', '10', '\u00e9', '\u6f22', '\u0434\u0430', 'UINCE', '\u0301'];
+    const APOSES = ["'", '\u2019', '&rsquo;', '&#39;', '&#x2019;'];
+    const PUNCT = [',', '.', '?', '!', ';', '\u2026', ')', '\u201d', ', ', '. ', '-', '"'];
+    const WS = [' ', '\n', '\r\n', '\t', '  '];
+    const SOUP = ['<', '>', '</', '/', '<>', '< i>', '<!-- i -->', '&', '"'];
+
+    // BMP only: an astral character is the one input that can hang a broken matcher,
+    // so those run in the killable child process above, never in this one.
+    function generate(r: () => number): string {
+      const pick = <T>(a: readonly T[]): T => a[Math.floor(r() * a.length)];
+      const chance = (p: number) => r() < p;
+      const word = () => {
+        let w = pick(WORDS);
+        while (chance(0.3)) w += pick(APOSES) + pick(WORDS);
+        return w;
+      };
+      const open = (n: string) => `<${n}${pick(ATTRS)}${chance(0.9) ? '>' : ''}`;
+      const close = (n: string) =>
+        chance(0.1) ? '' : `</${chance(0.1) ? pick(EMPH) : n}${chance(0.2) ? pick(WS) : ''}${chance(0.95) ? '>' : ''}`;
+      const tree = (depth: number): string => {
+        let s = '';
+        for (let k = Math.floor(r() * 4); k >= 0; k--) {
+          const c = r();
+          if (c < 0.3 || depth > 3) s += word() + pick(WS);
+          else if (c < 0.4) s += pick(PUNCT);
+          else {
+            const n = pick(c < 0.75 ? EMPH : c < 0.9 ? INLINE : OTHER);
+            s += open(n) + tree(depth + 1) + close(n);
+          }
+        }
+        return s;
+      };
+      switch (Math.floor(r() * 5)) {
+        case 0: {
+          let s = '';
+          for (let k = 2 + Math.floor(r() * 20); k > 0; k--) {
+            const c = r();
+            s += c < 0.3 ? pick(SOUP) : c < 0.5 ? open(pick(EMPH)) : c < 0.7 ? close(pick(EMPH)) : word();
+          }
+          return s;
+        }
+        case 1:
+          return tree(0);
+        case 2: {
+          // a word plus inline closers whose attributes hide openers and closers
+          let s = word();
+          for (let k = Math.floor(r() * 4); k >= 0; k--) {
+            const n = pick(INLINE);
+            s += chance(0.5) ? `</${n}${pick(ATTRS)}>` : `<${n}${pick(ATTRS)}>`;
+          }
+          return s + open(pick(EMPH)) + tree(2) + close(pick(EMPH));
+        }
+        case 3: {
+          const base = `<p>${word()}${open(pick(EMPH))}${pick(PUNCT)}${word()}${close(pick(EMPH))} ${word()}</p>`;
+          let s = base;
+          for (let k = Math.floor(r() * 4); k > 0; k--) {
+            const at = Math.floor(r() * (s.length + 1));
+            s = s.slice(0, at) + (chance(0.5) ? pick(SOUP) : '') + s.slice(chance(0.4) ? at + 1 : at);
+          }
+          return s;
+        }
+        default: {
+          let s = '';
+          for (let k = 3 + Math.floor(r() * 25); k > 0; k--) {
+            s += pick(['<', '>', '/', 'i', 'em', 'b', 'strong', '\u017ftrong', ' ', '\r\n', 'w', '</i>', '<i>', '</b>']);
+          }
+          return s;
+        }
+      }
+    }
+
+    it.each([1, 2, 3])('matches the regex on 4000 generated inputs at v%i', (v) => {
+      const r = rng(5662 * v);
+      let rewritten = 0;
+      for (let k = 0; k < 4000; k++) {
+        const input = generate(r);
+        const want = oracle(input, v);
+        if (want !== input) rewritten++;
+        expect(htmlEmphasisAt(input, v), JSON.stringify(input)).toBe(want);
+      }
+      // the generators must reach real rewrites, not only pass-through
+      expect(rewritten).toBeGreaterThan(500);
+    });
+  });
+});
+
+/* #5662 — stripHtml ran two regexes that end at a `>` over the whole text, so a
+   `<` run with no `>` after it (a chapter's last paragraph: `</p>` is rewritten
+   and `</body>` is gone) was scanned to the end from every `<`. */
+describe('stripHtml stays linear on an unterminated `<` run in the last paragraph (#5662)', () => {
+  it.each([
+    ['`<i` x 40000', '<i'.repeat(40000)],
+    ['`<` x 40000', '<'.repeat(40000)],
+    ['`<hr` x 13334', '<hr'.repeat(13334)],
+  ])('%s, at every extractor version', (_name, run) => {
+    for (const v of [1, 2, 3]) {
+      const t0 = performance.now();
+      const out = stripHtml(`<p>He said ${run}`, v);
+      const ms = performance.now() - t0;
+      expect(out, `v${v}`).toBe(`He said ${run}`);
+      expect(ms, `v${v}`).toBeLessThan(500);
+    }
+  });
+
+  it('keeps stripping exactly what it did: hr, reconstructed tags, the tail after the last `>`', () => {
+    for (const v of [1, 2, 3]) {
+      expect(stripHtml('<p>a</p><hr/><p>b <i<b>c</p><p>d <', v), `v${v}`).toBe('a\n\n* * *\n\nb c\n\nd <');
+      expect(stripHtml('x <hr <b>y', v), `v${v}`).toBe('x\n\n* * *\n\ny');
+      expect(stripHtml('<<b>i>z<', v), `v${v}`).toBe('i>z<');
+    }
+  });
+
+  it('strips an unterminated `<hr` before the `</p>` rewrite, so the `</p>` is consumed with it', () => {
+    for (const v of [1, 2, 3]) {
+      expect(stripHtml('<p>a <hr b</p>', v), `v${v}`).toBe('a\n\n* * *');
+    }
   });
 });

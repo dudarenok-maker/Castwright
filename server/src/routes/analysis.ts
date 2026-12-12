@@ -22,7 +22,7 @@ import {
 } from '../analyzer/analyzer-concurrency.js';
 import { applyNarratorIdentity } from '../analyzer/narrator-identity.js';
 import { makeThrottledHeartbeat } from './analysis-heartbeat.js';
-import { RunFallbackSwitch, type AnalyzerSelection, type Analyzer, type StageCall } from '../analyzer/index.js';
+import { RunFallbackSwitch, fallbackSwitchKey, type AnalyzerSelection, type Analyzer, type StageCall } from '../analyzer/index.js';
 import {
   selectAnalyzerForPhase,
   isPerPhaseModelSelectionActive,
@@ -42,7 +42,7 @@ import {
   staleRunWriteDropped,
   type RunEpochFence,
 } from '../store/analysis-run-epoch.js';
-import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, servedByOf } from '../analyzer/errors.js';
 import { detectOllamaDevice, unloadResidentOllama } from './ollama-health.js';
 import { setLastKnownAnalyzerDevice } from '../gpu/analyzer-device-state.js';
 import { foldMinorCast } from '../analyzer/fold-minor-cast.js';
@@ -4676,6 +4676,36 @@ function setPhaseEngine(job: AnalysisJob, phase: 0 | 1, engine: AnalysisEngine):
   job.engine = combineAnalysisEngines([engines[0], engines[1]]);
 }
 
+/* #5626 — the label for a phase's progress and failure text: whoever serves its calls now. `engine`/`modelId`
+   follow the phase's own onFallback; the run switch covers the gap before that fires, when another phase has
+   already switched away from the same primary and this phase's next call will go straight to the target.
+   A failure names whoever served THAT request (`err`'s tag, set by FallbackAnalyzer): a call still in flight
+   on the primary can fail after a sibling call tripped the switch, and it was the primary's failure. */
+function servingLabel(job: AnalysisJob, selection: AnalyzerSelection, engine: AnalysisEngine, modelId: string, who?: unknown): string {
+  const { fallbackEngine, fallbackModel } = selection;
+  /* `who` is a failure (tagged by FallbackAnalyzer) or, for a waiting tick, the side the call runs on. */
+  const servedBy = who === 'primary' || who === 'fallback' ? who : servedByOf(who);
+  if (servedBy === 'primary') return engineLabel(selection.engine, selection.model);
+  if (servedBy === 'fallback' && fallbackEngine && fallbackModel) return engineLabel(fallbackEngine, fallbackModel);
+  if (fallbackEngine && fallbackModel && job.fallbackSwitch?.reasonFor(fallbackSwitchKey(selection)) !== undefined) {
+    return engineLabel(fallbackEngine, fallbackModel);
+  }
+  return engineLabel(engine, modelId);
+}
+
+/* #5626 — the model id a throttle event names: whoever the throttled call runs on (`servedBy`, from FallbackAnalyzer),
+   else the phase's current model. */
+function servingModelId(selection: AnalyzerSelection, current: string, servedBy?: 'primary' | 'fallback'): string {
+  if (servedBy === 'primary') return selection.model;
+  if (servedBy === 'fallback' && selection.fallbackModel) return selection.fallbackModel;
+  return current;
+}
+
+/* #5626 — the switch is logged once per run, whichever phase's onFallback gets there first. */
+function logFallbackSwitch(job: AnalysisJob, tag: 'analysis' | 'analysis-subset', manuscriptId: string, selection: AnalyzerSelection, reason: string): void {
+  if (job.fallbackSwitch?.claimAnnouncement(fallbackSwitchKey(selection)) ?? true) console.log(`[${tag}] ${manuscriptId}: ${reason}`); // #3084 P30 — never silent
+}
+
 /* #3435 — which model the terminal failure names: the overflowing call's phase,
    else the phase of the chapter whose call threw, else Phase 0. */
 function terminalFailureLabel(job: AnalysisJob, phase0Label: string, phase1Label: string | undefined): string {
@@ -6464,11 +6494,11 @@ async function runMainAnalyzerJobBody(
      re-derives job.engine from both phases (whoever holds a card wins). */
   let activeEngine: AnalysisEngine = selection.engine;
   setPhaseEngine(job, 0, selection.engine);
-  const analyzerLabel = engineLabel(selection.engine, activeModelId);
+  const analyzerLabel = (err?: unknown) => servingLabel(job, selection, activeEngine, activeModelId, err);
   /* #3435 — the Phase-1 label, hoisted so the terminal catch can name the
      Phase-1 model for a failure that happened there. Set where Phase 1's
      selection resolves, below. */
-  let phase1TerminalLabel: string | undefined;
+  let phase1TerminalLabel: ((err?: unknown) => string) | undefined;
   /* `lastStep` mirrors the most recent phase milestone to the server log (so a
      stall's last log line names where it wedged) and feeds the fatal-error log
      below (so a failure names its phase, not just a stack). */
@@ -6545,7 +6575,7 @@ async function runMainAnalyzerJobBody(
     /* #3084 P30 — reassigned together with phase1ModelId on a fallback switch. */
     let phase1Engine: AnalysisEngine = phase1Selection.engine;
     setPhaseEngine(job, 1, phase1Selection.engine);
-    const phase1AnalyzerLabel = engineLabel(phase1Selection.engine, phase1ModelId);
+    const phase1AnalyzerLabel = (err?: unknown) => servingLabel(job, phase1Selection, phase1Engine, phase1ModelId, err);
     phase1TerminalLabel = phase1AnalyzerLabel;
     /* srv-59 Task 9b — ONE escalation-window budget shared across every
        chapter's attributeChapterStage2 call below, so the cap is per-BOOK
@@ -7142,7 +7172,7 @@ async function runMainAnalyzerJobBody(
       if (!castRefillIds) {
         log(
           0,
-          `Detecting cast chapter-by-chapter across ${totalCastChapters} chapter${totalCastChapters === 1 ? '' : 's'} via ${analyzerLabel}…`,
+          `Detecting cast chapter-by-chapter across ${totalCastChapters} chapter${totalCastChapters === 1 ? '' : 's'} via ${analyzerLabel()}…`,
         );
       }
       if (!castRefillIds && resumeCastCount > 0) {
@@ -7340,7 +7370,7 @@ async function runMainAnalyzerJobBody(
         let warnedSilenceAt: number | null = null;
         log(
           0,
-          `Chapter ${i + 1}/${totalCastChapters} cast — ${ch.title} (${ch.body.length.toLocaleString()} chars) via ${analyzerLabel}…`,
+          `Chapter ${i + 1}/${totalCastChapters} cast — ${ch.title} (${ch.body.length.toLocaleString()} chars) via ${analyzerLabel()}…`,
         );
         let result;
         /* Lifted to a named const (Task 3) so the SAME StageCall object is
@@ -7350,7 +7380,7 @@ async function runMainAnalyzerJobBody(
         const castCall: StageCall = {
           signal: abortController.signal,
           language: bookLanguage,
-          onWaiting: () => {
+          onWaiting: (_elapsedMs, servedBy) => {
             /* elapsed is now derived chapter-wide in sendCastLiveTick (the
        chunker calls the model per section, so the per-call elapsed
        would reset mid-chapter). */
@@ -7368,7 +7398,7 @@ async function runMainAnalyzerJobBody(
                 warnedSilenceAt = Date.now();
                 log(
                   0,
-                  `Chapter ${i + 1}/${totalCastChapters} — no response from ${analyzerLabel} in ${humanSeconds(sinceLastChunk)}, still waiting.`,
+                  `Chapter ${i + 1}/${totalCastChapters} — no response from ${analyzerLabel(servedBy)} in ${humanSeconds(sinceLastChunk)}, still waiting.`,
                 );
               }
             } else {
@@ -7394,12 +7424,12 @@ async function runMainAnalyzerJobBody(
               chapterIndex: i + 1,
             });
           },
-          onThrottle: (waitMs, reason) => {
+          onThrottle: (waitMs, reason, servedBy) => {
             send({
               kind: 'throttle',
               phaseId: 0,
               chapterIndex: i + 1,
-              model: activeModelId,
+              model: servingModelId(selection, activeModelId, servedBy),
               waitMs,
               reason,
             });
@@ -7416,7 +7446,7 @@ async function runMainAnalyzerJobBody(
               setPhaseEngine(job, 0, activeEngine);
               markFallbackActive(job, selection.fallbackModel);
             }
-            console.log(`[analysis] ${manuscriptId}: ${reason}`); // #3084 P30 — never silent
+            logFallbackSwitch(job, 'analysis', manuscriptId, selection, reason);
             send({
               kind: 'phase',
               phaseId: 0,
@@ -7533,7 +7563,7 @@ async function runMainAnalyzerJobBody(
           /* #4718 — log the classified (redacted, unwrapped) message, not the
              raw one: a Gemini error the SDK wrapped in a second envelope would
              print as doubly-escaped JSON here. */
-          const classified = classifyAnalysisFailure(chErr, analyzerLabel);
+          const classified = classifyAnalysisFailure(chErr, analyzerLabel(chErr), { phase: 0 });
           log(
             0,
             `❌ Chapter ${i + 1}/${totalCastChapters} cast FAILED — ${ch.title}: ${classified.userMessage}`,
@@ -7924,7 +7954,7 @@ async function runMainAnalyzerJobBody(
     const totalChapters = record.chapterHints.length;
     log(
       1,
-      `Attributing ${totalChapters} chapter${totalChapters === 1 ? '' : 's'} with ${phase1AnalyzerLabel}…`,
+      `Attributing ${totalChapters} chapter${totalChapters === 1 ? '' : 's'} with ${phase1AnalyzerLabel()}…`,
     );
     /* Issue #2354 / #2365 C2 — this log always fires before Phase 0's
        refinement can have run: a full Phase 0 is launched un-awaited just
@@ -8336,7 +8366,7 @@ async function runMainAnalyzerJobBody(
 
       log(
         1,
-        `Chapter ${i + 1}/${totalChapters} — ${ch.title} (${ch.body.length.toLocaleString()} chars, ~${humanSeconds(chapterEstMs)}) via ${phase1AnalyzerLabel}…`,
+        `Chapter ${i + 1}/${totalChapters} — ${ch.title} (${ch.body.length.toLocaleString()} chars, ~${humanSeconds(chapterEstMs)}) via ${phase1AnalyzerLabel()}…`,
       );
       let chapterLastHeartbeatAt = 0;
       /* Plan 88 — Phase 1 attribution runs on `phase1Analyzer`.
@@ -8377,7 +8407,7 @@ async function runMainAnalyzerJobBody(
             setPhaseEngine(job, 1, phase1Engine);
             markFallbackActive(job, phase1Selection.fallbackModel);
           }
-          console.log(`[analysis] ${manuscriptId}: ${reason}`);
+          logFallbackSwitch(job, 'analysis', manuscriptId, phase1Selection, reason);
           tickOverall();
         },
         /* Per-chunk heartbeat so the user sees evidence of model output
@@ -8436,12 +8466,12 @@ async function runMainAnalyzerJobBody(
             chapterIndex: i + 1,
           });
         },
-        onThrottle: (waitMs, reason) => {
+        onThrottle: (waitMs, reason, servedBy) => {
           send({
             kind: 'throttle',
             phaseId: 1,
             chapterIndex: i + 1,
-            model: phase1ModelId,
+            model: servingModelId(phase1Selection, phase1ModelId, servedBy),
             waitMs,
             reason,
           });
@@ -8808,7 +8838,8 @@ async function runMainAnalyzerJobBody(
         ) {
           setPendingAttribution(cache, failedId, true);
         }
-        const classified = classifyAnalysisFailure(e, phase1AnalyzerLabel, {
+        const classified = classifyAnalysisFailure(e, phase1AnalyzerLabel(e), {
+          phase: 1,
           chapter: { id: failedId, title: recordRef.chapterHints[i].title },
         });
         const attributionRecord = recordFailedChapter(cache, failedId, classified, 'attribution');
@@ -9102,7 +9133,7 @@ async function runMainAnalyzerJobBody(
           setPhaseEngine(job, 0, activeEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        console.log(`[analysis] ${manuscriptId}: ${reason}`);
+        logFallbackSwitch(job, 'analysis', manuscriptId, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(
@@ -9761,8 +9792,9 @@ async function runMainAnalyzerJobBody(
       remediation,
       detail,
       fixes,
-    } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
+    } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel(e), phase1TerminalLabel?.(e)), {
       chapter: terminalFailureChapter(job, e),
+      phase: job.failingPhase,
     });
     /* #3084 F7 — `fixes` travels on the SSE `error` event ONLY. `endJob`'s
        #3004 last-outcome record deliberately stays code+message (nothing on the
@@ -10352,9 +10384,9 @@ async function runSubsetAnalyzerJobBody(
      phase it died in, not a bare stack). The 2026-06-06 ch12 incident
      surfaced only as "sentences.map is not a function" with no
      phase/chapter context. */
-  const analyzerLabel = engineLabel(selection.engine, selection.model);
+  let analyzerLabel = (err?: unknown) => servingLabel(job, selection, selection.engine, selection.model, err);
   /* #3435 — hoisted for the terminal catch, as in the main route. */
-  let phase1TerminalLabel: string | undefined;
+  let phase1TerminalLabel: ((err?: unknown) => string) | undefined;
   let lastStep = 'init';
   /* #4031 (Task 24, N2) — a Phase-0a snapshot's cache patch that faulted (it can carry
      a re-mint: decisions plus the takes' remap, which no later patch repeats). It is
@@ -10405,15 +10437,16 @@ async function runSubsetAnalyzerJobBody(
        (whoever holds a card wins). */
     let subsetModelId = selection.model;
     let subsetEngine: AnalysisEngine = selection.engine;
+    analyzerLabel = (err?: unknown) => servingLabel(job, selection, subsetEngine, subsetModelId, err);
     setPhaseEngine(job, 0, selection.engine);
     /* Plan 118 — Phase 1 (attribution) analyzer for the subset retry; equals
        `selection` when no split is configured. */
     const phase1Analyzer = phase1Selection.analyzer;
-    const phase1AnalyzerLabel = engineLabel(phase1Selection.engine, phase1Selection.model);
-    phase1TerminalLabel = phase1AnalyzerLabel;
     let phase1ModelId = phase1Selection.model;
     /* #3084 P30 — reassigned together with phase1ModelId on a fallback switch. */
     let phase1Engine: AnalysisEngine = phase1Selection.engine;
+    const phase1AnalyzerLabel = (err?: unknown) => servingLabel(job, phase1Selection, phase1Engine, phase1ModelId, err);
+    phase1TerminalLabel = phase1AnalyzerLabel;
     setPhaseEngine(job, 1, phase1Selection.engine);
     if (selection.engine === 'local' || phase1Selection.engine === 'local') job.ollamaServed = true;
     /* srv-59 Task 9b — ONE escalation-window budget shared across every
@@ -10537,7 +10570,7 @@ async function runSubsetAnalyzerJobBody(
        route. */
     log(
       0,
-      `Re-analyzing ${toRun.length} chapter${toRun.length === 1 ? '' : 's'} via ${analyzerLabel}.`,
+      `Re-analyzing ${toRun.length} chapter${toRun.length === 1 ? '' : 's'} via ${analyzerLabel()}.`,
     );
     /* #3506 — with stage1 on disk, a pending chapter with no cast (a merge or
        split reset it) joins this Phase-0a pass even when the run does not target
@@ -10623,12 +10656,12 @@ async function runSubsetAnalyzerJobBody(
         language: bookLanguage,
         onWaiting: () => emitHeartbeat(0, ch.id),
         onChunk: (info) => emitHeartbeat(0, ch.id, info),
-        onThrottle: (waitMs, reason) => {
+        onThrottle: (waitMs, reason, servedBy) => {
           send({
             kind: 'throttle',
             phaseId: 0,
             chapterIndex: ch.id,
-            model: subsetModelId,
+            model: servingModelId(selection, subsetModelId, servedBy),
             waitMs,
             reason,
           });
@@ -10643,7 +10676,7 @@ async function runSubsetAnalyzerJobBody(
             setPhaseEngine(job, 0, subsetEngine);
             markFallbackActive(job, selection.fallbackModel);
           }
-          console.log(`[analysis-subset] ${manuscriptId}: ${reason}`);
+          logFallbackSwitch(job, 'analysis-subset', manuscriptId, selection, reason);
         },
       };
       try {
@@ -10769,7 +10802,7 @@ async function runSubsetAnalyzerJobBody(
         if (noteReasoningOverflow(job, structureBudget, chErr, { id: ch.id, title: ch.title }, 0)) throw chErr;
         chapterCast[ch.id] = [];
         cache.chapterCast = chapterCast;
-        const classified = classifyAnalysisFailure(chErr, analyzerLabel);
+        const classified = classifyAnalysisFailure(chErr, analyzerLabel(chErr), { phase: 0 });
         const castRecord = recordFailedChapter(cache, ch.id, classified, 'cast');
         await patchCacheInFailureCatch(manuscriptId, { fields: cacheFields(cache, SUBSET_PHASE0_FIELDS) }, ch.id);
         /* #4718 — the classified message, as in the main route's catch. */
@@ -11043,7 +11076,7 @@ async function runSubsetAnalyzerJobBody(
           label: PHASES[1].label,
           model: phase1ModelId,
         });
-      log(1, `Chapter ${ch.id} — ${ch.title}: attributing sentences via ${phase1AnalyzerLabel}…`);
+      log(1, `Chapter ${ch.id} — ${ch.title}: attributing sentences via ${phase1AnalyzerLabel()}…`);
       /* #528 — use the same resilient runner as the main route: coverage guard
          + large-chapter chunking. The subset (Re-analyse) path previously made
          a bare runStage2Chapter call with no guard and no chunking, so a large
@@ -11093,14 +11126,14 @@ async function runSubsetAnalyzerJobBody(
                 setPhaseEngine(job, 1, phase1Engine);
                 markFallbackActive(job, phase1Selection.fallbackModel);
               }
-              console.log(`[analysis-subset] ${manuscriptId}: ${reason}`);
+              logFallbackSwitch(job, 'analysis-subset', manuscriptId, phase1Selection, reason);
             },
-            onThrottle: (waitMs, reason) => {
+            onThrottle: (waitMs, reason, servedBy) => {
               send({
                 kind: 'throttle',
                 phaseId: 1,
                 chapterIndex: ch.id,
-                model: phase1ModelId,
+                model: servingModelId(phase1Selection, phase1ModelId, servedBy),
                 waitMs,
                 reason,
               });
@@ -11145,7 +11178,8 @@ async function runSubsetAnalyzerJobBody(
           /* #5197 — a skipped ungrounded chapter is not what the run ends on, so
              it must not choose the model a later terminal failure names. */
           if (!(err instanceof UngroundedAttributionError)) job.failingPhase ??= 1;
-          const classified = classifyAnalysisFailure(err, phase1AnalyzerLabel, {
+          const classified = classifyAnalysisFailure(err, phase1AnalyzerLabel(err), {
+            phase: 1,
             chapter: { id: ch.id, title: ch.title },
           });
           const attributionRecord = recordFailedChapter(cache, ch.id, classified, 'attribution');
@@ -11440,7 +11474,7 @@ async function runSubsetAnalyzerJobBody(
           setPhaseEngine(job, 0, subsetEngine);
           markFallbackActive(job, selection.fallbackModel);
         }
-        console.log(`[analysis-subset] ${manuscriptId}: ${reason}`);
+        logFallbackSwitch(job, 'analysis-subset', manuscriptId, selection, reason);
       },
     });
     const guarded = await stripThirdPartyFrontMatter(
@@ -11968,8 +12002,9 @@ async function runSubsetAnalyzerJobBody(
       remediation,
       detail,
       fixes,
-    } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel, phase1TerminalLabel), {
+    } = classifyAnalysisFailure(e, terminalFailureLabel(job, analyzerLabel(e), phase1TerminalLabel?.(e)), {
       chapter: terminalFailureChapter(job, e),
+      phase: job.failingPhase,
     });
     console.error('[analysis-subset] failed', {
       manuscriptId,

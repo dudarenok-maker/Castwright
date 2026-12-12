@@ -1,0 +1,4 @@
+2026-12-11 15:56:35.722 [generation] This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on "Keep both voice engines loaded" in Admin → Model Manager → Voice engine avoids engine-swap latency.
+2026-12-11 15:56:47.741 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 15:56:47.749 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:00:35.463 [splice] ebur128 measurement unavailable for 03-chapter-one-the-knock; sidecar keeps loudnorm's self-reported figures

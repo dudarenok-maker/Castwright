@@ -8,7 +8,7 @@
    boundary, matching the rest of the audio suite. */
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
@@ -149,6 +149,13 @@ vi.mock('../audio/finalize-chapter-write.js', async (importOriginal) => {
 vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../workspace/chapter-take.js')>();
   return { ...real, commitTake: vi.fn(real.commitTake) };
+});
+
+/* #5593 — spy-wrap the real decode (same pattern as the spies above) so one
+   case can hand the route a base that decodes far shorter than its segments. */
+vi.mock('../tts/mp3.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../tts/mp3.js')>();
+  return { ...real, decodeAudioToPcm: vi.fn(real.decodeAudioToPcm) };
 });
 
 beforeAll(async () => {
@@ -1704,5 +1711,105 @@ describe('POST /:bookId/chapters/:chapterId/splice — curated failure frame (#4
 
   it('a plain error keeps its own message behind the Splice failed prefix', async () => {
     expect(await failPrepareWith(new Error('encoder exploded'))).toBe('Splice failed: encoder exploded');
+  });
+});
+
+/* #5593 — a base take that decodes far shorter than segments.json says would
+   clamp every offset to the end of the tiny buffer and "succeed" with a chapter
+   that is only the re-recorded run. It must be refused before any synthesis or
+   file write. */
+describe('POST /:bookId/chapters/:chapterId/splice (rerecord) — short decoded base (#5593)', () => {
+  let shortBookId: string;
+  let shortAudioRoot: string;
+
+  beforeAll(async () => {
+    const [{ makeBookId }, mp3, { mintTakeId }] = await Promise.all([
+      import('../workspace/paths.js'),
+      import('../tts/mp3.js'),
+      import('../workspace/chapter-take.js'),
+    ]);
+    const author = 'Short Base Author';
+    const series = 'Standalones';
+    const title = 'Short Base Story';
+    shortBookId = makeBookId(author, series, title);
+    const bookDir = join(workspaceRoot, 'books', author, series, title);
+    shortAudioRoot = join(bookDir, 'audio');
+    mkdirSync(shortAudioRoot, { recursive: true });
+    mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
+    writeFileSync(join(bookDir, 'manuscript.txt'), 'placeholder');
+    writeFileSync(
+      join(bookDir, '.audiobook', 'state.json'),
+      JSON.stringify({
+        bookId: shortBookId,
+        manuscriptId: TITLE_LED_MANUSCRIPT_ID,
+        title,
+        author,
+        series,
+        seriesPosition: null,
+        isStandalone: true,
+        manuscriptFile: 'manuscript.txt',
+        castConfirmed: true,
+        language: 'en',
+        chapters: [{ id: 1, title: 'Chapter 1', slug: SLUG, duration: '3:47' }],
+        coverGradient: ['#000', '#fff'],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+    writeFileSync(
+      join(bookDir, '.audiobook', 'cast.json'),
+      JSON.stringify({ characters: [{ id: 'amy', name: 'Amy', gender: 'female', attributes: [] }] }),
+    );
+    const mp3Bytes = await mp3.encodePcmToAudio(tone(1.0, 9000), SR, { format: 'mp3', quality: 2 });
+    writeFileSync(join(shortAudioRoot, `${SLUG}.mp3`), mp3Bytes);
+    writeFileSync(
+      join(shortAudioRoot, `${SLUG}.segments.json`),
+      JSON.stringify({
+        bookId: shortBookId,
+        chapterId: 1,
+        chapterTitle: 'Chapter 1',
+        /* Already identified, so the base read has no legacy id to stamp. */
+        takeId: mintTakeId(),
+        durationSec: 227,
+        sampleRate: SR,
+        modelKey: 'kokoro-v1',
+        synthesizedAt: new Date().toISOString(),
+        segments: [{ groupIndex: 0, characterId: 'amy', sentenceIds: [1], startSec: 0, endSec: 227 }],
+      }),
+    );
+  });
+
+  it('fails before synthesising and leaves the live take byte-identical', async () => {
+    const mp3 = await import('../tts/mp3.js');
+    const synthMock = vi.mocked((await import('../tts/synthesise-chapter.js')).synthesiseChapter);
+    const prepareSpy = vi.mocked((await import('../audio/finalize-chapter-write.js')).prepareChapterAudio);
+    synthMock.mockClear();
+    prepareSpy.mockClear();
+    const audioPath = join(shortAudioRoot, `${SLUG}.mp3`);
+    const segPath = join(shortAudioRoot, `${SLUG}.segments.json`);
+    const audioBefore = readFileSync(audioPath);
+    const segBefore = readFileSync(segPath);
+    const abortMock = vi.mocked((await import('./generation.js')).abortInFlightChapterJob);
+    abortMock.mockClear();
+    vi.mocked(mp3.decodeAudioToPcm).mockResolvedValueOnce(tone(3, 9000));
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(shortBookId)}/chapters/1/splice`)
+      .send({ mode: 'rerecord', characterId: 'amy', modelKey: 'kokoro-v1' });
+
+    const events = parseSse(res.text);
+    const failed = events.find((e) => e.type === 'chapter_failed');
+    expect(failed, `expected chapter_failed, got ${res.text}`).toBeTruthy();
+    expect(failed!.errorReason).toContain('Generate the chapter again');
+    expect(failed!.errorReason).toContain('could not be read back in full (about 3 s of');
+    /* The refusal advises regenerating, so it must not kill a running render first. */
+    expect(abortMock).not.toHaveBeenCalled();
+    expect(events.some((e) => e.type === 'splice_complete')).toBe(false);
+    expect(synthMock).not.toHaveBeenCalled();
+    expect(prepareSpy).not.toHaveBeenCalled();
+    expect(readFileSync(audioPath).equals(audioBefore)).toBe(true);
+    expect(readFileSync(segPath).equals(segBefore)).toBe(true);
+    /* No `.previous` take, journal or staging file: only the two fixtures. */
+    expect(readdirSync(shortAudioRoot).sort()).toEqual([`${SLUG}.mp3`, `${SLUG}.segments.json`]);
   });
 });
