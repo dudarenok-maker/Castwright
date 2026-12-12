@@ -655,7 +655,7 @@ function ABCard({
           onClick={onPlay}
           disabled={!available || noAudio}
           aria-label={isPlaying ? `Pause ${label}` : `Play ${label}`}
-          className={`w-12 h-12 rounded-full grid place-items-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${isNew ? 'bg-ink text-canvas hover:bg-ink-soft' : 'bg-canvas border border-ink/15 text-ink hover:bg-ink hover:text-canvas'}`}
+          className={`w-12 h-12 shrink-0 rounded-full grid place-items-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${isNew ? 'bg-ink text-canvas hover:bg-ink-soft' : 'bg-canvas border border-ink/15 text-ink hover:bg-ink hover:text-canvas'}`}
         >
           {!available && isNew ? (
             <IconSpinner className="w-5 h-5 animate-spin" />

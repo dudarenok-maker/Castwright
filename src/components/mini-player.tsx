@@ -729,7 +729,7 @@ export function MiniPlayer({
               <IconForward className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0 overflow-hidden">
             <span className="text-[11px] tabular-nums text-canvas/60 w-10 text-right">
               {formatTime(currentSec)}
             </span>

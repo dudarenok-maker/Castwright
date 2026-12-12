@@ -89,10 +89,8 @@ export function Waveform({ progress, active, peaks, issues }: WaveformProps) {
             key={i}
             // flex-1 (not a fixed pixel width) so the 48 bars span the full
             // container — a fixed width under-fills the wide mini-player scrubber,
-            // leaving a flat tail (the "waveform not rendering" report). No
-            // min-width: 48 bars at 2px + gaps needed 190px, overflowing the
-            // ~160px A/B card cell at phone width; bars shrink to a hairline.
-            className={`flex-1 rounded-sm transition-colors ${cls}`}
+            // leaving a flat tail (the "waveform not rendering" report).
+            className={`flex-1 min-w-[2px] rounded-sm transition-colors ${cls}`}
             style={{ height: `${h * 100}%` }}
             title={
               region
