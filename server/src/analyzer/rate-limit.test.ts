@@ -199,6 +199,18 @@ describe('GeminiRateLimiter', () => {
     });
   });
 
+  it('keeps the UTC day for an OpenAI-compatible endpoint RPD cap (OpenRouter resets at UTC midnight, not Pacific)', async () => {
+    _setUserSettingsCacheForTest({ analyzerRateLimitsByModel: { 'openai:openrouter::x:free': { rpd: 1 } } });
+    vi.setSystemTime(new Date('2026-12-12T23:00:00.000Z'));
+    await limiter.acquire('openai:openrouter::x:free', 1_000);
+    const err = await limiter.acquire('openai:openrouter::x:free', 1_000).catch((e) => e);
+    expect(err).toBeInstanceOf(DailyQuotaExhaustedError);
+    expect((err as DailyQuotaExhaustedError).resetAt.toISOString()).toBe('2026-12-13T00:00:00.000Z');
+    /* 01:00Z: the UTC day flipped, the Pacific day has not. */
+    vi.setSystemTime(new Date('2026-12-13T01:00:00.000Z'));
+    await expect(limiter.acquire('openai:openrouter::x:free', 1_000)).resolves.toBeUndefined();
+  });
+
   it('resets the local RPD count at Pacific midnight, not UTC midnight', async () => {
     process.env.GEMINI_RPM_FAKE_MODEL = '500';
     process.env.GEMINI_TPM_FAKE_MODEL = '10000000';

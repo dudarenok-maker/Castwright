@@ -179,7 +179,7 @@ interface ModelState {
   rpmWindow: number[]; // sliding 60-s window of acquire timestamps
   tpmWindow: TpmEntry[]; // sliding 60-s window of {ts, tokens}
   rpdCount: number; // requests so far this UTC day
-  rpdDayKey: string; // 'YYYY-MM-DD' (Pacific) — flip resets rpdCount
+  rpdDayKey: string; // 'YYYY-MM-DD' (Pacific for Gemini, UTC for endpoints) — flip resets rpdCount
   /** Hard floor on the next acquire's timestamp, set by recordRejection.
       0 means no override; otherwise acquire waits until Date.now() >=
       this value before checking RPM/TPM. Aligns our view with Google's
@@ -221,6 +221,17 @@ function pacificDayKey(now = Date.now()): string {
   return `${w.y}-${String(w.mo).padStart(2, '0')}-${String(w.d).padStart(2, '0')}`; // 'YYYY-MM-DD'
 }
 
+/** Whether `model`'s daily quota rolls over at Pacific midnight. Only Gemini's
+    does; OpenAI-compatible endpoint caps (e.g. OpenRouter's free-model daily
+    counter) keep the UTC day, as before #5530. */
+function usesPacificDay(model: string): boolean {
+  return inferEngineFromModelId(model) !== 'openai';
+}
+
+function dayKeyFor(model: string, now = Date.now()): string {
+  return usesPacificDay(model) ? pacificDayKey(now) : new Date(now).toISOString().slice(0, 10);
+}
+
 /** The next instant strictly after `now` at which the Pacific calendar day
     flips (the Gemini daily-quota reset). */
 export function nextPacificMidnight(now = Date.now()): Date {
@@ -236,6 +247,14 @@ export function nextPacificMidnight(now = Date.now()): Date {
     }
   }
   return new Date(targetDay + 8 * 3_600_000); // unreachable: PST fallback
+}
+
+/** The next instant strictly after `now` at which `model`'s daily quota resets:
+    Pacific midnight for Gemini, UTC midnight for endpoint ids. */
+export function nextDailyReset(model: string, now = Date.now()): Date {
+  if (usesPacificDay(model)) return nextPacificMidnight(now);
+  const d = new Date(now);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1));
 }
 
 type ThrottleReason = 'rpm' | 'tpm' | 'rpd' | 'retry-after';
@@ -255,13 +274,13 @@ export class GeminiRateLimiter {
         rpmWindow: [],
         tpmWindow: [],
         rpdCount: 0,
-        rpdDayKey: pacificDayKey(),
+        rpdDayKey: dayKeyFor(model),
         blockUntil: 0,
         dailyExhaustedUntil: 0,
       };
       this.state.set(model, s);
     } else {
-      const today = pacificDayKey();
+      const today = dayKeyFor(model);
       if (s.rpdDayKey !== today) {
         s.rpdCount = 0;
         s.rpdDayKey = today;
@@ -320,7 +339,7 @@ export class GeminiRateLimiter {
       if (s.dailyExhaustedUntil !== 0) s.dailyExhaustedUntil = 0;
 
       if (s.rpdCount >= limits.rpd) {
-        throw new DailyQuotaExhaustedError(model, nextPacificMidnight(now));
+        throw new DailyQuotaExhaustedError(model, nextDailyReset(model, now));
       }
 
       /* recordRejection-imposed hard floor: a 429 from Google with a
