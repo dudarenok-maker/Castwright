@@ -318,6 +318,8 @@ Run by / date / SHA:
    Result:
 3. A chunk the target cannot take: input-too-large failure (or escalation-skip warning) logged, no request in the target's log. Result:
 
+A117 finding (2026-12-11, qwen3.5:4b at `num_ctx` 16384): 7 of 39 target chunks ended `done_reason: length` with `prompt_eval_count + eval_count` equal to `num_ctx`, and stage 2 ended `analyzer-truncated`. Expectation now: on a fallback target below 32768 tokens, stage-2 and the other output-heavy passes cap each chunk at (context - 4000) / 4 x 2 characters, so a 16k target gets stage-2 chunks of at most 6192 chars and no `done_reason: length` at the sum equal to `num_ctx`. The run may still be slow (more calls). A verbose model may still truncate; record that, it is not a failure of the guard.
+
 Run by / date / SHA:
 
 ## 9. Same-card eviction — register row A116
