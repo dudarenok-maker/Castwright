@@ -330,9 +330,10 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _openPairing({PairingQr? initialQr}) async {
-    // A link arriving while a pair is finishing (pairing screen popped, _boot
-    // still running) is deliberately dropped: the device is already paired and
-    // the user can re-scan. Decision of record: #5608.
+    // A link arriving while a pair is finishing (screen popped; _retireRuntime
+    // / _boot running) lands in _incomingQr with no listener and is overwritten
+    // by the next open's seed below, so it is dropped: the device is already
+    // paired and the user can re-scan. Decision of record: #5608.
     if (_pairingOpen) {
       // Never stack a second screen: fill the open one instead. A 401 repair
       // request carries no QR and leaves the fields alone.
