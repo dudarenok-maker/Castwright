@@ -18,6 +18,7 @@
 - **If a voice check keeps your graphics card busy after a chapter finishes, the log now says why.** With the speaker check on, Castwright records a few short lines in a voice whose own lines in your book are too few, or too unlike each other, to judge by, so it has something to compare against. It always did; the log just never said so.
 - **Deleting a voice from your library no longer stops with a retry message over a book with no characters, just because a book was renamed at the same moment.**
 - **A damaged MOBI or AZW3 file now says so instead of failing with a server error.** If a book file is empty or damaged, Castwright tells you "This MOBI/AZW3 file could not be read: the file appears to be malformed." Re-export the book from where you got it and try again. Books that were fine before are not affected.
+- **A malformed book no longer stalls the import.** A book file with a long run of broken, unclosed tags in its text could make the import crawl for seconds while it marked emphasis and stripped tags; that now takes a few milliseconds, and the text comes out exactly as before.
 
 **Upgrading**
 
