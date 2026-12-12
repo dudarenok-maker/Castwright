@@ -19,9 +19,15 @@ import 'package:flutter_test/flutter_test.dart';
 // device is already paired and the user can re-scan. These tests pin that.
 
 class _MemStore implements PairingStore {
-  PairedServer? server = const PairedServer(
-      url: 'https://192.168.1.5:8443', token: 'old', caFingerprint: 'f');
-  String? caPem = 'pem';
+  _MemStore({bool paired = true}) {
+    if (paired) {
+      server = const PairedServer(
+          url: 'https://192.168.1.5:8443', token: 'old', caFingerprint: 'f');
+      caPem = 'pem';
+    }
+  }
+  PairedServer? server;
+  String? caPem;
   @override
   Future<PairedServer?> load() async => server;
   @override
@@ -158,5 +164,54 @@ void main() {
 
     expect(_fieldText(tester, 'field-host'), '192.168.1.9:8443');
     expect(find.byKey(const Key('pair-host-banner')), findsOneWidget);
+  });
+
+  // The other window: the link arrives while the pair request is in flight,
+  // so the pairing screen holds it; the pair then succeeds and the held link
+  // is discarded (`!paired` in `_pair`'s finally).
+  testWidgets('a link held during an in-flight pair that succeeds is dropped',
+      (tester) async {
+    final store = _MemStore(paired: false);
+    final links = StreamController<Uri>();
+    addTearDown(links.close);
+    final redeem = Completer<RedeemResult>();
+    await tester.pumpWidget(AudiobookCompanionApp(
+      store: store,
+      service: PairingService(
+        fetchCa: (_) async => 'pem',
+        verifyTag: (_, _) => true,
+        redeem: (_, _, _) => redeem.future,
+      ),
+      deepLinks: links.stream,
+      runtimeFactory: (Connection c,
+              {CompanionAudioHandler? handler,
+              void Function()? onRepairNeeded}) async =>
+          buildDemoRuntime(
+              fs: InMemoryFileStore(),
+              root: '/t',
+              engine: DemoAudioEngine()),
+    ));
+    await _settleAsync(tester);
+
+    links.add(Uri.parse(_linkA));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pair'));
+    await tester.pump();
+    expect(find.text('Pairing…'), findsOneWidget);
+
+    links.add(Uri.parse(_linkB));
+    await tester.pump();
+    // The form stays fixed under the request.
+    expect(_fieldText(tester, 'field-host'), '192.168.1.5:8443');
+
+    redeem.complete(const RedeemResult(token: 'tok', caFingerprint: 'f'));
+    await _settleAsync(tester);
+
+    expect(find.byType(PairingScreen, skipOffstage: false), findsNothing);
+    expect(find.byKey(const Key('pair-host-banner')), findsNothing);
+    expect(store.server!.token, 'tok');
+    expect(store.server!.url, contains('192.168.1.5'),
+        reason: 'the pair stands; B never re-paired');
+    expect(find.byType(LibraryHomeScreen), findsOneWidget);
   });
 }
