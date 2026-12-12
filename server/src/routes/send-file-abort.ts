@@ -8,13 +8,21 @@ import type { Request, Response } from '../http.js';
    error. It is a normal end of the stream, not a server failure.
 
    Real send failures carry a `.status` (dotfile-deny, ENOENT, ...) or are some
-   other Error on a still-open response; those are NOT aborts. `req.destroyed`
+   other Error on a still-open socket; those are NOT aborts. Express maps only
+   ECONNRESET to the `Request aborted` error above: any other socket error
+   (EPIPE, ETIMEDOUT on POSIX) reaches the callback status-less and BEFORE the
+   socket's `close` has set `req.aborted` / `res.destroyed`, so the fallback
+   keys on `req.socket.destroyed`, which is already true then. `req.destroyed`
    is deliberately not consulted: Node marks a fully-read GET request destroyed
    on a healthy connection, so it would misclassify real errors. */
 export function isClientAbort(err: unknown, req: Request, res: Response): boolean {
   if (!err || typeof err !== 'object') return false;
   const e = err as { code?: unknown; message?: unknown; status?: unknown };
-  if (e.code === 'ECONNABORTED' || e.message === 'Request aborted') return true;
   if (typeof e.status === 'number') return false;
-  return (req as { aborted?: boolean }).aborted === true || res.destroyed;
+  if (e.code === 'ECONNABORTED' || e.message === 'Request aborted') return true;
+  return (
+    (req as { aborted?: boolean }).aborted === true ||
+    res.destroyed ||
+    req.socket?.destroyed === true
+  );
 }
