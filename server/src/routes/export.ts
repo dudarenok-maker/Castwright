@@ -51,6 +51,7 @@ import {
 import { renameWithRetry } from '../workspace/atomic-rename.js';
 import { findChapterAudio } from '../workspace/chapter-take.js';
 import { sanitizeIdSegment } from '../util/safe-path.js';
+import { isClientAbort } from './send-file-abort.js';
 import { pathForClientOrNull } from '../lan-paths.js';
 import {
   AVG_CHAPTER_BYTES,
@@ -735,6 +736,11 @@ exportRouter.get('/:bookId/exports/:exportId/download', async (req: Request, res
     },
     (err) => {
       if (!err) return;
+      /* A browser cancelling the download drops the socket: a normal end. */
+      if (isClientAbort(err, req, res)) {
+        console.debug(`[export] client aborted download of ${path}`);
+        return;
+      }
       const status = (err as { status?: number }).status ?? 500;
       /* Template literal, not `%s` placeholders: logger.ts's timestamp patch
          inserts the timestamp as the first argument, so this string is never
