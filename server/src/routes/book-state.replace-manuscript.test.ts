@@ -206,6 +206,18 @@ describe('replace-manuscript handler', () => {
     expect(res.status).toBe(400);
   });
 
+  it('#5617 — an all-zero .mobi answers 415 with the fixed sentence, like the other upload routes', async () => {
+    const res = await request(app)
+      .post(`/api/books/${bookId}/replace-manuscript`)
+      .attach('file', Buffer.alloc(1_043_974), 'x.mobi');
+    expect(res.status).toBe(415);
+    expect(res.body).toEqual({
+      error: 'This MOBI/AZW3 file could not be read: the file appears to be malformed.',
+    });
+    /* Refused before any write: the old manuscript is still the book's file. */
+    expect(readFileSync(join(bookDir, 'manuscript.md'), 'utf8')).toBe(ORIGINAL_BODY);
+  });
+
   it('plan 285 — replace resets revisions.json to a NEW fileId and never deletes it', async () => {
     const revisionsPath = join(bookDir, '.audiobook', 'revisions.json');
     const OLD = '000000000000001-aaaaaaaa';

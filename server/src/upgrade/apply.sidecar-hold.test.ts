@@ -12,11 +12,17 @@ vi.mock('node:child_process', async (importOriginal) => ({
   execSync: vi.fn(() => ''),
 }));
 
-import { createApplySteps } from './apply.js';
+import { applyUpgrade, createApplySteps, type ApplySteps } from './apply.js';
+import {
+  registerActiveSupervisor,
+  SidecarHoldRefusedError,
+  type SidecarSupervisor,
+} from '../tts/sidecar-supervisor.js';
 
 const ORIGINAL_ACCELERATOR = process.env.ACCELERATOR;
 
 afterEach(() => {
+  registerActiveSupervisor(null);
   if (ORIGINAL_ACCELERATOR === undefined) delete process.env.ACCELERATOR;
   else process.env.ACCELERATOR = ORIGINAL_ACCELERATOR;
 });
@@ -92,5 +98,126 @@ describe('pipInstall sidecar hold (#5770)', () => {
     );
     await steps.pipInstall('/rel');
     expect(run).toHaveBeenCalled();
+  });
+});
+
+describe('pipInstall default hold (#5770)', () => {
+  it('without an injected hold it runs inside the registered supervisor withSidecarHeld', async () => {
+    process.env.ACCELERATOR = 'cpu';
+    const calls: string[] = [];
+    const withSidecarHeld = vi.fn(async <T>(fn: () => Promise<T>): Promise<T> => {
+      calls.push('hold:enter');
+      try {
+        return await fn();
+      } finally {
+        calls.push('hold:exit');
+      }
+    });
+    registerActiveSupervisor({ withSidecarHeld } as unknown as SidecarSupervisor);
+    const steps = createApplySteps(
+      { venvDir: '/venv', log: () => {} },
+      {
+        run: vi.fn(async (_py: string, args: string[]) => {
+          calls.push(`pip ${args.join(' ')}`);
+        }),
+        markerDel: () => {
+          calls.push('marker:delete');
+        },
+        markerWrite: () => {},
+      },
+    );
+    await steps.pipInstall('/rel');
+    expect(withSidecarHeld).toHaveBeenCalledOnce();
+    expect(calls[0]).toBe('hold:enter');
+    expect(calls[1]).toBe('marker:delete');
+    expect(calls[calls.length - 1]).toBe('hold:exit');
+  });
+});
+
+describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
+  const NO_PROCESS = [
+    ['code-43 trip', 'The voice engine is held down after repeated crash-loop exits (code-43 streak).'],
+    ['respawn exhausted', 'The voice engine gave up restarting after repeated failures.'],
+  ] as const;
+  const OTHER = [
+    ['a hold already running', 'The voice engine is already held for another maintenance task.'],
+    ['an adopted sidecar', 'The voice engine on this port was started outside Castwright.'],
+    ['a respawn in flight', 'The voice engine is still starting or restarting.'],
+  ] as const;
+
+  function refusing(msg: string, noProcess: boolean) {
+    const calls: string[] = [];
+    const run = vi.fn(async () => {
+      calls.push('pip');
+    });
+    const steps = createApplySteps(
+      { venvDir: '/venv', log: () => {} },
+      {
+        holdSidecar: async () => {
+          throw new SidecarHoldRefusedError(msg, noProcess);
+        },
+        run,
+        markerDel: () => {},
+        markerWrite: () => {},
+      },
+    );
+    return { steps, run };
+  }
+
+  it.each(NO_PROCESS)('proceeds with pip, unheld, when no sidecar process exists (%s)', async (_n, msg) => {
+    process.env.ACCELERATOR = 'cpu';
+    const h = refusing(msg, true);
+    await h.steps.pipInstall('/rel');
+    expect(h.run).toHaveBeenCalled();
+  });
+
+  it.each(OTHER)('refuses without running pip, and LAN sees the refusal sentence (%s)', async (_n, msg) => {
+    process.env.ACCELERATOR = 'cpu';
+    const h = refusing(msg, false);
+    await expect(h.steps.pipInstall('/rel')).rejects.toThrow(msg);
+    expect(h.run).not.toHaveBeenCalled();
+
+    const steps: ApplySteps = {
+      rmDir: async () => {},
+      exists: () => false,
+      extract: async () => {},
+      npmCi: async () => {},
+      pipInstall: h.steps.pipInstall,
+      readReqHash: () => 'old',
+      writeReqHash: () => {},
+      readStamp: () => ({ pythonTag: 'cp312', profile: 'cpu', reqHash: 'x' }),
+      resolveRequired: () => ({ pythonTag: 'cp312', profile: 'cpu', reqHash: 'y' }),
+      flipPointer: async () => {},
+      spawnRestarter: () => {},
+    };
+    const res = await applyUpgrade(
+      {
+        installRoot: '/install',
+        releasesDir: '/install/releases',
+        stagedZipPath: '/z',
+        topDir: 't',
+        candidateVersion: '1.0.0',
+        reqHash: 'new',
+        oldPid: 1,
+      },
+      steps,
+    );
+    expect(res.ok).toBe(false);
+    expect(res.phase).toBe('pip-install');
+    expect(res.errorLan).toBe(msg);
+    expect(res.errorLan).not.toContain('(pip) failed');
+  });
+
+  it('a pip failure inside a granted hold is not mistaken for a refusal', async () => {
+    process.env.ACCELERATOR = 'cpu';
+    const run = vi.fn(async () => {
+      throw new SidecarHoldRefusedError('noProcess-lookalike from inside fn', true);
+    });
+    const steps = createApplySteps(
+      { venvDir: '/venv', log: () => {} },
+      { holdSidecar: (fn) => fn(), run, markerDel: () => {}, markerWrite: () => {} },
+    );
+    await expect(steps.pipInstall('/rel')).rejects.toThrow('lookalike');
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });

@@ -126,6 +126,21 @@ export interface SidecarSupervisorOpts {
   onTrip?: (trip: RestartTrip) => void;
 }
 
+/** A `withSidecarHeld` refusal (thrown before `fn` runs and before anything
+    moved). Every message is a fixed, path-free sentence safe to show a LAN
+    client. `noProcess` marks the two refusals where no sidecar process exists
+    at all (code-43 hold-down, respawn exhausted): nothing holds the venv's
+    DLLs, so a caller whose only need is "nothing has the files open" may
+    proceed without the hold. */
+export class SidecarHoldRefusedError extends Error {
+  readonly noProcess: boolean;
+  constructor(message: string, noProcess = false) {
+    super(message);
+    this.name = 'SidecarHoldRefusedError';
+    this.noProcess = noProcess;
+  }
+}
+
 export interface SidecarSupervisor {
   /** Spawn the initial sidecar and begin supervising. */
   start: () => Promise<void>;
@@ -642,19 +657,21 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
     /* Every refusal is decided synchronously, before any state moves, so a
        refused call leaves the supervisor exactly as it found it. */
     if (held) {
-      throw new Error('The voice engine is already held for another maintenance task — wait for it to finish, then retry.');
+      throw new SidecarHoldRefusedError('The voice engine is already held for another maintenance task — wait for it to finish, then retry.');
     }
-    if (stopped) throw new Error('The server is shutting down; the voice engine cannot be held.');
+    if (stopped) throw new SidecarHoldRefusedError('The server is shutting down; the voice engine cannot be held.');
     if (restart43Trip !== null) {
-      throw new Error(
+      throw new SidecarHoldRefusedError(
         'The voice engine is held down after repeated crash-loop exits (code-43 streak) — ' +
           'fix the device assignment and restart the server before installing.',
+        true,
       );
     }
     if (consecutiveFailures > maxConsecutiveFailures) {
-      throw new Error(
+      throw new SidecarHoldRefusedError(
         'The voice engine gave up restarting after repeated failures — ' +
           'use "Restart sidecar" (or restart the server) before installing.',
+        true,
       );
     }
     /* adoptedWatching is the ONLY state that means "a sidecar is running that
@@ -662,13 +679,13 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
        and mid-respawn states, and recycling() is false for it AND for
        autoStart-off — neither accessor can tell them apart on its own. */
     if (adoptedWatching) {
-      throw new Error(
+      throw new SidecarHoldRefusedError(
         'The voice engine on this port was started outside Castwright, so it cannot be ' +
           'stopped for the install. Stop that process yourself, then retry.',
       );
     }
     if (handle === null && isRecycling) {
-      throw new Error('The voice engine is still starting or restarting — wait a moment, then retry.');
+      throw new SidecarHoldRefusedError('The voice engine is still starting or restarting — wait a moment, then retry.');
     }
 
     held = true;
@@ -696,7 +713,7 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
         heldExitResolve = null;
         handle = h;
         isRecycling = false;
-        throw new Error(
+        throw new SidecarHoldRefusedError(
           `The voice engine did not stop within ${Math.round(heldExitWaitMs / 1000)}s — ` +
             'it is still running. Retry in a moment.',
         );

@@ -12,7 +12,10 @@
    carries an "Encryption Type" byte at offset 0x0C inside the first record
    payload. Non-zero values (1 = old Mobipocket DRM, 2 = Mobipocket/Kindle
    DRM, including all Kindle-Store purchases) throw DrmProtectedError which
-   the route layer maps to 415. We cannot legally decrypt these. */
+   the route layer maps to 415. We cannot legally decrypt these.
+
+   A library failure on unreadable bytes (e.g. a zero-filled file) is mapped to
+   UnusableMediaError, so the routes answer 415 instead of a generic 500. */
 
 import { initMobiFile, initKf8File } from '@lingo-reader/mobi-parser';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -24,6 +27,7 @@ import { parseFilenameMetadata, parseSeriesFromTitle } from './text.js';
 import { tagExcitedDialog, tagHesitantDialog, tagShoutingDialog } from './audio-tags.js';
 import { stripHtml, extractFirstHeading, stripTitleHeading, GENERIC_NCX_RE } from './html-utils.js';
 import { UnusableMediaError } from './errors.js';
+import { ensureMobiLibraryTolerant } from './mobi-library-patch.js';
 
 /* Thrown when the MOBI / AZW3 file is DRM-protected. Both upload routes map
    this to HTTP 415: `/api/import` with a `{ error: 'drm_protected', message }`
@@ -41,8 +45,8 @@ export class DrmProtectedError extends UnusableMediaError {
    record0Offset + 0x0C (u16 big-endian).
 
    Returns 0 (no encryption) on any unexpected shape rather than throwing —
-   the underlying parser will fail with a clearer error if the file is
-   genuinely malformed. We only want this check to FIRE on the specific
+   a genuinely malformed file is refused later, when a library failure is
+   mapped to UnusableMediaError. We only want this check to FIRE on the specific
    case of "file is structurally a MOBI but flagged DRM". */
 function readMobiEncryptionType(buffer: Buffer): number {
   if (buffer.length < 78 + 4 + 0x0E) return 0;
@@ -110,6 +114,36 @@ interface MobiLikeParser {
   destroy(): void;
 }
 
+const MALFORMED_MOBI_MESSAGE = 'This MOBI/AZW3 file could not be read: the file appears to be malformed.';
+
+/* Run one library call on untrusted bytes. A failure it throws becomes an
+   UnusableMediaError (415) with a fixed, path-free sentence; the raw error is
+   logged only. Already-typed errors and Node fs errors (string code, e.g.
+   ENOSPC writing resources) pass through unchanged. Wrap ONLY library calls: a
+   throw from our own code is a real bug and must stay a 500. */
+function guardLibrary<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    throw mapLibraryError(err);
+  }
+}
+
+async function guardLibraryAsync<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    throw mapLibraryError(err);
+  }
+}
+
+function mapLibraryError(err: unknown): unknown {
+  if (err instanceof UnusableMediaError) return err;
+  if (typeof (err as { code?: unknown } | null)?.code === 'string') return err;
+  console.error('[mobi] library rejected the file', err);
+  return new UnusableMediaError(MALFORMED_MOBI_MESSAGE);
+}
+
 export async function parseMobi(
   buffer: Buffer,
   opts: { fileName?: string; extractorVersion: number; scratchDir?: string },
@@ -137,24 +171,26 @@ export async function parseMobi(
   const resourceDir = await mkdtemp(join(opts.scratchDir ?? tmpdir(), 'mobi-resources-'));
   let parser: MobiLikeParser | null = null;
   try {
+    if (!useKf8) await ensureMobiLibraryTolerant(resourceDir);
     const data = new Uint8Array(buffer);
-    parser = (
-      useKf8 ? await initKf8File(data, resourceDir) : await initMobiFile(data, resourceDir)
-    ) as unknown as MobiLikeParser;
+    parser = (await guardLibraryAsync<unknown>(() =>
+      useKf8 ? initKf8File(data, resourceDir) : initMobiFile(data, resourceDir),
+    )) as unknown as MobiLikeParser;
 
-    const meta = parser.getMetadata();
+    const lib = parser;
+    const meta = guardLibrary(() => lib.getMetadata());
     const headerTitle = (meta.title ?? '').trim();
     const headerAuthor =
       Array.isArray(meta.author) && meta.author[0] ? meta.author[0].trim() : null;
 
-    const tocLabels = buildTocLabelMap(parser.getToc() ?? []);
-    const spine = parser.getSpine();
+    const tocLabels = buildTocLabelMap(guardLibrary(() => lib.getToc()) ?? []);
+    const spine = guardLibrary(() => lib.getSpine());
     const chapters: ChapterHint[] = [];
 
     for (let i = 0; i < spine.length; i++) {
       const entry = spine[i];
       if (!entry?.id) continue;
-      const chapter = parser.loadChapter(entry.id);
+      const chapter = guardLibrary(() => lib.loadChapter(entry.id));
       const html = chapter?.html ?? '';
       if (!html.trim()) continue;
 
@@ -194,7 +230,7 @@ export async function parseMobi(
     }
 
     if (chapters.length === 0) {
-      throw new Error('MOBI had no extractable text in its spine.');
+      throw new UnusableMediaError('MOBI had no extractable text in its spine.');
     }
 
     const sourceText = chapters.map((c) => c.body).join('\n\n');

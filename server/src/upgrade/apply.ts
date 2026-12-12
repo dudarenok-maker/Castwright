@@ -17,6 +17,7 @@ import yauzl from 'yauzl';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { defaultHoldSidecar } from '../tts/install-bootstrap-shared.js';
+import { SidecarHoldRefusedError } from '../tts/sidecar-supervisor.js';
 import {
   classifyVenvState,
   readStamp,
@@ -110,6 +111,9 @@ const STEP_FAILURE_LAN: Partial<Record<ApplyPhase, string>> = {
 const UNMAPPED_STEP_LAN = 'The upgrade failed. See the server log for details.';
 
 function curateFailureForLan(err: unknown, phase: ApplyPhase): string {
+  // A refused sidecar hold (#5770) is a fixed, path-free sentence that tells the
+  // user what to do; pip never ran, so "the pip step failed" would mislead.
+  if (err instanceof SidecarHoldRefusedError) return err.message;
   const fallback = phase === 'extract' ? (err as Error).message : (STEP_FAILURE_LAN[phase] ?? UNMAPPED_STEP_LAN);
   return requestFailureMessageFs(err, fallback);
 }
@@ -285,6 +289,28 @@ export interface ApplyStepDeps {
 }
 
 /** Wire the real destructive steps. `venvDir` is the shared SIDECAR_VENV_DIR. */
+/** Runs `body` inside `hold`. A refusal that says no sidecar process exists runs
+    `body` unheld (nothing to release); every other refusal propagates. */
+async function holdForPip<T>(
+  hold: <R>(fn: () => Promise<R>) => Promise<R>,
+  log: (m: string) => void,
+  body: () => Promise<T>,
+): Promise<T> {
+  let entered = false;
+  try {
+    return await hold(async () => {
+      entered = true;
+      return body();
+    });
+  } catch (err) {
+    if (!entered && err instanceof SidecarHoldRefusedError && err.noProcess) {
+      log('[upgrade] no live sidecar process; running pip without the hold');
+      return body();
+    }
+    throw err;
+  }
+}
+
 export function createApplySteps(
   opts: { venvDir: string; log?: (m: string) => void },
   deps: ApplyStepDeps = {},
@@ -327,16 +353,20 @@ export function createApplySteps(
     },
     // Install the engine deps for the effective profile into the shared venv,
     // reading the CANDIDATE release's requirements/scripts: ROCm torch pre-install
-    // (amd only) → the profile's requirements overlay → onnxruntime→directml swap
-    // (amd-win only). For nvidia/cpu/apple this is just the overlay — same as the
-    // old single requirements.txt install for nvidia.
+    // (amd only) → the profile's requirements overlay → the onnxruntime →
+    // onnxruntime-gpu swap (nvidia only; amd/cpu/apple install plain onnxruntime
+    // via the overlay with no swap).
     pipInstall: async (releaseDir) => {
       // The running sidecar maps onnxruntime_providers_shared.dll, so on Windows pip
-      // dies with WinError 5 on the ORT swap (after the marker was deleted and
-      // onnxruntime/ half-overwritten). Hold the sidecar down for the whole body,
-      // like the kokoro/coqui/qwen install bootstraps do (#5770). Pass-through when
-      // no supervisor is registered; the hold is released on success and failure.
-      return (deps.holdSidecar ?? defaultHoldSidecar)(async () => {
+      // dies with WinError 5 on ANY step that rewrites the onnxruntime files: the
+      // overlay `-r` install (which lays plain onnxruntime over the GPU build) as
+      // much as the swap. Hold the sidecar down for the WHOLE body — never narrow it
+      // to the swap loop — like the kokoro/coqui/qwen install bootstraps do (#5770).
+      // Pass-through when no supervisor is registered, or when one is but no sidecar
+      // process exists (code-43 trip / respawn exhausted: nothing maps the DLLs); any
+      // other refusal fails the upgrade with its own sentence. The hold is released
+      // on success and failure.
+      return holdForPip(deps.holdSidecar ?? defaultHoldSidecar, opts.log ?? (() => {}), async () => {
         const profile = effectiveProfile();
         const sidecar = join(releaseDir, 'server', 'tts-sidecar');
         const plan = planOrtSwap(profile, process.platform);

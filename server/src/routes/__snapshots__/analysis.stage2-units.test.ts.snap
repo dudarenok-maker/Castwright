@@ -1,0 +1,1140 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`attributeChapterStage2 — output shape \`full\` (invariant 2) > keeps the prompt, handoff key and sentences of a chunked chapter > calls 1`] = `
+[
+  {
+    "handoffKey": "2-ch1-c1",
+    "inputBody": "The forge had gone the colour of a banked sunset, and Wren was scraping the last of the clinker when the knocking started.
+
+"Leave it," said Master Oduvan, without looking up. Seventy winters had worn his voice down to gravel and patience. "Whoever it is can knock."
+
+"It might be a customer."
+
+"At this hour it's either a drunk or a debt. Neither pays better for being let in quickly."
+
+The door opened anyway. Maerin the reeve put her head in, and the cold came with her. "Oduvan. Bar the shutters and douse the coals." Her words were clipped, the way they always were when she had run. "There's a dragon on the Coalfall road. Big as a barn. It's coming down the lane."
+
+Wren's scraper stopped. "A real one?"
+
+"No, child, a painted one." Maerin did not smile. "Real. And making straight for the only lit window in the valley, which is yours. Douse the fire."
+
+"If I douse the fire," Oduvan said, "I lose the weld I've been nursing since noon. A dragon can wait the length of a weld or it can't, and either way I'd rather meet it warm." He set down his tongs. "Sparrow. Open the big door."
+
+Wren — Sparrow only to him, and only when he had forgotten to be stern — went to the great door and hauled it wide.
+
+The dragon filled the dark beyond it the way water fills a cup. One eye, gold and slow, came level with the doorway and stopped there, considering the small heat of the place.
+
+From somewhere down the lane, a voice cracked out of the dark: "[excited] Run, you fools — it'll have the lot of you!"
+
+Nobody ran.
+
+"I have come a long way," the dragon said. Its voice was not loud. It was the sound a mountain might make if a mountain were tired, and each word arrived a moment after you expected it. "The villages call me Coalfall. That is not my name, but it will do. I am told the best smith in the valley keeps this forge."
+
+"You're told wrong," said Oduvan. "The best smith in the valley died nine years back. You'll have to make do with the second."
+
+"Modesty, or a sales tactic?"
+
+"At my age, the same thing."
+
+The gold eye moved to Wren, and she felt it the way you feel sun through a window. "And the small one?"
+
+"My apprentice. She's thirteen and she thinks I can't hear her sighing. She'll be better than me before she's twenty, which is the only reason I keep her."
+
+"I never sigh," said Wren, who sighed.
+
+",
+    "prompt": "---
+manuscriptId: m1
+stage: 2
+chapterId: 1
+---
+
+# Stage 2 — Sentence attribution (Chapter 1, section)
+
+This is ONE SECTION of a large chapter. For every sentence in the **section to
+attribute** below, return the speaking character (or 'narrator' for non-dialogue
+prose) as a single JSON object.
+
+All \`chapterId\` values in the output MUST be \`1\`. Return ONLY a
+JSON object matching the schema. No prose, no code fences.
+
+## Manuscript
+
+- Title: The Coalfall Commission
+- Manuscript ID: m1
+- Chapter: 1 — Chapter One
+
+## Characters (from stage 1)
+
+Only the \`id\` is load-bearing for stage 2 (you assign sentences by character
+id). Name, aliases and role are included for disambiguation.
+
+\`\`\`json
+[
+  {
+    "id": "coalfall",
+    "name": "Coalfall",
+    "role": "The last dragon",
+    "aliases": [
+      "dragon"
+    ]
+  },
+  {
+    "id": "maerin",
+    "name": "Maerin",
+    "role": "Reeve",
+    "aliases": [
+      "reeve"
+    ]
+  },
+  {
+    "id": "oduvan",
+    "name": "Oduvan",
+    "role": "Smith",
+    "aliases": [
+      "Master Oduvan"
+    ]
+  },
+  {
+    "id": "pell",
+    "name": "Pell Hollis",
+    "role": "Neighbour",
+    "aliases": [
+      "Pell"
+    ]
+  },
+  {
+    "id": "wren",
+    "name": "Wren",
+    "role": "Apprentice",
+    "aliases": [
+      "Sparrow"
+    ]
+  }
+]
+\`\`\`
+
+## Attribution rules
+
+Apply these when assigning each sentence's speaker. They hold whatever
+quotation marks the text uses — \`"…"\`, \`«…»\`, \`„…"\`, \`“…”\` — and in any
+language:
+
+1. A dialogue tag is decisive. When a quote carries an explicit speech tag —
+   \`"…," said X\` / \`"…," X asked\` / \`"…," whispered X\` — the speaker is X,
+   whatever the surrounding lines suggest.
+2. An action beat names the speaker. A quote sharing a paragraph with a
+   character's action belongs to that character: \`X folded her arms. "Get
+   out."\` and \`"Get out." X turned away.\` are both spoken by X.
+3. Untagged quotes continue, and two-handers alternate — within this section. An
+   untagged quote keeps the last speaker established here (or the "Speaker at
+   section start" named below, for the first quote). Do NOT assume a two-hander's
+   alternation carries in from before this section's start; near the start, rely
+   on dialogue tags and action beats rather than alternation parity.
+4. Narration is the narrator. Non-dialogue prose — description, action,
+   scene-setting — is \`narrator\`, even between two characters' lines. Only words
+   inside quote marks belong to a character (unless the whole chapter is a
+   first-person document).
+5. The addressee is not the speaker. A name spoken to someone ("Careful,
+   Anton.") marks who is addressed, not who speaks — never attribute the line to
+   the person being addressed.
+
+## Section to attribute (Chapter 1 — Chapter One)
+
+The forge had gone the colour of a banked sunset, and Wren was scraping the last of the clinker when the knocking started.
+
+"Leave it," said Master Oduvan, without looking up. Seventy winters had worn his voice down to gravel and patience. "Whoever it is can knock."
+
+"It might be a customer."
+
+"At this hour it's either a drunk or a debt. Neither pays better for being let in quickly."
+
+The door opened anyway. Maerin the reeve put her head in, and the cold came with her. "Oduvan. Bar the shutters and douse the coals." Her words were clipped, the way they always were when she had run. "There's a dragon on the Coalfall road. Big as a barn. It's coming down the lane."
+
+Wren's scraper stopped. "A real one?"
+
+"No, child, a painted one." Maerin did not smile. "Real. And making straight for the only lit window in the valley, which is yours. Douse the fire."
+
+"If I douse the fire," Oduvan said, "I lose the weld I've been nursing since noon. A dragon can wait the length of a weld or it can't, and either way I'd rather meet it warm." He set down his tongs. "Sparrow. Open the big door."
+
+Wren — Sparrow only to him, and only when he had forgotten to be stern — went to the great door and hauled it wide.
+
+The dragon filled the dark beyond it the way water fills a cup. One eye, gold and slow, came level with the doorway and stopped there, considering the small heat of the place.
+
+From somewhere down the lane, a voice cracked out of the dark: "[excited] Run, you fools — it'll have the lot of you!"
+
+Nobody ran.
+
+"I have come a long way," the dragon said. Its voice was not loud. It was the sound a mountain might make if a mountain were tired, and each word arrived a moment after you expected it. "The villages call me Coalfall. That is not my name, but it will do. I am told the best smith in the valley keeps this forge."
+
+"You're told wrong," said Oduvan. "The best smith in the valley died nine years back. You'll have to make do with the second."
+
+"Modesty, or a sales tactic?"
+
+"At my age, the same thing."
+
+The gold eye moved to Wren, and she felt it the way you feel sun through a window. "And the small one?"
+
+"My apprentice. She's thirteen and she thinks I can't hear her sighing. She'll be better than me before she's twenty, which is the only reason I keep her."
+
+"I never sigh," said Wren, who sighed.
+
+
+",
+  },
+  {
+    "handoffKey": "2-ch1-c2",
+    "inputBody": "The dragon lowered itself until its breath stirred the coals, and they brightened without being asked. "I do not want a sword," it said. "Everyone wants me dead, and a sword would only encourage them. I want a bell. Small enough to hang from a claw. I am the last of mine, and when I go there will be no one to mark it. I should like to mark it myself, in advance — while there is still someone who knows how to cast a true note."
+
+For a while the only sound was the fire.
+
+Then Oduvan picked up his tongs again. "A bell," he said, as if dragons asked for them every Tuesday. "Bronze, then, not iron. Sparrow — the good tin, the crucible, and stop crying on the moulding sand, it will spoil the cast."
+
+"I'm not crying."
+
+"Of course not." He squinted at the dragon, measuring it the way he measured everything. "It'll take till morning. You'll have to keep the fire company while we work."
+
+The dragon settled into the doorway, one eye half-closed against the warmth, and said, in the voice of a tired mountain that had not, for a very long time, been asked to wait somewhere kind:
+
+"I have nothing but time. Begin."
+
+",
+    "prompt": "---
+manuscriptId: m1
+stage: 2
+chapterId: 1
+---
+
+# Stage 2 — Sentence attribution (Chapter 1, section)
+
+This is ONE SECTION of a large chapter. For every sentence in the **section to
+attribute** below, return the speaking character (or 'narrator' for non-dialogue
+prose) as a single JSON object.
+
+All \`chapterId\` values in the output MUST be \`1\`. Return ONLY a
+JSON object matching the schema. No prose, no code fences.
+
+## Manuscript
+
+- Title: The Coalfall Commission
+- Manuscript ID: m1
+- Chapter: 1 — Chapter One
+
+## Characters (from stage 1)
+
+Only the \`id\` is load-bearing for stage 2 (you assign sentences by character
+id). Name, aliases and role are included for disambiguation.
+
+\`\`\`json
+[
+  {
+    "id": "coalfall",
+    "name": "Coalfall",
+    "role": "The last dragon",
+    "aliases": [
+      "dragon"
+    ]
+  },
+  {
+    "id": "maerin",
+    "name": "Maerin",
+    "role": "Reeve",
+    "aliases": [
+      "reeve"
+    ]
+  },
+  {
+    "id": "oduvan",
+    "name": "Oduvan",
+    "role": "Smith",
+    "aliases": [
+      "Master Oduvan"
+    ]
+  },
+  {
+    "id": "pell",
+    "name": "Pell Hollis",
+    "role": "Neighbour",
+    "aliases": [
+      "Pell"
+    ]
+  },
+  {
+    "id": "wren",
+    "name": "Wren",
+    "role": "Apprentice",
+    "aliases": [
+      "Sparrow"
+    ]
+  }
+]
+\`\`\`
+
+## Attribution rules
+
+Apply these when assigning each sentence's speaker. They hold whatever
+quotation marks the text uses — \`"…"\`, \`«…»\`, \`„…"\`, \`“…”\` — and in any
+language:
+
+1. A dialogue tag is decisive. When a quote carries an explicit speech tag —
+   \`"…," said X\` / \`"…," X asked\` / \`"…," whispered X\` — the speaker is X,
+   whatever the surrounding lines suggest.
+2. An action beat names the speaker. A quote sharing a paragraph with a
+   character's action belongs to that character: \`X folded her arms. "Get
+   out."\` and \`"Get out." X turned away.\` are both spoken by X.
+3. Untagged quotes continue, and two-handers alternate — within this section. An
+   untagged quote keeps the last speaker established here (or the "Speaker at
+   section start" named below, for the first quote). Do NOT assume a two-hander's
+   alternation carries in from before this section's start; near the start, rely
+   on dialogue tags and action beats rather than alternation parity.
+4. Narration is the narrator. Non-dialogue prose — description, action,
+   scene-setting — is \`narrator\`, even between two characters' lines. Only words
+   inside quote marks belong to a character (unless the whole chapter is a
+   first-person document).
+5. The addressee is not the speaker. A name spoken to someone ("Careful,
+   Anton.") marks who is addressed, not who speaks — never attribute the line to
+   the person being addressed.
+
+## Preceding context (already attributed — do NOT include in your output)
+
+These paragraphs come immediately BEFORE the section to attribute, provided
+ONLY so you can carry a speaker across the boundary (e.g. an untagged quote
+whose speaker was named just before). Do NOT emit any sentences for this text.
+
+"My apprentice. She's thirteen and she thinks I can't hear her sighing. She'll be better than me before she's twenty, which is the only reason I keep her."
+
+"I never sigh," said Wren, who sighed.
+
+## Section to attribute (Chapter 1 — Chapter One)
+
+The dragon lowered itself until its breath stirred the coals, and they brightened without being asked. "I do not want a sword," it said. "Everyone wants me dead, and a sword would only encourage them. I want a bell. Small enough to hang from a claw. I am the last of mine, and when I go there will be no one to mark it. I should like to mark it myself, in advance — while there is still someone who knows how to cast a true note."
+
+For a while the only sound was the fire.
+
+Then Oduvan picked up his tongs again. "A bell," he said, as if dragons asked for them every Tuesday. "Bronze, then, not iron. Sparrow — the good tin, the crucible, and stop crying on the moulding sand, it will spoil the cast."
+
+"I'm not crying."
+
+"Of course not." He squinted at the dragon, measuring it the way he measured everything. "It'll take till morning. You'll have to keep the fire company while we work."
+
+The dragon settled into the doorway, one eye half-closed against the warmth, and said, in the voice of a tired mountain that had not, for a very long time, been asked to wait somewhere kind:
+
+"I have nothing but time. Begin."
+
+
+",
+  },
+]
+`;
+
+exports[`attributeChapterStage2 — output shape \`full\` (invariant 2) > keeps the prompt, handoff key and sentences of a chunked chapter > sentences 1`] = `
+[
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 1,
+    "text": "The forge had gone the colour of a banked sunset, and Wren was scraping the last of the clinker when the knocking started.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.65,
+    "id": 2,
+    "text": ""Leave it," said Master Oduvan, without looking up. Seventy winters had worn his voice down to gravel and patience. "Whoever it is can knock."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.5,
+    "id": 3,
+    "text": ""It might be a customer."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.5,
+    "id": 4,
+    "text": ""At this hour it's either a drunk or a debt. Neither pays better for being let in quickly."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.65,
+    "id": 5,
+    "text": "The door opened anyway. Maerin the reeve put her head in, and the cold came with her. "Oduvan. Bar the shutters and douse the coals." Her words were clipped, the way they always were when she had run. "There's a dragon on the Coalfall road. Big as a barn. It's coming down the lane."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.65,
+    "id": 6,
+    "text": "Wren's scraper stopped. "A real one?"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.65,
+    "id": 7,
+    "text": ""No, child, a painted one." Maerin did not smile. "Real. And making straight for the only lit window in the valley, which is yours. Douse the fire."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.65,
+    "id": 8,
+    "text": ""If I douse the fire," Oduvan said, "I lose the weld I've been nursing since noon. A dragon can wait the length of a weld or it can't, and either way I'd rather meet it warm." He set down his tongs. "Sparrow. Open the big door."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 9,
+    "text": "Wren — Sparrow only to him, and only when he had forgotten to be stern — went to the great door and hauled it wide.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 10,
+    "text": "The dragon filled the dark beyond it the way water fills a cup. One eye, gold and slow, came level with the doorway and stopped there, considering the small heat of the place.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.65,
+    "id": 11,
+    "text": "From somewhere down the lane, a voice cracked out of the dark: "[excited] Run, you fools — it'll have the lot of you!"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 12,
+    "text": "Nobody ran.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.65,
+    "id": 13,
+    "text": ""I have come a long way," the dragon said. Its voice was not loud. It was the sound a mountain might make if a mountain were tired, and each word arrived a moment after you expected it. "The villages call me Coalfall. That is not my name, but it will do. I am told the best smith in the valley keeps this forge."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.65,
+    "id": 14,
+    "text": ""You're told wrong," said Oduvan. "The best smith in the valley died nine years back. You'll have to make do with the second."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.5,
+    "id": 15,
+    "text": ""Modesty, or a sales tactic?"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.5,
+    "id": 16,
+    "text": ""At my age, the same thing."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.65,
+    "id": 17,
+    "text": "The gold eye moved to Wren, and she felt it the way you feel sun through a window. "And the small one?"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.5,
+    "id": 18,
+    "text": ""My apprentice. She's thirteen and she thinks I can't hear her sighing. She'll be better than me before she's twenty, which is the only reason I keep her."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.65,
+    "id": 19,
+    "text": ""I never sigh," said Wren, who sighed.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.65,
+    "id": 20,
+    "text": "The dragon lowered itself until its breath stirred the coals, and they brightened without being asked. "I do not want a sword," it said. "Everyone wants me dead, and a sword would only encourage them. I want a bell. Small enough to hang from a claw. I am the last of mine, and when I go there will be no one to mark it. I should like to mark it myself, in advance — while there is still someone who knows how to cast a true note."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 21,
+    "text": "For a while the only sound was the fire.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.65,
+    "id": 22,
+    "text": "Then Oduvan picked up his tongs again. "A bell," he said, as if dragons asked for them every Tuesday. "Bronze, then, not iron. Sparrow — the good tin, the crucible, and stop crying on the moulding sand, it will spoil the cast."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.5,
+    "id": 23,
+    "text": ""I'm not crying."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.65,
+    "id": 24,
+    "text": ""Of course not." He squinted at the dragon, measuring it the way he measured everything. "It'll take till morning. You'll have to keep the fire company while we work."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 25,
+    "text": "The dragon settled into the doorway, one eye half-closed against the warmth, and said, in the voice of a tired mountain that had not, for a very long time, been asked to wait somewhere kind:",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.5,
+    "id": 26,
+    "text": ""I have nothing but time. Begin."",
+  },
+]
+`;
+
+exports[`attributeChapterStage2 — output shape \`full\` (invariant 2) > keeps the prompt, handoff key and sentences of the whole chapter > calls 1`] = `
+[
+  {
+    "handoffKey": "2-ch1",
+    "inputBody": "The forge had gone the colour of a banked sunset, and Wren was scraping the last of the clinker when the knocking started.
+
+"Leave it," said Master Oduvan, without looking up. Seventy winters had worn his voice down to gravel and patience. "Whoever it is can knock."
+
+"It might be a customer."
+
+"At this hour it's either a drunk or a debt. Neither pays better for being let in quickly."
+
+The door opened anyway. Maerin the reeve put her head in, and the cold came with her. "Oduvan. Bar the shutters and douse the coals." Her words were clipped, the way they always were when she had run. "There's a dragon on the Coalfall road. Big as a barn. It's coming down the lane."
+
+Wren's scraper stopped. "A real one?"
+
+"No, child, a painted one." Maerin did not smile. "Real. And making straight for the only lit window in the valley, which is yours. Douse the fire."
+
+"If I douse the fire," Oduvan said, "I lose the weld I've been nursing since noon. A dragon can wait the length of a weld or it can't, and either way I'd rather meet it warm." He set down his tongs. "Sparrow. Open the big door."
+
+Wren — Sparrow only to him, and only when he had forgotten to be stern — went to the great door and hauled it wide.
+
+The dragon filled the dark beyond it the way water fills a cup. One eye, gold and slow, came level with the doorway and stopped there, considering the small heat of the place.
+
+From somewhere down the lane, a voice cracked out of the dark: "[excited] Run, you fools — it'll have the lot of you!"
+
+Nobody ran.
+
+"I have come a long way," the dragon said. Its voice was not loud. It was the sound a mountain might make if a mountain were tired, and each word arrived a moment after you expected it. "The villages call me Coalfall. That is not my name, but it will do. I am told the best smith in the valley keeps this forge."
+
+"You're told wrong," said Oduvan. "The best smith in the valley died nine years back. You'll have to make do with the second."
+
+"Modesty, or a sales tactic?"
+
+"At my age, the same thing."
+
+The gold eye moved to Wren, and she felt it the way you feel sun through a window. "And the small one?"
+
+"My apprentice. She's thirteen and she thinks I can't hear her sighing. She'll be better than me before she's twenty, which is the only reason I keep her."
+
+"I never sigh," said Wren, who sighed.
+
+The dragon lowered itself until its breath stirred the coals, and they brightened without being asked. "I do not want a sword," it said. "Everyone wants me dead, and a sword would only encourage them. I want a bell. Small enough to hang from a claw. I am the last of mine, and when I go there will be no one to mark it. I should like to mark it myself, in advance — while there is still someone who knows how to cast a true note."
+
+For a while the only sound was the fire.
+
+Then Oduvan picked up his tongs again. "A bell," he said, as if dragons asked for them every Tuesday. "Bronze, then, not iron. Sparrow — the good tin, the crucible, and stop crying on the moulding sand, it will spoil the cast."
+
+"I'm not crying."
+
+"Of course not." He squinted at the dragon, measuring it the way he measured everything. "It'll take till morning. You'll have to keep the fire company while we work."
+
+The dragon settled into the doorway, one eye half-closed against the warmth, and said, in the voice of a tired mountain that had not, for a very long time, been asked to wait somewhere kind:
+
+"I have nothing but time. Begin."
+
+---",
+    "prompt": "---
+manuscriptId: m1
+stage: 2
+chapterId: 1
+---
+
+# Stage 2 — Sentence attribution (Chapter 1)
+
+For every sentence in the single chapter below, return the speaking character
+(or 'narrator' for non-dialogue prose) as a single JSON object.
+
+All \`chapterId\` values in the output MUST be \`1\`. Return ONLY a
+JSON object matching the schema. No prose, no code fences.
+
+## Manuscript
+
+- Title: The Coalfall Commission
+- Manuscript ID: m1
+- Chapter: 1 — Chapter One
+
+## Characters (from stage 1)
+
+Only the \`id\` is load-bearing for stage 2 (you assign sentences by character
+id). Name, aliases and role are included for disambiguation when the manuscript
+refers to the same person by multiple forms. The richer tone / evidence /
+description fields from stage 1 are intentionally elided to keep the call
+fast — refer back to them only if you genuinely can't disambiguate.
+
+\`\`\`json
+[
+  {
+    "id": "coalfall",
+    "name": "Coalfall",
+    "role": "The last dragon",
+    "aliases": [
+      "dragon"
+    ]
+  },
+  {
+    "id": "maerin",
+    "name": "Maerin",
+    "role": "Reeve",
+    "aliases": [
+      "reeve"
+    ]
+  },
+  {
+    "id": "oduvan",
+    "name": "Oduvan",
+    "role": "Smith",
+    "aliases": [
+      "Master Oduvan"
+    ]
+  },
+  {
+    "id": "pell",
+    "name": "Pell Hollis",
+    "role": "Neighbour",
+    "aliases": [
+      "Pell"
+    ]
+  },
+  {
+    "id": "wren",
+    "name": "Wren",
+    "role": "Apprentice",
+    "aliases": [
+      "Sparrow"
+    ]
+  }
+]
+\`\`\`
+
+## Attribution rules
+
+Apply these when assigning each sentence's speaker. They hold whatever
+quotation marks the text uses — \`"…"\`, \`«…»\`, \`„…"\`, \`“…”\` — and in any
+language:
+
+1. A dialogue tag is decisive. When a quote carries an explicit speech tag —
+   \`"…," said X\` / \`"…," X asked\` / \`"…," whispered X\` — the speaker is X,
+   whatever the surrounding lines suggest.
+2. An action beat names the speaker. A quote sharing a paragraph with a
+   character's action belongs to that character: \`X folded her arms. "Get
+   out."\` and \`"Get out." X turned away.\` are both spoken by X.
+3. Untagged quotes continue, and two-handers alternate. An untagged quote keeps
+   the last established speaker. In a sustained back-and-forth between exactly
+   two characters, untagged quotes alternate between them.
+4. Narration is the narrator. Non-dialogue prose — description, action,
+   scene-setting — is \`narrator\`, even between two characters' lines. Only words
+   inside quote marks belong to a character (unless the whole chapter is a
+   first-person document).
+5. The addressee is not the speaker. A name spoken to someone ("Careful,
+   Anton.") marks who is addressed, not who speaks — never attribute the line to
+   the person being addressed.
+
+## Chapter 1 — Chapter One
+
+The forge had gone the colour of a banked sunset, and Wren was scraping the last of the clinker when the knocking started.
+
+"Leave it," said Master Oduvan, without looking up. Seventy winters had worn his voice down to gravel and patience. "Whoever it is can knock."
+
+"It might be a customer."
+
+"At this hour it's either a drunk or a debt. Neither pays better for being let in quickly."
+
+The door opened anyway. Maerin the reeve put her head in, and the cold came with her. "Oduvan. Bar the shutters and douse the coals." Her words were clipped, the way they always were when she had run. "There's a dragon on the Coalfall road. Big as a barn. It's coming down the lane."
+
+Wren's scraper stopped. "A real one?"
+
+"No, child, a painted one." Maerin did not smile. "Real. And making straight for the only lit window in the valley, which is yours. Douse the fire."
+
+"If I douse the fire," Oduvan said, "I lose the weld I've been nursing since noon. A dragon can wait the length of a weld or it can't, and either way I'd rather meet it warm." He set down his tongs. "Sparrow. Open the big door."
+
+Wren — Sparrow only to him, and only when he had forgotten to be stern — went to the great door and hauled it wide.
+
+The dragon filled the dark beyond it the way water fills a cup. One eye, gold and slow, came level with the doorway and stopped there, considering the small heat of the place.
+
+From somewhere down the lane, a voice cracked out of the dark: "[excited] Run, you fools — it'll have the lot of you!"
+
+Nobody ran.
+
+"I have come a long way," the dragon said. Its voice was not loud. It was the sound a mountain might make if a mountain were tired, and each word arrived a moment after you expected it. "The villages call me Coalfall. That is not my name, but it will do. I am told the best smith in the valley keeps this forge."
+
+"You're told wrong," said Oduvan. "The best smith in the valley died nine years back. You'll have to make do with the second."
+
+"Modesty, or a sales tactic?"
+
+"At my age, the same thing."
+
+The gold eye moved to Wren, and she felt it the way you feel sun through a window. "And the small one?"
+
+"My apprentice. She's thirteen and she thinks I can't hear her sighing. She'll be better than me before she's twenty, which is the only reason I keep her."
+
+"I never sigh," said Wren, who sighed.
+
+The dragon lowered itself until its breath stirred the coals, and they brightened without being asked. "I do not want a sword," it said. "Everyone wants me dead, and a sword would only encourage them. I want a bell. Small enough to hang from a claw. I am the last of mine, and when I go there will be no one to mark it. I should like to mark it myself, in advance — while there is still someone who knows how to cast a true note."
+
+For a while the only sound was the fire.
+
+Then Oduvan picked up his tongs again. "A bell," he said, as if dragons asked for them every Tuesday. "Bronze, then, not iron. Sparrow — the good tin, the crucible, and stop crying on the moulding sand, it will spoil the cast."
+
+"I'm not crying."
+
+"Of course not." He squinted at the dragon, measuring it the way he measured everything. "It'll take till morning. You'll have to keep the fire company while we work."
+
+The dragon settled into the doorway, one eye half-closed against the warmth, and said, in the voice of a tired mountain that had not, for a very long time, been asked to wait somewhere kind:
+
+"I have nothing but time. Begin."
+
+---
+",
+  },
+]
+`;
+
+exports[`attributeChapterStage2 — output shape \`full\` (invariant 2) > keeps the prompt, handoff key and sentences of the whole chapter > sentences 1`] = `
+[
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 1,
+    "text": "The forge had gone the colour of a banked sunset, and Wren was scraping the last of the clinker when the knocking started.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.95,
+    "id": 2,
+    "text": ""Leave it,"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.9,
+    "id": 3,
+    "text": "said Master Oduvan, without looking up.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.9,
+    "id": 4,
+    "text": "Seventy winters had worn his voice down to gravel and patience.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.95,
+    "id": 5,
+    "text": ""Whoever it is can knock."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "wren",
+    "confidence": 0.65,
+    "id": 6,
+    "text": ""It might be a customer."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.65,
+    "id": 7,
+    "text": ""At this hour it's either a drunk or a debt. Neither pays better for being let in quickly."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 8,
+    "text": "The door opened anyway.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 9,
+    "text": "Maerin the reeve put her head in, and the cold came with her.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "maerin",
+    "confidence": 0.65,
+    "id": 10,
+    "text": ""Oduvan. Bar the shutters and douse the coals."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 11,
+    "text": "Her words were clipped, the way they always were when she had run.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "maerin",
+    "confidence": 0.65,
+    "id": 12,
+    "text": ""There's a dragon on the Coalfall road. Big as a barn. It's coming down the lane."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 13,
+    "text": "Wren's scraper stopped.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "wren",
+    "confidence": 0.65,
+    "id": 14,
+    "text": ""A real one?"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "maerin",
+    "confidence": 0.95,
+    "id": 15,
+    "text": ""No, child, a painted one."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.9,
+    "id": 16,
+    "text": "Maerin did not smile.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "maerin",
+    "confidence": 0.95,
+    "id": 17,
+    "text": ""Real. And making straight for the only lit window in the valley, which is yours. Douse the fire."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.95,
+    "id": 18,
+    "text": ""If I douse the fire,"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.9,
+    "id": 19,
+    "text": "Oduvan said,",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.95,
+    "id": 20,
+    "text": ""I lose the weld I've been nursing since noon. A dragon can wait the length of a weld or it can't, and either way I'd rather meet it warm."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 21,
+    "text": "He set down his tongs.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.95,
+    "id": 22,
+    "text": ""Sparrow. Open the big door."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 23,
+    "text": "Wren — Sparrow only to him, and only when he had forgotten to be stern — went to the great door and hauled it wide.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 24,
+    "text": "The dragon filled the dark beyond it the way water fills a cup.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 25,
+    "text": "One eye, gold and slow, came level with the doorway and stopped there, considering the small heat of the place.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 26,
+    "text": "From somewhere down the lane, a voice cracked out of the dark:",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "pell",
+    "confidence": 0.55,
+    "emotion": "excited",
+    "id": 27,
+    "text": ""Run, you fools — it'll have the lot of you!"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 28,
+    "text": "Nobody ran.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "coalfall",
+    "confidence": 0.95,
+    "id": 29,
+    "text": ""I have come a long way,"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.9,
+    "id": 30,
+    "text": "the dragon said.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.9,
+    "id": 31,
+    "text": "Its voice was not loud.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.9,
+    "id": 32,
+    "text": "It was the sound a mountain might make if a mountain were tired, and each word arrived a moment after you expected it.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "coalfall",
+    "confidence": 0.95,
+    "id": 33,
+    "text": ""The villages call me Coalfall. That is not my name, but it will do. I am told the best smith in the valley keeps this forge."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.95,
+    "id": 34,
+    "text": ""You're told wrong,"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.9,
+    "id": 35,
+    "text": "said Oduvan.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.95,
+    "id": 36,
+    "text": ""The best smith in the valley died nine years back. You'll have to make do with the second."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "coalfall",
+    "confidence": 0.65,
+    "id": 37,
+    "text": ""Modesty, or a sales tactic?"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.65,
+    "id": 38,
+    "text": ""At my age, the same thing."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 39,
+    "text": "The gold eye moved to Wren, and she felt it the way you feel sun through a window.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "coalfall",
+    "confidence": 0.65,
+    "id": 40,
+    "text": ""And the small one?"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.65,
+    "id": 41,
+    "text": ""My apprentice. She's thirteen and she thinks I can't hear her sighing. She'll be better than me before she's twenty, which is the only reason I keep her."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "wren",
+    "confidence": 0.95,
+    "id": 42,
+    "text": ""I never sigh,"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.9,
+    "id": 43,
+    "text": "said Wren, who sighed.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.9,
+    "id": 44,
+    "text": "The dragon lowered itself until its breath stirred the coals, and they brightened without being asked.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "coalfall",
+    "confidence": 0.95,
+    "id": 45,
+    "text": ""I do not want a sword,"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.9,
+    "id": 46,
+    "text": "it said.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "coalfall",
+    "confidence": 0.65,
+    "id": 47,
+    "text": ""Everyone wants me dead, and a sword would only encourage them. I want a bell. Small enough to hang from a claw. I am the last of mine, and when I go there will be no one to mark it. I should like to mark it myself, in advance — while there is still someone who knows how to cast a true note."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 48,
+    "text": "For a while the only sound was the fire.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 49,
+    "text": "Then Oduvan picked up his tongs again.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.65,
+    "id": 50,
+    "text": ""A bell,"",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.9,
+    "id": 51,
+    "text": "he said, as if dragons asked for them every Tuesday.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.65,
+    "id": 52,
+    "text": ""Bronze, then, not iron. Sparrow — the good tin, the crucible, and stop crying on the moulding sand, it will spoil the cast."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "wren",
+    "confidence": 0.65,
+    "id": 53,
+    "text": ""I'm not crying."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.65,
+    "id": 54,
+    "text": ""Of course not."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 55,
+    "text": "He squinted at the dragon, measuring it the way he measured everything.",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "oduvan",
+    "confidence": 0.65,
+    "id": 56,
+    "text": ""It'll take till morning. You'll have to keep the fire company while we work."",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "narrator",
+    "confidence": 0.95,
+    "id": 57,
+    "text": "The dragon settled into the doorway, one eye half-closed against the warmth, and said, in the voice of a tired mountain that had not, for a very long time, been asked to wait somewhere kind:",
+  },
+  {
+    "chapterId": 1,
+    "characterId": "coalfall",
+    "confidence": 0.65,
+    "id": 58,
+    "text": ""I have nothing but time. Begin." ---",
+  },
+]
+`;

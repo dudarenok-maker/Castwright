@@ -1569,6 +1569,7 @@ describe('withSidecarHeld (#2192 / #3039)', () => {
     expect(sup.recycling()).toBe(false); // the exact same accessor readings as autoStart-off …
     const fn = vi.fn(async () => {});
     await expect(sup.withSidecarHeld(fn)).rejects.toThrow(/started outside Castwright/); // … yet told apart
+    await expect(sup.withSidecarHeld(fn)).rejects.toMatchObject({ name: 'SidecarHoldRefusedError', noProcess: false });
     expect(fn).not.toHaveBeenCalled();
     expect(sup.recycling()).toBe(false);
     expect(spawnFn).toHaveBeenCalledTimes(1);
@@ -1596,6 +1597,7 @@ describe('withSidecarHeld (#2192 / #3039)', () => {
     exit(1); // crash → handle null, recycling true, respawn parked on delayFn
     expect(sup.current()).toBeNull();
     expect(sup.recycling()).toBe(true);
+    await expect(sup.withSidecarHeld(async () => {})).rejects.toMatchObject({ name: 'SidecarHoldRefusedError', noProcess: false });
     await expect(sup.withSidecarHeld(async () => {})).rejects.toThrow(/starting or restarting/);
     releaseDelay();
     await sup.stop();
@@ -1606,6 +1608,7 @@ describe('withSidecarHeld (#2192 / #3039)', () => {
     await sup.start();
     exit(1);
     expect(sup.exhaustedEvent()).toBe(true);
+    await expect(sup.withSidecarHeld(async () => {})).rejects.toMatchObject({ name: 'SidecarHoldRefusedError', noProcess: true });
     await expect(sup.withSidecarHeld(async () => {})).rejects.toThrow(/gave up restarting/);
     expect(sup.exhaustedEvent()).toBe(true);
   });
@@ -1618,6 +1621,7 @@ describe('withSidecarHeld (#2192 / #3039)', () => {
       if (i < 2) await vi.waitFor(() => expect(spawnFn).toHaveBeenCalledTimes(i + 2));
     }
     expect(sup.tripEvent()).not.toBeNull();
+    await expect(sup.withSidecarHeld(async () => {})).rejects.toMatchObject({ name: 'SidecarHoldRefusedError', noProcess: true });
     await expect(sup.withSidecarHeld(async () => {})).rejects.toThrow(/crash-loop exits/);
     expect(sup.tripEvent()).not.toBeNull();
   });
@@ -1635,6 +1639,7 @@ describe('withSidecarHeld (#2192 / #3039)', () => {
     let release!: () => void;
     const first = sup.withSidecarHeld(() => new Promise<string>((r) => (release = () => r('first'))));
     await new Promise((r) => setTimeout(r, 5));
+    await expect(sup.withSidecarHeld(async () => 'second')).rejects.toMatchObject({ name: 'SidecarHoldRefusedError', noProcess: false });
     await expect(sup.withSidecarHeld(async () => 'second')).rejects.toThrow(/already held/);
     release();
     expect(await first).toBe('first');

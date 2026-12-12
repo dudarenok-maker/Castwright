@@ -185,7 +185,7 @@ describe('encodePcmToAudio spawn args', () => {
       expect(args[xingIdx + 1]).toBe('1');
     });
 
-    it('writes aac-m4a to a seekable .m4a temp file, not pipe:1 (#5593)', async () => {
+    it('writes aac-m4a to a seekable .m4a temp file, not pipe:1 (#5593, #5666)', async () => {
       const { encodePcmToAudio } = await import('./mp3.js');
       await encodePcmToAudio(Buffer.alloc(2), 24_000, { format: 'aac-m4a', quality: 2 });
 
@@ -193,7 +193,8 @@ describe('encodePcmToAudio spawn args', () => {
       const outTarget = args[args.length - 1];
       expect(outTarget).toContain('audiobook-encode-');
       expect(outTarget.endsWith('.m4a')).toBe(true);
-      expect(args[args.indexOf('-movflags') + 1]).toBe('+empty_moov+frag_keyframe+faststart');
+      expect(args[args.indexOf('-movflags') + 1]).toBe('+faststart');
+      expect(args.join(' ')).not.toMatch(/frag_keyframe|empty_moov/);
       expect(args).not.toContain('-write_xing');
     });
 

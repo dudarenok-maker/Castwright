@@ -7,6 +7,7 @@
 import type { StageCall } from '../types.js';
 import type { TransportKind } from '../errors.js';
 import type { ReasoningLevel } from '../reasoning-level.js';
+import type { TransportUsage } from './transport-usage.js';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -91,11 +92,7 @@ export interface TransportRequest {
   call: Pick<StageCall, 'onChunk' | 'onThrottle' | 'onEvalTiming'>;
 }
 
-export interface TransportUsage {
-  inputTokens?: number;
-  outputTokens?: number;
-  reasoningTokens?: number;
-}
+export type { TransportUsage } from './transport-usage.js';
 
 export interface TransportResult {
   /** Answer text only — never reasoning/thought text. */
