@@ -153,9 +153,23 @@ class _Engine implements AudioEngine {
   }
 }
 
+/// A store whose `deleteDir` can be parked: [entered] completes when the first
+/// delete starts, and while [gate] is set that delete does not finish until it
+/// completes. Completer-driven, so a test needs no timings.
+class _GatedFs extends InMemoryFileStore {
+  Completer<void>? gate;
+  final entered = Completer<void>();
+  @override
+  Future<void> deleteDir(String path) async {
+    if (!entered.isCompleted) entered.complete();
+    await gate?.future;
+    return super.deleteDir(path);
+  }
+}
+
 void main() {
   late _Engine engine;
-  late InMemoryFileStore fs;
+  late _GatedFs fs;
   late DriftLocalLibrary lib;
   late CompanionRuntime runtime;
   late _Manifest manifest;
@@ -163,7 +177,7 @@ void main() {
 
   setUp(() {
     engine = _Engine();
-    fs = InMemoryFileStore();
+    fs = _GatedFs();
     lib = DriftLocalLibrary(LibraryDatabase(NativeDatabase.memory()), fs,
         root: '/d');
     const connection = Connection(
@@ -175,6 +189,7 @@ void main() {
     manifest = _Manifest({
       for (final b in ['A', 'B', 'C']) b: _detail(b),
       'D': _detail('D', chapters: 1, durationSec: 120),
+      'M': _detail('M', chapters: 3),
     });
     progressApi = _ProgressApi();
     final sync = SyncController(
@@ -231,6 +246,13 @@ void main() {
       await fs.exists('/d/books/$book/$book-u1/audio.mp3') &&
       await fs.exists('/d/books/$book/$book-u2/audio.mp3');
 
+  // The player moves on to another book, so the previous one is no longer held.
+  Future<void> switchAwayToC() async {
+    await download('C');
+    await runtime.player.openBook('C', bookTitle: 'Book C');
+    expect(runtime.player.currentBookId, 'C');
+  }
+
   test('a replayed + re-downloaded finished book keeps its audio when another book is downloaded',
       () async {
     await download('A');
@@ -247,6 +269,47 @@ void main() {
     expect(await hasAudio('A'), isTrue);
     expect(await lib.chapterFingerprints('A'),
         {'A-u1': 'fp-A-1', 'A-u2': 'fp-A-2'});
+  });
+
+  // #5535: the policy never deletes the book the player holds.
+  Future<void> holdFinishedA() async {
+    await download('A');
+    await lib.markBookFinished('A');
+    await runtime.activateBook('A', title: 'Book A');
+  }
+
+  test('the finished book the player holds keeps its audio when the policy runs',
+      () async {
+    await holdFinishedA();
+    await runtime.enforceStorageCap();
+    expect(await hasAudio('A'), isTrue);
+  });
+
+  test('once the player switches away, the finished book loses its audio',
+      () async {
+    await holdFinishedA();
+    await download('B');
+    await runtime.activateBook('B', title: 'Book B');
+    await runtime.enforceStorageCap();
+    expect(await hasAudio('A'), isFalse);
+  });
+
+  test('over the cap, the held book stays and a newer unheld book is evicted',
+      () async {
+    await download('A');
+    await download('B');
+    await runtime.activateBook('A', title: 'Book A');
+    await lib.markPlayed('A', '2026-12-01T10:00:00Z'); // held, and the oldest
+    await lib.markPlayed('B', '2026-12-02T10:00:00Z');
+    // Each book is 6 bytes. keepRecentBooks 0, or recency alone would keep B.
+    runtime.settings =
+        AppSettings.defaults.copyWith(storageCapBytes: 8, keepRecentBooks: 0);
+
+    await runtime.enforceStorageCap();
+
+    expect(await hasAudio('A'), isTrue);
+    expect(await hasAudio('B'), isFalse);
+    expect((await lib.bookUsages()).map((b) => b.bookId), ['A']);
   });
 
   // Review pass 4: a book finished offline only has `hidden` set (no pull ever
@@ -279,6 +342,35 @@ void main() {
     expect(await hasAudio('A'), isTrue);
   });
 
+  // #5535 review pass 4: the runtime hands applyEviction a live `isHeld`; the
+  // library's own tests pass one directly, so only this pins the wiring.
+  test('RACE-M: a book the player opens mid-pass keeps the chapters after the one already being deleted',
+      () async {
+    await runtime.sync.downloadBook('M');
+    await lib.setChapterFinished('M-u1', true);
+    await lib.setChapterFinished('M-u2', true);
+    fs.gate = Completer<void>();
+
+    final pass = runtime.enforceStorageCap(); // not awaited
+    await fs.entered.future; // ch1's delete is in flight
+    await runtime.activateBook('M', title: 'Book M');
+    expect(runtime.player.currentBookId, 'M');
+    fs.gate!.complete();
+    await pass;
+
+    expect(await fs.exists('/d/books/M/M-u1/audio.mp3'), isFalse);
+    expect(await fs.exists('/d/books/M/M-u2/audio.mp3'), isTrue);
+    expect(await fs.exists('/d/books/M/M-u3/audio.mp3'), isTrue);
+    expect(await lib.chapterFingerprints('M'), containsPair('M-u2', 'fp-M-2'));
+    expect(await lib.chapterFingerprints('M'), containsPair('M-u3', 'fp-M-3'));
+  });
+
+  // The library screen runs the policy once at mount (#5535). A test whose finished
+  // audio must still be there afterwards mounts with Auto-delete off and switches it
+  // back on once the screen has loaded.
+  void setAutoDelete(bool on) =>
+      runtime.settings = runtime.settings.copyWith(autoDeleteFinished: on);
+
   // Owner decision 2026-12-06 (#5110): the release gate is a TRULY finished
   // book. A book only removed from "Continue listening" mid-way keeps its ticks.
   testWidgets('selecting a book only hidden from the shelf keeps its chapter ticks',
@@ -291,6 +383,7 @@ void main() {
       await lib.setChapterFinished('A-u1', true);
       await lib.setBookHidden('A', true); // long-press "Remove from Continue listening"
     });
+    setAutoDelete(false);
     await tester.pumpWidget(MaterialApp(
       home: LibraryHomeScreen(
         runtime: runtime,
@@ -305,6 +398,7 @@ void main() {
       await tester.pump();
       if (find.byKey(const Key('book-A')).evaluate().isNotEmpty) break;
     }
+    setAutoDelete(true);
     await tester.tap(find.byKey(const Key('book-A')));
     await tester
         .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
@@ -312,6 +406,7 @@ void main() {
 
     expect(await tester.runAsync(() => lib.isBookFinished('A')), isFalse);
     expect(await tester.runAsync(() => lib.finishedChapterUuids('A')), {'A-u1'});
+    await tester.runAsync(switchAwayToC); // the held book is exempt (#5535)
     await tester.runAsync(() => download('B')); // Auto-delete frees what it finished
     expect(await tester.runAsync(() => fs.exists('/d/books/A/A-u1/audio.mp3')),
         isFalse);
@@ -363,6 +458,7 @@ void main() {
       await runtime.activateBook(loaded, title: 'Book $loaded'); // loaded, as after finishing
       await lib.markBookFinished('D'); // it plays to the end
     });
+    setAutoDelete(false);
     await tester.pumpWidget(MaterialApp(
       home: LibraryHomeScreen(
         runtime: runtime,
@@ -372,6 +468,7 @@ void main() {
       ),
     ));
     await waitForTile(tester, 'D');
+    setAutoDelete(true);
     await tester.tap(find.byKey(const Key('book-D')));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
     await tester.pump();
@@ -641,6 +738,7 @@ void main() {
     expect(d.hidden, isTrue);
     expect(await tester.runAsync(() => fs.exists('/d/books/D/D-u1/audio.mp3')),
         isTrue);
+    await tester.runAsync(switchAwayToC); // the held book is exempt (#5535)
     await tester.runAsync(() => download('B'));
     expect(await tester.runAsync(() => fs.exists('/d/books/D/D-u1/audio.mp3')),
         isFalse, reason: 'still finished, so Auto-delete still frees it');
