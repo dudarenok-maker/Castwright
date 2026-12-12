@@ -98,7 +98,8 @@ const SPACER_HEAD_RE = new RegExp(
     `<(${BLOCK_TAGS})\\b`,
   'giu',
 );
-/* The rest of the pattern for one tag name, as written by the document: the
+/* The rest of the pattern for one tag name, lowercased (the `i` flag folds the other
+   spellings, so 1,888 of them cost one regex and one scan, not 1,888): the
    backreference `\1` and a literal copy of the name fold case the same way. */
 const spacerTailRes = new Map<string, RegExp>();
 function spacerTailRe(name: string): RegExp {
@@ -130,13 +131,14 @@ function removeInWordSpacers(html: string): string {
     if (gt < 0) break;
     let end = -1;
     if (html.charCodeAt(gt - 1) !== 47 /* / */) {
-      const known = tails.get(m[1]);
+      const key = m[1].toLowerCase();
+      const known = tails.get(key);
       if (known === undefined) {
-        const tail = spacerTailRe(m[1]);
+        const tail = spacerTailRe(key);
         tail.lastIndex = gt + 1;
         const tm = tail.exec(html);
         end = tm ? gt + 1 + tm[0].length : -1;
-        tails.set(m[1], end);
+        tails.set(key, end);
       } else {
         end = known;
       }
