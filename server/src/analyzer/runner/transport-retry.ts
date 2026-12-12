@@ -6,7 +6,8 @@
    The caller supplies:
    - `attempt` — a thunk that does one wire call and returns its result.
    - `classifier` — maps a thrown error to a RetryDisposition.
-   - `limiter` — the rate limiter (acquire/recordActualTokens/recordRejection).
+   - `limiter` — the rate limiter (acquire/recordActualTokens/recordRejection/
+     recordDailyExhaustion).
    - `recordActualTokens` — optional reconciler that extracts the real
      prompt-token count from a successful result so the limiter can correct
      its pre-flight estimate.
