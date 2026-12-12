@@ -27,6 +27,7 @@ test('the prepare script exits 0 when husky is not on PATH (cmd.exe and sh)', ()
       shell: true,
       env: { ...process.env, PATH: emptyDir, Path: emptyDir },
       encoding: 'utf8',
+      windowsHide: true,
     });
     assert.equal(res.status, 0, res.stderr);
   } finally {
