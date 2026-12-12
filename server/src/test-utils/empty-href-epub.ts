@@ -44,7 +44,7 @@ export function buildSingleChapterEpub(chapterXhtml: string, navLabel = 'One'): 
    in the OPF and NCX), e.g. `Part 1 & More.xhtml`. */
 export function buildEpub(
   chapterXhtmls: string[],
-  opts: { navLabels?: string[]; compress?: boolean; fileNames?: string[]; opfXml?: string; containerXml?: string; omitNcx?: boolean } = {},
+  opts: { navLabels?: string[]; compress?: boolean; fileNames?: string[]; opfXml?: string; containerXml?: string; omitNcx?: boolean; ncxXml?: string; extraEntries?: Record<string, string> } = {},
 ): Promise<Buffer> {
   const compress = opts.compress ?? true;
   const fileName = (i: number) => opts.fileNames?.[i] ?? `c${i + 1}.xhtml`;
@@ -77,12 +77,14 @@ export function buildEpub(
           refs +
           '</spine></package>';
     zip.addBuffer(Buffer.from(opts.opfXml ?? defaultOpf), 'OEBPS/content.opf', { compress });
+    for (const [name, body] of Object.entries(opts.extraEntries ?? {})) zip.addBuffer(Buffer.from(body), name, { compress });
     if (!opts.omitNcx) {
     zip.addBuffer(
       Buffer.from(
-        '<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="x"/></head><docTitle><text>T</text></docTitle><navMap>' +
-          nav +
-          '</navMap></ncx>',
+        opts.ncxXml ??
+          '<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="x"/></head><docTitle><text>T</text></docTitle><navMap>' +
+            nav +
+            '</navMap></ncx>',
       ),
       'OEBPS/toc.ncx',
       { compress },

@@ -22,6 +22,8 @@ import {
   epubChapterHtml,
   htmlBodyOnly,
   mergeChapterTitle,
+  ncxNavPoints,
+  readCalibreMeta,
   tagAttrValues,
 } from './epub.js';
 
@@ -832,8 +834,20 @@ describe('parseEpub — a malformed package document stays linear in the raw-zip
     '<dc:identifier id="id">x</dc:identifier><dc:language>en</dc:language></opf:metadata><opf:manifest><opf:item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></opf:manifest><opf:spine><opf:itemref idref="c1"/></opf:spine></opf:package>';
   const OPF = `${OPF_HEAD}<dc:title>T</dc:title><dc:creator>A</dc:creator>${OPF_TAIL}`;
   const NO_META_OPF = `${OPF_HEAD}${OPF_TAIL}`;
-  const cases: [string, { opfXml?: string; containerXml?: string }][] = [
+  const NCX_HEAD =
+    '<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap><navPoint id="n1"><navLabel><text>One</text></navLabel><content src="c1.xhtml"/></navPoint>';
+  const cases: [string, { opfXml?: string; containerXml?: string; ncxXml?: string }][] = [
     ['`<itemref` x20000 after the spine', { opfXml: OPF + '<itemref'.repeat(20000) }],
+    // the Calibre series scans, each rescanning from every `<meta` opener
+    ['`<meta` x20000 after the package (readCalibreMeta)', { opfXml: OPF + '<meta'.repeat(20000) }],
+    ['`<opf:meta` x20000 after the package (readCalibreMeta)', { opfXml: OPF + '<opf:meta'.repeat(20000) }],
+    ['`<meta name="calibre:series"` x1000 after the package (readCalibreMeta)', { opfXml: OPF + '<meta name="calibre:series"'.repeat(1000) }],
+    ['`<meta content="a" ` x600 after the package (readCalibreMeta, content first)', { opfXml: OPF + '<meta content="a" '.repeat(600) }],
+    ['`<spine` x20000 after a spine with no toc', { opfXml: OPF + '<spine'.repeat(20000) }],
+    [
+      '`<navPoint` x10000 after the navMap',
+      { opfXml: OPF, ncxXml: NCX_HEAD + '<navPoint'.repeat(10000) + '</navMap></ncx>' },
+    ],
     ['`<item` x20000 after the package', { opfXml: OPF + '<item'.repeat(20000) }],
     ['`<dc:title` x20000 with no title element', { opfXml: NO_META_OPF + '<dc:title'.repeat(20000) }],
     ['`<dc:title>` x20000 with no closer', { opfXml: NO_META_OPF + '<dc:title>'.repeat(20000) }],
@@ -862,6 +876,30 @@ describe('parseEpub — a malformed package document stays linear in the raw-zip
   });
 });
 
+/* #5765 — the production reads of the package scans, through `parseEpub` (the oracle
+   describe below re-derives its slice itself, so it cannot pin the line in the reader). */
+describe('parseEpub — the raw-zip reader keeps what the package scans must (#5765)', () => {
+  const doc =
+    '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>It began.</p></body></html>';
+  const NS = 'xmlns:opf="http://www.idpf.org/2007/opf"';
+
+  it('reads an `<item` whose `>` is the last character of the package file', async () => {
+    const opfXml = `<?xml version="1.0"?><opf:package ${NS} version="2.0"><opf:spine><opf:itemref idref="c1"/></opf:spine></opf:package><opf:item id="c1" href="c1.xhtml" media-type="application/xhtml+xml">`;
+    const out = await parseEpub(await buildEpub([doc], { opfXml }), { fileName: 'x.epub', extractorVersion: 3 });
+    expect(out.chapters).toHaveLength(1);
+  });
+
+  it('reads the first rootfile of a container that names two renditions', async () => {
+    const opf = (title: string) =>
+      `<?xml version="1.0"?><opf:package ${NS} version="2.0"><opf:metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${title}</dc:title></opf:metadata><opf:manifest><opf:item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></opf:manifest><opf:spine><opf:itemref idref="c1"/></opf:spine></opf:package>`;
+    const containerXml =
+      '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/><rootfile full-path="OEBPS/other.opf" media-type="application/oebps-package+xml"/></rootfiles></container>';
+    const buf = await buildEpub([doc], { opfXml: opf('First'), containerXml, extraEntries: { 'OEBPS/other.opf': opf('Second') } });
+    const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: 3 });
+    expect(out.title).toBe('First');
+  });
+});
+
 /* #5765 — epub2's `src`/`href` rewrite looks each attribute up by walking the whole
    manifest, so a chapter with 4000 images in a manifest of 4000 took 11.8 s. */
 describe('epubChapterHtml — the src/href rewrite is a lookup, not a manifest scan (#5765)', () => {
@@ -879,6 +917,22 @@ describe('epubChapterHtml — the src/href rewrite is a lookup, not a manifest s
     const out = epubChapterHtml(book, 'c1', raw);
     const ms = performance.now() - t0;
     expect(out.startsWith(`<img src="/images/OEBPS/img/p%20${N - 1}.png"/>`)).toBe(true);
+    expect(ms).toBeLessThan(BUDGET_MS);
+  });
+
+  /* The lookup maps depend on the manifest alone, so a book builds them once, not once
+     per chapter: 1000 chapters of one early-matching image each, in a manifest of 2000. */
+  it('rewrites 1000 chapters against one manifest of 2000 without rebuilding the lookup', () => {
+    const big: Record<string, { id: string; href: string }> = { c1: { id: 'c1', href: 'OEBPS/c1.xhtml' }, o: { id: 'o', href: 'OEBPS/img/orn.png' } };
+    for (let i = 0; i < 2000; i++) big[`d${i}`] = { id: `d${i}`, href: `OEBPS/d${i}.xhtml` };
+    const many = Object.create(EPub.prototype) as EPub;
+    Object.assign(many, { manifest: big, rootFile: 'OEBPS/content.opf', imageroot: '/images/', linkroot: '/links/' });
+    const raw = '<img src="img/orn.png"/><a href="d1999.xhtml">x</a>';
+    const t0 = performance.now();
+    let out = '';
+    for (let c = 0; c < 1000; c++) out = epubChapterHtml(many, 'c1', raw);
+    const ms = performance.now() - t0;
+    expect(out).toBe('<img src="/images/OEBPS/img/orn.png"/><a href="/links/d1999/OEBPS/d1999.xhtml">x</a>');
     expect(ms).toBeLessThan(BUDGET_MS);
   });
 
@@ -954,6 +1008,108 @@ describe('the raw-zip package scans equal the original regexes (#5765)', () => {
   });
 });
 
+/* #5765 — the Calibre series read, the spine's `toc` and the NCX navPoint scan were
+   regexes too; kept here, verbatim, as the oracle for their linear forms. */
+describe('the Calibre meta, spine toc and NCX scans equal the original regexes (#5765)', () => {
+  const calibreOracle = (opf: string, name: string): string | null => {
+    const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m =
+      new RegExp(`<(?:\\w+:)?meta\\b[^>]*\\bname="${esc}"[^>]*\\bcontent="([^"]+)"`, 'i').exec(opf) ??
+      new RegExp(`<(?:\\w+:)?meta\\b[^>]*\\bcontent="([^"]+)"[^>]*\\bname="${esc}"`, 'i').exec(opf);
+    return m ? decodeEntities(m[1]) : null;
+  };
+  const NAV = /<(?:\w+:)?navPoint\b[\s\S]*?<(?:\w+:)?text>([\s\S]*?)<\/(?:\w+:)?text>[\s\S]*?<(?:\w+:)?content\b[^>]*\bsrc="([^"]+)"/gi;
+  const navOracle = (s: string) => [...s.matchAll(NAV)].map((m) => [m[1], m[2]]);
+  const TOC = /<(?:\w+:)?spine\b[^>]*\btoc="([^"]+)"/i;
+
+  it.each([
+    ['name before content', '<meta name="calibre:series" content="Saga"/>'],
+    ['content before name', '<meta content="Saga" name="calibre:series"/>'],
+    ['the last content of the stretch wins', '<meta name="calibre:series" content="a" content="b"/>'],
+    ['a content value that runs past the `>` still needs a name before it', '<meta name="calibre:series" content="a>b" c="d">'],
+    ['name after a value that holds a `>`', '<meta content="a>b" name="calibre:series">'],
+    ['name past the next `>` is out of reach', '<meta content="a"><x name="calibre:series">'],
+    ['the earlier opener wins', '<meta name="calibre:series" content="one"/><meta name="calibre:series" content="two"/>'],
+    ['the forward form beats the reverse form', '<meta content="rev" name="calibre:series"/><meta name="calibre:series" content="fwd"/>'],
+    ['a prefix and a case variant', '<opf:META NAME="Calibre:Series" CONTENT="Q"/>'],
+    ['`\\b` before the attributes', '<meta xname="calibre:series" -content="a" _content="b">'],
+    ['`\\b` after the opener', '<metas name="calibre:series" content="a"><meta/name="calibre:series" content="b">'],
+    ['no closing quote', '<meta name="calibre:series" content="a'],
+    ['an empty value', '<meta name="calibre:series" content="">'],
+    ['an opener inside a stretch', '<meta <meta name="calibre:series" content="a">'],
+  ])('calibre: %s', (_n, s) => {
+    for (const name of ['calibre:series', 'calibre:series_index']) expect(readCalibreMeta(s, name)).toBe(calibreOracle(s, name));
+  });
+
+  it.each([
+    ['a toc', '<spine toc="ncx"><itemref idref="a"/></spine>'],
+    ['a prefix and a case variant', '<opf:SPINE TOC="n"/>'],
+    ['no toc in the first spine', '<spine><itemref/></spine><spine toc="late">'],
+  ])('spine toc: %s', (_n, s) => {
+    expect(tagAttrValues(s, '<(?:\\w+:)?spine', 'toc').next().value).toBe(TOC.exec(s)?.[1]);
+  });
+
+  it.each([
+    ['a navPoint', '<navPoint><navLabel><text>One</text></navLabel><content src="a.xhtml"/></navPoint>'],
+    ['a nested navMap', '<navPoint><navLabel><text>A</text></navLabel><content src="a"/><navPoint><navLabel><text>B</text></navLabel><content src="b"/></navPoint></navPoint>'],
+    ['a prefix and a case variant', '<ncx:NAVPOINT><ncx:text>T</ncx:TEXT><ncx:content SRC="x"/>'],
+    ['a navPoint with no content', '<navPoint><text>A</text></navPoint><navPoint><text>B</text><content src="b"/>'],
+    ['a navPoint with no text closer', '<navPoint><text>A<content src="a"/>'],
+    ['the content of a later navPoint serves an earlier label', '<navPoint><text>A</text></navPoint><navPoint><text>B</text></navPoint><content src="z"/>'],
+    ['`<textual>` is not a text', '<navPoint><textual>A</textual><content src="a"/>'],
+    ['the last src of the content stretch wins', '<navPoint><text>A</text><content src="a" src="b"/>'],
+    ['an opener inside the consumed match', '<navPoint><text>A</text><navPoint><text>B</text><content src="b"/>'],
+  ])('ncx: %s', (_n, s) => {
+    expect([...ncxNavPoints(s)]).toEqual(navOracle(s));
+  });
+
+  describe('seeded differential', () => {
+    function rng(seed: number): () => number {
+      let a = seed >>> 0;
+      return () => {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const TOKENS = ['<meta name="calibre:series" content="S"/>', '<meta content="2" name="calibre:series_index"/>', '<navPoint><navLabel><text>T</text></navLabel>', '<content src="c.xhtml"/>', '<spine toc="ncx">',
+      '<meta', '<opf:meta', '<META', '<metas', '<meta/', ' name="calibre:series"', ' name="calibre:series_index"', ' NAME="Calibre:Series"', ' xname="calibre:series"', ' content="a"', ' content="1.5"', ' content="', ' CONTENT="b"', '-content="c"', ' name=', ' content', '"', '>', '/>', '<', ' ', '\n', 'a',
+      '<spine', '<opf:spine', '<spines', ' toc="ncx"', ' toc="', 'xtoc="q"',
+      '<navPoint', '<ncx:navPoint', '<navPoints', '<text>', '<ncx:text>', '</text>', '</ncx:TEXT>', '<texts>', '<content', '<ncx:content', ' src="a.xhtml"', ' src="b"', ' src="', 'xsrc="z"', 'ſ', 'İ'];
+
+    it('matches the original regexes on 30000 generated inputs', () => {
+      const r = rng(5766);
+      let metaHits = 0;
+      let tocHits = 0;
+      let navHits = 0;
+      for (let k = 0; k < 30000; k++) {
+        let s = '';
+        const run = r() < 0.4 ? TOKENS[Math.floor(r() * TOKENS.length)] : '';
+        for (let j = Math.floor(r() * 26); j > 0; j--) {
+          s += r() < 0.15 ? run.repeat(1 + Math.floor(r() * 6)) : TOKENS[Math.floor(r() * TOKENS.length)];
+        }
+        for (const name of ['calibre:series', 'calibre:series_index']) {
+          const want = calibreOracle(s, name);
+          if (want) metaHits++;
+          expect(readCalibreMeta(s, name), JSON.stringify(s)).toBe(want);
+        }
+        const toc = TOC.exec(s)?.[1];
+        if (toc) tocHits++;
+        expect(tagAttrValues(s, '<(?:\\w+:)?spine', 'toc').next().value, JSON.stringify(s)).toBe(toc);
+        const nav = navOracle(s);
+        if (nav.length) navHits++;
+        expect([...ncxNavPoints(s)], JSON.stringify(s)).toEqual(nav);
+      }
+      // the generator must reach real matches
+      expect(metaHits).toBeGreaterThan(1500);
+      expect(tocHits).toBeGreaterThan(1500);
+      expect(navHits).toBeGreaterThan(500);
+    });
+  });
+});
+
 /* #5765 — the manifest lookup must also throw where epub2's walk threw: a key whose
    href makes `decodeURI` / `encodeURI` / `split` throw ends the walk there, but only
    if no earlier key matched. */
@@ -997,6 +1153,7 @@ describe('epubChapterHtml — a manifest href that throws, as in epub2 getChapte
     ['a non-string href: link after the match', { nonString }, '<a href="c1.xhtml">x</a>'],
     ['a non-string href: link, no match', { nonString }, '<a href="nope.xhtml">x</a>'],
     ['a throwing href, a text with no src or href', { bad, lone, nonString }, '<p>plain</p>'],
+    ['two throwing keys around a match: the first one throws', { bad, z: { id: 'z', href: 'OEBPS/z.png' }, lone }, '<img src="z.png"/>'],
     ['an encoded manifest href matched by its decoded form', { enc: { id: 'enc', href: 'OEBPS/b%20c.png' } }, '<img src="b c.png"/><img src="b%20c.png"/>'],
     ['the first of two keys with one href wins', { d1: { id: 'd1', href: 'OEBPS/d.png#x' }, d2: { id: 'd2', href: 'OEBPS/d.png#x' } }, '<a href="d.png">x</a><a href="d.png#y">z</a>'],
   ])('%s', (_n, extra, raw) => {
