@@ -422,6 +422,25 @@ describe('FallbackAnalyzer.runStage2ChapterUnits', () => {
     expect(fallback.runStage2Chapter).not.toHaveBeenCalled();
   });
 
+  it('forwards the side-tagged call, so a throttle on the fallback reports servedBy "fallback" (#5626)', async () => {
+    const primary = {
+      ...makeAnalyzer({}),
+      runStage2ChapterUnits: vi.fn(() => Promise.reject(new LocalUnreachableError('down'))),
+    };
+    const fallback = {
+      ...makeAnalyzer({}),
+      runStage2ChapterUnits: vi.fn(async (_m: string, _c: number, _p: string, call: StageCall) => {
+        call.onThrottle?.(5, 'rpm');
+        return UNITS;
+      }),
+    };
+    const onThrottle = vi.fn();
+
+    await new FallbackAnalyzer(primary, fallback).runStage2ChapterUnits('m', 1, '# p', { onThrottle });
+
+    expect(onThrottle).toHaveBeenCalledWith(5, 'rpm', 'fallback');
+  });
+
   it("is forwarded by the fallback target's lazy proxy", async () => {
     const lab = analyzerEndpointSchema.parse({ id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:8080/v1', gpu: 'cuda:0', contextTokens: 32768 });
     _setUserSettingsCacheForTest({

@@ -490,7 +490,7 @@ export class FallbackAnalyzer implements Analyzer {
   }
 
   runStage2ChapterUnits(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<Stage2UnitsOutput> {
-    const run = (a: Analyzer) => a.runStage2ChapterUnits!(manuscriptId, chapterId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runStage2ChapterUnits!(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'stage2', prompt: promptMd }, run, run);
   }
 
