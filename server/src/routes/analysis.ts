@@ -3710,6 +3710,21 @@ type UsageReport = Parameters<NonNullable<StageCall['onUsage']>>[0];
 const errorClassOf = (err: unknown): string =>
   err instanceof Error ? err.constructor.name || err.name : typeof err;
 
+/* A record already on disk is an earlier run's of the same chapter, so `wx` and the next
+   numbered name (`....r2.shadow.json`) keep every run's record for pooling. */
+async function writeShadowRecordUnique(manuscriptId: string, key: ReturnType<typeof stage2UnitsHandoffKey>, json: string): Promise<void> {
+  await mkdir(dirname(shadowRecordPath(manuscriptId, key)), { recursive: true });
+  for (let run = 1; ; run++) {
+    const file = shadowRecordPath(manuscriptId, key, run);
+    try {
+      await writeFile(file, json, { encoding: 'utf8', flag: 'wx' });
+      return;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+  }
+}
+
 /* #2366 (plan 298, "Shadow mode"). The three calls of one stage-2 call that passed the
    gate: the units call, fullA (today's call; its result is returned) and fullB (the same
    prompt again, the control). The units call and fullB forward nothing to the job and
@@ -3846,9 +3861,7 @@ async function runShadowCall(c: {
           fullB: { ...times.fullB, usage: usage.fullB },
         },
       });
-      const file = shadowRecordPath(c.manuscriptId, unitsKey);
-      await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, JSON.stringify(record, null, 2), 'utf8');
+      await writeShadowRecordUnique(c.manuscriptId, unitsKey, JSON.stringify(record, null, 2));
       const agree = (m: ShadowRecord['unitsVsFullA']) =>
         m ? `${m.agreeingChars}/${m.comparedChars}` : 'n/a';
       console.log(

@@ -100,9 +100,11 @@ export function outboxPath(manuscriptId: string, key: HandoffKey): string {
 
 /** #2366 (plan 298) - where a shadow-mode record lives, named after the units key it
     belongs to (`<m>-stagec2-ch{n}[-c{seq}].shadow.json`). Never matches the stage-2
-    reply patterns (`stage2...-ch{n}.json`, REPLY_NAME). */
-export function shadowRecordPath(manuscriptId: string, key: HandoffKey): string {
-  const p = join(OUTBOX, `${sanitizeIdSegment(safeSegment(manuscriptId))}-stage${key}.shadow.json`);
+    reply patterns (`stage2...-ch{n}.json`, REPLY_NAME). A later run of the same
+    chapter asks for `run` 2, 3, ... (`....r2.shadow.json`) rather than overwrite. */
+export function shadowRecordPath(manuscriptId: string, key: HandoffKey, run = 1): string {
+  const tag = run > 1 ? `.r${run}` : '';
+  const p = join(OUTBOX, `${sanitizeIdSegment(safeSegment(manuscriptId))}-stage${key}${tag}.shadow.json`);
   assertContained(OUTBOX, p);
   return p;
 }

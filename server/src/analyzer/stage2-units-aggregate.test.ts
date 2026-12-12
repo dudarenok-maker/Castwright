@@ -361,6 +361,26 @@ describe('readShadowRecords', () => {
   });
 });
 
+describe('readShadowRecords pooling', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+
+  it('pools several directories, keeping a same-named record from each run', () => {
+    const runs = ['one', 'two'].map(() => {
+      const d = mkdtempSync(join(tmpdir(), 'shadow-run-'));
+      dirs.push(d);
+      writeFileSync(join(d, 'm-stagec2-ch1.shadow.json'), JSON.stringify(rec()));
+      return d;
+    });
+    const out = readShadowRecords(runs);
+    expect(out.records).toHaveLength(2);
+    expect(new Set(out.files).size).toBe(2);
+    expect(out.files.every((f) => f.endsWith('m-stagec2-ch1.shadow.json'))).toBe(true);
+  });
+});
+
 describe('checkRunCalls', () => {
   let dir = '';
   afterEach(() => rmSync(dir, { recursive: true, force: true }));

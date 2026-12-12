@@ -1,7 +1,7 @@
 /* Go-bar aggregation and run proof for the stage-2 numbered-units shadow runs
    (#2366, plan 298 task 12). No model call; reads files only.
 
-     npx tsx server/scripts/stage2-units-aggregate.ts --shadow <dir>
+     npx tsx server/scripts/stage2-units-aggregate.ts --shadow <dir> [--shadow <dir> ...]
      npx tsx server/scripts/stage2-units-aggregate.ts --check-calls <inboxDir> --chapters <ids> --run-start <iso> [--mode shadow] */
 import { parseArgs } from 'node:util';
 import {
@@ -13,7 +13,7 @@ import {
 } from '../src/analyzer/stage2-units-aggregate.js';
 
 const USAGE =
-  'usage: stage2-units-aggregate.ts --shadow <dir> | --check-calls <inboxDir> --chapters <ids> --run-start <iso> [--mode shadow]';
+  'usage: stage2-units-aggregate.ts --shadow <dir> [--shadow <dir> ...] | --check-calls <inboxDir> --chapters <ids> --run-start <iso> [--mode shadow]';
 
 function fail(): never {
   console.error(USAGE);
@@ -22,7 +22,7 @@ function fail(): never {
 
 const { values } = parseArgs({
   options: {
-    shadow: { type: 'string' },
+    shadow: { type: 'string', multiple: true },
     'check-calls': { type: 'string' },
     chapters: { type: 'string' },
     'run-start': { type: 'string' },
@@ -30,10 +30,10 @@ const { values } = parseArgs({
   },
 });
 
-if (values.shadow && !values['check-calls']) {
+if (values.shadow?.length && !values['check-calls']) {
   const { records, files, invalid } = readShadowRecords(values.shadow);
   process.stdout.write(formatAggregateReport(aggregateShadowRecords(records, files), invalid));
-} else if (values['check-calls'] && !values.shadow) {
+} else if (values['check-calls'] && !values.shadow?.length) {
   const ids = (values.chapters ?? '').split(',').map((s) => Number(s.trim()));
   const runStart = new Date(values['run-start'] ?? '');
   if (

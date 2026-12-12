@@ -61,28 +61,34 @@ export type ShadowAggregate = {
   splits: number;
 };
 
-/** Every `*.shadow.json` in `dir`, each parsed with `shadowRecordSchema`. A file
-    that is not JSON or fails the schema is listed in `invalid`, never guessed at.
-    `files[i]` is the file name of `records[i]`, for `aggregateShadowRecords`'s keys. */
-export function readShadowRecords(dir: string): {
+/** Every `*.shadow.json` in `dir` (or in each of several run directories, pooled),
+    each parsed with `shadowRecordSchema`. A file that is not JSON or fails the schema
+    is listed in `invalid`, never guessed at. `files[i]` is the file name of
+    `records[i]`, for `aggregateShadowRecords`'s keys; with several directories it is
+    prefixed by its directory, so a same-named record from two runs stays two records. */
+export function readShadowRecords(dirOrDirs: string | string[]): {
   records: ShadowRecord[];
   files: string[];
   invalid: string[];
 } {
+  const dirs = Array.isArray(dirOrDirs) ? dirOrDirs : [dirOrDirs];
   const records: ShadowRecord[] = [];
   const files: string[] = [];
   const invalid: string[] = [];
-  for (const name of readdirSync(dir).filter((n) => SHADOW_FILE_RE.test(n)).sort()) {
-    try {
-      const parsed = shadowRecordSchema.safeParse(JSON.parse(readFileSync(join(dir, name), 'utf8')));
-      if (parsed.success) {
-        records.push(parsed.data);
-        files.push(name);
-      } else {
-        invalid.push(name);
+  for (const dir of dirs) {
+    const label = (name: string) => (dirs.length > 1 ? join(dir, name) : name);
+    for (const name of readdirSync(dir).filter((n) => SHADOW_FILE_RE.test(n)).sort()) {
+      try {
+        const parsed = shadowRecordSchema.safeParse(JSON.parse(readFileSync(join(dir, name), 'utf8')));
+        if (parsed.success) {
+          records.push(parsed.data);
+          files.push(label(name));
+        } else {
+          invalid.push(label(name));
+        }
+      } catch {
+        invalid.push(label(name));
       }
-    } catch {
-      invalid.push(name);
     }
   }
   return { records, files, invalid };

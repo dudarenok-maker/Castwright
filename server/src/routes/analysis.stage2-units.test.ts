@@ -3,7 +3,7 @@
    test-double analyzer. */
 
 import { readFileSync } from 'node:fs';
-import { readFile, rm } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import type { Analyzer, StageCall } from '../analyzer/index.js';
 import { stage1Schema, stage2Schema, type SentenceOutput, type Stage1Output } from '../handoff/schemas.js';
@@ -318,6 +318,21 @@ describe('attributeChapterStage2 — output shape `shadow`', () => {
     }
     const lines = log.mock.calls.map((args) => String(args[0])).filter((l) => l.includes(' shadow verdict='));
     expect(lines).toHaveLength(1);
+  });
+
+  it('never overwrites an earlier run\'s record for the same chapter; the next one gets a numbered name', async () => {
+    const second = recordFile.replace(/\.shadow\.json$/, '.r2.shadow.json');
+    await rm(second, { force: true });
+    try {
+      await run(shadowDouble().analyzer);
+      await writeFile(recordFile, 'first run, kept');
+      await run(shadowDouble().analyzer);
+
+      expect(await readFile(recordFile, 'utf8')).toBe('first run, kept');
+      shadowRecordSchema.parse(JSON.parse(await readFile(second, 'utf8')));
+    } finally {
+      await rm(second, { force: true });
+    }
   });
 
   it('makes no units call and writes no record for `ru`', async () => {
