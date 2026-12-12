@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import yauzl from 'yauzl';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
+import { defaultHoldSidecar } from '../tts/install-bootstrap-shared.js';
 import {
   classifyVenvState,
   readStamp,
@@ -279,6 +280,8 @@ export interface ApplyStepDeps {
   run?: (py: string, args: string[], cwd: string) => Promise<void>;
   markerDel?: (venvDir: string, plan: unknown) => void;
   markerWrite?: (venvDir: string, plan: unknown) => void;
+  /** Runs `fn` with the TTS sidecar held down. Defaults to `defaultHoldSidecar`. */
+  holdSidecar?: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 
 /** Wire the real destructive steps. `venvDir` is the shared SIDECAR_VENV_DIR. */
@@ -328,33 +331,40 @@ export function createApplySteps(
     // (amd-win only). For nvidia/cpu/apple this is just the overlay — same as the
     // old single requirements.txt install for nvidia.
     pipInstall: async (releaseDir) => {
-      const profile = effectiveProfile();
-      const sidecar = join(releaseDir, 'server', 'tts-sidecar');
-      const plan = planOrtSwap(profile, process.platform);
-      // Delete FIRST, before the first pip call: a stale marker present when the
-      // overlay lands plain onnxruntime would make a later re-check see it as
-      // already-swapped. Safe to call unconditionally — it's a no-op off ours.
-      markerDel(opts.venvDir, plan);
+      // The running sidecar maps onnxruntime_providers_shared.dll, so on Windows pip
+      // dies with WinError 5 on the ORT swap (after the marker was deleted and
+      // onnxruntime/ half-overwritten). Hold the sidecar down for the whole body,
+      // like the kokoro/coqui/qwen install bootstraps do (#5770). Pass-through when
+      // no supervisor is registered; the hold is released on success and failure.
+      return (deps.holdSidecar ?? defaultHoldSidecar)(async () => {
+        const profile = effectiveProfile();
+        const sidecar = join(releaseDir, 'server', 'tts-sidecar');
+        const plan = planOrtSwap(profile, process.platform);
+        // Delete FIRST, before the first pip call: a stale marker present when the
+        // overlay lands plain onnxruntime would make a later re-check see it as
+        // already-swapped. Safe to call unconditionally — it's a no-op off ours.
+        markerDel(opts.venvDir, plan);
 
-      const torch = planTorchPreinstall(profile, process.platform);
-      if (torch.action === 'install') {
-        await runFn(venvPython, ['-m', 'pip', 'install', '--no-cache-dir', ...torch.wheels], releaseDir);
-      }
-      await runFn(
-        venvPython,
-        ['-m', 'pip', 'install', '-r', join(sidecar, 'requirements', overlayFileForProfile(profile))],
-        releaseDir,
-      );
-      if (plan.action === 'swap') {
-        try {
-          for (const step of plan.steps) await runFn(venvPython, ['-m', 'pip', ...step], releaseDir);
-        } catch (err) {
-          markerDel(opts.venvDir, plan);
-          throw err;
+        const torch = planTorchPreinstall(profile, process.platform);
+        if (torch.action === 'install') {
+          await runFn(venvPython, ['-m', 'pip', 'install', '--no-cache-dir', ...torch.wheels], releaseDir);
         }
-        // Write LAST, only after every swap step succeeded.
-        markerWrite(opts.venvDir, plan);
-      }
+        await runFn(
+          venvPython,
+          ['-m', 'pip', 'install', '-r', join(sidecar, 'requirements', overlayFileForProfile(profile))],
+          releaseDir,
+        );
+        if (plan.action === 'swap') {
+          try {
+            for (const step of plan.steps) await runFn(venvPython, ['-m', 'pip', ...step], releaseDir);
+          } catch (err) {
+            markerDel(opts.venvDir, plan);
+            throw err;
+          }
+          // Write LAST, only after every swap step succeeded.
+          markerWrite(opts.venvDir, plan);
+        }
+      });
     },
     readReqHash: () => {
       try {
