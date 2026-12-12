@@ -68,6 +68,7 @@ vi.mock('../workspace/revisions-store.js', async (importOriginal) => {
    `ensureTakeIdentity` of a request (the gap between step 0 and the closure). */
 const takeHooks = vi.hoisted(() => ({
   faultSlug: null as string | null,
+  faultSlugRead: null as string | null,
   faultBook: false,
   faultEnsure: false,
   beforeBook: null as null | (() => void),
@@ -80,6 +81,11 @@ vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
     ...real,
     reconcileSlug: async (...args: Parameters<typeof real.reconcileSlug>) => {
       const slug = args[1];
+      if (takeHooks.faultSlugRead === slug) {
+        /* #5621: the error a chapter file held against reads produced on Windows (an open that hit EBUSY). */
+        const path = join(audioRoot, `${slug}.mp3`);
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${path}'`), { code: 'EBUSY', syscall: 'open', path });
+      }
       if (takeHooks.faultSlug === slug) throw new real.TakeMoveStepError(slug, new Error('EPERM'));
       const out = await real.reconcileSlug(...args);
       takeHooks.reconcileCalls.push({ slug, promote: args[2]?.promote, promoted: out.promoted });
@@ -3417,6 +3423,7 @@ describe('the restructure settles its slugs first, with the presence test as an 
 
   beforeEach(() => {
     takeHooks.faultSlug = null;
+    takeHooks.faultSlugRead = null;
     takeHooks.faultBook = false;
     takeHooks.faultEnsure = false;
     takeHooks.beforeBook = null;
@@ -3503,6 +3510,40 @@ describe('the restructure settles its slugs first, with the presence test as an 
     /* The app shows `error` (api.ts reads only it), so the sentence is there, not the code. */
     expect(refused.body.error).toContain("this book's");
     expect(refused.body.error).not.toContain("this chapter's");
+  });
+
+  it('(c4) a chapter file locked against reads fails the merge whole, up front, with nothing half-done (#5621)', async () => {
+    stripStamps();
+    const audioFiles = () => readdirSync(audioRoot).sort();
+    const bytesOf = () => audioFiles().map((f) => [f, readFileSync(join(audioRoot, f)).toString('base64')]);
+    const idsAndSlugs = () => readState().chapters.map((c) => [c.id, c.slug]);
+    const audioBefore = audioFiles();
+    const bytesBefore = bytesOf();
+    const chaptersBefore = idsAndSlugs();
+
+    takeHooks.faultSlugRead = '02-chapter-two';
+    const merge = () => request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [1, 2] });
+    const refused = await merge();
+    expect(refused.status, JSON.stringify(refused.body)).toBe(500);
+    expect(refused.body).toEqual({ error: 'Files could not be read or written right now. Try again.' });
+    const wire = JSON.stringify(refused.body);
+    expect(wire).not.toContain(audioRoot);
+    expect(wire).not.toContain('EBUSY');
+
+    /* The resolve's own backfill stamps state on every request; a second refusal changes nothing more. */
+    const stateBefore = readFileSync(statePath(), 'utf8');
+    const again = await merge();
+    expect(again.status).toBe(500);
+    expect(readFileSync(statePath(), 'utf8')).toBe(stateBefore);
+    expect(existsSync(hintsPath())).toBe(false);
+    expect(audioFiles()).toEqual(audioBefore);
+    expect(bytesOf()).toEqual(bytesBefore);
+    expect(idsAndSlugs()).toEqual(chaptersBefore);
+
+    // Control: with the fault cleared the same merge succeeds, so the fault caused the refusal.
+    takeHooks.faultSlugRead = null;
+    const fine = await merge();
+    expect(fine.status, JSON.stringify(fine.body)).toBe(200);
   });
 
   it('(c3) a book journal replay that lands a take changes the plan; step 0 plans against the settled disk, not the 500', async () => {
