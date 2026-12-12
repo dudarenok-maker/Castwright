@@ -898,6 +898,44 @@ describe('parseEpub — the raw-zip reader keeps what the package scans must (#5
     const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: 3 });
     expect(out.title).toBe('First');
   });
+
+  it('reads the `toc` of the first spine, not the last', async () => {
+    const ncx = (label: string) =>
+      `<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap><navPoint id="p1"><navLabel><text>${label}</text></navLabel><content src="c1.xhtml"/></navPoint></navMap></ncx>`;
+    const opfXml = `<?xml version="1.0"?><opf:package ${NS} version="2.0"><opf:manifest><opf:item id="n1" href="a.dat" media-type="text/plain"/><opf:item id="n2" href="b.dat" media-type="text/plain"/><opf:item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></opf:manifest><opf:spine toc="n1"><opf:itemref idref="c1"/></opf:spine><opf:spine toc="n2"/></opf:package>`;
+    const buf = await buildEpub([doc], { opfXml, extraEntries: { 'OEBPS/a.dat': ncx('Alpha'), 'OEBPS/b.dat': ncx('Beta') } });
+    const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: 3 });
+    expect(out.chapters[0]!.title).toBe('Alpha');
+  });
+});
+
+/* #5765 — a package title is run through `parseSeriesFromTitle` when the book names no
+   Calibre series; its regex rescanned the title from every `(`, so a 40 KB title of
+   `( ` held the import for 4.5 s on both readers. */
+describe('parseEpub — a long package title stays linear (#5765)', () => {
+  const BUDGET_MS = 500;
+  const doc =
+    '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>It began.</p></body></html>';
+  const title = 'A' + '( '.repeat(20000);
+  const plain = `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${title}</dc:title><dc:creator>A</dc:creator><dc:identifier id="id">x</dc:identifier><dc:language>en</dc:language></metadata><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>`;
+  const prefixed = plain
+    .replace(/<(\/?)(package|metadata|manifest|item|spine|itemref)\b/g, '<$1opf:$2')
+    .replace('<opf:package xmlns=', '<opf:package xmlns:opf=');
+
+  it.each([
+    ['the epub2 reader', plain],
+    ['the raw-zip reader', prefixed],
+  ])('%s', async (_n, opfXml) => {
+    const buf = await buildEpub([doc], { opfXml });
+    for (const v of [1, 2, 3]) {
+      const t0 = performance.now();
+      const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: v });
+      const ms = performance.now() - t0;
+      expect(out.chapters.length, `v${v}`).toBe(1);
+      expect(out.series, `v${v}`).toBeNull();
+      expect(ms, `v${v}`).toBeLessThan(BUDGET_MS);
+    }
+  });
 });
 
 /* #5765 — epub2's `src`/`href` rewrite looks each attribute up by walking the whole
