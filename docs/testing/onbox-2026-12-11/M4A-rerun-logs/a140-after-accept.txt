@@ -1,0 +1,8 @@
+== A140 Accept 08:23:20
+POST accept -> 200
+CH04 md5 2ca696341556ab314b7c46a382a5018d (B take 2ca696341556ab314b7c46a382a5018d)
+no .previous/.take-journal/.next-/.discard- files for CH04
+ffprobe 784.342667 decode-lines=0 Range=206 audio/mp4
+segments takeId ym6em74cwa26igor durationSec 784.24
+state.json ch4 13:04 ym6em74cwa26igor 2026-12-11T21:22:46.682Z
+pending 0 timeline4 [["revision:4:ehisale2jbqnu5s6","rejected"],["revision:4:ym6em74cwa26igor","accepted"]]

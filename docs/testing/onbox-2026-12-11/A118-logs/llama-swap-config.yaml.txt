@@ -1,0 +1,17 @@
+healthCheckTimeout: 600
+startPort: 18391
+
+models:
+  "qwen36-35b-a3b-q2":
+    cmd: |
+      C:\Claude\llama-cpp\bin\llama-server.exe
+      -m C:\Users\<user>\AppData\Local\Temp\claude\s\475792502168\scratchpad\a118\gguf\Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf
+      --host 127.0.0.1 --port ${PORT}
+      -c 32768
+      -np 1
+      -fa on
+      -ctk q8_0 -ctv q8_0
+      --device CUDA1 -sm none
+      --jinja
+      -lv 3
+    ttl: 0

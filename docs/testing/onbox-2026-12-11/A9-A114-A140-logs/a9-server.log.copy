@@ -1,0 +1,14 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+2026-12-11 13:30:33.436 [server] diagnostic report on a fatal error -> C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\logs\node-reports
+2026-12-11 13:30:34.503 [server] listening on http://localhost:8140
+2026-12-11 13:30:34.504 [server] workspace root: C:\Claude\Projects\castwright-workspace-a9
+2026-12-11 13:30:34.514 [server] LAN URL: http://192.168.86.55:8140
+2026-12-11 13:30:34.515 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-11 13:30:34.517 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-11 13:30:35.174 [sidecar] spawned pid=48348 (PRELOAD_COQUI=0, PRELOAD_QWEN=0, PRELOAD_KOKORO=0, modelKey=qwen3-tts-1.7b)
+2026-12-11 13:32:30.016 [tts:catalog-audit] Sidecar at http://localhost:9060 is reachable but the Coqui XTTS model is not loaded — audit deferred. It runs on demand via GET /api/sidecar/catalog-audit once XTTS is loaded.
+2026-12-11 13:37:10.784 [generation] chapter 3 "Chapter One — The Knock" rendered: lines=41 groups=42 audio=228.1s synth=333.5s rtf=1.46 (0.68x realtime); run: 1 ch, rtf=1.46, 10.8 ch/hr
+2026-12-11 13:46:14.660 [generation] chapter 4 "Chapter Two — The Pour" rendered: lines=227 groups=228 audio=775.1s synth=517.5s rtf=0.67 (1.50x realtime); run: 2 ch, rtf=0.85, 8.2 ch/hr
+2026-12-11 14:44:22.806 [generation] chapter 3 "Chapter One — The Knock" rendered: lines=41 groups=42 audio=220.7s synth=266.2s rtf=1.21 (0.83x realtime); run: 1 ch, rtf=1.21, 13.5 ch/hr
+2026-12-11 14:54:06.085 [generation] chapter 4 "Chapter Two — The Pour" rendered: lines=227 groups=228 audio=775.1s synth=494.6s rtf=0.64 (1.57x realtime); run: 2 ch, rtf=0.76, 8.5 ch/hr
+2026-12-11 14:59:14.371 [generation] chapter 3 "Chapter One — The Knock" rendered: lines=41 groups=42 audio=224.7s synth=271.8s rtf=1.21 (0.83x realtime); run: 3 ch, rtf=0.85, 9.3 ch/hr
