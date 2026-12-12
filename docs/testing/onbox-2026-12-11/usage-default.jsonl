@@ -1,0 +1,4 @@
+{"at":"2026-12-10T22:17:50.020Z","model":"gemini-3.6-flash","status":200,"tc":"\"thinkingConfig\":{\"includeThoughts\":true}","mot":"\"maxOutputTokens\":65536","thoughtsTokenCount":3066,"candidatesTokenCount":1590,"finish":"STOP"}
+{"at":"2026-12-10T22:18:58.379Z","model":"gemini-3.6-flash","status":200,"tc":"\"thinkingConfig\":{\"includeThoughts\":true}","mot":"\"maxOutputTokens\":65536","thoughtsTokenCount":11129,"candidatesTokenCount":3649,"finish":"STOP"}
+{"at":"2026-12-10T22:19:18.444Z","model":"gemini-3.6-flash","status":200,"tc":"\"thinkingConfig\":{\"includeThoughts\":true}","mot":"\"maxOutputTokens\":65536","thoughtsTokenCount":4302,"candidatesTokenCount":191,"finish":"STOP"}
+{"at":"2026-12-10T22:19:19.985Z","model":"gemini-3.6-flash","status":200,"tc":"\"thinkingConfig\":{\"includeThoughts\":true}","mot":"\"maxOutputTokens\":65536","thoughtsTokenCount":94,"candidatesTokenCount":6,"finish":"STOP"}

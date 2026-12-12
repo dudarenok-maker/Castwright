@@ -2440,6 +2440,13 @@ const SELF_REFERENTIAL_PATHS = new Set([
   // citation for the first time (they had been silently riding the real row's
   // existence, not an intentional exemption).
   'scripts/tests/build-register-live-view.test.mjs',
+  // check-onbox-register's mirror test and its register/page fixtures quote the
+  // real E107 and E108 rows as worked examples (a frozen copy, not a citation),
+  // and had been riding on those rows' existence until E107/E108 were
+  // discharged on 2026-12-11 — the same shape as the A2 entry above.
+  'scripts/tests/check-onbox-register.mirror.test.mjs',
+  'scripts/tests/fixtures/onbox-mirror-register.md',
+  'scripts/tests/fixtures/onbox-mirror-page.html',
 ]);
 
 export function runCheckRegisterCitationsCli(options = {}) {

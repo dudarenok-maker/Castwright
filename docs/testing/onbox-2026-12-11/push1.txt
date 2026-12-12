@@ -1,0 +1,11 @@
+[scope] no diff vs main — nothing in scope, selected steps will skip
+[skip] test:sidecar (out of scope)
+remote: 
+remote: Create a pull request for 'tmp/onbox-e108-1' on GitHub by visiting:        
+remote:      https://github.com/dudarenok-maker/Castwright/pull/new/tmp/onbox-e108-1        
+remote: 
+remote: GitHub found 4 vulnerabilities on dudarenok-maker/Castwright's default branch (4 low). To find out more, visit:        
+remote:      https://github.com/dudarenok-maker/Castwright/security/dependabot        
+remote: 
+To https://github.com/dudarenok-maker/Castwright.git
+ * [new branch]        tmp/onbox-e108-1 -> tmp/onbox-e108-1

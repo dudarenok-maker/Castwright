@@ -1,0 +1,7 @@
+# 2026-12-11T20:57:52.487Z POST http://127.0.0.1:8160/api/books/castwright__standalones__the-coalfall-commission/generation {"chapterIds":[3,4],"force":true} -> HTTP 200
+data: {"type":"chapter_failed","errorReason":"modelKey must be a supported TTS model id (e.g. coqui-xtts-v2, gemini-2.5-flash)."}
+
+data: {"type":"idle"}
+
+
+# end 2026-12-11T20:57:52.492Z (0.1 s)

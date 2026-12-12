@@ -1,0 +1,48 @@
+
+> castwright-server@1.16.0 dev
+> node ../scripts/dev-server.mjs
+
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+2026-12-11 08:59:41.432 [server] diagnostic report on a fatal error -> C:\Claude\Projects\wt-onbox-e121-2026-12-11\logs\node-reports
+2026-12-11 08:59:41.622 [variant-sweep] removed 511 emotion-variant file(s) no character uses.
+2026-12-11 08:59:41.657 [voice-library] skipping unparseable manifest in "_candidates": Error: ENOENT: no such file or directory, open 'C:\Claude\Projects\castwright-workspace-e121\voice-library\_candidates\voice.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async listEntries (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\voice-library.ts:332:19)
+    at async autolinkCloneCopies (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\clone-copy-autolink.ts:127:19) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-e121\\voice-library\\_candidates\\voice.json'
+}
+2026-12-11 08:59:41.692 [clone-copy-autolink] linked voice "c0e121c0-0000-4000-8000-000000000121" to its source clone "05cea069-a149-4f39-97e2-39782db8be6c"
+2026-12-11 08:59:41.765 [server] listening on http://localhost:8130
+2026-12-11 08:59:41.765 [server] workspace root: C:\Claude\Projects\castwright-workspace-e121
+2026-12-11 08:59:41.772 [server] LAN URL: http://192.168.86.55:8130
+2026-12-11 08:59:41.772 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-11 08:59:41.772 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-11 08:59:41.790 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)
+2026-12-11 09:00:06.069 [voice-library] skipping unparseable manifest in "_candidates": Error: ENOENT: no such file or directory, open 'C:\Claude\Projects\castwright-workspace-e121\voice-library\_candidates\voice.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async listEntries (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\voice-library.ts:332:19)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2389:30) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-e121\\voice-library\\_candidates\\voice.json'
+}
+2026-12-11 09:00:06.088 [voice-library] skipping unparseable manifest in "_candidates": Error: ENOENT: no such file or directory, open 'C:\Claude\Projects\castwright-workspace-e121\voice-library\_candidates\voice.json'
+    at async open (node:internal/fs/promises:1345:25)
+    at async readFile (node:internal/fs/promises:2003:14)
+    at async listEntries (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\voice-library.ts:332:19)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2406:23)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-e121-2026-12-11\server\src\routes\voice-library.ts:2394:12) {
+  errno: -4058,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-e121\\voice-library\\_candidates\\voice.json'
+}
+2026-12-11 09:00:11.796 [backup] snapshotted 1 book(s).
