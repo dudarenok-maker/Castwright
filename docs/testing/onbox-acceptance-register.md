@@ -1034,7 +1034,7 @@ A resume-sync pull now re-seeks the book that is open in the phone's player, onl
 
 **Setup:** A paired Android phone running the companion build from this branch (`npm run apk:companion`) and the LAN server (HTTPS, paired); no GPU.
 
-**Criteria:** The bullets above; issue [#4722](https://github.com/dudarenok-maker/Castwright/issues/4722).
+**Criteria:** The bullets above; issues [#4722](https://github.com/dudarenok-maker/Castwright/issues/4722) and [#5535](https://github.com/dudarenok-maker/Castwright/issues/5535).
 
 ### E124 · Unfolding the companion while Android Auto plays another book leaves that book playing ([#5393](https://github.com/dudarenok-maker/Castwright/issues/5393)) · **a foldable Android phone or tablet (or the foldable emulator) and Android Auto (a car or the Desktop Head Unit); no GPU needed**
 
