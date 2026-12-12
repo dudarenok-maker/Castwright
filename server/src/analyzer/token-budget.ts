@@ -63,3 +63,32 @@ export function cloudBodyCharBudget(
 export function cloudBodyCharBudgetForCap(capTokens: number, body: string, reservedChars = 0, reservedTokens = 0): number {
   return cloudBodyCharBudget(body, reservedChars, reservedTokens, capTokens);
 }
+
+// #5625 — output-aware body cap for a small fallback target. The fallback guard
+// only compares a chunk BODY with the pass's chunk budget; nothing reserves room
+// for the model's output or the fixed system prompt, so on a small context
+// window (A117: 16384) an output-heavy pass fills the window and ends
+// `done_reason: length`. This sizes the body so prompt + body + output fits.
+
+/** Targets with a context window at or above this get no output-aware cap (exclusive ceiling). */
+export const SMALL_TARGET_CONTEXT_CEILING_TOKENS = 32768;
+/** Output-to-body token ratio for the output-heavy passes: the owner's 3x decision on #5625. */
+export const OUTPUT_TO_BODY_TOKEN_RATIO = 3;
+/** Fixed system-prompt/scaffold token allowance: A117 measured about 3.9k of a stage-2 prompt's 6.2k tokens. */
+export const OUTPUT_AWARE_FIXED_PROMPT_TOKENS = 4000;
+/** Minimum body chars: matches the stage-2 floor of 1000 in `stage2ChunkBudgetForEngine`. */
+export const OUTPUT_AWARE_MIN_BODY_CHARS = 1000;
+
+/** Body char cap that leaves room for the fixed prompt and a `OUTPUT_TO_BODY_TOKEN_RATIO`x
+    output, on the repo's pessimistic 2 chars/token convention:
+    `floor((contextTokens - fixedPrompt) / (1 + ratio) * 2)`, floored at 1000.
+    Returns `undefined` (no cap) when `contextTokens >= SMALL_TARGET_CONTEXT_CEILING_TOKENS`.
+    A non-finite or non-positive `contextTokens` returns the minimum. */
+export function outputAwareBodyCharCap(contextTokens: number): number | undefined {
+  if (!Number.isFinite(contextTokens) || contextTokens <= 0) return OUTPUT_AWARE_MIN_BODY_CHARS;
+  if (contextTokens >= SMALL_TARGET_CONTEXT_CEILING_TOKENS) return undefined;
+  return Math.max(
+    OUTPUT_AWARE_MIN_BODY_CHARS,
+    Math.floor(((contextTokens - OUTPUT_AWARE_FIXED_PROMPT_TOKENS) / (1 + OUTPUT_TO_BODY_TOKEN_RATIO)) * 2),
+  );
+}

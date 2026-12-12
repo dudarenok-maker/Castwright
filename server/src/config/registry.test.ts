@@ -373,4 +373,11 @@ describe('analysis model precedence help text', () => {
   it('analyzer.gemini.model says a Gemini model chosen in the picker applies', () => {
     expect(getKnob('analyzer.gemini.model')!.help).toContain('chosen in the picker');
   });
+
+  it('analyzer.ollama.numCtx help names the 32768 floor and the output-aware cap for a fallback target', () => {
+    const help = getKnob('analyzer.ollama.numCtx')!.help;
+    expect(help).toContain('below 32768');
+    expect(help).toContain('(context - 4000) / 4 x 2');
+    expect(help).toContain('6192 at 16384');
+  });
 });

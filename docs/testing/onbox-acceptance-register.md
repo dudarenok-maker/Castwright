@@ -462,6 +462,11 @@ the context: a context shift, an early stop, or an error.
   For each request record `timings.prompt_n` and `timings.predicted_n` from the response, and any
   context-shift line or "exceeds the available context size" error in the `llama-server` log.
   Expect none, and the attribution to complete. Run 2026-12-11: **narrowed**, the attribution was not seen to complete (see Proven so far and [#5625](https://github.com/dudarenok-maker/Castwright/issues/5625) B2).
+
+**Re-run owed** after the output-aware guard for small targets ([#5625](https://github.com/dudarenok-maker/Castwright/issues/5625)); the 2026-12-11 run (PR #5540) recorded FAIL on the first bullet and NARROW on the second:
+
+1. **Endpoint → Ollama on a 16k target.** `qwen3.5:4b`, `num_ctx` 16384, `analyzer.stage1.chunkCharBudget` 48000. Expect stage-2 chunks to reach the target at ≤ 6192 chars, fewer or no `done_reason: length` at `prompt_eval_count + eval_count == 16384`, and a run that does not end `analyzer-truncated`. A slower run is expected and accepted; a looping model may still truncate: record it, do not fail the guard for that.
+2. **Ollama → llama.cpp** with the endpoint started at `-c 16384`: expect the attribution to complete.
 - Criteria: `docs/testing/3084-openai-analyzer-onbox-acceptance.md` § "Fallback to a smaller context".
 
 **Proven so far:** On 2026-12-11 on the 2-card box (Claude Sonnet; evidence `onbox-2026-12-11/A117.md` and `onbox-2026-12-11/A117-logs/`, run sheet section 8 filled in):

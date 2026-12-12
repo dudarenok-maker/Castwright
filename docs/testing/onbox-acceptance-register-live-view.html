@@ -165,7 +165,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="227" data-publish-id="99a5204aa014"></div>
+  <div hidden data-published-as="228" data-publish-id="0308417a66f4"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -566,6 +566,11 @@
         <li><strong>Endpoint → Ollama.</strong> Primary: the llama.cpp endpoint (context ≥ 64k), <code>analyzer.fallback.target</code> = <code>local</code>, Ollama <code>num_ctx</code> ≤ 16k. Analyse a long chapter and stop <code>llama-server</code> during phase 0. After the switch announcement, record for every chunk the target receives the <code>prompt_eval_count</code> and <code>eval_count</code> Ollama reports against <code>num_ctx</code>, and its <code>done_reason</code>. Expect <code>prompt_eval_count + eval_count</code> under <code>num_ctx</code> on every chunk, no <code>done_reason: length</code>, and no truncated JSON. Run 2026-12-11: <strong>FAILED as written</strong> (<a href="https://github.com/dudarenok-maker/Castwright/issues/5625">#5625</a> B1, which owes a design decision; the label and copy defect is <a href="https://github.com/dudarenok-maker/Castwright/issues/5626">#5626</a>): 7 of 39 target chunks ended <code>done_reason: length</code> with <code>prompt_eval_count + eval_count</code> equal to <code>num_ctx</code> (16384) and the run ended <code>analyzer-truncated</code>.</li>
         <li><strong>Ollama → llama.cpp.</strong> Swap the roles: Ollama as the primary with a large <code>num_ctx</code>, and the llama.cpp endpoint started with a small context (<code>-c 16384</code>) as the target. Stop Ollama mid-run. For each request record <code>timings.prompt_n</code> and <code>timings.predicted_n</code> from the response, and any context-shift line or &quot;exceeds the available context size&quot; error in the <code>llama-server</code> log. Expect none, and the attribution to complete. Run 2026-12-11: <strong>narrowed</strong>, the attribution was not seen to complete (see Proven so far and <a href="https://github.com/dudarenok-maker/Castwright/issues/5625">#5625</a> B2).</li>
         <li>Criteria: <code>docs/testing/3084-openai-analyzer-onbox-acceptance.md</code> § &quot;Fallback to a smaller context&quot;.</li>
+        </ul>
+        <p><strong>Re-run owed</strong> after the output-aware guard for small targets (<a href="https://github.com/dudarenok-maker/Castwright/issues/5625">#5625</a>); the 2026-12-11 run (PR #5540) recorded FAIL on the first bullet and NARROW on the second:</p>
+        <ul>
+          <li><strong>Endpoint &#8594; Ollama on a 16k target.</strong> <code>qwen3.5:4b</code>, <code>num_ctx</code> 16384, <code>analyzer.stage1.chunkCharBudget</code> 48000. Expect stage-2 chunks to reach the target at &#8804; 6192 chars, fewer or no <code>done_reason: length</code> at <code>prompt_eval_count + eval_count == 16384</code>, and a run that does not end <code>analyzer-truncated</code>. A slower run is expected and accepted; a looping model may still truncate: record it, do not fail the guard for that.</li>
+          <li><strong>Ollama &#8594; llama.cpp</strong> with the endpoint started at <code>-c 16384</code>: expect the attribution to complete.</li>
         </ul>
         <p><strong>Proven so far:</strong> On 2026-12-11 on the 2-card box (Claude Sonnet; evidence <code>onbox-2026-12-11/A117.md</code> and <code>onbox-2026-12-11/A117-logs/</code>, run sheet section 8 filled in):</p>
         <ul>

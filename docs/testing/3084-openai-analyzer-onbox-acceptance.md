@@ -324,6 +324,8 @@ Run by / date / SHA:
    Result: **NARROW (2026-12-11, Claude Sonnet, 2-card box)** — the switch happened with no context-shift or "exceeds the available context size" line, every slot `truncated=0`, max `prompt_n + predicted_n` 14195 (under 16384); but 4 of 16 requests stopped at the app's own `max_tokens` with 2.2k to 5.7k tokens free ([#5625](https://github.com/dudarenok-maker/Castwright/issues/5625) B2), and the attribution was aborted at 6 of 13 sections, so completion is unproven. Evidence: `onbox-2026-12-11/A117.md`.
 3. A chunk the target cannot take: input-too-large failure (or escalation-skip warning) logged, no request in the target's log. Result: **PASS (2026-12-11, Claude Sonnet, 2-card box)** — refused with the target-too-small sentence at `num_ctx` 16384 and 2048 with zero requests reaching Ollama; still refused at 32768, sent at 65536; the emotion pass does not split and the escalation skip-warning path was not exercised. Evidence: `onbox-2026-12-11/A117.md`.
 
+A117 finding (2026-12-11, qwen3.5:4b at `num_ctx` 16384): 7 of 39 target chunks ended `done_reason: length` with `prompt_eval_count + eval_count` equal to `num_ctx`, and stage 2 ended `analyzer-truncated`. Expectation now: on a fallback target below 32768 tokens, stage-2 and the other output-heavy passes cap each chunk at (context - 4000) / 4 x 2 characters, so a 16k target gets stage-2 chunks of at most 6192 chars and no `done_reason: length` at the sum equal to `num_ctx`. The run may still be slow (more calls). A verbose model may still truncate; record that, it is not a failure of the guard.
+
 Run by / date / SHA:
 
 ## 9. Same-card eviction — register row A116
