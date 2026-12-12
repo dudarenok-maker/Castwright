@@ -1,0 +1,38 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+[server] serving frontend bundle from C:\Claude\Projects\wt-onbox-2026-12-12\dist (dist/index.html present on disk)
+2026-12-12 17:45:27.377 [server] diagnostic reports on a fatal error are OFF: node was not started with --report-exclude-env --report-exclude-network, so a report could carry the environment and the network interfaces
+2026-12-12 17:45:28.051 [upgrade] first boot at v1.16.0 — recorded, nothing to migrate.
+2026-12-12 17:45:28.073 [server] listening on http://localhost:8147
+2026-12-12 17:45:28.074 [server] workspace root: C:\Users\<you>\AppData\Local\Temp\claude\s\475792502168\scratchpad\r1212\ws-b102c
+2026-12-12 17:45:28.081 [server] LAN URL: http://192.168.86.55:8147
+2026-12-12 17:45:28.083 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-12 17:45:28.084 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-12 17:45:28.113 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)
+2026-12-12 17:45:58.128 [backup] snapshotted 1 book(s).
+2026-12-12 17:46:40.972 [analysis] request received manuscript="mns_b102large" model="(saved/default)" fresh=true
+2026-12-12 17:46:42.106 [analysis] start manuscript="mns_b102large" engine=local model="qwen3.5:4b-b102ctx"
+2026-12-12 17:46:42.187 [analysis] mns=mns_b102large phase=0 Discarded cached progress — starting from scratch.
+2026-12-12 17:46:42.241 [analysis] mns=mns_b102large phase=0 Manuscript: 103,751 words, 650,932 characters, 9 chapters
+2026-12-12 17:46:42.242 [analysis] mns=mns_b102large phase=0 Estimated total time: ~65m 6s (refined after stage 1)
+2026-12-12 17:46:42.253 [analysis] mns=mns_b102large phase=0 Detecting cast chapter-by-chapter across 9 chapters via Ollama (qwen3.5:4b-b102ctx)…
+2026-12-12 17:46:42.254 [analysis] mns=mns_b102large phase=0 Skipping 6 excluded chapters (front/back-matter you opted out of narrating).
+2026-12-12 17:46:42.255 [analysis] mns=mns_b102large phase=0 Running 3 chapter cast-detections with up to 2 in parallel.
+2026-12-12 17:46:42.257 [analysis] mns=mns_b102large phase=0 Chapter 1/9 cast — Chapter 1 (112,080 chars) via Ollama (qwen3.5:4b-b102ctx)…
+2026-12-12 17:46:42.280 [analysis] mns=mns_b102large phase=0 Chapter 1/9 cast — large chapter, section 1/5 (18,428 chars) to fit the model context…
+2026-12-12 17:46:42.282 [analysis] mns=mns_b102large phase=0 Chapter 2/9 cast — Chapter 2 (80,218 chars) via Ollama (qwen3.5:4b-b102ctx)…
+2026-12-12 17:46:42.296 [analysis] mns=mns_b102large phase=0 Chapter 2/9 cast — large chapter, section 1/4 (23,964 chars) to fit the model context…
+2026-12-12 17:46:42.297 [analysis] mns=mns_b102large phase=1 Attributing 9 chapters with Ollama (qwen3.5:4b-b102ctx)…
+2026-12-12 17:46:42.297 [analysis] mns=mns_b102large phase=1 Estimated stage time: ~54m 15s (pre-flight estimate, refined after stage 1)
+2026-12-12 17:46:42.301 [analysis:structure] ch=1 scope=book merged=87
+2026-12-12 17:46:42.302 [analysis:structure] ch=2 scope=book merged=64
+2026-12-12 17:46:42.303 [analysis:structure] ch=7 scope=book merged=58
+2026-12-12 17:46:42.304 [analysis] mns=mns_b102large phase=1 Skipping 6 excluded chapters (no audio will be generated).
+2026-12-12 17:46:42.304 [analysis] mns=mns_b102large phase=1 Running 3 chapters with up to 2 in parallel.
+2026-12-12 17:47:27.732 [analysis] mns=mns_b102large phase=0 Chapter 1/9 — no response from Ollama (qwen3.5:4b-b102ctx) in 45s, still waiting.
+2026-12-12 17:47:27.764 [analysis] mns=mns_b102large phase=0 Chapter 2/9 — no response from Ollama (qwen3.5:4b-b102ctx) in 45s, still waiting.
+2026-12-12 17:48:13.193 [analysis] mns=mns_b102large phase=0 Chapter 1/9 — no response from Ollama (qwen3.5:4b-b102ctx) in 1m 31s, still waiting.
+2026-12-12 17:48:13.239 [analysis] mns=mns_b102large phase=0 Chapter 2/9 — no response from Ollama (qwen3.5:4b-b102ctx) in 1m 31s, still waiting.
+2026-12-12 17:48:58.670 [analysis] mns=mns_b102large phase=0 Chapter 1/9 — no response from Ollama (qwen3.5:4b-b102ctx) in 2m 16s, still waiting.
+2026-12-12 17:48:58.701 [analysis] mns=mns_b102large phase=0 Chapter 2/9 — no response from Ollama (qwen3.5:4b-b102ctx) in 2m 16s, still waiting.
+2026-12-12 17:49:08.218 [analysis] aborted mns_b102large (paused or displaced)
+2026-12-12 17:49:08.221 [analysis] main run drained manuscript=mns_b102large
