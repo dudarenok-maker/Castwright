@@ -184,6 +184,76 @@ describe('GeminiRateLimiter', () => {
     await pending;
   });
 
+  describe('recordDailyExhaustion (#5530)', () => {
+    const MODEL = 'gemini-3.1-flash-lite';
+    const RESET = new Date('2026-05-17T00:00:00.000Z');
+
+    beforeEach(() => {
+      process.env.GEMINI_RPM_GEMINI_3_1_FLASH_LITE = '1000';
+      process.env.GEMINI_TPM_GEMINI_3_1_FLASH_LITE = '100000000';
+    });
+
+    it('(i) a fresh acquire rejects at once with the recorded reset time and never waits', async () => {
+      limiter.recordDailyExhaustion(MODEL, RESET);
+      const onWait = vi.fn();
+      const err = await limiter.acquire(MODEL, 1_000, { onWait }).catch((e) => e);
+      expect(err).toBeInstanceOf(DailyQuotaExhaustedError);
+      expect((err as DailyQuotaExhaustedError).resetAt.toISOString()).toBe('2026-05-17T00:00:00.000Z');
+      expect((err as DailyQuotaExhaustedError).model).toBe(MODEL);
+      expect(onWait).not.toHaveBeenCalled();
+    });
+
+    it('(ii) a caller already waiting rejects within about a minute, not at midnight', async () => {
+      process.env.GEMINI_RPM_GEMINI_3_1_FLASH_LITE = '1';
+      await limiter.acquire(MODEL, 1_000);
+      const pending = limiter.acquire(MODEL, 1_000);
+      const outcome = pending.then(
+        () => 'resolved',
+        (e) => e,
+      );
+      await vi.advanceTimersByTimeAsync(10);
+      limiter.recordDailyExhaustion(MODEL, RESET);
+      await vi.advanceTimersByTimeAsync(61_000);
+      const err = await outcome;
+      expect(err).toBeInstanceOf(DailyQuotaExhaustedError);
+      expect(Date.now() - new Date('2026-05-16T12:00:00.000Z').getTime()).toBeLessThan(120_000);
+    });
+
+    it('(iii) acquire resolves again once resetAt has passed', async () => {
+      limiter.recordDailyExhaustion(MODEL, RESET);
+      await expect(limiter.acquire(MODEL, 1_000)).rejects.toBeInstanceOf(DailyQuotaExhaustedError);
+      /* Exactly at resetAt the marker is spent (strict `>`), so the boundary
+         instant already resolves. */
+      vi.setSystemTime(RESET);
+      await expect(limiter.acquire(MODEL, 1_000)).resolves.toBeUndefined();
+    });
+
+    it('(iv) leaves per-minute behaviour alone: recordRejection alone still waits with retry-after', async () => {
+      limiter.recordRejection(MODEL, 5_000);
+      const onWait = vi.fn();
+      const pending = limiter.acquire(MODEL, 1_000, { onWait });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(onWait.mock.calls[0][1]).toBe('retry-after');
+      await vi.advanceTimersByTimeAsync(6_000);
+      await pending;
+    });
+
+    it('(iv-b) a daily exhaustion beats a per-minute block: rejects without waiting', async () => {
+      limiter.recordRejection(MODEL, 30_000);
+      limiter.recordDailyExhaustion(MODEL, RESET);
+      const onWait = vi.fn();
+      const err = await limiter.acquire(MODEL, 1_000, { onWait }).catch((e) => e);
+      expect(err).toBeInstanceOf(DailyQuotaExhaustedError);
+      expect(onWait).not.toHaveBeenCalled();
+    });
+
+    it('(v) one model exhausted does not affect another', async () => {
+      limiter.recordDailyExhaustion(MODEL, RESET);
+      await expect(limiter.acquire(MODEL, 1_000)).rejects.toBeInstanceOf(DailyQuotaExhaustedError);
+      await expect(limiter.acquire('gemma-4-31b-it', 1_000)).resolves.toBeUndefined();
+    });
+  });
+
   it('cancels in-flight acquires when the AbortSignal fires', async () => {
     /* Sink Flash Lite, then abort while waiting. */
     process.env.GEMINI_RPM_GEMINI_3_1_FLASH_LITE = '1';
@@ -350,6 +420,7 @@ describe('computeTpmWait', () => {
     rpdCount: 0,
     rpdDayKey: '2026-05-16',
     blockUntil: 0,
+    dailyExhaustedUntil: 0,
   });
 
   it('returns the wait until the oldest entry frees enough headroom', () => {

@@ -185,6 +185,11 @@ interface ModelState {
       this value before checking RPM/TPM. Aligns our view with Google's
       `retry-delay` response when our bookkeeping drifts. */
   blockUntil: number;
+  /** Epoch-ms deadline set by recordDailyExhaustion (#5530). 0 means none;
+      while `Date.now()` is below it, every acquire for this model rejects
+      with DailyQuotaExhaustedError instead of waiting. Separate from
+      `blockUntil`, which makes callers sleep. */
+  dailyExhaustedUntil: number;
 }
 
 function utcDayKey(now = Date.now()): string {
@@ -210,7 +215,14 @@ export class GeminiRateLimiter {
   private getState(model: string): ModelState {
     let s = this.state.get(model);
     if (!s) {
-      s = { rpmWindow: [], tpmWindow: [], rpdCount: 0, rpdDayKey: utcDayKey(), blockUntil: 0 };
+      s = {
+        rpmWindow: [],
+        tpmWindow: [],
+        rpdCount: 0,
+        rpdDayKey: utcDayKey(),
+        blockUntil: 0,
+        dailyExhaustedUntil: 0,
+      };
       this.state.set(model, s);
     } else {
       const today = utcDayKey();
@@ -242,7 +254,8 @@ export class GeminiRateLimiter {
       is granted. Re-acquires for each retry; never bypassed.
 
       Rejects with `DailyQuotaExhaustedError` if today's RPD cap is
-      already hit, or with `AnalysisAbortedError` if `opts.signal` fires
+      already hit, or if `recordDailyExhaustion` marked the model
+      exhausted until a reset time that has not passed yet (#5530), or with `AnalysisAbortedError` if `opts.signal` fires
       mid-wait. */
   async acquire(model: string, estimatedTokens: number, opts: AcquireOpts = {}): Promise<void> {
     if (opts.signal?.aborted) {
@@ -261,6 +274,14 @@ export class GeminiRateLimiter {
       const s = this.getState(model);
       const now = Date.now();
       this.trim(s, now);
+
+      /* Daily quota recorded by a failed call (#5530): fail every later
+         and waiting caller with the recorded reset time rather than
+         sleeping toward it. */
+      if (s.dailyExhaustedUntil > now) {
+        throw new DailyQuotaExhaustedError(model, new Date(s.dailyExhaustedUntil));
+      }
+      if (s.dailyExhaustedUntil !== 0) s.dailyExhaustedUntil = 0;
 
       if (s.rpdCount >= limits.rpd) {
         throw new DailyQuotaExhaustedError(model, nextUtcMidnight(now));
@@ -349,6 +370,17 @@ export class GeminiRateLimiter {
     if (!retryAfterMs || retryAfterMs <= 0) return;
     const s = this.getState(model);
     s.blockUntil = Math.max(s.blockUntil, Date.now() + retryAfterMs);
+  }
+
+  /** Called when Google reported the DAILY quota exhausted for `model`
+      (#5530). Until `resetAt`, every acquire for this model rejects with
+      DailyQuotaExhaustedError(model, resetAt) instead of sleeping, so
+      queued and later callers fail promptly. Callers already asleep in a
+      per-minute wait notice on their next loop pass (at most ~60 s).
+      Does not touch `blockUntil`. */
+  recordDailyExhaustion(model: string, resetAt: Date): void {
+    const s = this.getState(model);
+    s.dailyExhaustedUntil = Math.max(s.dailyExhaustedUntil, resetAt.getTime());
   }
 
   /** For tests only — reset all per-model state. Not exported on the

@@ -119,7 +119,7 @@ export type RetryDisposition =
   | 'server-error' // 5xx — bounded retry with backoff
   | 'idle' // stream idle watchdog — bounded retry with backoff
   | 'rate-limit' // 429 per-minute — record rejection, honor retry-after
-  | 'daily-quota' // 429 per-day — block limiter, throw DailyQuotaExhaustedError
+  | 'daily-quota' // 429 per-day — mark model exhausted in limiter (later callers fail fast), throw DailyQuotaExhaustedError
   | 'abort' // caller aborted — rethrow immediately
   | 'no-retry'; // anything else — rethrow immediately
 
@@ -158,8 +158,8 @@ export interface TransportRetryOpts<T> {
    • rate-limit (per-minute) — parse the provider's retry-after, feed it
      into the limiter via recordRejection, then retry up to maxAttempts-1.
    • daily-quota — re-thrown as DailyQuotaExhaustedError (no retry); also
-     long-blocks the model in the limiter so other in-flight workers stop
-     hitting it.
+     records the exhaustion in the limiter so later and waiting callers of
+     that model fail with the same error until resetAt (#5530).
    • abort / no-retry — rethrown immediately. */
 export async function withTransportRetry<T>(
   attempt: () => Promise<T>,
@@ -214,7 +214,7 @@ export async function withTransportRetry<T>(
 
       if (disposition === 'daily-quota') {
         const resetAt = nextUtcMidnight();
-        limiter.recordRejection(model, resetAt.getTime() - Date.now());
+        limiter.recordDailyExhaustion(model, resetAt);
         throw new DailyQuotaExhaustedError(model, resetAt);
       }
 

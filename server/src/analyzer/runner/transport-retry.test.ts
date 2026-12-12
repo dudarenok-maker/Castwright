@@ -12,7 +12,7 @@ const classifier: RetryClassifier = {
   retryAfterMs: (err) => (err as { retryAfter?: number | null }).retryAfter ?? null,
 };
 function fakeLimiter() {
-  return { acquire: vi.fn(async (_model: string, _tokens: number) => undefined), recordActualTokens: vi.fn(), recordRejection: vi.fn() };
+  return { acquire: vi.fn(async (_model: string, _tokens: number) => undefined), recordActualTokens: vi.fn(), recordRejection: vi.fn(), recordDailyExhaustion: vi.fn() };
 }
 function opts(limiter: ReturnType<typeof fakeLimiter>, over: Record<string, unknown> = {}) {
   return {
@@ -58,13 +58,18 @@ describe('withTransportRetry (extracted from GeminiAnalyzer.generateWithLimiter)
     expect(limiter.recordRejection).toHaveBeenCalledWith('m', 2000);
   });
 
-  it('daily-quota blocks the limiter and throws DailyQuotaExhaustedError without retrying', async () => {
+  it('daily-quota marks the model exhausted and throws DailyQuotaExhaustedError without retrying', async () => {
     const limiter = fakeLimiter();
     const attempt = vi.fn().mockRejectedValue(tagged('daily-quota'));
-    await expect(withTransportRetry(attempt, opts(limiter))).rejects.toBeInstanceOf(DailyQuotaExhaustedError);
+    const err = await withTransportRetry(attempt, opts(limiter)).catch((e) => e);
+    expect(err).toBeInstanceOf(DailyQuotaExhaustedError);
     expect(attempt).toHaveBeenCalledTimes(1);
-    expect(limiter.recordRejection.mock.calls[0][0]).toBe('m');
-    expect(limiter.recordRejection.mock.calls[0][1]).toBeGreaterThan(0);
+    expect(limiter.recordDailyExhaustion).toHaveBeenCalledTimes(1);
+    const [model, resetAt] = limiter.recordDailyExhaustion.mock.calls[0] as unknown as [string, Date];
+    expect(model).toBe('m');
+    expect(resetAt).toBeInstanceOf(Date);
+    expect(resetAt.getTime()).toBe((err as DailyQuotaExhaustedError).resetAt.getTime());
+    expect(limiter.recordRejection).not.toHaveBeenCalled();
   });
 
   it.each(['abort', 'no-retry'] as const)('%s rethrows immediately', async (d) => {
