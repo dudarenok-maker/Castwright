@@ -50,10 +50,11 @@ const XML_ENTITY = /&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/iy;
 /* The XML parser the library parses a TOC chunk with (its bundled xml2js fork
    drives `sax` in strict mode). Deciding "would the library reject this?" with
    the same parser beats listing the syntax it dislikes: the list was always
-   one shape short. */
+   one shape short. sax is not the whole of it, though: the fork has reserved
+   keys of its own, and `strictVerdict` rejects the one an element name can hit. */
 interface SaxParser {
   onerror: () => void;
-  onopentag: () => void;
+  onopentag: (node: { name: string }) => void;
   onclosetag: () => void;
   write(chunk: string): SaxParser;
   close(): SaxParser;
@@ -107,7 +108,10 @@ function strictVerdict(html: string): 'ok' | 'deep' | 'bad' {
   parser.onerror = () => {
     throw new Error('rejected');
   };
-  parser.onopentag = () => {
+  parser.onopentag = (node) => {
+    /* sax accepts `_`, but the library's xml2js fork files an element's text
+       under that key, so a child named `_` makes it throw on the parent's close. */
+    if (node.name === '_') throw new Error('rejected');
     if (++depth - 1 > MAX_TOC_DEPTH) deep = true;
   };
   parser.onclosetag = () => {
