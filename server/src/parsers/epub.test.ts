@@ -713,16 +713,19 @@ describe('epubChapterHtml equals epub2 getChapter (#5708)', () => {
       img: { id: 'img', href: 'OEBPS/img/a b.png' },
       css: { id: 'css', href: 'style.css' },
       anchor: { id: 'anchor', href: 'OEBPS/x.xhtml#frag' },
+      c2: { id: 'c2', href: 'OEBPS/Text/chapter01.xhtml' },
+      orn: { id: 'orn', href: 'OEBPS/Images/chapter%20ornament.png' },
+      map: { id: 'map', href: 'OEBPS/Images/map 1.png' },
     },
     rootFile: 'OEBPS/content.opf',
     imageroot: '/images/',
     linkroot: '/links/',
   });
-  function real(raw: string): string {
+  function real(raw: string, id = 'c1'): string {
     const proxy = Object.create(book, { getChapterRaw: { value: (_id: string, cb: (e: null, t: string) => void) => cb(null, raw) } });
     let out: string | undefined;
     let failure: Error | undefined;
-    book.getChapter.call(proxy, 'c1', (err: Error | null, text?: string) => {
+    book.getChapter.call(proxy, id, (err: Error | null, text?: string) => {
       if (err) failure = err;
       else out = text;
     });
@@ -757,6 +760,26 @@ describe('epubChapterHtml equals epub2 getChapter (#5708)', () => {
     ['an empty href throws as getChapter does', '<a href="">x</a>'],
   ])('%s', (_name, raw) => {
     expect(outcome(() => epubChapterHtml(book, 'c1', raw))).toBe(outcome(() => real(raw)));
+  });
+
+  // A Calibre-style layout: the chapter sits in OEBPS/Text and the images in OEBPS/Images, so a
+  // `src` resolves against the CHAPTER's directory (not the OPF's), may be percent-encoded or
+  // decoded against the manifest's spelling, and a `data-src` is not a `src`.
+  it.each([
+    ['a decoded src against an encoded manifest href', '<h1><img src="../Images/chapter ornament.png"/> One</h1>'],
+    ['a `%20` src against a manifest href holding a space', '<img src="../../OEBPS/img/a%20b.png"/>'],
+    ['a decoded src against the same space href', '<img src="../../OEBPS/img/a b.png"/>'],
+    ['a `data-src` is not rewritten, its own `src` is', '<img data-src="../Images/map 1.png" src="../Images/map 1.png"/>'],
+    ['a `data-src` before a `src` that names no manifest entry', '<img data-src="../Images/map 1.png" src="x"/>'],
+    ['a src at the start of the text and after a tab', "src=\"../Images/map 1.png\"\n<img\tsrc='../Images/map 1.png'>"],
+  ])('in a subdirectory: %s', (_name, raw) => {
+    expect(outcome(() => epubChapterHtml(book, 'c2', raw))).toBe(outcome(() => real(raw, 'c2')));
+  });
+
+  it('the subdirectory cases do rewrite (the oracle itself changes them)', () => {
+    expect(real('<img src="../Images/chapter ornament.png"/>', 'c2')).toBe('<img src="/images/OEBPS/Images/chapter%20ornament.png"/>');
+    expect(real('<img src="../../OEBPS/img/a%20b.png"/>', 'c2')).toContain('/images/');
+    expect(real('<img data-src="../Images/map 1.png" src="x"/>', 'c2')).toBe('<img data-src="../Images/map 1.png" src="x"/>');
   });
 
   describe('seeded differential', () => {
