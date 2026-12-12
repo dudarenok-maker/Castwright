@@ -96,10 +96,11 @@ export const FAILURE_REMEDIATIONS = {
   'analyzer-truncated': {
     userMessage:
       'The analyzer model cut its reply short — a chapter section was too large for one ' +
-      'attribution call, even after automatic re-splitting.',
+      'analyzer call, even after automatic re-splitting.',
     remediation:
-      'Retry the chapter. If it recurs, lower STAGE2_CHUNK_CHAR_BUDGET in server/.env (or Advanced ' +
-      'Settings) or switch to a stronger analyzer model.',
+      'Retry the chapter. If it recurs, lower STAGE1_CHUNK_CHAR_BUDGET (for a cast-detection failure) or ' +
+      'STAGE2_CHUNK_CHAR_BUDGET (for an attribution failure) in server/.env (or Advanced Settings), or ' +
+      'switch to a stronger analyzer model.',
   },
   'analyzer-reasoning-overflow': {
     userMessage:

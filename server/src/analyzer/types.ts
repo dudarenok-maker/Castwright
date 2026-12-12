@@ -27,7 +27,8 @@ export interface StageChunkInfo {
 }
 
 export interface StageCall {
-  onWaiting?: (elapsedMs: number) => void;
+  /** `servedBy` (#5626): set by FallbackAnalyzer — which side of the fallback this call runs on. */
+  onWaiting?: (elapsedMs: number, servedBy?: 'primary' | 'fallback') => void;
   /** Fired per streamed chunk from the model. */
   onChunk?: (info: StageChunkInfo) => void;
   /** Fired once per Ollama chat() call with that call's decode timing. The
@@ -56,7 +57,8 @@ export interface StageCall {
       locally, or `retry-delay` honored after a 429. Only emitted when
       the wait exceeds ~1s so sub-second jitter doesn't spam the UI.
       The route layer converts these to SSE `throttle` events. */
-  onThrottle?: (waitMs: number, reason: 'rpm' | 'tpm' | 'rpd' | 'retry-after') => void;
+  /** `servedBy` (#5626): set by FallbackAnalyzer — which side of the fallback this call runs on. */
+  onThrottle?: (waitMs: number, reason: 'rpm' | 'tpm' | 'rpd' | 'retry-after', servedBy?: 'primary' | 'fallback') => void;
   /** fs-2 — the book's BCP-47 language. When non-English, the analyzer
       prepends a language preamble to the system instruction so attribution
       handles the script's conventions (Cyrillic names, «…»/— dash dialogue,

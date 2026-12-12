@@ -3,7 +3,7 @@
    chapter-label logic is identical between them. */
 
 import { decodeHTMLStrict } from 'entities';
-import { tagHtmlEmphasis } from './audio-tags.js';
+import { APOS, tagHtmlEmphasis } from './audio-tags.js';
 import { nonEnglishHeadingLexicon } from '../tts/language-registry.js';
 
 /* Decode numeric character references — both hex (`&#x27;`) and decimal
@@ -74,6 +74,35 @@ export function decodeNamedEntities(s: string): string {
     .replace(/\u00a0/g, ' ');
 }
 
+/* #5512 — an empty (or whitespace-only) block element between a decorative
+   first letter and the rest of its word. Matches only that shape: the lookbehind
+   wants a single letter that is the first letter of its inline run (only
+   whitespace, punctuation and inline tags before it, back to a block tag or the
+   start, so a one-letter WORD such as `Part I` or `a` is not a drop cap) and the
+   lookahead a letter, or an apostrophe (literal or entity, `APOS`) and a letter
+   (`R’hllor`), again past any inline tags. The opener must not be self-closed
+   (`<div/>` has no closer of its own, `[^>]*` alone would swallow the parent's). */
+const BLOCK_TAGS = 'div|li|blockquote|h[1-6]|dd|dt|section|article';
+const INLINE_TAG = `<\\/?(?!(?:${BLOCK_TAGS}|p|br|hr|ul|ol|table|tr|td|th|body)\\b)[a-z][^>]*>`;
+/* `APOS` plus the hex spelling of U+0027 it does not list (the book may use any). */
+const SPACER_APOS = `(?:${APOS}|&#x0*27;)`;
+const IN_WORD_SPACER_RE = new RegExp(
+  `(?=<(?:${BLOCK_TAGS})\\b)(?<=(?<!\\p{L}(?:\\s|${INLINE_TAG}|[^<>\\p{L}\\s])*)\\p{L}(?:${INLINE_TAG})*)` +
+    `<(${BLOCK_TAGS})\\b[^>]*(?<!\\/)>\\s*<\\/\\1\\s*>` +
+    `(?=(?:${INLINE_TAG})*${SPACER_APOS}?\\p{L})`,
+  'giu',
+);
+
+/* Runs `re` over the text up to its last `>` only and appends the rest as is.
+   Both patterns used below end at a `>`, so nothing can match after the last
+   one and the output is identical; but a `<` run with no `>` after it (a
+   chapter's last paragraph, once `</p>` and `</body>` are gone) was otherwise
+   scanned to the end of the text from every `<` (#5662). */
+function replaceUpToLastGt(s: string, re: RegExp, replacement: string): string {
+  const lastGt = s.lastIndexOf('>');
+  return lastGt < 0 ? s : s.slice(0, lastGt + 1).replace(re, replacement) + s.slice(lastGt + 1);
+}
+
 /* Strip HTML tags from a chapter body, decode common entities, and convert
    block-level breaks to plain-text newlines. Folds `<em>/<i>/<strong>/<b>`
    into a leading `[emphatic] ` tag via tagHtmlEmphasis before stripping so the
@@ -86,17 +115,27 @@ export function decodeNamedEntities(s: string): string {
    paragraph breaks (a blank line, like `</p>`), and the final whitespace trim
    strips any non-newline whitespace (spaces, tabs, CR, U+00A0) on both sides
    of every newline, so nested blocks collapse to single paragraph breaks with
-   no empty or indented paragraphs. Opening tags still add no break. Below 2
-   the code path is exactly the version-1 behaviour. */
+   no empty or indented paragraphs. Opening tags still add no break. From
+   version 3 an empty (or whitespace-only) block element is deleted first ONLY
+   where it sits inside a word (a lone first letter of its run before it, a letter
+   or an apostrophe, literal or entity such as `&#x2019;`, and a letter after it,
+   inline tags allowed in between), so a
+   spacer between a decorative first letter and the rest of its word no longer
+   splits the word into its own paragraph (#5512). Any other empty block keeps
+   its closer's paragraph break: it can be the only thing separating two
+   inline text runs (a Calibre table-of-contents `<li></li>`), and a
+   self-closed `<div/>` is never matched. Below 2 the code path is
+   exactly the version-1 behaviour. */
 export function stripHtml(html: string, extractorVersion: number): string {
-  let s = tagHtmlEmphasis(html, extractorVersion)
-    .replace(/<\s*br\s*\/?>/gi, '\n')
-    /* #1679 — <hr> is the most common EPUB/MOBI scene-break glyph; the generic
-       <[^>]+> strip below would erase it. Emit the canonical word-free line
-       with surrounding blank lines so the later \n{3,}->\n\n collapse leaves it
-       a standalone paragraph unit rather than gluing it to adjacent prose. */
-    .replace(/<\s*hr\s*[^>]*\/?>/gi, '\n\n* * *\n\n')
-    .replace(/<\/p>/gi, '\n\n');
+  /* #5512 — before tagHtmlEmphasis too, so an emphasis element can rejoin a
+     letter across the spacer. */
+  const source = extractorVersion >= 3 ? html.replace(IN_WORD_SPACER_RE, '') : html;
+  let s = tagHtmlEmphasis(source, extractorVersion).replace(/<\s*br\s*\/?>/gi, '\n');
+  /* #1679 — <hr> is the most common EPUB/MOBI scene-break glyph; the generic
+     <[^>]+> strip below would erase it. Emit the canonical word-free line
+     with surrounding blank lines so the later \n{3,}->\n\n collapse leaves it
+     a standalone paragraph unit rather than gluing it to adjacent prose. */
+  s = replaceUpToLastGt(s, /<\s*hr\s*[^>]*\/?>/gi, '\n\n* * *\n\n').replace(/<\/p>/gi, '\n\n');
   if (extractorVersion >= 2) {
     s = s.replace(/<\/\s*(?:div|li|blockquote|h[1-6]|dd|dt|section|article)\s*>/gi, '\n\n');
   }
@@ -104,7 +143,7 @@ export function stripHtml(html: string, extractorVersion: number): string {
   let prev: string;
   do {
     prev = s;
-    s = s.replace(/<[^>]+>/g, '');
+    s = replaceUpToLastGt(s, /<[^>]+>/g, '');
   } while (s !== prev);
   s = decodeNamedEntities(s);
   return decodeNumericEntities(s, extractorVersion >= 3)

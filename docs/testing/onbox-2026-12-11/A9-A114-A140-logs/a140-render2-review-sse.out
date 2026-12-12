@@ -1,0 +1,180 @@
+data: {"type":"warning","code":"dual_model_off_multi_engine","message":"This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on \"Keep both voice engines loaded\" in Admin → Model Manager → Voice engine avoids engine-swap latency.","engines":["coqui","qwen"]}
+
+data: {"type":"resume_from","resumeFromCompletedChapterIds":[4]}
+
+data: {"type":"chapter_complete","chapterId":4,"characterId":null,"progress":1,"currentLine":227,"totalLines":227,"audioModelKey":"qwen3-tts-0.6b"}
+
+data: {"type":"progress","chapterId":3,"characterId":null,"progress":0.01,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.005,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0,"currentLine":0,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0.024390243902439025,"currentLine":1,"totalLines":41,"completedSentenceIds":[2],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.04878048780487805,"currentLine":2,"totalLines":41,"completedSentenceIds":[25],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.07317073170731707,"currentLine":3,"totalLines":41,"completedSentenceIds":[27],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"wren","progress":0.0975609756097561,"currentLine":4,"totalLines":41,"completedSentenceIds":[39],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.12195121951219512,"currentLine":5,"totalLines":41,"completedSentenceIds":[15],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.14634146341463414,"currentLine":6,"totalLines":41,"completedSentenceIds":[8],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"wren","progress":0.17073170731707318,"currentLine":7,"totalLines":41,"completedSentenceIds":[6],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.1951219512195122,"currentLine":8,"totalLines":41,"completedSentenceIds":[26],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0.21951219512195122,"currentLine":9,"totalLines":41,"completedSentenceIds":[5],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"maerin","progress":0.24390243902439024,"currentLine":10,"totalLines":41,"completedSentenceIds":[14],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0.2682926829268293,"currentLine":11,"totalLines":41,"completedSentenceIds":[32],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.2926829268292683,"currentLine":12,"totalLines":41,"completedSentenceIds":[31],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"wren","progress":0.3170731707317073,"currentLine":13,"totalLines":41,"completedSentenceIds":[13],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"wren","progress":0.34146341463414637,"currentLine":14,"totalLines":41,"completedSentenceIds":[35],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.36585365853658536,"currentLine":15,"totalLines":41,"completedSentenceIds":[3],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.3902439024390244,"currentLine":16,"totalLines":41,"completedSentenceIds":[37],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0.4146341463414634,"currentLine":17,"totalLines":41,"completedSentenceIds":[10],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0.43902439024390244,"currentLine":18,"totalLines":41,"completedSentenceIds":[19],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.4634146341463415,"currentLine":19,"totalLines":41,"completedSentenceIds":[9],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.4878048780487805,"currentLine":20,"totalLines":41,"completedSentenceIds":[23],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5121951219512195,"currentLine":21,"totalLines":41,"completedSentenceIds":[4],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5365853658536586,"currentLine":22,"totalLines":41,"completedSentenceIds":[21],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5609756097560976,"currentLine":23,"totalLines":41,"completedSentenceIds":[11],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"tam-hollis","progress":0.5853658536585366,"currentLine":24,"totalLines":41,"completedSentenceIds":[24],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0.6097560975609756,"currentLine":25,"totalLines":41,"completedSentenceIds":[12],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0.6341463414634146,"currentLine":26,"totalLines":41,"completedSentenceIds":[17],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0.6585365853658537,"currentLine":27,"totalLines":41,"completedSentenceIds":[7],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0.6829268292682927,"currentLine":28,"totalLines":41,"completedSentenceIds":[18],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"maerin","progress":0.7073170731707317,"currentLine":29,"totalLines":41,"completedSentenceIds":[16],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.7317073170731707,"currentLine":30,"totalLines":41,"completedSentenceIds":[33],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"completedSentenceIds":[22],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"scoring_progress","characterId":"maerin","charactersChecked":3,"charactersOnRoster":4}
+
+data: {"type":"scoring_progress","characterId":"tam-hollis","charactersChecked":4,"charactersOnRoster":4}
+
+data: {"type":"scoring_complete","charactersChecked":4,"charactersOnRoster":4,"mismatchCount":2}
+
+data: {"type":"scoring_started","charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"narrator","charactersChecked":1,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"wren","charactersChecked":2,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"maerin","charactersChecked":3,"charactersOnRoster":11}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7560975609756098,"currentLine":31,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7804878048780488,"currentLine":32,"totalLines":41,"completedSentenceIds":[20],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8048780487804879,"currentLine":33,"totalLines":41,"completedSentenceIds":[1],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.8292682926829268,"currentLine":34,"totalLines":41,"completedSentenceIds":[29],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0.8536585365853658,"currentLine":35,"totalLines":41,"completedSentenceIds":[30],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8780487804878049,"currentLine":36,"totalLines":41,"completedSentenceIds":[28],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0.9024390243902439,"currentLine":37,"totalLines":41,"completedSentenceIds":[34],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0.926829268292683,"currentLine":38,"totalLines":41,"completedSentenceIds":[40],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.9512195121951219,"currentLine":39,"totalLines":41,"completedSentenceIds":[41],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"oduvan","progress":0.975609756097561,"currentLine":40,"totalLines":41,"completedSentenceIds":[38],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.975609756097561,"currentLine":40,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.975609756097561,"currentLine":40,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.975609756097561,"currentLine":40,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.975609756097561,"currentLine":40,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.975609756097561,"currentLine":40,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.975609756097561,"currentLine":40,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.975609756097561,"currentLine":40,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.975609756097561,"currentLine":40,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.975609756097561,"currentLine":40,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.975609756097561,"currentLine":40,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.975609756097561,"currentLine":40,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.975609756097561,"currentLine":40,"totalLines":41,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"coalfall","progress":0.99,"currentLine":41,"totalLines":41,"completedSentenceIds":[36],"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"chapter_assembling","chapterId":3,"characterId":null,"progress":0.995,"currentLine":41,"totalLines":41,"totalGroups":42,"durationSec":226.84,"runDone":1,"runTotal":2,"runInProgress":1}
+
+data: {"type":"chapter_complete","chapterId":3,"characterId":null,"progress":1,"currentLine":41,"totalLines":41,"audioModelKey":"qwen3-tts-0.6b","audioEngines":{"qwen":4},"durationSec":226.84,"audioQa":{"status":"ok","reasons":[],"measuredLufs":-16.27,"truePeakDb":null,"durationSec":226.84,"expectedSec":240.35714285714286,"checkedAt":"2026-12-11T04:23:22.726Z"},"reviewOutcome":"recorded","revisionId":"revision:3:eog527wnj7l7xdwm","reviewChapter":true,"runDone":2,"runTotal":2,"runInProgress":0}
+
+data: {"type":"idle"}
+

@@ -1,0 +1,12 @@
+reap-stale-batteries: KILLED stale battery pid=34616 reasons=stalled-rate,orphaned-unreachable :: "C:\Program Files\nodejs\node.exe"  "C:\Claude\Projects\wt-onbox-reaper-2026-12-11\node_modules\vitest\vitest.mjs" run --testTimeout=0 --root "C:\Claude\Projects\wt-onbox-reaper-2026-12-11\.onbox-tmp" --config "C:\Claude\Projects\wt-onbox-reaper-2026-12-11\.onbox-tmp\vitest.config.mjs"
+[scope] no diff vs main — nothing in scope, selected steps will skip
+[skip] test:sidecar (out of scope)
+remote: 
+remote: Create a pull request for 'tmp/onbox-e108-2' on GitHub by visiting:        
+remote:      https://github.com/dudarenok-maker/Castwright/pull/new/tmp/onbox-e108-2        
+remote: 
+remote: GitHub found 4 vulnerabilities on dudarenok-maker/Castwright's default branch (4 low). To find out more, visit:        
+remote:      https://github.com/dudarenok-maker/Castwright/security/dependabot        
+remote: 
+To https://github.com/dudarenok-maker/Castwright.git
+ * [new branch]        tmp/onbox-e108-2 -> tmp/onbox-e108-2

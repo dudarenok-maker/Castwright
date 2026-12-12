@@ -1,0 +1,29 @@
+
+> castwright-server@1.16.0 dev
+> node ../scripts/dev-server.mjs
+
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+2026-12-11 16:10:18.707 [server] diagnostic report on a fatal error -> C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\logs\node-reports
+2026-12-11 16:10:19.100 [upgrade] first boot at v1.16.0 — recorded, nothing to migrate.
+2026-12-11 16:10:19.116 [server] listening on http://localhost:8140
+2026-12-11 16:10:19.117 [server] workspace root: C:\Claude\Projects\castwright-workspace-a142
+2026-12-11 16:10:19.127 [server] LAN URL: http://192.168.86.55:8140
+2026-12-11 16:10:19.128 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-11 16:10:19.128 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-11 16:10:19.521 [sidecar] spawned pid=30144 (PRELOAD_COQUI=0, PRELOAD_QWEN=sidecar-default, PRELOAD_KOKORO=sidecar-default, modelKey=qwen3-tts-0.6b)
+2026-12-11 16:10:49.170 [backup] snapshotted 2 book(s).
+2026-12-11 16:12:14.499 [tts:catalog-audit] Sidecar at http://127.0.0.1:9060 is reachable but the Coqui XTTS model is not loaded — audit deferred. It runs on demand via GET /api/sidecar/catalog-audit once XTTS is loaded.
+2026-12-11 16:15:54.403 [generation] chapter 3 "Chapter One — The Knock" rendered: lines=20 groups=21 audio=83.6s synth=107.7s rtf=1.29 (0.78x realtime); run: 1 ch, rtf=1.29, 33.4 ch/hr
+2026-12-11 16:18:52.941 [generation] chapter 4 "Chapter One B" rendered: lines=21 groups=22 audio=141.6s synth=173.3s rtf=1.22 (0.82x realtime); run: 2 ch, rtf=1.25, 25.2 ch/hr
+2026-12-11 16:23:27.104 [generation] chapter 5 "Chapter Two — The Pour" rendered: lines=75 groups=76 audio=296.8s synth=263.4s rtf=0.89 (1.13x realtime); run: 3 ch, rtf=1.04, 19.3 ch/hr
+2026-12-11 16:28:29.880 [generation] chapter 6 "Chapter Two A2" rendered: lines=75 groups=76 audio=224.5s synth=293.0s rtf=1.31 (0.77x realtime); run: 4 ch, rtf=1.12, 16.7 ch/hr
+2026-12-11 16:33:38.519 [generation] chapter 7 "Chapter Two B" rendered: lines=77 groups=78 audio=263.1s synth=299.2s rtf=1.14 (0.88x realtime); run: 5 ch, rtf=1.13, 15.4 ch/hr
+2026-12-11 16:35:15.115 [generation] chapter 3 "Chapter One — The Knock" rendered: lines=20 groups=21 audio=86.1s synth=72.1s rtf=0.84 (1.19x realtime); run: 6 ch, rtf=1.10, 17.0 ch/hr
+2026-12-11 16:41:46.304 [generation] chapter 3 "Chapter One — The Knock" rendered: lines=20 groups=21 audio=84.9s synth=101.8s rtf=1.20 (0.83x realtime); run: 7 ch, rtf=1.11, 15.2 ch/hr
+2026-12-11 16:46:25.235 [generation] chapter 4 "Chapter One B" rendered: lines=21 groups=22 audio=140.5s synth=273.6s rtf=1.95 (0.51x realtime); run: 8 ch, rtf=1.20, 14.9 ch/hr
+2026-12-11 16:48:00.153 [generation] starting a queued score pass for castwright__standalones__the-coalfall-commission (render)
+2026-12-11 16:53:30.326 [generation] chapter 6 "Chapter Two A2" rendered: lines=75 groups=76 audio=226.3s synth=271.3s rtf=1.20 (0.83x realtime); run: 9 ch, rtf=1.20, 13.7 ch/hr
+2026-12-11 16:54:15.982 [generation] starting a queued score pass for castwright__standalones__the-coalfall-commission (resume)
+2026-12-11 16:58:43.581 [generation] chapter 7 "Chapter Two B" rendered: lines=77 groups=78 audio=256.0s synth=287.9s rtf=1.12 (0.89x realtime); run: 10 ch, rtf=1.19, 13.4 ch/hr
+2026-12-11 17:00:02.070 [generation] starting a queued score pass for castwright__standalones__the-coalfall-commission (render, partial)
+2026-12-11 17:12:59.317 [generation] chapter 5 "Chapter Two — The Pour" rendered: lines=75 groups=76 audio=298.7s synth=241.8s rtf=0.81 (1.24x realtime); run: 1 ch, rtf=0.81, 14.9 ch/hr

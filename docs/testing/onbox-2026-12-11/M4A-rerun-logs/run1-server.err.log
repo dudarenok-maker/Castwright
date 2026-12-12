@@ -1,0 +1,13 @@
+[server] WARNING: no .env found at C:\Claude\Projects\wt-onbox-m4a-rerun\server\.env — running on DEFAULTS. GEN_WORKERS, GPU_VRAM_BUDGET, WORKSPACE_DIR and all other server/.env tuning are NOT applied. Launch the server with its working directory at server/ (the prod launcher does this) so server/.env loads.
+2026-12-12 07:58:00.550 [generation] This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on "Keep both voice engines loaded" in Admin → Model Manager → Voice engine avoids engine-swap latency.
+2026-12-12 07:58:29.995 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-12 07:58:29.996 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-12 08:03:24.512 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-12 08:03:24.512 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-12 08:14:48.295 [take] 03-chapter-one-the-knock: the take changed while it was being scored; nothing written
+2026-12-12 08:16:06.093 [chapter-audio] sendFile failed for C:\Claude\Projects\castwright-workspace-m4a-rerun\books\Castwright\Standalones\The Coalfall Commission\audio\03-chapter-one-the-knock.previous.m4a (after headers sent): Request aborted { status: 500 }
+2026-12-12 08:16:06.096 [chapter-audio] sendFile failed for C:\Claude\Projects\castwright-workspace-m4a-rerun\books\Castwright\Standalones\The Coalfall Commission\audio\03-chapter-one-the-knock.m4a (after headers sent): Request aborted { status: 500 }
+2026-12-12 08:16:32.269 [take] 03-chapter-one-the-knock: the take changed while it was being scored; nothing written
+2026-12-12 08:21:48.915 [take] 04-chapter-two-the-pour: the take changed while it was being scored; nothing written
+2026-12-12 08:22:49.187 [take] 04-chapter-two-the-pour: the take changed while it was being scored; nothing written
+2026-12-12 08:24:42.235 [take] 04-chapter-two-the-pour: the take changed while it was being scored; nothing written
