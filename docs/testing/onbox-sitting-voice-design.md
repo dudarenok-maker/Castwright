@@ -87,7 +87,7 @@ runs last, after everything else is evicted.
 
 ### A6 (discharged 2026-12-04 (#4926), removed from the register) + A7 · Bulk voice-design recycle resilience (plan 200) + Design full cast (plan 195) — steps 1–3
 
-> **Criteria source:** row A7 (the `### A7 ·` heading) in
+> **Criteria source:** row A7 (the `### A7 ·` heading; discharged 2026-12-11, removed from the register) in
 > [`onbox-acceptance-register.md`](onbox-acceptance-register.md#group-a--the-gpu-box);
 > A6 is no longer in the register (discharged in #4926, removed by `f440fdc5`);
 > ship notes in
@@ -239,9 +239,9 @@ runs last, after everything else is evicted.
     it holds against the real cast state too).
     - Result:
 
-### A4 · Audition engine + tier fidelity (#1849) — steps 11–14
+### A4 · Audition engine + tier fidelity (#1849, row A4 discharged 2026-12-11 and removed from the register) — steps 11–14
 
-> **Criteria source:** row A4 (the `### A4 ·` heading) in
+> **Criteria source:** row A4 (the `### A4 ·` heading, discharged 2026-12-11 and removed from the register) in
 > [`onbox-acceptance-register.md`](onbox-acceptance-register.md#group-a--the-gpu-box).
 > Re-resolved 2026-08-20: `gh pr view 1849` →
 > `{"mergedAt":"2026-07-26T21:39:59Z","state":"MERGED","title":"fix(frontend,server):

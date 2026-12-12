@@ -1,0 +1,8 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+2026-12-11 19:40:28.824 [server] diagnostic reports on a fatal error are OFF: node was not started with --report-exclude-env --report-exclude-network, so a report could carry the environment and the network interfaces
+2026-12-11 19:40:29.358 [server] listening on http://localhost:8150
+2026-12-11 19:40:29.359 [server] workspace root: C:\Claude\Projects\castwright-workspace-a118
+2026-12-11 19:40:29.369 [server] LAN URL: http://192.168.86.55:8150
+2026-12-11 19:40:29.370 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-11 19:40:29.370 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-11 19:40:29.394 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)

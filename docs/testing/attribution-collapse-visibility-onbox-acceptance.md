@@ -16,12 +16,12 @@ restated here as a checklist.
 
 ---
 
-## 1 · Run the script against the real library
+## 1 · Run the script against a copy of the real library (the 2026-08-14 run used the real path; see the #5586 note below)
 
 ```
 cd server && npm run build
 cd ..
-WORKSPACE_DIR=C:\AudiobookWorkspace node scripts/measure-attribution.mjs
+WORKSPACE_DIR=<copy of C:\AudiobookWorkspace> node scripts/measure-attribution.mjs
 ```
 
 **`server/handoff/cache/` is per-checkout and git-ignored** (CLAUDE.md's
@@ -83,7 +83,7 @@ local to the worktree that ran it — not attached to this doc).
 **Result: COMPLETE, 2026-08-14, primary checkout at `df49a261`.** The
 full-checkout run this item actually asks for. Run from
 `C:\Claude\Projects\Audiobook-Generator` after `npm --prefix server run
-build`, against `WORKSPACE_DIR=C:\AudiobookWorkspace`, read-only throughout —
+build`, against `WORKSPACE_DIR=C:\AudiobookWorkspace`, which that run believed read-only throughout; [#5586](https://github.com/dudarenok-maker/Castwright/issues/5586) disproved it (the script's lazy heal rewrites `state.json` and rotates its `.bak` files), so any new run must use a workspace COPY —
 no copied caches, so every book's `hasCacheFile`/`state` reflects its real
 analysis history rather than a worktree's subset. A row for every one of the
 23 books, none blank; 21 measurable, and the two `ok (not analysed)` rows are
@@ -393,7 +393,7 @@ not built.
 
 ```
 cd server && npm run build && cd ..
-WORKSPACE_DIR=C:\AudiobookWorkspace node scripts/measure-attribution.mjs
+WORKSPACE_DIR=<copy of C:\AudiobookWorkspace> node scripts/measure-attribution.mjs
 ```
 
 for §5a. §5b–§5c were measured with two throwaway harnesses that import the

@@ -1,7 +1,7 @@
 # Step 6 — E5, the remaining three touch controls: STILL OWED (all three), with real diagnostic findings
 
 Issue: Castwright#2989 ("Human-checkpoint batch step 6 - E5 remaining 3 touch
-controls"). Row E5 (`docs/testing/onbox-acceptance-register.md:4264`), fe-39
+controls"). Row E5 (discharged 2026-12-11 and removed from the register) (`docs/testing/onbox-acceptance-register.md:4264`), fe-39
 touch press-feedback, on-box acceptance register campaign (#2435), step 6 of
 #2978. Wave 4's fourth control (the wizard "Review ›" chip) is already
 DISCHARGED (`docs/testing/onbox-wave4-results/step-5d-e5-e7-observations.md`)
