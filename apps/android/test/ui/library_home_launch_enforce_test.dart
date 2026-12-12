@@ -38,9 +38,25 @@ class _NoopProgressApi implements ListenProgressApi {
 
 /// Server side: one two-chapter book 'F'.
 class _Manifest implements ManifestApi {
+  /// Server unreachable: every `index()` throws at once.
+  bool offline = false;
+
+  /// `index()` call n (counted from [calls] = 0) throws after failDelaysMs[n].
+  List<int> failDelaysMs = const [];
+  int calls = 0;
+
   @override
-  Future<SyncManifestIndex> index({String? since}) async =>
-      const SyncManifestIndex(
+  Future<SyncManifestIndex> index({String? since}) async {
+    final n = calls++;
+    if (n < failDelaysMs.length) {
+      await Future<void>.delayed(Duration(milliseconds: failDelaysMs[n]));
+      throw StateError('offline');
+    }
+    if (offline) throw StateError('offline');
+    return _index;
+  }
+
+  static const _index = SyncManifestIndex(
         schemaVersion: 1,
         activeBookIds: ['F'],
         books: [
@@ -86,8 +102,10 @@ Future<List<bool>> _launch(
   required bool autoDelete,
   bool playerHoldsF = false,
   bool autoDeleteAfterMount = false,
+  bool lateOfflineRefresh = false,
 }) async {
   final fs = InMemoryFileStore();
+  final manifest = _Manifest();
   final lib = DriftLocalLibrary(LibraryDatabase(NativeDatabase.memory()), fs,
       root: '/d');
   const connection = Connection(
@@ -96,7 +114,7 @@ Future<List<bool>> _launch(
     caPem: 'pem',
   );
   final sync = SyncController(
-    manifestApi: _Manifest(),
+    manifestApi: manifest,
     localLibrary: lib,
     chapterDownloader: ChapterDownloader(
       (url, headers) async =>
@@ -146,6 +164,7 @@ Future<List<bool>> _launch(
     }
   });
   expect(rt.player.currentBookId, playerHoldsF ? 'F' : null);
+  manifest.offline = lateOfflineRefresh; // the mount refresh finds no server
 
   await tester.pumpWidget(MaterialApp(
     home: LibraryHomeScreen(
@@ -170,13 +189,39 @@ Future<List<bool>> _launch(
   }
 
   // The title, not the book menu: a reclaimed book is no longer "downloaded".
-  await waitFor(
-      () async => find.text('Finished Book').evaluate().isNotEmpty);
-  expect(find.text('Finished Book'), findsWidgets);
-  for (var i = 0; i < 10; i++) {
+  if (!lateOfflineRefresh) {
+    await waitFor(
+        () async => find.text('Finished Book').evaluate().isNotEmpty);
+    expect(find.text('Finished Book'), findsWidgets);
+  }
+  for (var i = 0; i < (lateOfflineRefresh ? 80 : 10); i++) {
     await tester
         .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+
+  if (lateOfflineRefresh) {
+    // The user taps the Offline chip just before Wi-Fi returns: that refresh
+    // reads F as downloaded, then its index() fails LATE. Meanwhile the
+    // reconnect's auto-sync pass reclaims F and its refresh succeeds online.
+    manifest
+      ..offline = false
+      ..failDelaysMs = const [600]
+      ..calls = 0;
+    await tester.tap(find.byKey(const Key('offline-chip')));
     await tester.pump();
+    for (var i = 0; i < 5; i++) {
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await tester.pump(const Duration(milliseconds: 5));
+    }
+    rt.settings = rt.settings.copyWith(autoDeleteFinished: true);
+    await tester.runAsync(() => rt.enforceStorageCap());
+    for (var i = 0; i < 80; i++) {
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
   }
 
   if (autoDeleteAfterMount) {
@@ -215,6 +260,16 @@ void main() {
         await _launch(tester, autoDelete: false, autoDeleteAfterMount: true),
         [false, false]);
     _expectNotDownloaded();
+  });
+
+  testWidgets(
+      'an older refresh that fails offline after the reclaim refresh applies nothing',
+      (tester) async {
+    expect(
+        await _launch(tester, autoDelete: false, lateOfflineRefresh: true),
+        [false, false]);
+    _expectNotDownloaded();
+    expect(find.byKey(const Key('offline-chip')), findsNothing);
   });
 
   testWidgets('launch keeps the audio of the book the player holds',
