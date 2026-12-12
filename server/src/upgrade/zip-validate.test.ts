@@ -95,6 +95,16 @@ describe('validateUpgradeManifest', () => {
     });
     expect(r.ok).toBe(true);
     expect(r.isDowngrade).toBe(false);
+    expect(r.isSameVersion).toBe(true);
+  });
+
+  it('does not flag a newer candidate as same-version', () => {
+    const r = validateUpgradeManifest({
+      entryNames: goodEntries('castwright-v1.7.0'),
+      packageJsonVersion: '1.7.0',
+      runningVersion: '1.6.0',
+    });
+    expect(r.isSameVersion).toBe(false);
   });
 
   it('rejects a legacy audiobook-generator-* top dir as bad-structure', () => {

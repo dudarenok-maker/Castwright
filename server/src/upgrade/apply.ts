@@ -36,6 +36,8 @@ export interface ApplyContext {
   stagedZipPath: string;
   topDir: string; // castwright-vX.Y.Z (zip prefix to strip)
   candidateVersion: string;
+  /** The running release's version — a candidate equal to it would target the running release's own dir. */
+  runningVersion: string;
   reqHash: string | null;
   oldPid: number | null;
 }
@@ -113,9 +115,26 @@ function curateFailureForLan(err: unknown, phase: ApplyPhase): string {
   return requestFailureMessageFs(err, fallback);
 }
 
+/** Fixed and path-free: it is served to /apply callers and recorded in the LAN-visible state. */
+export const SAME_VERSION_MESSAGE =
+  'This package is the same version as the one already running. Applying it would replace the running release, so it was not applied.';
+
 export async function applyUpgrade(ctx: ApplyContext, steps: ApplySteps): Promise<ApplyResult> {
   const log = steps.log ?? (() => {});
   const releaseDir = join(ctx.releasesDir, `v${ctx.candidateVersion}`);
+  // Defence in depth behind /apply's 409: the extract step below clears releaseDir first,
+  // and for an equal version that dir IS the running release (plan 171 never removes it).
+  if (ctx.candidateVersion === ctx.runningVersion) {
+    return {
+      ok: false,
+      version: ctx.candidateVersion,
+      releaseDir,
+      phase: 'extract',
+      error: SAME_VERSION_MESSAGE,
+      errorLan: SAME_VERSION_MESSAGE,
+      pipRan: false,
+    };
+  }
   let phase: ApplyPhase = 'extract';
   let pipRan = false;
 

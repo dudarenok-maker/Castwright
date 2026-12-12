@@ -8,7 +8,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FS_FAILURE_REQUEST_ERROR, FS_PERMANENT_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
-import { applyUpgrade, createApplySteps, type ApplySteps, type ApplyContext } from './apply.js';
+import { applyUpgrade, createApplySteps, SAME_VERSION_MESSAGE, type ApplySteps, type ApplyContext } from './apply.js';
 
 function ctx(over: Partial<ApplyContext> = {}): ApplyContext {
   return {
@@ -17,6 +17,7 @@ function ctx(over: Partial<ApplyContext> = {}): ApplyContext {
     stagedZipPath: '/install/.upgrade-staging/incoming.zip',
     topDir: 'castwright-v1.6.0',
     candidateVersion: '1.6.0',
+    runningVersion: '1.5.0',
     reqHash: 'hash-new',
     oldPid: 4242,
     ...over,
@@ -43,6 +44,19 @@ function fakeSteps(over: Partial<ApplySteps> = {}): ApplySteps {
 }
 
 describe('applyUpgrade', () => {
+  it('refuses a candidate equal to the running version before touching the release dir', async () => {
+    const steps = fakeSteps({ exists: vi.fn(() => true) });
+    const res = await applyUpgrade(ctx({ runningVersion: '1.6.0' }), steps);
+    expect(res.ok).toBe(false);
+    expect(res.phase).toBe('extract');
+    expect(res.error).toBe(SAME_VERSION_MESSAGE);
+    expect(res.errorLan).toBe(SAME_VERSION_MESSAGE);
+    expect(steps.rmDir).not.toHaveBeenCalled();
+    expect(steps.extract).not.toHaveBeenCalled();
+    expect(steps.flipPointer).not.toHaveBeenCalled();
+    expect(steps.spawnRestarter).not.toHaveBeenCalled();
+  });
+
   it('runs the full sequence and flips the pointer last', async () => {
     const steps = fakeSteps();
     const res = await applyUpgrade(ctx(), steps);

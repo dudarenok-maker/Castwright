@@ -156,7 +156,7 @@ function UpgradeConfirm({
   onApply,
 }: {
   fromVersion: string;
-  candidate: { candidateVersion: string; isDowngrade: boolean; requiresPipInstall: boolean };
+  candidate: { candidateVersion: string; isDowngrade: boolean; isSameVersion?: boolean; requiresPipInstall: boolean };
   releaseNotes: string;
   onCancel: () => void;
   onApply: () => void;
@@ -170,6 +170,11 @@ function UpgradeConfirm({
         <p className="mt-1 text-xs font-medium text-red-600">
           This package is OLDER than your current version. Downgrades are not supported and may not
           migrate data back.
+        </p>
+      )}
+      {candidate.isSameVersion && (
+        <p data-testid="upgrade-same-version" className="mt-1 text-xs font-medium text-red-600">
+          This package is the same version you are already running, so there is nothing to apply.
         </p>
       )}
       {candidate.requiresPipInstall && (
@@ -188,7 +193,7 @@ function UpgradeConfirm({
         <button
           type="button"
           onClick={onApply}
-          disabled={candidate.isDowngrade}
+          disabled={candidate.isDowngrade || !!candidate.isSameVersion}
           className="min-h-[44px] fine-pointer:min-h-0 rounded-xl bg-magenta px-4 py-2 text-sm font-medium text-white hover:bg-magenta/90 disabled:opacity-50"
         >
           Apply upgrade

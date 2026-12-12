@@ -34,6 +34,8 @@ export interface ManifestResult {
   topDir?: string;
   candidateVersion?: string;
   isDowngrade?: boolean;
+  /** Candidate equals the running version. Stage accepts it; /apply refuses it (plan 171: the running release is never removed). */
+  isSameVersion?: boolean;
 }
 
 /** Pure structural + version validation over a zip's entry names. */
@@ -86,6 +88,7 @@ export function validateUpgradeManifest(input: {
 
   const cmp = compareVersions(candidateVersion, runningVersion);
   const isDowngrade = cmp < 0;
+  const isSameVersion = cmp === 0;
   if (isDowngrade && !allowDowngrade) {
     return {
       ok: false,
@@ -97,7 +100,7 @@ export function validateUpgradeManifest(input: {
     };
   }
 
-  return { ok: true, code: 'ok', topDir, candidateVersion, isDowngrade };
+  return { ok: true, code: 'ok', topDir, candidateVersion, isDowngrade, isSameVersion };
 }
 
 export interface ZipReadResult {

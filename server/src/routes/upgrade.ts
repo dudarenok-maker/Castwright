@@ -23,7 +23,7 @@ import { getAppVersion } from '../app-version.js';
 import { anyJobInFlight } from '../upgrade/busy-probe.js';
 import { readStamp } from '../../tts-sidecar/scripts/venv-migration.mjs';
 import { validateUpgradeZip } from '../upgrade/zip-validate.js';
-import { applyUpgrade, createApplySteps } from '../upgrade/apply.js';
+import { applyUpgrade, createApplySteps, SAME_VERSION_MESSAGE } from '../upgrade/apply.js';
 import { resolveUpgradePaths, type UpgradePaths } from '../upgrade/paths.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { isLoopbackRequest } from '../lan-auth.js';
@@ -42,6 +42,7 @@ interface UpgradeState {
   reqHash?: string | null;
   topDir?: string;
   isDowngrade?: boolean;
+  isSameVersion?: boolean;
   error?: string;
   /** Curated twin of `error` served to non-loopback clients (#4322). Never sent in a response. */
   errorLan?: string;
@@ -148,6 +149,7 @@ upgradeRouter.post('/stage', (req: Request, res: Response) => {
         reqHash: v.reqHash,
         topDir: v.topDir,
         isDowngrade: v.isDowngrade,
+        isSameVersion: v.isSameVersion,
       });
       return res.json({
         candidateVersion: v.candidateVersion,
@@ -155,6 +157,7 @@ upgradeRouter.post('/stage', (req: Request, res: Response) => {
         reqHash: v.reqHash,
         requiresPipInstall,
         isDowngrade: v.isDowngrade,
+        isSameVersion: v.isSameVersion,
       });
     } catch (e) {
       rmSync(p.stagedZip, { force: true });
@@ -184,6 +187,11 @@ upgradeRouter.post('/apply', async (_req: Request, res: Response) => {
     return res.status(409).json({ error: 'Nothing staged. POST /stage a zip first.' });
   }
 
+  /* Applying the running version would clear <releasesDir>/v<version> — the running release. */
+  if (state.candidateVersion === getAppVersion()) {
+    return res.status(409).json({ error: SAME_VERSION_MESSAGE, code: 'same-version' });
+  }
+
   writeState(p, { ...state, phase: 'applying' });
   res.status(202).json({ status: 'applying', toVersion: state.candidateVersion });
 
@@ -200,6 +208,7 @@ upgradeRouter.post('/apply', async (_req: Request, res: Response) => {
           stagedZipPath: p.stagedZip,
           topDir: state.topDir as string,
           candidateVersion: state.candidateVersion as string,
+          runningVersion: getAppVersion(),
           reqHash: state.reqHash ?? null,
           oldPid: process.pid,
         },
