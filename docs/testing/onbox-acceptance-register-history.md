@@ -42,7 +42,7 @@ Run on 2026-12-11 on `main` @ 2f696284 by Claude (Opus 5.5 in the main session, 
 
 ### A142 held-file and scoring wording decided (#5621)
 
-2026-12-12, owner decision on [#5621](https://github.com/dudarenok-maker/Castwright/issues/5621): a merge over a chapter file locked against reads (`FileShare.None`) keeps failing whole, with a 500 and nothing changed, and that is intended. The row's held-file bullet and its scoring-span clause were removed from Owed, because the `FileShare.Read` run and the no-journal observation were already recorded under Proven so far. Plan 295 Phase 4 was reworded in the same PR, and a test in `server/src/routes/chapters-restructure.test.ts` pins the refusal. The row stays owed on the timed slow-commit overlap. Evidence: [`onbox-2026-12-11/A142.md`](onbox-2026-12-11/A142.md).
+2026-12-12, owner decision on [#5621](https://github.com/dudarenok-maker/Castwright/issues/5621): a merge over a chapter file locked against reads (`FileShare.None`) keeps failing whole, with a 500 before any take moves (no rename, no restructure journal), and that is intended. The row's held-file bullet and its scoring-span clause were removed from Owed, because the `FileShare.Read` run and the no-journal observation were already recorded under Proven so far. Plan 295 Phase 4 was reworded in the same PR, and a test in `server/src/routes/chapters-restructure.test.ts` pins the refusal. The row stays owed on the timed slow-commit overlap. Evidence: [`onbox-2026-12-11/A142.md`](onbox-2026-12-11/A142.md).
 
 ### A140 and E9 narrowed
 
