@@ -128,18 +128,12 @@ export interface SidecarSupervisorOpts {
 }
 
 /** A `withSidecarHeld` refusal (thrown before `fn` runs and before anything
-    moved). Every message is a fixed, path-free sentence safe to show a LAN
-    client. `noProcess` marks the two refusals (code-43 hold-down, respawn
-    exhausted) where the port was probed and nothing answered on it. A live
-    answer there (a refused respawn can leave our own unfit sidecar running)
-    refuses with `noProcess: false`. `fenceIfDown` callers never see the
-    `noProcess` refusal: they get the fenced hold instead. */
+    moved), and `resetAndRespawn` while a hold or fence is in force. Every
+    message is a fixed, path-free sentence safe to show a LAN client. */
 export class SidecarHoldRefusedError extends Error {
-  readonly noProcess: boolean;
-  constructor(message: string, noProcess = false) {
+  constructor(message: string) {
     super(message);
     this.name = 'SidecarHoldRefusedError';
-    this.noProcess = noProcess;
   }
 }
 
@@ -171,12 +165,14 @@ export interface SidecarSupervisor {
   exhaustedEvent: () => boolean;
   /** The way back from EITHER give-up state (a code-43 trip or plain
       consecutive-failure exhaustion) — resets whichever streak/counter is
-      set and spawns a fresh child. Has no internal guard against concurrent
+      set and spawns a fresh child. While a hold or fence (withSidecarHeld) is
+      in force it REJECTS with SidecarHoldRefusedError instead — nothing is
+      reset or spawned, so a caller can tell the click did nothing. Has no internal guard against concurrent
       calls: safety for that comes from every CALLER re-checking
       exhaustedEvent()/tripEvent() synchronously, with no intervening await,
       immediately before calling (see the /restart route in
       sidecar-health.ts). Safe to call when nothing is tripped/exhausted —
-      resets an empty streak and respawns as normal. */
+      resets an empty streak and respawns as normal (when not held). */
   resetAndRespawn: () => Promise<void>;
   /** #2192 / #3039 — run `fn` with the sidecar held DOWN for a maintenance
       window (a pip install into the live venv cannot replace a DLL the
@@ -197,10 +193,10 @@ export interface SidecarSupervisor {
       already in progress. When no child exists and none is wanted (autoStart
       off) it runs `fn` under the queue hold and respawns per settings after.
       In a give-up state (code-43 trip / exhaustion) the port is probed first:
-      a live answer always refuses (`noProcess: false`). With nothing on the
-      port it refuses with `noProcess: true`, unless `fenceIfDown` is set — then
-      `fn` runs as a FENCE: nothing is killed, `held` blocks every spawn path
-      (`spawnOnce`, `resetAndRespawn`) for the whole of `fn`, and on release the
+      a live answer always refuses. With nothing on the port it refuses, unless
+      `fenceIfDown` is set — then `fn` runs as a FENCE: nothing is killed,
+      `held` blocks every spawn path (`spawnOnce` silently, `resetAndRespawn`
+      by rejecting) for the whole of `fn`, and on release the
       give-up state is left exactly as found (no respawn). */
   withSidecarHeld: <T>(fn: () => Promise<T>, opts?: { fenceIfDown?: boolean }) => Promise<T>;
 }
@@ -655,9 +651,15 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
   }
 
   function resetAndRespawn(): Promise<void> {
-    /* A hold (or fence) owns the spawn path: a no-op that must also leave the
-       give-up state a fence is protecting untouched. */
-    if (held) return Promise.resolve();
+    /* A hold (or fence) owns the spawn path. Reject rather than resolve as a
+       no-op, so the /restart route and auto-revert see that nothing happened
+       (a silent success would be reported as a restart that never started);
+       the give-up state a fence protects is left untouched. */
+    if (held) {
+      return Promise.reject(
+        new SidecarHoldRefusedError('The voice engine is held for an install or update — wait for it to finish, then retry.'),
+      );
+    }
     restart43Trip = null;
     restart43Timestamps = [];
     consecutiveFailures = 0;
@@ -678,18 +680,23 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
          hold before awaiting (nothing can spawn or enter during the probe),
          then let the port decide — a live answer always wins. */
       held = true;
-      let live = true; // can't tell -> assume alive, the safe answer
+      let live = true; // the port could not be checked -> assume alive, the safe answer
+      let probed = false;
       try {
         const base = await buildOpts();
         live = await probeFn(base.host ?? '127.0.0.1', base.port ?? resolveSidecarPort());
+        probed = true;
       } catch (err) {
         warn(`[sidecar] supervisor: port probe before the maintenance hold failed (${(err as Error).message}).`);
       }
       if (live) {
         held = false;
         throw new SidecarHoldRefusedError(
-          'A voice engine is still running on its port, so it cannot be stopped for the install. ' +
-            'Use "Restart sidecar" (or restart the server), then retry.',
+          probed
+            ? 'A voice engine is still running on its port, so it cannot be stopped for the install. ' +
+                'Use "Restart sidecar" (or restart the server), then retry.'
+            : "The voice engine's port could not be checked, so it cannot be held for the install. " +
+                'Use "Restart sidecar" (or restart the server), then retry.',
         );
       }
       if (!holdOpts.fenceIfDown) {
@@ -700,7 +707,6 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
                 'fix the device assignment and restart the server before installing.'
             : 'The voice engine gave up restarting after repeated failures — ' +
                 'use "Restart sidecar" (or restart the server) before installing.',
-          true,
         );
       }
       /* Fence: nothing to kill and nothing to bring back. The give-up state

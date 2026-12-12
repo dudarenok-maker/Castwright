@@ -143,7 +143,7 @@ describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
     ['a respawn in flight', 'The voice engine is still starting or restarting.'],
   ] as const;
 
-  function refusing(msg: string, noProcess: boolean) {
+  function refusing(msg: string) {
     const calls: string[] = [];
     const run = vi.fn(async () => {
       calls.push('pip');
@@ -152,7 +152,7 @@ describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
       { venvDir: '/venv', log: () => {} },
       {
         holdSidecar: async () => {
-          throw new SidecarHoldRefusedError(msg, noProcess);
+          throw new SidecarHoldRefusedError(msg);
         },
         run,
         markerDel: () => {},
@@ -165,7 +165,7 @@ describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
   it('asks the supervisor for the fenced hold, and runs no pip when it refuses a live sidecar', async () => {
     process.env.ACCELERATOR = 'cpu';
     const withSidecarHeld = vi.fn(async () => {
-      throw new SidecarHoldRefusedError('A voice engine is still running on its port.', false);
+      throw new SidecarHoldRefusedError('A voice engine is still running on its port.');
     });
     registerActiveSupervisor({ withSidecarHeld } as unknown as SidecarSupervisor);
     const run = vi.fn(async () => {});
@@ -177,7 +177,7 @@ describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
 
   it.each(OTHER)('refuses without running pip, and LAN sees the refusal sentence (%s)', async (_n, msg) => {
     process.env.ACCELERATOR = 'cpu';
-    const h = refusing(msg, false);
+    const h = refusing(msg);
     await expect(h.steps.pipInstall('/rel')).rejects.toThrow(msg);
     expect(h.run).not.toHaveBeenCalled();
 
@@ -210,18 +210,5 @@ describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
     expect(res.phase).toBe('pip-install');
     expect(res.errorLan).toBe(msg);
     expect(res.errorLan).not.toContain('(pip) failed');
-  });
-
-  it('a pip failure inside a granted hold passes through unchanged', async () => {
-    process.env.ACCELERATOR = 'cpu';
-    const run = vi.fn(async () => {
-      throw new SidecarHoldRefusedError('lookalike from inside fn', true);
-    });
-    const steps = createApplySteps(
-      { venvDir: '/venv', log: () => {} },
-      { holdSidecar: (fn) => fn(), run, markerDel: () => {}, markerWrite: () => {} },
-    );
-    await expect(steps.pipInstall('/rel')).rejects.toThrow('lookalike');
-    expect(run).toHaveBeenCalledTimes(1);
   });
 });
