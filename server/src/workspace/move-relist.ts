@@ -53,13 +53,14 @@ export interface WalkTrack {
   countUncertain: boolean;
 }
 
-/* How long the re-list waits for moves counted in flight to land. Mutable for tests. */
+/* How long the duplicate-id count and the re-list each wait for moves counted in flight to land.
+   Mutable for tests. */
 export const relistSettleBudget = { ms: 5000, pollMs: 10 };
 
-async function waitForMovesToSettle(): Promise<void> {
+async function waitForMovesToSettle(phase: 'count' | 're-list'): Promise<void> {
   const deadline = Date.now() + relistSettleBudget.ms;
   while (bookMoveState().inFlight > 0) {
-    if (Date.now() >= deadline) throw new ScanBlindError('a book move did not finish before the re-list');
+    if (Date.now() >= deadline) throw new ScanBlindError(`a book move did not finish before the ${phase}`);
     await new Promise((r) => setTimeout(r, relistSettleBudget.pollMs));
   }
 }
@@ -120,7 +121,7 @@ async function countBookIdHolders(): Promise<{ holders: Map<string, number>; unc
    Lock-free, write-free reads only. */
 export async function markDuplicateBookIds(track: WalkTrack): Promise<void> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    await waitForMovesToSettle();
+    await waitForMovesToSettle('count');
     const before = bookMoveState();
     const { holders, uncertain } = await countBookIdHolders();
     const after = bookMoveState();
@@ -145,7 +146,7 @@ export async function refuseIfMoveHidAnyBook(
   if (track.touchedDuplicate || track.countUncertain) {
     throw new ScanBlindError('a book move began during a walk that touched a duplicate bookId or could not count them');
   }
-  await waitForMovesToSettle();
+  await waitForMovesToSettle('re-list');
   const relistEpoch = bookMoveState().epoch;
   const found: Array<{ bookDir: string; state: BookStateJson }> = [];
   const idHolders = new Map<string, number>();

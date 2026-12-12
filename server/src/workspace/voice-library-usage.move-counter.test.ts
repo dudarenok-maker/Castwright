@@ -327,7 +327,9 @@ describe('DELETE clearing: duplicate-bookId twins (#3714)', () => {
     const budget = relist.relistSettleBudget.ms;
     relist.relistSettleBudget.ms = 60;
     try {
-      await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+      const err = await usage.clearLibraryVoiceReferences(UUID).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(scanBlind.ScanBlindError);
+      expect((err as InstanceType<typeof scanBlind.ScanBlindError>).detail).toBe('a book move did not finish before the count');
     } finally {
       relist.relistSettleBudget.ms = budget;
       releaseLock();
@@ -551,7 +553,9 @@ describe('DELETE clearing: a move counted before the re-list but landing during 
     const budget = relist.relistSettleBudget.ms;
     relist.relistSettleBudget.ms = 60;
     try {
-      await expect(usage.clearLibraryVoiceReferences(UUID)).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+      const err = await usage.clearLibraryVoiceReferences(UUID).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(scanBlind.ScanBlindError);
+      expect((err as InstanceType<typeof scanBlind.ScanBlindError>).detail).toBe('a book move did not finish before the re-list');
     } finally {
       relist.relistSettleBudget.ms = budget;
       release();
