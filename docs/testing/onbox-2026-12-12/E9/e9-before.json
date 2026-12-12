@@ -1,0 +1,124 @@
+{
+  "workspaceDir": "C:\\Users\\<you>\\AppData\\Local\\Temp\\claude\\s\\475792502168\\scratchpad\\r1212\\ws-e9",
+  "generatedAt": "2026-12-12T04:21:49.128Z",
+  "rows": [
+    {
+      "title": "Лидия Ивановна Острецова / Standalones / Юный дрессировщик",
+      "language": "ru",
+      "languageSource": "declared",
+      "spokenTotal": 279,
+      "tagTotal": 58,
+      "narratorIdSpoken": 193,
+      "share": 0.8894009216589862,
+      "modelNarrator": 0,
+      "demotedNarrator": 0,
+      "unknownOriginNarrator": 193,
+      "unattributedSpeech": 57,
+      "splitSpeech": 5,
+      "orphanSpoken": 0,
+      "tagNarratorSpan": 52,
+      "dashOnlySpoken": 17,
+      "castCount": 7,
+      "state": "ok",
+      "reason": "healthy",
+      "chapters": [
+        {
+          "chapterId": 3,
+          "spokenTotal": 11,
+          "attributableSpoken": 11,
+          "narratorIdSpoken": 11,
+          "unattributedSpeech": 0,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 4,
+          "spokenTotal": 10,
+          "attributableSpoken": 9,
+          "narratorIdSpoken": 8,
+          "unattributedSpeech": 1,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 5,
+          "spokenTotal": 4,
+          "attributableSpoken": 2,
+          "narratorIdSpoken": 2,
+          "unattributedSpeech": 2,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 6,
+          "spokenTotal": 21,
+          "attributableSpoken": 14,
+          "narratorIdSpoken": 13,
+          "unattributedSpeech": 7,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 7,
+          "spokenTotal": 12,
+          "attributableSpoken": 4,
+          "narratorIdSpoken": 3,
+          "unattributedSpeech": 8,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 8,
+          "spokenTotal": 24,
+          "attributableSpoken": 16,
+          "narratorIdSpoken": 7,
+          "unattributedSpeech": 5,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 9,
+          "spokenTotal": 19,
+          "attributableSpoken": 16,
+          "narratorIdSpoken": 12,
+          "unattributedSpeech": 3,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 10,
+          "spokenTotal": 11,
+          "attributableSpoken": 9,
+          "narratorIdSpoken": 9,
+          "unattributedSpeech": 2,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 11,
+          "spokenTotal": 27,
+          "attributableSpoken": 24,
+          "narratorIdSpoken": 24,
+          "unattributedSpeech": 2,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 12,
+          "spokenTotal": 32,
+          "attributableSpoken": 26,
+          "narratorIdSpoken": 24,
+          "unattributedSpeech": 6,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 13,
+          "spokenTotal": 62,
+          "attributableSpoken": 50,
+          "narratorIdSpoken": 49,
+          "unattributedSpeech": 11,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 14,
+          "spokenTotal": 46,
+          "attributableSpoken": 36,
+          "narratorIdSpoken": 31,
+          "unattributedSpeech": 10,
+          "orphanSpoken": 0
+        }
+      ]
+    }
+  ]
+}

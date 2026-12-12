@@ -18,6 +18,7 @@ import type {
   Stage3ChapterOutput,
   EscalationOutput,
   NonStoryClassificationOutput,
+  Stage2UnitsOutput,
 } from '../handoff/schemas.js';
 import { GeminiAnalyzer } from './gemini.js';
 import { OllamaAnalyzer } from './ollama.js';
@@ -333,6 +334,7 @@ function checkedTarget(
     runStage1: async (...a) => (await get()).runStage1(...a),
     runStage1Chapter: async (...a) => (await get()).runStage1Chapter(...a),
     runStage2Chapter: async (...a) => (await get()).runStage2Chapter(...a),
+    runStage2ChapterUnits: async (...a) => (await get()).runStage2ChapterUnits!(...a),
     runEmotionChapter: async (...a) => (await get()).runEmotionChapter(...a),
     runScriptReviewChapter: async (...a) => (await get()).runScriptReviewChapter(...a),
     runStage3Chapter: async (...a) => (await get()).runStage3Chapter(...a),
@@ -446,7 +448,7 @@ export class FallbackAnalyzer implements Analyzer {
     }
   }
 
-  /* One routing rule for all eight methods: the primary first until the run's first switch, the target
+  /* One routing rule for every method: the primary first until the run's first switch, the target
      alone after it (announced once per instance — the first announcement already relabelled the job). */
   private async route<T>(
     call: StageCall,
@@ -484,6 +486,11 @@ export class FallbackAnalyzer implements Analyzer {
 
   runStage2Chapter(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<Stage2ChapterOutput> {
     const run = (a: Analyzer, c: StageCall) => a.runStage2Chapter(manuscriptId, chapterId, promptMd, c);
+    return this.route(call, { pass: 'stage2', prompt: promptMd }, run, run);
+  }
+
+  runStage2ChapterUnits(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<Stage2UnitsOutput> {
+    const run = (a: Analyzer, c: StageCall) => a.runStage2ChapterUnits!(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'stage2', prompt: promptMd }, run, run);
   }
 

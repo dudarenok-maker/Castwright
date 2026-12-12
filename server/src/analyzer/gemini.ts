@@ -28,7 +28,7 @@ export { GeminiStreamIdleError, resolveGeminiTemperature,
   STREAM_IDLE_TIMEOUT_MS, MAX_RESPONSE_BYTES, appendBounded, resolveStreamIdleTimeoutMs,
 } from './transports/gemini-transport.js';
 export { BACKOFFS_MS, parseRetryDelayMs } from './runner/transport-retry.js';
-export { nextUtcMidnight } from './rate-limit.js';
+export { nextPacificMidnight } from './rate-limit.js';
 
 interface GeminiOptions {
   apiKey: string;
