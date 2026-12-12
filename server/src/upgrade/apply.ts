@@ -360,7 +360,8 @@ export function createApplySteps(
       try {
         return readFileSync(reqHashFile, 'utf8').trim();
       } catch {
-        return null;
+        /* #5773 — a bootstrap-built venv has no .req-hash; its hash lives in the stamp. */
+        return readStamp(opts.venvDir)?.reqHash ?? null;
       }
     },
     writeReqHash: (hash) => {

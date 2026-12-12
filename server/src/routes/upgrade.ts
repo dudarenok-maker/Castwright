@@ -100,6 +100,13 @@ upgradeRouter.get('/state', (req: Request, res: Response) => {
   const p = paths();
   const busy = anyJobInFlight();
   const { errorLan, ...state } = readState(p);
+  /* #5773 — nothing else ever leaves 'restarting': once the running version is the
+     candidate the restart succeeded, so record idle. A different version means the
+     old server is still shutting down (or the boot failed): leave it alone. */
+  if (state.phase === 'restarting' && state.candidateVersion === getAppVersion()) {
+    tryWriteState(p, { phase: 'idle' });
+    return res.json({ phase: 'idle', busy: busy.busy, busyReason: busy.busy ? busy : undefined });
+  }
   if (state.phase === 'error' && !isLoopbackRequest(req)) {
     state.error = errorLan ?? LEGACY_SENTENCE;
   }
