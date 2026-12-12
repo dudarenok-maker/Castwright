@@ -40,6 +40,10 @@ Run on 2026-12-11 on `main` @ 2f696284 by Claude (Opus 5.5 in the main session, 
 
 2026-12-11, Claude on-box run: commit spans (render 0.043 to 0.069 s, Reject 0.035 s, splice 0.049 to 0.075 s, Accept 0.026 s), exclude (both cases), restructure (reorder, merge, a `FileShare.Read` held-file merge recovered in 1.3 s) and the export fence (`book_busy`) are recorded. Owed: the held-file merge under `FileShare.None` (#5621), a timed slow-commit overlap for the waiter bullet, and a reworded scoring-span clause. Evidence: [`onbox-2026-12-11/A142.md`](onbox-2026-12-11/A142.md).
 
+### A142 held-file and scoring wording decided (#5621)
+
+2026-12-12, owner decision on [#5621](https://github.com/dudarenok-maker/Castwright/issues/5621): a merge over a chapter file locked against reads (`FileShare.None`) keeps failing whole, with a 500 and nothing changed, and that is intended. The row's held-file bullet and its scoring-span clause were removed from Owed, because the `FileShare.Read` run and the no-journal observation were already recorded under Proven so far. Plan 295 Phase 4 was reworded in the same PR, and a test in `server/src/routes/chapters-restructure.test.ts` pins the refusal. The row stays owed on the timed slow-commit overlap. Evidence: [`onbox-2026-12-11/A142.md`](onbox-2026-12-11/A142.md).
+
 ### A140 and E9 narrowed
 
 2026-12-11: A140 proved Reject (original md5 restored, no leftover files), Accept, a clean scoring pass (2 of 2 chapters, 11 of 11 characters) and an absence-only boot no-re-decode check; the ear check and a re-decode positive control are owed, and fresh M4A renders show AAC decode errors ([#5593](https://github.com/dudarenok-maker/Castwright/issues/5593)). E9 recorded its baseline over 30 rows and still owes the Gemini re-run (daily quota exhausted until 2026-12-12T00:00Z), with a setup note to measure a copy of the workspace. Evidence: [`A140.md`](onbox-2026-12-11/A140.md), [`E9.md`](onbox-2026-12-11/E9.md).

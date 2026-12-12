@@ -700,9 +700,7 @@ The automated tests prove exclude's journalled drop, the restructure's relabel j
 
 **Owed:**
 
-- **The held-file merge under the row's own recipe.** With a chapter's audio held open as `$f = [IO.File]::Open('<path>', 'Open', 'Read', 'None')`, merge it: the app shows "The chapters were changed, but some audio files could not be moved into place. …"; run `$f.Close()` within a minute; within 60 s the journal is gone and the audio is at its new slug. Today the `FileShare.None` merge fails whole with a 500 and changes nothing, pending the decision in [#5621](https://github.com/dudarenok-maker/Castwright/issues/5621).
 - **A timed slow-commit overlap for the waiter bullet.** While a slow commit runs, keep the player open so its listen-progress autosave fires, and start a render of another chapter: record whether it waits and succeeds, or answers what (`logs/server.log` lines quoted). No commit was slow on 2026-12-11, so no real overlap was exercised.
-- **The scoring-span clause.** The row asked for scoring's per-character commit spans, but scoring writes no take journal, so there is nothing to time. The clause needs rewording ([#5621](https://github.com/dudarenok-maker/Castwright/issues/5621) carries the wording note).
 
 **Proven so far:** On 2026-12-11 (Claude on-box run, evidence `onbox-2026-12-11/A142.md` and `onbox-2026-12-11/A142-logs/`):
 
@@ -710,6 +708,8 @@ The automated tests prove exclude's journalled drop, the restructure's relabel j
 - **Waiters:** renders of chapters 5 to 7 succeeded while 99 to 120 listen-progress autosaves each returned 200, across the MP3-zip export loop and two scoring passes, with no wait or retry lines. No commit was ever slow, so a real overlap was not exercised.
 - **Exclude:** both cases pass. The orphaned-previous case was set up by deleting the live files by hand.
 - **Restructure:** a reorder moved the takes with identical md5s; a merge moved the third chapter's take; a merge with a file held under `FileShare.Read` gave the documented message, and after the file was released the journal was gone in 1.3 s.
+- **Held-file merge, both lock modes (decided):** a chapter file locked against moves but not reads (`FileShare.Read`) reaches the partial-outcome sentence and finishes within 60 s of release (above). A file locked against reads (`FileShare.None`, `[IO.File]::Open('<path>', 'Open', 'Read', 'None')`) fails the merge whole with a 500 "Files could not be read or written right now. Try again.", changes nothing and writes no journal. That is intended ([owner decision on #5621, 2026-12-12](https://github.com/dudarenok-maker/Castwright/issues/5621)), and test `(c4)` in `server/src/routes/chapters-restructure.test.ts` pins it.
+- **Scoring has no take-journal span:** a scoring pass writes `render-integrity.centroids.json`, `<slug>.render-integrity.json` and `<slug>.embeddings.json` by atomic tmp-and-rename and never a `*.take-journal.*` file, so it has nothing to time; plan 295's Phase 4 bullet 1 no longer asks for it.
 - **Export fence:** Reject during an export was refused with `book_busy` and `audio\` was unchanged.
 
 **Setup:** The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled, a real rendered book with review on and at least two characters. Scoring only scores chapters rendered with speaker QA on, and a pass that needs 8 audition centroids ran 18+ min on the 16 GB card with exclude refused `book_busy` the whole time.
