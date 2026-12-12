@@ -289,24 +289,45 @@ function captureEvents(job: AnalysisJob, onError?: () => void): CapturedEvent[] 
   return events;
 }
 
-type Mode = 'local' | 'cloud' | 'cloud-nokey';
+/* The two `-to-` modes flip the live ATTRIBUTION_ESCALATION knob inside the phase's first stage-2 call,
+   i.e. after the route built (or did not build) its job-start escalation analyzer. */
+type Mode = 'local' | 'cloud' | 'cloud-nokey' | 'cloud-to-local' | 'local-to-cloud';
 
 async function runCase(route: 'main' | 'subset', mode: Mode) {
   const { AnalyzerReasoningOverflowError, servedByOf } = await import('../analyzer/errors.js');
   const seed = await seedBook(`${route}-${mode}`, [1, 2], { fullCache: route === 'subset' });
   const { _resetUserSettingsCache } = await import('../workspace/user-settings.js');
-  if (mode === 'local') delete process.env.ATTRIBUTION_ESCALATION;
+  if (mode === 'local' || mode === 'local-to-cloud') delete process.env.ATTRIBUTION_ESCALATION;
   else process.env.ATTRIBUTION_ESCALATION = 'cloud';
-  if (mode === 'cloud') process.env.GEMINI_API_KEY = 'test-key';
+  if (mode === 'cloud' || mode === 'cloud-to-local') process.env.GEMINI_API_KEY = 'test-key';
   else delete process.env.GEMINI_API_KEY;
   process.env.GEMINI_MODEL = CLOUD_MODEL;
   _resetUserSettingsCache();
   /* In local mode the phase's own analyzer reports the overflow; in cloud mode it must NOT be called. */
   const escalate = vi.fn(async (_m: string, _chapterId: number, _w: number, _p: string, call: StageCall) => {
     if (mode === 'local') call.onReasoningOverflow?.(new AnalyzerReasoningOverflowError('gemini', MODEL, 8100));
+    if (mode === 'cloud-to-local') call.onReasoningOverflow?.(new AnalyzerReasoningOverflowError('ollama', 'qwen3.5:4b', 8100));
     return null;
   });
-  const phase1Selection = buildSelection(stubAnalyzer({ runAttributionEscalation: escalate }), MODEL);
+  let flipped = false;
+  const phase1Selection = buildSelection(
+    stubAnalyzer({
+      runAttributionEscalation: escalate,
+      async runStage2Chapter(_m: string, chapterId: number): Promise<Stage2ChapterOutput> {
+        if (!flipped && (mode === 'cloud-to-local' || mode === 'local-to-cloud')) {
+          flipped = true;
+          if (mode === 'cloud-to-local') delete process.env.ATTRIBUTION_ESCALATION;
+          else {
+            process.env.ATTRIBUTION_ESCALATION = 'cloud';
+            process.env.GEMINI_API_KEY = 'test-key';
+          }
+          _resetUserSettingsCache();
+        }
+        return stage2For(chapterId);
+      },
+    }),
+    MODEL,
+  );
   const { runMainAnalyzerJob, runSubsetAnalyzerJob } = await import('./analysis.js');
   const { getManuscript, removeManuscript } = await import('../store/manuscripts.js');
   const { clearAnalysisCache } = await import('../store/analysis-cache.js');
@@ -378,6 +399,29 @@ describe("a cloud escalation's reasoning overflow names the escalation in the he
       expect(r.escalate).not.toHaveBeenCalled();
       expect(r.job.reasoningOverflowed).toBeUndefined();
       expect(r.events.filter((e) => e.kind === 'error')).toEqual([]);
+    }, 60_000);
+
+    it(`${route} route (d) knob flipped cloud -> local mid-run: the window ran on the phase analyzer, so no escalation is named`, async () => {
+      const r = await runCase(route, 'cloud-to-local');
+      expect(r.escalate).toHaveBeenCalled();
+      const err = r.events.find((e) => e.kind === 'error')!;
+      expect(err.code).toBe('analyzer-reasoning-overflow');
+      expect(err.message).toContain('Gemini 3.6 Flash spent its whole output budget reasoning on chapter');
+      expect(err.message).not.toContain('escalated to');
+      expect(err.detail).toContain('transport=ollama model=qwen3.5:4b');
+      expect(r.servedBy).toBeUndefined();
+    }, 60_000);
+
+    it(`${route} route (e) knob flipped local -> cloud mid-run: the window ran on the cloud analyzer, so the escalation is named`, async () => {
+      const r = await runCase(route, 'local-to-cloud');
+      expect(r.escalate).not.toHaveBeenCalled();
+      const err = r.events.find((e) => e.kind === 'error')!;
+      expect(err.code).toBe('analyzer-reasoning-overflow');
+      expect(err.message).toContain(
+        `Gemini 3.6 Flash escalated to Gemini (${CLOUD_MODEL}), which spent its whole output budget reasoning on chapter`,
+      );
+      expect(err.detail).toContain(`transport=gemini model=${CLOUD_MODEL}`);
+      expect(r.servedBy).toBe('escalation');
     }, 60_000);
   }
 });
