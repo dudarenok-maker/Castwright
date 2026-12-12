@@ -39,6 +39,7 @@ import {
   stage1ChapterGrammarSchema,
   stage1GrammarSchema,
   stage2ChapterSchema,
+  stage2UnitsGrammarSchema,
   stage3ChapterSchema,
 } from '../handoff/schemas.js';
 
@@ -98,6 +99,7 @@ export const STAGE_GRAMMAR_SCHEMAS: ReadonlyArray<{ name: string; schema: z.ZodT
   { name: 'stage1GrammarSchema', schema: stage1GrammarSchema },
   { name: 'stage1ChapterGrammarSchema', schema: stage1ChapterGrammarSchema },
   { name: 'stage2ChapterSchema', schema: stage2ChapterSchema },
+  { name: 'stage2UnitsGrammarSchema', schema: stage2UnitsGrammarSchema },
   { name: 'emotionAnnotationSchema', schema: emotionAnnotationSchema },
   { name: 'nonStoryClassificationSchema', schema: nonStoryClassificationSchema },
   { name: 'scriptReviewSchema', schema: scriptReviewSchema },

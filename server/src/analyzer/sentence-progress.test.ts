@@ -26,6 +26,46 @@ describe('countStreamedSentences', () => {
   it('returns 0 for empty', () => {
     expect(countStreamedSentences('')).toBe(0);
   });
+  it('counts 0 for a full-text reply that has no characterId yet', () => {
+    expect(countStreamedSentences('{"sentences":[{"id":1,')).toBe(0);
+  });
+});
+
+describe('countStreamedSentences on a units reply', () => {
+  const reply = '{"u":[["a","b"],["c"';
+  const fence = '```json\n';
+
+  it('counts one per tuple, and not a split object', () => {
+    const buf = '{"u":[["Leave","oduvan"],["said","narrator",{"split":{"start":"x","who":"b"}}],["The';
+    expect(countStreamedSentences(buf)).toBe(3);
+  });
+  it('counts 0 before the first tuple opens', () => {
+    expect(countStreamedSentences('{"u":[')).toBe(0);
+  });
+  it('does not count a [ inside a string', () => {
+    expect(countStreamedSentences('{"u":[["[x] y","a"],["z"')).toBe(2);
+  });
+  it('does not end a string at an escaped quote', () => {
+    expect(countStreamedSentences('{"u":[["he said \\"[","a"],["z"')).toBe(2);
+  });
+  it('ends a string after an escaped backslash', () => {
+    expect(countStreamedSentences('{"u":[["a \\\\","b"],["c"')).toBe(2);
+  });
+  it('skips leading whitespace', () => {
+    expect(countStreamedSentences(`  \n${reply}`)).toBe(2);
+  });
+  it('skips an opening code fence line', () => {
+    expect(countStreamedSentences(`${fence}${reply}`)).toBe(2);
+    expect(countStreamedSentences(`  \n${fence}${reply}`)).toBe(2);
+  });
+  it('counts a pretty-printed reply the same', () => {
+    const buf = '{\n  "u": [\n    [\n      "a",\n      "b"\n    ],\n    [\n      "c"';
+    expect(countStreamedSentences(buf)).toBe(2);
+  });
+  it('counts a full-text reply behind a fence by its characterId keys', () => {
+    const buf = `${fence}{"sentences":[{"id":1,"characterId":"narrator","text":"Hi."}`;
+    expect(countStreamedSentences(buf)).toBe(1);
+  });
 });
 
 describe('monotonicHighWater (anti-snap-back across a stream retry within a section)', () => {

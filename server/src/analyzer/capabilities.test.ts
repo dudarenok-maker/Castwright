@@ -48,7 +48,7 @@ describe('probe schema', () => {
     expect(JSON.stringify(largestStageSchema().schema).length).toBe(max.chars);
   });
 
-  it('covers exactly the eight grammar schemas the stage runner sends', () => {
+  it('covers exactly the nine grammar schemas the stage runner sends', () => {
     expect(STAGE_GRAMMAR_SCHEMAS.map((s) => s.name).sort()).toEqual([
       'emotionAnnotationSchema',
       'escalationSchema',
@@ -57,8 +57,14 @@ describe('probe schema', () => {
       'stage1ChapterGrammarSchema',
       'stage1GrammarSchema',
       'stage2ChapterSchema',
+      'stage2UnitsGrammarSchema',
       'stage3ChapterSchema',
     ]);
+  });
+
+  /* #2366 — the units grammar joins the list without changing what the Test action probes. */
+  it('the largest stage schema is still stage1GrammarSchema, not the units grammar', () => {
+    expect(largestStageSchema().name).toBe('stage1GrammarSchema');
   });
 
   it('withMarker puts the required single-value enum marker first, keeps the rest in order, and is pure', () => {
