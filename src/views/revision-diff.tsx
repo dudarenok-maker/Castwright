@@ -362,7 +362,7 @@ export function RevisionDiffPlayer({
 
       <div className="max-w-[1400px] mx-auto px-6 py-8 grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-8">
         <main>
-          <section className="grid grid-cols-2 gap-4 mb-6">
+          <section className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
             <ABCard
               label="A · Current"
               sub={
@@ -524,20 +524,25 @@ export function RevisionDiffPlayer({
             </dl>
           </div>
 
-          <div className="bg-white rounded-3xl border border-ink/10 p-5 shadow-card space-y-2">
-            <button
-              onClick={acceptAllNew}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] fine-pointer:min-h-0 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-sm font-semibold transition-colors"
-            >
-              <IconChecks className="w-4 h-4" /> Accept all changes
-            </button>
-            <button
-              onClick={rejectAll}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] fine-pointer:min-h-0 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 text-sm font-semibold transition-colors"
-            >
-              <IconReject className="w-4 h-4" /> Reject all changes
-            </button>
-          </div>
+          {/* Bulk Accept / Reject only rewrite the per-segment selection. A whole-take
+              revision (`segments: []`) has none, so "Reject all" then "Commit selection"
+              would call onAccept({}) and keep the new take; "Reject draft" is the reject. */}
+          {revision.segments.length > 0 && (
+            <div className="bg-white rounded-3xl border border-ink/10 p-5 shadow-card space-y-2">
+              <button
+                onClick={acceptAllNew}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] fine-pointer:min-h-0 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-sm font-semibold transition-colors"
+              >
+                <IconChecks className="w-4 h-4" /> Accept all changes
+              </button>
+              <button
+                onClick={rejectAll}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] fine-pointer:min-h-0 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 text-sm font-semibold transition-colors"
+              >
+                <IconReject className="w-4 h-4" /> Reject all changes
+              </button>
+            </div>
+          )}
         </aside>
       </div>
 

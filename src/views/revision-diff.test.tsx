@@ -223,6 +223,38 @@ describe('RevisionDiffPlayer', () => {
     expect(screen.getByText('New duration')).toBeInTheDocument();
   });
 
+  /* A whole-take revision (`segments: []`) has no per-segment selection, so the
+     bulk Accept-all / Reject-all card is inert: "Reject all" only rewrites an empty
+     selection, and "Commit selection" then calls onAccept({}) — which KEEPS the new
+     take. The way to reject a whole take is "Reject draft" -> onReject. */
+  it('offers no Accept-all / Reject-all card for a whole-take revision, and Reject draft rejects', () => {
+    const { onAccept, onReject } = renderPlayer(makeRevision({ segments: [] }));
+    expect(screen.queryByRole('button', { name: /Accept all changes/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Reject all changes/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Reject draft/i }));
+    expect(onReject).toHaveBeenCalledTimes(1);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it('offers Accept-all / Reject-all when the revision carries per-segment data', () => {
+    renderPlayer(
+      makeRevision({
+        segments: [
+          {
+            id: 1,
+            text: 'Line 1.',
+            changed: true,
+            oldDuration: '00:01',
+            newDuration: '00:01',
+            narratorOnly: false,
+          },
+        ],
+      }),
+    );
+    expect(screen.getByRole('button', { name: /Accept all changes/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Reject all changes/i })).toBeInTheDocument();
+  });
+
   it('still prints "Segments changed N of M" when the revision carries per-segment data', () => {
     const seg = (id: number, changed: boolean) => ({
       id,
