@@ -153,9 +153,23 @@ class _Engine implements AudioEngine {
   }
 }
 
+/// A store whose `deleteDir` can be parked: [entered] completes when the first
+/// delete starts, and while [gate] is set that delete does not finish until it
+/// completes. Completer-driven, so a test needs no timings.
+class _GatedFs extends InMemoryFileStore {
+  Completer<void>? gate;
+  final entered = Completer<void>();
+  @override
+  Future<void> deleteDir(String path) async {
+    if (!entered.isCompleted) entered.complete();
+    await gate?.future;
+    return super.deleteDir(path);
+  }
+}
+
 void main() {
   late _Engine engine;
-  late InMemoryFileStore fs;
+  late _GatedFs fs;
   late DriftLocalLibrary lib;
   late CompanionRuntime runtime;
   late _Manifest manifest;
@@ -163,7 +177,7 @@ void main() {
 
   setUp(() {
     engine = _Engine();
-    fs = InMemoryFileStore();
+    fs = _GatedFs();
     lib = DriftLocalLibrary(LibraryDatabase(NativeDatabase.memory()), fs,
         root: '/d');
     const connection = Connection(
@@ -175,6 +189,7 @@ void main() {
     manifest = _Manifest({
       for (final b in ['A', 'B', 'C']) b: _detail(b),
       'D': _detail('D', chapters: 1, durationSec: 120),
+      'M': _detail('M', chapters: 3),
     });
     progressApi = _ProgressApi();
     final sync = SyncController(
@@ -325,6 +340,29 @@ void main() {
     await download('A'); // re-download only
     await download('B');
     expect(await hasAudio('A'), isTrue);
+  });
+
+  // #5535 review pass 4: the runtime hands applyEviction a live `isHeld`; the
+  // library's own tests pass one directly, so only this pins the wiring.
+  test('RACE-M: a book the player opens mid-pass keeps the chapters after the one already being deleted',
+      () async {
+    await runtime.sync.downloadBook('M');
+    await lib.setChapterFinished('M-u1', true);
+    await lib.setChapterFinished('M-u2', true);
+    fs.gate = Completer<void>();
+
+    final pass = runtime.enforceStorageCap(); // not awaited
+    await fs.entered.future; // ch1's delete is in flight
+    await runtime.activateBook('M', title: 'Book M');
+    expect(runtime.player.currentBookId, 'M');
+    fs.gate!.complete();
+    await pass;
+
+    expect(await fs.exists('/d/books/M/M-u1/audio.mp3'), isFalse);
+    expect(await fs.exists('/d/books/M/M-u2/audio.mp3'), isTrue);
+    expect(await fs.exists('/d/books/M/M-u3/audio.mp3'), isTrue);
+    expect(await lib.chapterFingerprints('M'), containsPair('M-u2', 'fp-M-2'));
+    expect(await lib.chapterFingerprints('M'), containsPair('M-u3', 'fp-M-3'));
   });
 
   // The library screen runs the policy once at mount (#5535). A test whose finished

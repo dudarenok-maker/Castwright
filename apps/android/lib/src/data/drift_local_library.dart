@@ -359,8 +359,10 @@ class DriftLocalLibrary implements LocalLibrary, PlaybackStore, ThumbnailStore {
   /// move on mid-pass (#5535): the player can open a book, a replay can clear a
   /// chapter's finished flag. Each item is therefore re-checked right before its
   /// delete — [isHeld] is read fresh (a held book is skipped whole), and a chapter
-  /// drop also requires the chapter to still be `finished` in the DB. Returns
-  /// whether anything was actually removed.
+  /// drop also requires the chapter to still be `finished` in the DB. A hold that
+  /// starts while an item's delete is already running does not stop that delete
+  /// (the end state is the same as a pass that finished just before the tap).
+  /// Returns whether anything was actually removed.
   Future<bool> applyEviction(
     EvictionPlan plan, {
     bool Function(String bookId)? isHeld,
