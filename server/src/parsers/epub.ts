@@ -230,7 +230,21 @@ function epubChapterHtml(epub: EPub, id: string, raw: string): string {
 /** Raw-zip fallback: unzip the EPUB and parse the OPF ourselves, tolerant of
     namespace-prefixed package elements that defeat epub2. */
 async function parseEpubRawZip(bytes: Buffer, opts: EpubOpts): Promise<ParsedManuscript> {
-  const entries = await readAllZipEntries(bytes);
+  let entries: Map<string, Buffer>;
+  try {
+    entries = await readAllZipEntries(bytes);
+  } catch (err) {
+    /* A zero-filled file (an interrupted download or sync) has no zip
+       signature at all; yauzl reports it with a raw message that is not
+       actionable and would answer 500 (#5728, #5617). */
+    if (/end of central directory/i.test((err as Error).message)) {
+      throw new UnusableEpubError(
+        'This EPUB file is damaged or incomplete (it is not a readable zip, as after an ' +
+          'interrupted download). Re-download or re-export the book and try again.',
+      );
+    }
+    throw err;
+  }
 
   /* 1. Locate the OPF via META-INF/container.xml (defensive fallback: the
         first *.opf entry). */

@@ -53,12 +53,13 @@ function readMobiEncryptionType(buffer: Buffer): number {
 }
 
 /* A PDB container with no records at all — typically a zero-filled file from an
-   interrupted download or sync — carries nothing to parse (#5617, #5728). The
-   library dies on it with a bare DataView RangeError, which we turn into a
-   clear refusal. A merely truncated file (records declared, bytes missing) is
-   left to the library's own error. */
+   interrupted download or sync — carries nothing to parse (#5617, #5728), and
+   so does a file too short to hold a PDB header at all (a zero-filled one of
+   any size, down to 0 bytes). The library dies on either with a bare DataView
+   RangeError, which we turn into a clear refusal. A merely truncated file
+   (records declared, bytes missing) is left to the library's own error. */
 function hasNoPdbRecords(buffer: Buffer): boolean {
-  return buffer.length >= 78 && buffer.readUInt16BE(76) === 0;
+  return buffer.length < 78 || buffer.readUInt16BE(76) === 0;
 }
 
 /* Resolve a chapter id to its TOC label. The library's spine entries
