@@ -105,8 +105,8 @@ upgradeRouter.get('/state', (req: Request, res: Response) => {
   /* #5773 — a successful restart never wrote anything back, so 'restarting' stuck.
      Once the running version is the candidate, record idle. A different version means
      the old server is still shutting down: leave it alone. The restarter's rollback
-     writes 'error' (not 'restarting'), and a same-version apply clears to idle here
-     before the old server exits — idle is the end state either way. */
+     writes 'error' (not 'restarting'). A same-version apply never reaches
+     'restarting': /apply refuses it with 409. */
   if (state.phase === 'restarting' && state.candidateVersion === getAppVersion()) {
     tryWriteState(p, { phase: 'idle' });
     return res.json({ phase: 'idle', busy: busy.busy, busyReason: busy.busy ? busy : undefined });
@@ -209,7 +209,6 @@ upgradeRouter.post('/apply', async (_req: Request, res: Response) => {
           topDir: state.topDir as string,
           candidateVersion: state.candidateVersion as string,
           runningVersion: getAppVersion(),
-          reqHash: state.reqHash ?? null,
           oldPid: process.pid,
         },
         createApplySteps({ venvDir: p.venvDir, log: (m) => console.log(m) }),

@@ -15,7 +15,7 @@ import { FS_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
 // Mutable holders the hoisted mock factories read at call time.
 const h = vi.hoisted(() => ({
   paths: null as null | Record<string, unknown>,
-  validate: null as null | (() => Promise<unknown>),
+  validate: null as null | ((...a: unknown[]) => Promise<unknown>),
   busy: { busy: false, generationBooks: [] as string[], analysisManuscripts: [] as string[] },
   applyResult: { ok: false, version: '1.6.0', releaseDir: '/r', phase: 'extract', error: 'stub' } as Record<string, unknown>,
   applyCalls: [] as unknown[],
@@ -176,6 +176,20 @@ describe('POST /api/upgrade/stage', () => {
     expect(res.body.candidateVersion).toBe('1.6.0');
     expect(res.body.requiresPipInstall).toBe(true); // new-hash != old-hash
     expect(readState().phase).toBe('staged');
+  });
+
+  it("hashes the overlay for the venv stamp's profile (passes it to the validator)", async () => {
+    const venvDir = (h.paths as Record<string, unknown>).venvDir as string;
+    mkdirSync(venvDir, { recursive: true });
+    writeFileSync(join(venvDir, '.venv-stamp.json'), JSON.stringify({ pythonTag: 'cp312', profile: 'cpu', reqHash: 'abc' }));
+    let opts: unknown;
+    h.validate = async (...a: unknown[]) => {
+      opts = a[2];
+      return { ok: true, code: 'ok', candidateVersion: '1.6.0', reqHash: 'h', topDir: 'castwright-v1.6.0', isDowngrade: false };
+    };
+    const res = await request(app).post('/api/upgrade/stage').attach('zip', Buffer.from('PK'), 'x.zip');
+    expect(res.status).toBe(200);
+    expect(opts).toEqual({ profile: 'cpu' });
   });
 
   it('still stages a same-version zip, reporting isSameVersion (apply is what refuses it)', async () => {

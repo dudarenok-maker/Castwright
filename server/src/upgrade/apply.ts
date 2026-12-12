@@ -38,7 +38,6 @@ export interface ApplyContext {
   candidateVersion: string;
   /** The running release's version — a candidate equal to it would target the running release's own dir. */
   runningVersion: string;
-  reqHash: string | null;
   oldPid: number | null;
 }
 
@@ -183,9 +182,9 @@ export async function applyUpgrade(ctx: ApplyContext, steps: ApplySteps): Promis
     }
 
     phase = 'pip-install';
-    /* Compare required.reqHash (this box's EFFECTIVE profile overlay), not ctx.reqHash:
-       the zip reader only hashes the nvidia overlay, so on a cpu/amd venv that value
-       never matches the stamp and never sees a cpu.txt / amd-rocm.txt-only change. */
+    /* Compare required.reqHash: it is computed now, from the extracted candidate, with
+       this box's EFFECTIVE profile (same overlay choice as the venv stamp), so it is
+       what the stamp / .req-hash actually record. */
     if (required.reqHash && required.reqHash !== steps.readReqHash()) {
       log('[upgrade] requirements.txt changed — pip install into shared venv');
       await steps.pipInstall(releaseDir);

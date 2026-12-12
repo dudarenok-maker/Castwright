@@ -106,7 +106,7 @@ export function validateUpgradeManifest(input: {
 export interface ZipReadResult {
   entryNames: string[];
   packageJsonText: string | null;
-  /** Text of the resolved overlay (requirements/nvidia-cuda.txt), null if absent. */
+  /** Text of the nvidia overlay (requirements/nvidia-cuda.txt, also apple/unknown's), null if absent. */
   reqOverlayText: string | null;
   /** Text of the cpu overlay (requirements/cpu.txt), null if absent. */
   reqCpuText: string | null;
@@ -129,8 +129,8 @@ function streamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
 }
 
 /** Read a zip's entry names + the bytes of the top-level package.json and the
-    *resolved* sidecar requirements files — the nvidia-cuda overlay, its base, and
-    speaker-qa.txt (used for the venv-reinstall hash; must stay in lockstep with
+    sidecar requirements files — every profile overlay (nvidia-cuda, cpu, amd-rocm),
+    the base, and speaker-qa.txt (used for the venv-reinstall hash; must stay in lockstep with
     resolveRequired's file set — see the reqHash comment on validateUpgradeZip). We
     hash the resolved set rather than the requirements.txt shim (which is just
     `-r requirements/nvidia-cuda.txt`), so an edit to a real pin in the
@@ -247,10 +247,9 @@ export async function validateUpgradeZip(
     allowDowngrade: opts.allowDowngrade,
   });
   // Hash the resolved set in resolveRequired's order (overlay, base, speaker-qa) so
-  // ctx.reqHash is byte-identical to the venv stamp's reqHash for the nvidia
-  // profile (the only overlay this zip reader captures — see the doc comment
-  // above). If any file is missing we can't reproduce that hash, so fall back
-  // to null (= no hash gate).
+  // the hint is byte-identical to the venv stamp's reqHash for the venv's profile
+  // (see the doc comment above). If any file is missing we can't reproduce that
+  // hash, so fall back to null (= no hash hint).
   // The overlay is the one overlayFileForProfile picks for the venv's profile
   // (cpu / amd get their own file; nvidia, apple and unknown share nvidia-cuda.txt).
   const overlayText =
