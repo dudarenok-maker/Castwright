@@ -81,6 +81,19 @@ describe('Waveform', () => {
   });
 });
 
+describe('Waveform narrow containers', () => {
+  /* 48 bars at a hard `min-w-[2px]` + 2px gaps need >= 190px, so the bar row's
+     min-content overflowed a ~160px A/B card cell at phone width. The bars must be
+     free to shrink to a hairline; the real overflow is asserted in
+     e2e/responsive/revision-diff-overflow.spec.ts (jsdom does no layout). */
+  it('lets every bar shrink (no fixed min-width)', () => {
+    const { container } = render(<Waveform progress={0} active={false} />);
+    const bars = container.querySelectorAll('span.flex-1');
+    expect(bars).toHaveLength(48);
+    for (const bar of bars) expect(bar.className).not.toMatch(/\bmin-w-\[/);
+  });
+});
+
 describe('Waveform issue overlay', () => {
   it('renders an sr-only reason list and aria-hides the bars when issues present', () => {
     const { container, getByText } = render(
