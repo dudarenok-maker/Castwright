@@ -305,6 +305,12 @@ describe('parseEpub — NCX titles through the raw-zip fallback (srv-13)', () =>
    throws UnusableEpubError (mapped to HTTP 415 by the route) with a classified
    message rather than the cryptic generic. */
 describe('parseEpub — unusable-EPUB diagnostics', () => {
+  it.each([0, 4096])('refuses a %i-byte zero-filled file as unusable, not a raw zip error (#5728)', async (n) => {
+    const err = await parseEpub(Buffer.alloc(n, 0), { extractorVersion: 1, fileName: 'zeros.epub' }).catch((e) => e);
+    expect(err).toBeInstanceOf(UnusableEpubError);
+    expect(err.message).toMatch(/damaged|incomplete|re-download/i);
+  });
+
   it('reports DRM when META-INF/encryption.xml is present', async () => {
     const buf = await readFile(drmFixturePath);
     await expect(parseEpub(buf, { extractorVersion: 1, fileName: 'sample-epub-drm.epub' })).rejects.toThrow(
