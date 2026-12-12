@@ -5,6 +5,7 @@ import 'package:castwright/src/data/api_client.dart';
 import 'package:castwright/src/data/library_database.dart';
 import 'package:castwright/src/data/listen_stats_service.dart';
 import 'package:castwright/src/data/pairing_service.dart';
+import 'package:castwright/src/domain/listen_stats_accumulator.dart';
 import 'package:castwright/src/domain/paired_server.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,7 +25,9 @@ void main() {
       final body = await utf8.decodeStream(req);
       final json = jsonDecode(body) as Map<String, Object?>;
       final days = (json['days'] as List).cast<Map<String, Object?>>();
-      final tooOld = days.any((d) => (d['date'] as String).compareTo('2020-01-01') < 0);
+      final tooOld = days.any((d) =>
+          (d['date'] as String).compareTo('2020-01-01') < 0 ||
+          (d['seconds'] as int) > 86400);
       if (forceStatus != 0) {
         req.response.statusCode = forceStatus;
       } else if (tooOld) {
@@ -88,6 +91,40 @@ void main() {
         .toList();
     expect(sent, contains('2026-06-14'));
     expect(sent, isNot(contains('1970-01-01')));
+    expect(await db.pendingByBook(), isEmpty);
+    await db.close();
+  });
+
+  test('(e) clock corrected mid-play: the real minute on the new day lands',
+      () async {
+    // Server also refuses a day over 86400 s, like the real route.
+    var wall = 300000; // 1970-01-01T00:05Z
+    var mono = 0;
+    var date = '1970-01-01';
+    final acc = StatsAccumulator('b1', () => wall, () => date, () => mono);
+    acc.onPlay();
+    wall += 60000;
+    mono += 60000;
+    acc.tick();
+    wall = 1796029200000; // 2026-12-12T09:00Z
+    date = '2026-12-12';
+    acc.tick();
+    wall += 60000;
+    mono += 60000;
+    acc.tick();
+    acc.onPause();
+    final db = LibraryDatabase(NativeDatabase.memory());
+    for (final d in acc.drain().days) {
+      await db.upsertListenStatAccrual(
+          sessionId: 's1', bookId: 'b1', date: d.date, seconds: d.seconds);
+    }
+    await ListenStatsFlushService(api: api().listenStatsApi, db: db).flush();
+    final sent = {
+      for (final p in puts)
+        for (final d in (p['days'] as List).cast<Map<String, Object?>>())
+          d['date'] as String: d['seconds'] as int
+    };
+    expect(sent, {'2026-12-12': 60});
     expect(await db.pendingByBook(), isEmpty);
     await db.close();
   });
