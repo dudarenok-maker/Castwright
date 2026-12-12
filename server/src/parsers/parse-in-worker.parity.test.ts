@@ -13,6 +13,7 @@ import {
 import { parseEpub } from './epub.js';
 import { parseManuscript } from './index.js';
 import { parseMobi } from './mobi.js';
+import { UnusableMediaError } from './errors.js';
 import { extractorVersionsUpToCurrent } from './version.js';
 import { buildMinimalMobi } from '../test-utils/minimal-mobi.js';
 
@@ -121,16 +122,16 @@ describe.each(extractorVersionsUpToCurrent())('parseManuscript via worker: parit
     });
   }
 
-  /* #5513: a library-thrown built-in (a truncated MOBI makes the parser throw a RangeError)
-     must keep its constructor and message through the worker, not collapse to Error. */
-  it('truncated MOBI: worker failure keeps the in-process RangeError class and message', async () => {
+  /* #5513 / #5617: a truncated MOBI is a library failure that parseMobi now maps to the typed
+     UnusableMediaError; the worker must keep that constructor and message, not collapse it to Error. */
+  it('truncated MOBI: worker failure keeps the in-process UnusableMediaError class and message', async () => {
     const buffer = buildMinimalMobi('<html><body><p>Alpha.</p></body></html>').subarray(0, 80);
     await expectParity(
       parseManuscript({ buffer, fileName: 'truncated.mobi', extractorVersion }),
       parseMobi(buffer, { fileName: 'truncated.mobi', extractorVersion }),
       true,
     );
-    await expect(parseManuscript({ buffer, fileName: 'truncated.mobi', extractorVersion })).rejects.toBeInstanceOf(RangeError);
+    await expect(parseManuscript({ buffer, fileName: 'truncated.mobi', extractorVersion })).rejects.toBeInstanceOf(UnusableMediaError);
   });
 
   /* #4217: a `</div>` closer breaks a paragraph at v2 and not at v1. The worker

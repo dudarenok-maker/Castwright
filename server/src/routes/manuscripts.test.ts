@@ -48,6 +48,21 @@ describe('POST /api/manuscripts — error status mapping', () => {
     expect(res.body.error).toMatch(/DRM-protected/i);
   });
 
+  it('returns 415 with the fixed sentence for a zero-filled MOBI, and a following plaintext upload answers 200 (#5617)', async () => {
+    const res = await request(app).post('/api/manuscripts').attach('file', Buffer.alloc(1_043_974), {
+      filename: 'Mietro 2033 Pitier.mobi',
+      contentType: 'application/x-mobipocket-ebook',
+    });
+    expect(res.status).toBe(415);
+    expect(res.body.error).toBe('This MOBI/AZW3 file could not be read: the file appears to be malformed.');
+    expect(res.body.error).not.toMatch(/DataView/);
+
+    const next = await request(app)
+      .post('/api/manuscripts')
+      .send({ text: 'A short manuscript. It has two sentences.', fileName: 'after.txt' });
+    expect(next.status).toBe(200);
+  });
+
   it('still returns 200 for a valid plaintext upload (415 is not a blanket response)', async () => {
     const res = await request(app)
       .post('/api/manuscripts')

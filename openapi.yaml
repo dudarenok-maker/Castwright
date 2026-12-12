@@ -5216,10 +5216,22 @@ paths:
                   code:
                     type: string
                     enum: [book_moved, book_busy]
+        '415':
+          description: |
+            The file is an unsupported, DRM-protected or unreadable manuscript
+            (nothing was written). The message never carries a path.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
         '500':
           description: |
-            Parsing or replacing failed (including the book's state file being
-            unreadable right now, or lock contention). The message never
+            Replacing failed for a reason other than an unsupported,
+            DRM-protected or unreadable file (including the book's state file
+            being unreadable right now, or lock contention). The message never
             carries a path.
           content:
             application/json:
