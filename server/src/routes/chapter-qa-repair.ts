@@ -524,8 +524,8 @@ chapterQaRepairRouter.post(
         Object.fromEntries(
           Object.entries(readCentroidsMap).filter(([charId, row]) => {
             const current = castResolver.resolve(charId)?.character;
-            const currentVoiceName = current ? currentCastVoiceName(current, engine) : undefined;
-            const currentModelKey = current ? currentCastModelKey(current, engine, modelKey) : undefined;
+            const currentVoiceName = current ? currentCastVoiceName(current, engine, bookLanguage) : undefined;
+            const currentModelKey = current ? currentCastModelKey(current, engine, modelKey, bookLanguage) : undefined;
             return auditionCentroidUsableForCurrent(
               row,
               currentVoiceName,

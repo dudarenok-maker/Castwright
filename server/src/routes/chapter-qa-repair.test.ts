@@ -66,6 +66,16 @@ vi.mock('../workspace/user-settings.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../workspace/user-settings.js')>()),
   getLastKnownQwenInstallState: () => 'ready',
 }));
+/* #5766 — spy-wrap the current-voice helpers so a test can assert the repair route threads
+   the book language into them (the way scoreBook does). Wraps, doesn't replace. */
+vi.mock('../audio/render-integrity/current-voice.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../audio/render-integrity/current-voice.js')>();
+  return {
+    ...real,
+    currentCastModelKey: vi.fn(real.currentCastModelKey),
+    currentCastVoiceName: vi.fn(real.currentCastVoiceName),
+  };
+});
 vi.mock('../tts/model-keys.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../tts/model-keys.js')>();
   return { ...real, canonicalModelKeyForEngine: vi.fn(real.canonicalModelKeyForEngine) };
@@ -1548,7 +1558,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (acoustic-only rejec
     bookTitle: string,
     centroidAxis: number,
     /* #5766 — what the persisted audition row recorded, and the cast slot's provenance. */
-    opts: { recorded?: { cloned?: boolean; language?: string }; slotProvenance?: string } = {},
+    opts: { recorded?: { cloned?: boolean; language?: string }; slotProvenance?: string; bookLanguage?: string } = {},
   ): Promise<{ bookId: string; chapterSlug: string }> {
     const id = makeBookId(AUTHOR2, SERIES2, bookTitle);
     const bookDir = join(workspaceRoot, 'books', AUTHOR2, SERIES2, bookTitle);
@@ -1569,7 +1579,7 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (acoustic-only rejec
         isStandalone: true,
         manuscriptFile: 'manuscript.txt',
         castConfirmed: true,
-        language: 'en',
+        language: opts.bookLanguage ?? 'en',
         chapters: [{ id: 1, title: 'Chapter 1', slug: SLUG, duration: '0:02' }],
         coverGradient: ['#000', '#fff'],
         createdAt: new Date().toISOString(),
@@ -1732,6 +1742,34 @@ describe('POST /:bookId/chapters/:chapterId/audio-qa-repair (acoustic-only rejec
     expect(synthesiseChapterMock).toHaveBeenCalled();
     expect((done!.repaired as number[]).includes(1)).toBe(true);
     expect((done!.stillSuspect as number[]).includes(1)).toBe(false);
+  });
+
+  /* #5766 — the repair route derives the audition filter's current voice and model key with
+     the book language, exactly as scoreBook does (aggregate.ts), so a non-English book's
+     engine reroute (`currentCharacterEngine`) lands on the same key the row was stamped with.
+     The route's own retarget already sets `ttsEngine` on a non-English cast, so the outputs
+     coincide today; the spy is the only way to observe that the language is passed. */
+  it('#5766 — passes the book language to currentCastModelKey / currentCastVoiceName on a non-English book', async () => {
+    const cv = await import('../audio/render-integrity/current-voice.js');
+    const modelKeySpy = vi.mocked(cv.currentCastModelKey);
+    const voiceSpy = vi.mocked(cv.currentCastVoiceName);
+    modelKeySpy.mockClear();
+    voiceSpy.mockClear();
+    synthesiseChapterMock.mockReset();
+    synthesiseChapterMock.mockImplementation(async () => ({ pcm: tone(0.5, 12000), sampleRate: SR }));
+    const { bookId: id } = await scaffoldMatchingVoiceCentroidBook('Russian Language Wiring Story', 1, {
+      bookLanguage: 'ru',
+    });
+
+    const res = await request(app)
+      .post(`/api/books/${encodeURIComponent(id)}/chapters/1/audio-qa-repair`)
+      .send({ dryRun: false, modelKey: 'kokoro-v1' });
+
+    expect(parseSse(res.text).find((e) => e.type === 'qa_repair_complete'), res.text).toBeTruthy();
+    expect(modelKeySpy).toHaveBeenCalled();
+    expect(voiceSpy).toHaveBeenCalled();
+    for (const call of modelKeySpy.mock.calls) expect(call[3]).toBe('ru');
+    for (const call of voiceSpy.mock.calls) expect(call[2]).toBe('ru');
   });
 
   /* #5766 — an audition row recorded with another `cloned` flag or language than the
