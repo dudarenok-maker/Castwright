@@ -356,7 +356,17 @@ class CompanionRuntime {
       heldBookIds: {?player.currentBookId},
     );
     await library.applyEviction(plan);
+    if (plan.chapterFilesToDrop.isNotEmpty || plan.booksToEvict.isNotEmpty) {
+      _storageReclaimed.add(null);
+    }
   }
+
+  final StreamController<void> _storageReclaimed = StreamController<void>.broadcast();
+
+  /// Fires after [enforceStorageCap] removed audio, so a mounted library can
+  /// re-read its download states (the launch and auto-sync passes have no caller to
+  /// refresh after them, #5535).
+  Stream<void> get storageReclaimed => _storageReclaimed.stream;
 
   /// Persist new settings and apply the playback-affecting ones immediately.
   Future<void> updateSettings(AppSettings next) async {
@@ -374,6 +384,7 @@ class CompanionRuntime {
       await s.cancel();
     }
     audioHandler?.detach();
+    await _storageReclaimed.close();
     await player.dispose();
     await api.dispose(); // force-close the owned pinned clients (#1579)
     await library.close();

@@ -184,6 +184,31 @@ void main() {
     expect(await hasAudioA(), isFalse);
   });
 
+  test('a pass that reclaims audio announces it on storageReclaimed', () async {
+    await downloadFinishedA();
+    final seen = <void>[];
+    final sub = runtime.storageReclaimed.listen(seen.add);
+
+    await passWith(runtime.enforceStorageCap)();
+    await Future<void>.delayed(Duration.zero);
+    await sub.cancel();
+
+    expect(seen, hasLength(1));
+  });
+
+  test('a pass that reclaims nothing announces nothing', () async {
+    await downloadFinishedA();
+    await runtime.activateBook('A', title: 'Book A'); // held: not reclaimed
+    final seen = <void>[];
+    final sub = runtime.storageReclaimed.listen(seen.add);
+
+    await passWith(runtime.enforceStorageCap)();
+    await Future<void>.delayed(Duration.zero);
+    await sub.cancel();
+
+    expect(seen, isEmpty);
+  });
+
   test('a pass keeps the finished book the player holds', () async {
     await downloadFinishedA();
     await runtime.activateBook('A', title: 'Book A');

@@ -57,12 +57,20 @@ class _LibraryHomeScreenState extends State<LibraryHomeScreen> {
     super.initState();
     // #5535: reclaim finished chapters at launch, even offline. Never inside _refresh:
     // _download refreshes straight after its own (just-downloaded-protected) pass.
+    // A pass that reclaims audio (this one, or an auto-sync pass later) re-reads the
+    // tiles: a reclaimed book must offer Download, not Update/Remove.
+    _reclaimedSub = widget.runtime.storageReclaimed.listen((_) {
+      if (mounted) _refresh();
+    });
     unawaited(widget.runtime.enforceStorageCap().catchError((_) {}));
     _refresh();
   }
 
+  StreamSubscription<void>? _reclaimedSub;
+
   @override
   void dispose() {
+    _reclaimedSub?.cancel();
     _activeBook.dispose();
     super.dispose();
   }

@@ -85,6 +85,7 @@ Future<List<bool>> _launch(
   WidgetTester tester, {
   required bool autoDelete,
   bool playerHoldsF = false,
+  bool autoDeleteAfterMount = false,
 }) async {
   final fs = InMemoryFileStore();
   final lib = DriftLocalLibrary(LibraryDatabase(NativeDatabase.memory()), fs,
@@ -178,15 +179,42 @@ Future<List<bool>> _launch(
     await tester.pump();
   }
 
+  if (autoDeleteAfterMount) {
+    // An auto-sync pass on reconnect: the same enforcement call, library mounted.
+    rt.settings = rt.settings.copyWith(autoDeleteFinished: true);
+    await tester.runAsync(() => rt.enforceStorageCap());
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+  }
+
   final present = await tester.runAsync(
       () async => [for (final path in _audio) await fs.exists(path)]);
   return present!;
+}
+
+/// Not downloaded: Download is offered, the downloaded-book menu is not.
+void _expectNotDownloaded() {
+  expect(find.byKey(const Key('book-menu-F')), findsNothing);
+  expect(find.byTooltip('Download'), findsWidgets);
 }
 
 void main() {
   testWidgets('launch reclaims a finished book\'s audio when auto-delete is on',
       (tester) async {
     expect(await _launch(tester, autoDelete: true), [false, false]);
+    _expectNotDownloaded(); // the tile is refreshed after the launch pass
+  });
+
+  testWidgets(
+      'an auto-sync pass that reclaims a whole book refreshes the mounted tile',
+      (tester) async {
+    expect(
+        await _launch(tester, autoDelete: false, autoDeleteAfterMount: true),
+        [false, false]);
+    _expectNotDownloaded();
   });
 
   testWidgets('launch keeps the audio of the book the player holds',
