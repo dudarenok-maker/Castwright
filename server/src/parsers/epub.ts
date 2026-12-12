@@ -218,8 +218,11 @@ export function epubChapterHtml(epub: EPub, id: string, raw: string): string {
   const manifest = epub.manifest as unknown as Record<string, { id: string; href: string }>;
   const meta = manifest[id];
   const path = epub.rootFile.split('/');
-  const keys = Object.keys(manifest);
-  const lookup = epub2ManifestLookup(manifest, keys);
+  let lookup = lookupByManifest.get(manifest);
+  if (!lookup) {
+    lookup = epub2ManifestLookup(manifest, Object.keys(manifest));
+    lookupByManifest.set(manifest, lookup);
+  }
   path.pop();
   const basePath = dirname(meta.href);
   // remove linebreaks (no multi line matches in JS regex!)
@@ -249,10 +252,13 @@ export function epubChapterHtml(epub: EPub, id: string, raw: string): string {
 
 /* epub2's `src` / `href` rewrites find their manifest entry by walking every key for
    each attribute — 4000 images against a manifest of 4000 took 11.8 s (#5765). This
-   answers the same lookups from maps built once per chapter, on first use. The first
+   answers the same lookups from maps built once per manifest, on first use. The first
    key in manifest order wins, as in the walk. A key whose `href` made the walk throw
    (`decodeURI` / `encodeURI` on a malformed escape, `split` on a non-string) still
-   throws, but only when the walk would have reached it: when no earlier key matched. */
+   throws, but only when the walk would have reached it: when no earlier key matched.
+   The maps read nothing but the manifest, so a book builds them once, not once per
+   chapter (1000 chapters of a 1000-key manifest cost 3 s rebuilt each time). */
+const lookupByManifest = new WeakMap<object, ReturnType<typeof epub2ManifestLookup>>();
 function epub2ManifestLookup(manifest: Record<string, { id: string; href: string }>, keys: string[]) {
   type Built = { first: Map<string, number>; throwAt: number; error: unknown };
   const build = (candidates: (href: string) => string[]): Built => {
@@ -382,6 +388,17 @@ function epub2RemoveBlocks(s: string, name: 'script' | 'style'): string {
    no capture group; `attr` starts with a word character and holds no regex syntax.
    Exported for the differential test against the original pattern. */
 export function* tagAttrValues(s: string, opener: string, attr: string): Generator<string, undefined> {
+  for (const m of tagAttrMatches(s, opener, attr, 0)) yield m.value;
+}
+
+/* The same scan from index `from`, yielding where each match ends as well, for a
+   caller that resumes after it (the NCX reader below). */
+function* tagAttrMatches(
+  s: string,
+  opener: string,
+  attr: string,
+  from0: number,
+): Generator<{ value: string; end: number }, undefined> {
   const open = new RegExp(`${opener}\\b`, 'gi');
   const cand = new RegExp(`(?<![A-Za-z0-9_])${attr}="([^"]+)"`, 'gi');
   let nextAt = -1; // where the remembered search started; its result is `next`
@@ -395,7 +412,7 @@ export function* tagAttrValues(s: string, opener: string, attr: string): Generat
   };
   let gt = -1; // the `>` ending the stretch the cached `last` belongs to (s.length when none)
   let last: RegExpExecArray | null = null;
-  for (let pos = 0; ; ) {
+  for (let pos = from0; ; ) {
     open.lastIndex = pos;
     const m = open.exec(s);
     if (!m) return;
@@ -407,8 +424,8 @@ export function* tagAttrValues(s: string, opener: string, attr: string): Generat
       for (let c = candidateFrom(from); c && c.index < gt; c = candidateFrom(c.index + 1)) last = c;
     }
     if (last && last.index >= from) {
-      yield last[1];
       pos = last.index + last[0].length;
+      yield { value: last[1], end: pos };
     } else {
       pos = m.index + 1;
     }
@@ -722,7 +739,7 @@ function parseNcxTitles(
   /* Locate the NCX: spine toc="<id>" → manifest href, else the manifest item
      whose media-type is the NCX type, else any *.ncx entry. */
   let ncxHref: string | undefined;
-  const tocId = /<(?:\w+:)?spine\b[^>]*\btoc="([^"]+)"/i.exec(opf)?.[1];
+  const tocId = tagAttrValues(opf, '<(?:\\w+:)?spine', 'toc').next().value;
   if (tocId) ncxHref = manifest.get(tocId)?.href;
   if (!ncxHref) {
     for (const item of manifest.values()) {
@@ -759,11 +776,9 @@ function parseNcxTitles(
      non-greedy text-then-src match pairs them even for nested navMaps. Store
      both raw and URL-decoded keys so a chapter lookup hits regardless of which
      side carries the %-encoding (mirrors resolveEntry). First entry wins. */
-  for (const m of ncx.matchAll(
-    /<(?:\w+:)?navPoint\b[\s\S]*?<(?:\w+:)?text>([\s\S]*?)<\/(?:\w+:)?text>[\s\S]*?<(?:\w+:)?content\b[^>]*\bsrc="([^"]+)"/gi,
-  )) {
-    const label = decodeEntities(m[1]);
-    const src = (extractorVersion >= 2 ? decodeXmlEntities(m[2]) : m[2]).split('#')[0];
+  for (const [rawLabel, rawSrc] of ncxNavPoints(ncx)) {
+    const label = decodeEntities(rawLabel);
+    const src = (extractorVersion >= 2 ? decodeXmlEntities(rawSrc) : rawSrc).split('#')[0];
     if (!label || !src) continue;
     const key = normalizeZipPath(ncxDir ? `${ncxDir}/${src}` : src);
     if (!titles.has(key)) titles.set(key, label);
@@ -775,6 +790,35 @@ function parseNcxTitles(
     }
   }
   return titles;
+}
+
+/* The `[text, src]` pairs of
+   `ncx.matchAll(/<(?:\w+:)?navPoint\b[\s\S]*?<(?:\w+:)?text>([\s\S]*?)<\/(?:\w+:)?text>[\s\S]*?<(?:\w+:)?content\b[^>]*\bsrc="([^"]+)"/gi)`,
+   without its rescans (#5765): every lazy part is the FIRST occurrence after the one
+   before it, a later `<text>` or `</text>` only leaves fewer places for the `content`
+   tail, so when the tail fails the original fails for every later opener too and the
+   scan ends. A run of `<navPoint` with no `<text>` after it was rescanned to the end
+   from every opener. Exported for the differential test against the original. */
+export function* ncxNavPoints(ncx: string): Generator<[string, string], undefined> {
+  const open = /<(?:\w+:)?navPoint\b/gi;
+  const text = /<(?:\w+:)?text>/gi;
+  const textEnd = /<\/(?:\w+:)?text>/gi;
+  for (let pos = 0; ; ) {
+    open.lastIndex = pos;
+    const o = open.exec(ncx);
+    if (!o) return;
+    text.lastIndex = o.index + o[0].length;
+    const t = text.exec(ncx);
+    if (!t) return;
+    const labelAt = t.index + t[0].length;
+    textEnd.lastIndex = labelAt;
+    const e = textEnd.exec(ncx);
+    if (!e) return;
+    const src = tagAttrMatches(ncx, '<(?:\\w+:)?content', 'src', e.index + e[0].length).next().value;
+    if (!src) return;
+    yield [ncx.slice(labelAt, e.index), src.value];
+    pos = src.end;
+  }
 }
 
 /** Case-insensitive zip-key lookup (META-INF casing can drift). */
@@ -823,12 +867,83 @@ function normalizeZipPath(p: string): string {
 
 /** Read a Calibre `<meta name="…" content="…">` value, tolerant of attribute
     order. Returns null when absent. */
-function readCalibreMeta(opf: string, name: string): string | null {
+export function readCalibreMeta(opf: string, name: string): string | null {
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m =
-    new RegExp(`<(?:\\w+:)?meta\\b[^>]*\\bname="${esc}"[^>]*\\bcontent="([^"]+)"`, 'i').exec(opf) ??
-    new RegExp(`<(?:\\w+:)?meta\\b[^>]*\\bcontent="([^"]+)"[^>]*\\bname="${esc}"`, 'i').exec(opf);
-  return m ? decodeEntities(m[1]) : null;
+  const value = calibreMetaForward(opf, esc) ?? calibreMetaReverse(opf, esc);
+  return value === null ? null : decodeEntities(value);
+}
+
+/* `readCalibreMeta` was two regexes, each rescanning to the end from every `<meta`
+   opener of a run (`<meta` x20000 took 12 s, `<meta name="calibre:series"` x1000 took
+   14 s; #5765):
+     <meta\b[^>]*\bname="NAME"[^>]*\bcontent="([^"]+)"
+     <meta\b[^>]*\bcontent="([^"]+)"[^>]*\bname="NAME"
+   An opener's reach is the stretch up to the next `>`: the attributes sit in it, only a
+   value may run past it. Every opener of one stretch sees the same candidates, the
+   later ones fewer, so one that fails ends the stretch. Greedy `[^>]*` takes the LAST
+   candidate that completes the pattern. The searches are remembered, as in
+   {@link tagAttrValues}, so none is repeated. */
+const META_OPEN = /<(?:\w+:)?meta\b/gi;
+const NOT_WORD = '(?<![A-Za-z0-9_])';
+
+/** A search that remembers its last answer: asked again from a place at or before
+    that answer (and at or after where it began), it does not rescan. */
+function rememberedSearch(re: RegExp, s: string): (from: number) => RegExpExecArray | null {
+  let at = -1;
+  let hit: RegExpExecArray | null = null;
+  return (from) => {
+    if (at < 0 || from < at || (hit && from > hit.index)) {
+      re.lastIndex = from;
+      hit = re.exec(s);
+      at = from;
+    }
+    return hit;
+  };
+}
+
+function calibreMetaForward(opf: string, esc: string): string | null {
+  const open = new RegExp(META_OPEN);
+  const findName = rememberedSearch(new RegExp(`${NOT_WORD}name="${esc}"`, 'gi'), opf);
+  const findContent = rememberedSearch(new RegExp(`${NOT_WORD}content="([^"]+)"`, 'gi'), opf);
+  for (let pos = 0; ; ) {
+    open.lastIndex = pos;
+    const m = open.exec(opf);
+    if (!m) return null;
+    const from = m.index + m[0].length;
+    const at = opf.indexOf('>', from);
+    const gt = at < 0 ? opf.length : at;
+    const n = findName(from);
+    if (n && n.index < gt) {
+      let last: RegExpExecArray | null = null;
+      for (let c = findContent(n.index + n[0].length); c && c.index < gt; c = findContent(c.index + 1)) last = c;
+      if (last) return last[1];
+    }
+    pos = gt;
+  }
+}
+
+function calibreMetaReverse(opf: string, esc: string): string | null {
+  const open = new RegExp(META_OPEN);
+  const findName = rememberedSearch(new RegExp(`${NOT_WORD}name="${esc}"`, 'gi'), opf);
+  const findContent = rememberedSearch(new RegExp(`${NOT_WORD}content="([^"]+)"`, 'gi'), opf);
+  const findGt = rememberedSearch(/>/g, opf);
+  for (let pos = 0; ; ) {
+    open.lastIndex = pos;
+    const m = open.exec(opf);
+    if (!m) return null;
+    const from = m.index + m[0].length;
+    const at = opf.indexOf('>', from);
+    const gt = at < 0 ? opf.length : at;
+    let last: RegExpExecArray | null = null;
+    for (let c = findContent(from); c && c.index < gt; c = findContent(c.index + 1)) {
+      const after = c.index + c[0].length;
+      const n = findName(after);
+      const g = findGt(after);
+      if (n && (!g || n.index < g.index)) last = c;
+    }
+    if (last) return last[1];
+    pos = gt;
+  }
 }
 
 /** Decode the five predefined XML entities plus numeric references, once.
