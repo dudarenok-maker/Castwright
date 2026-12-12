@@ -212,7 +212,7 @@ native context (spec §6, "After measurement").
    - stage-1 and stage-2 section counts (the "section N/M" log lines);
    - the `output truncated` line count;
    - attribution quality (`scripts/measure-attribution.mjs`, as in register
-     row E9).
+     row E9, discharged 2026-12-12 and removed from the register).
 2. **Large context.** Set `analyzer.ollama.numCtx` to the large model's served
    context — no higher than fits the card; record the value and `ollama ps`
    VRAM. Re-run the same three chapters and record the same figures.
