@@ -523,6 +523,43 @@ describe('failure-remediations copy module (fe-29/fs-19 shared copy)', () => {
 });
 
 describe('classifyAnalysisFailure (run-level, ports describeError verbatim — spec A3)', () => {
+  it('#5626 — a truncation served by the fallback target says so and mentions the smaller budget', () => {
+    const err = new AnalyzerTruncatedError('ollama', 'length', 10);
+    err.servedByFallback = true;
+    const r = classifyAnalysisFailure(err, 'Ollama (qwen3.5:4b)');
+    expect(r.userMessage).toContain('Ollama (qwen3.5:4b) truncated the response (length)');
+    expect(r.userMessage).toContain('The fallback target served this request');
+    expect(r.userMessage).toContain('smaller STAGE2_CHUNK_CHAR_BUDGET');
+    expect(r.detail).toContain('engine=ollama');
+  });
+  it('#5626 — a phase-0 truncation names STAGE1_CHUNK_CHAR_BUDGET, not the stage-2 budget', () => {
+    const err = new AnalyzerTruncatedError('ollama', 'length', 10);
+    err.servedByFallback = true;
+    const r = classifyAnalysisFailure(err, 'Ollama (qwen3.5:4b)', { phase: 0 });
+    expect(r.userMessage).toContain('Lower STAGE1_CHUNK_CHAR_BUDGET and retry.');
+    expect(r.userMessage).toContain('too large for one cast-detection call');
+    expect(r.userMessage).not.toContain('attribution');
+    expect(r.userMessage).toContain('smaller STAGE1_CHUNK_CHAR_BUDGET');
+    expect(r.userMessage).not.toContain('STAGE2_CHUNK_CHAR_BUDGET');
+  });
+  it('the shared analyzer-truncated remediation names the right budget for each phase', () => {
+    const { remediation, userMessage } = FAILURE_REMEDIATIONS['analyzer-truncated'];
+    expect(userMessage).not.toContain('attribution call'); // shared by both phases
+    expect(remediation).toContain('STAGE1_CHUNK_CHAR_BUDGET');
+    expect(remediation).toContain('STAGE2_CHUNK_CHAR_BUDGET');
+    expect(remediation).toMatch(/STAGE1_CHUNK_CHAR_BUDGET[^.]*(cast|character)/i);
+    expect(remediation).toMatch(/STAGE2_CHUNK_CHAR_BUDGET[^.]*attribution/i);
+  });
+  it('a phase-1 truncation keeps naming STAGE2_CHUNK_CHAR_BUDGET', () => {
+    const r = classifyAnalysisFailure(new AnalyzerTruncatedError('ollama', 'length', 10), 'Ollama (qwen3.5:4b)', { phase: 1 });
+    expect(r.userMessage).toContain('Lower STAGE2_CHUNK_CHAR_BUDGET and retry.');
+    expect(r.userMessage).toContain('too large for one attribution call');
+    expect(r.userMessage).not.toContain('STAGE1_CHUNK_CHAR_BUDGET');
+  });
+  it('#5626 — a truncation by the primary does not mention a fallback target', () => {
+    const r = classifyAnalysisFailure(new AnalyzerTruncatedError('ollama', 'length', 10), 'Ollama (qwen3.5:4b)');
+    expect(r.userMessage).not.toContain('fallback');
+  });
   it('AnalyzerTruncatedError → analyzer-truncated with dynamic message + structured detail', () => {
     const err = new AnalyzerTruncatedError('gemini', 'MAX_TOKENS', 8192, 4096);
     const r = classifyAnalysisFailure(err, 'Gemini (gemma-4-31b-it)');
