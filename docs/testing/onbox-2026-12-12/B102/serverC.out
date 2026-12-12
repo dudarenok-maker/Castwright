@@ -1,0 +1,58 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+[server] serving frontend bundle from C:\Claude\Projects\wt-onbox-2026-12-12\dist (dist/index.html present on disk)
+2026-12-12 19:04:58.838 [server] diagnostic reports on a fatal error are OFF: node was not started with --report-exclude-env --report-exclude-network, so a report could carry the environment and the network interfaces
+2026-12-12 19:04:59.614 [server] listening on http://localhost:8147
+2026-12-12 19:04:59.615 [server] workspace root: C:\Users\<you>\AppData\Local\Temp\claude\s\475792502168\scratchpad\r1212\ws-b102c
+2026-12-12 19:04:59.622 [server] LAN URL: http://192.168.86.55:8147
+2026-12-12 19:04:59.623 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-12 19:04:59.623 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-12 19:04:59.650 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)
+2026-12-12 19:05:34.520 [analysis] request received manuscript="mns_b102large" model="(saved/default)" fresh=true
+2026-12-12 19:05:35.576 [analysis] start manuscript="mns_b102large" engine=local model="qwen3.5:4b-b102ctx"
+2026-12-12 19:05:35.649 [analysis] mns=mns_b102large phase=0 Discarded cached progress — starting from scratch.
+2026-12-12 19:05:35.688 [analysis] mns=mns_b102large phase=0 Manuscript: 103,751 words, 650,932 characters, 9 chapters
+2026-12-12 19:05:35.689 [analysis] mns=mns_b102large phase=0 Estimated total time: ~65m 6s (refined after stage 1)
+2026-12-12 19:05:35.696 [analysis] mns=mns_b102large phase=0 Detecting cast chapter-by-chapter across 9 chapters via Ollama (qwen3.5:4b-b102ctx)…
+2026-12-12 19:05:35.696 [analysis] mns=mns_b102large phase=0 Skipping 8 excluded chapters (front/back-matter you opted out of narrating).
+2026-12-12 19:05:35.697 [analysis] mns=mns_b102large phase=0 Running 1 chapter cast-detection with up to 2 in parallel.
+2026-12-12 19:05:35.699 [analysis] mns=mns_b102large phase=0 Chapter 7/9 cast — Chapter 7 (88,881 chars) via Ollama (qwen3.5:4b-b102ctx)…
+2026-12-12 19:05:35.712 [analysis] mns=mns_b102large phase=0 Chapter 7/9 cast — large chapter, section 1/8 (5,718 chars) to fit the model context…
+2026-12-12 19:05:35.714 [analysis] mns=mns_b102large phase=1 Attributing 9 chapters with Ollama (qwen3.5:4b-b102ctx)…
+2026-12-12 19:05:35.714 [analysis] mns=mns_b102large phase=1 Estimated stage time: ~54m 15s (pre-flight estimate, refined after stage 1)
+2026-12-12 19:05:35.716 [analysis:structure] ch=7 scope=book merged=58
+2026-12-12 19:05:35.716 [analysis] mns=mns_b102large phase=1 Skipping 8 excluded chapters (no audio will be generated).
+2026-12-12 19:05:35.717 [analysis] mns=mns_b102large phase=1 Running 1 chapter with up to 2 in parallel.
+2026-12-12 19:05:54.771 [analysis] mns=mns_b102large phase=0 Chapter 7/9 cast — large chapter, section 2/8 (5,221 chars) to fit the model context…
+2026-12-12 19:06:00.283 [analysis] mns=mns_b102large phase=0 Chapter 7/9 cast — large chapter, section 3/8 (13,390 chars) to fit the model context…
+2026-12-12 19:06:13.034 [analysis] mns=mns_b102large phase=0 Chapter 7/9 cast — large chapter, section 4/8 (1,692 chars) to fit the model context…
+2026-12-12 19:06:17.455 [analysis] mns=mns_b102large phase=0 Chapter 7/9 cast — large chapter, section 5/8 (18,071 chars) to fit the model context…
+2026-12-12 19:06:34.854 [analysis] mns=mns_b102large phase=0 Chapter 7/9 cast — large chapter, section 6/8 (17,559 chars) to fit the model context…
+2026-12-12 19:06:52.882 [analysis] mns=mns_b102large phase=0 Chapter 7/9 cast — large chapter, section 7/8 (11,577 chars) to fit the model context…
+2026-12-12 19:27:01.689 [analysis] mns=mns_b102large phase=0 Chapter 7/9 cast — large chapter, section 8/8 (15,653 chars) to fit the model context…
+2026-12-12 19:27:21.692 [analysis] mns=mns_b102large phase=0 Chapter 7/9 cast done — 27 characters in 21m 46s
+2026-12-12 19:27:21.708 [analysis] mns=mns_b102large phase=0 Cast detection: peaked at 1 concurrent analyzer call (K=2).
+2026-12-12 19:27:21.762 [analysis] mns=mns_b102large phase=0 Dropped 1 fabricated quote on narrator (e.g. "Двадцать гостей, пожалуй, было многовато даже для этого дома…").
+2026-12-12 19:27:21.771 [analysis] mns=mns_b102large phase=0 Dropped 1 fabricated quote on pank (e.g. "- Зря ты настоял на своем, Стасик.").
+2026-12-12 19:27:21.777 [analysis] mns=mns_b102large phase=0 Quote-match tiers: verbatim=87, terminal-punct=0, segments=1.
+2026-12-12 19:27:21.864 [analysis] mns=mns_b102large phase=0 Detected 23 characters: Narrator, Максим, Лена, Завулон, Егор, Дикарь, Светлана, Антон Городецкий, Дикарь, Гесер, Азиат, Девона, Парень с серьгой, Илья, Юля, Семен, Светана (дочка), Тигренок, Гарик, Фарид, Данила, Игнат, Ольга
+2026-12-12 19:27:21.865 [analysis] mns=mns_b102large phase=0 9 chapters identified in 21m 46s
+2026-12-12 19:27:21.866 [analysis] mns=mns_b102large phase=1 Chapter 7/9 — held back 21m 46s to preserve 10-chapter roster lag.
+2026-12-12 19:27:21.868 [analysis] mns=mns_b102large phase=1 Chapter 7/9 — Chapter 7 (88,881 chars, ~14m 53s) via Ollama (qwen3.5:4b-b102ctx)…
+2026-12-12 19:33:40.914 [analysis] mns=mns_b102large phase=1 Chapter 7/9 — attribution coverage check failed (Dialogue collapse — 102/137 spoken lines (74.5%) were attributed to the narrator, above 60%; the cast is being ignored.); re-analysing (attempt 2).
+2026-12-12 19:43:59.855 [analysis:structure] ch=7 aligned=93% confirmed=278 corrected=514 flagged=18 unresolved=498 escalated=16 escalationAccepted=91
+2026-12-12 19:43:59.965 [analysis] mns=mns_b102large phase=1 Chapter 7/9 — attributed in 16 sections.
+2026-12-12 19:43:59.965 [analysis] mns=mns_b102large phase=1 Chapter 7/9 — narrated-speech check: 92/429 spoken lines attributed to the narrator (21.4%); source has 106 dash-opening speech lines.
+2026-12-12 19:44:00.015 [analysis] mns=mns_b102large phase=1 Chapter 7/9 done — 1,396 sentences in 16m 38s
+2026-12-12 19:44:00.015 [analysis] mns=mns_b102large phase=1 Refined pace — 11.2s per 1,000 chars · ~105m 5s remaining over 8 chapters.
+2026-12-12 19:44:00.016 [analysis] mns=mns_b102large phase=1 Attribution: peaked at 1 concurrent analyzer call (K=2).
+2026-12-12 19:44:00.017 [analysis] mns=mns_b102large phase=1 Attributed 1,396 sentences across 9 chapters
+2026-12-12 19:44:00.017 [analysis] mns=mns_b102large phase=1 Narrator: 855 lines
+2026-12-12 19:44:00.018 [analysis] mns=mns_b102large phase=1 Максим: 170 lines
+2026-12-12 19:44:00.018 [analysis] mns=mns_b102large phase=1 Антон Городецкий: 112 lines
+2026-12-12 19:44:00.018 [analysis] mns=mns_b102large phase=1 Светлана: 43 lines
+2026-12-12 19:44:00.019 [analysis] mns=mns_b102large phase=2 No library matches yet (voice library matching is not wired up for this slice).
+2026-12-12 19:44:00.344 [analysis] mns=mns_b102large phase=1 Folded 3 background characters (2 → Unknown male, 1 → Unknown female) — names rolled into aliases.
+2026-12-12 19:44:00.345 [analysis] mns=mns_b102large phase=1 Dropped 1 non-speaking character from the cast (Данила) — no attributed dialogue, narrator covers them.
+2026-12-12 19:44:00.349 [analysis] mns=mns_b102large phase=1 Sentence in ch7 attributed to unknown character "egor" — demoted to narrator.
+2026-12-12 19:44:00.350 [analysis] mns=mns_b102large phase=1 Demoted 1 of 1396 sentences to narrator (orphan ids: egor=1).
+2026-12-12 19:44:00.539 [analysis] main run drained manuscript=mns_b102large

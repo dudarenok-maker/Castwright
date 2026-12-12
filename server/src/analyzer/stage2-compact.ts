@@ -51,25 +51,35 @@ const TAG_RUN_RE = new RegExp(`${TAG}\\s*`, 'gi');
 const TRAILING_TAG_RE = new RegExp(`${TAG}\\s*$`, 'i');
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
-const WORD_TOKEN_RE = /[\p{L}\p{N}]+(?:[’'][\p{L}\p{N}]+)*/gu;
+/** Global: iterate it with `matchAll` or a copy, never `.test`/`.exec` on it. */
+export const WORD_TOKEN_RE = /[\p{L}\p{N}]+(?:[’'][\p{L}\p{N}]+)*/gu;
 
-const cutTags = (text: string) => text.replace(TAG_RUN_RE, '');
+export const cutTags = (text: string) => text.replace(TAG_RUN_RE, '');
 
-/** The body as anchors are matched against it: tag runs cut out, then the
-    aligner's normaliser, with both offset maps composed back to raw offsets. */
-function buildHaystack(body: string, skipTags: boolean) {
+/** `body` with its tag runs cut out; `kept[i]` is the raw offset of character
+    `i` of the cut text. */
+export function cutTagsWithMap(body: string): { text: string; kept: number[] } {
   const kept: number[] = [];
-  let stripped = '';
+  let text = '';
   let from = 0;
   const keep = (to: number) => {
     for (let i = from; i < to; i++) kept.push(i);
-    stripped += body.slice(from, to);
+    text += body.slice(from, to);
   };
-  for (const tag of skipTags ? body.matchAll(TAG_RUN_RE) : []) {
+  for (const tag of body.matchAll(TAG_RUN_RE)) {
     keep(tag.index);
     from = tag.index + tag[0].length;
   }
   keep(body.length);
+  return { text, kept };
+}
+
+/** The body as anchors are matched against it: tag runs cut out, then the
+    aligner's normaliser, with both offset maps composed back to raw offsets. */
+function buildHaystack(body: string, skipTags: boolean) {
+  const { text: stripped, kept } = skipTags
+    ? cutTagsWithMap(body)
+    : { text: body, kept: Array.from({ length: body.length }, (_, i) => i) };
   const map = buildNormalizedMap(stripped);
   return {
     text: map.text,

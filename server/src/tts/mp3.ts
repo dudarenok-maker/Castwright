@@ -46,7 +46,7 @@ import {
 
 /** Supported output container/codec.
  *  - `'mp3'` — MPEG-2 Layer III via libmp3lame (LAME VBR V2 default).
- *  - `'aac-m4a'` — AAC-LC in an M4A (mp4 audio, fragmented, via the `mp4`
+ *  - `'aac-m4a'` — AAC-LC in an M4A (mp4 audio, via the `mp4`
  *    muxer — not `ipod`) container, encoded to a seekable temp file (#5593).
  *    Uses libfdk_aac when ffmpeg was built with it; otherwise the native
  *    `aac` encoder. Target ≈ 128 kbps.
@@ -191,9 +191,9 @@ function buildMp3FfmpegArgs(opts: FfmpegBuildOpts): string[] {
  *  encoder at constant 128 kbps.
  *
  *  Writes to `opts.outputPath` (a seekable temp file): the fragmented MP4
- *  that ffmpeg writes to a non-seekable stdout is damaged for a chapter of
- *  about three minutes and more (#5593). Falls back to `pipe:1` when no path
- *  is supplied. Container is `.m4a` (mp4 audio) via the `mp4` muxer. */
+ *  that ffmpeg piped to a non-seekable stdout was damaged for a chapter of
+ *  about three minutes and more (#5593). The output is now a normal MP4
+ *  (#5666), which needs a seekable path, so a path is required. Container is `.m4a` (mp4 audio) via the `mp4` muxer. */
 function buildAacFfmpegArgs(opts: FfmpegBuildOpts): string[] {
   const useFdk = hasLibFdkAac();
   return [
@@ -213,14 +213,16 @@ function buildAacFfmpegArgs(opts: FfmpegBuildOpts): string[] {
     '-ar',
     String(opts.sampleRate),
     ...(useFdk ? ['-c:a', 'libfdk_aac', '-vbr', '4'] : ['-c:a', 'aac', '-b:a', '128k']),
-    /* Fragmented mp4: `empty_moov`
-       skips the seek-back-and-write-moov dance; `frag_keyframe` starts a
-       new fragment at every keyframe (audio-only streams have every
-       frame as a keyframe, so this approximates per-frame fragments).
-       `+faststart` is a no-op on fragmented MP4 but kept defensively in
-       case ffmpeg falls back to a non-fragmented path. */
+    /* Normal (non-fragmented) MP4 (#5666): ffmpeg then writes an `elst`
+       edit list for the 1024-sample AAC priming frame, so decoders skip it
+       (a fragmented MP4 has no edit list, which left every chapter 42.67 ms
+       late). `+faststart` puts `moov` first so a pipe decode
+       (`decodeAudioToPcm`) and a progressive player still work. The output
+       must be seekable, so `outputPath` is required in practice
+       (`encodePcmToAudio` always supplies it for AAC); the `pipe:1` fallback
+       below cannot work for a non-fragmented MP4. */
     '-movflags',
-    '+empty_moov+frag_keyframe+faststart',
+    '+faststart',
     '-f',
     'mp4',
     opts.outputPath ?? 'pipe:1',
@@ -691,8 +693,8 @@ function trimStartPad(pcm: Buffer, head: Buffer, outRate: number): Buffer {
 
     Mirrors `encodePcmToAudio`'s subprocess handling (friendly spawn-failure
     hint, EPIPE-safe stdin, reject on non-zero exit). We feed the whole encoded
-    file on stdin; mp3/ogg and fragmented-mp4 (our AAC output) all probe fine
-    from a pipe for decode. */
+    file on stdin; mp3/ogg and a normal mp4 with `+faststart` (our AAC output,
+    `moov` first) all probe fine from a pipe for decode. */
 export async function decodeAudioToPcm(input: Buffer, sampleRate: number): Promise<Buffer> {
   const args = [
     '-loglevel',

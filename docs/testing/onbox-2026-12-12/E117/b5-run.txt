@@ -1,0 +1,58 @@
+
+node: v24.15.0
+installed pointer: 1.16.0
+ports 8150/9070 listening: 0
+pre: install logs: node-reports,server.err.log,server.log,tts.err.log,tts.log; release logs exists: False; node-refused in install logs: False
+=== S1: npm run start:prod in releases\v1.16.0, no APP_LOG_DIR
+EXIT=1
+
+> castwright@1.16.0 start:prod
+> node scripts/start-app-prod.mjs
+
+Castwright can't start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.
+
+release\logs exists: True; install\logs\node-refused.log exists: False
+release\logs\node-refused.log:
+2026-12-12T05:22:56.517Z Castwright can't start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.
+
+=== S2: same, APP_LOG_DIR=<install>\logs APP_RUN_DIR=<install>\.run (what launch.mjs sets)
+EXIT=1
+
+> castwright@1.16.0 start:prod
+> node scripts/start-app-prod.mjs
+
+Castwright can't start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.
+
+install\logs\node-refused.log: True
+2026-12-12T05:22:58.509Z Castwright can't start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.
+
+=== (removed releases\v1.16.0\logs created by S1)
+=== S3: install\logs moved to logs.bak; APP_LOG_DIR=<install>\logs, by-hand start:prod
+logs exists before: False
+EXIT=1
+
+> castwright@1.16.0 start:prod
+> node scripts/start-app-prod.mjs
+
+Castwright can't start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.
+
+logs exists after: True; contents: node-refused.log
+2026-12-12T05:23:20.508Z Castwright can't start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.
+
+=== S4b: install's own launcher 'node <install>\launch.mjs', logs absent, no APP_* in env
+EXIT=1
+[launch] starting release v1.16.0 from C:\Users\<user>\AppData\Local\Temp\claude\s\475792502168\scratchpad\r1212\install\releases\v1.16.0
+Castwright can't start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.
+
+logs exists after: True; contents: node-refused.log
+2026-12-12T05:23:22.101Z Castwright can't start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.
+
+restored: logs=True logs.bak=False; contents: node-reports,node-refused.log,server.err.log,server.log,tts.err.log,tts.log
+=== S4a: launcher with logs present
+EXIT=1
+[launch] starting release v1.16.0 from C:\Users\<user>\AppData\Local\Temp\claude\s\475792502168\scratchpad\r1212\install\releases\v1.16.0
+Castwright can't start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.
+
+contents: node-reports,node-refused.log,server.err.log,server.log,tts.err.log,tts.log; 
+2026-12-12T05:23:22.661Z Castwright can't start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.
+

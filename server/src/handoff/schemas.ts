@@ -221,6 +221,44 @@ export const stage2CompactSchema = z
   })
   .strict();
 
+/* #2366 (plan 298) — the "numbered units" stage-2 reply: one positional tuple
+   `[first word, speaker, extras?]` per server-built unit. No `.min()` on the
+   strings or on `u`: the rebuild checks both on every engine. */
+const stage2UnitsSplitSchema = z
+  .object({
+    start: z.string(),
+    who: z.string(),
+    e: z.enum(EMOTIONS).optional(),
+    c: z.number().min(0).max(1).optional(),
+  })
+  .strict();
+const stage2UnitsExtrasSchema = z
+  .object({
+    e: z.enum(EMOTIONS).optional(),
+    c: z.number().min(0).max(1).optional(),
+    split: stage2UnitsSplitSchema.optional(),
+  })
+  .strict();
+export const stage2UnitsSchema = z
+  .object({
+    u: z.array(z.tuple([z.string(), z.string(), stage2UnitsExtrasSchema.optional()])),
+  })
+  .strict();
+
+/* What the engines are sent as grammar. Not the tuple: its draft-07 form is
+   array-form `items`, which the Gemini adapter cannot carry. Positions are
+   validated by `stage2UnitsSchema` above. */
+export const stage2UnitsGrammarSchema = z
+  .object({
+    u: z.array(
+      z
+        .array(z.union([z.string(), stage2UnitsExtrasSchema]))
+        .min(2)
+        .max(3),
+    ),
+  })
+  .strict();
+
 /* fs-33 — the emotion-only backfill pass. The analyzer reads a chapter's
    already-attributed sentences and returns ONLY {sentenceId, emotion} for the
    sentences it assigns a delivery emotion. Strict: no `characterId`/`text` —
@@ -252,6 +290,7 @@ export type Stage1ChapterOutput = z.infer<typeof stage1ChapterSchema>;
 export type Stage2Output = z.infer<typeof stage2Schema>;
 export type Stage2ChapterOutput = z.infer<typeof stage2ChapterSchema>;
 export type Stage2CompactOutput = z.infer<typeof stage2CompactSchema>;
+export type Stage2UnitsOutput = z.infer<typeof stage2UnitsSchema>;
 export type CharacterOutput = z.infer<typeof characterSchema>;
 export type SentenceOutput = z.infer<typeof sentenceSchema>;
 export type EmotionAnnotationOutput = z.infer<typeof emotionAnnotationSchema>;

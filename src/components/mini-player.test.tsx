@@ -1286,3 +1286,12 @@ describe('MiniPlayer — chapter-title band (fs-10)', () => {
     expect(screen.queryByRole('button', { name: /chapter title/i })).toBeNull();
   });
 });
+
+describe('MiniPlayer — close button', () => {
+  it('has an accessible name', () => {
+    const onClose = vi.fn();
+    renderMiniPlayer({ id: 1, title: 'Ch', duration: '0:30' }, { onClose });
+    fireEvent.click(screen.getByRole('button', { name: 'Close player' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

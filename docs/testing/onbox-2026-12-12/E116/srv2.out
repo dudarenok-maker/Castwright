@@ -1,0 +1,10 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+[server] serving frontend bundle from C:\Claude\Projects\wt-onbox-2026-12-12\dist (dist/index.html present on disk)
+2026-12-12 15:18:20.684 [server] diagnostic reports on a fatal error are OFF: node was not started with --report-exclude-env --report-exclude-network, so a report could carry the environment and the network interfaces
+2026-12-12 15:18:21.507 [duplicate-bookid] gave 1 book(s) a fresh id on startup (see the lines above).
+2026-12-12 15:18:21.518 [server] listening on http://localhost:8142
+2026-12-12 15:18:21.519 [server] workspace root: C:\Users\<you>\AppData\Local\Temp\claude\s\475792502168\scratchpad\r1212\ws-e116
+2026-12-12 15:18:21.527 [server] LAN URL: http://192.168.86.55:8142
+2026-12-12 15:18:21.527 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-12 15:18:21.528 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-12 15:18:21.546 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)

@@ -514,6 +514,7 @@ export const STEPS = [
          test:scripts, this just adds a redundant, safe extra invalidation. */
       globs: [
         'server/src/**',
+        'server/scripts/**',
         '*.{mjs,ts}',
         'scripts/**/*.{mjs,cjs,js}',
         'server/tts-sidecar/scripts/**/*.mjs',
