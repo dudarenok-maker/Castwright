@@ -65,6 +65,14 @@ test('computeScopes routes server/src/workspace/analyzer-endpoints.ts to the fro
   assert.equal(scopes.step_test, true);
 });
 
+// #2366 pass-3: server/scripts/** holds the CLIs and guards server tests spawn or scan
+// (stage2-units-aggregate.cli.test.ts, spawn-windows-hide.test.ts, ...); a diff
+// confined there used to run only lint and skip every test that covers it.
+test('computeScopes routes a server/scripts diff to the server test step', () => {
+  const scopes = computeScopes(['server/scripts/stage2-units-aggregate.ts'], { eventName: 'pull_request' });
+  assert.equal(scopes.step_test_server, true);
+});
+
 // Defect D.
 test('computeScopes routes a workflow diff to test:hooks', () => {
   const scopes = computeScopes(['.github/workflows/verify.yml'], { eventName: 'pull_request' });

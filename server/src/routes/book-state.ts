@@ -156,7 +156,7 @@ import { loadCastIdHistory, type CastIdHistory } from '../store/cast-id-history.
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { isSupportedLanguage, supportedLanguages } from '../tts/language-registry.js';
 import { normaliseBookLanguage } from '../tts/language.js';
-import { parseManuscript } from '../parsers/index.js';
+import { parseManuscript, UnsupportedFormatError, UnusableMediaError } from '../parsers/index.js';
 import {
   CHAPTER_TITLE_PARSER_VERSION,
   MANUSCRIPT_EXTRACTOR_VERSION,
@@ -2354,6 +2354,12 @@ bookStateRouter.post(
       if (outcome === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
       res.status(outcome.status).json(outcome.body);
     } catch (e) {
+      /* #5617 — same 415 mapping as /api/import and /api/manuscripts: a file we
+         recognise but can't use (unsupported type, DRM, damaged MOBI, unusable
+         EPUB) is the user's file, not a server fault. */
+      if (e instanceof UnsupportedFormatError || e instanceof UnusableMediaError) {
+        return res.status(415).json({ error: e.message });
+      }
       console.error('[book-state] replace-manuscript failed', e);
       /* #2260 FINAL ROUND (B2) — replace-manuscript reaches the same
          `withCastLock` cast.json read+delete arm through the shared
