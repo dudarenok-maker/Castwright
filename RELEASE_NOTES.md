@@ -19,6 +19,7 @@
 - **Deleting a voice from your library no longer stops with a retry message over a book with no characters, just because a book was renamed at the same moment.**
 - **A wrong phone clock no longer stops your listening time from syncing.** If your phone once guessed a date far in the past, the days around it never reached your desktop; now only a day that could never be valid (before 2020, or more than 24 hours) is left out. A day the desktop merely refuses for now, such as one its own clock thinks is in the future, stays queued and is sent again on the next sync.
 - **A malformed book no longer stalls the import.** A book file with a long run of broken, unclosed tags in its text could make the import crawl for seconds while it marked emphasis and stripped tags; that now takes a few milliseconds, and the text comes out exactly as before.
+- **A used-up daily Gemini quota now ends the analysis instead of leaving it waiting.** When the model's free daily limit ran out partway through a book, the chapters still waiting never failed and the analysis sat there for hours. They now fail at once with the reset time, and you can re-run them after the quota resets or switch model.
 
 **Upgrading**
 
