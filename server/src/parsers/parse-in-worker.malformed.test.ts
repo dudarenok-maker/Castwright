@@ -20,7 +20,7 @@ import { parseManuscript } from './index.js';
      empty href   -> parses, 1 chapter
      broken OPF   -> CRASH (uncatchable epub2 throw in-process) -> worker: 415
      missing NCX  -> parses, 1 chapter
-     truncated    -> plain Error from yauzl (500 today; not reclassified) */
+     truncated    -> UnusableEpubError (415; was a plain yauzl Error / 500 until #5728) */
 const CRASH_SENTENCE = 'This EPUB could not be read: the file appears to be malformed.';
 const SAMPLE = resolve(dirname(fileURLToPath(import.meta.url)), '__fixtures__', 'sample.epub');
 
@@ -34,7 +34,7 @@ const SHAPES: Shape[] = [
   { name: 'empty-href', build: buildEmptyHrefEpub, outcome: 'ok', status: 200 },
   { name: 'broken-opf', build: buildBrokenOpfEpub, outcome: 'crash', status: 415 },
   { name: 'missing-ncx', build: buildMissingNcxTargetEpub, outcome: 'ok', status: 200 },
-  { name: 'truncated', build: buildTruncatedEpub, outcome: 'error', status: 500 },
+  { name: 'truncated', build: buildTruncatedEpub, outcome: 'error', status: 415 },
 ];
 
 describe('parseManuscript: malformed EPUBs match in-process outcomes', () => {
