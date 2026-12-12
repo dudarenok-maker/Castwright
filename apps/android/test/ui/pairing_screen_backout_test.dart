@@ -273,6 +273,54 @@ void main() {
     expect(find.byType(PairingScreen), findsNothing);
   });
 
+  // A stalled request must not strand the user on "Pairing…": each step is bounded, and the
+  // timeout surfaces through the ordinary failure path, which re-enables back.
+  testWidgets('(m) a fetchCa that never answers times out: error shown, back works again',
+      (tester) async {
+    final store = FakeStore();
+    final service = PairingService(
+      fetchCa: (url) => Completer<String>().future,
+      verifyTag: (pem, tag) => true,
+      redeem: (url, code, caPem) => throw StateError('unreachable'),
+    );
+    await open(tester, service, store);
+    await _fillAndPair(tester);
+
+    await tester.pageBack();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(PairingScreen), findsOneWidget); // still blocked inside the bound
+    expect(find.byKey(const Key('pair-error')), findsNothing);
+
+    await tester.pump(const Duration(seconds: 11));
+    await tester.pump();
+    expect(find.byKey(const Key('pair-error')), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(PairingScreen), findsNothing);
+  });
+
+  testWidgets('(n) a redeem that never answers times out: error shown, back works again',
+      (tester) async {
+    final store = FakeStore();
+    final service = PairingService(
+      fetchCa: (url) async => 'pem',
+      verifyTag: (pem, tag) => true,
+      redeem: (url, code, caPem) => Completer<RedeemResult>().future,
+    );
+    await open(tester, service, store);
+    await _fillAndPair(tester);
+
+    await tester.pump(const Duration(seconds: 11));
+    await tester.pump();
+    expect(find.byKey(const Key('pair-error')), findsOneWidget);
+    expect(store.saved, isNull);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(PairingScreen), findsNothing);
+  });
+
   testWidgets('(i) a save that fails after the persist window opened re-enables back',
       (tester) async {
     final store = FakeStore()..saveGate = Completer<void>();

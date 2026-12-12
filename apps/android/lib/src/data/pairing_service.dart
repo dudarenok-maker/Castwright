@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -41,8 +42,12 @@ typedef CodeRedeemer = Future<RedeemResult> Function(String baseUrl, String code
 /// 2. verify its 80-bit fingerprint tag == the QR's `fpTag` (else refuse),
 /// 3. redeem the code over a CA-pinned client to mint a per-device token.
 class PairingService {
-  PairingService({CaFetcher? fetchCa, TagVerifier? verifyTag, CodeRedeemer? redeem})
-      : _fetchCa = fetchCa ?? _defaultFetchCa,
+  PairingService({
+    CaFetcher? fetchCa,
+    TagVerifier? verifyTag,
+    CodeRedeemer? redeem,
+    this.stepTimeout = const Duration(seconds: 10),
+  })  : _fetchCa = fetchCa ?? _defaultFetchCa,
         _verifyTag = verifyTag ?? fingerprintTagMatches,
         _redeem = redeem ?? _defaultRedeem;
 
@@ -50,10 +55,16 @@ class PairingService {
   final TagVerifier _verifyTag;
   final CodeRedeemer _redeem;
 
+  /// Upper bound on each network step (fetch the CA, redeem the code). The pairing screen blocks
+  /// back while `pair` is pending (#5616), so a stalled request must end in a [PairingException],
+  /// not hang. Longer than the API client's 4 s request bound: the first contact also does a
+  /// TLS handshake, and a slow Wi-Fi retry is better than a false failure.
+  final Duration stepTimeout;
+
   Future<Connection> pair(PairingQr qr, {required String label}) async {
     String caPem;
     try {
-      caPem = await _fetchCa(qr.baseUrl);
+      caPem = await _fetchCa(qr.baseUrl).timeout(stepTimeout);
     } catch (e) {
       throw PairingException(PairingErrorKind.unreachable,
           'Could not reach the server to fetch its certificate ($e).');
@@ -64,7 +75,7 @@ class PairingService {
     }
     RedeemResult r;
     try {
-      r = await _redeem(qr.baseUrl, qr.code, caPem);
+      r = await _redeem(qr.baseUrl, qr.code, caPem).timeout(stepTimeout);
     } on RedeemRejected {
       throw const PairingException(PairingErrorKind.tokenRejected,
           'The server rejected the pairing code. Re-scan a fresh code.');
@@ -77,8 +88,14 @@ class PairingService {
   }
 }
 
+/// Fast-fail connect bound, matching the API client's, so an unreachable host fails in seconds
+/// rather than at the OS connect timeout.
+const Duration _connectTimeout = Duration(seconds: 2);
+
 Future<String> _defaultFetchCa(String baseUrl) async {
-  final client = HttpClient()..badCertificateCallback = (_, _, _) => true;
+  final client = HttpClient()
+    ..connectionTimeout = _connectTimeout
+    ..badCertificateCallback = (_, _, _) => true;
   try {
     final req = await client.getUrl(Uri.parse('$baseUrl/cert/root.crt'));
     final res = await req.close();
@@ -91,7 +108,7 @@ Future<String> _defaultFetchCa(String baseUrl) async {
 Future<RedeemResult> _defaultRedeem(String baseUrl, String code, String caPem) async {
   final ctx = SecurityContext(withTrustedRoots: false)
     ..setTrustedCertificatesBytes(utf8.encode(caPem));
-  final client = HttpClient(context: ctx);
+  final client = HttpClient(context: ctx)..connectionTimeout = _connectTimeout;
   try {
     final req = await client.postUrl(Uri.parse('$baseUrl/api/pair/redeem'));
     req.headers.contentType = ContentType.json;
