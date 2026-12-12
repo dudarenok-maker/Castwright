@@ -4,7 +4,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const bookState: { stamp?: number } = {};
+const bookState: { stamp?: number; file: string } = { file: 'manuscript.epub' };
 vi.mock('../workspace/scan.js', () => ({
   findBookByManuscriptId: vi.fn(async () => ({
     bookDir: process.env.TEST_BOOK_DIR,
@@ -12,7 +12,7 @@ vi.mock('../workspace/scan.js', () => ({
       bookId: 'b1',
       manuscriptId: 'm_extractor_pin',
       title: 'T',
-      manuscriptFile: 'manuscript.epub',
+      manuscriptFile: bookState.file,
       createdAt: '2026-01-01T00:00:00.000Z',
       chapters: [{ id: 1, title: 'One' }],
       ...(bookState.stamp !== undefined ? { manuscriptExtractorVersion: bookState.stamp } : {}),
@@ -27,6 +27,7 @@ import { getOrHydrateManuscript, removeManuscript } from './manuscripts.js';
 import { parseEpub } from '../parsers/epub.js';
 import { extractorVersionOf } from '../parsers/version.js';
 import { buildEpub } from '../test-utils/empty-href-epub.js';
+import { buildTocMobi, TOC_MOBI_TITLES_LEGACY, TOC_MOBI_TITLES_V4 } from '../test-utils/toc-mobi.js';
 
 const CHAPTER =
   '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>' +
@@ -41,8 +42,22 @@ let chapterHtml = CHAPTER;
 beforeEach(() => {
   removeManuscript('m_extractor_pin');
   delete bookState.stamp;
+  bookState.file = 'manuscript.epub';
   chapterHtml = CHAPTER;
 });
+
+async function hydrateMobi() {
+  const dir = mkdtempSync(join(tmpdir(), 'extractor-pin-mobi-'));
+  process.env.TEST_BOOK_DIR = dir;
+  bookState.file = 'manuscript.mobi';
+  try {
+    writeFileSync(join(dir, 'manuscript.mobi'), buildTocMobi());
+    return await getOrHydrateManuscript('m_extractor_pin');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    delete process.env.TEST_BOOK_DIR;
+  }
+}
 
 async function hydrate() {
   const dir = mkdtempSync(join(tmpdir(), 'extractor-pin-'));
@@ -101,5 +116,24 @@ describe('hydrateFromDisk — extractor pin', () => {
     expect(extractorVersionOf({})).toBe(1);
     expect(extractorVersionOf({ manuscriptExtractorVersion: 2 })).toBe(2);
     expect(extractorVersionOf({ manuscriptExtractorVersion: 1 })).toBe(1);
+  });
+});
+
+describe('hydrateFromDisk - MOBI titles (#5734)', () => {
+  it('H1: a book stamped 3 re-reads with its synthesized titles', async () => {
+    bookState.stamp = 3;
+    const record = await hydrateMobi();
+    expect(record!.chapterHints.map((h) => h.title)).toEqual(TOC_MOBI_TITLES_LEGACY);
+  });
+
+  it('H2: an unstamped book re-reads with its synthesized titles', async () => {
+    const record = await hydrateMobi();
+    expect(record!.chapterHints.map((h) => h.title)).toEqual(TOC_MOBI_TITLES_LEGACY);
+  });
+
+  it('H3: a book stamped 4 re-reads with the TOC titles', async () => {
+    bookState.stamp = 4;
+    const record = await hydrateMobi();
+    expect(record!.chapterHints.map((h) => h.title)).toEqual(TOC_MOBI_TITLES_V4);
   });
 });
