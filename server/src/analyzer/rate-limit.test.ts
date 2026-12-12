@@ -9,6 +9,7 @@ import {
   DailyQuotaExhaustedError,
   RequestExceedsTpmError,
   computeTpmWait,
+  nextPacificMidnight,
   resolveLimits,
 } from './rate-limit.js';
 import { _resetUserSettingsCache, _setUserSettingsCacheForTest } from '../workspace/user-settings.js';
@@ -135,12 +136,12 @@ describe('GeminiRateLimiter', () => {
     await expect(limiter.acquire('fake-model', 1_000)).rejects.toBeInstanceOf(
       DailyQuotaExhaustedError,
     );
-    /* Reset boundary is next UTC midnight. */
+    /* Reset boundary is next Pacific midnight (PDT in May: 07:00Z). */
     try {
       await limiter.acquire('fake-model', 1_000);
     } catch (err) {
       if (err instanceof DailyQuotaExhaustedError) {
-        expect(err.resetAt.toISOString()).toBe('2026-05-17T00:00:00.000Z');
+        expect(err.resetAt.toISOString()).toBe('2026-05-17T07:00:00.000Z');
         expect(err.model).toBe('fake-model');
       } else {
         throw err;
@@ -182,6 +183,39 @@ describe('GeminiRateLimiter', () => {
     expect(waitMs).toBeGreaterThanOrEqual(5_000);
     await vi.advanceTimersByTimeAsync(waitMs + 1);
     await pending;
+  });
+
+  describe('nextPacificMidnight', () => {
+    it.each([
+      ['PST, between UTC and Pacific midnight', '2026-12-12T20:00:00.000Z', '2026-12-13T08:00:00.000Z'],
+      ['PST, just after UTC midnight', '2026-12-13T01:00:00.000Z', '2026-12-13T08:00:00.000Z'],
+      ['PST, exactly at the reset', '2026-12-13T08:00:00.000Z', '2026-12-14T08:00:00.000Z'],
+      ['PDT, between UTC and Pacific midnight', '2026-06-12T20:00:00.000Z', '2026-06-13T07:00:00.000Z'],
+      ['PDT, just after UTC midnight', '2026-06-13T01:00:00.000Z', '2026-06-13T07:00:00.000Z'],
+      ['spring-forward day (23 h long)', '2026-03-08T12:00:00.000Z', '2026-03-09T07:00:00.000Z'],
+      ['fall-back day (25 h long)', '2026-11-01T12:00:00.000Z', '2026-11-02T08:00:00.000Z'],
+    ])('%s', (_label, now, reset) => {
+      expect(nextPacificMidnight(new Date(now).getTime()).toISOString()).toBe(reset);
+    });
+  });
+
+  it('resets the local RPD count at Pacific midnight, not UTC midnight', async () => {
+    process.env.GEMINI_RPM_FAKE_MODEL = '500';
+    process.env.GEMINI_TPM_FAKE_MODEL = '10000000';
+    process.env.GEMINI_RPD_FAKE_MODEL = '1';
+    try {
+      vi.setSystemTime(new Date('2026-12-12T20:00:00.000Z'));
+      await limiter.acquire('fake-model', 1_000);
+      /* 01:00Z next day: UTC day flipped, Pacific day has not. */
+      vi.setSystemTime(new Date('2026-12-13T01:00:00.000Z'));
+      await expect(limiter.acquire('fake-model', 1_000)).rejects.toBeInstanceOf(DailyQuotaExhaustedError);
+      vi.setSystemTime(new Date('2026-12-13T08:00:00.000Z'));
+      await expect(limiter.acquire('fake-model', 1_000)).resolves.toBeUndefined();
+    } finally {
+      delete process.env.GEMINI_RPM_FAKE_MODEL;
+      delete process.env.GEMINI_TPM_FAKE_MODEL;
+      delete process.env.GEMINI_RPD_FAKE_MODEL;
+    }
   });
 
   describe('recordDailyExhaustion (#5530)', () => {

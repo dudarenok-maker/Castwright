@@ -20,7 +20,7 @@ import { readApiErrorDetails } from '../api-error-envelope.js';
 import {
   DailyQuotaExhaustedError,
   type GeminiRateLimiter,
-  nextUtcMidnight,
+  nextPacificMidnight,
 } from '../rate-limit.js';
 
 /* Inter-attempt backoffs for the retry loop. Exported so tests can shrink
@@ -213,7 +213,7 @@ export async function withTransportRetry<T>(
       }
 
       if (disposition === 'daily-quota') {
-        const resetAt = nextUtcMidnight();
+        const resetAt = nextPacificMidnight();
         limiter.recordDailyExhaustion(model, resetAt);
         throw new DailyQuotaExhaustedError(model, resetAt);
       }

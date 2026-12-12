@@ -2,7 +2,7 @@
    primary AND retry — through a triple-dimension bucket: RPM (sliding
    60-s window of request timestamps), TPM (sliding 60-s window of
    {timestamp, tokens} entries — input tokens per minute, since Google's
-   TPM doesn't count output), and RPD (daily counter that resets at UTC
+   TPM doesn't count output), and RPD (daily counter that resets at Pacific
    midnight, Gemini's reset boundary).
 
    The shape exists because retries that bypass the limiter were the
@@ -179,7 +179,7 @@ interface ModelState {
   rpmWindow: number[]; // sliding 60-s window of acquire timestamps
   tpmWindow: TpmEntry[]; // sliding 60-s window of {ts, tokens}
   rpdCount: number; // requests so far this UTC day
-  rpdDayKey: string; // 'YYYY-MM-DD' (UTC) — flip resets rpdCount
+  rpdDayKey: string; // 'YYYY-MM-DD' (Pacific) — flip resets rpdCount
   /** Hard floor on the next acquire's timestamp, set by recordRejection.
       0 means no override; otherwise acquire waits until Date.now() >=
       this value before checking RPM/TPM. Aligns our view with Google's
@@ -192,14 +192,50 @@ interface ModelState {
   dailyExhaustedUntil: number;
 }
 
-function utcDayKey(now = Date.now()): string {
-  return new Date(now).toISOString().slice(0, 10); // 'YYYY-MM-DD'
+/* Gemini's per-day quota (RPD) resets at midnight Pacific time
+   (ai.google.dev/gemini-api/docs/rate-limits), not UTC. DST-aware: the
+   offset is derived from Intl, never hard-coded. */
+const PACIFIC_TZ = 'America/Los_Angeles';
+const pacificParts = new Intl.DateTimeFormat('en-US', {
+  timeZone: PACIFIC_TZ,
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+/** Pacific wall-clock fields of an instant. */
+function pacificWall(ms: number): { y: number; mo: number; d: number; h: number; mi: number; s: number } {
+  const p: Record<string, number> = {};
+  for (const part of pacificParts.formatToParts(new Date(ms))) {
+    if (part.type !== 'literal') p[part.type] = Number(part.value);
+  }
+  return { y: p.year, mo: p.month, d: p.day, h: p.hour, mi: p.minute, s: p.second };
 }
 
-export function nextUtcMidnight(now = Date.now()): Date {
-  const d = new Date(now);
-  d.setUTCHours(24, 0, 0, 0);
-  return d;
+function pacificDayKey(now = Date.now()): string {
+  const w = pacificWall(now);
+  return `${w.y}-${String(w.mo).padStart(2, '0')}-${String(w.d).padStart(2, '0')}`; // 'YYYY-MM-DD'
+}
+
+/** The next instant strictly after `now` at which the Pacific calendar day
+    flips (the Gemini daily-quota reset). */
+export function nextPacificMidnight(now = Date.now()): Date {
+  const w = pacificWall(now);
+  const targetDay = Date.UTC(w.y, w.mo - 1, w.d + 1);
+  /* Pacific is UTC-8 (PST) or UTC-7 (PDT); midnight never falls in a DST gap,
+     so exactly one candidate reads 00:00 on the target day. */
+  for (const offsetH of [8, 7]) {
+    const cand = targetDay + offsetH * 3_600_000;
+    const c = pacificWall(cand);
+    if (c.h === 0 && c.mi === 0 && c.s === 0 && Date.UTC(c.y, c.mo - 1, c.d) === targetDay) {
+      return new Date(cand);
+    }
+  }
+  return new Date(targetDay + 8 * 3_600_000); // unreachable: PST fallback
 }
 
 type ThrottleReason = 'rpm' | 'tpm' | 'rpd' | 'retry-after';
@@ -219,13 +255,13 @@ export class GeminiRateLimiter {
         rpmWindow: [],
         tpmWindow: [],
         rpdCount: 0,
-        rpdDayKey: utcDayKey(),
+        rpdDayKey: pacificDayKey(),
         blockUntil: 0,
         dailyExhaustedUntil: 0,
       };
       this.state.set(model, s);
     } else {
-      const today = utcDayKey();
+      const today = pacificDayKey();
       if (s.rpdDayKey !== today) {
         s.rpdCount = 0;
         s.rpdDayKey = today;
@@ -284,7 +320,7 @@ export class GeminiRateLimiter {
       if (s.dailyExhaustedUntil !== 0) s.dailyExhaustedUntil = 0;
 
       if (s.rpdCount >= limits.rpd) {
-        throw new DailyQuotaExhaustedError(model, nextUtcMidnight(now));
+        throw new DailyQuotaExhaustedError(model, nextPacificMidnight(now));
       }
 
       /* recordRejection-imposed hard floor: a 429 from Google with a

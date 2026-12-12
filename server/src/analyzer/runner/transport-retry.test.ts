@@ -72,6 +72,28 @@ describe('withTransportRetry (extracted from GeminiAnalyzer.generateWithLimiter)
     expect(limiter.recordRejection).not.toHaveBeenCalled();
   });
 
+  /* Gemini's daily quota resets at midnight Pacific, not UTC: a marker set to
+     UTC midnight expires hours before the quota is back, so a re-run in that
+     gap re-hits Google and re-marks the model for another day. */
+  it.each([
+    ['PST', '2026-12-12T20:00:00.000Z', '2026-12-13T08:00:00.000Z'],
+    ['PDT', '2026-06-12T20:00:00.000Z', '2026-06-13T07:00:00.000Z'],
+  ])('daily-quota records the next Pacific midnight (%s), not UTC midnight', async (_label, now, reset) => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(now));
+      const limiter = fakeLimiter();
+      const err = await withTransportRetry(vi.fn().mockRejectedValue(tagged('daily-quota')), opts(limiter)).catch(
+        (e) => e,
+      );
+      expect((err as DailyQuotaExhaustedError).resetAt.toISOString()).toBe(reset);
+      const [, resetAt] = limiter.recordDailyExhaustion.mock.calls[0] as unknown as [string, Date];
+      expect(resetAt.toISOString()).toBe(reset);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['abort', 'no-retry'] as const)('%s rethrows immediately', async (d) => {
     const err = tagged(d);
     const attempt = vi.fn().mockRejectedValue(err);
