@@ -765,7 +765,8 @@ Describe 'Resolve-AppPorts / Get-Configured*Port match the real server and Vite 
         $r.ApiProxyHttps | Should -BeTrue
         $r.ApiProxy | Should -Be 8443
         $r.ApiProxyHttpsSource | Should -Be (Join-Path $script:portDir '.env.local')
-        Remove-Item (Join-Path $script:portDir '.env.local')
+        # -Force: pwsh on Linux treats a dot-file as hidden, and Remove-Item refuses it without.
+        Remove-Item (Join-Path $script:portDir '.env.local') -Force
         $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{ VITE_HTTPS = '1' }
         $r.ApiProxyHttps | Should -BeTrue
         $r.ApiProxyHttpsSource | Should -Be 'the process environment'
