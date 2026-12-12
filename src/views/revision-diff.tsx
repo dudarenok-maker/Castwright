@@ -362,7 +362,7 @@ export function RevisionDiffPlayer({
 
       <div className="max-w-[1400px] mx-auto px-6 py-8 grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-8">
         <main>
-          <section className="grid grid-cols-2 gap-4 mb-6">
+          <section className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
             <ABCard
               label="A · Current"
               sub={
@@ -510,29 +510,39 @@ export function RevisionDiffPlayer({
                 <dt className="text-ink/55 text-xs">New duration</dt>
                 <dd className="font-bold text-ink tabular-nums">{revision.newDuration}</dd>
               </div>
-              <div className="flex items-center justify-between">
-                <dt className="text-ink/55 text-xs">Segments changed</dt>
-                <dd className="font-bold text-ink tabular-nums">
-                  {totalChanged} of {revision.segments.length}
-                </dd>
-              </div>
+              {/* A splice / re-render revision records no per-segment diff
+                  (`segments: []`), so a count would read "0 of 0" for a take
+                  that did change audio (#5670). */}
+              {revision.segments.length > 0 && (
+                <div className="flex items-center justify-between">
+                  <dt className="text-ink/55 text-xs">Segments changed</dt>
+                  <dd className="font-bold text-ink tabular-nums">
+                    {totalChanged} of {revision.segments.length}
+                  </dd>
+                </div>
+              )}
             </dl>
           </div>
 
-          <div className="bg-white rounded-3xl border border-ink/10 p-5 shadow-card space-y-2">
-            <button
-              onClick={acceptAllNew}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] fine-pointer:min-h-0 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-sm font-semibold transition-colors"
-            >
-              <IconChecks className="w-4 h-4" /> Accept all changes
-            </button>
-            <button
-              onClick={rejectAll}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] fine-pointer:min-h-0 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 text-sm font-semibold transition-colors"
-            >
-              <IconReject className="w-4 h-4" /> Reject all changes
-            </button>
-          </div>
+          {/* Bulk Accept / Reject only rewrite the per-segment selection. A whole-take
+              revision (`segments: []`) has none, so "Reject all" then "Commit selection"
+              would call onAccept({}) and keep the new take; "Reject draft" is the reject. */}
+          {revision.segments.length > 0 && (
+            <div className="bg-white rounded-3xl border border-ink/10 p-5 shadow-card space-y-2">
+              <button
+                onClick={acceptAllNew}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] fine-pointer:min-h-0 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-sm font-semibold transition-colors"
+              >
+                <IconChecks className="w-4 h-4" /> Accept all changes
+              </button>
+              <button
+                onClick={rejectAll}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] fine-pointer:min-h-0 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 text-sm font-semibold transition-colors"
+              >
+                <IconReject className="w-4 h-4" /> Reject all changes
+              </button>
+            </div>
+          )}
         </aside>
       </div>
 
@@ -544,7 +554,7 @@ export function RevisionDiffPlayer({
                 Listen to both takes on this chapter, then approve to regenerate the rest — or
                 reject and re-adjust the voice.
               </span>
-            ) : (
+            ) : revision.segments.length > 0 ? (
               <>
                 <span className="font-bold text-ink tabular-nums">{acceptedNew}</span>{' '}
                 <span className="text-ink/60">
@@ -552,7 +562,7 @@ export function RevisionDiffPlayer({
                   the new take
                 </span>
               </>
-            )}
+            ) : null}
           </span>
           <span className="ml-auto flex items-center gap-3">
             <button
@@ -645,7 +655,7 @@ function ABCard({
           onClick={onPlay}
           disabled={!available || noAudio}
           aria-label={isPlaying ? `Pause ${label}` : `Play ${label}`}
-          className={`w-12 h-12 rounded-full grid place-items-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${isNew ? 'bg-ink text-canvas hover:bg-ink-soft' : 'bg-canvas border border-ink/15 text-ink hover:bg-ink hover:text-canvas'}`}
+          className={`w-12 h-12 shrink-0 rounded-full grid place-items-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${isNew ? 'bg-ink text-canvas hover:bg-ink-soft' : 'bg-canvas border border-ink/15 text-ink hover:bg-ink hover:text-canvas'}`}
         >
           {!available && isNew ? (
             <IconSpinner className="w-5 h-5 animate-spin" />

@@ -4,9 +4,9 @@ status: draft
 
 # Attribution collapse visibility (#1984 Wave 1) — on-box acceptance run sheet
 
-> Register row: [`onbox-acceptance-register.md` E9](onbox-acceptance-register.md)
+> Register row: [`onbox-acceptance-register.md` E9](onbox-acceptance-register.md) (discharged 2026-12-12 and removed from the register; outcome in `onbox-acceptance-register-history.md` and `onbox-2026-12-12/E9.md`)
 
-Discharges register row **E9**. Needs a checkout (or worktree with
+Discharged register row **E9** (removed from the register on 2026-12-12). Needs a checkout (or worktree with
 `server/handoff/cache/` populated) whose cache holds the real library's
 analyses, plus `cd server && npm run build`. No GPU needed.
 

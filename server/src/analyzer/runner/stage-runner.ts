@@ -294,6 +294,12 @@ export class StageRunner {
         onEvalTiming: withEvalTiming ? call.onEvalTiming : undefined,
       },
     });
+    call.onUsage?.({
+      usage: result.usage,
+      kind: this.transport.kind,
+      model: this.transport.model,
+      reasoningLevel: settings.reasoning,
+    });
     return mapFinish(withThinkEvidence(result), {
       kind: this.transport.kind,
       model: this.transport.model,

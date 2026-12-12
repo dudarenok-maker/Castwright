@@ -1,0 +1,333 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`stage-2 inbox builders without unit lines > builds the chapter inbox byte-identically 1`] = `
+"---
+manuscriptId: m-1
+stage: 2
+chapterId: 3
+---
+
+# Stage 2 — Sentence attribution (Chapter 3)
+
+For every sentence in the single chapter below, return the speaking character
+(or 'narrator' for non-dialogue prose) as a single JSON object.
+
+All \`chapterId\` values in the output MUST be \`3\`. Return ONLY a
+JSON object matching the schema. No prose, no code fences.
+
+## Manuscript
+
+- Title: Synthetic Book
+- Manuscript ID: m-1
+- Chapter: 3 — The Crossing
+
+## Characters (from stage 1)
+
+Only the \`id\` is load-bearing for stage 2 (you assign sentences by character
+id). Name, aliases and role are included for disambiguation when the manuscript
+refers to the same person by multiple forms. The richer tone / evidence /
+description fields from stage 1 are intentionally elided to keep the call
+fast — refer back to them only if you genuinely can't disambiguate.
+
+\`\`\`json
+[
+  {
+    "id": "narrator",
+    "name": "Narrator",
+    "role": "Narrator"
+  },
+  {
+    "id": "wren",
+    "name": "Wren",
+    "role": "Pilot",
+    "aliases": [
+      "the pilot"
+    ]
+  }
+]
+\`\`\`
+
+## Attribution rules
+
+Apply these when assigning each sentence's speaker. They hold whatever
+quotation marks the text uses — \`"…"\`, \`«…»\`, \`„…"\`, \`“…”\` — and in any
+language:
+
+1. A dialogue tag is decisive. When a quote carries an explicit speech tag —
+   \`"…," said X\` / \`"…," X asked\` / \`"…," whispered X\` — the speaker is X,
+   whatever the surrounding lines suggest.
+2. An action beat names the speaker. A quote sharing a paragraph with a
+   character's action belongs to that character: \`X folded her arms. "Get
+   out."\` and \`"Get out." X turned away.\` are both spoken by X.
+3. Untagged quotes continue, and two-handers alternate. An untagged quote keeps
+   the last established speaker. In a sustained back-and-forth between exactly
+   two characters, untagged quotes alternate between them.
+4. Narration is the narrator. Non-dialogue prose — description, action,
+   scene-setting — is \`narrator\`, even between two characters' lines. Only words
+   inside quote marks belong to a character (unless the whole chapter is a
+   first-person document).
+5. The addressee is not the speaker. A name spoken to someone ("Careful,
+   Anton.") marks who is addressed, not who speaks — never attribute the line to
+   the person being addressed.
+
+## Chapter 3 — The Crossing
+
+"Cast off," said Wren.
+
+The rope fell.
+"
+`;
+
+exports[`stage-2 inbox builders without unit lines > builds the chapter inbox byte-identically 2`] = `
+"---
+manuscriptId: m-1
+stage: 2
+chapterId: 3
+---
+
+# Stage 2 — Sentence attribution (Chapter 3)
+
+For every sentence in the single chapter below, return the speaking character
+(or 'narrator' for non-dialogue prose) as a single JSON object.
+
+All \`chapterId\` values in the output MUST be \`3\`. Return ONLY a
+JSON object matching the schema. No prose, no code fences.
+
+## Manuscript
+
+- Title: Synthetic Book
+- Manuscript ID: m-1
+- Chapter: 3 — The Crossing
+
+## Characters (from stage 1)
+
+Only the \`id\` is load-bearing for stage 2 (you assign sentences by character
+id). Name, aliases and role are included for disambiguation when the manuscript
+refers to the same person by multiple forms. The richer tone / evidence /
+description fields from stage 1 are intentionally elided to keep the call
+fast — refer back to them only if you genuinely can't disambiguate.
+
+\`\`\`json
+[
+  {
+    "id": "narrator",
+    "name": "Narrator",
+    "role": "Narrator"
+  },
+  {
+    "id": "wren",
+    "name": "Wren",
+    "role": "Pilot",
+    "aliases": [
+      "the pilot"
+    ]
+  }
+]
+\`\`\`
+
+## Attribution rules
+
+Apply these when assigning each sentence's speaker. They hold whatever
+quotation marks the text uses — \`"…"\`, \`«…»\`, \`„…"\`, \`“…”\` — and in any
+language:
+
+1. A dialogue tag is decisive. When a quote carries an explicit speech tag —
+   \`"…," said X\` / \`"…," X asked\` / \`"…," whispered X\` — the speaker is X,
+   whatever the surrounding lines suggest.
+2. An action beat names the speaker. A quote sharing a paragraph with a
+   character's action belongs to that character: \`X folded her arms. "Get
+   out."\` and \`"Get out." X turned away.\` are both spoken by X.
+3. Untagged quotes continue, and two-handers alternate. An untagged quote keeps
+   the last established speaker. In a sustained back-and-forth between exactly
+   two characters, untagged quotes alternate between them.
+4. Narration is the narrator. Non-dialogue prose — description, action,
+   scene-setting — is \`narrator\`, even between two characters' lines. Only words
+   inside quote marks belong to a character (unless the whole chapter is a
+   first-person document).
+5. The addressee is not the speaker. A name spoken to someone ("Careful,
+   Anton.") marks who is addressed, not who speaks — never attribute the line to
+   the person being addressed.
+
+## First-person narrator
+
+This manuscript is narrated in the FIRST PERSON. Every first-person pronoun («я», «меня», «мне», «мной», «мы») refers to character id \`wren\`. Attribute first-person narration and any first-person spoken line to \`wren\` UNLESS a dialogue tag explicitly names a different speaker. Never route a first-person line to another character merely because that character is prominent nearby.
+
+## Chapter 3 — The Crossing
+
+"Cast off," said Wren.
+
+The rope fell.
+"
+`;
+
+exports[`stage-2 inbox builders without unit lines > builds the chunk inbox byte-identically 1`] = `
+"---
+manuscriptId: m-1
+stage: 2
+chapterId: 3
+---
+
+# Stage 2 — Sentence attribution (Chapter 3, section)
+
+This is ONE SECTION of a large chapter. For every sentence in the **section to
+attribute** below, return the speaking character (or 'narrator' for non-dialogue
+prose) as a single JSON object.
+
+All \`chapterId\` values in the output MUST be \`3\`. Return ONLY a
+JSON object matching the schema. No prose, no code fences.
+
+## Manuscript
+
+- Title: Synthetic Book
+- Manuscript ID: m-1
+- Chapter: 3 — The Crossing
+
+## Characters (from stage 1)
+
+Only the \`id\` is load-bearing for stage 2 (you assign sentences by character
+id). Name, aliases and role are included for disambiguation.
+
+\`\`\`json
+[
+  {
+    "id": "narrator",
+    "name": "Narrator",
+    "role": "Narrator"
+  },
+  {
+    "id": "wren",
+    "name": "Wren",
+    "role": "Pilot",
+    "aliases": [
+      "the pilot"
+    ]
+  }
+]
+\`\`\`
+
+## Attribution rules
+
+Apply these when assigning each sentence's speaker. They hold whatever
+quotation marks the text uses — \`"…"\`, \`«…»\`, \`„…"\`, \`“…”\` — and in any
+language:
+
+1. A dialogue tag is decisive. When a quote carries an explicit speech tag —
+   \`"…," said X\` / \`"…," X asked\` / \`"…," whispered X\` — the speaker is X,
+   whatever the surrounding lines suggest.
+2. An action beat names the speaker. A quote sharing a paragraph with a
+   character's action belongs to that character: \`X folded her arms. "Get
+   out."\` and \`"Get out." X turned away.\` are both spoken by X.
+3. Untagged quotes continue, and two-handers alternate — within this section. An
+   untagged quote keeps the last speaker established here (or the "Speaker at
+   section start" named below, for the first quote). Do NOT assume a two-hander's
+   alternation carries in from before this section's start; near the start, rely
+   on dialogue tags and action beats rather than alternation parity.
+4. Narration is the narrator. Non-dialogue prose — description, action,
+   scene-setting — is \`narrator\`, even between two characters' lines. Only words
+   inside quote marks belong to a character (unless the whole chapter is a
+   first-person document).
+5. The addressee is not the speaker. A name spoken to someone ("Careful,
+   Anton.") marks who is addressed, not who speaks — never attribute the line to
+   the person being addressed.
+
+## Section to attribute (Chapter 3 — The Crossing)
+
+"Hold the line," said Wren.
+"
+`;
+
+exports[`stage-2 inbox builders without unit lines > builds the chunk inbox byte-identically 2`] = `
+"---
+manuscriptId: m-1
+stage: 2
+chapterId: 3
+---
+
+# Stage 2 — Sentence attribution (Chapter 3, section)
+
+This is ONE SECTION of a large chapter. For every sentence in the **section to
+attribute** below, return the speaking character (or 'narrator' for non-dialogue
+prose) as a single JSON object.
+
+All \`chapterId\` values in the output MUST be \`3\`. Return ONLY a
+JSON object matching the schema. No prose, no code fences.
+
+## Manuscript
+
+- Title: Synthetic Book
+- Manuscript ID: m-1
+- Chapter: 3 — The Crossing
+
+## Characters (from stage 1)
+
+Only the \`id\` is load-bearing for stage 2 (you assign sentences by character
+id). Name, aliases and role are included for disambiguation.
+
+\`\`\`json
+[
+  {
+    "id": "narrator",
+    "name": "Narrator",
+    "role": "Narrator"
+  },
+  {
+    "id": "wren",
+    "name": "Wren",
+    "role": "Pilot",
+    "aliases": [
+      "the pilot"
+    ]
+  }
+]
+\`\`\`
+
+## Attribution rules
+
+Apply these when assigning each sentence's speaker. They hold whatever
+quotation marks the text uses — \`"…"\`, \`«…»\`, \`„…"\`, \`“…”\` — and in any
+language:
+
+1. A dialogue tag is decisive. When a quote carries an explicit speech tag —
+   \`"…," said X\` / \`"…," X asked\` / \`"…," whispered X\` — the speaker is X,
+   whatever the surrounding lines suggest.
+2. An action beat names the speaker. A quote sharing a paragraph with a
+   character's action belongs to that character: \`X folded her arms. "Get
+   out."\` and \`"Get out." X turned away.\` are both spoken by X.
+3. Untagged quotes continue, and two-handers alternate — within this section. An
+   untagged quote keeps the last speaker established here (or the "Speaker at
+   section start" named below, for the first quote). Do NOT assume a two-hander's
+   alternation carries in from before this section's start; near the start, rely
+   on dialogue tags and action beats rather than alternation parity.
+4. Narration is the narrator. Non-dialogue prose — description, action,
+   scene-setting — is \`narrator\`, even between two characters' lines. Only words
+   inside quote marks belong to a character (unless the whole chapter is a
+   first-person document).
+5. The addressee is not the speaker. A name spoken to someone ("Careful,
+   Anton.") marks who is addressed, not who speaks — never attribute the line to
+   the person being addressed.
+
+## Preceding context (already attributed — do NOT include in your output)
+
+These paragraphs come immediately BEFORE the section to attribute, provided
+ONLY so you can carry a speaker across the boundary (e.g. an untagged quote
+whose speaker was named just before). Do NOT emit any sentences for this text.
+
+The tide turned before noon.
+
+Wren watched it from the rail.
+
+## Speaker at section start
+
+The last character to speak before this section was \`wren\`. Treat the
+first untagged quote in this section as continuing \`wren\`, unless a
+dialogue tag or action beat names a different speaker.
+
+## First-person narrator
+
+This manuscript is narrated in the FIRST PERSON. Every first-person pronoun («я», «меня», «мне», «мной», «мы») refers to character id \`wren\`. Attribute first-person narration and any first-person spoken line to \`wren\` UNLESS a dialogue tag explicitly names a different speaker. Never route a first-person line to another character merely because that character is prominent nearby.
+
+## Section to attribute (Chapter 3 — The Crossing)
+
+"Hold the line," said Wren.
+"
+`;
