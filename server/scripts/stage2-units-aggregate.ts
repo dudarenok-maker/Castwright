@@ -3,12 +3,12 @@
 
      npx tsx server/scripts/stage2-units-aggregate.ts --shadow <dir> [--shadow <dir> ...]
      npx tsx server/scripts/stage2-units-aggregate.ts --check-calls <inboxDir> --chapters <ids> --run-start <iso> [--mode shadow] */
-import { parseArgs } from 'node:util';
 import {
   aggregateShadowRecords,
   checkRunCalls,
   formatAggregateReport,
   formatRunCallsReport,
+  parseAggregateArgs,
   readShadowRecords,
 } from '../src/analyzer/stage2-units-aggregate.js';
 
@@ -20,19 +20,11 @@ function fail(): never {
   process.exit(1);
 }
 
-const { values } = parseArgs({
-  options: {
-    shadow: { type: 'string', multiple: true },
-    'check-calls': { type: 'string' },
-    chapters: { type: 'string' },
-    'run-start': { type: 'string' },
-    mode: { type: 'string', default: 'full' },
-  },
-});
+const values = parseAggregateArgs(process.argv.slice(2));
 
 if (values.shadow?.length && !values['check-calls']) {
-  const { records, files, invalid } = readShadowRecords(values.shadow);
-  process.stdout.write(formatAggregateReport(aggregateShadowRecords(records, files), invalid));
+  const { records, files, invalid, duplicates } = readShadowRecords(values.shadow);
+  process.stdout.write(formatAggregateReport(aggregateShadowRecords(records, files), invalid, duplicates));
 } else if (values['check-calls'] && !values.shadow?.length) {
   const ids = (values.chapters ?? '').split(',').map((s) => Number(s.trim()));
   const runStart = new Date(values['run-start'] ?? '');

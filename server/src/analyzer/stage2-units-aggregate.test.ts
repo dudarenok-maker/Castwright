@@ -361,6 +361,16 @@ describe('readShadowRecords', () => {
   });
 });
 
+/* A record whose three call start times are unique to `n`, as a real one's are. */
+const timed = (n: number): ShadowRecord => {
+  const at = (s: number) => new Date(Date.UTC(2026, 11, 12, 10, 0, n * 10 + s)).toISOString();
+  const r = rec();
+  r.calls.units.startedAt = at(0);
+  r.calls.fullA.startedAt = at(1);
+  r.calls.fullB.startedAt = at(2);
+  return r;
+};
+
 describe('readShadowRecords pooling', () => {
   const dirs: string[] = [];
   afterEach(() => {
@@ -368,16 +378,53 @@ describe('readShadowRecords pooling', () => {
   });
 
   it('pools several directories, keeping a same-named record from each run', () => {
-    const runs = ['one', 'two'].map(() => {
+    const runs = ['one', 'two'].map((_, i) => {
       const d = mkdtempSync(join(tmpdir(), 'shadow-run-'));
       dirs.push(d);
-      writeFileSync(join(d, 'm-stagec2-ch1.shadow.json'), JSON.stringify(rec()));
+      writeFileSync(join(d, 'm-stagec2-ch1.shadow.json'), JSON.stringify(timed(i)));
       return d;
     });
     const out = readShadowRecords(runs);
     expect(out.records).toHaveLength(2);
     expect(new Set(out.files).size).toBe(2);
     expect(out.files.every((f) => f.endsWith('m-stagec2-ch1.shadow.json'))).toBe(true);
+    expect(out.duplicates).toEqual([]);
+  });
+
+  it('labels an unparseable file with its directory when several are pooled', () => {
+    const d1 = mkdtempSync(join(tmpdir(), 'shadow-run-'));
+    const d2 = mkdtempSync(join(tmpdir(), 'shadow-run-'));
+    dirs.push(d1, d2);
+    writeFileSync(join(d1, 'm-stagec2-ch1.shadow.json'), '{ not json');
+    writeFileSync(join(d2, 'm-stagec2-ch2.shadow.json'), JSON.stringify({ unitCount: 3 }));
+    expect(readShadowRecords([d1, d2]).invalid).toEqual([
+      join(d1, 'm-stagec2-ch1.shadow.json'),
+      join(d2, 'm-stagec2-ch2.shadow.json'),
+    ]);
+  });
+
+  it('drops a record copied into a second directory, and the same directory passed twice', () => {
+    const d1 = mkdtempSync(join(tmpdir(), 'shadow-run-'));
+    const d2 = mkdtempSync(join(tmpdir(), 'shadow-run-'));
+    dirs.push(d1, d2);
+    writeFileSync(join(d1, 'a.shadow.json'), JSON.stringify(timed(1)));
+    writeFileSync(join(d2, 'a.shadow.json'), JSON.stringify(timed(1)));
+    writeFileSync(join(d2, 'b.shadow.json'), JSON.stringify(timed(2)));
+    const copied = readShadowRecords([d1, d2]);
+    expect(copied.records).toHaveLength(2);
+    expect(copied.duplicates).toEqual([join(d2, 'a.shadow.json')]);
+    const twice = readShadowRecords([d1, d1]);
+    expect(twice.records).toHaveLength(1);
+    expect(twice.duplicates).toEqual([join(d1, 'a.shadow.json')]);
+  });
+
+  it('drops a copy whose bytes differ but whose call start times match', () => {
+    const d1 = mkdtempSync(join(tmpdir(), 'shadow-run-'));
+    const d2 = mkdtempSync(join(tmpdir(), 'shadow-run-'));
+    dirs.push(d1, d2);
+    writeFileSync(join(d1, 'a.shadow.json'), JSON.stringify(timed(1)));
+    writeFileSync(join(d2, 'a.shadow.json'), JSON.stringify(timed(1), null, 2));
+    expect(readShadowRecords([d1, d2]).records).toHaveLength(1);
   });
 });
 

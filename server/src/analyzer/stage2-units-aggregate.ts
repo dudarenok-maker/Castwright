@@ -6,6 +6,7 @@
    `readHandoffCalls`, whose `REPLY_NAME` does not see these files. */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { shadowRecordSchema, type ShadowRecord } from './stage2-units.js';
 
 const SHADOW_FILE_RE = /\.shadow\.json$/;
@@ -65,33 +66,64 @@ export type ShadowAggregate = {
     each parsed with `shadowRecordSchema`. A file that is not JSON or fails the schema
     is listed in `invalid`, never guessed at. `files[i]` is the file name of
     `records[i]`, for `aggregateShadowRecords`'s keys; with several directories it is
-    prefixed by its directory, so a same-named record from two runs stays two records. */
+    prefixed by its directory, so a same-named record from two runs stays two records.
+    A record that is the same call twice, a copy in a second run directory or one
+    directory passed twice, is kept once and the later copy is listed in `duplicates`:
+    pooling must never count a call twice. Identity is the three `calls.*.startedAt`
+    stamps when all are set, else the file's exact bytes. */
 export function readShadowRecords(dirOrDirs: string | string[]): {
   records: ShadowRecord[];
   files: string[];
   invalid: string[];
+  duplicates: string[];
 } {
   const dirs = Array.isArray(dirOrDirs) ? dirOrDirs : [dirOrDirs];
   const records: ShadowRecord[] = [];
   const files: string[] = [];
   const invalid: string[] = [];
+  const duplicates: string[] = [];
+  const seen = new Set<string>();
   for (const dir of dirs) {
     const label = (name: string) => (dirs.length > 1 ? join(dir, name) : name);
     for (const name of readdirSync(dir).filter((n) => SHADOW_FILE_RE.test(n)).sort()) {
       try {
-        const parsed = shadowRecordSchema.safeParse(JSON.parse(readFileSync(join(dir, name), 'utf8')));
-        if (parsed.success) {
-          records.push(parsed.data);
-          files.push(label(name));
-        } else {
+        const text = readFileSync(join(dir, name), 'utf8');
+        const parsed = shadowRecordSchema.safeParse(JSON.parse(text));
+        if (!parsed.success) {
           invalid.push(label(name));
+          continue;
         }
+        const { units, fullA, fullB } = parsed.data.calls;
+        const stamps = [units.startedAt, fullA.startedAt, fullB.startedAt];
+        const identity = stamps.every((t) => typeof t === 'string') ? stamps.join('|') : `bytes:${text}`;
+        if (seen.has(identity)) {
+          duplicates.push(label(name));
+          continue;
+        }
+        seen.add(identity);
+        records.push(parsed.data);
+        files.push(label(name));
       } catch {
         invalid.push(label(name));
       }
     }
   }
-  return { records, files, invalid };
+  return { records, files, invalid, duplicates };
+}
+
+/** The CLI's options. `shadow` is repeatable: without `multiple`, `parseArgs` keeps
+    only the last one and a pooled run would silently read a single directory. */
+export function parseAggregateArgs(argv: string[]) {
+  return parseArgs({
+    args: argv,
+    options: {
+      shadow: { type: 'string', multiple: true },
+      'check-calls': { type: 'string' },
+      chapters: { type: 'string' },
+      'run-start': { type: 'string' },
+      mode: { type: 'string', default: 'full' },
+    },
+  }).values;
 }
 
 type Usage = ShadowRecord['calls']['units']['usage'];
@@ -328,6 +360,7 @@ export function checkRunCalls(
 export function formatAggregateReport(
   a: ShadowAggregate,
   invalid: string[] = [],
+  duplicates: string[] = [],
 ): string {
   const pct = (n: number) => `${(n * 100).toFixed(2)}%`;
   const lines = [
@@ -351,6 +384,10 @@ export function formatAggregateReport(
     ['reasoning tokens seen', a.reasoningTokensSeen],
     ['invalid records', invalid],
   ];
+  if (duplicates.length > 0) {
+    lines.push(`duplicate records dropped: ${duplicates.length}`);
+    lists.push(['duplicate records', duplicates]);
+  }
   for (const [label, list] of lists) if (list.length > 0) lines.push(`${label}: ${list.join(', ')}`);
   for (const s of a.shiftAccepted) lines.push(`shift: ${s.key} at unit ${s.atUnit} offset ${s.offset}`);
   return `${lines.join('\n')}\n`;
