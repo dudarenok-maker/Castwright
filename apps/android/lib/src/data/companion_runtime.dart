@@ -219,11 +219,16 @@ class CompanionRuntime {
     final proxy = LoopbackProxy(api.pinnedRangeStream);
     late final CompanionRuntime runtimeRef;
 
+    // #5597: elapsed listening time comes from a monotonic stopwatch; the wall
+    // clock only keys the date, so correcting a 1970 clock mid-play can't dump
+    // the whole jump onto the corrected day.
+    final listenWatch = Stopwatch()..start();
     final player = PlayerController(
       audioEngine: JustAudioEngine(),
       playbackStore: library,
       playlistLoader: (bookId) async => sync.playlistFor(bookId),
       clock: DateTime.now,
+      monotonicMs: () => listenWatch.elapsedMilliseconds,
       statsDb: db,
       sessionId: sessionId,
       localDate: () {
