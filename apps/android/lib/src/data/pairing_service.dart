@@ -58,7 +58,10 @@ class PairingService {
   /// Upper bound on each network step (fetch the CA, redeem the code). The pairing screen blocks
   /// back while `pair` is pending (#5616), so a stalled request must end in a [PairingException],
   /// not hang. Longer than the API client's 4 s request bound: the first contact also does a
-  /// TLS handshake, and a slow Wi-Fi retry is better than a false failure.
+  /// TLS handshake, and a slow Wi-Fi retry is better than a false failure. Known residue: a redeem
+  /// that times out after the desktop already redeemed the single-use code leaves a device record
+  /// with no matching phone state; the user re-scans a fresh code and the stale device stays
+  /// listed under Admin → LAN access until revoked.
   final Duration stepTimeout;
 
   Future<Connection> pair(PairingQr qr, {required String label}) async {
