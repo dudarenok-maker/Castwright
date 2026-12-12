@@ -1,0 +1,9 @@
+[launch] starting release v1.15.0 from C:\Users\<you>\AppData\Local\Temp\claude\s\475792502168\scratchpad\r1212\install\releases\v1.15.0
+
+Castwright v1.15.0 — Any book, performed by a full cast.
+[BUILD] unknown — build-manifest.json missing, run "npm run build" to populate it
+
+[START] server pid=36148 -> logs/server.log (NODE_ENV=production)
+[OK] server on :8150
+[READY] http://localhost:8150/  (stop with "npm run stop:prod")
+

@@ -1,0 +1,2 @@
+[{"id":"exp_Au3Ja6iMJh","bookId":"derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination","format":"mp3-zip","destination":"download","status":"done","filename":"the-lost-art-of-world-domination.zip","sizeBytes":9406873,"progress":1,"downloadUrl":"/api/books/derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination/exports/exp_Au3Ja6iMJh/download","syncPath":null,"errorReason":null,"createdAt":"2026-12-12T04:17:45.548Z","completedAt":"2026-12-12T04:17:45.882Z"}]
+HTTP 200

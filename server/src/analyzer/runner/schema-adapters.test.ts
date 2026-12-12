@@ -17,6 +17,8 @@ import {
   scriptReviewSchema,
   stage3ChapterSchema,
   escalationSchema,
+  stage2UnitsSchema,
+  stage2UnitsGrammarSchema,
 } from '../../handoff/schemas.js';
 import type { ModelCapabilityRecord } from '../capabilities.js';
 
@@ -49,6 +51,18 @@ describe('dropped keywords per stage schema per provider (snapshot, #3084 spec T
       });
     }
   }
+});
+
+/* #2366 (plan 298) — why the units reply has two schemas: Gemini cannot carry the tuple. */
+describe('adaptSchemaForGemini on the stage-2 units schemas', () => {
+  it('drops nothing from the grammar schema', () => {
+    expect(adaptSchemaForGemini(draft07(stage2UnitsGrammarSchema)).dropped).toEqual([]);
+  });
+
+  it("drops the strict tuple schema's additionalItems", () => {
+    const { dropped } = adaptSchemaForGemini(draft07(stage2UnitsSchema));
+    expect(dropped.some((d) => d.endsWith('additionalItems'))).toBe(true);
+  });
 });
 
 describe('adaptSchemaForGemini', () => {

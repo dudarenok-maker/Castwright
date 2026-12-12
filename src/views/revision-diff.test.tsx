@@ -211,6 +211,64 @@ describe('RevisionDiffPlayer', () => {
     expect(onReject).toHaveBeenCalledTimes(1);
   });
 
+  /* #5670 — a splice / re-render revision records `segments: []`; the panel must
+     not print a per-segment count ("0 of 0") for a take that did change audio. */
+  it('prints no "Segments changed" row or zero-of-zero count when the revision has no segments', () => {
+    renderPlayer(makeRevision({ segments: [] }));
+    expect(screen.queryByText(/Segments changed/i)).toBeNull();
+    expect(screen.queryByText(/changed segments taking/i)).toBeNull();
+    expect(screen.queryByText(/0 of 0/)).toBeNull();
+    /* The duration rows stay. */
+    expect(screen.getByText('Old duration')).toBeInTheDocument();
+    expect(screen.getByText('New duration')).toBeInTheDocument();
+  });
+
+  /* A whole-take revision (`segments: []`) has no per-segment selection, so the
+     bulk Accept-all / Reject-all card is inert: "Reject all" only rewrites an empty
+     selection, and "Commit selection" then calls onAccept({}) — which KEEPS the new
+     take. The way to reject a whole take is "Reject draft" -> onReject. */
+  it('offers no Accept-all / Reject-all card for a whole-take revision, and Reject draft rejects', () => {
+    const { onAccept, onReject } = renderPlayer(makeRevision({ segments: [] }));
+    expect(screen.queryByRole('button', { name: /Accept all changes/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Reject all changes/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Reject draft/i }));
+    expect(onReject).toHaveBeenCalledTimes(1);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it('offers Accept-all / Reject-all when the revision carries per-segment data', () => {
+    renderPlayer(
+      makeRevision({
+        segments: [
+          {
+            id: 1,
+            text: 'Line 1.',
+            changed: true,
+            oldDuration: '00:01',
+            newDuration: '00:01',
+            narratorOnly: false,
+          },
+        ],
+      }),
+    );
+    expect(screen.getByRole('button', { name: /Accept all changes/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Reject all changes/i })).toBeInTheDocument();
+  });
+
+  it('still prints "Segments changed N of M" when the revision carries per-segment data', () => {
+    const seg = (id: number, changed: boolean) => ({
+      id,
+      text: `Line ${id}.`,
+      changed,
+      oldDuration: '00:01',
+      newDuration: '00:01',
+      narratorOnly: false,
+    });
+    renderPlayer(makeRevision({ segments: [seg(1, true), seg(2, false), seg(3, true)] }));
+    const row = screen.getByText('Segments changed').parentElement as HTMLElement;
+    expect(row).toHaveTextContent('2 of 3');
+  });
+
   /* fs-32b (#503) — a splice revision (loudness / per-character re-record) lands
      with an EMPTY segments array. The A/B player must render without crashing
      (no unchecked segments[0] / .map on undefined) and simply omit the

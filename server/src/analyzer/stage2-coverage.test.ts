@@ -231,6 +231,34 @@ describe('validateStage2Coverage', () => {
   });
 });
 
+describe('duplicated block and a body that repeats itself (#2366)', () => {
+  const lead = ['The lamp burned low in the east window.', 'Nobody on the quay spoke for a while.', 'Rain began again against the shutters.'];
+  const refrain = [
+    'The tide comes in and the tide goes out.',
+    'Nothing the harbour keeps is ever lost.',
+    'Count the boats before the light is gone.',
+    'Count them twice if the fog is thick.',
+    'What the sea takes, the sea will return.',
+  ];
+  const mid = ['A gull cried once over the empty pier.', 'Somebody shut a door far up the hill.', 'The kettle began to sing in the kitchen.'];
+  const tail = ['By morning the quay was bright and quiet.', 'The boats stood in a row along the wall.', 'Nobody remembered who had counted them.'];
+  const bodySentences = [...lead, ...refrain, ...mid, ...refrain, ...tail];
+  const body = bodySentences.join(' ');
+
+  it('does not flag the refrain when the output holds it as often as the body does', () => {
+    const v = validateStage2Coverage(body, bodySentences.map(sent));
+    expect(v.duplicatedBlock).toBeNull();
+    expect(v.ok).toBe(true);
+  });
+
+  it('still flags the block written once more in the output than in the body', () => {
+    const looped = [...lead, ...refrain, ...mid, ...refrain, ...refrain, ...tail];
+    const v = validateStage2Coverage(body, looped.map(sent));
+    expect(v.duplicatedBlock).not.toBeNull();
+    expect(v.duplicatedBlock!.length).toBeGreaterThanOrEqual(5);
+  });
+});
+
 describe('runStage2WithCoverageGuard', () => {
   const body = bodyOf(12).body;
   const good = () => ({ sentences: bodyOf(12).sentences });
@@ -805,7 +833,7 @@ describe('severity-tier scoring and gated signature (#2342 round 2)', () => {
         characterId: i < 8 ? 'narrator' : 'anton', // 8/24 = 33% before the loop duplicates any
       }));
       const loop = [...base, ...base.slice(2, 6)]; // duplicatedBlock: 4-run at offset 24
-      const body = loop.map((s) => s.text).join('\n\n');
+      const body = base.map((s) => s.text).join('\n\n');
       const flipOneOutsideTheLoop = (id: string) =>
         loop.map((s, i) => (i === 20 ? { ...s, characterId: id } : s));
       const attempt1 = flipOneOutsideTheLoop('anton');

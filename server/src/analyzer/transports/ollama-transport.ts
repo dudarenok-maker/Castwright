@@ -50,6 +50,7 @@ import { loadKnownAnalyzerSecrets } from '../known-secrets-gate.js';
 import { keepAliveFor, resolveAnalyzerNumCtx, resolveAnalyzerNumGpu, resolveNumPredict } from '../ollama-settings.js';
 import { isAnyAnalyzerRunBusy } from '../../tts/design-lock.js';
 import { PERSONA_ABSOLUTE_MAX_MS } from '../runner/transport.js';
+import type { TransportUsage } from '../runner/transport-usage.js';
 import type {
   ChatTransport,
   FreeTextOptions,
@@ -403,6 +404,10 @@ export class OllamaTransport implements ChatTransport {
          Fired via onEvalTiming after the stream drains (best-effort telemetry,
          gated by the analyzer.evalStats.enabled knob below). */
       let timing: RawEvalTiming | null = null;
+      /* #2366 — token counts from the final done line, only the ones it carried. Never
+         reasoningTokens: eval_count already includes thinking tokens, and a reported
+         reasoningTokens would change hasReasoningEvidence (finish.ts). */
+      let usage: TransportUsage | undefined;
       const start = Date.now();
       let lastChunkAt = start;
 
@@ -472,6 +477,10 @@ export class OllamaTransport implements ChatTransport {
             }
             if (parsed.done) {
               if (parsed.done_reason) doneReason = parsed.done_reason;
+              const counted: TransportUsage = {};
+              if (typeof parsed.prompt_eval_count === 'number') counted.inputTokens = parsed.prompt_eval_count;
+              if (typeof parsed.eval_count === 'number') counted.outputTokens = parsed.eval_count;
+              usage = Object.keys(counted).length > 0 ? counted : undefined;
               timing = {
                 model: this.model,
                 evalCount: parsed.eval_count ?? 0,
@@ -523,7 +532,7 @@ export class OllamaTransport implements ChatTransport {
         if (doneReason === 'length') {
           console.warn(`[ollama] output truncated done_reason=length bytes=0 model=${this.model}`);
         }
-        return { text: '', reasoningSeen, finish: doneReason === 'length' ? 'length' : 'stop', finishReason: doneReason, receivedBytes: 0 };
+        return { text: '', reasoningSeen, finish: doneReason === 'length' ? 'length' : 'stop', finishReason: doneReason, receivedBytes: 0, ...(usage ? { usage } : {}) };
       }
       /* Truncation gate (#528): the stream completed but Ollama stopped
          because it hit the context/output budget (`done_reason: 'length'`),
@@ -535,7 +544,7 @@ export class OllamaTransport implements ChatTransport {
         console.warn(
           `[ollama] output truncated done_reason=length bytes=${buf.length} model=${this.model}`,
         );
-        return { text: buf, reasoningSeen, finish: 'length', finishReason: 'length', receivedBytes: buf.length };
+        return { text: buf, reasoningSeen, finish: 'length', finishReason: 'length', receivedBytes: buf.length, ...(usage ? { usage } : {}) };
       }
       // fs-45 v1: record this model's real GPU footprint while provably resident.
       // Env-gated (Global Constraints) so fetch-count tests can opt out; best-effort.
@@ -618,7 +627,7 @@ export class OllamaTransport implements ChatTransport {
           console.warn('[ollama] onEvalTiming sink threw (ignored, telemetry is best-effort):', evalSinkErr);
         }
       }
-      return { text: buf, reasoningSeen, finish: 'stop', finishReason: doneReason, receivedBytes: buf.length };
+      return { text: buf, reasoningSeen, finish: 'stop', finishReason: doneReason, receivedBytes: buf.length, ...(usage ? { usage } : {}) };
     } finally {
       releaseSlot();
     }
