@@ -1,0 +1,35 @@
+2026-12-11 10:28:54.434 [sidecar] parent watch off (no valid SIDECAR_PARENT_PID); this sidecar outlives any server
+INFO:     Started server process [42212]
+INFO:     Waiting for application startup.
+2026-12-11 10:28:54.926 [sidecar] [ort-preload] added 6 nvidia/<pkg>/bin dir(s) to PATH: ['C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cublas\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_nvrtc\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cuda_runtime\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cudnn\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\cufft\\bin', 'C:\\Claude\\Projects\\wt-onbox-gpu-server-2026-12-11\\server\\tts-sidecar\\.venv\\Lib\\site-packages\\nvidia\\nvjitlink\\bin']
+2026-12-11 10:28:55.185 [sidecar] [ort-preload] onnxruntime.preload_dlls() loaded the CUDA/cudnn/cublas/cufft DLLs; all 11 expected files were found under nvidia/<pkg>/bin.
+2026-12-11 10:29:00.499 [sidecar] Qwen idle watchdog started (design ttl=120s, 1.7B-Base ttl=120s).
+2026-12-11 10:29:00.500 [sidecar] Whisper ASR idle watchdog started (ttl=120s).
+2026-12-11 10:29:00.501 [sidecar] ECAPA speaker idle watchdog started (ttl=120s).
+2026-12-11 10:29:00.507 [sidecar] sidecar memory watchdog started (warn/reclaim at 8192MB rss; host soft-recycle at DISABLED, process-recycle at 47583MB committed; VRAM soft-recycle at 7727MB reserved, process-recycle at 8414MB reserved).
+2026-12-11 10:29:00.512 [sidecar] Device probe complete: {'kokoro': 'cuda', 'coqui': 'cuda', 'qwen': 'cuda'} (state=ready).
+2026-12-11 10:29:33.827 [sidecar] Pinned TTS.api import order at startup (COQUI_PIN_IMPORT_ORDER=1).
+2026-12-11 10:29:33.828 [sidecar] PRELOAD_COQUI is not set — skipping eager Coqui load; use POST /load to warm the model.
+2026-12-11 10:29:33.828 [sidecar] PRELOAD_KOKORO not enabled — Kokoro warms on demand on first synth.
+2026-12-11 10:29:33.828 [sidecar] PRELOAD_QWEN is not set — Qwen warms on demand via POST /load.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:9060 (Press CTRL+C to quit)
+2026-12-11 10:29:39.442 [sidecar] [A106-TEMP] device_hint=None
+2026-12-11 10:29:39.447 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:0 half=True deepspeed=True …
+2026-12-11 10:29:39.465 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 10:29:40.465 [sidecar] Using model: xtts
+2026-12-11 10:29:59.719 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 10:30:00.517 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 10:30:00.517 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-11 10:30:01.261 [sidecar] sidecar memory: rss=2006MB committed=15704MB (peak 16061MB) vram_reserved=1929/8585MB (peak 1929MB)
+2026-12-11 10:30:20.304 [sidecar] Cloned + cached Coqui voice 'xtts-01e278d6-b1a2-410b-9953-15a08c0f5cd6' from caller clip.
+2026-12-11 10:30:21.194 [sidecar] Coqui model unloaded.
+2026-12-11 10:30:24.569 [sidecar] [A106-TEMP] device_hint=cuda:1
+2026-12-11 10:30:24.570 [sidecar] [A106-TEMP] preferred_headroom=5213 winner_headroom=6595 kept_preferred=cuda:1
+2026-12-11 10:30:24.571 [sidecar] Loading Coqui model=tts_models/multilingual/multi-dataset/xtts_v2 on device=cuda:1 half=True deepspeed=True …
+2026-12-11 10:30:24.580 [sidecar] tts_models/multilingual/multi-dataset/xtts_v2 is already downloaded.
+2026-12-11 10:30:25.133 [sidecar] Using model: xtts
+2026-12-11 10:30:44.047 [sidecar] DeepSpeed enable failed (No module named 'deepspeed') — continuing without it. If you want this speedup, install deepspeed in the sidecar venv.
+2026-12-11 10:30:45.057 [sidecar] fp16 autocast enabled for /synthesize.
+2026-12-11 10:30:45.057 [sidecar] Coqui ready — 58 speakers in manifest.
+2026-12-11 10:30:51.607 [sidecar] Cloned + cached Coqui voice 'xtts-01e278d6-b1a2-410b-9953-15a08c0f5cd6' from caller clip.

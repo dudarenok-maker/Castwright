@@ -1,0 +1,4 @@
+06-chapter-two-a2.previous.lufs.json
+06-chapter-two-a2.previous.mp3
+06-chapter-two-a2.previous.peaks.json
+06-chapter-two-a2.previous.segments.json

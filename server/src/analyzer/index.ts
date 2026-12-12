@@ -27,6 +27,8 @@ import {
   AnalyzerUnreachableError,
   AnalyzerEndpointMissingError,
   AnalyzerTargetInputTooLargeError,
+  AnalyzerTruncatedError,
+  markServedBy,
   TargetInputOverBudgetError,
   type TransportKind,
 } from './errors.js';
@@ -104,6 +106,15 @@ export class RunFallbackSwitch {
   /** The first switch wins; a later trip of the same key keeps the first reason. */
   trip(key: string, reason: string): void {
     if (!this.reasons.has(key)) this.reasons.set(key, reason);
+  }
+  private readonly claimed = new Set<string>();
+  /** #5626 — true for the first caller with this switch key in the run. Every selection's `onFallback` fires so
+      its own job state relabels; only the one granted here writes the log line. Keyed on the switch, not the
+      reason text: one switch's phases word it with their own models, and two switches can read alike. */
+  claimAnnouncement(key: string): boolean {
+    if (this.claimed.has(key)) return false;
+    this.claimed.add(key);
+    return true;
   }
 }
 
@@ -350,6 +361,27 @@ export function fallbackNames(
   };
 }
 
+/* #5626 — the call as the side that runs it sees it, so what the call reports names whoever it actually ran on, not
+   whoever the run has switched to since: the waiting tick and a throttle backoff carry the side, and a reasoning overflow reported through
+   the hook (an escalation window; it is stored and rethrown later, never thrown from here) is tagged like a thrown error. */
+function servedByCall(call: StageCall, side: 'primary' | 'fallback'): StageCall {
+  const { onWaiting, onThrottle, onReasoningOverflow } = call;
+  if (!onWaiting && !onThrottle && !onReasoningOverflow) return call;
+  return {
+    ...call,
+    ...(onWaiting ? { onWaiting: (elapsedMs: number) => onWaiting(elapsedMs, side) } : {}),
+    ...(onThrottle ? { onThrottle: (waitMs: number, reason: Parameters<NonNullable<StageCall['onThrottle']>>[1]) => onThrottle(waitMs, reason, side) } : {}),
+    ...(onReasoningOverflow
+      ? {
+          onReasoningOverflow: (err: Parameters<NonNullable<StageCall['onReasoningOverflow']>>[0]) => {
+            markServedBy(err, side);
+            onReasoningOverflow(err);
+          },
+        }
+      : {}),
+  };
+}
+
 /* Decorator that delegates to a primary analyzer and falls back, one hop, to the
    configured target only when the primary throws AnalyzerUnreachableError (#3084 P30;
    Ollama's LocalUnreachableError is one case of it). Every other error — HTTP failure,
@@ -387,7 +419,7 @@ export class FallbackAnalyzer implements Analyzer {
   private async switchTo<T>(
     err: AnalyzerUnreachableError,
     call: StageCall,
-    run: (fallback: Analyzer) => Promise<T>,
+    run: (fallback: Analyzer, call: StageCall) => Promise<T>,
     check?: { pass: FallbackPass; prompt: string },
   ): Promise<T> {
     const reason = fallbackReason(err, this.names);
@@ -400,13 +432,15 @@ export class FallbackAnalyzer implements Analyzer {
   private async runOnTarget<T>(
     reason: string,
     call: StageCall,
-    run: (fallback: Analyzer) => Promise<T>,
+    run: (fallback: Analyzer, call: StageCall) => Promise<T>,
     check?: { pass: FallbackPass; prompt: string },
   ): Promise<T> {
     if (check) this.guard?.(check.pass, check.prompt, call.inputBody); // throws before the target runs when over its budget
     try {
-      return await run(this.fallback);
+      return await run(this.fallback, servedByCall(call, 'fallback'));
     } catch (second) {
+      markServedBy(second, 'fallback');
+      if (second instanceof AnalyzerTruncatedError) second.servedByFallback = true;
       if (second instanceof AnalyzerUnreachableError) second.message = `${reason}; the fallback is unreachable too: ${second.message}`;
       throw second;
     }
@@ -417,8 +451,8 @@ export class FallbackAnalyzer implements Analyzer {
   private async route<T>(
     call: StageCall,
     check: { pass: FallbackPass; prompt: string },
-    onPrimary: (primary: Analyzer) => Promise<T>,
-    onTarget: (fallback: Analyzer) => Promise<T>,
+    onPrimary: (primary: Analyzer, call: StageCall) => Promise<T>,
+    onTarget: (fallback: Analyzer, call: StageCall) => Promise<T>,
   ): Promise<T> {
     const switched = this.run.switch.reasonFor(this.run.key);
     if (switched !== undefined) {
@@ -429,41 +463,42 @@ export class FallbackAnalyzer implements Analyzer {
       return this.runOnTarget(switched, call, onTarget, check);
     }
     try {
-      return await onPrimary(this.primary);
+      return await onPrimary(this.primary, servedByCall(call, 'primary'));
     } catch (err) {
       if (err instanceof AnalysisAbortedError) throw err;
       if (err instanceof AnalyzerUnreachableError) return await this.switchTo(err, call, onTarget, check);
+      markServedBy(err, 'primary');
       throw err;
     }
   }
 
   runStage1(manuscriptId: string, promptMd: string, call: StageCall): Promise<Stage1Output> {
-    const run = (a: Analyzer) => a.runStage1(manuscriptId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runStage1(manuscriptId, promptMd, c);
     return this.route(call, { pass: 'stage1-book', prompt: promptMd }, run, run);
   }
 
   runStage1Chapter(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<Stage1ChapterOutput> {
-    const run = (a: Analyzer) => a.runStage1Chapter(manuscriptId, chapterId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runStage1Chapter(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'stage1', prompt: promptMd }, run, run);
   }
 
   runStage2Chapter(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<Stage2ChapterOutput> {
-    const run = (a: Analyzer) => a.runStage2Chapter(manuscriptId, chapterId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runStage2Chapter(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'stage2', prompt: promptMd }, run, run);
   }
 
   runEmotionChapter(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<EmotionAnnotationOutput> {
-    const run = (a: Analyzer) => a.runEmotionChapter(manuscriptId, chapterId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runEmotionChapter(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'emotion', prompt: promptMd }, run, run);
   }
 
   runScriptReviewChapter(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<ScriptReviewOutput> {
-    const run = (a: Analyzer) => a.runScriptReviewChapter(manuscriptId, chapterId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runScriptReviewChapter(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'script-review', prompt: promptMd }, run, run);
   }
 
   runStage3Chapter(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<Stage3ChapterOutput> {
-    const run = (a: Analyzer) => a.runStage3Chapter(manuscriptId, chapterId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runStage3Chapter(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'stage3', prompt: promptMd }, run, run);
   }
 
@@ -474,12 +509,12 @@ export class FallbackAnalyzer implements Analyzer {
     prompt: string,
     call: StageCall,
   ): Promise<EscalationOutput | null> {
-    const run = (a: Analyzer) => a.runAttributionEscalation(manuscriptId, chapterId, windowIndex, prompt, call);
+    const run = (a: Analyzer, c: StageCall) => a.runAttributionEscalation(manuscriptId, chapterId, windowIndex, prompt, c);
     return this.route(call, { pass: 'escalation', prompt }, run, run);
   }
 
   runNonStoryClassification(manuscriptId: string, chapterId: number, promptMd: string, call: StageCall): Promise<NonStoryClassificationOutput> {
-    const run = (a: Analyzer) => a.runNonStoryClassification!(manuscriptId, chapterId, promptMd, call);
+    const run = (a: Analyzer, c: StageCall) => a.runNonStoryClassification!(manuscriptId, chapterId, promptMd, c);
     return this.route(call, { pass: 'non-story', prompt: promptMd }, run, run);
   }
 }

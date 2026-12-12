@@ -1,0 +1,8 @@
+[33m[MIXED_EXPORTS] [0mEntry module "vite.config.ts" is using named (including "PINNED_BUILD_INFO", "buildInfoRaw", "default", "selectBuildInfo") and default exports together. Consumers of your bundle will have to use `chunk.default` to access the default export, which may not be what you want. Use `output.exports: "named"` to disable this warning.
+
+[33m(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vite.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.[39m
+[2m7:59:29 am[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [2m[console.warn] [22m2026-12-12 07:58:43.001 [book-state] hydrate failed, retrying: timed out after 15000 ms
+[2m7:59:29 am[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [2m[console.warn] [22m2026-12-12 07:59:15.016 [book-state] hydrate failed, retrying: timed out after 30000 ms
+[2m8:13:14 am[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [2m[console.warn] [22m2026-12-12 08:13:14.112 [revisions] active poll failed: Revisions poll failed (404): {"error":"Book not found."}

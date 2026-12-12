@@ -1,0 +1,106 @@
+2026-12-11 17:54:28.802 [tts:catalog-audit] Could not reach http://127.0.0.1:9060/speakers within 120s — skipping audit. Start the sidecar, then request GET /api/sidecar/catalog-audit (or restart the server) to retry.
+2026-12-11 17:56:23.853 [ollama] output truncated done_reason=length bytes=25726 model=qwen3.5:4b
+2026-12-11 17:58:44.779 [ollama] output truncated done_reason=length bytes=27890 model=qwen3.5:4b
+2026-12-11 18:00:00.533 [analysis] brann has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:00:00.534 [analysis] berrin has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:00:00.534 [analysis] weir has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:00:00.535 [analysis] wren-sparrow has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:00:00.540 [analysis] dropped 3 unverified quote(s) on narrator
+2026-12-11 18:00:00.541 [analysis] dropped 1 unverified quote(s) on coalfall
+2026-12-11 18:00:00.542 [analysis] dropped 1 unverified quote(s) on brann-weir
+2026-12-11 18:00:00.543 [analysis] dropped 2 unverified quote(s) on sela
+2026-12-11 18:00:00.544 [analysis] dropped 1 unverified quote(s) on pell
+2026-12-11 18:00:00.544 [analysis] dropped 1 unverified quote(s) on berrin
+2026-12-11 18:00:00.545 [analysis] dropped 1 unverified quote(s) on casper
+2026-12-11 18:01:57.599 [ollama] output truncated done_reason=length bytes=29623 model=qwen3.5:4b
+2026-12-11 18:07:17.521 [ollama] output truncated done_reason=length bytes=29629 model=qwen3.5:4b
+2026-12-11 18:13:06.418 [ollama] output truncated done_reason=length bytes=28968 model=qwen3.5:4b
+2026-12-11 18:14:49.026 [ollama] output truncated done_reason=length bytes=32169 model=qwen3.5:4b
+2026-12-11 18:16:36.923 [ollama] output truncated done_reason=length bytes=34027 model=qwen3.5:4b
+2026-12-11 18:16:36.933 [analysis] failed {
+  manuscriptId: 'mns_AlzvMLL3ig',
+  lastStep: 'phase=1 Chapter 1/1 — re-attributing a 2,086-char section as 3 smaller ones (split depth 2).',
+  model: 'qwen3.5:4b',
+  name: 'AnalyzerTruncatedError',
+  status: undefined,
+  upstreamStatus: undefined,
+  upstreamCode: undefined,
+  message: 'ollama output truncated (reason=length) after 34027 bytes — chapter too large for a single call.',
+  details: undefined
+}
+2026-12-11 18:19:48.385 [analysis] widow-casper has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:19:48.385 [analysis] brann-weir has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:19:48.386 [analysis] berrin-weir has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:19:48.386 [analysis] lessom has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:19:48.386 [analysis] ivo has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:19:48.386 [analysis] wren has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:19:48.386 [analysis] father-lessom has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:19:48.387 [analysis] pell has 1 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:47:00.260 [ollama] output truncated done_reason=length bytes=55092 model=qwen3.5:9b
+2026-12-11 18:48:09.809 [analysis] wren has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:48:09.809 [analysis] widow-casper has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:48:09.809 [analysis] brann-weir has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:48:09.809 [analysis] father-lessom has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:48:09.809 [analysis] ivo has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:48:09.810 [analysis] hart has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:48:09.810 [analysis] wren-sparrow has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 18:54:46.224 [analysis] chapter 1 stage2 coverage SUSPECT after retries: Duplicated block — 27 consecutive sentences repeat earlier ones at offset 212 (repeat-loop).
+2026-12-11 18:54:58.530 [endpoint-limits] listing http://127.0.0.1:8160/v1/models failed; output caps fall back to context minus input: Endpoint model listing failed (ECONNREFUSED).
+2026-12-11 18:54:58.536 [annotate-emotion] chapter failed 1 AnalyzerTargetInputTooLargeError: prompt is larger than the fallback target Ollama (qwen3.5:9b) can take (context 16384 tokens)
+    at FallbackAnalyzer.guard (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\index.ts:268:21)
+    at FallbackAnalyzer.runOnTarget (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\index.ts:406:21)
+    at FallbackAnalyzer.switchTo (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\index.ts:397:17)
+    at FallbackAnalyzer.route (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\index.ts:435:70)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\annotate-emotion.ts:283:32)
+    at async withPassEval (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\analyzer-eval-stats.ts:197:20)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\annotate-emotion.ts:267:11) {
+  transport: 'ollama',
+  model: 'qwen3.5:9b',
+  targetLabel: 'Ollama (qwen3.5:9b)',
+  limitTokens: 16384,
+  family: 'context'
+}
+2026-12-11 18:55:05.618 [annotate-emotion] chapter failed 1 AnalyzerTargetInputTooLargeError: prompt is larger than the fallback target Ollama (qwen3.5:9b) can take (context 2048 tokens)
+    at FallbackAnalyzer.guard (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\index.ts:268:21)
+    at FallbackAnalyzer.runOnTarget (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\index.ts:406:21)
+    at FallbackAnalyzer.switchTo (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\index.ts:397:17)
+    at FallbackAnalyzer.route (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\index.ts:435:70)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\annotate-emotion.ts:283:32)
+    at async withPassEval (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\analyzer-eval-stats.ts:197:20)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\annotate-emotion.ts:267:11) {
+  transport: 'ollama',
+  model: 'qwen3.5:9b',
+  targetLabel: 'Ollama (qwen3.5:9b)',
+  limitTokens: 2048,
+  family: 'context'
+}
+2026-12-11 19:21:30.173 [endpoint-limits] listing http://127.0.0.1:8160/v1/models failed; output caps fall back to context minus input: Endpoint model listing failed (ECONNREFUSED).
+2026-12-11 19:21:30.179 [annotate-emotion] chapter failed 1 AnalyzerTargetInputTooLargeError: prompt is larger than the fallback target Ollama (qwen3.5:9b) can take (context 32768 tokens)
+    at FallbackAnalyzer.guard (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\index.ts:268:21)
+    at FallbackAnalyzer.runOnTarget (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\index.ts:406:21)
+    at FallbackAnalyzer.switchTo (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\index.ts:397:17)
+    at FallbackAnalyzer.route (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\index.ts:435:70)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\annotate-emotion.ts:283:32)
+    at async withPassEval (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\analyzer\analyzer-eval-stats.ts:197:20)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\annotate-emotion.ts:267:11) {
+  transport: 'ollama',
+  model: 'qwen3.5:9b',
+  targetLabel: 'Ollama (qwen3.5:9b)',
+  limitTokens: 32768,
+  family: 'context'
+}
+2026-12-11 19:21:41.837 [openai:target] stream idle ?ms — retrying in 1618ms (attempt 2/3)
+2026-12-11 19:21:43.481 [analysis] failed {
+  manuscriptId: 'mns_AqUipvyUMK',
+  lastStep: 'phase=1 Chapter 1/1 — Chapter One — The Long Knock (108,561 chars, ~9m 50s) via Ollama (qwen3.5:9b)…',
+  model: 'qwen3.5:9b',
+  name: 'AnalyzerUnreachableError',
+  status: undefined,
+  upstreamStatus: undefined,
+  upstreamCode: undefined,
+  message: 'Ollama unreachable (qwen3.5:9b) — switched to endpoint A117 llama target 16k (qwen38); the fallback is unreachable too: Endpoint qwen38 is unreachable (ECONNREFUSED).',
+  details: undefined
+}

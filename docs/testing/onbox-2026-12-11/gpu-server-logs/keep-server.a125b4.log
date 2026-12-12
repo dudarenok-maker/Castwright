@@ -1,0 +1,11 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+2026-12-11 09:31:19.262 [server] diagnostic report on a fatal error -> C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\logs\node-reports
+2026-12-11 09:31:19.546 [server] listening on http://localhost:8140
+2026-12-11 09:31:19.546 [server] workspace root: C:\Claude\Projects\castwright-workspace-gpu-server
+2026-12-11 09:31:19.553 [server] LAN URL: http://192.168.86.55:8140
+2026-12-11 09:31:19.554 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-11 09:31:19.554 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-11 09:31:19.940 [sidecar] spawned pid=38924 (PRELOAD_COQUI=0, PRELOAD_QWEN=0, PRELOAD_KOKORO=0, modelKey=qwen3-tts-1.7b)
+2026-12-11 09:33:14.975 [tts:catalog-audit] Sidecar at http://localhost:9060 is reachable but the Coqui XTTS model is not loaded — audit deferred. It runs on demand via GET /api/sidecar/catalog-audit once XTTS is loaded.
+2026-12-11 09:38:25.761 [generation] chapter 3 "Chapter One — The Knock" rendered: lines=41 groups=42 audio=227.9s synth=361.1s rtf=1.58 (0.63x realtime); run: 1 ch, rtf=1.58, 10.0 ch/hr
+2026-12-11 09:38:27.568 [generation] VRAM reconcile: evicting unused Qwen tier(s) [0.6B]
