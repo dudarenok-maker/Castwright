@@ -38,6 +38,10 @@ export type HandoffKey =
   | '2'
   | `2-ch${number}`
   | `2-ch${number}-c${number}`
+  | `c2-ch${number}`
+  | `c2-ch${number}-c${number}`
+  | `f2-ch${number}`
+  | `f2-ch${number}-c${number}`
   | `emotion-ch${number}`
   | `review-ch${number}`
   | `instruct-ch${number}`
@@ -62,6 +66,21 @@ export function stage2HandoffKey(chapterId: number, seq?: number): HandoffKey {
   return seq === undefined ? `2-ch${chapterId}` : `2-ch${chapterId}-c${seq}`;
 }
 
+/** #2366 (plan 298) — the key of a numbered-units stage-2 call. Its own, because
+    writeInbox removes the previous reply under a key: a full-text fallback under
+    `2-ch{n}` must not delete the units reply that explains it. */
+export function stage2UnitsHandoffKey(chapterId: number, seq?: number): HandoffKey {
+  return seq === undefined ? `c2-ch${chapterId}` : `c2-ch${chapterId}-c${seq}`;
+}
+
+/** #2366 (plan 298) - the key of the shadow-mode CONTROL call (fullB): the same
+    full-text prompt as fullA, a second time. Its own key, because writeInbox removes
+    the previous reply under a key and fullA already owns `2-ch{n}`. The `f2` prefix
+    keeps `-stagef2-ch{n}.json` out of every stage-2 reply matcher. */
+export function stage2ControlHandoffKey(chapterId: number, seq?: number): HandoffKey {
+  return seq === undefined ? `f2-ch${chapterId}` : `f2-ch${chapterId}-c${seq}`;
+}
+
 async function ensureDirs(): Promise<void> {
   await mkdir(INBOX, { recursive: true });
   await mkdir(OUTBOX, { recursive: true });
@@ -75,6 +94,17 @@ export function inboxPath(manuscriptId: string, key: HandoffKey): string {
 
 export function outboxPath(manuscriptId: string, key: HandoffKey): string {
   const p = join(OUTBOX, `${sanitizeIdSegment(safeSegment(manuscriptId))}-stage${key}.json`);
+  assertContained(OUTBOX, p);
+  return p;
+}
+
+/** #2366 (plan 298) - where a shadow-mode record lives, named after the units key it
+    belongs to (`<m>-stagec2-ch{n}[-c{seq}].shadow.json`). Never matches the stage-2
+    reply patterns (`stage2...-ch{n}.json`, REPLY_NAME). A later run of the same
+    chapter asks for `run` 2, 3, ... (`....r2.shadow.json`) rather than overwrite. */
+export function shadowRecordPath(manuscriptId: string, key: HandoffKey, run = 1): string {
+  const tag = run > 1 ? `.r${run}` : '';
+  const p = join(OUTBOX, `${sanitizeIdSegment(safeSegment(manuscriptId))}-stage${key}${tag}.shadow.json`);
   assertContained(OUTBOX, p);
   return p;
 }
