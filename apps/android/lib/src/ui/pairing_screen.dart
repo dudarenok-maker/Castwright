@@ -97,6 +97,11 @@ class _PairingScreenState extends State<PairingScreen> {
 
   Future<void> _pair() async {
     var paired = false;
+    // The route this request belongs to. PopScope blocks back, but a programmatic pop, a route
+    // pushed on top or a deep link's new PairingScreen can still take it away; `mounted` alone
+    // stays true through the exit transition, so a late result would save and pop someone else's route.
+    final route = ModalRoute.of(context);
+    bool stillOurs() => mounted && (route?.isCurrent ?? true);
     setState(() {
       _busy = true;
       _error = null;
@@ -105,12 +110,13 @@ class _PairingScreenState extends State<PairingScreen> {
       final qr = PairingQr.checked(
           _host.text.trim(), _code.text.trim(), _fpTag.text.trim());
       final conn = await widget.service.pair(qr, label: 'Companion');
+      if (!stillOurs()) return;
       final stamped =
           conn.server.copyWith(pairedAt: DateTime.now().toIso8601String());
       await widget.store.save(stamped);
       await widget.store.saveCaPem(conn.caPem);
       paired = true;
-      if (mounted) Navigator.of(context).pop(stamped);
+      if (mounted && (route?.isCurrent ?? true)) Navigator.of(context).pop(stamped);
     } on PairingException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } on FormatException catch (e) {

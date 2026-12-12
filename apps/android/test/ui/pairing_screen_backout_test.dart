@@ -85,7 +85,8 @@ void main() {
     await _fillAndPair(tester);
 
     await tester.pageBack();
-    await tester.pump();
+    // Past the ~300 ms exit transition, so a route that did pop would be gone.
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(PairingScreen), findsOneWidget);
     expect(popped, isFalse);
 
@@ -108,7 +109,8 @@ void main() {
     await _fillAndPair(tester);
 
     await tester.pageBack();
-    await tester.pump();
+    // Past the ~300 ms exit transition, so a route that did pop would be gone.
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(PairingScreen), findsOneWidget);
 
     gate.completeError(const RedeemRejected());
@@ -151,7 +153,8 @@ void main() {
     await _fillAndPair(tester);
 
     await tester.pageBack();
-    await tester.pump();
+    // Past the ~300 ms exit transition, so a route that did pop would be gone.
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(PairingScreen), findsOneWidget);
 
     gate.complete(const RedeemResult(token: 'tok', caFingerprint: 'AB:CD'));
@@ -172,7 +175,8 @@ void main() {
     await tester.pump();
 
     await tester.pageBack();
-    await tester.pump();
+    // Past the ~300 ms exit transition, so a route that did pop would be gone.
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(PairingScreen), findsOneWidget);
 
     store.saveGate!.complete();
@@ -183,6 +187,75 @@ void main() {
     expect(pushed, isNotNull);
     expect(pushed!.token, 'tok');
     expect(store.savedCaPem, isNotNull);
+  });
+
+  // The guard behind the PopScope: a route removed some other way (programmatic pop, a route
+  // pushed on top) must not let a late pair save credentials or pop someone else's route.
+  testWidgets('(j) route popped programmatically mid-flight: a late pair saves nothing and pops nothing',
+      (tester) async {
+    final store = FakeStore();
+    final gate = Completer<RedeemResult>();
+    await open(tester, _service(gate), store);
+    await _fillAndPair(tester);
+
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100)); // inside the exit transition
+
+    gate.complete(const RedeemResult(token: 'tok', caFingerprint: 'AB:CD'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(store.saved, isNull);
+    expect(store.savedCaPem, isNull);
+    expect(find.text('open'), findsOneWidget); // the home route survived
+    expect(pushed, isNull);
+  });
+
+  testWidgets('(k) another route pushed on top mid-flight: a late pair saves nothing and does not pop it',
+      (tester) async {
+    final store = FakeStore();
+    final gate = Completer<RedeemResult>();
+    await open(tester, _service(gate), store);
+    await _fillAndPair(tester);
+
+    unawaited(tester
+        .state<NavigatorState>(find.byType(Navigator))
+        .push(MaterialPageRoute<void>(builder: (_) => const Text('on top'))));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    gate.complete(const RedeemResult(token: 'tok', caFingerprint: 'AB:CD'));
+    await tester.pumpAndSettle();
+
+    expect(store.saved, isNull);
+    expect(store.savedCaPem, isNull);
+    expect(find.text('on top'), findsOneWidget);
+    expect(popped, isFalse);
+  });
+
+  testWidgets('(l) whole app: route popped mid-flight, a late pair leaves the home screen showing',
+      (tester) async {
+    final store = FakeStore();
+    final gate = Completer<RedeemResult>();
+    await tester.pumpWidget(
+        AudiobookCompanionApp(store: store, service: _service(gate)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Pair a device'));
+    await tester.pumpAndSettle();
+    await _fillAndPair(tester);
+
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    gate.complete(const RedeemResult(token: 'tok', caFingerprint: 'AB:CD'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
+
+    expect(store.saved, isNull);
+    expect(find.byType(PairingScreen), findsNothing);
+    expect(find.widgetWithText(FilledButton, 'Pair a device'), findsOneWidget);
   });
 
   testWidgets('(h) after a failed pair, back works again', (tester) async {
