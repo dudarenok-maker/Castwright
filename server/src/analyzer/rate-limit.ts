@@ -3,7 +3,8 @@
    60-s window of request timestamps), TPM (sliding 60-s window of
    {timestamp, tokens} entries — input tokens per minute, since Google's
    TPM doesn't count output), and RPD (daily counter that resets at Pacific
-   midnight, Gemini's reset boundary).
+   midnight for Gemini ids (Gemini's reset boundary), UTC midnight for
+   OpenAI-compatible endpoint ids).
 
    The shape exists because retries that bypass the limiter were the
    actual cause of most observed 500/503/429 storms — a 5xx single-retry
