@@ -1230,7 +1230,8 @@ async function runExportJob(
     never reaches it, and a book renamed by Library Edit and then deleted from
     its unreadable row is evicted under the path-derived id, not the id the
     rows were keyed by. Both are healed at the next `rehydrateBook` for that
-    book, which drops terminal rows whose manifest is gone (#5618). The
+    book, which drops a row whose manifest is gone, whatever its status
+    (#5618). The
     repaired-book gate half of the renamed-book case stays open, tracked
     separately. */
 export function forgetBookExports(bookId: string): void {

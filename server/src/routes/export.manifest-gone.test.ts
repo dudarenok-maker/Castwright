@@ -166,7 +166,7 @@ const start = () =>
   request(app).post(`/api/books/${bookId}/exports`).send({ format: 'mp3-zip', destination: 'download' });
 const ids = (body: Array<{ id: string }>) => body.map((j) => j.id);
 
-describe('rehydrateBook drops terminal rows whose manifest is gone (#5618)', () => {
+describe('rehydrateBook drops a row whose manifest is gone, whatever its status (#5618)', () => {
   it('does not list the old exports of a book folder removed outside the app', async () => {
     scaffold(TITLE, bookId, { manifestsDir: true, withExport: true });
     expect((await list()).body).toMatchObject([{ id: EXPORT_ID, bookId }]);
