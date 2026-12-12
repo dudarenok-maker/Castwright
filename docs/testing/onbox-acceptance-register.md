@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 34 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 35 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**54 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**55 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A143 -->
+<!-- next-id: A144 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -715,6 +715,20 @@ The automated tests prove exclude's journalled drop, the restructure's relabel j
 **Setup:** The GPU box with the real sidecar and Qwen resident, the speaker QA model enabled, a real rendered book with review on and at least two characters. Scoring only scores chapters rendered with speaker QA on, and a pass that needs 8 audition centroids ran 18+ min on the 16 GB card with exclude refused `book_busy` the whole time.
 
 **Criteria:** [Plan 295](../features/295-chapter-take-lifecycle.md), "Phase 4 on-box acceptance". Clears when each bullet is recorded with the listing, timings or log lines it produced. Issue [#4324](https://github.com/dudarenok-maker/Castwright/issues/4324).
+
+### A143 · A splice on a real M4A book no longer drifts by 1024 samples ([#5666](https://github.com/dudarenok-maker/Castwright/issues/5666)) · **the GPU box, a real sidecar, a real M4A book**
+
+The automated tests prove, with real ffmpeg, that an AAC/M4A encode is a normal MP4 with an edit list, that a decode of it starts at lag 0 against the source, and that it decodes less than 1024 samples longer than the source (the trailing encoder padding). They cannot show a chapter rendered by the real sidecar and re-recorded through the real splice route on a real book keeping `segments.json` aligned with the decoded audio.
+
+**Owed:**
+
+- **A fresh M4A chapter and one re-record line up with `segments.json`.** On a book set to AAC/M4A, rendered on a build that contains the #5666 fix (a chapter rendered earlier keeps its offset, so render it again), (1) decode the chapter with `ffmpeg -v error -i <chapter>.m4a -f s16le -ac 1 -ar 24000 -` and compare its sample count with `durationSec x 24000` from `segments.json`: it must be at most 1023 samples longer (before the fix it was 1,660 to 1,984 longer); (2) re-record one line, then run `M4A-rerun-logs/lag.mjs` (in `docs/testing/onbox-2026-12-11/`) on `.previous.m4a` against the live take at three times outside the changed line: the lag must be 0 (before the fix it was a constant 1024). Record both numbers and the chapter.
+
+**Proven so far:** On 2026-12-12 at build 3ba89c55 (#5632), before the fix, the same measurement gave 1,984 and 1,660 samples over and a constant 1024-sample lag (evidence `onbox-2026-12-11/M4A-rerun-2026-12-12.md`, observation 1; `M4A-rerun-logs/a114-lag.txt`, `a140-splice2-lag.txt`). On the fix branch, with real ffmpeg on 3.3 s of noise, the lag is 0 and the decode is 672 samples over (`server/src/tts/aac.test.ts`).
+
+**Setup:** The GPU box with the real sidecar and Qwen resident, and a real book set to the AAC/M4A format, rendered on a build that contains the #5666 fix.
+
+**Criteria:** This row. Clears when the sample-count difference for a freshly rendered chapter and the lag at three times after a one-line re-record are recorded. Issue [#5666](https://github.com/dudarenok-maker/Castwright/issues/5666).
 
 ## Group B — local Ollama analyzer only
 
