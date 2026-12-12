@@ -32,6 +32,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import types
 from pathlib import Path
 from typing import Any
@@ -447,7 +448,8 @@ def test_empty_batch_raises(qwen_batch_runtime) -> None:
 
 _BATCH_LOG = re.compile(
     r"qwen batch synth: model=\S+ items=(\d+) voices=(\d+) text_len=(\d+) "
-    r"load_ms=[0-9.]+ gen_ms=[0-9.]+ audio_ms=[0-9.]+ rtf=([0-9.]+)"
+    r"load_ms=[0-9.]+ gen_ms=[0-9.]+ audio_ms=[0-9.]+ rtf=([0-9.]+) "
+    r"max_text_len=(\d+) langs=\S+ vram_alloc_mb=\S+ vram_reserved_mb=\S+"
 )
 
 
@@ -480,6 +482,298 @@ def test_synthesize_batch_logs_aggregate_rtf(qwen_batch_runtime, caplog) -> None
     assert int(m.group(2)) == 2  # distinct voices (a appears twice, b once)
     assert int(m.group(3)) == len("Apple.") + len("Banana!!") + len("Cat")  # text_len
     float(m.group(4))  # rtf parses as a float
+    assert int(m.group(5)) == len("Banana!!")  # max_text_len
+    # The fake torch has no CUDA, so both VRAM tokens read n/a.
+    assert "vram_alloc_mb=n/a vram_reserved_mb=n/a" in lines[0]
+
+
+def _fake_vram_readings(monkeypatch, model: Any) -> None:
+    """`_cuda_vram_mb()` reads low until `model` has run its forward, high after.
+    Keyed on the forward, not on call order, so two reads taken back to back
+    (both before it) cannot pass as a before/after pair."""
+    reading = [(1500.4, 2100.9, 8586.0)]
+    real = model.generate_voice_clone
+
+    def forward(**kwargs: Any):
+        result = real(**kwargs)
+        reading[0] = (1900.2, 6400.7, 8586.0)
+        return result
+
+    monkeypatch.setattr(model, "generate_voice_clone", forward)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: reading[0])
+
+
+def _batch_line(engine, model: str, items: list, caplog) -> str:
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        engine.synthesize_batch(model, items)
+    lines = [r.getMessage() for r in caplog.records if "qwen batch synth:" in r.getMessage()]
+    assert len(lines) == 1, f"expected exactly one batch-synth log line, got {lines!r}"
+    return lines[0]
+
+
+def test_synthesize_batch_log_carries_vram_before_and_after(
+    qwen_batch_runtime, monkeypatch, caplog
+) -> None:
+    """#5578 — the line carries the card's allocated/reserved MB around the forward."""
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    _fake_vram_readings(monkeypatch, engine._base)
+
+    line = _batch_line(engine, "0.6b", [{"voice": "a", "text": "Apple."}], caplog)
+
+    assert "vram_alloc_mb=1500->1900" in line
+    assert "vram_reserved_mb=2101->6401" in line
+
+
+def test_synthesize_batch_1_7b_log_carries_vram_before_and_after(
+    qwen_batch_runtime, monkeypatch, caplog
+) -> None:
+    """#5578 — the 1.7B branch shares the perf line, so it carries the tokens too."""
+    engine = qwen_batch_runtime["engine"]
+    fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
+    monkeypatch.setattr(engine, "_base17", fake17)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(
+        engine,
+        "_load_voice_prompt_17b",
+        lambda voice: ([_FakePromptItem(1000, "pangram")], "English", False),
+    )
+    _fake_vram_readings(monkeypatch, fake17)
+
+    line = _batch_line(engine, "1.7b", [{"voice": "p", "text": "Hello."}], caplog)
+
+    assert "model=1.7b " in line
+    assert "vram_alloc_mb=1500->1900" in line
+    assert "vram_reserved_mb=2101->6401" in line
+
+
+def test_synthesize_batch_vram_before_excludes_the_lazy_0_6b_load(
+    qwen_batch_runtime, monkeypatch, caplog
+) -> None:
+    """#5578 — Qwen loads lazily, so the first batch's `_ensure_base_loaded` moves
+    VRAM by the weights. The line must not report that as the batch's own climb."""
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    reading = [(100.0, 200.0, 8586.0)]
+    real_forward = engine._base.generate_voice_clone
+
+    def forward(**kwargs: Any):
+        result = real_forward(**kwargs)
+        reading[0] = (1900.2, 6400.7, 8586.0)
+        return result
+
+    def load() -> None:
+        reading[0] = (1500.4, 2100.9, 8586.0)  # weights land: 100 -> 1500 style jump
+
+    monkeypatch.setattr(engine._base, "generate_voice_clone", forward)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: reading[0])
+    monkeypatch.setattr(engine, "_ensure_base_loaded", load)
+
+    line = _batch_line(engine, "0.6b", [{"voice": "a", "text": "Apple."}], caplog)
+
+    assert "vram_alloc_mb=1500->1900" in line
+    assert "vram_reserved_mb=2101->6401" in line
+
+
+def test_synthesize_batch_vram_before_excludes_the_lazy_1_7b_load(
+    qwen_batch_runtime, monkeypatch, caplog
+) -> None:
+    """#5578 — same for the 1.7B branch: a cold `_ensure_base17_loaded` (first batch,
+    or the first after the idle watchdog freed it) must not count as the climb."""
+    engine = qwen_batch_runtime["engine"]
+    fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
+    monkeypatch.setattr(engine, "_base17", fake17)
+    monkeypatch.setattr(
+        engine,
+        "_load_voice_prompt_17b",
+        lambda voice: ([_FakePromptItem(1000, "pangram")], "English", False),
+    )
+    reading = [(100.0, 200.0, 8586.0)]
+    real_forward = fake17.generate_voice_clone
+
+    def forward(**kwargs: Any):
+        result = real_forward(**kwargs)
+        reading[0] = (1900.2, 6400.7, 8586.0)
+        return result
+
+    def load() -> None:
+        reading[0] = (1500.4, 2100.9, 8586.0)
+
+    monkeypatch.setattr(fake17, "generate_voice_clone", forward)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: reading[0])
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", load)
+
+    line = _batch_line(engine, "1.7b", [{"voice": "p", "text": "Hello."}], caplog)
+
+    assert "vram_alloc_mb=1500->1900" in line
+    assert "vram_reserved_mb=2101->6401" in line
+
+
+@pytest.mark.parametrize("model_name", ["0.6b", "1.7b"])
+def test_synthesize_batch_vram_after_is_not_moved_by_an_overlapping_batch(
+    qwen_batch_runtime, monkeypatch, caplog, model_name
+) -> None:
+    """#5578 — "after" is read inside `_synth_lock`, right after the forward. Batch
+    A's post-forward work (audio length) runs with the lock released; batch B's
+    forward lands in that gap and must not show up as A's climb."""
+    engine = qwen_batch_runtime["engine"]
+    if model_name == "1.7b":
+        model = _BatchFakeQwen("qwen3-1.7b-fake")
+        monkeypatch.setattr(engine, "_base17", model)
+        monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+        monkeypatch.setattr(
+            engine,
+            "_load_voice_prompt_17b",
+            lambda voice: ([_FakePromptItem(1000, "pangram")], "English", False),
+        )
+        voice = "p"
+    else:
+        _design(engine, "a")
+        model = engine._base
+        voice = "a"
+    reading = [(1500.4, 2100.9, 8586.0)]
+    forwards = [(1900.2, 6400.7, 8586.0), (3000.1, 8000.3, 8586.0)]
+    real_forward = model.generate_voice_clone
+
+    def forward(**kwargs: Any):
+        result = real_forward(**kwargs)
+        reading[0] = forwards.pop(0)
+        return result
+
+    a_in_audio = threading.Event()
+    b_done = threading.Event()
+    real_audio = main._audio_duration_ms
+    a_thread = []
+
+    def audio_ms(w, sr):
+        if threading.current_thread() is a_thread[0] and not a_in_audio.is_set():
+            a_in_audio.set()  # A has released the lock; let B's forward run now
+            assert b_done.wait(timeout=10)
+        return real_audio(w, sr)
+
+    monkeypatch.setattr(model, "generate_voice_clone", forward)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: reading[0])
+    monkeypatch.setattr(main, "_audio_duration_ms", audio_ms)
+    items = [{"voice": voice, "text": "Apple."}]
+
+    def run_b() -> None:
+        assert a_in_audio.wait(timeout=10)
+        engine.synthesize_batch(model_name, items)
+        b_done.set()
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        a = threading.Thread(target=lambda: engine.synthesize_batch(model_name, items))
+        a_thread.append(a)
+        b = threading.Thread(target=run_b)
+        a.start()
+        b.start()
+        a.join(timeout=20)
+        b.join(timeout=20)
+
+    lines = [r.getMessage() for r in caplog.records if "qwen batch synth:" in r.getMessage()]
+    assert len(lines) == 2, f"expected two batch-synth log lines, got {lines!r}"
+    assert any(
+        "vram_alloc_mb=1500->1900" in ln and "vram_reserved_mb=2101->6401" in ln
+        for ln in lines
+    ), f"batch A's line absorbed batch B's climb: {lines!r}"
+
+
+_FAILED_BATCH_LOG = re.compile(
+    r"qwen batch synth failed: model=(\S+) items=(\d+) voices=(\d+) text_len=(\d+) "
+    r"load_ms=[0-9.]+ gen_ms=[0-9.]+ max_text_len=(\d+) langs=\S+ "
+    r"vram_alloc_mb=(\S+) vram_reserved_mb=(\S+) error=(\S+)"
+)
+
+
+def _raising_forward(monkeypatch, model: Any, reading: list) -> None:
+    """Swap `model.generate_voice_clone` for one that climbs VRAM, then raises OOM-style."""
+
+    def forward(**kwargs: Any):
+        reading[0] = (1900.2, 6400.7, 8586.0)
+        raise MemoryError("CUDA out of memory (fake)")
+
+    monkeypatch.setattr(model, "generate_voice_clone", forward)
+    monkeypatch.setattr(main, "_cuda_vram_mb", lambda: reading[0])
+
+
+def test_synthesize_batch_forward_raise_still_logs_the_batch(
+    qwen_batch_runtime, monkeypatch, caplog
+) -> None:
+    """#5578 — the batch whose forward raises (an OOM) is the one the telemetry is
+    for: it must still emit its line, and the exception must still propagate."""
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")
+    _raising_forward(monkeypatch, engine._base, [(1500.4, 2100.9, 8586.0)])
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        with pytest.raises(MemoryError):
+            engine.synthesize_batch("0.6b", [{"voice": "a", "text": "Apple."}])
+
+    lines = [r.getMessage() for r in caplog.records if "qwen batch synth failed:" in r.getMessage()]
+    assert len(lines) == 1, f"expected exactly one failed-batch line, got {lines!r}"
+    m = _FAILED_BATCH_LOG.search(lines[0])
+    assert m, f"failed-batch log shape drifted: {lines[0]!r}"
+    assert m.group(1) == "0.6b"
+    assert int(m.group(2)) == 1  # items
+    assert int(m.group(4)) == len("Apple.")  # text_len
+    assert m.group(6) == "1500->1900"
+    assert m.group(7) == "2101->6401"
+    assert m.group(8) == "MemoryError"
+
+
+def test_synthesize_batch_1_7b_forward_raise_still_logs_the_batch(
+    qwen_batch_runtime, monkeypatch, caplog
+) -> None:
+    engine = qwen_batch_runtime["engine"]
+    fake17 = _BatchFakeQwen("qwen3-1.7b-fake")
+    monkeypatch.setattr(engine, "_base17", fake17)
+    monkeypatch.setattr(engine, "_ensure_base17_loaded", lambda: None)
+    monkeypatch.setattr(
+        engine,
+        "_load_voice_prompt_17b",
+        lambda voice: ([_FakePromptItem(1000, "pangram")], "English", False),
+    )
+    _raising_forward(monkeypatch, fake17, [(1500.4, 2100.9, 8586.0)])
+
+    with caplog.at_level(logging.INFO, logger="sidecar"):
+        with pytest.raises(MemoryError):
+            engine.synthesize_batch("1.7b", [{"voice": "p", "text": "Hello."}])
+
+    lines = [r.getMessage() for r in caplog.records if "qwen batch synth failed:" in r.getMessage()]
+    assert len(lines) == 1, f"expected exactly one failed-batch line, got {lines!r}"
+    m = _FAILED_BATCH_LOG.search(lines[0])
+    assert m, f"failed-batch log shape drifted: {lines[0]!r}"
+    assert m.group(1) == "1.7b"
+    assert m.group(6) == "1500->1900"
+    assert m.group(7) == "2101->6401"
+
+
+def test_synthesize_batch_log_lists_sorted_distinct_languages(
+    qwen_batch_runtime, caplog
+) -> None:
+    """#5578 — `langs` is the sorted set of the per-item languages actually used."""
+    engine = qwen_batch_runtime["engine"]
+    _design(engine, "a")  # manifest language: English
+    items = [
+        {"voice": "a", "text": "Hallo.", "language": "German"},
+        {"voice": "a", "text": "Hello."},
+        {"voice": "a", "text": "Welt.", "language": "German"},
+    ]
+
+    line = _batch_line(engine, "0.6b", items, caplog)
+
+    assert " langs=English,German " in line
+
+
+def test_synthesize_batch_vram_telemetry_is_read_only() -> None:
+    """#5578 — measurement only: resetting torch's peak stats would corrupt the
+    admission controller's footprint learning, and `empty_cache` would change the
+    behaviour being measured."""
+    import inspect
+
+    src = inspect.getsource(main.QwenEngine.synthesize_batch)
+    assert "reset_peak_memory_stats" not in src
+    assert "empty_cache" not in src
 
 
 # ── HTTP surface: the length-prefixed binary frame ───────────────────────

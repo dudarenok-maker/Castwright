@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 33 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 34 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 2 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 7 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**55 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**56 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A144 -->
+<!-- next-id: A145 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -700,6 +700,23 @@ The automated tests prove, with real ffmpeg, that an AAC/M4A encode is a normal 
 
 **Criteria:** This row. Clears when the sample-count difference for a freshly rendered chapter and the lag at three times after a one-line re-record are recorded. Issue [#5666](https://github.com/dudarenok-maker/Castwright/issues/5666).
 
+### A144 · Qwen 0.6B batch VRAM on a German chapter vs an English one is measured, so the 8 GB-card recycle has a named cause ([#5578](https://github.com/dudarenok-maker/Castwright/issues/5578)) · **single 8 GB card (the 4070 laptop with its display attached), real Qwen sidecar with the 0.6B installed, a German and an English book**
+
+On the single 8 GB RTX 4070 box, a German chapter of about 80 lines at Standard (Qwen 0.6B) drove torch reserved VRAM to 8892 MB and 8437 MB against an 8414 MB limit (exit 43), while the English book at Standard held near 6 GB (seen during an attempt at row A132, written up on [PR #5540](https://github.com/dudarenok-maker/Castwright/pull/5540)'s branch). Those runs were not clean: two overlapped another render, and none logged VRAM per batch. The automated tests cannot show what a real model does with real VRAM, so the cause is still unknown.
+
+**Owed:**
+
+- **Clean German repro, QA off.** Freshly recycled sidecar, no other render or mint, `qa.asr.enabled` and `qa.speaker.enabled` off, Standard (0.6B), the roughly 80-line chapter of the German book (*Der Auftrag von Coalfall*, a copy in a scratch workspace). Record every `qwen batch synth:` line (and any `qwen batch synth failed:` line, which a batch whose forward raised writes instead, with an `error=` token and no `audio_ms`/`rtf`) in `logs/tts.err.log` (stderr; `logs/tts.log` holds only access lines): `items`, `text_len`, `max_text_len`, `langs`, `vram_alloc_mb`, `vram_reserved_mb` (both read `before->after`), plus the watchdog's `sidecar memory: ... vram_reserved=... (peak ...)` lines. Say whether reserved crosses the 8414 MB limit.
+- **Same chapter, QA on.** Repeat with per-sentence ASR QA on (note `qa.asr.device`, default `cpu`) and, separately, with the speaker check on. Record the change in peak reserved against the QA-off run.
+- **English control.** The comparable chapter of the English book, same settings as the QA-off run: peak reserved, largest `max_text_len`, batch sizes.
+- **Read the cause off the lines.** State which pattern they show: (a) reserved climbs with a wide or long-text batch (take the batch with the largest `vram_reserved_mb` jump and look at its `items` x `max_text_len`); (b) one batch has `gen_ms` / `audio_ms` far above its neighbours (a runaway decode); (c) reserved climbs steadily across similar-sized batches with `vram_alloc_mb` flat (allocator fragmentation, which `empty_cache` cannot compact on Windows: see the `_cuda_vram_mb` docstring in `server/tts-sidecar/main.py`); or (d) none of these, and the climb came from something else resident (check `GET /health`: `qwen_loaded`, `qwen_base17_loaded`, `model_loaded` for Coqui, `asr_loaded`, `spk_loaded`). The pattern named here is what the owner decides the fix from.
+
+**Proven so far:** Nothing on the box. The pytest in `server/tts-sidecar/tests/test_batch_synthesis.py` proves the log fields' format with fakes.
+
+**Setup:** The single 8 GB GPU box with the real Qwen sidecar (0.6B Base installed), the German book and the English book as copies in a scratch workspace (never the owner's workspace), a freshly started sidecar.
+
+**Criteria:** This row. Clears when each bullet is recorded with the log lines it produced and the last bullet names the pattern. Issue [#5578](https://github.com/dudarenok-maker/Castwright/issues/5578).
+
 ## Group B — local Ollama analyzer only
 
 <!-- next-id: B113 -->
@@ -1009,13 +1026,14 @@ A resume-sync pull now re-seeks the book that is open in the phone's player, onl
 **Owed:**
 
 - **Setup.** Pair a phone with the server on the LAN and have a book with at least two chapters, plus a second book, available on both the web and the phone.
-- **A save during a pulled load, then a book switch.** Put the web's newer place in a chapter the phone has not downloaded, so the phone streams it. Trigger the sync with the phone paused and, while that chapter is still loading, background the app or press play and pause. Then switch to another book on the phone and back. The first book resumes at the web's place, and the web still shows that place: the phone pushed no older position. Not run on 2026-12-11: the pulled load takes about 1 s on this LAN, so a play or pause "while it is still loading" could not be placed (one attempt landed 0.4 s before the pull, and the phone's played save was then legitimately newer than the web PUT and overwrote it). It needs a slower network or a throttled emulator. A chapter to stream was made by deleting its `audio.mp3` with `run-as` on a debug build; "Auto-delete finished chapters" did not remove a finished chapter in the same run (not investigated).
+- **A save during a pulled load, then a book switch.** Put the web's newer place in a chapter the phone has not downloaded, so the phone streams it. Trigger the sync with the phone paused and, while that chapter is still loading, background the app or press play and pause. Then switch to another book on the phone and back. The first book resumes at the web's place, and the web still shows that place: the phone pushed no older position. Not run on 2026-12-11: the pulled load takes about 1 s on this LAN, so a play or pause "while it is still loading" could not be placed (one attempt landed 0.4 s before the pull, and the phone's played save was then legitimately newer than the web PUT and overwrote it). It needs a slower network or a throttled emulator. A chapter to stream was made by deleting its `audio.mp3` with `run-as` on a debug build; "Auto-delete finished chapters" (on) now removes a finished chapter at the next launch or auto-sync pass, so that is a second way to make the chapter to stream ([#5535](https://github.com/dudarenok-maker/Castwright/issues/5535); before that fix the file stayed until the next download, found on the emulator on 2026-12-11).
+- **Auto-delete frees a finished chapter at launch and after a sync, never under the player.** Turn on Auto-delete finished chapters, download two books, and play a chapter of the first to its end (it ticks as finished). Switch to the second book, then force-stop and relaunch the app (or reconnect Wi-Fi to trigger a sync): on a debug build, `run-as` shows the finished chapter's folder gone, while the book and its progress remain (the app has no per-chapter download indicator, so `run-as` is the check). A relaunch releases the held book, so it takes the first book at launch. To see the guard, repeat on the Wi-Fi-reconnect path only, with the phone's player still holding the first book: nothing is deleted from it (`run-as` shows the folder intact) until the player moves to another book and a later sync or launch runs. ([#5535](https://github.com/dudarenok-maker/Castwright/issues/5535))
 
 **Proven so far:** On 2026-12-11, on the Android emulator (positions read from `dumpsys media_session`): a paused phone takes the newer place (a web PUT to chapter 3 at 100 s showed as `PAUSED position=100000` within 20 s, and after 4 s of play the server held 104.015 s, not the older place); a playing phone does not jump (position advanced 116447 to 136646 in its own chapter after a web PUT elsewhere); and a book switch keeps the pulled place (350000 held across a switch and back). Evidence: `onbox-2026-12-11/E118-E119-E120-E122-E124.md`.
 
 **Setup:** A paired Android phone running the companion build from this branch (`npm run apk:companion`) and the LAN server (HTTPS, paired); no GPU.
 
-**Criteria:** The bullets above; issue [#4722](https://github.com/dudarenok-maker/Castwright/issues/4722).
+**Criteria:** The bullets above; issues [#4722](https://github.com/dudarenok-maker/Castwright/issues/4722) and [#5535](https://github.com/dudarenok-maker/Castwright/issues/5535).
 
 ### E124 · Unfolding the companion while Android Auto plays another book leaves that book playing ([#5393](https://github.com/dudarenok-maker/Castwright/issues/5393)) · **a foldable Android phone or tablet (or the foldable emulator) and Android Auto (a car or the Desktop Head Unit); no GPU needed**
 

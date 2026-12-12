@@ -354,18 +354,42 @@ class DriftLocalLibrary implements LocalLibrary, PlaybackStore, ThumbnailStore {
 
   /// Apply a [planStorageEviction] result: drop finished chapter files (keep the
   /// row, clear fingerprint + bytes) and evict whole books.
-  Future<void> applyEviction(EvictionPlan plan) async {
+  ///
+  /// The plan is a snapshot, and this loop awaits between items, so the world can
+  /// move on mid-pass (#5535): the player can open a book, a replay can clear a
+  /// chapter's finished flag. Each item is therefore re-checked right before its
+  /// delete — [isHeld] is read fresh (a held book is skipped whole), and a chapter
+  /// drop also requires the chapter to still be `finished` in the DB. A hold that
+  /// starts while an item's delete is already running does not stop that delete
+  /// (the end state is the same as a pass that finished just before the tap).
+  /// Returns whether anything was actually removed.
+  Future<bool> applyEviction(
+    EvictionPlan plan, {
+    bool Function(String bookId)? isHeld,
+  }) async {
+    var removed = false;
     for (final ref in plan.chapterFilesToDrop) {
+      if (isHeld?.call(ref.bookId) ?? false) continue;
+      final row = await (_db.select(_db.chapters)
+            ..where((c) => c.uuid.equals(ref.uuid)))
+          .getSingleOrNull();
+      if (row == null || !row.finished) continue;
+      // The awaits above yielded: look at the player once more before deleting.
+      if (isHeld?.call(ref.bookId) ?? false) continue;
       await _fs.deleteDir(_chapterDir(ref.bookId, ref.uuid));
       await (_db.update(_db.chapters)..where((c) => c.uuid.equals(ref.uuid)))
           .write(const ChaptersCompanion(
         fingerprint: Value(null),
         bytes: Value(0),
       ));
+      removed = true;
     }
     for (final bookId in plan.booksToEvict) {
+      if (isHeld?.call(bookId) ?? false) continue;
       await evictBook(bookId);
+      removed = true;
     }
+    return removed;
   }
 
   Future<void> upsertBookMeta({

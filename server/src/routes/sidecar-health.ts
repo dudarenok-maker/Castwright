@@ -23,7 +23,7 @@ import {
 import { detectCoquiInstallStateOnDisk, coquiWeightsPresent } from '../tts/coqui-install-detect.js';
 import { setLastKnownCoquiVersion } from '../tts/coqui-version-state.js';
 import { asrEnabled } from '../tts/segment-asr-qa.js';
-import { getActiveSupervisor } from '../tts/sidecar-supervisor.js';
+import { getActiveSupervisor, SidecarHoldRefusedError } from '../tts/sidecar-supervisor.js';
 import { getCoquiExtrasNotice } from '../tts/coqui-extras-autoinstall.js';
 import { setLastKnownVram } from '../gpu/vram-state.js';
 import {
@@ -820,12 +820,22 @@ sidecarHealthRouter.post('/restart', async (_req: Request, res: Response) => {
     /* Plain (non-code-43) exhaustion: consecutiveFailures exceeded the cap and
        the supervisor gave up. Unlike the trip case above, this IS recoverable
        from this route — resetAndRespawn() zeroes the counter and spawns a
-       fresh child. The exhaustedEvent()/resetAndRespawn() check-then-call
-       here has no intervening await, which is what makes a second
-       near-simultaneous request to this same route safe (see
+       fresh child, unless an install/update holds the sidecar (a fence), in
+       which case it rejects with SidecarHoldRefusedError: nothing was reset
+       or spawned, so answer 409 at once rather than polling 60s for a
+       sidecar nothing is starting. The exhaustedEvent()/resetAndRespawn()
+       check-then-call here has no intervening await, which is what makes a
+       second near-simultaneous request to this same route safe (see
        sidecar-supervisor.ts's resetAndRespawn doc). */
     if (supervisor.exhaustedEvent()) {
-      await supervisor.resetAndRespawn();
+      try {
+        await supervisor.resetAndRespawn();
+      } catch (err) {
+        if (err instanceof SidecarHoldRefusedError) {
+          return res.status(409).json({ ok: false, error: err.message });
+        }
+        throw err;
+      }
       const healthy = await waitForSidecarHealthy(Date.now() + RESTART_HEALTH_POLL_TIMEOUT_MS);
       if (healthy) return res.json({ ok: true });
       return res.status(503).json({

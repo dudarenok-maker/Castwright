@@ -197,6 +197,7 @@ void main() {
       await lib.setBookUpdatedAt('b1', 't');
       await lib.recordChapter('b2', 'u9', 'fp9', 'audio.mp3');
       await lib.setBookUpdatedAt('b2', 't');
+      await lib.setChapterFinished('u1', true); // a plan only drops finished chapters
 
       await lib.applyEviction(const EvictionPlan(
         chapterFilesToDrop: [ChapterRef('b1', 'u1')],
@@ -212,6 +213,73 @@ void main() {
       expect(await fs.exists('/data/books/b2/u9/audio.mp3'), isFalse);
       expect((await lib.syncedBookUpdatedAt()).containsKey('b2'), isFalse);
       await lib.close();
+    });
+
+    group('applyEviction re-checks at deletion time (#5535)', () {
+      Future<(InMemoryFileStore, DriftLocalLibrary)> seed() async {
+        final fs = InMemoryFileStore();
+        final lib = makeLib(fs);
+        await fs.writeBytes('/data/books/X/u1/audio.mp3', [1, 2, 3]);
+        await lib.recordChapter('X', 'u1', 'fp1', 'audio.mp3');
+        await lib.setChapterFinished('u1', true);
+        await fs.writeBytes('/data/books/Y/u9/audio.mp3', [9]);
+        await lib.recordChapter('Y', 'u9', 'fp9', 'audio.mp3');
+        await lib.setBookUpdatedAt('Y', 't');
+        return (fs, lib);
+      }
+
+      const plan = EvictionPlan(
+        chapterFilesToDrop: [ChapterRef('X', 'u1')],
+        booksToEvict: ['Y'],
+      );
+
+      test('a book held after planning keeps its chapter file and row', () async {
+        final (fs, lib) = await seed();
+        final removed = await lib.applyEviction(plan, isHeld: (b) => b == 'X');
+        expect(await fs.exists('/data/books/X/u1/audio.mp3'), isTrue);
+        expect(await lib.chapterFingerprints('X'), {'u1': 'fp1'});
+        // Y was not held: still evicted.
+        expect(await fs.exists('/data/books/Y/u9/audio.mp3'), isFalse);
+        expect(removed, isTrue);
+        await lib.close();
+      });
+
+      test('a book held after planning is not evicted', () async {
+        final (fs, lib) = await seed();
+        final removed = await lib.applyEviction(plan, isHeld: (b) => b == 'Y');
+        expect(await fs.exists('/data/books/Y/u9/audio.mp3'), isTrue);
+        expect((await lib.syncedBookUpdatedAt()).containsKey('Y'), isTrue);
+        // X was not held and is still finished: dropped.
+        expect(await fs.exists('/data/books/X/u1/audio.mp3'), isFalse);
+        expect(removed, isTrue);
+        await lib.close();
+      });
+
+      test('a chapter un-finished after planning survives', () async {
+        final (fs, lib) = await seed();
+        await lib.setChapterFinished('u1', false); // replay between plan and apply
+        await lib.applyEviction(plan);
+        expect(await fs.exists('/data/books/X/u1/audio.mp3'), isTrue);
+        expect(await lib.chapterFingerprints('X'), {'u1': 'fp1'});
+        await lib.close();
+      });
+
+      test('positive control: un-held, still-finished items are deleted', () async {
+        final (fs, lib) = await seed();
+        final removed = await lib.applyEviction(plan, isHeld: (_) => false);
+        expect(await fs.exists('/data/books/X/u1/audio.mp3'), isFalse);
+        expect(await lib.chapterFingerprints('X'), {'u1': ''});
+        expect(await fs.exists('/data/books/Y/u9/audio.mp3'), isFalse);
+        expect(removed, isTrue);
+        await lib.close();
+      });
+
+      test('returns false when every planned item was skipped', () async {
+        final (_, lib) = await seed();
+        final removed = await lib.applyEviction(plan, isHeld: (_) => true);
+        expect(removed, isFalse);
+        await lib.close();
+      });
     });
 
     test('a finished book re-downloaded then enforced keeps its audio (auto-delete on)',
@@ -317,6 +385,7 @@ void main() {
           fingerprint: 'fp', urlSuffix: 'audio.mp3');
 
       expect((await lib.chaptersForBook('b1')).single.bytes, 300);
+      await lib.setChapterFinished('u1', true); // a plan only drops finished chapters
 
       // Eviction drops the file but keeps the row at bytes=0 — must read as 0.
       await lib.applyEviction(const EvictionPlan(
