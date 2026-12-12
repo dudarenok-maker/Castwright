@@ -55,6 +55,7 @@ import { isGenerationActive } from './generation.js';
 import { TakeEntryRefusal, reconcileBookForEntry, reconcileSlugForEntry } from './take-entry-refusal.js';
 import { isLockAcquisitionTimeout, LOCK_CONTENTION_REQUEST_ERROR } from '../workspace/file-lock.js';
 import { hasPendingForChapter } from '../workspace/revisions-store.js';
+import { isClientAbort } from './send-file-abort.js';
 import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
 
 /** Disk shape mirror of `ChapterPeaksFile` in `server/src/tts/mp3.ts`.
@@ -356,6 +357,12 @@ function makeFileHandler(variant: AudioVariant = 'current', onlyExt?: string) {
       },
       (err) => {
         if (!err) return;
+        /* A paused / seeked / closed player drops the socket: a normal end,
+           not a failure. The socket is gone, so write nothing. */
+        if (isClientAbort(err, req, res)) {
+          console.debug(`[chapter-audio] client aborted stream of ${audio.path}`);
+          return;
+        }
         /* `send`'s own errors (dotfile-deny, malformed path, a genuine
            ENOENT if the file is deleted between the existence check above
            and this call) carry a real `.status`; log unconditionally —
