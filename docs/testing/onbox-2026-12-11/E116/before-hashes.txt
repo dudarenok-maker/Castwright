@@ -1,0 +1,11 @@
+5c169c143eca2eb94fdc8b0533dfa8b39c4b83511cdd0de942d552b7e199a459 *./Playing with Fire/.audiobook/cast.json
+846e99abaa2dff502250eeb86406a731db46b2cd074a8c07dff85e5f2f68fe52 *./Playing with Fire/.audiobook/manuscript-edits.json
+707b307d490451b86cdbdd518ed66e7028bab0d62e847a41a6fce3a7bd7f7750 *./Playing with Fire/.audiobook/state.json
+c10cdd109e4522c425258b2c8225799842a528dcd46d810986c4f5e400e619ac *./The Lost Art of World Domination copy/.audiobook/cast.json
+26b432de13ba1eae33919e52cdc446fedf8a498944d15aa1b85617100ae336b4 *./The Lost Art of World Domination copy/.audiobook/export-manifests/exp_UF2BOZ0n1L.json
+97462bd331dec175645562718b84d3cc517fa0945951a96c8ffa1b8778fa81f5 *./The Lost Art of World Domination copy/.audiobook/manuscript-edits.json
+bbc74d522c546f372e8662da2969bec8e9562bfe2b8f48d768c4097d846be259 *./The Lost Art of World Domination copy/.audiobook/state.json
+6dea9ac4162cbb695add8d875bdaf9ee5a971bc12254591c8d340bcd1b3f0293 *./The Lost Art of World Domination/.audiobook/cast.json
+26b432de13ba1eae33919e52cdc446fedf8a498944d15aa1b85617100ae336b4 *./The Lost Art of World Domination/.audiobook/export-manifests/exp_UF2BOZ0n1L.json
+97462bd331dec175645562718b84d3cc517fa0945951a96c8ffa1b8778fa81f5 *./The Lost Art of World Domination/.audiobook/manuscript-edits.json
+bbc74d522c546f372e8662da2969bec8e9562bfe2b8f48d768c4097d846be259 *./The Lost Art of World Domination/.audiobook/state.json

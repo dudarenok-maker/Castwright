@@ -1,0 +1,11 @@
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+[server] serving frontend bundle from C:\Claude\Projects\wt-onbox-companion-2026-12-11\dist (dist/index.html present on disk)
+2026-12-11 13:35:41.266 [server] diagnostic reports on a fatal error are OFF: node was not started with --report-exclude-env --report-exclude-network, so a report could carry the environment and the network interfaces
+2026-12-11 13:35:41.275 [server] LAN HTTPS is enabled but mkcert certs are missing ΓÇö serving plain HTTP on loopback :8100 instead. Phones/tablets can't reach this until certs exist.
+[server] Expected: C:\Users\<you>\AppData\Local\Temp\claude\s\475792502168\scratchpad\companion\run-nocert\certs\lan-cert.pem
+[server]           C:\Users\<you>\AppData\Local\Temp\claude\s\475792502168\scratchpad\companion\run-nocert\certs\lan-key.pem
+[server] Run 'npm run install:cert-mobile' (or reinstall) to enable LAN HTTPS.
+2026-12-11 13:35:42.060 [server] listening on http://localhost:8100
+2026-12-11 13:35:42.060 [server] workspace root: C:\Claude\Projects\castwright-workspace-companion
+2026-12-11 13:35:42.066 [server] LAN URL: http://192.168.86.55:8100
+2026-12-11 13:35:42.084 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)

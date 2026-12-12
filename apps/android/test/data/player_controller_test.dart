@@ -3012,6 +3012,45 @@ void main() {
       await pc.dispose();
       await db.close();
     });
+
+    test('monotonicMs wiring: a wall-clock jump is not credited as listening',
+        () async {
+      // #5597: guards the PlayerController -> StatsAccumulator wiring of
+      // `monotonicMs` (companion_runtime passes a stopwatch in production).
+      final engine = FakeAudioEngine();
+      final db = LibraryDatabase(NativeDatabase.memory());
+      var wallMs = 300000; // phone booted at 1970-01-01T00:05Z
+      var monoMs = 0;
+      var date = '1970-01-01';
+      final pc = PlayerController(
+        audioEngine: engine,
+        playbackStore: MemPlaybackStore(),
+        playlistLoader: (bookId) async => playlistB1,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(wallMs),
+        saveInterval: const Duration(seconds: 10),
+        statsDb: db,
+        sessionId: 'sess1',
+        localDate: () => date,
+        monotonicMs: () => monoMs,
+      );
+
+      await pc.openBook('b1');
+      await engine.play();
+      await Future<void>.delayed(Duration.zero);
+
+      // The wall clock is corrected to the real date; only 15 s really passed.
+      wallMs = 1796029200000; // 2026-12-12T09:00Z
+      monoMs = 15000;
+      date = '2026-12-12';
+      engine.emit(const Duration(seconds: 15));
+      await Future<void>.delayed(Duration.zero);
+
+      final days = (await db.pendingByBook())['b1']!['sess1']!;
+      expect({for (final d in days) d.date: d.seconds}, {'2026-12-12': 15});
+
+      await pc.dispose();
+      await db.close();
+    });
   });
 
   // ── app-10: LAN streaming + failure fallback ──────────────────────────────
