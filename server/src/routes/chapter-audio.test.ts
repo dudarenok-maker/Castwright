@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 /* #3400: one-shot gate so a test can park the live take's unlink mid-restore. */
 const { unlinkGate } = vi.hoisted(() => ({
@@ -1139,5 +1141,54 @@ describe('chapter-audio sendFile callback: client abort vs real failure (#5669)'
     expect(res.status).toBe(500);
     expect(String(errSpy.mock.calls[0][0])).toContain('sendFile failed');
     expect(errSpy.mock.calls[0][1]).toEqual({ status: 500 });
+  });
+
+  it('a real mid-stream socket error (EPIPE) is not logged at error level (#5669)', async () => {
+    /* No stub: a real sendFile streams a large file, and the server socket is
+       destroyed with EPIPE after the first chunk. Express only maps ECONNRESET
+       to "Request aborted"; an EPIPE reaches the callback status-less, before
+       `req.aborted` / `res.destroyed` are set. */
+    writeMp3(64 * 1024 * 1024);
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+    let serverSocket: import('node:net').Socket | undefined;
+    let cbDone!: () => void;
+    const callbackRan = new Promise<void>((r) => (cbDone = r));
+    const orig = express.response.sendFile;
+    vi.spyOn(express.response, 'sendFile').mockImplementation(function (
+      this: express.Response,
+      p: string,
+      o: object,
+      cb: (e?: Error) => void,
+    ) {
+      serverSocket = this.req.socket;
+      return orig.call(this, p, o, (e?: Error) => {
+        cb(e);
+        cbDone();
+      });
+    } as never);
+    const server = http.createServer(app);
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      const { port } = server.address() as AddressInfo;
+      await new Promise<void>((resolve) => {
+        const clientReq = http.get(
+          { host: '127.0.0.1', port, path: `/api/books/${bookId}/chapters/1/audio.mp3` },
+          (r) => {
+            r.once('data', () => {
+              serverSocket!.destroy(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+              resolve();
+            });
+            r.on('error', () => {});
+          },
+        );
+        clientReq.on('error', () => resolve());
+      });
+      await callbackRan;
+    } finally {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+    }
+    expect(errSpy).not.toHaveBeenCalled();
   });
 });
