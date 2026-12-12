@@ -267,15 +267,41 @@ export function sourceSpeechHalfCount(bodyText: string, dialogueOpen: RegExp): n
 function findDuplicatedBlock(
   sentences: Array<{ text: string }>,
   minDupRun: number,
+  /* #2366 — the body's own `words()` stream. A repeated sentence counts toward a
+     run only when the output so far holds its key MORE times than the body holds
+     that word sequence: a body that repeats a passage itself (a refrain)
+     legitimately produces the repeat in a faithful output, on every retry.
+     Omitted: every repeat counts, as before. */
+  bodyWords?: string[],
 ): { startIndex: number; length: number; offset: number } | null {
   const firstSeen = new Map<string, number>();
+  const outCount = new Map<string, number>();
+  const bodyCount = new Map<string, number>();
+  const countInBody = (key: string): number => {
+    if (!bodyWords) return 0;
+    let n = bodyCount.get(key);
+    if (n === undefined) {
+      const seq = key.split(' ');
+      n = 0;
+      for (let at = 0; at + seq.length <= bodyWords.length; at++) {
+        let k = 0;
+        while (k < seq.length && bodyWords[at + k] === seq[k]) k++;
+        if (k === seq.length) n++;
+      }
+      bodyCount.set(key, n);
+    }
+    return n;
+  };
   const repeats: Array<{ i: number; offset: number }> = [];
   sentences.forEach((s, i) => {
     const key = words(s.text).join(' ');
     const hasCjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(key);
     if (key.length < (hasCjk ? 2 : 8)) return; // ignore very short sentences ("No.", "What?"); 2-char CJK is meaningful
-    if (firstSeen.has(key)) repeats.push({ i, offset: i - firstSeen.get(key)! });
-    else firstSeen.set(key, i);
+    const held = (outCount.get(key) ?? 0) + 1;
+    outCount.set(key, held);
+    if (firstSeen.has(key)) {
+      if (!bodyWords || held > countInBody(key)) repeats.push({ i, offset: i - firstSeen.get(key)! });
+    } else firstSeen.set(key, i);
   });
   let best: { startIndex: number; length: number; offset: number } | null = null;
   let runLen = 0;
@@ -378,7 +404,7 @@ export function validateStage2Coverage(
     endingPresent = outWords.join(' ').includes(tail);
   }
 
-  const duplicatedBlock = findDuplicatedBlock(sentences, t.minDupRun);
+  const duplicatedBlock = findDuplicatedBlock(sentences, t.minDupRun, bodyWords);
 
   /* Pass/fail rests on the two robust signals: coverage ratio (out of band →
      dropped or looped content) and a duplicated block (the loop signature).
