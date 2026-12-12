@@ -729,7 +729,7 @@ export function MiniPlayer({
               <IconForward className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex items-center gap-3 min-w-0 overflow-hidden">
+          <div className="flex items-center gap-3 min-w-0">
             <span className="text-[11px] tabular-nums text-canvas/60 w-10 text-right">
               {formatTime(currentSec)}
             </span>
@@ -985,7 +985,11 @@ export function MiniPlayer({
                 </div>
               )}
             </div>
-            <button onClick={onClose} className="p-2 rounded-full hover:bg-canvas/10">
+            <button
+              onClick={onClose}
+              aria-label="Close player"
+              className="p-2 rounded-full hover:bg-canvas/10"
+            >
               <IconClose className="w-4 h-4" />
             </button>
           </div>
