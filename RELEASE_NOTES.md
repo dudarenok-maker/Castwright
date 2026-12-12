@@ -2,7 +2,7 @@
 
 **What's new in 1.17.0**
 
-- **In-app updates now finish on Windows with an NVIDIA card.** The update used to stop partway through the speech-engine step and leave it without its GPU runtime; it now completes.
+- **The speech-engine step of an in-app update no longer fails on Windows.** It used to stop on the ONNX runtime's version range and leave the engine without its GPU runtime. The same step now also installs the CUDA build of torch on NVIDIA cards, so a future torch upgrade can't leave you on CPU. Because the update runs on your old version's code, this takes effect from the update after the one that installs it.
 - **Words are no longer split by an emphasis marker at the start of some EPUB and Kindle chapters.** A chapter that opens with a decorative first letter, or emphasis that starts on a comma or question mark, now reads as whole words.
 - **An apostrophe written as `&#X27;` now reads as an apostrophe.** Some books spell it with a capital X in the code, and it used to come through as that literal text.
 - **A decorative first letter no longer splits its word into a paragraph of its own.** When a chapter opens with a large first letter and an empty spacer before the rest of the word, the word now reads whole instead of "T" on one line and "he fat…" on the next. Names that open with an apostrophe, like R’hllor, join too. A first letter followed by a space after the spacer is not covered yet.

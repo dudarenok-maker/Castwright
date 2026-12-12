@@ -272,7 +272,7 @@ export function needsShell(cmd: string, platform: NodeJS.Platform = process.plat
   return platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
 }
 
-function run(cmd: string, args: string[], cwd: string): Promise<void> {
+export function run(cmd: string, args: string[], cwd: string): Promise<void> {
   return new Promise((res, rej) => {
     const child = spawn(cmd, args, { cwd, stdio: 'inherit', shell: needsShell(cmd), windowsHide: true });
     child.on('error', rej);
@@ -331,10 +331,10 @@ export function createApplySteps(
       await runFn(npm, ['ci'], join(releaseDir, 'server'));
     },
     // Install the engine deps for the effective profile into the shared venv,
-    // reading the CANDIDATE release's requirements/scripts: ROCm torch pre-install
-    // (amd only) → the profile's requirements overlay → onnxruntime→directml swap
-    // (amd-win only). For nvidia/cpu/apple this is just the overlay — same as the
-    // old single requirements.txt install for nvidia.
+    // reading the CANDIDATE release's requirements/scripts: torch pre-install
+    // (amd: ROCm wheels; nvidia: the overlay's torch pins from the cu128 index,
+    // mirroring bootstrap-venv.mjs) → the profile's requirements overlay →
+    // onnxruntime swap (nvidia / amd-win). cpu/apple is just the overlay.
     pipInstall: async (releaseDir) => {
       const profile = effectiveProfile();
       const sidecar = join(releaseDir, 'server', 'tts-sidecar');
@@ -347,6 +347,18 @@ export function createApplySteps(
       const torch = planTorchPreinstall(profile, process.platform);
       if (torch.action === 'install') {
         await runFn(venvPython, ['-m', 'pip', 'install', '--no-cache-dir', ...torch.wheels], releaseDir);
+      }
+      if (torch.action === 'install-index') {
+        // PyPI's default torch is CPU-only on Windows; pre-install the overlay's
+        // torch/torchaudio pins from the CUDA index so the overlay's `torch==X`
+        // is already satisfied by the +cu128 build (same as bootstrap-venv.mjs).
+        const specs = readFileSync(join(sidecar, 'requirements', overlayFileForProfile(profile)), 'utf8')
+          .split('\n')
+          .map((l) => l.trim())
+          .filter((l) => /^(torch|torchaudio)==/.test(l));
+        if (specs.length > 0) {
+          await runFn(venvPython, ['-m', 'pip', 'install', ...specs, '--index-url', torch.url], releaseDir);
+        }
       }
       await runFn(
         venvPython,
