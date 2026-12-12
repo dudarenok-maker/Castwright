@@ -40,7 +40,9 @@ import { detectCoquiInstallStateOnDisk, coquiWeightsPresent } from '../tts/coqui
 /* sidecar-supervisor is mocked so restart tests can inject a fake supervisor
    without needing a real sidecar process. vi.mock is hoisted to the module
    top regardless of where it appears in the source file. */
-vi.mock('../tts/sidecar-supervisor.js', () => ({
+vi.mock('../tts/sidecar-supervisor.js', async (importOriginal) => ({
+  /* the real SidecarHoldRefusedError, so the route's instanceof check holds */
+  ...(await importOriginal<typeof import('../tts/sidecar-supervisor.js')>()),
   getActiveSupervisor: vi.fn(() => null),
   registerActiveSupervisor: vi.fn(),
   createSidecarSupervisor: vi.fn(),
@@ -1257,6 +1259,35 @@ describe('POST /api/sidecar/restart', () => {
     expect(resetAndRespawn).toHaveBeenCalledTimes(1);
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ ok: true });
+  });
+
+  it('answers 409 at once, without polling /health, when an install holds the sidecar (resetAndRespawn rejects)', async () => {
+    const { SidecarHoldRefusedError } = await vi.importActual<typeof import('../tts/sidecar-supervisor.js')>(
+      '../tts/sidecar-supervisor.js',
+    );
+    const resetAndRespawn = vi.fn(async () => {
+      throw new SidecarHoldRefusedError('The voice engine is held for an install or update — wait for it to finish, then retry.');
+    });
+    (supervisorMod.getActiveSupervisor as ReturnType<typeof vi.fn>).mockReturnValue({
+      start: async () => {},
+      stop: async () => {},
+      current: () => null,
+      recycling: () => true,
+      tripEvent: () => null,
+      exhaustedEvent: () => true,
+      resetAndRespawn,
+    });
+    fetchMock.mockClear();
+
+    const res = await request(makeApp()).post('/api/sidecar/restart');
+
+    expect(resetAndRespawn).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({
+      ok: false,
+      error: 'The voice engine is held for an install or update — wait for it to finish, then retry.',
+    });
+    expect(fetchMock).not.toHaveBeenCalled(); // never entered the 60s health poll
   });
 
   it('still returns the generic 409 when neither tripped nor exhausted', async () => {
