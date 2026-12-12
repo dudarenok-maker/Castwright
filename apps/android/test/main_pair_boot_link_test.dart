@@ -168,7 +168,8 @@ void main() {
 
   // The other window: the link arrives while the pair request is in flight,
   // so the pairing screen holds it; the pair then succeeds and the held link
-  // is discarded (`!paired` in `_pair`'s finally).
+  // is dropped: the successful pair pops the screen, and `_openPairing`
+  // reseeds `_incomingQr` before the next push (test (b) pins the reseed).
   testWidgets('a link held during an in-flight pair that succeeds is dropped',
       (tester) async {
     final store = _MemStore(paired: false);
