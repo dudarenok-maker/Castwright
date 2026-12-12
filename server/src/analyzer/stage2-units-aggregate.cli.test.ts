@@ -70,7 +70,9 @@ function cli(...args: string[]): string {
     cwd: SERVER,
     windowsHide: true,
     encoding: 'utf8',
+    timeout: 60_000,
   });
+  expect(out.error).toBeUndefined();
   expect(out.status, out.stderr).toBe(0);
   return out.stdout;
 }

@@ -426,6 +426,34 @@ describe('readShadowRecords pooling', () => {
     writeFileSync(join(d2, 'a.shadow.json'), JSON.stringify(timed(1), null, 2));
     expect(readShadowRecords([d1, d2]).records).toHaveLength(1);
   });
+
+  it('keeps two records that share a units start time but differ in the fullA/fullB ones', () => {
+    /* Phase 1's pool starts its workers in one synchronous loop, so two chapters' units
+       calls can stamp the same millisecond; only the later calls tell them apart. */
+    const d1 = mkdtempSync(join(tmpdir(), 'shadow-run-'));
+    dirs.push(d1);
+    const a = timed(1);
+    const b = timed(2);
+    b.calls.units.startedAt = a.calls.units.startedAt;
+    writeFileSync(join(d1, 'a.shadow.json'), JSON.stringify(a));
+    writeFileSync(join(d1, 'b.shadow.json'), JSON.stringify(b));
+    const out = readShadowRecords([d1]);
+    expect(out.records).toHaveLength(2);
+    expect(out.duplicates).toEqual([]);
+  });
+
+  it('drops a copied record whose fullA threw, so its stamps are null (the byte fallback)', () => {
+    const d1 = mkdtempSync(join(tmpdir(), 'shadow-run-'));
+    const d2 = mkdtempSync(join(tmpdir(), 'shadow-run-'));
+    dirs.push(d1, d2);
+    const threw = rec({ fullA: { ok: false, errorClass: 'timeout', sentenceCount: null } });
+    threw.calls.fullB.startedAt = null;
+    writeFileSync(join(d1, 'a.shadow.json'), JSON.stringify(threw));
+    writeFileSync(join(d2, 'a.shadow.json'), JSON.stringify(threw));
+    const out = readShadowRecords([d1, d2]);
+    expect(out.records).toHaveLength(1);
+    expect(out.duplicates).toEqual([join(d2, 'a.shadow.json')]);
+  });
 });
 
 describe('checkRunCalls', () => {
