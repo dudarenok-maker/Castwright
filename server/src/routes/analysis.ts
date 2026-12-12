@@ -41,7 +41,7 @@ import {
   staleRunWriteDropped,
   type RunEpochFence,
 } from '../store/analysis-run-epoch.js';
-import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, servedByOf } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, markServedBy, servedByOf } from '../analyzer/errors.js';
 import { detectOllamaDevice, unloadResidentOllama } from './ollama-health.js';
 import { setLastKnownAnalyzerDevice } from '../gpu/analyzer-device-state.js';
 import { foldMinorCast } from '../analyzer/fold-minor-cast.js';
@@ -3948,7 +3948,10 @@ export async function attributeChapterStage2(opts: {
     failure's copy (F7 — "naming the chapter"); only the FIRST overflow's
     chapter is kept, mirroring `reasoningOverflowError`'s own ??=. `phase` is
     the phase whose model made the overflowing call (#3435), kept the same
-    way, so the terminal failure names that phase's model. Returns
+    way, so the terminal failure names that phase's model. `via: 'escalation'`
+    says the overflow came from the cloud-escalation analyzer (a bare
+    GeminiAnalyzer, outside any FallbackAnalyzer); it tags `err` so the terminal
+    headline names the escalation (#5703). Returns
     whether `err` was a reasoning overflow. */
 export function noteReasoningOverflow(
   job: AnalysisJob,
@@ -3956,8 +3959,10 @@ export function noteReasoningOverflow(
   err: unknown,
   chapter: { id: number; title?: string } | undefined,
   phase: 0 | 1,
+  via?: 'escalation',
 ): boolean {
   if (!(err instanceof AnalyzerReasoningOverflowError)) return false;
+  if (via === 'escalation') markServedBy(err, 'escalation');
   job.reasoningOverflowed = true;
   job.reasoningOverflowError ??= err;
   job.reasoningOverflowChapter ??= chapter;
@@ -4385,7 +4390,7 @@ function setPhaseEngine(job: AnalysisJob, phase: 0 | 1, engine: AnalysisEngine):
 /* #5626 — the label for a phase's progress and failure text: whoever serves its calls now. `engine`/`modelId`
    follow the phase's own onFallback; the run switch covers the gap before that fires, when another phase has
    already switched away from the same primary and this phase's next call will go straight to the target.
-   A failure names whoever served THAT request (`err`'s tag, set by FallbackAnalyzer): a call still in flight
+   A failure names whoever served THAT request (`err`'s tag, set by FallbackAnalyzer or, for a cloud escalation, by noteReasoningOverflow): a call still in flight
    on the primary can fail after a sibling call tripped the switch, and it was the primary's failure. */
 function servingLabel(job: AnalysisJob, selection: AnalyzerSelection, engine: AnalysisEngine, modelId: string, who?: unknown): string {
   const { fallbackEngine, fallbackModel } = selection;
@@ -8097,7 +8102,7 @@ async function runMainAnalyzerJobBody(
            other sends a further window (escalation.ts:235). `ch` is in scope
            (this literal is built inside `runChapter`, same as `stage2Call`'s
            other fields). */
-        onReasoningOverflow: (err) => noteReasoningOverflow(job, structureBudget, err, { id: ch.id, title: ch.title }, 1),
+        onReasoningOverflow: (err) => noteReasoningOverflow(job, structureBudget, err, { id: ch.id, title: ch.title }, 1, escalationAnalyzer ? 'escalation' : undefined),
         onWaiting: () => tickOverall(),
         /* The primary analyzer went unreachable → switched to the configured target.
            Re-label so the pill names the effective model/engine (later phase-1 events
@@ -10809,7 +10814,7 @@ async function runSubsetAnalyzerJobBody(
                stage2Call. `ch` is in scope (`const ch = toRun[idx];`, the
                same loop the "Subset route, Phase 1" dispatch-check bullet
                above adds throwIfReasoningOverflowed(job) to). */
-            onReasoningOverflow: (err) => noteReasoningOverflow(job, structureBudget, err, { id: ch.id, title: ch.title }, 1),
+            onReasoningOverflow: (err) => noteReasoningOverflow(job, structureBudget, err, { id: ch.id, title: ch.title }, 1, escalationAnalyzer ? 'escalation' : undefined),
             onWaiting: () => emitHeartbeat(1, ch.id),
             onChunk: (info) => emitHeartbeat(1, ch.id, info),
             /* #3084 P30 — the primary went unreachable → switched to the configured target. */
