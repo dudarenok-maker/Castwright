@@ -14,7 +14,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { encodePcmToAudio, hasLibFdkAac, _resetFfmpegCodecCache } from './mp3.js';
+import { encodePcmToAudio, decodeAudioToPcm, hasLibFdkAac, _resetFfmpegCodecCache } from './mp3.js';
 
 const ffmpegPresent = (() => {
   try {
@@ -121,6 +121,113 @@ describeIfFfmpeg('encodePcmToAudio (format: aac-m4a)', () => {
     expect(typeof first).toBe('boolean');
     expect(second).toBe(first);
   });
+});
+
+/* Seeded white noise: a sine's period makes a 1024-sample lag look like
+   several other lags, so the priming-frame check needs a signal with one
+   unambiguous correlation peak. */
+function noisePcm(sampleRate: number, seconds: number): Buffer {
+  const n = Math.floor(sampleRate * seconds);
+  const buf = Buffer.alloc(n * 2);
+  let s = 12345;
+  for (let i = 0; i < n; i++) {
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    buf.writeInt16LE(Math.round((s / 0x7fffffff - 0.5) * 20000), i * 2);
+  }
+  return buf;
+}
+
+/* Top-level MP4 boxes: 4-byte big-endian size + 4-byte type. */
+function topLevelBoxes(buf: Buffer): { type: string; start: number; size: number }[] {
+  const boxes: { type: string; start: number; size: number }[] = [];
+  let pos = 0;
+  while (pos + 8 <= buf.length) {
+    const size = buf.readUInt32BE(pos);
+    const type = buf.toString('latin1', pos + 4, pos + 8);
+    if (size < 8) break;
+    boxes.push({ type, start: pos, size });
+    pos += size;
+  }
+  return boxes;
+}
+
+/* Lag (in samples) at which `decoded` best matches `source`, by normalised
+   cross-correlation over a 2,000-sample window at sample 2,000. Positive lag
+   means the decoded signal is delayed relative to the source. Normalised so a
+   loudnorm gain change does not matter. */
+function bestLag(source: Buffer, decoded: Buffer): number {
+  const win = 2000;
+  const at = 2000;
+  const src = (i: number) => source.readInt16LE(i * 2);
+  const dec = (i: number) => decoded.readInt16LE(i * 2);
+  let best = Number.NEGATIVE_INFINITY;
+  let bestL = 0;
+  for (let lag = -64; lag <= 1100; lag++) {
+    let dot = 0;
+    let ns = 0;
+    let nd = 0;
+    for (let i = at; i < at + win; i++) {
+      const a = src(i);
+      const b = dec(i + lag);
+      dot += a * b;
+      ns += a * a;
+      nd += b * b;
+    }
+    const c = dot / (Math.sqrt(ns * nd) || 1);
+    if (c > best) {
+      best = c;
+      bestL = lag;
+    }
+  }
+  return bestL;
+}
+
+describeIfFfmpeg('encodePcmToAudio (format: aac-m4a) priming frame (#5666)', () => {
+  const sampleRate = 24_000;
+  const sourceSamples = 79_200; // 3.3 s
+  const cases = [
+    { name: 'plain', opts: {} },
+    {
+      name: 'with two-pass loudnorm (the production shape)',
+      opts: { loudnorm: { target: -16, lra: 11, tp: -1.5, twoPass: true } },
+    },
+    {
+      name: 'with single-pass loudnorm',
+      opts: { loudnorm: { target: -16, lra: 11, tp: -1.5, twoPass: false } },
+    },
+  ];
+
+  for (const c of cases) {
+    it(`writes a normal MP4 with an edit list and no priming lag, ${c.name}`, async () => {
+      const pcm = noisePcm(sampleRate, 3.3);
+      expect(pcm.length / 2).toBe(sourceSamples);
+      const m4a = await encodePcmToAudio(pcm, sampleRate, { format: 'aac-m4a', ...c.opts });
+
+      /* (a) container shape: normal MP4, moov before mdat, edit list. */
+      const boxes = topLevelBoxes(m4a);
+      const types = boxes.map((b) => b.type);
+      expect(types).toContain('ftyp');
+      expect(types).toContain('moov');
+      expect(types).toContain('mdat');
+      expect(types).not.toContain('moof');
+      expect(types.indexOf('moov')).toBeLessThan(types.indexOf('mdat'));
+      const moov = boxes.find((b) => b.type === 'moov')!;
+      expect(m4a.subarray(moov.start, moov.start + moov.size).includes('elst')).toBe(true);
+
+      /* (b) decoded length through the pipe path the splice uses. The upper
+         bound is 1023, not 0: the trailing encoder padding (last partial AAC
+         frame) is not trimmed, so a fixed file decodes a few hundred samples
+         long (+672 measured). The bound separates that from the broken file,
+         whose un-skipped 1024 priming frame always adds >= 1024 (+1696). */
+      const decoded = await decodeAudioToPcm(m4a, sampleRate);
+      const extra = decoded.length / 2 - sourceSamples;
+      expect(extra).toBeGreaterThanOrEqual(0);
+      expect(extra).toBeLessThan(1024);
+
+      /* (c) start alignment, the actual defect: lag 0, not 1024. */
+      expect(bestLag(pcm, decoded)).toBe(0);
+    });
+  }
 });
 
 if (!ffmpegPresent) {

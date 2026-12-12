@@ -1,0 +1,5 @@
+title	language	languageSource	spokenTotal	tagTotal	narratorIdSpoken	share	modelNarrator	demotedNarrator	unknownOriginNarrator	unattributedSpeech	splitSpeech	orphanSpoken	tagNarratorSpan	dashOnlySpoken	castCount	state
+Лидия Ивановна Острецова / Standalones / Юный дрессировщик	ru	declared	279	58	200	80.3%	200	0	0	18	1	11	46	17	10	ok
+  Лидия Ивановна Острецова / Standalones / Юный дрессировщик — worst chapter 3: 11/11 narrator
+
+JSON report written to C:\Users\<you>\AppData\Local\Temp\claude\s\475792502168\scratchpad\r1212\e9-after.json

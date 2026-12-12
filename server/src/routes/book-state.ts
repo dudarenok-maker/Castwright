@@ -156,7 +156,7 @@ import { loadCastIdHistory, type CastIdHistory } from '../store/cast-id-history.
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { isSupportedLanguage, supportedLanguages } from '../tts/language-registry.js';
 import { normaliseBookLanguage } from '../tts/language.js';
-import { parseManuscript } from '../parsers/index.js';
+import { parseManuscript, UnsupportedFormatError, UnusableMediaError } from '../parsers/index.js';
 import {
   CHAPTER_TITLE_PARSER_VERSION,
   MANUSCRIPT_EXTRACTOR_VERSION,
@@ -2354,6 +2354,12 @@ bookStateRouter.post(
       if (outcome === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
       res.status(outcome.status).json(outcome.body);
     } catch (e) {
+      /* #5617 — same 415 mapping as /api/import and /api/manuscripts: a file we
+         recognise but can't use (unsupported type, DRM, damaged MOBI, unusable
+         EPUB) is the user's file, not a server fault. */
+      if (e instanceof UnsupportedFormatError || e instanceof UnusableMediaError) {
+        return res.status(415).json({ error: e.message });
+      }
       console.error('[book-state] replace-manuscript failed', e);
       /* #2260 FINAL ROUND (B2) — replace-manuscript reaches the same
          `withCastLock` cast.json read+delete arm through the shared
@@ -2713,7 +2719,8 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
       if (statelessRemoved) {
         /* Same eviction as the main path (#5511 export rows, #3713 gate entry): this id is derived from the
            folder path, so it misses a book renamed by Library Edit (the folder moved, the bookId was kept),
-           whose rows and gate entry stay under the old id (#5618). */
+           whose gate entry stays under the old id (#5618); its export rows no longer stay, the next
+           rehydrateBook drops them once their manifests are gone. */
         forgetBookExports(req.params.bookId);
         await forgetRepairedBook(req.params.bookId);
         await pruneQueue();

@@ -1,0 +1,3 @@
+worktree logs\server.err.log (after affected-Node npm start; later overwritten by normal-Node run):
+
+Castwright can't start on Node v24.15.0 on Windows: that Node release has a known networking crash (libuv#5106). Install Node v24.16.0 or newer from https://nodejs.org and start Castwright again.

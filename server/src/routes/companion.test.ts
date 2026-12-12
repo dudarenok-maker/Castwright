@@ -4,7 +4,7 @@
    frontend's availability probe. The APK location is COMPANION_APK_PATH-driven
    so the test points it at a temp fixture. */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -61,5 +61,33 @@ describe('GET /api/companion/apk', () => {
     process.env.COMPANION_APK_PATH = join(tmpDir, 'gone.apk');
     res = await request(app).head('/api/companion/apk');
     expect(res.status).toBe(404);
+  });
+});
+
+describe('GET /api/companion/apk sendFile callback (#5669)', () => {
+  it('logs a real send failure at error level but not a client abort', async () => {
+    const apkPath = join(tmpDir, 'castwright-companion.apk');
+    writeFileSync(apkPath, Buffer.from('PK fake apk payload'));
+    process.env.COMPANION_APK_PATH = apkPath;
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sf = vi.spyOn(express.response, 'sendFile');
+    try {
+      sf.mockImplementation(function (this: express.Response, _p: unknown, _o: unknown, cb?: (e?: Error) => void) {
+        cb?.(Object.assign(new Error('Request aborted'), { code: 'ECONNABORTED' }));
+        if (!this.writableEnded) this.end();
+      } as never);
+      await request(app).get('/api/companion/apk');
+      expect(errSpy).not.toHaveBeenCalled();
+
+      sf.mockImplementation(function (this: express.Response, _p: unknown, _o: unknown, cb?: (e?: Error) => void) {
+        cb?.(new Error('disk exploded'));
+      } as never);
+      const res = await request(app).get('/api/companion/apk');
+      expect(res.status).toBe(500);
+      expect(errSpy).toHaveBeenCalledTimes(1);
+      expect(String(errSpy.mock.calls[0][0])).toContain('[companion] sendFile failed for');
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
