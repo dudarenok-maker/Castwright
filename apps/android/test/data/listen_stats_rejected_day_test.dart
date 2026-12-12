@@ -16,10 +16,12 @@ void main() {
   late HttpServer server;
   late List<Map<String, Object?>> puts;
   var forceStatus = 0;
+  var forceBody = '';
 
   setUp(() async {
     puts = [];
     forceStatus = 0;
+    forceBody = '';
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((req) async {
       final body = await utf8.decodeStream(req);
@@ -30,6 +32,7 @@ void main() {
           (d['seconds'] as int) > 86400);
       if (forceStatus != 0) {
         req.response.statusCode = forceStatus;
+        req.response.write(forceBody);
       } else if (tooOld) {
         req.response.statusCode = 400;
         req.response.write('{"error":"day.date is too far in the past"}');
@@ -59,6 +62,27 @@ void main() {
       api().listenStatsApi.putListenStats('b1', sessionId: 's1', days: [old]),
       throwsA(isA<ListenStatsRejected>()),
     );
+  });
+
+  test('(a2) the 400 body\'s error text becomes the rejection reason', () async {
+    await expectLater(
+      api().listenStatsApi.putListenStats('b1', sessionId: 's1', days: [old]),
+      throwsA(isA<ListenStatsRejected>()
+          .having((e) => e.reason, 'reason', 'day.date is too far in the past')),
+    );
+  });
+
+  test('(a3) a 400 with no JSON error falls back to the fixed message',
+      () async {
+    for (final body in ['', 'not json', '{"other":1}', '{"error":5}']) {
+      forceStatus = 400;
+      forceBody = body;
+      await expectLater(
+        api().listenStatsApi.putListenStats('b1', sessionId: 's1', days: [old]),
+        throwsA(isA<ListenStatsRejected>().having(
+            (e) => e.reason, 'reason', 'listen-stats PUT failed')),
+      );
+    }
   });
 
   test('(b) adapter leaves 500 and 401 as ApiException', () async {

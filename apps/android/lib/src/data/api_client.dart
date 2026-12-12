@@ -257,6 +257,16 @@ class ApiClient {
     }
   }
 
+  /// The server's `{ "error": "…" }` text for a failed listen-stats PUT, for
+  /// diagnostics only; the fixed message when the body is missing or not that.
+  static String _errorText(String body) {
+    try {
+      final e = (jsonDecode(body) as Map)['error'];
+      if (e is String && e.isNotEmpty) return e;
+    } catch (_) {}
+    return 'listen-stats PUT failed';
+  }
+
   /// PUT absolute listening-time accruals (fs-16). Body: `{ sessionId, days }`.
   /// CA-pinned, same transport as [putListenProgress].
   Future<void> putListenStats(
@@ -275,9 +285,9 @@ class ApiClient {
         'days': [for (final d in days) {'date': d.date, 'seconds': d.seconds}],
       }));
       final res = await req.close();
-      await res.drain<void>();
+      final body = await utf8.decodeStream(res);
       if (res.statusCode >= 400) {
-        throw ApiException(res.statusCode, 'listen-stats PUT failed');
+        throw ApiException(res.statusCode, _errorText(body));
       }
     } finally {
       client.close(force: true);
