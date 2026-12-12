@@ -1,12 +1,12 @@
 ---
-status: active
-shipped: null
+status: stable
+shipped: 2026-10-18
 owner: null
 ---
 
 # 286 — revisions.json server-owned, PR 2: the client cutover (#3400, #3397)
 
-> Status: active (revision 5 — assumption-checker passes 1, 2, 3 and 4 folded, plus the operator decisions of 2026-10-06 and 2026-10-07, including OD28–OD31; 32 tasks). PR 2 of 2. PR 1 (plan [285](285-revisions-server-ops.md), PR #3504, merged `ce142a3c`) landed the server half dark. This plan switches the client over and turns the server switches on.
+> Status: stable (revision 5 — assumption-checker passes 1, 2, 3 and 4 folded, plus the operator decisions of 2026-10-06 and 2026-10-07, including OD28–OD31; 32 tasks). PR 2 of 2. PR 1 (plan [285](285-revisions-server-ops.md), PR #3504, merged `ce142a3c`) landed the server half dark. This plan switches the client over and turns the server switches on.
 >
 > Key files:
 > - Client, new: `src/store/revisions-thunks.ts`, `src/store/preview-thunks.ts`, `src/store/revision-player-middleware.ts`, `src/mocks/mock-revisions.ts`, `src/lib/revision-op-failure.ts`, `src/lib/build-preview-stub.ts` (renamed from `build-pending-revision.ts`).
@@ -90,7 +90,7 @@ Mock mode (`npm run dev:mock`):
 5. **Reload first.** Step 4's splice called `mockRecordRender(…, { assumeLive: true })` for every chapter it touched, which adds each to the mock store's `liveChapterIds`, so without a reload chapter 1 may already have audio and the preview would record an entry. A reload resets the in-memory mock store (as step 6 also relies on). Then, on Carrick's Compass, start a **profile-regen preview** and go to Solway Bay before it finishes. A "Preview ready in Carrick's Compass" toast appears. Go back, and the preview player opens by itself (OD27). Chapter 1 has no audio in the mock store, so the render is a first render (`reviewOutcome: 'none'`) and the player is the stub, with the A card reading "Original audio not preserved". To exercise the recorded path instead, run `window.__mockRevisions.seed('cc', { liveChapterIds: [1] })` first: going back then opens the recorded server entry.
 6. Reload, which resets the mock store. Open Carrick's Compass, start a preview, and stay on the book until its stub player opens. Close it with the back arrow → the player hides. Status pill → **1 revision pending · Open** → the same preview player opens again (OD28). Go to Solway Bay and back → it opens by itself again.
 
-Real backend: owed as on-box acceptance — a **new** register row (Task 31) plus the existing A9 steps that #3397 changes.
+Real backend, preview step: to preview CH 03 first while analysis is running, click Preview; the "Pause analysis to generate?" prompt opens, and the step is to click **Pause and generate**. Real backend: was owed as on-box acceptance — a **new** register row (Task 31) plus the existing A9 steps that #3397 changes. A114 was discharged on 2026-12-11 and 2026-12-12 (see Ship notes), and A9 on 2026-12-11 (see its entry in `docs/testing/onbox-acceptance-register-history.md`).
 
 ## Out of scope
 
@@ -103,10 +103,14 @@ Real backend: owed as on-box acceptance — a **new** register row (Task 31) plu
 
 ## Ship notes
 
-PR 2 (client cutover) is pending — opens in Task 32 as `fix(frontend,server):
-revisions.json client cutover to server ownership (#3400)`, `Closes #3400`,
-`Closes #3397`. Status stays `active` (not `stable`) until the on-box
-acceptance register row (A114, added in Task 31) is run and accepted (OD18).
+PR 2 (client cutover) merged `4c109a86` (2026-10-18, PR #3594), `Closes #3400`
+and `Closes #3397`. The on-box acceptance row A114 (since removed from the register; added in Task 31, the OD18
+gate that held this plan `active`) was run on 2026-12-11 and its one re-run
+bullet on 2026-12-12, then discharged and removed from the register, so the
+plan is `stable`. The walkthrough's real-backend half also covers the "Preview
+CH 03 first" step the owner asked for on 2026-12-11: while analysis runs it
+opens the "Pause analysis to generate?" prompt, and the step is to click
+**Pause and generate**.
 
 ---
 

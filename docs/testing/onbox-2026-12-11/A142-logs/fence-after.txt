@@ -1,0 +1,13 @@
+07-chapter-two-b.embeddings.json
+07-chapter-two-b.lufs.json
+07-chapter-two-b.mp3
+07-chapter-two-b.peaks.json
+07-chapter-two-b.previous.embeddings.json
+07-chapter-two-b.previous.lufs.json
+07-chapter-two-b.previous.mp3
+07-chapter-two-b.previous.peaks.json
+07-chapter-two-b.previous.render-integrity-attempted.json
+07-chapter-two-b.previous.segments.json
+07-chapter-two-b.render-integrity-attempted.json
+07-chapter-two-b.render-integrity.json
+07-chapter-two-b.segments.json

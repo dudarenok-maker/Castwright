@@ -1,0 +1,135 @@
+
+> castwright-server@1.16.0 dev
+> node ../scripts/dev-server.mjs
+
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+2026-12-11 08:04:36.733 [server] diagnostic report on a fatal error -> C:\Claude\Projects\wt-onbox-gemini-2026-12-11\logs\node-reports
+2026-12-11 08:04:37.002 [upgrade] first boot at v1.16.0 — recorded, nothing to migrate.
+2026-12-11 08:04:37.021 [server] listening on http://localhost:8100
+2026-12-11 08:04:37.021 [server] workspace root: C:\Claude\Projects\castwright-workspace-gemini
+2026-12-11 08:04:37.045 [server] LAN URL: http://192.168.86.55:8100
+2026-12-11 08:04:37.045 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-11 08:04:37.045 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-11 08:04:37.078 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)
+2026-12-11 08:06:00.395 [gemini] stream-timing model=gemini-3.8-flash firstChunkMs=55146 firstAnswerMs=55239 thoughtPartsBeforeAnswer=1
+2026-12-11 08:06:01.541 [gemini] generate failed {
+  model: 'gemini-3.8-flash',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 187,
+  userTurnHead: 'Return one JSON object. If you were given a response format, satisfy it; otherwise return {"ok": true}. Use empty arrays, zeros and short placeholder strings wherever a value is required.'
+}
+2026-12-11 08:06:01.544 [gemini] stream-timing model=gemini-3.8-flash firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+2026-12-11 08:06:01.544 [gemini] transient 503 unavailable — retrying in 1673ms (attempt 2/3)
+2026-12-11 08:06:04.915 [gemini] generate failed {
+  model: 'gemini-3.8-flash',
+  status: 503,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    \\"message\\": \\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\\",\\n    \\"status\\": \\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}',
+  userTurnLength: 187,
+  userTurnHead: 'Return one JSON object. If you were given a response format, satisfy it; otherwise return {"ok": true}. Use empty arrays, zeros and short placeholder strings wherever a value is required.'
+}
+2026-12-11 08:06:04.916 [gemini] stream-timing model=gemini-3.8-flash firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+2026-12-11 08:06:04.916 [gemini] transient 503 unavailable — retrying in 5935ms (attempt 3/3)
+2026-12-11 08:06:32.216 [tts:catalog-audit] Could not reach http://127.0.0.1:9020/speakers within 120s — skipping audit. Start the sidecar, then request GET /api/sidecar/catalog-audit (or restart the server) to retry.
+2026-12-11 08:06:41.244 [gemini] stream-timing model=gemini-3.8-flash firstChunkMs=30383 firstAnswerMs=30383 thoughtPartsBeforeAnswer=0
+2026-12-11 08:08:11.197 [gemini] stream-timing model=gemini-3.8-flash firstChunkMs=89632 firstAnswerMs=89944 thoughtPartsBeforeAnswer=1
+2026-12-11 08:08:17.698 [gemini] stream-timing model=gemini-3.8-flash firstChunkMs=6493 firstAnswerMs=6494 thoughtPartsBeforeAnswer=1
+2026-12-11 08:08:22.766 [analysis] request received manuscript="mns_YQ0zDNAU1X" model="gemma-4-31b-it" fresh=true
+2026-12-11 08:08:22.779 [analysis] start manuscript="mns_YQ0zDNAU1X" engine=gemini model="gemma-4-31b-it"
+2026-12-11 08:08:22.811 [analysis] mns=mns_YQ0zDNAU1X phase=0 Discarded cached progress — starting from scratch.
+2026-12-11 08:08:22.852 [analysis] mns=mns_YQ0zDNAU1X phase=0 Manuscript: 3,720 words, 19,911 characters, 1 chapter
+2026-12-11 08:08:22.852 [analysis] mns=mns_YQ0zDNAU1X phase=0 Estimated total time: ~1m 59s (refined after stage 1)
+2026-12-11 08:08:22.860 [analysis] mns=mns_YQ0zDNAU1X phase=0 Detecting cast chapter-by-chapter across 1 chapter via Gemma 4 31B…
+2026-12-11 08:08:22.861 [analysis] mns=mns_YQ0zDNAU1X phase=0 Running 1 chapter cast-detection with up to 2 in parallel.
+2026-12-11 08:08:22.863 [analysis] mns=mns_YQ0zDNAU1X phase=0 Chapter 1/1 cast — Chapter One (19,911 chars) via Gemma 4 31B…
+2026-12-11 08:08:22.866 [analysis] mns=mns_YQ0zDNAU1X phase=1 Attributing 1 chapter with Gemma 4 31B…
+2026-12-11 08:08:22.866 [analysis] mns=mns_YQ0zDNAU1X phase=1 Estimated stage time: ~1m 40s (pre-flight estimate, refined after stage 1)
+2026-12-11 08:08:22.867 [analysis] mns=mns_YQ0zDNAU1X phase=1 Running 1 chapter with up to 2 in parallel.
+2026-12-11 08:08:28.761 [cover] openlibrary search failed: openlibrary search timed out.
+2026-12-11 08:08:29.576 [cover] fetched apple:6819084222 (apple) for e110-measurement__standalones__e110-timing-gemma-4-31b-it-gemma1
+2026-12-11 08:09:07.734 [gemini] stream-timing model=gemini-3.8-flash firstChunkMs=47336 firstAnswerMs=49786 thoughtPartsBeforeAnswer=2
+2026-12-11 08:09:46.797 [gemini] stream-timing model=gemini-3.8-flash firstChunkMs=39056 firstAnswerMs=39056 thoughtPartsBeforeAnswer=0
+2026-12-11 08:11:08.469 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=8729 firstAnswerMs=80609 thoughtPartsBeforeAnswer=108
+2026-12-11 08:11:08.491 [analysis] mns=mns_YQ0zDNAU1X phase=0 Chapter 1/1 cast done — 13 characters in 2m 46s
+2026-12-11 08:11:08.496 [analysis] mns=mns_YQ0zDNAU1X phase=0 Cast detection: peaked at 0 concurrent analyzer calls (K=2).
+2026-12-11 08:11:08.496 [analysis] narrator has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 08:11:08.496 [analysis] oduvan has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 08:11:08.496 [analysis] wren has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 08:11:08.496 [analysis] maerin has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 08:11:08.496 [analysis] coalfall has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 08:11:08.496 [analysis] pell-hollis has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 08:11:08.496 [analysis] widow-casper has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 08:11:08.496 [analysis] brann-weir has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 08:11:08.496 [analysis] berrin-weir has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 08:11:08.496 [analysis] father-lessom has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 08:11:08.496 [analysis] ivo has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 08:11:08.496 [analysis] sela has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 08:11:08.496 [analysis] hart has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-11 08:11:08.499 [analysis] mns=mns_YQ0zDNAU1X phase=0 Quote-match tiers: verbatim=20, terminal-punct=0, segments=6.
+2026-12-11 08:11:08.578 [analysis] mns=mns_YQ0zDNAU1X phase=0 Detected 13 characters: Narrator, Master Oduvan, Wren, Maerin, Coalfall, Pell Hollis, Widow Casper, Brann Weir, Berrin Weir, Father Lessom, Ivo, Sela, Hart
+2026-12-11 08:11:08.578 [analysis] mns=mns_YQ0zDNAU1X phase=0 1 chapter identified in 2m 46s
+2026-12-11 08:11:08.579 [analysis] mns=mns_YQ0zDNAU1X phase=1 Chapter 1/1 — held back 2m 46s to preserve 10-chapter roster lag.
+2026-12-11 08:11:08.580 [analysis] mns=mns_YQ0zDNAU1X phase=1 Chapter 1/1 — Chapter One (19,911 chars, ~13m 49s) via Gemma 4 31B…
+2026-12-11 08:11:08.993 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 429,
+  name: 'ApiError',
+  message: '{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 429,\\n    \\"message\\": \\"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\\\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_input_token_count, limit: 16000, model: gemma-4-31b, description: Generate content input tokens per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\\\\nPlease retry in 51.269084566s.\\",\\n    \\"status\\": \\"RESOURCE_EXHAUSTED\\",\\n    \\"details\\": [\\n      {\\n        \\"@type\\": \\"type.googleapis.com/google.rpc.Help\\",\\n        \\"links\\": [\\n          {\\n            \\"description\\": \\"Learn more about Gemini API quotas\\",\\n            \\"url\\": \\"https://aistudio.google.com/docs/rate-limits\\"\\n          }\\n        ]\\n      },\\n      {\\n        \\"@type\\": \\"type.googleapis.com/google.rpc.QuotaFailure\\",\\n        \\"violations\\": [\\n          {\\n            \\"description\\": \\"Generate content input tokens per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\\",\\n            \\"quotaMetric\\": \\"generativelanguage.googleapis.com/generate_content_free_tier_input_token_count\\",\\n            \\"quotaId\\": \\"GenerateContentInputTokensPerModelPerMinute-FreeTier\\",\\n            \\"quotaDimensions\\": {\\n              \\"model\\": \\"gemma-4-31b\\",\\n              \\"location\\": \\"global\\"\\n            },\\n            \\"quotaValue\\": \\"16000\\"\\n          }\\n        ]\\n      },\\n      {\\n        \\"@type\\": \\"type.googleapis.com/google.rpc.RetryInfo\\",\\n        \\"retryDelay\\": \\"51s\\"\\n      }\\n    ]\\n  }\\n}\\n","code":429,"status":"Too Many Requests"}}',
+  userTurnLength: 12239,
+  userTurnHead: '---\n' +
+    'manuscriptId: mns_YQ0zDNAU1X\n' +
+    'stage: 2\n' +
+    'chapterId: 1\n' +
+    '---\n' +
+    '\n' +
+    '# Stage 2 — Sentence attribution (Chapter 1, section)\n' +
+    '\n' +
+    'This is ONE SECTION of a large chapter. For every sentence in the **section to\n' +
+    'attrib'
+}
+2026-12-11 08:11:08.993 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+2026-12-11 08:11:08.994 [gemini] 429 — retrying in 60829ms (attempt 2/3)
+2026-12-11 08:19:43.893 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=6563 firstAnswerMs=180867 thoughtPartsBeforeAnswer=265
+2026-12-11 08:29:42.553 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=37467 firstAnswerMs=272865 thoughtPartsBeforeAnswer=356
+2026-12-11 08:34:00.760 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=32214 firstAnswerMs=192612 thoughtPartsBeforeAnswer=240
+2026-12-11 08:37:01.477 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=25383 firstAnswerMs=175241 thoughtPartsBeforeAnswer=228
+2026-12-11 08:37:57.807 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=34777 firstAnswerMs=52786 thoughtPartsBeforeAnswer=27
+2026-12-11 08:38:24.784 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=9542 firstAnswerMs=24103 thoughtPartsBeforeAnswer=23
+2026-12-11 08:42:40.416 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=16956 firstAnswerMs=252040 thoughtPartsBeforeAnswer=355
+2026-12-11 08:43:21.612 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=26269 firstAnswerMs=38879 thoughtPartsBeforeAnswer=21
+2026-12-11 08:45:43.433 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=8892 firstAnswerMs=139172 thoughtPartsBeforeAnswer=194
+2026-12-11 08:46:55.277 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=14055 firstAnswerMs=67962 thoughtPartsBeforeAnswer=83
+2026-12-11 08:47:29.810 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=13020 firstAnswerMs=33946 thoughtPartsBeforeAnswer=34
+2026-12-11 08:47:50.662 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=10147 firstAnswerMs=18863 thoughtPartsBeforeAnswer=14
+2026-12-11 08:50:23.406 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=13668 firstAnswerMs=142112 thoughtPartsBeforeAnswer=195
+2026-12-11 09:04:10.899 [gemini] generate failed {
+  model: 'gemma-4-31b-it',
+  status: 503,
+  name: 'ApiError',
+  message: 'got status: UNAVAILABLE. {"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}',
+  userTurnLength: 673,
+  userTurnHead: 'You are resolving speaker attribution for 2 marked dialogue lines.\n' +
+    'Characters present (ids): pell-hollis — full roster ids: narrator, oduvan, wren, maerin, coalfall, pell-hollis, widow-casper, brann-w'
+}
+2026-12-11 09:04:10.899 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=44339 firstAnswerMs=none thoughtPartsBeforeAnswer=1186
+2026-12-11 09:04:10.899 [gemini] transient 503 unavailable — retrying in 1581ms (attempt 2/3)
+2026-12-11 09:04:12.488 [gemini] gemma-4-31b-it escalation-ch1-w10 produced no usable response: got status: UNAVAILABLE. {"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}
+2026-12-11 09:04:58.099 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=none firstAnswerMs=none thoughtPartsBeforeAnswer=0
+2026-12-11 09:04:58.100 [gemini] stream idle 45000ms — retrying in 1183ms (attempt 2/3)
+2026-12-11 09:08:40.065 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=33286 firstAnswerMs=203509 thoughtPartsBeforeAnswer=257
+2026-12-11 09:09:21.704 [gemini] stream-timing model=gemma-4-31b-it firstChunkMs=26639 firstAnswerMs=39349 thoughtPartsBeforeAnswer=18
+2026-12-11 09:09:21.706 [analysis:structure] ch=1 aligned=99% confirmed=182 corrected=74 flagged=4 unresolved=102 escalated=13 escalationAccepted=1
+2026-12-11 09:09:21.709 [analysis] mns=mns_YQ0zDNAU1X phase=1 Chapter 1/1 — attributed in 3 sections.
+2026-12-11 09:09:21.709 [analysis] chapter 1 stage2 coverage SUSPECT after retries: Duplicated block — 25 consecutive sentences repeat earlier ones at offset 282 (repeat-loop).
+2026-12-11 09:09:21.709 [analysis] mns=mns_YQ0zDNAU1X phase=1 Chapter 1/1 — ⚠ attribution may be incomplete (Duplicated block — 25 consecutive sentences repeat earlier ones at offset 282 (repeat-loop).); kept the best take and flagged the chapter for retry.
+2026-12-11 09:09:21.731 [analysis] mns=mns_YQ0zDNAU1X phase=1 Chapter 1/1 done — 362 sentences in 58m 13s
+2026-12-11 09:09:21.732 [analysis] mns=mns_YQ0zDNAU1X phase=1 Attribution: peaked at 0 concurrent analyzer calls (K=2).
+2026-12-11 09:09:21.732 [analysis] mns=mns_YQ0zDNAU1X phase=1 Attributed 362 sentences across 1 chapter
+2026-12-11 09:09:21.732 [analysis] mns=mns_YQ0zDNAU1X phase=1 Narrator: 190 lines
+2026-12-11 09:09:21.732 [analysis] mns=mns_YQ0zDNAU1X phase=1 Master Oduvan: 40 lines
+2026-12-11 09:09:21.732 [analysis] mns=mns_YQ0zDNAU1X phase=1 Coalfall: 40 lines
+2026-12-11 09:09:21.732 [analysis] mns=mns_YQ0zDNAU1X phase=1 Wren: 18 lines
+2026-12-11 09:09:21.732 [analysis] mns=mns_YQ0zDNAU1X phase=2 No library matches yet (voice library matching is not wired up for this slice).
+2026-12-11 09:09:22.094 [analysis] main run drained manuscript=mns_YQ0zDNAU1X
