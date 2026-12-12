@@ -31,6 +31,7 @@ interface MockChapter {
 let metadataMock: MockMetadata = {};
 let tocMock: MockTocItem[] = [];
 let chaptersMock: MockChapter[] = [];
+let initErrorMock: unknown = null;
 
 function makeMockParser() {
   return {
@@ -47,6 +48,7 @@ function makeMockParser() {
 
 vi.mock('@lingo-reader/mobi-parser', () => ({
   initMobiFile: async (data: Uint8Array, resourceDir: string) => {
+    if (initErrorMock) throw initErrorMock;
     lastInitMobiCalledWith = { data, resourceDir };
     return makeMockParser();
   },
@@ -58,6 +60,7 @@ vi.mock('@lingo-reader/mobi-parser', () => ({
 
 import { parseMobi, DrmProtectedError, resolveMobiChapterTitle } from './mobi.js';
 import { parseManuscript } from './index.js';
+import { UnusableMediaError } from './errors.js';
 
 /* Build a minimal MOBI-shaped Buffer with a controllable encryption byte
    at the PalmDOC header position. PDB header is 78 bytes; record 0
@@ -78,6 +81,7 @@ function mobiBufferWithEncryption(encType: number): Buffer {
 beforeEach(() => {
   lastInitMobiCalledWith = null;
   lastInitKf8CalledWith = null;
+  initErrorMock = null;
   metadataMock = {};
   tocMock = [];
   chaptersMock = [];
@@ -273,6 +277,33 @@ describe('parseMobi — chapters', () => {
     await expect(parseMobi(buf, { extractorVersion: 1, fileName: 'x.mobi' })).rejects.toThrow(
       /no extractable text/i,
     );
+    await expect(parseMobi(buf, { extractorVersion: 1, fileName: 'x.mobi' })).rejects.toBeInstanceOf(
+      UnusableMediaError,
+    );
+  });
+
+  /* #5617: a library failure on unreadable bytes is a 415, not a 500; an fs error is not. */
+  it('maps a library RangeError to UnusableMediaError', async () => {
+    initErrorMock = new RangeError('Offset is outside the bounds of the DataView');
+    const err = await parseMobi(mobiBufferWithEncryption(0), {
+      extractorVersion: 1,
+      fileName: 'x.mobi',
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnusableMediaError);
+    expect((err as Error).message).toBe(
+      'This MOBI/AZW3 file could not be read: the file appears to be malformed.',
+    );
+  });
+
+  it('rethrows a Node fs error (string code) from the library unchanged', async () => {
+    const fsErr = Object.assign(new Error('boom'), { code: 'ENOSPC' });
+    initErrorMock = fsErr;
+    const err = await parseMobi(mobiBufferWithEncryption(0), {
+      extractorVersion: 1,
+      fileName: 'x.mobi',
+    }).catch((e: unknown) => e);
+    expect(err).toBe(fsErr);
+    expect(err).not.toBeInstanceOf(UnusableMediaError);
   });
 });
 

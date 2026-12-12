@@ -16,11 +16,11 @@ function parse(buffer: Buffer, extractorVersion = 3) {
   return parseManuscript({ buffer, fileName: 'book.mobi', extractorVersion });
 }
 
-describe('MOBI that is zero-filled / has an empty PDB header (#5617, #5728)', () => {
+describe('MOBI that is zero-filled / has an empty PDB header (#5617, #5728; refused by #5705\'s library guard)', () => {
   it('refuses with an UnusableMediaError, not a DataView RangeError', async () => {
     const err = await parse(Buffer.alloc(4096, 0)).catch((e) => e);
     expect(err).toBeInstanceOf(UnusableMediaError);
-    expect(err.message).toMatch(/damaged|incomplete|re-download/i);
+    expect(err.message).toMatch(/could not be read: the file appears to be malformed/);
   });
 });
 
@@ -28,7 +28,7 @@ describe('MOBI shorter than a PDB header and zero-filled (#5617, #5728)', () => 
   it.each([0, 1, 40, 77])('refuses a %i-byte zero-filled file with an UnusableMediaError', async (n) => {
     const err = await parse(Buffer.alloc(n, 0)).catch((e) => e);
     expect(err).toBeInstanceOf(UnusableMediaError);
-    expect(err.message).toMatch(/damaged|incomplete|re-download/i);
+    expect(err.message).toMatch(/could not be read: the file appears to be malformed/);
   });
 });
 
