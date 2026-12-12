@@ -52,8 +52,9 @@ function Fail($msg) {
 # here so `npm start` brings up the matching LAN dev stack instead of
 # false-failing the health-wait on PORT: the server moves to LAN_HTTPS_PORT and
 # Vite runs HTTPS (vite-plugin-mkcert) bound to all interfaces — exactly what
-# `npm run dev:lan` does explicitly. The proxy target follows in vite.config.ts
-# (https://localhost:8443 when LAN).
+# `npm run dev:lan` does explicitly. Vite's /api proxy target is resolved
+# separately in vite.config.ts (VITE_API_PORT, then PORT, from the ROOT env files;
+# 8443 when LAN, 8080 otherwise) and is checked against the server port below.
 $serverEnvPath = Join-Path $repoRoot "server\.env"
 $lanHttps = $false
 if (Test-Path $serverEnvPath) {
@@ -67,6 +68,14 @@ if (Test-Path $serverEnvPath) {
 $appPorts = Resolve-AppPorts -ServerEnvPath $serverEnvPath -ViteEnvDir $repoRoot -LanHttps $lanHttps
 $serverPort = $appPorts.Server
 $frontendPort = $appPorts.Frontend
+# vite.config.ts points Vite's /api proxy at VITE_API_PORT ?? PORT from the root
+# env files, never at server/.env's PORT or LAN_HTTPS_PORT. If that is not the
+# port the server will bind, every /api call from the UI would be refused (or
+# reach another checkout's server), so refuse to start rather than report READY.
+if ($appPorts.ApiProxy -ne $serverPort) {
+    Fail ("Vite's /api proxy would target :$($appPorts.ApiProxy) but the server binds :$serverPort." +
+        " Set VITE_API_PORT=$serverPort (or PORT=$serverPort) in .env.local at the repo root so the two agree, then retry.")
+}
 $frontendArgs = if ($lanHttps) { @("run", "dev:frontend", "--", "--host", "0.0.0.0") } else { @("run", "dev:frontend") }
 if ($lanHttps) {
     # Read by vite.config.ts (useHttps) — inherited by the Start-Process children.

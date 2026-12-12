@@ -119,7 +119,7 @@ function Get-ViteEnvFiles {
 #
 # It mirrors process.loadEnvFile (server\.env) and, for the Vite keys, Vite's
 # loadEnv, whose results agree on every shape below (both recorded from the
-# real functions; pinned in sidecar-sweep-port.Tests.ps1 and log-utils.Tests.ps1).
+# real functions; pinned in sidecar-sweep-port.Tests.ps1).
 # -EnvPath may list several files, earliest first (Vite's chain); the last
 # assignment across all of them wins. -Rule picks the per-key validity rule:
 # 'Digits' (default; LOCAL_TTS_PORT) or 'Number' (PORT, LAN_HTTPS_PORT,
@@ -140,6 +140,11 @@ function Get-ViteEnvFiles {
 #   does NOT match U+FEFF, unlike JS regex `\s`).
 # - #2632 N52 -- inline comments, plus (#5785) quoted values, an `export `
 #   prefix and CRLF line ends: see ConvertFrom-EnvAssignmentValue.
+# NOT mirrored (a launcher that writes these shapes is out of scope; wt-new.mjs
+# and every template write plain KEY=value lines): a quoted value that spans
+# several lines (a later `PORT=` inside it would be read as an assignment here),
+# spaces inside the quotes (`PORT=" 8140 "` reads as unset here, 8140 there), and
+# `${VAR}` expansion (Vite's loadEnv expands it, the reader does not).
 function Get-ConfiguredPortFromEnv {
     [CmdletBinding()]
     param(
@@ -148,7 +153,8 @@ function Get-ConfiguredPortFromEnv {
         [string[]] $EnvPath,
         [ValidateSet('Digits', 'Number')]
         [string] $Rule = 'Digits',
-        [hashtable] $Environment
+        [hashtable] $Environment,
+        [switch] $CaseSensitiveKey
     )
     $validate = if ($Rule -eq 'Number') { { param($r) Get-NumberPortValue -Raw $r } } else { { param($r) Get-LocalTtsPortValue -Raw $r } }
     $envValue = if ($PSBoundParameters.ContainsKey('Environment')) {
@@ -159,7 +165,14 @@ function Get-ConfiguredPortFromEnv {
     if ($envValue) {
         return (& $validate $envValue)
     }
-    $assignment = '^[ \t]*(?:export[ \t]+)?' + [regex]::Escape($Key) + '[ \t]*=(.*)$'
+    # -cmatch throughout: Node treats only a lowercase `export ` as the prefix, so
+    # `EXPORT PORT=` is not an assignment. A KEY is case-insensitive only for
+    # server\.env (process.env is case-insensitive on Windows, #2632 N48); Vite's
+    # env object is a plain case-sensitive map, so `vite_port=` is not VITE_PORT
+    # there -- the Vite chain passes -CaseSensitiveKey.
+    $keyPattern = [regex]::Escape($Key)
+    if (-not $CaseSensitiveKey) { $keyPattern = '(?i:' + $keyPattern + ')' }
+    $assignment = '^[ \t]*(?:export[ \t]+)?' + $keyPattern + '[ \t]*=(.*)$'
     $found = $null
     foreach ($path in @($EnvPath)) {
         if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
@@ -172,7 +185,7 @@ function Get-ConfiguredPortFromEnv {
             continue
         }
         foreach ($line in ($raw -split "`r`n|`n|`r")) {
-            if ($line -match $assignment) {
+            if ($line -cmatch $assignment) {
                 $found = ConvertFrom-EnvAssignmentValue -Text $Matches[1]
             }
         }
@@ -215,7 +228,7 @@ function Get-ConfiguredVitePort {
     param(
         [string[]] $EnvLocalPath
     )
-    return Get-ConfiguredPortFromEnv -Key 'VITE_PORT' -EnvPath $EnvLocalPath -Rule Number
+    return Get-ConfiguredPortFromEnv -Key 'VITE_PORT' -EnvPath $EnvLocalPath -Rule Number -CaseSensitiveKey
 }
 
 function Get-SidecarSweepPort {
@@ -312,6 +325,13 @@ function Get-StopSummaryMessage {
 # Get-ConfiguredPortFromEnv (the reader stop-app.ps1's sweep uses too), then the
 # server's own defaults apply to a missing file / key or an invalid value:
 # 8080 / 8443 / 5173 (server/src/index.ts, vite.config.ts).
+#
+# ApiProxy is the port Vite's /api proxy targets, resolved exactly as
+# vite.config.ts does: Number(env.VITE_API_PORT ?? env.PORT ?? (useHttps ?
+# 8443 : 8080)), `env` being Vite's loadEnv over the ROOT env-file chain plus the
+# process environment. It never reads server\.env and never reads LAN_HTTPS_PORT,
+# so it can differ from Server (PORT only in server\.env, or a custom
+# LAN_HTTPS_PORT); the caller must refuse to report READY then.
 function Resolve-AppPorts {
     [CmdletBinding()]
     param(
@@ -322,17 +342,21 @@ function Resolve-AppPorts {
     )
     if (-not $PSBoundParameters.ContainsKey('Environment')) {
         $Environment = @{}
-        foreach ($k in 'PORT', 'LAN_HTTPS_PORT', 'VITE_PORT') {
+        foreach ($k in 'PORT', 'LAN_HTTPS_PORT', 'VITE_PORT', 'VITE_API_PORT') {
             $v = [Environment]::GetEnvironmentVariable($k)
             if ($v) { $Environment[$k] = $v }
         }
     }
     $serverKey = if ($LanHttps) { 'LAN_HTTPS_PORT' } else { 'PORT' }
     $server = Get-ConfiguredPortFromEnv -Key $serverKey -EnvPath $ServerEnvPath -Rule Number -Environment $Environment
-    $frontend = Get-ConfiguredPortFromEnv -Key 'VITE_PORT' -EnvPath (Get-ViteEnvFiles -Dir $ViteEnvDir) -Rule Number -Environment $Environment
+    $frontend = Get-ConfiguredPortFromEnv -Key 'VITE_PORT' -EnvPath (Get-ViteEnvFiles -Dir $ViteEnvDir) -Rule Number -Environment $Environment -CaseSensitiveKey
+    $viteChain = Get-ViteEnvFiles -Dir $ViteEnvDir
+    $apiProxy = Get-ConfiguredPortFromEnv -Key 'VITE_API_PORT' -EnvPath $viteChain -Rule Number -Environment $Environment -CaseSensitiveKey
+    if (-not $apiProxy) { $apiProxy = Get-ConfiguredPortFromEnv -Key 'PORT' -EnvPath $viteChain -Rule Number -Environment $Environment -CaseSensitiveKey }
+    if (-not $apiProxy) { $apiProxy = if ($LanHttps) { 8443 } else { 8080 } }
     if (-not $server) { $server = if ($LanHttps) { 8443 } else { 8080 } }
     if (-not $frontend) { $frontend = 5173 }
-    return [pscustomobject]@{ Server = $server; Frontend = $frontend }
+    return [pscustomobject]@{ Server = $server; Frontend = $frontend; ApiProxy = $apiProxy }
 }
 
 Export-ModuleMember -Function Get-SidecarSweepPort, Get-LocalTtsPortFromServerEnv, Get-PortsToSweep, Get-LocalTtsPortValue, Get-ConfiguredPortFromEnv, Resolve-AppPorts, Get-NumberPortValue, Get-ViteEnvFiles, Get-ConfiguredServerPort, Get-ConfiguredVitePort, Get-StopSummaryMessage
