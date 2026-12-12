@@ -44,7 +44,7 @@ export function buildSingleChapterEpub(chapterXhtml: string, navLabel = 'One'): 
    in the OPF and NCX), e.g. `Part 1 & More.xhtml`. */
 export function buildEpub(
   chapterXhtmls: string[],
-  opts: { navLabels?: string[]; compress?: boolean; fileNames?: string[]; opfXml?: string; omitNcx?: boolean } = {},
+  opts: { navLabels?: string[]; compress?: boolean; fileNames?: string[]; opfXml?: string; containerXml?: string; omitNcx?: boolean } = {},
 ): Promise<Buffer> {
   const compress = opts.compress ?? true;
   const fileName = (i: number) => opts.fileNames?.[i] ?? `c${i + 1}.xhtml`;
@@ -64,7 +64,8 @@ export function buildEpub(
     zip.addBuffer(Buffer.from('application/epub+zip'), 'mimetype', { compress: false });
     zip.addBuffer(
       Buffer.from(
-        '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        opts.containerXml ??
+          '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
       ),
       'META-INF/container.xml',
       { compress },

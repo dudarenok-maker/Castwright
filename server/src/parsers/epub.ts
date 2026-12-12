@@ -219,6 +219,7 @@ export function epubChapterHtml(epub: EPub, id: string, raw: string): string {
   const meta = manifest[id];
   const path = epub.rootFile.split('/');
   const keys = Object.keys(manifest);
+  const lookup = epub2ManifestLookup(manifest, keys);
   path.pop();
   const basePath = dirname(meta.href);
   // remove linebreaks (no multi line matches in JS regex!)
@@ -231,32 +232,58 @@ export function epubChapterHtml(epub: EPub, id: string, raw: string): string {
   // replace images
   str = str.replace(/(?<=\s|^)(src\s*=\s*)(["']?)([^"'\n]*?)(\2)/g, (o, a, d, b, c) => {
     const img = posix.join(basePath, b);
-    let element;
-    for (const key of keys) {
-      const href = manifest[key].href;
-      if ([href, decodeURI(href), encodeURI(href)].includes(img)) {
-        element = manifest[key];
-        break;
-      }
-    }
+    const element = lookup.bySrc(img);
     return element ? a + d + urlResolve(epub.imageroot, img) + c : o;
   });
   // replace links
   str = str.replace(/(\shref\s*=\s*["']?)([^"'\s>]*?)(["'\s>])/g, (_o, a, b, c) => {
     const linkparts = b && b.split('#');
     let link = path.concat([linkparts.shift() || '']).join('/').trim();
-    let element;
-    for (const key of keys) {
-      if (manifest[key].href.split('#')[0] == link) {
-        element = manifest[key];
-        break;
-      }
-    }
+    const element = lookup.byLink(link);
     if (linkparts.length) link += '#' + linkparts.join('#');
     return element ? a + epub.linkroot + element.id + '/' + link + c : a + b + c;
   });
   // bring back linebreaks
   return str.replace(/\u0000/g, '\n').trim();
+}
+
+/* epub2's `src` / `href` rewrites find their manifest entry by walking every key for
+   each attribute — 4000 images against a manifest of 4000 took 11.8 s (#5765). This
+   answers the same lookups from maps built once per chapter, on first use. The first
+   key in manifest order wins, as in the walk. A key whose `href` made the walk throw
+   (`decodeURI` / `encodeURI` on a malformed escape, `split` on a non-string) still
+   throws, but only when the walk would have reached it: when no earlier key matched. */
+function epub2ManifestLookup(manifest: Record<string, { id: string; href: string }>, keys: string[]) {
+  type Built = { first: Map<string, number>; throwAt: number; error: unknown };
+  const build = (candidates: (href: string) => string[]): Built => {
+    const built: Built = { first: new Map(), throwAt: -1, error: undefined };
+    keys.forEach((key, i) => {
+      let found: string[];
+      try {
+        found = candidates(manifest[key].href);
+      } catch (e) {
+        if (built.throwAt < 0) {
+          built.throwAt = i;
+          built.error = e;
+        }
+        return;
+      }
+      for (const c of found) if (!built.first.has(c)) built.first.set(c, i);
+    });
+    return built;
+  };
+  const find = (built: Built, wanted: string): { id: string; href: string } | undefined => {
+    const i = built.first.get(wanted) ?? Infinity;
+    if (built.throwAt >= 0 && built.throwAt < i) throw built.error;
+    return i === Infinity ? undefined : manifest[keys[i]];
+  };
+  let src: Built | undefined;
+  let link: Built | undefined;
+  return {
+    bySrc: (img: string) =>
+      find((src ??= build((href) => [href, decodeURI(href), encodeURI(href)])), img),
+    byLink: (wanted: string) => find((link ??= build((href) => [href.split('#')[0]])), wanted),
+  };
 }
 
 /* epub2's `.` stops at these; `\n` is gone by then (turned into U+0000), a lone `\r` is not. */
@@ -344,6 +371,65 @@ function epub2RemoveBlocks(s: string, name: 'script' | 'style'): string {
   return copied === 0 ? s : out + s.slice(copied);
 }
 
+/* The values `s.matchAll(new RegExp(`${opener}\b[^>]*\b${attr}="([^"]+)"`, 'gi'))`
+   captures, in order, without its rescans (#5765): from each opener the pattern
+   scans to the next `>` (or the end) for `attr`, and `[^>]*` being greedy it takes
+   the LAST `attr="..."` that starts before that `>` (its value may run past it). A
+   run of openers with no `>` or no such attribute after it was rescanned from every
+   opener, which is quadratic. Here the last attribute of each `>`-free stretch is
+   found once and shared by every opener in the stretch, and the next candidate is
+   remembered so a failed search is never repeated. `opener` is regex source with
+   no capture group; `attr` starts with a word character and holds no regex syntax.
+   Exported for the differential test against the original pattern. */
+export function* tagAttrValues(s: string, opener: string, attr: string): Generator<string, undefined> {
+  const open = new RegExp(`${opener}\\b`, 'gi');
+  const cand = new RegExp(`(?<![A-Za-z0-9_])${attr}="([^"]+)"`, 'gi');
+  let nextAt = -1; // where the remembered search started; its result is `next`
+  let next: RegExpExecArray | null = null;
+  const candidateFrom = (from: number): RegExpExecArray | null => {
+    if (nextAt >= 0 && from >= nextAt && (!next || from <= next.index)) return next;
+    cand.lastIndex = from;
+    next = cand.exec(s);
+    nextAt = from;
+    return next;
+  };
+  let gt = -1; // the `>` ending the stretch the cached `last` belongs to (s.length when none)
+  let last: RegExpExecArray | null = null;
+  for (let pos = 0; ; ) {
+    open.lastIndex = pos;
+    const m = open.exec(s);
+    if (!m) return;
+    const from = m.index + m[0].length;
+    if (from > gt) {
+      const at = s.indexOf('>', from);
+      gt = at < 0 ? s.length : at;
+      last = null;
+      for (let c = candidateFrom(from); c && c.index < gt; c = candidateFrom(c.index + 1)) last = c;
+    }
+    if (last && last.index >= from) {
+      yield last[1];
+      pos = last.index + last[0].length;
+    } else {
+      pos = m.index + 1;
+    }
+  }
+}
+
+/* `/<dc:NAME[^>]*>([\s\S]*?)<\/dc:NAME>/i.exec(opf)?.[1] ?? ''`, linear (#5765): the
+   first `<dc:NAME` ends at the first `>` after it and its closer is the first
+   `</dc:NAME>` after that; when either is missing no later opener has one. Exported
+   for the differential test against the original pattern. */
+export function dcElementText(opf: string, name: 'title' | 'creator'): string {
+  const open = new RegExp(`<dc:${name}`, 'i').exec(opf);
+  if (!open) return '';
+  const gt = opf.indexOf('>', open.index + open[0].length);
+  if (gt < 0) return '';
+  const close = new RegExp(`</dc:${name}>`, 'gi');
+  close.lastIndex = gt + 1;
+  const c = close.exec(opf);
+  return c ? opf.slice(gt + 1, c.index) : '';
+}
+
 /** Raw-zip fallback: unzip the EPUB and parse the OPF ourselves, tolerant of
     namespace-prefixed package elements that defeat epub2. */
 async function parseEpubRawZip(bytes: Buffer, opts: EpubOpts): Promise<ParsedManuscript> {
@@ -355,7 +441,7 @@ async function parseEpubRawZip(bytes: Buffer, opts: EpubOpts): Promise<ParsedMan
   const containerKey = findKeyCI(entries, 'META-INF/container.xml');
   if (containerKey) {
     const container = entries.get(containerKey)!.toString('utf8');
-    opfPath = /<rootfile\b[^>]*\bfull-path="([^"]+)"/i.exec(container)?.[1];
+    opfPath = tagAttrValues(container, '<rootfile', 'full-path').next().value;
   }
   if (!opfPath || !entries.has(opfPath)) {
     opfPath = [...entries.keys()].find((k) => /\.opf$/i.test(k));
@@ -370,7 +456,9 @@ async function parseEpubRawZip(bytes: Buffer, opts: EpubOpts): Promise<ParsedMan
   /* 2. Manifest: id → { href, media-type }. `(?:\w+:)?` tolerates an `opf:`
         (or any) namespace prefix on the element name. */
   const manifest = new Map<string, { href: string; mediaType: string }>();
-  for (const m of opf.matchAll(/<(?:\w+:)?item\b([^>]*)>/gi)) {
+  /* Nothing can match after the last `>` (the pattern ends at one), so the scan stops
+     there and a trailing run of `<item` with no `>` is not rescanned from each (#5765). */
+  for (const m of opf.slice(0, opf.lastIndexOf('>') + 1).matchAll(/<(?:\w+:)?item\b([^>]*)>/gi)) {
     const attrs = m[1];
     const id = /\bid="([^"]+)"/i.exec(attrs)?.[1];
     const href = /\bhref="([^"]+)"/i.exec(attrs)?.[1];
@@ -382,14 +470,14 @@ async function parseEpubRawZip(bytes: Buffer, opts: EpubOpts): Promise<ParsedMan
 
   /* 3. Spine, in document order. */
   const spine: string[] = [];
-  for (const m of opf.matchAll(/<(?:\w+:)?itemref\b[^>]*\bidref="([^"]+)"/gi)) {
-    spine.push(m[1]);
+  for (const idref of tagAttrValues(opf, '<(?:\\w+:)?itemref', 'idref')) {
+    spine.push(idref);
   }
 
   /* 4. Metadata, for parity with the epub2 path. */
   const meta: RawMeta = {
-    title: decodeEntities(/<dc:title[^>]*>([\s\S]*?)<\/dc:title>/i.exec(opf)?.[1] ?? ''),
-    author: decodeEntities(/<dc:creator[^>]*>([\s\S]*?)<\/dc:creator>/i.exec(opf)?.[1] ?? '') || null,
+    title: decodeEntities(dcElementText(opf, 'title')),
+    author: decodeEntities(dcElementText(opf, 'creator')) || null,
     series: readCalibreMeta(opf, 'calibre:series'),
     seriesPosition: ((): number | null => {
       const raw = readCalibreMeta(opf, 'calibre:series_index');

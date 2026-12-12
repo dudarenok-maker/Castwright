@@ -17,10 +17,12 @@ import {
   parseEpub,
   UnusableEpubError,
   decodeEntities,
+  dcElementText,
   decodeXmlEntities,
   epubChapterHtml,
   htmlBodyOnly,
   mergeChapterTitle,
+  tagAttrValues,
 } from './epub.js';
 
 const { mkdtempSpy } = vi.hoisted(() => ({ mkdtempSpy: vi.fn() }));
@@ -814,5 +816,191 @@ describe('epubChapterHtml equals epub2 getChapter (#5708)', () => {
       expect(changed).toBeGreaterThan(3000); // the generator must reach real rewrites
       expect(threw).toBeGreaterThan(100); // and the empty-href throw
     });
+  });
+});
+
+/* #5765 — the raw-zip reader's package and container regexes rescanned from every
+   opener of a run with no `>` (or no closer) after it: `<itemref` x20000 held the
+   import for 4.8 s. A linear pass takes milliseconds, so the budget is wide. */
+describe('parseEpub — a malformed package document stays linear in the raw-zip reader (#5765)', () => {
+  const BUDGET_MS = 500;
+  const doc =
+    '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>It began.</p></body></html>';
+  const OPF_HEAD =
+    '<?xml version="1.0"?><opf:package xmlns:opf="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id"><opf:metadata xmlns:dc="http://purl.org/dc/elements/1.1/">';
+  const OPF_TAIL =
+    '<dc:identifier id="id">x</dc:identifier><dc:language>en</dc:language></opf:metadata><opf:manifest><opf:item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></opf:manifest><opf:spine><opf:itemref idref="c1"/></opf:spine></opf:package>';
+  const OPF = `${OPF_HEAD}<dc:title>T</dc:title><dc:creator>A</dc:creator>${OPF_TAIL}`;
+  const NO_META_OPF = `${OPF_HEAD}${OPF_TAIL}`;
+  const cases: [string, { opfXml?: string; containerXml?: string }][] = [
+    ['`<itemref` x20000 after the spine', { opfXml: OPF + '<itemref'.repeat(20000) }],
+    ['`<item` x20000 after the package', { opfXml: OPF + '<item'.repeat(20000) }],
+    ['`<dc:title` x20000 with no title element', { opfXml: NO_META_OPF + '<dc:title'.repeat(20000) }],
+    ['`<dc:title>` x20000 with no closer', { opfXml: NO_META_OPF + '<dc:title>'.repeat(20000) }],
+    ['`<dc:creator` x20000 with no creator element', { opfXml: NO_META_OPF + '<dc:creator'.repeat(20000) }],
+    ['`<dc:creator>` x20000 with no closer', { opfXml: NO_META_OPF + '<dc:creator>'.repeat(20000) }],
+    [
+      '`<rootfile` x20000 in a comment of container.xml',
+      {
+        opfXml: OPF,
+        containerXml:
+          '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><!-- ' +
+          '<rootfile'.repeat(20000) +
+          ' --><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+      },
+    ],
+  ];
+  it.each(cases)('%s', async (_name, opts) => {
+    const buf = await buildEpub([doc], opts);
+    for (const v of [1, 2, 3]) {
+      const t0 = performance.now();
+      const out = await parseEpub(buf, { fileName: 'x.epub', extractorVersion: v });
+      const ms = performance.now() - t0;
+      expect(out.chapters.length, `v${v}`).toBe(1);
+      expect(ms, `v${v}`).toBeLessThan(BUDGET_MS);
+    }
+  });
+});
+
+/* #5765 — epub2's `src`/`href` rewrite looks each attribute up by walking the whole
+   manifest, so a chapter with 4000 images in a manifest of 4000 took 11.8 s. */
+describe('epubChapterHtml — the src/href rewrite is a lookup, not a manifest scan (#5765)', () => {
+  const BUDGET_MS = 500;
+  const N = 4000;
+  const manifest: Record<string, { id: string; href: string }> = { c1: { id: 'c1', href: 'OEBPS/c1.xhtml' } };
+  for (let i = 0; i < N; i++) manifest[`i${i}`] = { id: `i${i}`, href: `OEBPS/img/p ${i}.png` };
+  for (let i = 0; i < N; i++) manifest[`d${i}`] = { id: `d${i}`, href: `OEBPS/d${i}.xhtml` };
+  const book = Object.create(EPub.prototype) as EPub;
+  Object.assign(book, { manifest, rootFile: 'OEBPS/content.opf', imageroot: '/images/', linkroot: '/links/' });
+
+  it('rewrites 4000 images against a manifest of 4000', () => {
+    const raw = Array.from({ length: N }, (_, i) => `<img src="img/p ${N - 1 - i}.png"/>`).join('');
+    const t0 = performance.now();
+    const out = epubChapterHtml(book, 'c1', raw);
+    const ms = performance.now() - t0;
+    expect(out.startsWith(`<img src="/images/OEBPS/img/p%20${N - 1}.png"/>`)).toBe(true);
+    expect(ms).toBeLessThan(BUDGET_MS);
+  });
+
+  it('rewrites 4000 links against a manifest of 4000', () => {
+    const raw = Array.from({ length: N }, (_, i) => `<a href="d${N - 1 - i}.xhtml#f">x</a>`).join('');
+    const t0 = performance.now();
+    const out = epubChapterHtml(book, 'c1', raw);
+    const ms = performance.now() - t0;
+    expect(out.startsWith(`<a href="/links/d${N - 1}/OEBPS/d${N - 1}.xhtml#f">`)).toBe(true);
+    expect(ms).toBeLessThan(BUDGET_MS);
+  });
+});
+
+/* #5765 — the package scans were three regexes until the linear forms replaced them.
+   They are kept here, verbatim, as an oracle: the linear forms must return exactly
+   what they did, in the same order. */
+describe('the raw-zip package scans equal the original regexes (#5765)', () => {
+  const ITEMREF = /<(?:\w+:)?itemref\b[^>]*\bidref="([^"]+)"/gi;
+  const ROOTFILE = /<rootfile\b[^>]*\bfull-path="([^"]+)"/i;
+  const oracleTitle = (s: string, n: string) => new RegExp(`<dc:${n}[^>]*>([\\s\\S]*?)<\\/dc:${n}>`, 'i').exec(s)?.[1] ?? '';
+
+  it.each([
+    ['the last attribute before a `>` wins', '<itemref idref="a" idref="b">'],
+    ['a value may run past the `>`', '<itemref idref="a>b">x'],
+    ['an attribute after the `>` is out of reach', '<itemref a="1"><b idref="z">'],
+    ['an overlapping candidate, the later wins', '<itemref idref="idref="x"'],
+    ['a prefix and a case variant', '<opf:ITEMREF IDREF="Q"/><x:itemref  idRef="r"/>'],
+    ['`\\b` before the attribute', '<itemref xidref="a" -idref="b" _idref="c">'],
+    ['`\\b` after the opener', '<itemrefs idref="a"><itemref/idref="b">'],
+    ['an opener inside the consumed match', '<itemref idref="a" <itemref idref="b">'],
+    ['no closing quote', '<itemref idref="a'],
+    ['an empty value', '<itemref idref="">'],
+  ])('itemref: %s', (_n, s) => {
+    expect([...tagAttrValues(s, '<(?:\\w+:)?itemref', 'idref')]).toEqual([...s.matchAll(ITEMREF)].map((m) => m[1]));
+  });
+
+  describe('seeded differential', () => {
+    function rng(seed: number): () => number {
+      let a = seed >>> 0;
+      return () => {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const TOKENS = ['<itemref', '<opf:itemref', '<a:b:itemref', '<ITEMREF', '<itemrefs', '<rootfile', '<ROOTFILE', '<rootfiles', ' idref="', ' idref="a"', 'idref="b"', 'xidref="c"', '-idref="d"', ' IDREF="e"', ' full-path="p"', ' full-path="', 'Full-Path="q"', 'xfull-path="r"', ' idref=', ' idref', '"', "'", '>', '/>', '<', ' ', '\n', 'a', '=', '<dc:title', '<DC:TITLE>', '</dc:title>', '</dc:title', '<dc:creator', '<dc:creator>', '</DC:CREATOR>', '<dc:titles>', '\u2028', 'İ', 'ſ', 'K'];
+
+    it('matches the original regexes on 20000 generated inputs', () => {
+      const r = rng(5765);
+      let hits = 0;
+      for (let k = 0; k < 20000; k++) {
+        let s = '';
+        const run = r() < 0.4 ? TOKENS[Math.floor(r() * TOKENS.length)] : '';
+        for (let j = Math.floor(r() * 24); j > 0; j--) {
+          s += r() < 0.15 ? run.repeat(1 + Math.floor(r() * 6)) : TOKENS[Math.floor(r() * TOKENS.length)];
+        }
+        const want = [...s.matchAll(ITEMREF)].map((m) => m[1]);
+        if (want.length) hits++;
+        expect([...tagAttrValues(s, '<(?:\\w+:)?itemref', 'idref')], JSON.stringify(s)).toEqual(want);
+        expect(tagAttrValues(s, '<rootfile', 'full-path').next().value, JSON.stringify(s)).toBe(ROOTFILE.exec(s)?.[1]);
+        expect(dcElementText(s, 'title'), JSON.stringify(s)).toBe(oracleTitle(s, 'title'));
+        expect(dcElementText(s, 'creator'), JSON.stringify(s)).toBe(oracleTitle(s, 'creator'));
+        // the `<item …>` scan cut at the last `>`
+        const ITEM = /<(?:\w+:)?item\b([^>]*)>/gi;
+        expect([...s.slice(0, s.lastIndexOf('>') + 1).matchAll(ITEM)].map((m) => [m.index, m[1]]), JSON.stringify(s)).toEqual(
+          [...s.matchAll(ITEM)].map((m) => [m.index, m[1]]),
+        );
+      }
+      expect(hits).toBeGreaterThan(1500); // the generator must reach real matches
+    });
+  });
+});
+
+/* #5765 — the manifest lookup must also throw where epub2's walk threw: a key whose
+   href makes `decodeURI` / `encodeURI` / `split` throw ends the walk there, but only
+   if no earlier key matched. */
+describe('epubChapterHtml — a manifest href that throws, as in epub2 getChapter (#5765)', () => {
+  const make = (extra: Record<string, { id: string; href: unknown }>) => {
+    const book = Object.create(EPub.prototype) as EPub;
+    Object.assign(book, {
+      manifest: { c1: { id: 'c1', href: 'OEBPS/c1.xhtml' }, a: { id: 'a', href: 'OEBPS/a.png' }, ...extra },
+      rootFile: 'OEBPS/content.opf',
+      imageroot: '/images/',
+      linkroot: '/links/',
+    });
+    return book;
+  };
+  function real(book: EPub, raw: string): string {
+    const proxy = Object.create(book, { getChapterRaw: { value: (_id: string, cb: (e: null, t: string) => void) => cb(null, raw) } });
+    let out = '';
+    book.getChapter.call(proxy, 'c1', (err: Error | null, text?: string) => {
+      if (err) throw err;
+      out = text as string;
+    });
+    return out;
+  }
+  const outcome = (f: () => string) => {
+    try {
+      return `ok:${f()}`;
+    } catch (e) {
+      return `throw:${(e as Error).message}`;
+    }
+  };
+  const bad = { id: 'bad', href: 'OEBPS/%E0%A4%A.png' }; // decodeURI throws
+  const lone = { id: 'lone', href: 'OEBPS/\ud800.png' }; // encodeURI throws
+  const nonString = { id: 'ns', href: undefined as unknown };
+  it.each([
+    ['decodeURI throws after the match', { bad }, '<img src="a.png"/>'],
+    ['decodeURI throws before the match', { bad, z: { id: 'z', href: 'OEBPS/z.png' } }, '<img src="z.png"/>'],
+    ['decodeURI throws, no match at all', { bad }, '<img src="nope.png"/>'],
+    ['encodeURI throws after the match', { lone }, '<img src="a.png"/>'],
+    ['encodeURI throws before the match', { lone, z: { id: 'z', href: 'OEBPS/z.png' } }, '<img src="z.png"/>'],
+    ['a non-string href: src', { nonString }, '<img src="a.png"/><img src="q.png"/>'],
+    ['a non-string href: link after the match', { nonString }, '<a href="c1.xhtml">x</a>'],
+    ['a non-string href: link, no match', { nonString }, '<a href="nope.xhtml">x</a>'],
+    ['a throwing href, a text with no src or href', { bad, lone, nonString }, '<p>plain</p>'],
+    ['an encoded manifest href matched by its decoded form', { enc: { id: 'enc', href: 'OEBPS/b%20c.png' } }, '<img src="b c.png"/><img src="b%20c.png"/>'],
+    ['the first of two keys with one href wins', { d1: { id: 'd1', href: 'OEBPS/d.png#x' }, d2: { id: 'd2', href: 'OEBPS/d.png#x' } }, '<a href="d.png">x</a><a href="d.png#y">z</a>'],
+  ])('%s', (_n, extra, raw) => {
+    const book = make(extra);
+    expect(outcome(() => epubChapterHtml(book, 'c1', raw))).toBe(outcome(() => real(book, raw)));
   });
 });
