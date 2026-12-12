@@ -165,4 +165,52 @@ describe('clearMismatchedDesignedVoices', () => {
     expect(cast[0].overrideTtsVoices?.qwen?.provenance).toBe('cloned');
     expect(cleared).toEqual([]);
   });
+
+  /* #5766 — a slot labelled `designed` whose library entry was auto-linked to a
+     clone (#4952) must survive the language pass so the resolver's revoked
+     check decides, rather than the character rendering in a fallback voice. */
+  describe('#5766 auto-linked clone copy', () => {
+    const designedSlot = (uuid: string): CastCharacter => ({
+      id: `linked-${uuid}`,
+      name: `linked-${uuid}`,
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { provenance: 'designed', name: `qwen-${uuid}`, libraryUuid: uuid } },
+    });
+    const entryOf = (provenance: string, consent?: object) =>
+      (async () => ({ provenance, ...(consent ? { consent } : {}) })) as never;
+
+    it('keeps a designed-labelled slot whose entry is cloned and revoked, manifest missing', async () => {
+      const cast = [designedSlot('rev1')];
+      const cleared = await clearMismatchedDesignedVoices(
+        cast,
+        'Russian',
+        'ru',
+        entryOf('cloned', { revokedAt: '2026-12-01T00:00:00Z' }),
+      );
+      expect(cast[0].overrideTtsVoices?.qwen).toBeDefined();
+      expect(cleared).toEqual([]);
+    });
+
+    it('keeps a designed-labelled slot whose entry is cloned and not revoked', async () => {
+      const cast = [designedSlot('ok1')];
+      const cleared = await clearMismatchedDesignedVoices(cast, 'Russian', 'ru', entryOf('cloned', {}));
+      expect(cast[0].overrideTtsVoices?.qwen).toBeDefined();
+      expect(cleared).toEqual([]);
+    });
+
+    it('still clears a genuinely designed voice with a missing manifest', async () => {
+      const cast = [designedSlot('des1')];
+      const cleared = await clearMismatchedDesignedVoices(cast, 'Russian', 'ru', entryOf('designed'));
+      expect(cast[0].overrideTtsVoices?.qwen).toBeUndefined();
+      expect(cleared).toHaveLength(1);
+    });
+
+    it('clears when the library entry is unreadable', async () => {
+      const cast = [designedSlot('gone1')];
+      await clearMismatchedDesignedVoices(cast, 'Russian', 'ru', async () => {
+        throw new Error('nope');
+      });
+      expect(cast[0].overrideTtsVoices?.qwen).toBeUndefined();
+    });
+  });
 });
