@@ -15,13 +15,13 @@ Import-Module (Join-Path $PSScriptRoot "lib\sidecar-sweep-port.psm1") -Force
 # Mirror server/src/app-dirs.ts's resolveRunDir(): honour APP_RUN_DIR (the
 # versioned-install layout, fs-1) so this sweep looks in the SAME .run\ the
 # server actually wrote its owner note to, rather than always
-# <repoRoot>\.run (#2632 N29). Resolve-RunDir (log-utils.psm1) is a lexical
-# resolve, not a filesystem lookup — see its own comment (#2632 N35): the
-# non-existent-path case is exactly the routine one this script must not
-# silently no-op on. start-app.ps1 uses the SAME helper so the two agree.
+# <repoRoot>\.run (#2632 N29). Resolve-StopRunDirs (log-utils.psm1) is a
+# lexical resolve, not a filesystem lookup — see Resolve-RunDir's comment
+# (#2632 N35): the non-existent-path case is exactly the routine one this
+# script must not silently no-op on.
 # #5772 -- a versioned install's app may have written its pid files to either
 # <install>\.run (launch.mjs) or <release>\.run (start:prod), so stop looks in
-# both (Resolve-StopRunDirs); start-app.ps1 keeps the single-dir Resolve-RunDir.
+# both; start-app.ps1 keeps the single-dir Resolve-RunDir for what it writes.
 $runDirs = @(Resolve-StopRunDirs -RepoRoot $repoRoot -AppRunDir $env:APP_RUN_DIR)
 $runDir = $runDirs[0]
 $serverEnvPath = Join-Path $repoRoot "server\.env"

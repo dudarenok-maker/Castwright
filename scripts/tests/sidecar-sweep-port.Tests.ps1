@@ -550,3 +550,87 @@ Describe 'stop-app.ps1 call site (#2632 N34)' {
         $source | Should -Not -Match '8443\)\s*\+\s*\$basePorts'
     }
 }
+
+# #5772 — stop-app.ps1 against a versioned install's two run dirs. Only
+# Resolve-StopRunDirs had unit cover; these run the real script from a
+# <install>\releases\v9.9.9 layout (launch.mjs beside releases\) and pin the
+# three loops that consume its result: the pid-file loop, the second dir's
+# owner-note port sweep and the dead-marker prune. Every pid is a real exited
+# child, so Stop-ProcessTreeByLiveness answers 'gone' and taskkill never runs.
+Describe 'stop-app.ps1 across a versioned install run dirs (#5772)' {
+    BeforeAll {
+        function script:Invoke-StopInInstall([scriptblock]$Seed) {
+            $base = Join-Path ([IO.Path]::GetTempPath()) ("stop-app-inst-" + [guid]::NewGuid().ToString('N'))
+            $savedEnv = @{}
+            try {
+                $inst = Join-Path $base 'inst'
+                $release = Join-Path $inst 'releases\v9.9.9'
+                New-Item -ItemType Directory -Path (Join-Path $release 'scripts') -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $inst 'launch.mjs') -Value '// stub'
+                Copy-Item (Join-Path $PSScriptRoot '..\stop-app.ps1') (Join-Path $release 'scripts')
+                Copy-Item (Join-Path $PSScriptRoot '..\lib') (Join-Path $release 'scripts\lib') -Recurse
+                $instRun = Join-Path $inst '.run'
+                $relRun = Join-Path $release '.run'
+                New-Item -ItemType Directory -Path $instRun, $relRun -Force | Out-Null
+                $shell = (Get-Process -Id $PID).Path
+                $deadPid = {
+                    $p = Start-Process $shell -ArgumentList @('-NoProfile', '-Command', 'exit 0') -PassThru
+                    $p.WaitForExit()
+                    $p.Id
+                }
+                foreach ($k in 'PORT', 'VITE_PORT', 'LOCAL_TTS_PORT', 'APP_RUN_DIR') {
+                    $savedEnv[$k] = [Environment]::GetEnvironmentVariable($k)
+                    [Environment]::SetEnvironmentVariable($k, $null)
+                }
+                $ctx = @{ InstRun = $instRun; RelRun = $relRun; NewDeadPid = $deadPid }
+                & $Seed $ctx
+                $out = & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $release 'scripts\stop-app.ps1') 2>&1 | Out-String
+                return @{ Out = $out; InstRun = $instRun; RelRun = $relRun; Ctx = $ctx }
+            } finally {
+                foreach ($k in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $savedEnv[$k]) }
+            }
+        }
+    }
+
+    It 'handles the pid files of BOTH run dirs (pid loop)' {
+        $r = $null
+        try {
+            $r = Invoke-StopInInstall {
+                param($c)
+                $c.A = & $c.NewDeadPid
+                $c.B = & $c.NewDeadPid
+                Set-Content -LiteralPath (Join-Path $c.InstRun 'server.pid') -Value $c.A
+                Set-Content -LiteralPath (Join-Path $c.RelRun 'tts.pid') -Value $c.B
+            }
+            $r.Out | Should -Match "\[GONE\] server pid=$($r.Ctx.A)\b"
+            $r.Out | Should -Match "\[GONE\] tts pid=$($r.Ctx.B)\b"
+            Test-Path -LiteralPath (Join-Path $r.InstRun 'server.pid') | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path $r.RelRun 'tts.pid') | Should -BeFalse
+        } finally { if ($r) { Remove-Item -Recurse -Force (Split-Path -Parent (Split-Path -Parent $r.InstRun)) -ErrorAction SilentlyContinue } }
+    }
+
+    It 'prunes a dead server owner marker in the release run dir (prune loop)' {
+        $r = $null
+        try {
+            $r = Invoke-StopInInstall {
+                param($c)
+                $c.A = & $c.NewDeadPid
+                $c.Marker = Join-Path $c.RelRun 'server.owner.18081.json'
+                Set-Content -LiteralPath $c.Marker -Value ('{"pid":' + $c.A + ',"port":18081,"https":true,"startedAt":"2026-01-01T00:00:00.000Z"}')
+            }
+            Test-Path -LiteralPath $r.Ctx.Marker | Should -BeFalse
+        } finally { if ($r) { Remove-Item -Recurse -Force (Split-Path -Parent (Split-Path -Parent $r.InstRun)) -ErrorAction SilentlyContinue } }
+    }
+
+    It 'resolves a port from the release run dir owner note (second-dir sweep)' {
+        $r = $null
+        try {
+            $r = Invoke-StopInInstall {
+                param($c)
+                Set-Content -LiteralPath (Join-Path $c.RelRun 'tts.owner.18999.json') -Value '{"pid":1,"ppid":1,"port":18999,"startedAt":"2026-08-25T00:00:00.000Z"}'
+            }
+            $r.Out | Should -Match '\[OK\] nothing to stop'
+            $r.Out | Should -Not -Match 'no ports resolved'
+        } finally { if ($r) { Remove-Item -Recurse -Force (Split-Path -Parent (Split-Path -Parent $r.InstRun)) -ErrorAction SilentlyContinue } }
+    }
+}

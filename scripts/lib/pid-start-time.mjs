@@ -27,6 +27,7 @@ export function pidStartTimeMs(pid, { platform = process.platform, exec = execFi
       out = exec('ps', ['-o', 'lstart=', '-p', String(Number(pid))], {
         encoding: 'utf8',
         timeout: 5000,
+        windowsHide: true,
         env: { ...process.env, LC_ALL: 'C' },
         stdio: ['ignore', 'pipe', 'ignore'],
       });
