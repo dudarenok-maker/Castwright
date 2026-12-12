@@ -78,8 +78,10 @@ export async function restoreOrtRuntime(deps: OrtRestoreDeps): Promise<OrtRestor
       try {
         log(`[ort-restore] repair: pip ${fix.join(' ')}`);
         await runPip(fix);
-      } catch {
-        /* best-effort; the original error is what the caller needs */
+      } catch (repairErr) {
+        // best-effort; the original error is what the caller needs - but leave
+        // a trace that the venv may be left without an onnxruntime.
+        log(`[ort-restore] repair failed: ${repairErr instanceof Error ? repairErr.message : String(repairErr)}`);
       }
     }
     throw err;

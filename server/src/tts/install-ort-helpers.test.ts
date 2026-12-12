@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { planOrtSwap, extraRuntimeSteps, ortRepairSteps } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { planOrtSwap, extraRuntimeSteps, ortRepairSteps, runOrtSwapSteps } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 describe('planOrtSwap', () => {
   // The overlay ALWAYS installs plain `onnxruntime` (kokoro-onnx's core dep). The
@@ -139,5 +142,52 @@ describe('planOrtSwap install-before-uninstall (#5771)', () => {
 
   it('ortRepairSteps: a skip plan never repairs', () => {
     expect(ortRepairSteps(planOrtSwap('cpu', 'win32'), 5)).toEqual([]);
+  });
+});
+
+describe('runOrtSwapSteps (the CLI loop)', () => {
+  it('a failing step past the uninstall runs the repair and returns the ORIGINAL exit code, even if the repair fails', () => {
+    const plan = planOrtSwap('nvidia', 'win32');
+    const venv = mkdtempSync(join(tmpdir(), 'ort-cli-'));
+    const calls: string[][] = [];
+    let installs = 0;
+    const spawn = (_py: string, args: string[]) => {
+      calls.push(args.slice(2));
+      if (args[2] === 'install') {
+        installs += 1;
+        if (installs === 2) return { status: 7 }; // the relay install fails
+        if (installs === 3) return { status: 9 }; // ...and the repair fails too
+      }
+      return { status: 0 };
+    };
+    try {
+      expect(runOrtSwapSteps('python', venv, plan, spawn)).toBe(7);
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
+    expect(installs).toBe(3); // the repair really ran
+    expect(calls[calls.length - 1]).toEqual(ortRepairSteps(plan, 2)[0]);
+  });
+
+  it('a failure at the first step runs no repair', () => {
+    const plan = planOrtSwap('nvidia', 'win32');
+    const venv = mkdtempSync(join(tmpdir(), 'ort-cli-'));
+    const calls: string[][] = [];
+    try {
+      expect(runOrtSwapSteps('python', venv, plan, (_p: string, a: string[]) => (calls.push(a), { status: 3 }))).toBe(3);
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
+    expect(calls).toHaveLength(1);
+  });
+
+  it('returns 0 when every step succeeds', () => {
+    const plan = planOrtSwap('nvidia', 'win32');
+    const venv = mkdtempSync(join(tmpdir(), 'ort-cli-'));
+    try {
+      expect(runOrtSwapSteps('python', venv, plan, () => ({ status: 0 }))).toBe(0);
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
   });
 });

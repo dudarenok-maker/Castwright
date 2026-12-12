@@ -331,7 +331,9 @@ export function createApplySteps(
       await runFn(npm, ['ci'], join(releaseDir, 'server'));
     },
     // Install the engine deps for the effective profile into the shared venv,
-    // reading the CANDIDATE release's requirements/scripts: torch pre-install
+    // reading the CANDIDATE release's requirements overlay (the planners and ORT/torch
+    // constants - index URLs, wheel URLs - are the RUNNING release's, statically
+    // imported above; #5793 follow-up): torch pre-install
     // (amd: ROCm wheels; nvidia: the overlay's torch pins from the cu128 index,
     // mirroring bootstrap-venv.mjs) → the profile's requirements overlay →
     // onnxruntime swap (nvidia / amd-win). cpu/apple is just the overlay.
@@ -380,8 +382,10 @@ export function createApplySteps(
           for (const fix of ortRepairSteps(plan, stepIndex) as string[][]) {
             try {
               await runFn(venvPython, ['-m', 'pip', ...fix], releaseDir);
-            } catch {
-              /* best-effort; the original error is what the caller needs */
+            } catch (repairErr) {
+              // best-effort; the original error is what the caller needs - but
+              // leave a trace that the shared venv may be left without an ORT.
+              opts.log?.(`[upgrade] ORT repair failed: ${repairErr instanceof Error ? repairErr.message : String(repairErr)}`);
             }
           }
           throw err;

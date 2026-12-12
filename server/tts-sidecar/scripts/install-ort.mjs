@@ -116,6 +116,15 @@ export function detectOrtOwner(sitePackages) {
     return 'none';
   }
   if (entries.length === 0) return 'none';
+  // Importable core: a post-uninstall venv (the plain dist's RECORD covers the
+  // shared paths) keeps GPU-only files such as the CUDA provider DLL but has
+  // lost __init__.py and the pybind module - nothing importable, so 'none'.
+  if (
+    !existsSync(join(sitePackages, 'onnxruntime', '__init__.py')) ||
+    !entries.some((e) => /^onnxruntime_pybind11_state\./.test(e))
+  ) {
+    return 'none';
+  }
 
   const infoPath = join(capi, 'build_and_package_info.py');
   if (existsSync(infoPath)) {
@@ -483,8 +492,12 @@ export function planOrtSwap(profile, platform) {
     destructiveFrom: 1,
     steps: [
       // INSTALL BEFORE UNINSTALL (#5771 review): the GPU wheel is laid first, so
-      // a failure here (network, resolver, disk) leaves the venv's existing
-      // onnxruntime exactly as it was and the old release keeps running. The
+      // a failure here before pip writes anything (network, resolver) leaves the
+      // venv's existing onnxruntime exactly as it was. A mid-write failure (disk
+      // full, a locked file) is rolled back by pip only when an onnxruntime-gpu
+      // dist is already installed; with none, the shared files can be left
+      // GPU-owned beside the plain dist-info - detectOrtOwner then reads
+      // 'clobbered' and the next swap re-lays it. The
       // plain `onnxruntime` and `onnxruntime-gpu` dists share the `onnxruntime/`
       // import package, so the plain uninstall below deletes the files it
       // recorded - which by now are the GPU wheel's - and the SAME
@@ -619,6 +632,35 @@ function ortMarkerVersion(sitePackages) {
   return null;
 }
 
+/** Run a swap plan's pip steps with `python`; returns 0 on success, else the
+ *  failing step's exit code - AFTER deleting the marker and running the repair
+ *  steps (best-effort, their exit codes ignored: the ORIGINAL code is what the
+ *  caller needs). `spawn` is injectable so the loop is testable without pip. */
+export function runOrtSwapSteps(python, venvDir, plan, spawn = spawnSync) {
+  // Delete FIRST, before the first pip call: a stale marker present when the
+  // uninstall step below runs would make pip resolve `onnxruntime` against
+  // TWO same-name dist-infos (ours + the real one) and can no-op the
+  // uninstall, leaving the real plain distribution in place. Mirrors
+  // bootstrap-venv.mjs's installForProfile and apply.ts's pipInstall.
+  applyOrtMarkerDelete(venvDir, plan);
+  for (const [i, step] of plan.steps.entries()) {
+    process.stdout.write(`[install-ort] pip ${step.join(' ')}\n`);
+    const code = spawn(python, ['-m', 'pip', ...step], { stdio: 'inherit', windowsHide: true }).status ?? 1;
+    if (code !== 0) {
+      process.stderr.write(`[install-ort] FAIL: pip ${step.join(' ')} exited ${code}.\n`);
+      applyOrtMarkerDelete(venvDir, plan);
+      // Past the plain uninstall the venv may have no ORT at all - best-effort
+      // put the GPU wheel back so the old release still runs.
+      for (const fix of ortRepairSteps(plan, i)) {
+        process.stdout.write(`[install-ort] repair: pip ${fix.join(' ')}\n`);
+        spawn(python, ['-m', 'pip', ...fix], { stdio: 'inherit', windowsHide: true });
+      }
+      return code;
+    }
+  }
+  return 0;
+}
+
 // See scripts/lib/is-main-module.mjs — an un-realpathed comparison misses
 // whenever the invocation path crosses a symlink/junction (#2291).
 if (isDirectlyInvoked(import.meta.url)) {
@@ -639,28 +681,8 @@ if (isDirectlyInvoked(import.meta.url)) {
     applyOrtMarkerDelete(venvDir, plan);
     process.exit(0);
   }
-  // Delete FIRST, before the first pip call: a stale marker present when the
-  // uninstall step below runs would make pip resolve `onnxruntime` against
-  // TWO same-name dist-infos (ours + the real one) and can no-op the
-  // uninstall, leaving the real plain distribution in place. Mirrors
-  // bootstrap-venv.mjs's installForProfile and apply.ts's pipInstall.
-  applyOrtMarkerDelete(venvDir, plan);
-  for (const [i, step] of plan.steps.entries()) {
-    process.stdout.write(`[install-ort] pip ${step.join(' ')}\n`);
-    const code =
-      spawnSync(python, ['-m', 'pip', ...step], { stdio: 'inherit', windowsHide: true }).status ?? 1;
-    if (code !== 0) {
-      process.stderr.write(`[install-ort] FAIL: pip ${step.join(' ')} exited ${code}.\n`);
-      applyOrtMarkerDelete(venvDir, plan);
-      // Past the plain uninstall the venv may have no ORT at all - best-effort
-      // put the GPU wheel back so the old release still runs.
-      for (const fix of ortRepairSteps(plan, i)) {
-        process.stdout.write(`[install-ort] repair: pip ${fix.join(' ')}\n`);
-        spawnSync(python, ['-m', 'pip', ...fix], { stdio: 'inherit', windowsHide: true });
-      }
-      process.exit(code);
-    }
-  }
+  const code = runOrtSwapSteps(python, venvDir, plan);
+  if (code !== 0) process.exit(code);
   applyOrtMarkerWrite(venvDir, plan);
   process.stdout.write(`[install-ort] ${plan.ortPackage} in place.\n`);
   process.exit(0);

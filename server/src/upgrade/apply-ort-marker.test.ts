@@ -4,7 +4,7 @@
    marker-write ordering is exercised. */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,7 +20,10 @@ import { createApplySteps } from './apply.js';
 
 const ORIGINAL_ACCELERATOR = process.env.ACCELERATOR;
 
+const rels: string[] = [];
+
 afterEach(() => {
+  for (const r of rels.splice(0)) rmSync(r, { recursive: true, force: true });
   if (ORIGINAL_ACCELERATOR === undefined) delete process.env.ACCELERATOR;
   else process.env.ACCELERATOR = ORIGINAL_ACCELERATOR;
 });
@@ -43,6 +46,7 @@ function harness(profile: 'nvidia' | 'cpu') {
   // pipInstall reads the candidate release's overlay for the torch pins (#5771
   // review), so give it a real one.
   const rel = mkdtempSync(join(tmpdir(), 'apply-ort-'));
+  rels.push(rel);
   mkdirSync(join(rel, 'server', 'tts-sidecar', 'requirements'), { recursive: true });
   for (const f of ['nvidia-cuda.txt', 'cpu.txt']) {
     writeFileSync(join(rel, 'server', 'tts-sidecar', 'requirements', f), '-r base.txt\ntorch==2.11.0\ntorchaudio==2.11.0\nfoo>=1\n');
@@ -120,6 +124,23 @@ describe('pipInstall ORT marker wiring', () => {
     const swap = h.calls.filter((c) => c.includes('--force-reinstall') || c.includes('uninstall'));
     expect(swap.map((c) => (c.includes('uninstall') ? 'U' : 'I'))).toEqual(['I', 'U', 'I', 'I']);
     expect(h.deps.markerWrite).not.toHaveBeenCalled();
+  });
+
+  it('a failing REPAIR does not mask the original error, and is logged (#5771 pass-2)', async () => {
+    const h = harness('nvidia');
+    const logs: string[] = [];
+    const steps = createApplySteps({ venvDir: '/venv', log: (m) => logs.push(m) }, h.deps);
+    let reinstalls = 0;
+    h.deps.run.mockImplementation(async (_py: string, args: string[]) => {
+      if (args.includes('--force-reinstall')) {
+        reinstalls += 1;
+        if (reinstalls === 2) throw new Error('relay failed');
+        if (reinstalls === 3) throw new Error('repair failed');
+      }
+    });
+    await expect(steps.pipInstall(h.rel)).rejects.toThrow('relay failed');
+    expect(reinstalls).toBe(3); // the repair really ran and threw
+    expect(logs.some((m) => m.includes('ORT repair failed') && m.includes('repair failed'))).toBe(true);
   });
 
   it('on nvidia installs the overlay torch pins from the CUDA index BEFORE the overlay -r', async () => {
