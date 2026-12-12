@@ -608,4 +608,10 @@ describe('stripHtml stays linear on an unterminated `<` run in the last paragrap
       expect(stripHtml('<<b>i>z<', v), `v${v}`).toBe('i>z<');
     }
   });
+
+  it('strips an unterminated `<hr` before the `</p>` rewrite, so the `</p>` is consumed with it', () => {
+    for (const v of [1, 2, 3]) {
+      expect(stripHtml('<p>a <hr b</p>', v), `v${v}`).toBe('a\n\n* * *');
+    }
+  });
 });
