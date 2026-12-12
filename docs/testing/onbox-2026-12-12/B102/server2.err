@@ -1,0 +1,19 @@
+2026-12-12 16:07:03.710 [tts:catalog-audit] Could not reach http://127.0.0.1:9060/speakers within 120s — skipping audit. Start the sidecar, then request GET /api/sidecar/catalog-audit (or restart the server) to retry.
+2026-12-12 16:10:59.664 [ollama] output truncated done_reason=length bytes=63687 model=qwen3.5:4b
+2026-12-12 16:16:35.769 [analysis] maxim has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:16:35.775 [analysis] dika has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:16:35.779 [analysis] dikary has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:16:35.779 [analysis] tigrenok has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:16:35.780 [analysis] yulia has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:16:35.784 [analysis] gennadий has 1 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:16:36.005 [analysis] dropped 1 unverified quote(s) on shef
+2026-12-12 16:16:36.018 [analysis] dropped 1 unverified quote(s) on narrator
+2026-12-12 16:16:36.030 [analysis] dropped 3 unverified quote(s) on olga
+2026-12-12 16:16:36.041 [analysis] dropped 1 unverified quote(s) on boris-ignatyevich
+2026-12-12 16:16:36.063 [analysis] dropped 2 unverified quote(s) on zavulon
+2026-12-12 17:16:53.675 [analysis] maxim has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:16:53.675 [analysis] dika has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:16:53.675 [analysis] dikary has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:16:53.675 [analysis] tigrenok has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:16:53.676 [analysis] yulia has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:16:53.676 [analysis] gennadий has 1 evidence quote(s); analyzer prompt asks for ≥3.

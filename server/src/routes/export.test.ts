@@ -3,7 +3,7 @@
    the route with supertest, polls the job to completion, then asserts
    the download endpoint streams the zip with the expected Content-Type. */
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import {
   mkdtempSync,
   mkdirSync,
@@ -932,6 +932,51 @@ describe('GET /api/export/lan', () => {
       expect(url).not.toContain('169.254.');
     }
   });
+});
+
+describeIfFfmpeg('export download sendFile callback: client abort vs real failure (#5669)', () => {
+  async function makeDoneExport(): Promise<string> {
+    const create = await request(app)
+      .post(`/api/books/${bookId}/exports`)
+      .send({ format: 'mp3-zip', destination: 'download' });
+    expect(create.status).toBe(201);
+    const exportId = create.body.id as string;
+    await waitForDone(exportId, 45_000);
+    return exportId;
+  }
+  function stubSendFile(err: Error) {
+    return vi
+      .spyOn(express.response, 'sendFile')
+      .mockImplementation(function (this: express.Response, _p: unknown, _o: unknown, cb?: (e?: Error) => void) {
+        cb?.(err);
+        if (!this.writableEnded) this.end();
+      } as never);
+  }
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('a client abort is not logged at error level and does not throw', async () => {
+    const exportId = await makeDoneExport();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const dbgSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    stubSendFile(Object.assign(new Error('Request aborted'), { code: 'ECONNABORTED' }));
+    const dl = await request(app).get(`/api/books/${bookId}/exports/${exportId}/download`);
+    expect(errSpy).not.toHaveBeenCalled();
+    expect(dl.status).toBe(200);
+    expect(dbgSpy).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  it('a real send failure still logs at error level with the same text', async () => {
+    const exportId = await makeDoneExport();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    stubSendFile(Object.assign(new Error('Not Found'), { status: 404 }));
+    const dl = await request(app).get(`/api/books/${bookId}/exports/${exportId}/download`);
+    expect(dl.status).toBe(404);
+    expect(errSpy).toHaveBeenCalledTimes(1);
+    expect(String(errSpy.mock.calls[0][0])).toContain('[export] sendFile failed for');
+    expect(errSpy.mock.calls[0][1]).toEqual({ status: 404 });
+  }, 60_000);
 });
 
 if (!ffmpegPresent) {

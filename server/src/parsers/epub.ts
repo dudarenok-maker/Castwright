@@ -11,7 +11,8 @@
 import { EPub } from 'epub2';
 import { writeFile, mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, basename } from 'node:path';
+import { join, basename, dirname, posix } from 'node:path';
+import { resolve as urlResolve } from 'node:url';
 import { safeSegment } from '../util/safe-path.js';
 import { fromBuffer as yauzlFromBuffer, type ZipFile, type Entry } from 'yauzl';
 import type { ChapterHint } from '../store/manuscripts.js';
@@ -198,33 +199,149 @@ async function tryEpub2Parse(filePath: string, opts: EpubOpts): Promise<ParsedMa
   }
 }
 
-/** epub2's own `getChapter` transform over text already read with
-    `getChapterRaw`, so its exact output — and every persisted sentence offset
-    derived from it — is kept (#4239). `getChapter` rewrites each `href` from
-    inside the zip's async inflate callback and throws
-    `linkparts.shift is not a function` on `<a href="">`; there the throw is an
-    uncaughtException no try/await can catch, and, before #4242, the server exited; the parse now runs in a worker (`parse-in-worker.ts`), so it ends that worker instead. Over a proxy
-    whose `getChapterRaw` answers synchronously the same code runs in this
-    call's own stack, so the throw is catchable. It is deliberately not caught
-    here: it propagates to {@link tryEpub2Parse}'s catch and the whole book goes
-    to {@link parseEpubRawZip}, as the older code did whenever the throw was
-    catchable (a book with STORED zip entries). Relies on epub2 3.0.2's
-    `getChapter` delegating through `this.getChapterRaw`; pinned by a test. */
-function epubChapterHtml(epub: EPub, id: string, raw: string): string {
-  const proxy = Object.create(epub, {
-    getChapterRaw: {
-      value: (_id: string, cb: (err: Error | null, text?: string) => void) => cb(null, raw),
-    },
+/** epub2's `getChapter` transform over text already read with `getChapterRaw`,
+    reimplemented step for step so its exact output — and every persisted
+    sentence offset derived from it — is kept (#4239). It is not called any more
+    because its body / script / style regexes are quadratic on a malformed
+    chapter (`<script` x20000 held the import for a second; #5708); those three
+    steps are the linear forms below, the rest is epub2 3.0.2's code, copied.
+    `getChapter` rewrites each `href` from inside the zip's async inflate
+    callback and throws `linkparts.shift is not a function` on `<a href="">`;
+    there the throw was an uncaughtException no try/await can catch (before #4242
+    the server exited; the parse now runs in a worker, `parse-in-worker.ts`).
+    Here it runs in this call's own stack: the throw propagates to
+    {@link tryEpub2Parse}'s catch and the whole book goes to
+    {@link parseEpubRawZip}, as the older code did whenever the throw was
+    catchable (a book with STORED zip entries). Pinned against the real
+    `getChapter` by a differential test. */
+export function epubChapterHtml(epub: EPub, id: string, raw: string): string {
+  const manifest = epub.manifest as unknown as Record<string, { id: string; href: string }>;
+  const meta = manifest[id];
+  const path = epub.rootFile.split('/');
+  const keys = Object.keys(manifest);
+  path.pop();
+  const basePath = dirname(meta.href);
+  // remove linebreaks (no multi line matches in JS regex!)
+  let str = raw.replace(/\r?\n/g, '\u0000');
+  str = epub2KeepBody(str);
+  str = epub2RemoveBlocks(str, 'script');
+  str = epub2RemoveBlocks(str, 'style');
+  // remove onEvent handlers
+  str = str.replace(/(\s)(on\w+)(\s*=\s*["']?[^"'\s>]*?["'\s>])/g, (_o, a, b, c) => a + 'skip-' + b + c);
+  // replace images
+  str = str.replace(/(?<=\s|^)(src\s*=\s*)(["']?)([^"'\n]*?)(\2)/g, (o, a, d, b, c) => {
+    const img = posix.join(basePath, b);
+    let element;
+    for (const key of keys) {
+      const href = manifest[key].href;
+      if ([href, decodeURI(href), encodeURI(href)].includes(img)) {
+        element = manifest[key];
+        break;
+      }
+    }
+    return element ? a + d + urlResolve(epub.imageroot, img) + c : o;
   });
-  let out: string | undefined;
-  let failure: Error | undefined;
-  epub.getChapter.call(proxy, id, (err: Error | null, text?: string) => {
-    if (err) failure = err;
-    else out = text;
+  // replace links
+  str = str.replace(/(\shref\s*=\s*["']?)([^"'\s>]*?)(["'\s>])/g, (_o, a, b, c) => {
+    const linkparts = b && b.split('#');
+    let link = path.concat([linkparts.shift() || '']).join('/').trim();
+    let element;
+    for (const key of keys) {
+      if (manifest[key].href.split('#')[0] == link) {
+        element = manifest[key];
+        break;
+      }
+    }
+    if (linkparts.length) link += '#' + linkparts.join('#');
+    return element ? a + epub.linkroot + element.id + '/' + link + c : a + b + c;
   });
-  if (failure) throw failure;
-  if (out === undefined) throw new Error('epub2 getChapter did not answer synchronously');
-  return out;
+  // bring back linebreaks
+  return str.replace(/\u0000/g, '\n').trim();
+}
+
+/* epub2's `.` stops at these; `\n` is gone by then (turned into U+0000), a lone `\r` is not. */
+const EPUB2_LINE_BREAK_RE = /[\n\r\u2028\u2029]/g;
+
+/* `/<body[^>]*?>(.*)<\/body[^>]*?>/i`, linear (#5708): `str = $1.trim()` on a
+   match, else `s` unchanged. An opener ends at the first `>` after it; `(.*)`
+   greedy stays inside one line, so the closer is the LAST `</body` that starts
+   on that line and has a `>` somewhere after its name. Whether an opener
+   succeeds depends only on where its `>` is, so openers sharing one are
+   decided once, and a failed one does not settle a later one (a line break may
+   sit between it and the closer). */
+function epub2KeepBody(s: string): string {
+  const open = /<body/gi;
+  const close = /<\/body/gi;
+  const lastGt = s.lastIndexOf('>');
+  let failedGt = -1;
+  let closer = -1; // first `</body` at or after the last opener's `>`; Infinity: none
+  let lineEnd = -1; // first line break at or after the last opener's `>`; length: none
+  for (let m = open.exec(s); m; m = open.exec(s)) {
+    if (m.index + 5 <= failedGt) continue;
+    const gt = s.indexOf('>', m.index + 5);
+    if (gt < 0) return s;
+    if (closer < gt + 1) {
+      close.lastIndex = gt + 1;
+      const c = close.exec(s);
+      closer = c ? c.index : Infinity;
+    }
+    // No `</body` with a `>` after its name at or past this one: none for a later opener either.
+    if (closer + 6 > lastGt) return s;
+    if (lineEnd < gt + 1) {
+      EPUB2_LINE_BREAK_RE.lastIndex = gt + 1;
+      const b = EPUB2_LINE_BREAK_RE.exec(s);
+      lineEnd = b ? b.index : s.length;
+    }
+    if (lineEnd < closer) {
+      failedGt = gt;
+      continue;
+    }
+    let last = closer;
+    close.lastIndex = closer + 1;
+    for (let c = close.exec(s); c && c.index < lineEnd && c.index + 6 <= lastGt; c = close.exec(s)) last = c.index;
+    return s.slice(gt + 1, last).trim();
+  }
+  return s;
+}
+
+/* `s.replace(/<name[^>]*?>(.*?)<\/name[^>]*?>/ig, '')`, linear (#5708), by the
+   same reasoning: the closer is the FIRST `</name` after the opener's `>` with no
+   line break before it, and if its own `>` is missing no later one has one. */
+function epub2RemoveBlocks(s: string, name: 'script' | 'style'): string {
+  const open = new RegExp(`<${name}`, 'gi');
+  const close = new RegExp(`</${name}`, 'gi');
+  let out = '';
+  let copied = 0;
+  let failedGt = -1;
+  let closer = -1;
+  let lineEnd = -1;
+  for (let m = open.exec(s); m; m = open.exec(s)) {
+    const nameEnd = m.index + 1 + name.length;
+    if (nameEnd <= failedGt) continue;
+    const gt = s.indexOf('>', nameEnd);
+    if (gt < 0) break;
+    if (closer < gt + 1) {
+      close.lastIndex = gt + 1;
+      const c = close.exec(s);
+      closer = c ? c.index : Infinity;
+    }
+    if (closer === Infinity) break;
+    if (lineEnd < gt + 1) {
+      EPUB2_LINE_BREAK_RE.lastIndex = gt + 1;
+      const b = EPUB2_LINE_BREAK_RE.exec(s);
+      lineEnd = b ? b.index : s.length;
+    }
+    if (lineEnd < closer) {
+      failedGt = gt;
+      continue;
+    }
+    const end = s.indexOf('>', closer + 2 + name.length);
+    if (end < 0) break;
+    out += s.slice(copied, m.index);
+    copied = end + 1;
+    open.lastIndex = copied;
+  }
+  return copied === 0 ? s : out + s.slice(copied);
 }
 
 /** Raw-zip fallback: unzip the EPUB and parse the OPF ourselves, tolerant of
@@ -440,17 +557,63 @@ function readAllZipEntries(bytes: Buffer): Promise<Map<string, Buffer>> {
 /** Return the inner HTML of <body> (epub2's getChapter does this on the
     primary path; the raw-zip path has the whole document). Drops
     <script>/<style> blocks whose text content would otherwise leak into the
-    stripped prose. Falls back to the whole input when there's no <body>. */
-function htmlBodyOnly(html: string): string {
-  const m = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html);
-  let body = m ? m[1] : html;
-  // Replace-until-stable: a single pass can leave a reconstructed script/style tag.
+    stripped prose. Falls back to the whole input when there's no <body>.
+    Exported for the differential test against the original regexes. */
+export function htmlBodyOnly(html: string): string {
+  /* `/<body\b[^>]*>([\s\S]*?)<\/body>/i`, linear (#5708): the opener ends at the
+     first `>` after it and its closer is the first `</body>` after that, so the
+     first `<body` decides for every later one. */
+  let body = html;
+  const open = /<body\b/i.exec(html);
+  if (open) {
+    const gt = html.indexOf('>', open.index + 5);
+    if (gt >= 0) {
+      BODY_CLOSE_RE.lastIndex = gt + 1;
+      const close = BODY_CLOSE_RE.exec(html);
+      if (close) body = html.slice(gt + 1, close.index);
+    }
+  }
+  // Replace-until-stable: a single pass can leave a reconstructed script/style tag. Still one
+  // pass per nesting level of a reconstructed tag, so quadratic on a deeply nested one (#5735).
   let prev: string;
   do {
     prev = body;
-    body = body.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+    body = removeScriptAndStyle(body);
   } while (body !== prev);
   return body;
+}
+
+const BODY_CLOSE_RE = /<\/body>/gi;
+const SCRIPT_STYLE_OPEN_RE = /<(script|style)\b/gi;
+const SCRIPT_STYLE_CLOSE_RE = { script: /<\/script>/gi, style: /<\/style>/gi };
+
+/* `s.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')`, linear (#5708): an
+   opener ends at the first `>` after it and its closer is the first `</name>`
+   after that. When there is none for one opener there is none for any later
+   opener of the same name, so that name is finished. */
+function removeScriptAndStyle(s: string): string {
+  const open = SCRIPT_STYLE_OPEN_RE;
+  open.lastIndex = 0;
+  const finished = { script: false, style: false };
+  let out = '';
+  let copied = 0;
+  for (let m = open.exec(s); m; m = open.exec(s)) {
+    const name = m[1].toLowerCase() as 'script' | 'style';
+    if (finished[name]) continue;
+    const gt = s.indexOf('>', m.index + 1 + name.length);
+    if (gt < 0) break;
+    const closer = SCRIPT_STYLE_CLOSE_RE[name];
+    closer.lastIndex = gt + 1;
+    const c = closer.exec(s);
+    if (!c) {
+      finished[name] = true;
+      continue;
+    }
+    out += s.slice(copied, m.index);
+    copied = c.index + c[0].length;
+    open.lastIndex = copied;
+  }
+  return copied === 0 ? s : out + s.slice(copied);
 }
 
 /** Parse the NCX navMap into a map of (normalised zip path of the content
