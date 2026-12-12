@@ -69,12 +69,13 @@ $appPorts = Resolve-AppPorts -ServerEnvPath $serverEnvPath -ViteEnvDir $repoRoot
 $serverPort = $appPorts.Server
 $frontendPort = $appPorts.Frontend
 # vite.config.ts points Vite's /api proxy at VITE_API_PORT ?? PORT from the root
-# env files, never at server/.env's PORT or LAN_HTTPS_PORT. If that is not the
-# port the server will bind, every /api call from the UI would be refused (or
-# reach another checkout's server), so refuse to start rather than report READY.
-if ($appPorts.ApiProxy -ne $serverPort) {
-    Fail ("Vite's /api proxy would target :$($appPorts.ApiProxy) but the server binds :$serverPort." +
-        " Set VITE_API_PORT=$serverPort (or PORT=$serverPort) in .env.local at the repo root so the two agree, then retry.")
+# env files and this shell (never server/.env's PORT or LAN_HTTPS_PORT), over
+# https when VITE_HTTPS=1 reaches it. If that is not the port and scheme the
+# server will bind, every /api call from the UI would be refused (or reach
+# another checkout's server), so refuse to start rather than report READY. The
+# message names the variable and file (or shell) that actually won.
+if ($appPorts.ApiProxy -ne $serverPort -or $appPorts.ApiProxyHttps -ne $lanHttps) {
+    Fail (Get-ApiProxyMismatchMessage -AppPorts $appPorts -LanHttps $lanHttps)
 }
 $frontendArgs = if ($lanHttps) { @("run", "dev:frontend", "--", "--host", "0.0.0.0") } else { @("run", "dev:frontend") }
 if ($lanHttps) {

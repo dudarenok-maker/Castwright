@@ -45,8 +45,8 @@ function parseLocalTtsPortValue(raw) {
   return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
 }
 
-/** The port spelling the SERVER's PORT and Vite's VITE_PORT accept: both go
-    through a bare `Number(...)`, which takes a leading "+" ("+8140" -> 8140,
+/** The port spelling the SERVER's PORT accepts (and, on the PowerShell side,
+    Vite's VITE_PORT too): a bare `Number(...)`, which takes a leading "+" ("+8140" -> 8140,
     measured against the real consumers) where parseLocalTtsPortValue
     (LOCAL_TTS_PORT's `/^\d+$/` gate) does not. Same rule as
     Get-NumberPortValue in sidecar-sweep-port.psm1. */
@@ -107,7 +107,7 @@ function parseEnvAssignmentValue(text) {
       commented duplicate's LAST line — silently reverting to an EARLIER
       line's value the server has already overwritten. This reader must
       strip the same comment and trim the same way before validating. */
-function resolvePortFromEnvFile(envPath, key, { parse = parseLocalTtsPortValue, caseSensitiveKey = false } = {}) {
+function resolvePortFromEnvFile(envPath, key, { parse = parseLocalTtsPortValue } = {}) {
   if (process.env[key]) {
     return parse(process.env[key]);
   }
@@ -117,25 +117,30 @@ function resolvePortFromEnvFile(envPath, key, { parse = parseLocalTtsPortValue, 
     // 'i' flag, which would also fold the `export` keyword): process.env is
     // case-insensitive on Windows, so process.loadEnvFile setting
     // process.env.PORT from a `port=`/`Port=` line there is real behaviour, not
-    // a spelling this reader may ignore. Vite's env object is a plain
-    // case-sensitive map, so the Vite key opts out (caseSensitiveKey) and only a
-    // lowercase `export ` counts as a prefix (#5785).
+    // a spelling this reader may ignore. Only a lowercase `export ` followed by
+    // a SPACE counts as a prefix (`export<TAB>PORT=` is not one; #5785).
     // #2632 N52 — leading/trailing class is `[ \t]`/`[ \t\r]`, NOT `\s`:
     // `\s` matches U+FEFF (BOM), which would let a BOM-prefixed key match
-    // here when the server's own parser never sees it as that key. `.*`
+    // here when the server's own parser never sees it as that key. `[\s\S]*`
     // captures the rest of the line (comment included) so it can be
     // stripped below, rather than requiring the value to run to EOL.
-    const keyPattern = caseSensitiveKey
-      ? key
-      : [...key].map((c) => (/[A-Za-z]/.test(c) ? `[${c.toLowerCase()}${c.toUpperCase()}]` : c)).join('');
-    const re = new RegExp(`^[ \\t]*(?:export[ \\t]+)?${keyPattern}[ \\t]*=(.*)$`, 'gm');
-    let match;
-    let lastValue = null;
-    while ((match = re.exec(raw)) !== null) {
-      lastValue = parseEnvAssignmentValue(match[1]);
+    const keyPattern = [...key].map((c) => (/[A-Za-z]/.test(c) ? `[${c.toLowerCase()}${c.toUpperCase()}]` : c)).join('');
+    const re = new RegExp(`^[ \\t]*(?:export [ \\t]*)?(${keyPattern})[ \\t]*=([\\s\\S]*)$`);
+    // Lines end at LF or CRLF only: a lone CR stays inside the value, as in Node
+    // (`PORT=8140<CR>PORT=8150` is ONE assignment whose value is not a number;
+    // a `gm` regex would split it, since JS `.`/`$` treat CR as a line end).
+    // Within the file the last assignment of one SPELLING wins; spellings that
+    // differ only in case are applied by loadEnvFile in ASCII order and never
+    // overwrite, so the smallest spelling wins (`PORT=8140` then `port=8150`
+    // gives 8140; measured, Node 24).
+    const bySpelling = new Map();
+    for (const line of raw.split(/\r\n|\n/)) {
+      const match = re.exec(line);
+      if (match) bySpelling.set(match[1], parseEnvAssignmentValue(match[2]));
     }
-    if (lastValue === null) return null;
-    return parse(lastValue);
+    if (bySpelling.size === 0) return null;
+    const winner = [...bySpelling.keys()].sort()[0];
+    return parse(bySpelling.get(winner));
   } catch {
     // Missing/unreadable env file — no fallback available from here.
   }
@@ -156,25 +161,6 @@ function parseLocalTtsPortFromServerEnv(serverEnvPath) {
     trade `resolveSidecarSweepPort` already makes for LOCAL_TTS_PORT. */
 export function resolveConfiguredServerPort(serverEnvPath) {
   return serverEnvPath ? resolvePortFromEnvFile(serverEnvPath, 'PORT', { parse: parseNumberPortValue }) : null;
-}
-
-/** Resolve this checkout's own configured `VITE_PORT` (.env.local) — the
-    Vite-side sibling of resolveConfiguredServerPort (#2632 N39), sharing
-    ITS OWN reader's process.loadEnvFile-mirroring contract. That contract
-    is THIS reader's only, not Vite's: `vite.config.ts` reads VITE_PORT
-    itself via Vite's `loadEnv` (dotenv-based) plus a bare `Number()` — a
-    different parser with different rules (no BOM handling, no digit-only
-    gate, silently coerces spellings `parseLocalTtsPortValue` rejects). Any
-    divergence between the two readers fails safe (this one only decides
-    what stop-app.ps1 sweeps, never what Vite actually binds to), so no
-    behaviour change follows from this being two separate parsers — it's
-    noted here only so this reader isn't mistaken for Vite's own. Only
-    stop-app.ps1 sweeps a Vite port; stop-app.mjs is the prod launcher and
-    never runs Vite. */
-export function resolveConfiguredVitePort(envLocalPath) {
-  return envLocalPath
-    ? resolvePortFromEnvFile(envLocalPath, 'VITE_PORT', { parse: parseNumberPortValue, caseSensitiveKey: true })
-    : null;
 }
 
 /** Resolve the sidecar port to sweep: the port this checkout's `.run/`
