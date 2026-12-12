@@ -1,0 +1,7 @@
+data: {"type":"splice_start","chapterId":4,"mode":"rerecord","characterId":"narrator"}
+
+
+data: {"type":"chapter_assembling","chapterId":4,"progress":0.99}
+
+data: {"type":"splice_complete","chapterId":4,"characterId":"narrator","mode":"rerecord","durationSec":140.52995833333333,"segmentCount":22,"hasPreviousAudio":true,"reviewOutcome":"recorded"}
+

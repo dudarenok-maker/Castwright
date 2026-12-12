@@ -137,8 +137,8 @@ speaker-embedding model (`SPK`) are standalone singletons outside that map
 
 \* Unlike the other rows, the ~2560 MB figure is a conservative, UNMEASURED
 admission *reservation* (`_ASR_LARGE_MODEL_SEED_MB`), not a measured resident
-footprint — see register row A110, whose criteria only cover a real `large-v3`
-cold-load measurement. `medium`'s own peak is unmeasured too, and pass 1's
+footprint — see register row A110 (discharged 2026-12-11, removed from the register),
+whose criteria covered a real `large-v3` cold-load measurement. `medium`'s own peak is unmeasured too, and pass 1's
 estimate put it at roughly half of 2560, so `medium` likely over-reserves by
 ~2x; that gap isn't covered by A110's criteria and isn't tracked elsewhere.
 
@@ -189,9 +189,10 @@ forward-only activation cost, not the weight load a resident model has
 already paid. `asr.warm`'s 128 MB is a conservative, UNMEASURED cold-start
 prior (no on-box observation exists yet for this specific incremental
 figure) rather than a measured value like the design-family pair above; the
-large-model cold bump (2560 MB) is equally conservative and unmeasured —
-pending a real on-box `large-v3` cold-load measurement, tracked as
-`docs/testing/onbox-acceptance-register.md` register row **A110** (#3347).
+large-model cold bump (2560 MB) was measured against a real `large-v3` cold load
+(peak 2,371 and 2,339 MiB on 2026-12-04, and a squeezed card refused it with a 503
+naming 2560 MB on 2026-12-11), tracked as register row **A110** (#3347), which was
+discharged on 2026-12-11 and removed from the register.
 
 Unlike the other seeds on this page, `asr.warm` has no real path to being
 *learned* from, and on-box acceptance (#3036, register row A25 discharged

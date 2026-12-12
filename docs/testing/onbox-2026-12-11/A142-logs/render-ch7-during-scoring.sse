@@ -1,0 +1,168 @@
+data: {"type":"warning","code":"dual_model_off_multi_engine","message":"This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on \"Keep both voice engines loaded\" in Admin → Model Manager → Voice engine avoids engine-swap latency.","engines":["coqui","qwen"]}
+
+data: {"type":"resume_from","resumeFromCompletedChapterIds":[3,4,5,6]}
+
+data: {"type":"chapter_complete","chapterId":3,"characterId":null,"progress":1,"currentLine":20,"totalLines":20,"audioModelKey":"qwen3-tts-0.6b"}
+
+data: {"type":"chapter_complete","chapterId":4,"characterId":null,"progress":1,"currentLine":21,"totalLines":21,"audioModelKey":"qwen3-tts-0.6b"}
+
+data: {"type":"chapter_complete","chapterId":5,"characterId":null,"progress":1,"currentLine":75,"totalLines":75,"audioModelKey":"qwen3-tts-0.6b"}
+
+data: {"type":"chapter_complete","chapterId":6,"characterId":null,"progress":1,"currentLine":75,"totalLines":75,"audioModelKey":"qwen3-tts-0.6b"}
+
+
+
+
+
+data: {"type":"scoring_progress","characterId":"wren","charactersChecked":2,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"maerin","charactersChecked":3,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"tam-hollis","charactersChecked":4,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"widow-casper","charactersChecked":5,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"brann-weir","charactersChecked":6,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"berrin-weir","charactersChecked":7,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"father-lessom","charactersChecked":8,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"ivo","charactersChecked":9,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"sela","charactersChecked":10,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"hart","charactersChecked":11,"charactersOnRoster":11}
+
+data: {"type":"scoring_complete","charactersChecked":11,"charactersOnRoster":11,"mismatchCount":5}
+
+data: {"type":"scoring_started","charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"narrator","charactersChecked":1,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"wren","charactersChecked":2,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"maerin","charactersChecked":3,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"tam-hollis","charactersChecked":4,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"widow-casper","charactersChecked":5,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"brann-weir","charactersChecked":6,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"berrin-weir","charactersChecked":7,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"father-lessom","charactersChecked":8,"charactersOnRoster":11}
+
+data: {"type":"scoring_progress","characterId":"ivo","charactersChecked":9,"charactersOnRoster":11}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+data: {"type":"chapter_assembling","chapterId":7,"characterId":null,"progress":0.995,"currentLine":77,"totalLines":77,"totalGroups":78,"durationSec":255.95675,"runDone":4,"runTotal":5,"runInProgress":1}
+
+data: {"type":"chapter_complete","chapterId":7,"characterId":null,"progress":1,"currentLine":77,"totalLines":77,"audioModelKey":"qwen3-tts-0.6b","audioEngines":{"qwen":7,"coqui":1},"durationSec":255.95675,"audioQa":{"status":"ok","reasons":[],"measuredLufs":-16.2,"truePeakDb":-1.2,"durationSec":255.95675,"expectedSec":280.07142857142856,"checkedAt":"2026-12-11T05:58:43.477Z"},"reviewOutcome":"none","runDone":5,"runTotal":5,"runInProgress":0}
+
+data: {"type":"idle"}
+
