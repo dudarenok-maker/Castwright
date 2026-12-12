@@ -68,6 +68,7 @@ function runDir(ns: number[]): string {
 function cli(...args: string[]): string {
   const out = spawnSync(process.execPath, ['--import', 'tsx', SCRIPT, ...args], {
     cwd: SERVER,
+    windowsHide: true,
     encoding: 'utf8',
   });
   expect(out.status, out.stderr).toBe(0);
