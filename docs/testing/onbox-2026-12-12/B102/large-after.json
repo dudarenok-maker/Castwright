@@ -1,0 +1,36 @@
+{
+  "workspaceDir": "C:\\Users\\<you>\\AppData\\Local\\Temp\\claude\\s\\475792502168\\scratchpad\\r1212\\ws-b102c",
+  "generatedAt": "2026-12-12T08:45:11.199Z",
+  "rows": [
+    {
+      "title": "Сергей Лукьяненко / The Night Watch Tetralogy / Ночной дозор",
+      "language": "ru",
+      "languageSource": "declared",
+      "spokenTotal": 163,
+      "tagTotal": 53,
+      "narratorIdSpoken": 37,
+      "share": 0.24342105263157895,
+      "modelNarrator": 37,
+      "demotedNarrator": 0,
+      "unknownOriginNarrator": 0,
+      "unattributedSpeech": 1,
+      "splitSpeech": 10,
+      "orphanSpoken": 0,
+      "tagNarratorSpan": 21,
+      "dashOnlySpoken": 129,
+      "castCount": 37,
+      "state": "ok",
+      "reason": "healthy",
+      "chapters": [
+        {
+          "chapterId": 7,
+          "spokenTotal": 163,
+          "attributableSpoken": 152,
+          "narratorIdSpoken": 37,
+          "unattributedSpeech": 1,
+          "orphanSpoken": 0
+        }
+      ]
+    }
+  ]
+}

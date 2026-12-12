@@ -1,0 +1,35 @@
+== queue
+{"entries":[],"paused":false,"recycling":false}
+HTTP 200
+== backups loser
+{"backups":[]}
+HTTP 200
+== backups dir on disk
+(none)
+== exports loser (new id)
+[{"id":"exp_Au3Ja6iMJh","bookId":"derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination-copy","format":"mp3-zip","destination":"download","status":"done","filename":"the-lost-art-of-world-domination.zip","sizeBytes":9406873,"progress":1,"downloadUrl":"/api/books/derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination-copy/exports/exp_Au3Ja6iMJh/download","syncPath":null,"errorReason":null,"createdAt":"2026-12-12T04:17:45.548Z","completedAt":"2026-12-12T04:17:45.882Z"}]
+HTTP 200
+== exports loser via OLD id (winner)
+[]
+HTTP 200
+== download
+HTTP 200 size 9406873
+c102a4c13f3385c946dd1b64bbefc1a703647df0189bd869171df681ffbd6a9b *C:/Users/<you>/AppData/Local/Temp/claude/s/475792502168/scratchpad/r1212/e116-ev/post-download.zip
+== manifest
+{
+  "id": "exp_Au3Ja6iMJh",
+  "bookId": "derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination-copy",
+  "format": "mp3-zip",
+  "destination": "download",
+  "status": "done",
+  "filename": "the-lost-art-of-world-domination.zip",
+  "sizeBytes": 9406873,
+  "progress": 1,
+  "downloadUrl": "/api/books/derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination-copy/exports/exp_Au3Ja6iMJh/download",
+  "syncPath": null,
+  "errorReason": null,
+  "createdAt": "2026-12-12T04:17:45.548Z",
+  "completedAt": "2026-12-12T04:17:45.882Z"
+}== state ids
+winner state HTTP 200
+loser state HTTP 200

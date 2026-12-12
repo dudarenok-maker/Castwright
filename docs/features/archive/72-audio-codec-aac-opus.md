@@ -35,7 +35,7 @@ owner: null
 
 ### Container choice rationale
 
-- **AAC in M4A (mp4 audio) via the `mp4` muxer with `+empty_moov+frag_keyframe+faststart`** — `ipod` is the conventional muxer but rejects non-seekable output (stdin/stdout pipes); fragmented MP4 IS pipe-friendly and the encoded files play in iOS, VLC, and Audiobookshelf without further treatment. *(Superseded by #5593: the pipe-friendly claim is false for chapters over about 3 minutes, where the piped fragmented MP4 is damaged. AAC/M4A now encodes to a seekable temp file with the same `mp4` muxer and movflags, then reads it back.)*
+- **AAC in M4A (mp4 audio) via the `mp4` muxer with `+empty_moov+frag_keyframe+faststart`** — `ipod` is the conventional muxer but rejects non-seekable output (stdin/stdout pipes); fragmented MP4 IS pipe-friendly and the encoded files play in iOS, VLC, and Audiobookshelf without further treatment. *(Superseded by #5593: the pipe-friendly claim is false for chapters over about 3 minutes, where the piped fragmented MP4 is damaged. AAC/M4A now encodes to a seekable temp file with the same `mp4` muxer, then reads it back.)* *(Superseded again by #5666: the movflags are now `+faststart` only, a normal MP4 with an edit list, so decoders skip the AAC priming frame.)*
 - **Opus in Ogg, not raw `.opus`** — broader player support (Audible/PocketBook recognise `.ogg` but not `.opus`). Same Opus stream; the wrapping differs.
 
 ## Architectural impact

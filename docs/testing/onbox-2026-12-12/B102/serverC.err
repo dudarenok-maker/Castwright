@@ -1,0 +1,22 @@
+2026-12-12 19:06:54.795 [tts:catalog-audit] Could not reach http://127.0.0.1:9060/speakers within 120s — skipping audit. Start the sidecar, then request GET /api/sidecar/catalog-audit (or restart the server) to retry.
+2026-12-12 19:26:45.361 [ollama] output truncated done_reason=length bytes=345206 model=qwen3.5:4b-b102ctx
+2026-12-12 19:27:21.708 [analysis] lena has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.709 [analysis] dika has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.710 [analysis] maxim has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.710 [analysis] dikary has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.711 [analysis] geser has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.711 [analysis] anton has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.712 [analysis] aziat has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.712 [analysis] devona has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.712 [analysis] pank has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.712 [analysis] yula has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.713 [analysis] sveta has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.713 [analysis] ulya has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.713 [analysis] garik has 1 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.713 [analysis] farid has 1 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.714 [analysis] daniila has 1 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.714 [analysis] ignat has 1 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.714 [analysis] olga has 2 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.714 [analysis] tigrенок has 1 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 19:27:21.762 [analysis] dropped 1 unverified quote(s) on narrator
+2026-12-12 19:27:21.771 [analysis] dropped 1 unverified quote(s) on pank

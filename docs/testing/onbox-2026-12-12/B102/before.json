@@ -1,0 +1,100 @@
+{
+  "workspaceDir": "C:\\Users\\<you>\\AppData\\Local\\Temp\\claude\\s\\475792502168\\scratchpad\\r1212\\ws-b102",
+  "generatedAt": "2026-12-12T05:01:25.127Z",
+  "rows": [
+    {
+      "title": "Сергей Лукьяненко / The Night Watch Tetralogy / Ночной дозор",
+      "language": "ru",
+      "languageSource": "declared",
+      "spokenTotal": 2122,
+      "tagTotal": 605,
+      "narratorIdSpoken": 229,
+      "share": 0.13018760659465606,
+      "modelNarrator": 0,
+      "demotedNarrator": 0,
+      "unknownOriginNarrator": 229,
+      "unattributedSpeech": 9,
+      "splitSpeech": 337,
+      "orphanSpoken": 32,
+      "tagNarratorSpan": 544,
+      "dashOnlySpoken": 1940,
+      "castCount": 34,
+      "state": "ok",
+      "reason": "healthy",
+      "chapters": [
+        {
+          "chapterId": 1,
+          "spokenTotal": 464,
+          "attributableSpoken": 387,
+          "narratorIdSpoken": 67,
+          "unattributedSpeech": 3,
+          "orphanSpoken": 22
+        },
+        {
+          "chapterId": 2,
+          "spokenTotal": 458,
+          "attributableSpoken": 410,
+          "narratorIdSpoken": 21,
+          "unattributedSpeech": 1,
+          "orphanSpoken": 5
+        },
+        {
+          "chapterId": 3,
+          "spokenTotal": 196,
+          "attributableSpoken": 165,
+          "narratorIdSpoken": 8,
+          "unattributedSpeech": 0,
+          "orphanSpoken": 1
+        },
+        {
+          "chapterId": 4,
+          "spokenTotal": 144,
+          "attributableSpoken": 129,
+          "narratorIdSpoken": 38,
+          "unattributedSpeech": 0,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 5,
+          "spokenTotal": 154,
+          "attributableSpoken": 104,
+          "narratorIdSpoken": 11,
+          "unattributedSpeech": 0,
+          "orphanSpoken": 1
+        },
+        {
+          "chapterId": 6,
+          "spokenTotal": 128,
+          "attributableSpoken": 88,
+          "narratorIdSpoken": 7,
+          "unattributedSpeech": 1,
+          "orphanSpoken": 3
+        },
+        {
+          "chapterId": 7,
+          "spokenTotal": 163,
+          "attributableSpoken": 131,
+          "narratorIdSpoken": 27,
+          "unattributedSpeech": 4,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 8,
+          "spokenTotal": 170,
+          "attributableSpoken": 114,
+          "narratorIdSpoken": 31,
+          "unattributedSpeech": 0,
+          "orphanSpoken": 0
+        },
+        {
+          "chapterId": 9,
+          "spokenTotal": 245,
+          "attributableSpoken": 231,
+          "narratorIdSpoken": 19,
+          "unattributedSpeech": 0,
+          "orphanSpoken": 0
+        }
+      ]
+    }
+  ]
+}
