@@ -713,12 +713,11 @@ The analysing view's chip, ticker, ETA and log must tell the truth for local ana
 
 Wave 2 moved every chunk-budget resolver onto an `EngineCapacity` descriptor, with budgets pinned byte-identical to `main` (`server/src/analyzer/capacity-pinning.test.ts`). This row is therefore not a regression check. It is the measurement the design requires **before** any capacity default changes — `analyzer.ollama.numCtx`, the two `localInputFraction` knobs, or an `/api/show` context clamp.
 
-On three large chapters, record stage-1/stage-2 section counts, truncation count and attribution quality twice:
+**Owed:**
 
-- at today's defaults;
-- with a large-context model at its served context.
+- **The large-context step on two more large chapters.** Record stage-1/stage-2 section counts, truncation count and attribution quality for qwen3.5:4b at `numCtx` 131072 on chapters 1 and 2 of the 2026-12-12 copy, so the large-context step covers three chapters like the baseline. Run it on an otherwise idle Ollama daemon, one `num_ctx` at a time: a reload for a different `num_ctx` while another model is busy stalls every other model's load.
 
-For at least two short-context tags, also record `num_ctx` sent (32768) against `/api/show`'s native context, plus one chapter's truncation count.
+**Proven so far:** On 2026-12-12 at main d6e0dd2f (Claude Sonnet, Ollama 0.40.21, the 16 GB card, evidence `onbox-2026-12-12/B102.md` and `B102/`), on chapters 1, 2 and 7 of a copy of Night Watch (112k, 80k and 89k characters): the baseline (qwen3.5:4b at `num_ctx` 32768, fractions 0.7 / 0.3) gave 5 / 4 / 8 stage-1 and 13 / 11 / 16 stage-2 sections, one `output truncated`, and an attribution share of 32.2%. The large-context run on chapter 7 (`numCtx` 131072, 6.05 GB) gave the same section counts, because the 24,000 and 9,000 character ceilings bind at both contexts. It had one `output truncated`, a 345 KB runaway lasting about 20 minutes, against a 64 KB one at baseline. Both short-context tags were served their native window, not the 32768 sent: `gemma2:2b` at 8192 and `phi3:3.8b-mini-4k` at 4096. Ollama silently cut the stage-1 prompts to half that window, and both chapters failed with "token repeat limit reached". Whether to clamp, refuse or warn is owner decision [#5801](https://github.com/dudarenok-maker/Castwright/issues/5801).
 
 Criteria and result lines: [`3084-openai-analyzer-onbox-acceptance.md` §3](3084-openai-analyzer-onbox-acceptance.md). Clears when §3's three `Result:` lines are filled.
 

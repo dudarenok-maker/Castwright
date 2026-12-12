@@ -841,14 +841,15 @@
       </div>
     </details>
     <details class="item">
-      <summary><span class="num">B102</span><span class="iname">Capacity recalibration measured before any capacity default changes (#3084 wave 2)</span><span class="risk low">Measurement, 3 parts</span><span class="chev">›</span></summary>
+      <summary><span class="num">B102</span><span class="iname">Capacity recalibration measured before any capacity default changes (#3084 wave 2)</span><span class="risk low">Measurement, 1 part left</span><span class="chev">›</span></summary>
       <div class="body">
         <p>Wave 2 moved every chunk-budget resolver onto an <code>EngineCapacity</code> descriptor, with budgets pinned byte-identical to <code>main</code> (<code>capacity-pinning.test.ts</code>). Nothing here is a regression check: it is the measurement the design requires <b>before</b> any capacity default changes.</p>
+        <p><strong>Owed:</strong></p>
         <ul>
-          <li><b>Baseline:</b> three large chapters at today's defaults (<code>num_ctx</code> 32768, fractions 0.7 / 0.3) — stage-1/stage-2 section counts, truncation count, attribution quality.</li>
-          <li><b>Large context:</b> the same chapters with a large-context model at its served context on the 16 GB card — the same figures, plus <code>ollama ps</code> VRAM.</li>
-          <li><b>Short-context tags:</b> for at least two tags, <code>num_ctx</code> sent (32768) against <code>/api/show</code> native context, and one chapter's truncation count.</li>
+        <li><strong>The large-context step on two more large chapters.</strong> Record stage-1/stage-2 section counts, truncation count and attribution quality for qwen3.5:4b at <code>numCtx</code> 131072 on chapters 1 and 2 of the 2026-12-12 copy, so the large-context step covers three chapters like the baseline. Run it on an otherwise idle Ollama daemon, one <code>num_ctx</code> at a time: a reload for a different <code>num_ctx</code> while another model is busy stalls every other model&#39;s load.</li>
         </ul>
+        <p><strong>Proven so far:</strong> On 2026-12-12 at main d6e0dd2f (Claude Sonnet, Ollama 0.40.21, the 16 GB card, evidence <code>onbox-2026-12-12/B102.md</code> and <code>B102/</code>), on chapters 1, 2 and 7 of a copy of Night Watch (112k, 80k and 89k characters): the baseline (qwen3.5:4b at <code>num_ctx</code> 32768, fractions 0.7 / 0.3) gave 5 / 4 / 8 stage-1 and 13 / 11 / 16 stage-2 sections, one <code>output truncated</code>, and an attribution share of 32.2%. The large-context run on chapter 7 (<code>numCtx</code> 131072, 6.05 GB) gave the same section counts, because the 24,000 and 9,000 character ceilings bind at both contexts. It had one <code>output truncated</code>, a 345 KB runaway lasting about 20 minutes, against a 64 KB one at baseline. Both short-context tags were served their native window, not the 32768 sent: <code>gemma2:2b</code> at 8192 and <code>phi3:3.8b-mini-4k</code> at 4096. Ollama silently cut the stage-1 prompts to half that window, and both chapters failed with &quot;token repeat limit reached&quot;. Whether to clamp, refuse or warn is owner decision <a href="https://github.com/dudarenok-maker/Castwright/issues/5801">#5801</a>.</p>
+        <p>Criteria and result lines: [<code>3084-openai-analyzer-onbox-acceptance.md</code> §3](3084-openai-analyzer-onbox-acceptance.md). Clears when §3&#39;s three <code>Result:</code> lines are filled.</p>
         <p class="src">The 16 GB card, Ollama only, no TTS engine · run sheet <code>docs/testing/3084-openai-analyzer-onbox-acceptance.md</code> §3 · <a href="https://github.com/dudarenok-maker/Castwright/issues/3084">#3084</a></p>
       </div>
     </details>
