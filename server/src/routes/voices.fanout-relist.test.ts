@@ -16,7 +16,9 @@
      3. duplicate-bookId twins (#3714), one moved into an already-listed folder;
      4. a plain move into an already-listed folder;
      5. a written book that moved on afterwards is NOT refused (handledIds);
-     6. duplicate twins both written + an unrelated move is NOT refused (handled);
+     6. duplicate twins both written + an unrelated move is refused (fail closed, #5552);
+     P4. a twin moved into the first author's slot while its old folder is removed,
+         then the walk would resolve having skipped it: refused (#5552);
      7. a confirmed book with no bookId + an unrelated move is NOT refused;
      8. a move in flight as the walk starts refuses; a vanished listed folder refuses.
    The two clone scans carry the same epoch guard (9, 10). */
@@ -25,6 +27,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { STATE_BACKUP_KEEP } from '../workspace/state-migrate.js';
 
 interface Hook {
   path: string;
@@ -228,6 +231,55 @@ describe('forEachMatchingCastCharacter re-list: a confirmed, in-scope book no st
     expect(wasWritten(at(a0, 'S', 'X'))).toBe(false);
     expect(a1).not.toBe(a0);
   });
+
+  it('P4. duplicate-bookId twin moved into an already-listed folder while the other twin vanishes: refused (#5552)', async () => {
+    const id = 'dup__twin';
+    for (const a of ['Au1', 'Au2', 'Au3']) seed(a, 'S', 'P', `${a}__p`.toLowerCase(), false);
+    const [a0, a1, a2] = listed(paths.BOOKS_ROOT);
+    const t1 = seed(a0, 'S', 'T', id, true);
+    const t2 = seed(a2, 'S', 'T', id, true);
+    /* T1 is written first; on the second author's book the first twin disappears and the
+       other twin moves into its slot, so a resolve would have hidden the moved twin. */
+    onReadOf(at(a1, 'S', 'P'), 1, async () => {
+      rmSync(t1, { recursive: true, force: true });
+      await moveBook(id, t2, [a0, 'S', 'T'])();
+    });
+
+    await expect(
+      voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never),
+    ).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
+    expect(wasWritten(at(a0, 'S', 'T'))).toBe(false); // what a resolve would have hidden
+  });
+
+  /* P4 with T2's state.json recoverable from a backup slot (`.bak.1` to `.bak.STATE_BACKUP_KEEP`, every
+     slot the recovering readers use): the holder count must read it as a twin, not as "no book". */
+  const SLOTS = Array.from({ length: STATE_BACKUP_KEEP }, (_, i) => i + 1);
+  it.each(
+    SLOTS.flatMap((slot) => [
+      [slot, 'corrupt main', (sp: string) => writeFileSync(sp, '{ not json')] as const,
+      [slot, 'missing main (stranded book)', (sp: string) => rmSync(sp)] as const,
+    ]),
+  )('P4c. twin T2 recoverable from .bak.%i (%s): counted as a holder, so any epoch rise refuses (#5552)', async (slot, _n, break_) => {
+    const id = 'dup__twin';
+    for (const a of ['Au1', 'Au2', 'Au3']) seed(a, 'S', 'P', `${a}__p`.toLowerCase(), false);
+    const [a0, a1, a2] = listed(paths.BOOKS_ROOT);
+    const t1 = seed(a0, 'S', 'T', id, true);
+    const t2 = seed(a2, 'S', 'T', id, true);
+    const sp = paths.stateJsonPath(t2);
+    writeFileSync(`${sp}.bak.${slot}`, readFileSync(sp, 'utf8'));
+    break_(sp);
+    onReadOf(at(a1, 'S', 'P'), 1, async () => {
+      rmSync(t1, { recursive: true, force: true });
+      await moveBook(id, t2, [a0, 'S', 'T'])();
+    });
+
+    await expect(
+      voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never),
+    ).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
+    expect(fired()).toBe(true);
+    expect(wasWritten(at(a0, 'S', 'T'))).toBe(false);
+  });
 });
 
 describe('forEachMatchingCastCharacter re-list: a mid-walk move that hid no book is NOT refused', () => {
@@ -241,7 +293,19 @@ describe('forEachMatchingCastCharacter re-list: a mid-walk move that hid no book
     expect(wasWritten(at(a0, 'S', 'X'))).toBe(true);
   });
 
-  it('6. duplicate-bookId twins both written, then an unrelated move: not refused', async () => {
+  it('5b. an unrelated book with a corrupt but recoverable main is counted, not uncertain: the move does not refuse (#5552)', async () => {
+    const { a0, x, k2 } = threeAuthors(1);
+    const sp = paths.stateJsonPath(k2);
+    writeFileSync(`${sp}.bak.1`, readFileSync(sp, 'utf8'));
+    writeFileSync(sp, '{ not json');
+    onReadOf(k2, 1, moveBook('x-book', x, [a0, 'S', 'X']));
+
+    await expect(voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never)).resolves.toBe(1);
+    expect(fired()).toBe(true);
+    expect(wasWritten(at(a0, 'S', 'X'))).toBe(true);
+  });
+
+  it('6. duplicate-bookId twins both written, then an unrelated move: refused (fail closed, #5552)', async () => {
     const id = 'dup__twin';
     for (const a of ['Au1', 'Au2', 'Au3']) seed(a, 'S', 'P', `${a}__p`.toLowerCase(), false);
     const [a0, a1, a2] = listed(paths.BOOKS_ROOT);
@@ -250,7 +314,9 @@ describe('forEachMatchingCastCharacter re-list: a mid-walk move that hid no book
     /* An unconfirmed book moves while the second twin is read: the epoch rises, nothing is hidden. */
     onReadOf(t2, 1, moveBook(`${a0}__p`.toLowerCase(), at(a0, 'S', 'P'), [a0, 'S', 'P2']));
 
-    await expect(voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never)).resolves.toBe(2);
+    await expect(
+      voices.forEachMatchingCastCharacter(VOICE_ID, undefined, touched as never),
+    ).rejects.toBeInstanceOf(scanBlind.ScanBlindError);
     expect(fired()).toBe(true);
     expect(wasWritten(t1)).toBe(true);
     expect(wasWritten(t2)).toBe(true);

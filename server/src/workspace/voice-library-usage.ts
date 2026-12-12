@@ -15,7 +15,7 @@ import { withCastLock } from './cast-lock.js';
 import { bookMoveState, withBookOp } from './book-op-lock.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
 import { assertBookDirStillThere, beginMoveGuard, listDirsStrict } from './scan-blind.js';
-import { newWalkTrack, refuseIfMoveHidAnyBook, type WalkTrack } from './move-relist.js';
+import { markDuplicateBookIds, newWalkTrack, refuseIfMoveHidAnyBook, type WalkTrack } from './move-relist.js';
 import type { BookStateJson } from './scan.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 
@@ -48,7 +48,8 @@ interface CastJson {
    the walk. A caller that takes each book's book-op inside the walk passes its
    `track` instead (#5426): a rename queued behind one book's step is expected
    there, so the walk refuses only when a move hid a confirmed book with
-   characters that it never handled (move-relist.ts). */
+   characters that it never handled (move-relist.ts). A walk whose step touched
+   a duplicate-bookId twin refuses on any epoch rise (#5552). */
 async function* walkConfirmedCasts(track?: WalkTrack): AsyncGenerator<{
   bookDir: string;
   state: BookStateJson;
@@ -56,6 +57,7 @@ async function* walkConfirmedCasts(track?: WalkTrack): AsyncGenerator<{
 }> {
   const finishMoveGuard = beginMoveGuard();
   const startEpoch = bookMoveState().epoch;
+  if (track) await markDuplicateBookIds(track);
   for (const authorName of listDirsStrict(BOOKS_ROOT)) {
     for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
@@ -181,6 +183,7 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
     await withBookOp(
       state.bookId,
       async (b) => {
+        if (track.duplicated.has(b.bookId)) track.touchedDuplicate = true;
         track.handled.set(resolve(b.bookDir), b.bookId);
         if (seen.get(b.bookDir) === b.bookId) return;
         seen.set(b.bookDir, b.bookId);
