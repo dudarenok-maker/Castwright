@@ -6,11 +6,12 @@
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
+import { isClientAbort } from './send-file-abort.js';
 import { readCompanionApkInfo, resolveCompanionApkPath } from '../companion/apk.js';
 
 export const companionRouter = Router();
 
-companionRouter.get('/apk', (_req: Request, res: Response) => {
+companionRouter.get('/apk', (req: Request, res: Response) => {
   const info = readCompanionApkInfo();
   if (!info.available) {
     res.status(404).json({ error: 'Companion APK not available' });
@@ -26,7 +27,16 @@ companionRouter.get('/apk', (_req: Request, res: Response) => {
       },
     },
     (err) => {
-      if (err && !res.headersSent) res.status(500).end();
+      if (!err) return;
+      if (isClientAbort(err, req, res)) {
+        console.debug(`[companion] client aborted stream of ${resolveCompanionApkPath()}`);
+        return;
+      }
+      console.error(
+        `[companion] sendFile failed for ${resolveCompanionApkPath()}${res.headersSent ? ' (after headers sent)' : ''}: ${err.message}`,
+        { status: (err as { status?: number }).status ?? 500 },
+      );
+      if (!res.headersSent) res.status(500).end();
     },
   );
 });

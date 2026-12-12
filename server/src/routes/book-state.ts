@@ -2713,7 +2713,8 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
       if (statelessRemoved) {
         /* Same eviction as the main path (#5511 export rows, #3713 gate entry): this id is derived from the
            folder path, so it misses a book renamed by Library Edit (the folder moved, the bookId was kept),
-           whose rows and gate entry stay under the old id (#5618). */
+           whose gate entry stays under the old id (#5618); its export rows no longer stay, the next
+           rehydrateBook drops them once their manifests are gone. */
         forgetBookExports(req.params.bookId);
         await forgetRepairedBook(req.params.bookId);
         await pruneQueue();
