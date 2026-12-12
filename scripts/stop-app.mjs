@@ -10,7 +10,7 @@
 // importing killTree() alone for testing is side-effect-free.
 
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import net from 'node:net';
@@ -40,7 +40,21 @@ const repoRoot = resolve(__dirname, '..');
 // versioned-install layout, fs-1) so this sweep looks in the SAME .run/ the
 // server actually wrote its owner note to, rather than always <repoRoot>/.run
 // (#2632 N29).
-const runDir = process.env.APP_RUN_DIR ? resolve(process.env.APP_RUN_DIR) : resolve(repoRoot, '.run');
+//
+// #5772 — when APP_RUN_DIR is unset and this script lives in a versioned
+// install's releases/vX.Y.Z folder (launch.mjs sits at the install root and
+// sets APP_RUN_DIR to <install>/.run), use that install's .run, not the
+// release folder's own (empty) one.
+export function resolveRunDir({ appRunDir, repoRoot: root, exists = existsSync }) {
+  if (appRunDir) return resolve(appRunDir);
+  const releasesDir = dirname(root);
+  if (basename(releasesDir) === 'releases') {
+    const installRoot = dirname(releasesDir);
+    if (exists(join(installRoot, 'launch.mjs'))) return join(installRoot, '.run');
+  }
+  return join(root, '.run');
+}
+const runDir = resolveRunDir({ appRunDir: process.env.APP_RUN_DIR, repoRoot });
 const serverEnvPath = resolve(repoRoot, 'server', '.env');
 
 const isWindows = process.platform === 'win32';

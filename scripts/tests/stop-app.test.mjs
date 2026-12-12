@@ -21,8 +21,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { killTree, isStopSummarySuppressed, main } from '../stop-app.mjs';
+import { join, resolve } from 'node:path';
+import { killTree, isStopSummarySuppressed, main, resolveRunDir } from '../stop-app.mjs';
 
 // killTree is async since PR #3404 review pass 2 (it now waits a bounded
 // grace period after the kill attempt — see the file's own module-level
@@ -276,4 +276,38 @@ test('main: a killed pid prints [STOP] and no OK summary', async () => {
   const { out } = await runMain({ server: 'killed' });
   assert.match(out, /\[STOP\] server pid=1111/);
   assert.doesNotMatch(out, /\[OK\]/);
+});
+
+// #5772 — stop:prod run from <install>/releases/vX.Y.Z must look in the
+// install's .run (where launch.mjs's APP_RUN_DIR points), not the release's.
+test('resolveRunDir: an explicit APP_RUN_DIR wins', () => {
+  const got = resolveRunDir({
+    appRunDir: join('x', 'custom-run'),
+    repoRoot: join('install', 'releases', 'v1.2.3'),
+    exists: () => true,
+  });
+  assert.equal(got, resolve('x', 'custom-run'));
+});
+
+test('resolveRunDir: release folder of a versioned install -> <install>/.run', () => {
+  const install = join('tmp', 'install');
+  const repoRoot = join(install, 'releases', 'v1.2.3');
+  const got = resolveRunDir({
+    appRunDir: undefined,
+    repoRoot,
+    exists: (p) => p === join(install, 'launch.mjs'),
+  });
+  assert.equal(got, join(install, '.run'));
+});
+
+test('resolveRunDir: releases/vX folder without launch.mjs falls back to <repoRoot>/.run', () => {
+  const repoRoot = join('tmp', 'install', 'releases', 'v1.2.3');
+  const got = resolveRunDir({ appRunDir: undefined, repoRoot, exists: () => false });
+  assert.equal(got, join(repoRoot, '.run'));
+});
+
+test('resolveRunDir: an ordinary checkout resolves to <repoRoot>/.run', () => {
+  const repoRoot = join('work', 'Audiobook-Generator');
+  const got = resolveRunDir({ appRunDir: undefined, repoRoot, exists: () => true });
+  assert.equal(got, join(repoRoot, '.run'));
 });
