@@ -224,8 +224,68 @@ export function parseFilenameMetadata(fileName?: string): {
    case-insensitive, decimal positions allowed for novellas (e.g. 1.5).
    Anything else passes through untouched — keeps false-positives low on
    ordinary subtitles like "(Revised Edition)" or "(A Novel)". */
-const SERIES_FROM_TITLE_RE =
-  /^(?<title>.+?)\s*\((?<series>.+?)\s+(?:Book|#)\s*(?<pos>\d+(?:\.\d+)?)\)\s*$/i;
+/* The pattern, as a regex, was
+     /^(?<title>.+?)\s*\((?<series>.+?)\s+(?:Book|#)\s*(?<pos>\d+(?:\.\d+)?)\)\s*$/i
+   but its lazy series rescanned to the end of the title from every `(`, so 40 KB of
+   `( ` held an import for 4.5 s (#5765). `seriesFromTitle` returns what it returned,
+   in one backward parse of the fixed tail and one forward pass over the openers:
+   the `)` is the last non-space character, the position digits sit before it, and
+   `Book`/`#` before them; the lazy title and series then take the first `(` that
+   leaves both non-empty and free of line terminators. */
+const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
+const SPACE = /\s/;
+const DIGIT = /[0-9]/;
+const BOOK = /^book$/i;
+
+function seriesFromTitle(s: string): { title: string; series: string; pos: string } | null {
+  let r = s.length - 1;
+  while (r >= 0 && SPACE.test(s[r]!)) r--;
+  if (r < 0 || s[r] !== ')') return null;
+  const digitsBefore = (end: number): number => {
+    let i = end;
+    while (i >= 0 && DIGIT.test(s[i]!)) i--;
+    return i + 1; // start of the digit run ending at `end`
+  };
+  // where the token (`Book` or `#`) starts when `p` is where the position starts
+  const tokenStart = (p: number): number => {
+    let i = p - 1;
+    while (i >= 0 && SPACE.test(s[i]!)) i--;
+    if (i >= 0 && s[i] === '#') return i;
+    if (i >= 3 && BOOK.test(s.slice(i - 3, i + 1))) return i - 3;
+    return -1;
+  };
+  let p = digitsBefore(r - 1);
+  if (p > r - 1) return null;
+  let ts = tokenStart(p);
+  if (ts < 0 && p >= 2 && s[p - 1] === '.') {
+    const q = digitsBefore(p - 2);
+    if (q <= p - 2) {
+      p = q;
+      ts = tokenStart(p);
+    }
+  }
+  // `\s+` before the token; w is where that run of spaces starts
+  if (ts < 1 || !SPACE.test(s[ts - 1]!)) return null;
+  let w = ts - 1;
+  while (w > 0 && SPACE.test(s[w - 1]!)) w--;
+
+  const firstLT = s.search(LINE_TERMINATOR);
+  // nextLT[i]: the first line terminator at or after i (s.length when none)
+  const nextLT = new Array<number>(s.length + 1);
+  nextLT[s.length] = s.length;
+  for (let i = s.length - 1; i >= 0; i--) nextLT[i] = LINE_TERMINATOR.test(s[i]!) ? i : nextLT[i + 1]!;
+  let spaceFrom = 0; // start of the run of spaces ending just before the current index
+  for (let q = 0; q <= ts - 3; q++) {
+    if (q > 0 && !SPACE.test(s[q - 1]!)) spaceFrom = q;
+    if (s[q] !== '(' || q < 1) continue;
+    const titleEnd = Math.max(1, spaceFrom);
+    if (firstLT !== -1 && firstLT < titleEnd) return null; // a later `(` only lengthens the title
+    const seriesEnd = Math.max(q + 2, w);
+    if (nextLT[q + 1]! < seriesEnd) continue;
+    return { title: s.slice(0, titleEnd), series: s.slice(q + 1, seriesEnd), pos: s.slice(p, r) };
+  }
+  return null;
+}
 
 /** Try to split a `(Series Book N)` / `(Series #N)` suffix off the title.
     Returns the cleaned title and the extracted series/seriesPosition on
@@ -236,12 +296,12 @@ export function parseSeriesFromTitle(rawTitle: string): {
   seriesPosition: number | null;
 } {
   const trimmed = rawTitle.trim();
-  const m = SERIES_FROM_TITLE_RE.exec(trimmed);
-  if (!m?.groups) return { title: trimmed, series: null, seriesPosition: null };
+  const m = seriesFromTitle(trimmed);
+  if (!m) return { title: trimmed, series: null, seriesPosition: null };
   return {
-    title: m.groups.title!.trim(),
-    series: m.groups.series!.trim(),
-    seriesPosition: parseFloat(m.groups.pos!),
+    title: m.title.trim(),
+    series: m.series.trim(),
+    seriesPosition: parseFloat(m.pos),
   };
 }
 
