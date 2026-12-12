@@ -849,6 +849,13 @@ describe('parseEpub — a malformed package document stays linear in the raw-zip
       { opfXml: OPF, ncxXml: NCX_HEAD + '<navPoint'.repeat(10000) + '</navMap></ncx>' },
     ],
     ['`<item` x20000 after the package', { opfXml: OPF + '<item'.repeat(20000) }],
+    // closed tags without the wanted attribute: only `rememberedSearch`'s memo keeps these linear
+    ['`<itemref>` x20000 after the package (closed, no idref)', { opfXml: OPF + '<itemref>'.repeat(20000) }],
+    ['`<meta content="a">` x20000 after the package (readCalibreMeta, closed)', { opfXml: OPF + '<meta content="a">'.repeat(20000) }],
+    [
+      '`<navPoint><text>a</text><content x>` x20000 after the navMap (closed, no src)',
+      { opfXml: OPF, ncxXml: NCX_HEAD + '<navPoint><text>a</text><content x>'.repeat(20000) + '</navMap></ncx>' },
+    ],
     ['`<dc:title` x20000 with no title element', { opfXml: NO_META_OPF + '<dc:title'.repeat(20000) }],
     ['`<dc:title>` x20000 with no closer', { opfXml: NO_META_OPF + '<dc:title>'.repeat(20000) }],
     ['`<dc:creator` x20000 with no creator element', { opfXml: NO_META_OPF + '<dc:creator'.repeat(20000) }],
