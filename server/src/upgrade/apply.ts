@@ -16,8 +16,7 @@ import { dirname, join } from 'node:path';
 import yauzl from 'yauzl';
 import { refuseUnderVitest } from '../system/refuse-under-vitest.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
-import { defaultHoldSidecar } from '../tts/install-bootstrap-shared.js';
-import { SidecarHoldRefusedError } from '../tts/sidecar-supervisor.js';
+import { SidecarHoldRefusedError, getActiveSupervisor } from '../tts/sidecar-supervisor.js';
 import {
   classifyVenvState,
   readStamp,
@@ -284,33 +283,20 @@ export interface ApplyStepDeps {
   run?: (py: string, args: string[], cwd: string) => Promise<void>;
   markerDel?: (venvDir: string, plan: unknown) => void;
   markerWrite?: (venvDir: string, plan: unknown) => void;
-  /** Runs `fn` with the TTS sidecar held down. Defaults to `defaultHoldSidecar`. */
+  /** Runs `fn` with the TTS sidecar held down. Defaults to `holdForPipDefault`. */
   holdSidecar?: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 
-/** Wire the real destructive steps. `venvDir` is the shared SIDECAR_VENV_DIR. */
-/** Runs `body` inside `hold`. A refusal that says no sidecar process exists runs
-    `body` unheld (nothing to release); every other refusal propagates. */
-async function holdForPip<T>(
-  hold: <R>(fn: () => Promise<R>) => Promise<R>,
-  log: (m: string) => void,
-  body: () => Promise<T>,
-): Promise<T> {
-  let entered = false;
-  try {
-    return await hold(async () => {
-      entered = true;
-      return body();
-    });
-  } catch (err) {
-    if (!entered && err instanceof SidecarHoldRefusedError && err.noProcess) {
-      log('[upgrade] no live sidecar process; running pip without the hold');
-      return body();
-    }
-    throw err;
-  }
+/** Default hold for pip: the registered supervisor's hold, as a FENCE when no
+ *  sidecar is up (code-43 trip / respawn exhausted, port empty) so a restart
+ *  during pip cannot spawn into the half-installed venv; pass-through when no
+ *  supervisor is registered. Any other refusal propagates. */
+function holdForPipDefault<T>(fn: () => Promise<T>): Promise<T> {
+  const supervisor = getActiveSupervisor();
+  return supervisor ? supervisor.withSidecarHeld(fn, { fenceIfDown: true }) : fn();
 }
 
+/** Wire the real destructive steps. `venvDir` is the shared SIDECAR_VENV_DIR. */
 export function createApplySteps(
   opts: { venvDir: string; log?: (m: string) => void },
   deps: ApplyStepDeps = {},
@@ -362,11 +348,13 @@ export function createApplySteps(
       // overlay `-r` install (which lays plain onnxruntime over the GPU build) as
       // much as the swap. Hold the sidecar down for the WHOLE body — never narrow it
       // to the swap loop — like the kokoro/coqui/qwen install bootstraps do (#5770).
-      // Pass-through when no supervisor is registered, or when one is but no sidecar
-      // process exists (code-43 trip / respawn exhausted: nothing maps the DLLs); any
-      // other refusal fails the upgrade with its own sentence. The hold is released
-      // on success and failure.
-      return holdForPip(deps.holdSidecar ?? defaultHoldSidecar, opts.log ?? (() => {}), async () => {
+      // Pass-through when no supervisor is registered. When one is but no sidecar is up
+      // (code-43 trip / respawn exhausted, nothing answering on the port) the hold is
+      // a fence: nothing is killed, but no spawn path can start a sidecar into the
+      // venv while pip rewrites it, and the give-up state is restored on release. A
+      // live sidecar on the port, or any other refusal, fails the upgrade with its own
+      // sentence. The hold is released on success and failure.
+      return (deps.holdSidecar ?? holdForPipDefault)(async () => {
         const profile = effectiveProfile();
         const sidecar = join(releaseDir, 'server', 'tts-sidecar');
         const plan = planOrtSwap(profile, process.platform);

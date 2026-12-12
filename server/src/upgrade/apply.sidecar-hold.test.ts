@@ -135,11 +135,9 @@ describe('pipInstall default hold (#5770)', () => {
 });
 
 describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
-  const NO_PROCESS = [
-    ['code-43 trip', 'The voice engine is held down after repeated crash-loop exits (code-43 streak).'],
-    ['respawn exhausted', 'The voice engine gave up restarting after repeated failures.'],
-  ] as const;
   const OTHER = [
+    ['a live sidecar on a give-up supervisor', 'A voice engine is still running on its port.'],
+    ['a code-43 trip with the fence not offered', 'The voice engine is held down after repeated crash-loop exits (code-43 streak).'],
     ['a hold already running', 'The voice engine is already held for another maintenance task.'],
     ['an adopted sidecar', 'The voice engine on this port was started outside Castwright.'],
     ['a respawn in flight', 'The voice engine is still starting or restarting.'],
@@ -164,11 +162,17 @@ describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
     return { steps, run };
   }
 
-  it.each(NO_PROCESS)('proceeds with pip, unheld, when no sidecar process exists (%s)', async (_n, msg) => {
+  it('asks the supervisor for the fenced hold, and runs no pip when it refuses a live sidecar', async () => {
     process.env.ACCELERATOR = 'cpu';
-    const h = refusing(msg, true);
-    await h.steps.pipInstall('/rel');
-    expect(h.run).toHaveBeenCalled();
+    const withSidecarHeld = vi.fn(async () => {
+      throw new SidecarHoldRefusedError('A voice engine is still running on its port.', false);
+    });
+    registerActiveSupervisor({ withSidecarHeld } as unknown as SidecarSupervisor);
+    const run = vi.fn(async () => {});
+    const steps = createApplySteps({ venvDir: '/venv', log: () => {} }, { run, markerDel: () => {}, markerWrite: () => {} });
+    await expect(steps.pipInstall('/rel')).rejects.toThrow('still running on its port');
+    expect(withSidecarHeld).toHaveBeenCalledWith(expect.any(Function), { fenceIfDown: true });
+    expect(run).not.toHaveBeenCalled();
   });
 
   it.each(OTHER)('refuses without running pip, and LAN sees the refusal sentence (%s)', async (_n, msg) => {
@@ -208,10 +212,10 @@ describe('pipInstall refused hold (#5770, owner decision 2026-12-13)', () => {
     expect(res.errorLan).not.toContain('(pip) failed');
   });
 
-  it('a pip failure inside a granted hold is not mistaken for a refusal', async () => {
+  it('a pip failure inside a granted hold passes through unchanged', async () => {
     process.env.ACCELERATOR = 'cpu';
     const run = vi.fn(async () => {
-      throw new SidecarHoldRefusedError('noProcess-lookalike from inside fn', true);
+      throw new SidecarHoldRefusedError('lookalike from inside fn', true);
     });
     const steps = createApplySteps(
       { venvDir: '/venv', log: () => {} },

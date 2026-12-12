@@ -1414,6 +1414,7 @@ describe('withSidecarHeld (#2192 / #3039)', () => {
       backoffsMs: [1],
       maxConsecutiveFailures: 3,
       heldExitWaitMs: 2_000,
+      probeFn: async () => false, // never touch a real port from the give-up-state probe
       ...rest,
     });
     return { sup, spawnFn, handles, warn, exit: (code: number | null) => onExit?.(code, null) };
@@ -1630,6 +1631,7 @@ describe('withSidecarHeld (#2192 / #3039)', () => {
     const { sup } = buildHeld();
     await sup.start();
     await sup.stop();
+    await expect(sup.withSidecarHeld(async () => {})).rejects.toMatchObject({ name: 'SidecarHoldRefusedError', noProcess: false });
     await expect(sup.withSidecarHeld(async () => {})).rejects.toThrow(/shutting down/);
   });
 
@@ -1650,6 +1652,7 @@ describe('withSidecarHeld (#2192 / #3039)', () => {
     const { sup, spawnFn, handles } = buildHeld({ exitOnKill: false, heldExitWaitMs: 10 });
     await sup.start();
     const fn = vi.fn(async () => {});
+    await expect(sup.withSidecarHeld(fn)).rejects.toMatchObject({ name: 'SidecarHoldRefusedError', noProcess: false });
     await expect(sup.withSidecarHeld(fn)).rejects.toThrow(/did not stop within/);
     expect(fn).not.toHaveBeenCalled();
     expect(sup.current()).toBe(handles[0]); // still ours, still in charge
@@ -1659,6 +1662,66 @@ describe('withSidecarHeld (#2192 / #3039)', () => {
     handles[0].kill.mockImplementation(async () => {});
     await sup.resetAndRespawn();
     expect(spawnFn).toHaveBeenCalledTimes(2);
+  });
+
+  /* The #5794 pass-2 findings: a give-up state is not proof of "no process",
+     and an unheld pip run has no fence against a restart. */
+  it('[REFUSAL] exhaustion driven by spawn refusals that leave a live sidecar on the port refuses with noProcess:false', async () => {
+    const spawnFn = vi.fn(async (opts: SpawnSidecarOpts) => {
+      opts.onSpawnRefused?.('could not identify the PID on :9000 to replace the stale sidecar');
+      return null;
+    });
+    const probeFn = vi.fn(async () => true); // our own unfit sidecar still answers
+    const { sup } = buildHeld({ spawnFn, probeFn, maxConsecutiveFailures: 1 });
+    await sup.start();
+    await vi.waitFor(() => expect(sup.exhaustedEvent()).toBe(true));
+    const fn = vi.fn(async () => {});
+    await expect(sup.withSidecarHeld(fn, { fenceIfDown: true })).rejects.toMatchObject({
+      name: 'SidecarHoldRefusedError',
+      noProcess: false,
+    });
+    expect(fn).not.toHaveBeenCalled();
+    expect(sup.exhaustedEvent()).toBe(true); // the refusal moved nothing
+    // ...and the claim made for the probe was released: a later hold is judged on its merits.
+    await expect(sup.withSidecarHeld(fn)).rejects.toThrow(/still running on its port/);
+  });
+
+  it('[FENCE] with nothing on the port a give-up state runs fn fenced: resetAndRespawn() cannot spawn, and the give-up state survives release', async () => {
+    const { sup, spawnFn, exit } = buildHeld({ maxConsecutiveFailures: 0 });
+    await sup.start();
+    exit(1);
+    expect(sup.exhaustedEvent()).toBe(true);
+    const spawnsBefore = spawnFn.mock.calls.length;
+    let during: { spawns: number; recycling: boolean } | null = null;
+    await sup.withSidecarHeld(async () => {
+      await sup.resetAndRespawn(); // POST /api/sidecar/restart's exhausted branch
+      during = { spawns: spawnFn.mock.calls.length, recycling: sup.recycling() };
+    }, { fenceIfDown: true });
+    expect(during).toEqual({ spawns: spawnsBefore, recycling: true });
+    expect(spawnFn).toHaveBeenCalledTimes(spawnsBefore); // nothing spawned, not even on release
+    expect(sup.exhaustedEvent()).toBe(true);
+    expect(sup.recycling()).toBe(true);
+    // The way back still works once the fence is down.
+    await sup.resetAndRespawn();
+    expect(spawnFn).toHaveBeenCalledTimes(spawnsBefore + 1);
+    expect(sup.exhaustedEvent()).toBe(false);
+  });
+
+  it('[FENCE] a code-43 trip is fenced the same way and stays tripped after release', async () => {
+    const { sup, spawnFn, exit } = buildHeld();
+    await sup.start();
+    for (let i = 0; i < 3; i += 1) {
+      exit(43);
+      if (i < 2) await vi.waitFor(() => expect(spawnFn).toHaveBeenCalledTimes(i + 2));
+    }
+    expect(sup.tripEvent()).not.toBeNull();
+    const spawns = spawnFn.mock.calls.length;
+    await sup.withSidecarHeld(async () => {
+      await sup.resetAndRespawn();
+      expect(spawnFn).toHaveBeenCalledTimes(spawns);
+    }, { fenceIfDown: true });
+    expect(spawnFn).toHaveBeenCalledTimes(spawns);
+    expect(sup.tripEvent()).not.toBeNull();
   });
 
   it('stop() during the hold wins: the hold releases but respawns nothing', async () => {
