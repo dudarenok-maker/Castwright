@@ -662,7 +662,7 @@ export function htmlBodyOnly(html: string): string {
     }
   }
   // Replace-until-stable: a single pass can leave a reconstructed script/style tag. Still one
-  // pass per nesting level of a reconstructed tag, so quadratic on a deeply nested one (#5735).
+  // pass per nesting level of a reconstructed tag, so quadratic on a deeply nested one (accepted as a known cost, #5735).
   let prev: string;
   do {
     prev = body;
