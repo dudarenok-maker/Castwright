@@ -84,13 +84,14 @@ export function endpoint404Hint(err: unknown): string {
 
 /* #5626 — which side of a FallbackAnalyzer served the request an error escaped from. A run can switch
    while another call is still in flight on the primary, so the user-facing label cannot be read off the
-   run's state: it comes from this tag. A WeakMap, so any thrown object can carry it. */
-const servedByMark = new WeakMap<object, 'primary' | 'fallback'>();
-export function markServedBy(err: unknown, side: 'primary' | 'fallback'): void {
+   run's state: it comes from this tag. A WeakMap, so any thrown object can carry it. A cloud escalation, which runs
+   on a bare analyzer outside any FallbackAnalyzer, is tagged 'escalation' by attributeChapterStage2, where the window's analyzer is chosen (#5703). */
+const servedByMark = new WeakMap<object, 'primary' | 'fallback' | 'escalation'>();
+export function markServedBy(err: unknown, side: 'primary' | 'fallback' | 'escalation'): void {
   if (typeof err === 'object' && err !== null) servedByMark.set(err, side);
 }
 /** `undefined` for an error the analyzer layer never tagged. */
-export function servedByOf(err: unknown): 'primary' | 'fallback' | undefined {
+export function servedByOf(err: unknown): 'primary' | 'fallback' | 'escalation' | undefined {
   return typeof err === 'object' && err !== null ? servedByMark.get(err) : undefined;
 }
 
