@@ -1,6 +1,5 @@
 # Castwright 1.17.0
 
-- **Stop now works from inside an installed release folder.** Running the stop command from a version folder of an installed Castwright used to say there was nothing to stop and leave the app running; it now stops it.
 **What's new in 1.17.0**
 
 - **A faster analysis mode for English books is there to try.** Switch it on in Advanced settings if you want to test it; nothing changes unless you do, and the usual mode stays the default.
@@ -32,6 +31,7 @@
 - **A book you delete in your file manager no longer leaves its exports in the list.** If you removed a book's folder yourself, or a sync tool did, and then added the same book again, the old exports showed up and could not be downloaded until you restarted Castwright. They now disappear the next time you open the exports list.
 - **More kinds of malformed book no longer make the import crawl.** A book file with a long run of broken markup in a chapter heading, in a decorative first letter's spacer, in a script, style or body tag, or a long stretch of spaces could stall the import for seconds; those now take a few milliseconds, and the text comes out exactly as before. One odd case is still slow: script or style tags rebuilt inside each other, over and over, can cost about a second on a very large chapter.
 - **A used-up daily Gemini quota now ends the analysis instead of leaving it waiting.** When the model's free daily limit ran out partway through a book, the chapters still waiting never failed and the analysis sat there for hours. They now fail at once with the reset time (Gemini's daily quota resets at midnight Pacific time), and you can re-run them after the quota resets or switch model.
+- **Stop now works from inside an installed release folder.** Running either stop command (`npm run stop` or `npm run stop:prod`) from a version folder of an installed Castwright used to say there was nothing to stop and leave the app running; it now stops it.
 
 **Upgrading**
 

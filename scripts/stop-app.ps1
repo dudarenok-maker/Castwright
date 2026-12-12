@@ -19,7 +19,11 @@ Import-Module (Join-Path $PSScriptRoot "lib\sidecar-sweep-port.psm1") -Force
 # resolve, not a filesystem lookup — see its own comment (#2632 N35): the
 # non-existent-path case is exactly the routine one this script must not
 # silently no-op on. start-app.ps1 uses the SAME helper so the two agree.
-$runDir = Resolve-RunDir -RepoRoot $repoRoot -AppRunDir $env:APP_RUN_DIR
+# #5772 -- a versioned install's app may have written its pid files to either
+# <install>\.run (launch.mjs) or <release>\.run (start:prod), so stop looks in
+# both (Resolve-StopRunDirs); start-app.ps1 keeps the single-dir Resolve-RunDir.
+$runDirs = @(Resolve-StopRunDirs -RepoRoot $repoRoot -AppRunDir $env:APP_RUN_DIR)
+$runDir = $runDirs[0]
 $serverEnvPath = Join-Path $repoRoot "server\.env"
 $envLocalPath = Join-Path $repoRoot ".env.local"
 
@@ -29,8 +33,9 @@ $names = @("frontend", "server", "tts")
 $killedAny = $false
 $failedAny = $false
 
+foreach ($dir in $runDirs) {
 foreach ($name in $names) {
-    $pidPath = Join-Path $runDir "$name.pid"
+    $pidPath = Join-Path $dir "$name.pid"
     if (-not (Test-Path $pidPath)) { continue }
     $raw = (Get-Content $pidPath -Raw -ErrorAction SilentlyContinue).Trim()
     $procId = 0
@@ -58,6 +63,7 @@ foreach ($name in $names) {
             $failedAny = $true
         }
     }
+}
 }
 
 # The TTS port is per-checkout since #2632 (LOCAL_TTS_PORT); Get-PortsToSweep
@@ -104,6 +110,10 @@ if ($vitePort) { $basePorts = @($vitePort) + $basePorts }
 # @(...) so an empty result stays an empty array: a bare `$ports = @()` return
 # unrolls to $null, which fails Get-StopSummaryMessage's Mandatory -Ports binding.
 $ports = @(Get-PortsToSweep -BasePorts $basePorts -RunDir $runDir -ServerEnvPath $serverEnvPath)
+# A versioned install has a second run dir; its sidecar owner note names a port too.
+foreach ($dir in $runDirs | Select-Object -Skip 1) {
+    $ports = @($ports + @(Get-PortsToSweep -BasePorts @() -RunDir $dir -ServerEnvPath $serverEnvPath) | Select-Object -Unique)
+}
 $sweepIncomplete = $false
 if ($ports) {
     $conns = Get-NetTCPConnection -LocalPort $ports -State Listen -ErrorAction SilentlyContinue
@@ -125,10 +135,12 @@ if ($ports) {
 # owner marker (server.owner.<port>.json) outlives it. Drop the markers of dead
 # processes now, via the same helper stop-app.mjs uses; one whose pid is alive
 # is never touched. Best-effort: a stop without node on PATH still stops.
-try {
-    $ownerLib = (New-Object System.Uri (Join-Path $PSScriptRoot "lib\server-owner.mjs")).AbsoluteUri
-    & node --input-type=module -e 'const [m, d] = process.argv.slice(1); (await import(m)).pruneDeadServerOwners(d)' $ownerLib $runDir 2>&1 | Out-Null
-} catch {}
+foreach ($dir in $runDirs) {
+    try {
+        $ownerLib = (New-Object System.Uri (Join-Path $PSScriptRoot "lib\server-owner.mjs")).AbsoluteUri
+        & node --input-type=module -e 'const [m, d] = process.argv.slice(1); (await import(m)).pruneDeadServerOwners(d)' $ownerLib $dir 2>&1 | Out-Null
+    } catch {}
+}
 
 # #2632 N53 — a denied sweep-kill, or zero ports resolved for this
 # checkout, must not both read as the same "[OK] nothing to stop" claim.

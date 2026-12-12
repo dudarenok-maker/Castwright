@@ -9,7 +9,7 @@
 // behind an invoked-directly check (mirrors start-app-prod.mjs), so
 // importing killTree() alone for testing is side-effect-free.
 
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -21,6 +21,7 @@ import {
 } from './lib/sidecar-sweep-port.mjs';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
 import { pidIsAlive } from './lib/pid-alive.mjs';
+import { pidStartTimeMs } from './lib/pid-start-time.mjs';
 import { pruneDeadServerOwners } from './lib/server-owner.mjs';
 import { waitForExit } from './restart-after-upgrade.mjs';
 
@@ -33,6 +34,10 @@ import { waitForExit } from './restart-after-upgrade.mjs';
 // that a genuinely stuck process still reports 'failed' promptly.
 const STOP_GRACE_MS = 5000;
 const STOP_POLL_INTERVAL_MS = 100;
+// #4054 — a process that wrote a pid file started BEFORE the write; one that
+// started more than this long after it is a different process wearing a reused
+// pid (stop-app.ps1's Test-PidFileOwnsProcess uses the same 5 s slack).
+const PID_REUSE_SLACK_MS = 5000;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '..');
@@ -197,6 +202,8 @@ export async function main({
   log = info,
   exit = process.exit,
   pruneOwners = pruneDeadServerOwners,
+  isAlive = pidIsAlive,
+  startTimeOf = pidStartTimeMs,
 } = {}) {
   let killedAny = false;
   let failedAny = false;
@@ -205,9 +212,24 @@ export async function main({
     const pidPath = resolve(dir, `${name}.pid`);
     if (!existsSync(pidPath)) continue;
     const raw = readFileSync(pidPath, 'utf8').trim();
+    let writtenMs = null;
+    try {
+      writtenMs = statSync(pidPath).mtimeMs;
+    } catch {}
     rmSync(pidPath, { force: true });
     const pid = Number.parseInt(raw, 10);
     if (!Number.isInteger(pid) || pid <= 0) continue;
+    // #4054 — judge identity BEFORE the kill: a pid file outlives its process
+    // after a crash or reboot and the OS reuses pids. A live process that
+    // started after the file was written is not the one that wrote it. An
+    // unknown start time (probe failed, process gone) keeps the old behaviour.
+    if (writtenMs !== null && isAlive(pid)) {
+      const startedMs = startTimeOf(pid);
+      if (startedMs !== null && startedMs > writtenMs + PID_REUSE_SLACK_MS) {
+        log(`[SKIP] ${name} pid=${pid} was started after its pid file was written (pid reused by another process); not killing it`);
+        continue;
+      }
+    }
     const outcome = await kill(pid);
     // #3264 — taskkill /F never runs the server's own marker release, so drop
     // its owner marker here, while the pid is freshly dead and cannot have been

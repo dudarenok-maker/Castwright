@@ -176,17 +176,71 @@ Describe 'Resolve-RunDir (#2632 N35)' {
     }
 }
 
+Describe 'Resolve-StopRunDirs (#5772)' {
+    BeforeEach {
+        $script:install = Join-Path ([System.IO.Path]::GetTempPath()) "stoprd-$([Guid]::NewGuid())"
+        $script:release = Join-Path $script:install "releases/v9.9.9"
+        New-Item -ItemType Directory -Path $script:release -Force | Out-Null
+    }
+    AfterEach {
+        if (Test-Path $script:install) {
+            Remove-Item $script:install -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'returns install .run then release .run in a versioned install (launch.mjs beside releases/)' {
+        Set-Content -LiteralPath (Join-Path $script:install "launch.mjs") -Value '// marker'
+
+        $dirs = @(Resolve-StopRunDirs -RepoRoot $script:release)
+
+        $dirs.Count | Should -Be 2
+        $dirs[0] | Should -Be (Join-Path $script:install ".run")
+        $dirs[1] | Should -Be (Join-Path $script:release ".run")
+    }
+
+    It 'returns only <RepoRoot>/.run when there is no install-root launch.mjs' {
+        $dirs = @(Resolve-StopRunDirs -RepoRoot $script:release)
+
+        $dirs.Count | Should -Be 1
+        $dirs[0] | Should -Be (Join-Path $script:release ".run")
+    }
+
+    It 'returns only <RepoRoot>/.run for a plain checkout' {
+        $dirs = @(Resolve-StopRunDirs -RepoRoot $script:install)
+
+        $dirs.Count | Should -Be 1
+        $dirs[0] | Should -Be (Join-Path $script:install ".run")
+    }
+
+    It 'lets APP_RUN_DIR win exclusively' {
+        Set-Content -LiteralPath (Join-Path $script:install "launch.mjs") -Value '// marker'
+        $explicit = Join-Path $script:install "elsewhere"
+
+        $dirs = @(Resolve-StopRunDirs -RepoRoot $script:release -AppRunDir $explicit)
+
+        $dirs.Count | Should -Be 1
+        $dirs[0] | Should -Be $explicit
+    }
+
+    It 'leaves Resolve-RunDir single-dir (start-app.ps1 writes through it)' {
+        Set-Content -LiteralPath (Join-Path $script:install "launch.mjs") -Value '// marker'
+
+        Resolve-RunDir -RepoRoot $script:release | Should -Be (Join-Path $script:release ".run")
+    }
+}
+
 Describe 'start-app.ps1 / stop-app.ps1 agree on $runDir (#2632 N35)' {
     # The regression this finding names: start-app.ps1 was never migrated
     # off a hardcoded <repoRoot>\.run, so with APP_RUN_DIR set the launcher
     # wrote PIDs to one directory and the stopper looked in another. Both
     # must resolve $runDir via the SAME shared helper.
-    It 'both scripts assign $runDir from Resolve-RunDir' {
+    It 'start assigns $runDir from Resolve-RunDir; stop from Resolve-StopRunDirs (#5772: both dirs of a versioned install)' {
         $startSource = Get-Content (Join-Path $PSScriptRoot "..\start-app.ps1") -Raw
         $stopSource  = Get-Content (Join-Path $PSScriptRoot "..\stop-app.ps1") -Raw
 
         $startSource | Should -Match '\$runDir\s*=\s*Resolve-RunDir\b'
-        $stopSource  | Should -Match '\$runDir\s*=\s*Resolve-RunDir\b'
+        $stopSource  | Should -Match '\$runDirs\s*=\s*@\(Resolve-StopRunDirs\b'
+        $stopSource  | Should -Not -Match '\$runDir\s*=\s*Resolve-RunDir\b'
         $startSource | Should -Not -Match '\$runDir\s*=\s*Join-Path \$repoRoot "\.run"'
     }
 }
