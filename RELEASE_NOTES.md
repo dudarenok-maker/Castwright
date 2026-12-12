@@ -18,6 +18,7 @@
 - **If a voice check keeps your graphics card busy after a chapter finishes, the log now says why.** With the speaker check on, Castwright records a few short lines in a voice whose own lines in your book are too few, or too unlike each other, to judge by, so it has something to compare against. It always did; the log just never said so.
 - **Deleting a voice from your library no longer stops with a retry message over a book with no characters, just because a book was renamed at the same moment.**
 - **A malformed book no longer stalls the import.** A book file with a long run of broken, unclosed tags in its text could make the import crawl for seconds while it marked emphasis and stripped tags; that now takes a few milliseconds, and the text comes out exactly as before.
+- **More kinds of malformed book no longer make the import crawl.** A book file with a long run of broken markup in a chapter heading, in a decorative first letter's spacer, in a script or style block, or a long stretch of spaces could stall the import for seconds; those now take a few milliseconds, and the text comes out exactly as before.
 
 **Upgrading**
 
