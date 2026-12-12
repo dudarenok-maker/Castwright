@@ -223,6 +223,8 @@ export async function captureChapterStages(opts: {
     stageCall: opts.stageCall,
     escalationAnalyzer: opts.escalationAnalyzer ?? null,
     capacity: opts.capacity,
+    /* #2366 — the eval measures the full-text path, whatever the knob says. */
+    outputShapeOverride: 'full',
     ...(opts.structureOptions ? { structureOptions: opts.structureOptions } : {}),
     ...(opts.structureBudget ? { structureBudget: opts.structureBudget } : {}),
     onCoverageRetry: () => { chunks.coverageRetries += 1; },

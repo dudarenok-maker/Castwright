@@ -1,0 +1,914 @@
+data: {"type":"resume_from","resumeFromCompletedChapterIds":[]}
+
+data: {"type":"progress","chapterId":3,"characterId":null,"progress":0.01,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.005,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0,"currentLine":0,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.0029154518950437317,"currentLine":1,"totalLines":343,"completedSentenceIds":[14],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.0058309037900874635,"currentLine":2,"totalLines":343,"completedSentenceIds":[102],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.008746355685131196,"currentLine":3,"totalLines":343,"completedSentenceIds":[126],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.011661807580174927,"currentLine":4,"totalLines":343,"completedSentenceIds":[13],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.014577259475218658,"currentLine":5,"totalLines":343,"completedSentenceIds":[213],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.01749271137026239,"currentLine":6,"totalLines":343,"completedSentenceIds":[2],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.02040816326530612,"currentLine":7,"totalLines":343,"completedSentenceIds":[339],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.023323615160349854,"currentLine":8,"totalLines":343,"completedSentenceIds":[272],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.026239067055393587,"currentLine":9,"totalLines":343,"completedSentenceIds":[284],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.029154518950437316,"currentLine":10,"totalLines":343,"completedSentenceIds":[337],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.03206997084548105,"currentLine":11,"totalLines":343,"completedSentenceIds":[5],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.03498542274052478,"currentLine":12,"totalLines":343,"completedSentenceIds":[110],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.037900874635568516,"currentLine":13,"totalLines":343,"completedSentenceIds":[15],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.04081632653061224,"currentLine":14,"totalLines":343,"completedSentenceIds":[10],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.043731778425655975,"currentLine":15,"totalLines":343,"completedSentenceIds":[304],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.04664723032069971,"currentLine":16,"totalLines":343,"completedSentenceIds":[244],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.04956268221574344,"currentLine":17,"totalLines":343,"completedSentenceIds":[48],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.052478134110787174,"currentLine":18,"totalLines":343,"completedSentenceIds":[341],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.05539358600583091,"currentLine":19,"totalLines":343,"completedSentenceIds":[117],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.05539358600583091,"currentLine":19,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.05539358600583091,"currentLine":19,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.05539358600583091,"currentLine":19,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.05539358600583091,"currentLine":19,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.05539358600583091,"currentLine":19,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.05539358600583091,"currentLine":19,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.05830903790087463,"currentLine":20,"totalLines":343,"completedSentenceIds":[17],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.061224489795918366,"currentLine":21,"totalLines":343,"completedSentenceIds":[127],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.0641399416909621,"currentLine":22,"totalLines":343,"completedSentenceIds":[205],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.06705539358600583,"currentLine":23,"totalLines":343,"completedSentenceIds":[206],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.06997084548104957,"currentLine":24,"totalLines":343,"completedSentenceIds":[29],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.0728862973760933,"currentLine":25,"totalLines":343,"completedSentenceIds":[118],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.07580174927113703,"currentLine":26,"totalLines":343,"completedSentenceIds":[176],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.07871720116618076,"currentLine":27,"totalLines":343,"completedSentenceIds":[178],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.08163265306122448,"currentLine":28,"totalLines":343,"completedSentenceIds":[295],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.08454810495626822,"currentLine":29,"totalLines":343,"completedSentenceIds":[307],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.08746355685131195,"currentLine":30,"totalLines":343,"completedSentenceIds":[81],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.09037900874635568,"currentLine":31,"totalLines":343,"completedSentenceIds":[87],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.09329446064139942,"currentLine":32,"totalLines":343,"completedSentenceIds":[88],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"valkyrie-cain","progress":0.09620991253644315,"currentLine":33,"totalLines":343,"completedSentenceIds":[323],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.09912536443148688,"currentLine":34,"totalLines":343,"completedSentenceIds":[21],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.10204081632653061,"currentLine":35,"totalLines":343,"completedSentenceIds":[59],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.10495626822157435,"currentLine":36,"totalLines":343,"completedSentenceIds":[85],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.10787172011661808,"currentLine":37,"totalLines":343,"completedSentenceIds":[104],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.11078717201166181,"currentLine":38,"totalLines":343,"completedSentenceIds":[200],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.11370262390670553,"currentLine":39,"totalLines":343,"completedSentenceIds":[258],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.11661807580174927,"currentLine":40,"totalLines":343,"completedSentenceIds":[293],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.119533527696793,"currentLine":41,"totalLines":343,"completedSentenceIds":[51],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.12244897959183673,"currentLine":42,"totalLines":343,"completedSentenceIds":[111],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.12536443148688048,"currentLine":43,"totalLines":343,"completedSentenceIds":[146],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.1282798833819242,"currentLine":44,"totalLines":343,"completedSentenceIds":[155],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.13119533527696792,"currentLine":45,"totalLines":343,"completedSentenceIds":[165],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.13411078717201166,"currentLine":46,"totalLines":343,"completedSentenceIds":[172],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.13702623906705538,"currentLine":47,"totalLines":343,"completedSentenceIds":[235],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.13994169096209913,"currentLine":48,"totalLines":343,"completedSentenceIds":[237],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.14285714285714285,"currentLine":49,"totalLines":343,"completedSentenceIds":[252],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.1457725947521866,"currentLine":50,"totalLines":343,"completedSentenceIds":[335],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.14868804664723032,"currentLine":51,"totalLines":343,"completedSentenceIds":[62],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.14868804664723032,"currentLine":51,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.14868804664723032,"currentLine":51,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.14868804664723032,"currentLine":51,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.14868804664723032,"currentLine":51,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.14868804664723032,"currentLine":51,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.14868804664723032,"currentLine":51,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.15160349854227406,"currentLine":52,"totalLines":343,"completedSentenceIds":[24],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.15451895043731778,"currentLine":53,"totalLines":343,"completedSentenceIds":[84],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.15743440233236153,"currentLine":54,"totalLines":343,"completedSentenceIds":[96],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.16034985422740525,"currentLine":55,"totalLines":343,"completedSentenceIds":[120],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.16326530612244897,"currentLine":56,"totalLines":343,"completedSentenceIds":[129],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.1661807580174927,"currentLine":57,"totalLines":343,"completedSentenceIds":[131],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.16909620991253643,"currentLine":58,"totalLines":343,"completedSentenceIds":[199],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.17201166180758018,"currentLine":59,"totalLines":343,"completedSentenceIds":[201],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.1749271137026239,"currentLine":60,"totalLines":343,"completedSentenceIds":[283],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.17784256559766765,"currentLine":61,"totalLines":343,"completedSentenceIds":[125],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.18075801749271136,"currentLine":62,"totalLines":343,"completedSentenceIds":[204],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.1836734693877551,"currentLine":63,"totalLines":343,"completedSentenceIds":[43],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.18658892128279883,"currentLine":64,"totalLines":343,"completedSentenceIds":[73],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.18950437317784258,"currentLine":65,"totalLines":343,"completedSentenceIds":[121],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.1924198250728863,"currentLine":66,"totalLines":343,"completedSentenceIds":[210],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.19533527696793002,"currentLine":67,"totalLines":343,"completedSentenceIds":[221],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.19825072886297376,"currentLine":68,"totalLines":343,"completedSentenceIds":[290],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.20116618075801748,"currentLine":69,"totalLines":343,"completedSentenceIds":[333],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.20408163265306123,"currentLine":70,"totalLines":343,"completedSentenceIds":[26],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.20699708454810495,"currentLine":71,"totalLines":343,"completedSentenceIds":[103],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.2099125364431487,"currentLine":72,"totalLines":343,"completedSentenceIds":[233],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.21282798833819241,"currentLine":73,"totalLines":343,"completedSentenceIds":[256],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.21574344023323616,"currentLine":74,"totalLines":343,"completedSentenceIds":[321],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.21865889212827988,"currentLine":75,"totalLines":343,"completedSentenceIds":[20],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.22157434402332363,"currentLine":76,"totalLines":343,"completedSentenceIds":[119],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.22448979591836735,"currentLine":77,"totalLines":343,"completedSentenceIds":[223],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.22740524781341107,"currentLine":78,"totalLines":343,"completedSentenceIds":[262],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.2303206997084548,"currentLine":79,"totalLines":343,"completedSentenceIds":[301],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.23323615160349853,"currentLine":80,"totalLines":343,"completedSentenceIds":[245],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.23615160349854228,"currentLine":81,"totalLines":343,"completedSentenceIds":[255],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.239067055393586,"currentLine":82,"totalLines":343,"completedSentenceIds":[297],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.24198250728862974,"currentLine":83,"totalLines":343,"completedSentenceIds":[313],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.24198250728862974,"currentLine":83,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.24198250728862974,"currentLine":83,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.24198250728862974,"currentLine":83,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.24198250728862974,"currentLine":83,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.24198250728862974,"currentLine":83,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.24198250728862974,"currentLine":83,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.24198250728862974,"currentLine":83,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.24198250728862974,"currentLine":83,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.24489795918367346,"currentLine":84,"totalLines":343,"completedSentenceIds":[31],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.2478134110787172,"currentLine":85,"totalLines":343,"completedSentenceIds":[66],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.25072886297376096,"currentLine":86,"totalLines":343,"completedSentenceIds":[139],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.2536443148688047,"currentLine":87,"totalLines":343,"completedSentenceIds":[208],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.2565597667638484,"currentLine":88,"totalLines":343,"completedSentenceIds":[228],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.2594752186588921,"currentLine":89,"totalLines":343,"completedSentenceIds":[241],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.26239067055393583,"currentLine":90,"totalLines":343,"completedSentenceIds":[302],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.2653061224489796,"currentLine":91,"totalLines":343,"completedSentenceIds":[303],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.26822157434402333,"currentLine":92,"totalLines":343,"completedSentenceIds":[308],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.27113702623906705,"currentLine":93,"totalLines":343,"completedSentenceIds":[324],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.27405247813411077,"currentLine":94,"totalLines":343,"completedSentenceIds":[329],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.27696793002915454,"currentLine":95,"totalLines":343,"completedSentenceIds":[35],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.27988338192419826,"currentLine":96,"totalLines":343,"completedSentenceIds":[98],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"valkyrie-cain","progress":0.282798833819242,"currentLine":97,"totalLines":343,"completedSentenceIds":[226],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.2857142857142857,"currentLine":98,"totalLines":343,"completedSentenceIds":[227],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.2886297376093295,"currentLine":99,"totalLines":343,"completedSentenceIds":[232],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.2915451895043732,"currentLine":100,"totalLines":343,"completedSentenceIds":[270],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.2944606413994169,"currentLine":101,"totalLines":343,"completedSentenceIds":[276],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.29737609329446063,"currentLine":102,"totalLines":343,"completedSentenceIds":[292],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.30029154518950435,"currentLine":103,"totalLines":343,"completedSentenceIds":[328],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.3032069970845481,"currentLine":104,"totalLines":343,"completedSentenceIds":[4],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.30612244897959184,"currentLine":105,"totalLines":343,"completedSentenceIds":[180],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.30903790087463556,"currentLine":106,"totalLines":343,"completedSentenceIds":[184],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.3119533527696793,"currentLine":107,"totalLines":343,"completedSentenceIds":[242],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.31486880466472306,"currentLine":108,"totalLines":343,"completedSentenceIds":[16],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.3177842565597668,"currentLine":109,"totalLines":343,"completedSentenceIds":[28],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.3206997084548105,"currentLine":110,"totalLines":343,"completedSentenceIds":[70],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.3236151603498542,"currentLine":111,"totalLines":343,"completedSentenceIds":[101],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"valkyrie-cain","progress":0.32653061224489793,"currentLine":112,"totalLines":343,"completedSentenceIds":[186],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.3294460641399417,"currentLine":113,"totalLines":343,"completedSentenceIds":[277],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.3323615160349854,"currentLine":114,"totalLines":343,"completedSentenceIds":[32],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.33527696793002915,"currentLine":115,"totalLines":343,"completedSentenceIds":[159],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.33527696793002915,"currentLine":115,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.33527696793002915,"currentLine":115,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.33527696793002915,"currentLine":115,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.33527696793002915,"currentLine":115,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.33527696793002915,"currentLine":115,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.33527696793002915,"currentLine":115,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.33527696793002915,"currentLine":115,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.33527696793002915,"currentLine":115,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.33527696793002915,"currentLine":115,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.33527696793002915,"currentLine":115,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.33819241982507287,"currentLine":116,"totalLines":343,"completedSentenceIds":[45],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.34110787172011664,"currentLine":117,"totalLines":343,"completedSentenceIds":[124],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.34402332361516036,"currentLine":118,"totalLines":343,"completedSentenceIds":[145],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.3469387755102041,"currentLine":119,"totalLines":343,"completedSentenceIds":[187],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.3498542274052478,"currentLine":120,"totalLines":343,"completedSentenceIds":[249],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.35276967930029157,"currentLine":121,"totalLines":343,"completedSentenceIds":[158],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.3556851311953353,"currentLine":122,"totalLines":343,"completedSentenceIds":[305],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.358600583090379,"currentLine":123,"totalLines":343,"completedSentenceIds":[55],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.36151603498542273,"currentLine":124,"totalLines":343,"completedSentenceIds":[137],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.36443148688046645,"currentLine":125,"totalLines":343,"completedSentenceIds":[190],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.3673469387755102,"currentLine":126,"totalLines":343,"completedSentenceIds":[259],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.37026239067055394,"currentLine":127,"totalLines":343,"completedSentenceIds":[56],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.37317784256559766,"currentLine":128,"totalLines":343,"completedSentenceIds":[153],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.3760932944606414,"currentLine":129,"totalLines":343,"completedSentenceIds":[34],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.37900874635568516,"currentLine":130,"totalLines":343,"completedSentenceIds":[76],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"valkyrie-cain","progress":0.3819241982507289,"currentLine":131,"totalLines":343,"completedSentenceIds":[183],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.3848396501457726,"currentLine":132,"totalLines":343,"completedSentenceIds":[254],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.3877551020408163,"currentLine":133,"totalLines":343,"completedSentenceIds":[185],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.39067055393586003,"currentLine":134,"totalLines":343,"completedSentenceIds":[214],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"valkyrie-cain","progress":0.3935860058309038,"currentLine":135,"totalLines":343,"completedSentenceIds":[332],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.3965014577259475,"currentLine":136,"totalLines":343,"completedSentenceIds":[170],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.39941690962099125,"currentLine":137,"totalLines":343,"completedSentenceIds":[19],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.40233236151603496,"currentLine":138,"totalLines":343,"completedSentenceIds":[253],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.40524781341107874,"currentLine":139,"totalLines":343,"completedSentenceIds":[260],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.40816326530612246,"currentLine":140,"totalLines":343,"completedSentenceIds":[202],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.4110787172011662,"currentLine":141,"totalLines":343,"completedSentenceIds":[220],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.4139941690962099,"currentLine":142,"totalLines":343,"completedSentenceIds":[336],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.41690962099125367,"currentLine":143,"totalLines":343,"completedSentenceIds":[91],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.4198250728862974,"currentLine":144,"totalLines":343,"completedSentenceIds":[168],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.4227405247813411,"currentLine":145,"totalLines":343,"completedSentenceIds":[65],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.42565597667638483,"currentLine":146,"totalLines":343,"completedSentenceIds":[188],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.42857142857142855,"currentLine":147,"totalLines":343,"completedSentenceIds":[286],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.42857142857142855,"currentLine":147,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.42857142857142855,"currentLine":147,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.42857142857142855,"currentLine":147,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.42857142857142855,"currentLine":147,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.42857142857142855,"currentLine":147,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.42857142857142855,"currentLine":147,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.42857142857142855,"currentLine":147,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.42857142857142855,"currentLine":147,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.42857142857142855,"currentLine":147,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.42857142857142855,"currentLine":147,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.42857142857142855,"currentLine":147,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.4314868804664723,"currentLine":148,"totalLines":343,"completedSentenceIds":[61],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.43440233236151604,"currentLine":149,"totalLines":343,"completedSentenceIds":[1],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.43731778425655976,"currentLine":150,"totalLines":343,"completedSentenceIds":[322],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.4402332361516035,"currentLine":151,"totalLines":343,"completedSentenceIds":[281],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.44314868804664725,"currentLine":152,"totalLines":343,"completedSentenceIds":[114],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.44314868804664725,"currentLine":152,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.44314868804664725,"currentLine":152,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.44314868804664725,"currentLine":152,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.44314868804664725,"currentLine":152,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.44314868804664725,"currentLine":152,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.44314868804664725,"currentLine":152,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.44314868804664725,"currentLine":152,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.446064139941691,"currentLine":153,"totalLines":343,"completedSentenceIds":[93],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.4489795918367347,"currentLine":154,"totalLines":343,"completedSentenceIds":[115],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.4518950437317784,"currentLine":155,"totalLines":343,"completedSentenceIds":[193],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.45481049562682213,"currentLine":156,"totalLines":343,"completedSentenceIds":[197],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.4577259475218659,"currentLine":157,"totalLines":343,"completedSentenceIds":[211],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.4606413994169096,"currentLine":158,"totalLines":343,"completedSentenceIds":[219],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.46355685131195334,"currentLine":159,"totalLines":343,"completedSentenceIds":[265],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.46647230320699706,"currentLine":160,"totalLines":343,"completedSentenceIds":[320],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.46938775510204084,"currentLine":161,"totalLines":343,"completedSentenceIds":[64],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.47230320699708456,"currentLine":162,"totalLines":343,"completedSentenceIds":[69],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.4752186588921283,"currentLine":163,"totalLines":343,"completedSentenceIds":[80],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.478134110787172,"currentLine":164,"totalLines":343,"completedSentenceIds":[90],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.48104956268221577,"currentLine":165,"totalLines":343,"completedSentenceIds":[116],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.4839650145772595,"currentLine":166,"totalLines":343,"completedSentenceIds":[136],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.4868804664723032,"currentLine":167,"totalLines":343,"completedSentenceIds":[166],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.4897959183673469,"currentLine":168,"totalLines":343,"completedSentenceIds":[167],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.49271137026239065,"currentLine":169,"totalLines":343,"completedSentenceIds":[234],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.4956268221574344,"currentLine":170,"totalLines":343,"completedSentenceIds":[273],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.49854227405247814,"currentLine":171,"totalLines":343,"completedSentenceIds":[285],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5014577259475219,"currentLine":172,"totalLines":343,"completedSentenceIds":[327],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5043731778425656,"currentLine":173,"totalLines":343,"completedSentenceIds":[340],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5072886297376094,"currentLine":174,"totalLines":343,"completedSentenceIds":[12],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5102040816326531,"currentLine":175,"totalLines":343,"completedSentenceIds":[47],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.5131195335276968,"currentLine":176,"totalLines":343,"completedSentenceIds":[58],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5160349854227405,"currentLine":177,"totalLines":343,"completedSentenceIds":[77],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5189504373177842,"currentLine":178,"totalLines":343,"completedSentenceIds":[99],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.521865889212828,"currentLine":179,"totalLines":343,"completedSentenceIds":[107],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.5247813411078717,"currentLine":180,"totalLines":343,"completedSentenceIds":[123],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5276967930029155,"currentLine":181,"totalLines":343,"completedSentenceIds":[149],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.5306122448979592,"currentLine":182,"totalLines":343,"completedSentenceIds":[154],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5335276967930029,"currentLine":183,"totalLines":343,"completedSentenceIds":[222],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5364431486880467,"currentLine":184,"totalLines":343,"completedSentenceIds":[261],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5364431486880467,"currentLine":184,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5364431486880467,"currentLine":184,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5364431486880467,"currentLine":184,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5364431486880467,"currentLine":184,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5364431486880467,"currentLine":184,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5364431486880467,"currentLine":184,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5364431486880467,"currentLine":184,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5393586005830904,"currentLine":185,"totalLines":343,"completedSentenceIds":[203],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.5422740524781341,"currentLine":186,"totalLines":343,"completedSentenceIds":[79],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.5451895043731778,"currentLine":187,"totalLines":343,"completedSentenceIds":[141],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.5481049562682215,"currentLine":188,"totalLines":343,"completedSentenceIds":[275],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.5510204081632653,"currentLine":189,"totalLines":343,"completedSentenceIds":[280],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5539358600583091,"currentLine":190,"totalLines":343,"completedSentenceIds":[6],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.5568513119533528,"currentLine":191,"totalLines":343,"completedSentenceIds":[174],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5597667638483965,"currentLine":192,"totalLines":343,"completedSentenceIds":[291],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"valkyrie-cain","progress":0.5626822157434402,"currentLine":193,"totalLines":343,"completedSentenceIds":[312],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.565597667638484,"currentLine":194,"totalLines":343,"completedSentenceIds":[326],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.5685131195335277,"currentLine":195,"totalLines":343,"completedSentenceIds":[52],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.5714285714285714,"currentLine":196,"totalLines":343,"completedSentenceIds":[160],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.5743440233236151,"currentLine":197,"totalLines":343,"completedSentenceIds":[171],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.577259475218659,"currentLine":198,"totalLines":343,"completedSentenceIds":[189],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.5801749271137027,"currentLine":199,"totalLines":343,"completedSentenceIds":[229],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.5830903790087464,"currentLine":200,"totalLines":343,"completedSentenceIds":[230],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.5860058309037901,"currentLine":201,"totalLines":343,"completedSentenceIds":[250],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.5889212827988338,"currentLine":202,"totalLines":343,"completedSentenceIds":[325],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.5918367346938775,"currentLine":203,"totalLines":343,"completedSentenceIds":[18],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.5947521865889213,"currentLine":204,"totalLines":343,"completedSentenceIds":[30],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.597667638483965,"currentLine":205,"totalLines":343,"completedSentenceIds":[37],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6005830903790087,"currentLine":206,"totalLines":343,"completedSentenceIds":[44],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.6034985422740525,"currentLine":207,"totalLines":343,"completedSentenceIds":[50],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.6064139941690962,"currentLine":208,"totalLines":343,"completedSentenceIds":[57],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.60932944606414,"currentLine":209,"totalLines":343,"completedSentenceIds":[151],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"valkyrie-cain","progress":0.6122448979591837,"currentLine":210,"totalLines":343,"completedSentenceIds":[196],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6151603498542274,"currentLine":211,"totalLines":343,"completedSentenceIds":[212],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.6180758017492711,"currentLine":212,"totalLines":343,"completedSentenceIds":[288],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.6209912536443148,"currentLine":213,"totalLines":343,"completedSentenceIds":[218],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6239067055393586,"currentLine":214,"totalLines":343,"completedSentenceIds":[109],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.6268221574344023,"currentLine":215,"totalLines":343,"completedSentenceIds":[182],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.6297376093294461,"currentLine":216,"totalLines":343,"completedSentenceIds":[267],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6297376093294461,"currentLine":216,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6297376093294461,"currentLine":216,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6297376093294461,"currentLine":216,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6297376093294461,"currentLine":216,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6297376093294461,"currentLine":216,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6297376093294461,"currentLine":216,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6297376093294461,"currentLine":216,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6326530612244898,"currentLine":217,"totalLines":343,"completedSentenceIds":[251],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6355685131195336,"currentLine":218,"totalLines":343,"completedSentenceIds":[257],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6384839650145773,"currentLine":219,"totalLines":343,"completedSentenceIds":[266],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.641399416909621,"currentLine":220,"totalLines":343,"completedSentenceIds":[268],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.6443148688046647,"currentLine":221,"totalLines":343,"completedSentenceIds":[39],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6472303206997084,"currentLine":222,"totalLines":343,"completedSentenceIds":[41],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.6501457725947521,"currentLine":223,"totalLines":343,"completedSentenceIds":[67],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.6530612244897959,"currentLine":224,"totalLines":343,"completedSentenceIds":[106],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6559766763848397,"currentLine":225,"totalLines":343,"completedSentenceIds":[113],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.6588921282798834,"currentLine":226,"totalLines":343,"completedSentenceIds":[134],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6618075801749271,"currentLine":227,"totalLines":343,"completedSentenceIds":[263],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.6647230320699709,"currentLine":228,"totalLines":343,"completedSentenceIds":[338],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6676384839650146,"currentLine":229,"totalLines":343,"completedSentenceIds":[82],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.6705539358600583,"currentLine":230,"totalLines":343,"completedSentenceIds":[135],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.673469387755102,"currentLine":231,"totalLines":343,"completedSentenceIds":[162],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.6763848396501457,"currentLine":232,"totalLines":343,"completedSentenceIds":[247],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6793002915451894,"currentLine":233,"totalLines":343,"completedSentenceIds":[294],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.6822157434402333,"currentLine":234,"totalLines":343,"completedSentenceIds":[298],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.685131195335277,"currentLine":235,"totalLines":343,"completedSentenceIds":[42],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.6880466472303207,"currentLine":236,"totalLines":343,"completedSentenceIds":[156],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.6909620991253644,"currentLine":237,"totalLines":343,"completedSentenceIds":[157],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.6938775510204082,"currentLine":238,"totalLines":343,"completedSentenceIds":[169],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.6967930029154519,"currentLine":239,"totalLines":343,"completedSentenceIds":[238],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.6997084548104956,"currentLine":240,"totalLines":343,"completedSentenceIds":[330],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7026239067055393,"currentLine":241,"totalLines":343,"completedSentenceIds":[63],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7055393586005831,"currentLine":242,"totalLines":343,"completedSentenceIds":[140],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7084548104956269,"currentLine":243,"totalLines":343,"completedSentenceIds":[181],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.7113702623906706,"currentLine":244,"totalLines":343,"completedSentenceIds":[240],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7142857142857143,"currentLine":245,"totalLines":343,"completedSentenceIds":[279],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.717201166180758,"currentLine":246,"totalLines":343,"completedSentenceIds":[112],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7201166180758017,"currentLine":247,"totalLines":343,"completedSentenceIds":[173],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.7230320699708455,"currentLine":248,"totalLines":343,"completedSentenceIds":[175],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7230320699708455,"currentLine":248,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7230320699708455,"currentLine":248,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7230320699708455,"currentLine":248,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7230320699708455,"currentLine":248,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7230320699708455,"currentLine":248,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7230320699708455,"currentLine":248,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7230320699708455,"currentLine":248,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7259475218658892,"currentLine":249,"totalLines":343,"completedSentenceIds":[271],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7288629737609329,"currentLine":250,"totalLines":343,"completedSentenceIds":[282],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7317784256559767,"currentLine":251,"totalLines":343,"completedSentenceIds":[289],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7346938775510204,"currentLine":252,"totalLines":343,"completedSentenceIds":[7],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7376093294460642,"currentLine":253,"totalLines":343,"completedSentenceIds":[209],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7405247813411079,"currentLine":254,"totalLines":343,"completedSentenceIds":[300],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7434402332361516,"currentLine":255,"totalLines":343,"completedSentenceIds":[331],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7463556851311953,"currentLine":256,"totalLines":343,"completedSentenceIds":[97],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.749271137026239,"currentLine":257,"totalLines":343,"completedSentenceIds":[130],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7521865889212828,"currentLine":258,"totalLines":343,"completedSentenceIds":[150],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.7551020408163265,"currentLine":259,"totalLines":343,"completedSentenceIds":[246],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7580174927113703,"currentLine":260,"totalLines":343,"completedSentenceIds":[316],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.760932944606414,"currentLine":261,"totalLines":343,"completedSentenceIds":[68],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7638483965014577,"currentLine":262,"totalLines":343,"completedSentenceIds":[142],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.7667638483965015,"currentLine":263,"totalLines":343,"completedSentenceIds":[248],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7696793002915452,"currentLine":264,"totalLines":343,"completedSentenceIds":[269],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7725947521865889,"currentLine":265,"totalLines":343,"completedSentenceIds":[231],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.7755102040816326,"currentLine":266,"totalLines":343,"completedSentenceIds":[138],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.7784256559766763,"currentLine":267,"totalLines":343,"completedSentenceIds":[177],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7813411078717201,"currentLine":268,"totalLines":343,"completedSentenceIds":[236],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.7842565597667639,"currentLine":269,"totalLines":343,"completedSentenceIds":[239],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7871720116618076,"currentLine":270,"totalLines":343,"completedSentenceIds":[342],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.7900874635568513,"currentLine":271,"totalLines":343,"completedSentenceIds":[9],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.793002915451895,"currentLine":272,"totalLines":343,"completedSentenceIds":[92],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.7959183673469388,"currentLine":273,"totalLines":343,"completedSentenceIds":[128],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.7988338192419825,"currentLine":274,"totalLines":343,"completedSentenceIds":[274],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.8017492711370262,"currentLine":275,"totalLines":343,"completedSentenceIds":[89],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.8046647230320699,"currentLine":276,"totalLines":343,"completedSentenceIds":[148],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8075801749271136,"currentLine":277,"totalLines":343,"completedSentenceIds":[53],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.8104956268221575,"currentLine":278,"totalLines":343,"completedSentenceIds":[105],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8134110787172012,"currentLine":279,"totalLines":343,"completedSentenceIds":[319],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.8163265306122449,"currentLine":280,"totalLines":343,"completedSentenceIds":[38],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8163265306122449,"currentLine":280,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8163265306122449,"currentLine":280,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8163265306122449,"currentLine":280,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8163265306122449,"currentLine":280,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8163265306122449,"currentLine":280,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8163265306122449,"currentLine":280,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8163265306122449,"currentLine":280,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8163265306122449,"currentLine":280,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8163265306122449,"currentLine":280,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8163265306122449,"currentLine":280,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8163265306122449,"currentLine":280,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8192419825072886,"currentLine":281,"totalLines":343,"completedSentenceIds":[299],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.8221574344023324,"currentLine":282,"totalLines":343,"completedSentenceIds":[147],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8250728862973761,"currentLine":283,"totalLines":343,"completedSentenceIds":[287],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8279883381924198,"currentLine":284,"totalLines":343,"completedSentenceIds":[309],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8309037900874635,"currentLine":285,"totalLines":343,"completedSentenceIds":[318],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.8338192419825073,"currentLine":286,"totalLines":343,"completedSentenceIds":[163],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.8367346938775511,"currentLine":287,"totalLines":343,"completedSentenceIds":[306],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.8396501457725948,"currentLine":288,"totalLines":343,"completedSentenceIds":[164],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8425655976676385,"currentLine":289,"totalLines":343,"completedSentenceIds":[311],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8454810495626822,"currentLine":290,"totalLines":343,"completedSentenceIds":[11],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.8483965014577259,"currentLine":291,"totalLines":343,"completedSentenceIds":[225],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8513119533527697,"currentLine":292,"totalLines":343,"completedSentenceIds":[310],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8542274052478134,"currentLine":293,"totalLines":343,"completedSentenceIds":[94],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.8571428571428571,"currentLine":294,"totalLines":343,"completedSentenceIds":[144],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.8600583090379009,"currentLine":295,"totalLines":343,"completedSentenceIds":[71],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.8629737609329446,"currentLine":296,"totalLines":343,"completedSentenceIds":[100],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.8658892128279884,"currentLine":297,"totalLines":343,"completedSentenceIds":[278],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.8688046647230321,"currentLine":298,"totalLines":343,"completedSentenceIds":[108],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.8717201166180758,"currentLine":299,"totalLines":343,"completedSentenceIds":[192],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8746355685131195,"currentLine":300,"totalLines":343,"completedSentenceIds":[8],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.8775510204081632,"currentLine":301,"totalLines":343,"completedSentenceIds":[46],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.880466472303207,"currentLine":302,"totalLines":343,"completedSentenceIds":[152],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.8833819241982507,"currentLine":303,"totalLines":343,"completedSentenceIds":[72],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.8862973760932945,"currentLine":304,"totalLines":343,"completedSentenceIds":[207],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8892128279883382,"currentLine":305,"totalLines":343,"completedSentenceIds":[23],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.892128279883382,"currentLine":306,"totalLines":343,"completedSentenceIds":[60],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.8950437317784257,"currentLine":307,"totalLines":343,"completedSentenceIds":[27],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.8979591836734694,"currentLine":308,"totalLines":343,"completedSentenceIds":[161],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9008746355685131,"currentLine":309,"totalLines":343,"completedSentenceIds":[216],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.9037900874635568,"currentLine":310,"totalLines":343,"completedSentenceIds":[86],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.9067055393586005,"currentLine":311,"totalLines":343,"completedSentenceIds":[224],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9067055393586005,"currentLine":311,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9067055393586005,"currentLine":311,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9067055393586005,"currentLine":311,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9067055393586005,"currentLine":311,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9067055393586005,"currentLine":311,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9067055393586005,"currentLine":311,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9067055393586005,"currentLine":311,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9067055393586005,"currentLine":311,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9067055393586005,"currentLine":311,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9096209912536443,"currentLine":312,"totalLines":343,"completedSentenceIds":[315],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.9125364431486881,"currentLine":313,"totalLines":343,"completedSentenceIds":[33],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.9154518950437318,"currentLine":314,"totalLines":343,"completedSentenceIds":[83],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.9183673469387755,"currentLine":315,"totalLines":343,"completedSentenceIds":[122],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.9212827988338192,"currentLine":316,"totalLines":343,"completedSentenceIds":[143],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.924198250728863,"currentLine":317,"totalLines":343,"completedSentenceIds":[264],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9271137026239067,"currentLine":318,"totalLines":343,"completedSentenceIds":[25],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.9300291545189504,"currentLine":319,"totalLines":343,"completedSentenceIds":[36],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9329446064139941,"currentLine":320,"totalLines":343,"completedSentenceIds":[243],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9358600583090378,"currentLine":321,"totalLines":343,"completedSentenceIds":[343],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9387755102040817,"currentLine":322,"totalLines":343,"completedSentenceIds":[22],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9416909620991254,"currentLine":323,"totalLines":343,"completedSentenceIds":[217],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.9446064139941691,"currentLine":324,"totalLines":343,"completedSentenceIds":[40],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.9475218658892128,"currentLine":325,"totalLines":343,"completedSentenceIds":[54],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9504373177842566,"currentLine":326,"totalLines":343,"completedSentenceIds":[194],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9533527696793003,"currentLine":327,"totalLines":343,"completedSentenceIds":[74],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.956268221574344,"currentLine":328,"totalLines":343,"completedSentenceIds":[49],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9591836734693877,"currentLine":329,"totalLines":343,"completedSentenceIds":[132],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9620991253644315,"currentLine":330,"totalLines":343,"completedSentenceIds":[133],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9650145772594753,"currentLine":331,"totalLines":343,"completedSentenceIds":[296],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.967930029154519,"currentLine":332,"totalLines":343,"completedSentenceIds":[75],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9708454810495627,"currentLine":333,"totalLines":343,"completedSentenceIds":[78],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9737609329446064,"currentLine":334,"totalLines":343,"completedSentenceIds":[317],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"skulduggery-pleasant","progress":0.9766763848396501,"currentLine":335,"totalLines":343,"completedSentenceIds":[191],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.9795918367346939,"currentLine":336,"totalLines":343,"completedSentenceIds":[195],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"valkyrie-cain","progress":0.9825072886297376,"currentLine":337,"totalLines":343,"completedSentenceIds":[334],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9854227405247813,"currentLine":338,"totalLines":343,"completedSentenceIds":[314],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.9883381924198251,"currentLine":339,"totalLines":343,"completedSentenceIds":[3],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.99,"currentLine":340,"totalLines":343,"completedSentenceIds":[215],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.99,"currentLine":341,"totalLines":343,"completedSentenceIds":[95],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"scaramouch-van-dreg","progress":0.99,"currentLine":342,"totalLines":343,"completedSentenceIds":[198],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"valkyrie-cain","progress":0.99,"currentLine":343,"totalLines":343,"completedSentenceIds":[179],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"valkyrie-cain","progress":0.99,"currentLine":343,"totalLines":343,"completedSentenceIds":[179],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"valkyrie-cain","progress":0.99,"currentLine":343,"totalLines":343,"completedSentenceIds":[179],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"valkyrie-cain","progress":0.99,"currentLine":343,"totalLines":343,"completedSentenceIds":[179],"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.99,"currentLine":343,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.99,"currentLine":343,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.99,"currentLine":343,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"progress","chapterId":3,"characterId":"narrator","progress":0.99,"currentLine":343,"totalLines":343,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"chapter_assembling","chapterId":3,"characterId":null,"progress":0.995,"currentLine":343,"totalLines":343,"totalGroups":344,"durationSec":1143.1606666666667,"runDone":0,"runTotal":1,"runInProgress":1}
+
+data: {"type":"chapter_complete","chapterId":3,"characterId":null,"progress":1,"currentLine":343,"totalLines":343,"audioModelKey":"qwen3-tts-0.6b","audioEngines":{"qwen":4},"durationSec":1143.1606666666667,"audioQa":{"status":"ok","reasons":[],"measuredLufs":-16.1,"truePeakDb":-1.3,"durationSec":1143.1606666666667,"expectedSec":1136.857142857143,"checkedAt":"2026-12-12T06:13:55.033Z"},"reviewOutcome":"none","runDone":1,"runTotal":1,"runInProgress":0}
+
+data: {"type":"idle"}
+

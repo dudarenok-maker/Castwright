@@ -1,0 +1,37 @@
+
+> castwright@1.16.0 start
+> node scripts/start-app.mjs
+
+
+Castwright v1.16.0 — Any book, performed by a full cast.
+
+[START] frontend pid=50188 -> logs\frontend.log
+[START] server pid=35044 -> logs\server.log
+[FAIL] Services did not come up within 60 s: frontend, server
+
+--- frontend (port not listening) ---
+4:16:55 pm [vite] http proxy error: /api/generation/stats
+AggregateError [ECONNREFUSED]: 
+    at internalConnectMultiple (node:net:1193:18)
+    at afterConnectMultiple (node:net:1783:7)
+4:16:55 pm [vite] http proxy error: /api/setup/readiness
+AggregateError [ECONNREFUSED]: 
+    at internalConnectMultiple (node:net:1193:18)
+    at afterConnectMultiple (node:net:1783:7)
+4:16:55 pm [vite] http proxy error: /api/gpu/queue
+AggregateError [ECONNREFUSED]: 
+    at internalConnectMultiple (node:net:1193:18)
+    at afterConnectMultiple (node:net:1783:7)
+4:16:55 pm [vite] http proxy error: /api/sidecar/health
+AggregateError [ECONNREFUSED]: 
+    at internalConnectMultiple (node:net:1193:18)
+    at afterConnectMultiple (node:net:1783:7)
+4:16:55 pm [vite] http proxy error: /api/gpu/trip-status
+AggregateError [ECONNREFUSED]: 
+    at internalConnectMultiple (node:net:1193:18)
+    at afterConnectMultiple (node:net:1783:7)
+
+--- server (port not listening) ---
+
+
+

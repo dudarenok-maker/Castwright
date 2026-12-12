@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
-# Start the audiobook app: frontend (Vite :5173) and server (Express :8080)
-# — both backgrounded, logs in logs\*.log, PIDs tracked in .run\*.pid.
+# Start the audiobook app: frontend (Vite) and server (Express) — both
+# backgrounded, logs in logs\*.log, PIDs tracked in .run\*.pid.
 # Idempotent: re-running while alive just re-opens the browser.
 #
 # Plan 43: the TTS sidecar (uvicorn :9000) is no longer launched from here.
@@ -11,6 +11,7 @@
 $ErrorActionPreference = "Stop"
 
 Import-Module (Join-Path $PSScriptRoot "lib\log-utils.psm1") -Force
+Import-Module (Join-Path $PSScriptRoot "lib\sidecar-sweep-port.psm1") -Force
 
 # --- Layout ---------------------------------------------------------------
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
@@ -46,12 +47,13 @@ function Fail($msg) {
 }
 
 # --- LAN mode (companion app, plan 188) -----------------------------------
-# server/.env LAN_HTTPS=1 makes the Node server bind HTTPS on :8443 / 0.0.0.0
-# (see server/src/index.ts + bind-host.ts). Mirror that here so `npm start`
-# brings up the matching LAN dev stack instead of false-failing the health-wait
-# on :8080: the server moves to :8443 and Vite runs HTTPS (vite-plugin-mkcert)
-# bound to all interfaces — exactly what `npm run dev:lan` does explicitly. The
-# proxy target follows in vite.config.ts (https://localhost:8443 when LAN).
+# server/.env LAN_HTTPS=1 makes the Node server bind HTTPS on LAN_HTTPS_PORT
+# (default 8443) / 0.0.0.0 (see server/src/index.ts + bind-host.ts). Mirror that
+# here so `npm start` brings up the matching LAN dev stack instead of
+# false-failing the health-wait on PORT: the server moves to LAN_HTTPS_PORT and
+# Vite runs HTTPS (vite-plugin-mkcert) bound to all interfaces — exactly what
+# `npm run dev:lan` does explicitly. The proxy target follows in vite.config.ts
+# (https://localhost:8443 when LAN).
 $serverEnvPath = Join-Path $repoRoot "server\.env"
 $lanHttps = $false
 if (Test-Path $serverEnvPath) {
@@ -60,9 +62,9 @@ if (Test-Path $serverEnvPath) {
     }
 }
 # #5785: wait on the ports the server and Vite really bind (PORT / LAN_HTTPS_PORT
-# from server/.env, VITE_PORT from .env.local — a port-slot worktree moves them),
-# falling back to 8080 / 8443 / 5173.
-$appPorts = Resolve-AppPorts -ServerEnvPath $serverEnvPath -RootEnvLocalPath (Join-Path $repoRoot ".env.local") -LanHttps $lanHttps
+# from server/.env, VITE_PORT from Vite's env-file chain — a port-slot worktree
+# moves them), falling back to 8080 / 8443 / 5173. Same reader stop-app.ps1 sweeps by.
+$appPorts = Resolve-AppPorts -ServerEnvPath $serverEnvPath -ViteEnvDir $repoRoot -LanHttps $lanHttps
 $serverPort = $appPorts.Server
 $frontendPort = $appPorts.Frontend
 $frontendArgs = if ($lanHttps) { @("run", "dev:frontend", "--", "--host", "0.0.0.0") } else { @("run", "dev:frontend") }
@@ -201,8 +203,8 @@ foreach ($svc in $toStart) {
 # IPv4-first resolution of "localhost" connects immediately; the IPv6/IPv4
 # probe-agnosticism here is belt-and-braces in case that ever changes.
 
-# Port-readiness covers frontend (:5173) and server (:8080) only. The TTS
-# sidecar (:9000) is now spawned by the Node server itself (plan 43), so
+# Port-readiness covers the frontend and server only (the resolved ports, #5785).
+# The TTS sidecar (:9000) is now spawned by the Node server itself (plan 43), so
 # its readiness is decoupled from this gate — /api/sidecar/health will
 # show green once Node finishes warming Kokoro, which we don't block on.
 # 60s is generous for fresh npm install + tsx warm-up.
@@ -240,7 +242,7 @@ if ($pending.Count -gt 0) {
 
 # --- Browser opens itself ------------------------------------------------
 # Vite's `server.open = true` (vite.config.ts) launches the default browser
-# at http://localhost:5173/ the moment dev:frontend is listening. We used to
+# at http://localhost:<VITE_PORT>/ the moment dev:frontend is listening. We used to
 # *also* call Start-Process URL here, which surfaced as two Chrome tabs on
 # every start. The script-side launcher is gone; Vite is the single opener.
 $readyProto = if ($lanHttps) { "https" } else { "http" }

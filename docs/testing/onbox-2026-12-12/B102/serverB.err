@@ -1,0 +1,75 @@
+2026-12-12 16:52:19.157 [tts:catalog-audit] Could not reach http://127.0.0.1:9060/speakers within 120s — skipping audit. Start the sidecar, then request GET /api/sidecar/catalog-audit (or restart the server) to retry.
+2026-12-12 16:53:26.921 [analysis] 1 has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.921 [analysis] 2 has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.922 [analysis] 3 has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.923 [analysis] Антон has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.923 [analysis] Илья has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.924 [analysis] Шеф has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.924 [analysis] Темный Маг has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.924 [analysis] Завулон has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.925 [analysis] Ольга has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.925 [analysis] Лена has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.925 [analysis] Данила has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.925 [analysis] Фарид has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.925 [analysis] , 1 has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.926 [analysis] anton-gorodetsky has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.927 [analysis] olga has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.927 [analysis] svetlana has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.928 [analysis] igor-gorodetsky has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:26.928 [analysis] борис has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 16:53:51.070 [ollama] output truncated done_reason=length bytes=7398 model=gemma2:2b
+2026-12-12 16:54:56.813 [ollama] output truncated done_reason=length bytes=4931 model=gemma2:2b
+2026-12-12 16:56:09.004 [ollama] output truncated done_reason=length bytes=8741 model=gemma2:2b
+2026-12-12 16:57:18.642 [ollama] output truncated done_reason=length bytes=5408 model=gemma2:2b
+2026-12-12 16:57:46.369 [ollama] output truncated done_reason=length bytes=8911 model=gemma2:2b
+2026-12-12 17:17:20.827 [ollama] output truncated done_reason=length bytes=5705 model=gemma2:2b
+2026-12-12 17:17:37.407 [ollama] output truncated done_reason=length bytes=4831 model=gemma2:2b
+2026-12-12 17:18:39.224 [ollama] output truncated done_reason=length bytes=6039 model=gemma2:2b
+2026-12-12 17:19:12.092 [analysis] failed {
+  manuscriptId: 'mns_b102short',
+  lastStep: 'phase=1 Chapter 2/9 — attribution coverage check failed (Dialogue markers lost — the source has 27 dash-opening speech lines but only 0 were recognised as speech in the attribution (below half); the model likely dropped or reformatted the dialogue marker, not that the cast is being ignored.); re-analysing (attempt 3).',
+  model: 'gemma2:2b',
+  name: 'Error',
+  status: undefined,
+  upstreamStatus: undefined,
+  upstreamCode: undefined,
+  message: 'Ollama http://localhost:11434 stream error: prediction aborted, token repeat limit reached',
+  details: undefined
+}
+2026-12-12 17:29:45.233 [analysis] 1 has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.233 [analysis] 2 has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.233 [analysis] 3 has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.234 [analysis] Антон Городецкий has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.234 [analysis] Илья has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.234 [analysis] Борис Игнатьевич has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.235 [analysis] Темный Маг has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.236 [analysis] Ольга has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.236 [analysis] Лена has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.237 [analysis] Данила has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.237 [analysis] Фарид has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.237 [analysis] Антон has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.237 [analysis] Светлана has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.238 [analysis] anton-gorodetsky has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.239 [analysis] olga has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.239 [analysis] sвета has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.239 [analysis] igor-gorodetsky has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:29:45.240 [analysis] wren has 0 evidence quote(s); analyzer prompt asks for ≥3.
+2026-12-12 17:30:10.155 [ollama] output truncated done_reason=length bytes=7559 model=gemma2:2b
+2026-12-12 17:31:28.629 [ollama] output truncated done_reason=length bytes=10013 model=gemma2:2b
+2026-12-12 17:32:44.706 [ollama] output truncated done_reason=length bytes=5147 model=gemma2:2b
+2026-12-12 17:33:24.306 [ollama] output truncated done_reason=length bytes=8771 model=gemma2:2b
+2026-12-12 17:34:31.409 [ollama] output truncated done_reason=length bytes=5589 model=gemma2:2b
+2026-12-12 17:34:58.959 [ollama] output truncated done_reason=length bytes=8911 model=gemma2:2b
+2026-12-12 17:37:43.690 [ollama] output truncated done_reason=length bytes=5913 model=gemma2:2b
+2026-12-12 17:38:14.986 [ollama] output truncated done_reason=length bytes=6093 model=gemma2:2b
+2026-12-12 17:39:06.043 [analysis] failed {
+  manuscriptId: 'mns_b102short',
+  lastStep: "phase=1 Chapter 2/9 — attribution coverage check failed (Low coverage — attributed 704 words vs ~1294 source (ratio 0.54 below 0.6), and the chapter's final words never appear; content was dropped/truncated.); re-analysing (attempt 2).",
+  model: 'gemma2:2b',
+  name: 'Error',
+  status: undefined,
+  upstreamStatus: undefined,
+  upstreamCode: undefined,
+  message: 'Ollama http://localhost:11434 stream error: prediction aborted, token repeat limit reached',
+  details: undefined
+}

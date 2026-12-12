@@ -550,3 +550,157 @@ Describe 'stop-app.ps1 call site (#2632 N34)' {
         $source | Should -Not -Match '8443\)\s*\+\s*\$basePorts'
     }
 }
+
+# #5785 -- start-app.ps1 waited on a hard-coded 8080 / 8443 / 5173, so a
+# port-slot worktree (PORT / VITE_PORT moved by scripts/wt-new.mjs) ended
+# `[FAIL] Services did not come up` although both services were up. It now
+# waits on Resolve-AppPorts, which reads through the SAME reader stop-app.ps1's
+# sweep uses (Get-ConfiguredPortFromEnv).
+#
+# The expected values below were RECORDED from the real consumers, not written
+# by hand: Node 24 process.loadEnvFile(server/.env) + the server's
+# `Number(process.env.PORT ?? 8080)`, and Vite's own loadEnv('development', dir,
+# '') + vite.config.ts's `Number(env.VITE_PORT ?? 5173)`. Raw is what the real
+# function put in process.env / env (the cases whose Raw is not a valid port
+# -- empty, non-numeric -- are not Node's behaviour: the server would bind a
+# random port or throw, and the launcher falls back to the default instead).
+# Fixture bytes are written from hex, so a BOM is exactly EF BB BF on Windows
+# PowerShell 5.1 and pwsh 7 alike (`Set-Content -Encoding utf8` writes a BOM on
+# 5.1 only, which is how the first version of this test passed by accident).
+Describe 'Resolve-AppPorts / Get-Configured*Port match the real server and Vite readers (#5785)' {
+    BeforeAll {
+        function Write-TextFile {
+            param([string]$Path, [string]$Text)
+            [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
+        }
+        function Write-HexFile {
+            param([string]$Path, [string]$Hex)
+            $bytes = [byte[]]::new($Hex.Length / 2)
+            for ($i = 0; $i -lt $bytes.Length; $i++) { $bytes[$i] = [Convert]::ToByte($Hex.Substring($i * 2, 2), 16) }
+            [System.IO.File]::WriteAllBytes($Path, $bytes)
+        }
+    }
+    BeforeEach {
+        $script:portDir = Join-Path ([System.IO.Path]::GetTempPath()) "appports-$([Guid]::NewGuid())"
+        New-Item -ItemType Directory -Path $script:portDir | Out-Null
+        $script:serverEnv = Join-Path $script:portDir "server.env"
+        $script:savedEnv = @{ PORT = $env:PORT; VITE_PORT = $env:VITE_PORT }
+        Remove-Item Env:\PORT, Env:\VITE_PORT -ErrorAction SilentlyContinue
+    }
+    AfterEach {
+        foreach ($k in $script:savedEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $script:savedEnv[$k]) }
+        if (Test-Path $script:portDir) {
+            Remove-Item $script:portDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $script:ServerEnvCases = @(
+        @{ Name = 'clean'; Hex = '504f52543d383134300a'; Raw = '8140'; Expected = 8140 } # "PORT=8140\n"
+        @{ Name = 'inlineComment'; Hex = '504f52543d38313430202320736c6f7420370a'; Raw = '8140'; Expected = 8140 } # "PORT=8140 # slot 7\n"
+        @{ Name = 'inlineCommentNoSpace'; Hex = '504f52543d3831343023780a'; Raw = '8140'; Expected = 8140 } # "PORT=8140#x\n"
+        @{ Name = 'bomFirstLine'; Hex = 'efbbbf504f52543d383134300a'; Raw = $null; Expected = 8080 } # "<BOM>PORT=8140\n"
+        @{ Name = 'bomThenOther'; Hex = 'efbbbf2320630a504f52543d383134300a'; Raw = '8140'; Expected = 8140 } # "<BOM># c\nPORT=8140\n"
+        @{ Name = 'quoted'; Hex = '504f52543d2238313430220a'; Raw = '8140'; Expected = 8140 } # "PORT=\"8140\"\n"
+        @{ Name = 'quotedComment'; Hex = '504f52543d273831343027202320630a'; Raw = '8140'; Expected = 8140 } # "PORT='8140' # c\n"
+        @{ Name = 'exportPrefix'; Hex = '6578706f727420504f52543d383134300a'; Raw = '8140'; Expected = 8140 } # "export PORT=8140\n"
+        @{ Name = 'duplicate'; Hex = '504f52543d383134300a504f52543d383135300a'; Raw = '8150'; Expected = 8150 } # "PORT=8140\nPORT=8150\n"
+        @{ Name = 'duplicateLastCommented'; Hex = '504f52543d383134300a504f52543d383135302023206e657765720a'; Raw = '8150'; Expected = 8150 } # "PORT=8140\nPORT=8150 # newer\n"
+        @{ Name = 'spaces'; Hex = '2020504f5254203d203831343020200a'; Raw = '8140'; Expected = 8140 } # "  PORT = 8140  \n"
+        @{ Name = 'plusSign'; Hex = '504f52543d2b383134300a'; Raw = '+8140'; Expected = 8140 } # "PORT=+8140\n"
+        @{ Name = 'crlf'; Hex = '504f52543d383134300d0a4f544845523d310d0a'; Raw = '8140'; Expected = 8140 } # "PORT=8140\r\nOTHER=1\r\n"
+        @{ Name = 'commentedOnly'; Hex = '2320504f52543d383134300a'; Raw = $null; Expected = 8080 } # "# PORT=8140\n"
+        @{ Name = 'empty'; Hex = '504f52543d0a'; Raw = ''; Expected = 8080 } # "PORT=\n"
+        @{ Name = 'nonNumeric'; Hex = '504f52543d6162630a'; Raw = 'abc'; Expected = 8080 } # "PORT=abc\n"
+        @{ Name = 'lowercaseKey'; Hex = '706f72743d383134300a'; Raw = '8140'; Expected = 8140 } # "port=8140\n"
+    )
+
+    $script:ViteEnvCases = @(
+        @{ Name = 'clean'; Files = @{ '.env.local' = '564954455f504f52543d353233330a' }; Raw = '5233'; Expected = 5233 } # {".env.local":"VITE_PORT=5233\n"}
+        @{ Name = 'inlineComment'; Files = @{ '.env.local' = '564954455f504f52543d35323333202320736c6f7420360a' }; Raw = '5233'; Expected = 5233 } # {".env.local":"VITE_PORT=5233 # slot 6\n"}
+        @{ Name = 'bomFirstLine'; Files = @{ '.env.local' = 'efbbbf564954455f504f52543d353233330a' }; Raw = $null; Expected = 5173 } # {".env.local":"<BOM>VITE_PORT=5233\n"}
+        @{ Name = 'quoted'; Files = @{ '.env.local' = '564954455f504f52543d2235323333220a' }; Raw = '5233'; Expected = 5233 } # {".env.local":"VITE_PORT=\"5233\"\n"}
+        @{ Name = 'duplicateLastCommented'; Files = @{ '.env.local' = '564954455f504f52543d353233330a564954455f504f52543d353234332023206e657765720a' }; Raw = '5243'; Expected = 5243 } # {".env.local":"VITE_PORT=5233\nVITE_PORT=5243 # newer\n"}
+        @{ Name = 'envOnly'; Files = @{ '.env' = '564954455f504f52543d353131310a' }; Raw = '5111'; Expected = 5111 } # {".env":"VITE_PORT=5111\n"}
+        @{ Name = 'localBeatsEnv'; Files = @{ '.env' = '564954455f504f52543d353131310a'; '.env.local' = '564954455f504f52543d353233330a' }; Raw = '5233'; Expected = 5233 } # {".env":"VITE_PORT=5111\n",".env.local":"VITE_PORT=5233\n"}
+        @{ Name = 'developmentBeatsLocal'; Files = @{ '.env.local' = '564954455f504f52543d353233330a'; '.env.development' = '564954455f504f52543d353239300a' }; Raw = '5290'; Expected = 5290 } # {".env.local":"VITE_PORT=5233\n",".env.development":"VITE_PORT=5290\n"}
+        @{ Name = 'developmentLocalWins'; Files = @{ '.env' = '564954455f504f52543d353131310a'; '.env.local' = '564954455f504f52543d353233330a'; '.env.development' = '564954455f504f52543d353239300a'; '.env.development.local' = '564954455f504f52543d353330300a' }; Raw = '5300'; Expected = 5300 } # {".env":"VITE_PORT=5111\n",".env.local":"VITE_PORT=5233\n",".env.development":"VITE_PORT=5290\n",".env.development.local":"VITE_PORT=5300\n"}
+    )
+
+    It 'server.env <Name>: Resolve-AppPorts waits on the port loadEnvFile gives the server (raw <Raw>)' -ForEach $script:ServerEnvCases {
+        Write-HexFile -Path $script:serverEnv -Hex $Hex
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}
+        $r.Server | Should -Be $Expected
+        $r.Frontend | Should -Be 5173
+    }
+
+    It 'server.env <Name>: stop-app''s Get-ConfiguredServerPort agrees (or $null when nothing valid)' -ForEach $script:ServerEnvCases {
+        Write-HexFile -Path $script:serverEnv -Hex $Hex
+        $want = if ($Raw -match '^\+?\d+$') { $Expected } else { $null }
+        Get-ConfiguredServerPort -ServerEnvPath $script:serverEnv | Should -Be $want
+    }
+
+    It 'vite <Name>: Resolve-AppPorts waits on the port Vite''s loadEnv gives the frontend (raw <Raw>)' -ForEach $script:ViteEnvCases {
+        foreach ($f in $Files.Keys) { Write-HexFile -Path (Join-Path $script:portDir $f) -Hex $Files[$f] }
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}
+        $r.Frontend | Should -Be $Expected
+        $r.Server | Should -Be 8080
+    }
+
+    It 'vite <Name>: stop-app''s Get-ConfiguredVitePort over Get-ViteEnvFiles agrees (or $null when nothing valid)' -ForEach $script:ViteEnvCases {
+        foreach ($f in $Files.Keys) { Write-HexFile -Path (Join-Path $script:portDir $f) -Hex $Files[$f] }
+        $want = if ($Raw -match '^\+?\d+$') { $Expected } else { $null }
+        Get-ConfiguredVitePort -EnvLocalPath (Get-ViteEnvFiles -Dir $script:portDir) | Should -Be $want
+    }
+
+    It 'falls back to 8080 / 5173 when both files are missing' {
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{}
+        $r.Server | Should -Be 8080
+        $r.Frontend | Should -Be 5173
+    }
+
+    It 'uses LAN_HTTPS_PORT (default 8443) in LAN mode and ignores PORT' {
+        Write-TextFile -Path $script:serverEnv -Text "PORT=8140`n"
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -LanHttps $true -Environment @{}
+        $r.Server | Should -Be 8443
+        Write-TextFile -Path $script:serverEnv -Text "PORT=8140`nLAN_HTTPS_PORT=8453 # lan`n"
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -LanHttps $true -Environment @{}
+        $r.Server | Should -Be 8453
+    }
+
+    It 'lets a real environment variable beat every file' {
+        Write-TextFile -Path $script:serverEnv -Text "PORT=8140`n"
+        Write-TextFile -Path (Join-Path $script:portDir '.env.development.local') -Text "VITE_PORT=5233`n"
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{ PORT = '8200'; VITE_PORT = '5300' }
+        $r.Server | Should -Be 8200
+        $r.Frontend | Should -Be 5300
+    }
+
+    It 'falls back to the default for an invalid real environment variable too' {
+        $r = Resolve-AppPorts -ServerEnvPath $script:serverEnv -ViteEnvDir $script:portDir -Environment @{ PORT = 'abc'; VITE_PORT = '0' }
+        $r.Server | Should -Be 8080
+        $r.Frontend | Should -Be 5173
+    }
+}
+
+# #5785 -- the paired test above drives Resolve-AppPorts, which a call site that
+# stopped USING it would sail past (restoring the hard-coded ports left the
+# first version of this suite fully green). Pin the call site itself, as the
+# $runDir pin in log-utils.Tests.ps1 (#2632 N35) and Get-PortsToSweep (N34) do.
+Describe 'start-app.ps1 waits on the resolved ports (#5785)' {
+    BeforeAll {
+        $script:startSource = Get-Content (Join-Path $PSScriptRoot "..\start-app.ps1") -Raw
+    }
+
+    It 'resolves its ports through Resolve-AppPorts' {
+        $script:startSource | Should -Match '\$appPorts\s*=\s*Resolve-AppPorts\b'
+        $script:startSource | Should -Match '\$serverPort\s*=\s*\$appPorts\.Server\b'
+        $script:startSource | Should -Match '\$frontendPort\s*=\s*\$appPorts\.Frontend\b'
+    }
+
+    It 'gives each $services entry the resolved port, never a literal' {
+        $script:startSource | Should -Match 'Name\s*=\s*"frontend"\s+Port\s*=\s*\$frontendPort\b'
+        $script:startSource | Should -Match 'Name\s*=\s*"server"\s+Port\s*=\s*\$serverPort\b'
+        $script:startSource | Should -Not -Match '\bPort\s*=\s*(5173|8080|8443)\b'
+        $script:startSource | Should -Not -Match '\$serverPort\s*=\s*if\s*\(\$lanHttps\)'
+    }
+}

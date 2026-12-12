@@ -19,6 +19,7 @@ import express, { type Express } from 'express';
 import request from 'supertest';
 import { detectManuscriptLanguage } from '../tts/detect-language.js';
 import { buildEmptyHrefEpub, buildEpub } from '../test-utils/empty-href-epub.js';
+import { buildMinimalMobi } from '../test-utils/minimal-mobi.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -297,6 +298,57 @@ describe('POST /api/import → POST /api/books — excluded chapters round-trip'
     expect(importRes.status).toBe(415);
     expect(importRes.body.error).toBe('drm_protected');
     expect(importRes.body.message).toMatch(/DRM-protected/i);
+  });
+
+  /* #5617 — an unreadable MOBI/AZW3 (the reported file is 1,043,974 zero bytes)
+     answers the fixed 415 sentence, not a 500 carrying the library's
+     "Offset is outside the bounds of the DataView", and is not the DRM shape. */
+  describe('unreadable MOBI/AZW3 (#5617)', () => {
+    const SENTENCE = 'This MOBI/AZW3 file could not be read: the file appears to be malformed.';
+    const expectUnusable = (res: request.Response) => {
+      expect(res.status).toBe(415);
+      expect(res.body.error).toBe(SENTENCE);
+      expect(res.body.error).not.toMatch(/DataView/);
+      expect(res.body.error).not.toBe('drm_protected');
+    };
+
+    it('answers 415 with the fixed sentence for a zero-filled .mobi', async () => {
+      const res = await request(app)
+        .post('/api/import')
+        .attach('file', Buffer.alloc(1_043_974), {
+          filename: 'Mietro 2033 Pitier.mobi',
+          contentType: 'application/x-mobipocket-ebook',
+        });
+      expectUnusable(res);
+    });
+
+    it('answers 415 with the fixed sentence for a zero-filled .azw3', async () => {
+      const res = await request(app)
+        .post('/api/import')
+        .attach('file', Buffer.alloc(1_043_974), { filename: 'x.azw3', contentType: 'application/octet-stream' });
+      expectUnusable(res);
+    });
+
+    it('answers 415 with the fixed sentence for a truncated real MOBI', async () => {
+      const truncated = buildMinimalMobi('<html><body><p>Hello there.</p></body></html>').subarray(0, 80);
+      const res = await request(app)
+        .post('/api/import')
+        .attach('file', truncated, { filename: 'truncated.mobi', contentType: 'application/x-mobipocket-ebook' });
+      expectUnusable(res);
+    });
+
+    it('keeps serving: a valid markdown import answers 200 after the 415', async () => {
+      const bad = await request(app)
+        .post('/api/import')
+        .attach('file', Buffer.alloc(1_043_974), {
+          filename: 'zeros.mobi',
+          contentType: 'application/x-mobipocket-ebook',
+        });
+      expect(bad.status).toBe(415);
+      const md = '# A Book\n\n## Chapter One\n\nLine one. Line two. Line three.';
+      const next = await request(app).post('/api/import').send({ text: md, fileName: 'after-mobi.md' });
+      expect(next.status).toBe(200);
+    });
   });
 
   it('leaves every chapter included when excludedSlugs is absent', async () => {
