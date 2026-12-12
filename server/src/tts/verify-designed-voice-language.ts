@@ -17,6 +17,8 @@ import { qwenVoiceSidecarPath } from '../workspace/paths.js';
 import type { CastCharacter } from './synthesise-chapter.js';
 import { qwenStorageKey } from './voice-mapping.js';
 import { hasClonedProvenance } from './clone-engines.js';
+import { readEntry as readLibraryEntry } from '../workspace/voice-library.js';
+import type { VoiceLibraryEntry } from '../workspace/voice-library.js';
 
 /** A character whose designed Qwen voice was cleared because its baked manifest
     language didn't match the book's language. */
@@ -37,6 +39,7 @@ export async function clearMismatchedDesignedVoices(
   cast: CastCharacter[],
   expectedLang: string,
   bookLanguage: string,
+  readEntry: (uuid: string) => Promise<VoiceLibraryEntry | null> = readLibraryEntry,
 ): Promise<ClearedVoice[]> {
   const cleared: ClearedVoice[] = [];
   for (const c of cast) {
@@ -55,6 +58,17 @@ export async function clearMismatchedDesignedVoices(
     if (hasClonedProvenance(c, 'qwen')) continue;
     const designedName = c.overrideTtsVoices?.qwen?.name;
     if (!designedName) continue;
+    /* #5766 — a slot still labelled `designed` can point at a library entry the
+       #4952 auto-link relabelled `cloned` (cast slots are not rewritten). After
+       a revoke its manifest is gone, so the manifest check below would delete
+       the slot and the character would render in a fallback voice.
+       resolveDesignedVoicesForChapter's revoked check must see it instead. A
+       missing or unreadable entry keeps the old behaviour (clear). */
+    const linkedUuid = c.overrideTtsVoices?.qwen?.libraryUuid;
+    if (typeof linkedUuid === 'string' && linkedUuid) {
+      const entry = await readEntry(linkedUuid).catch(() => null);
+      if (entry?.provenance === 'cloned') continue;
+    }
     const manifest = await readJson<{ language?: string }>(
       qwenVoiceSidecarPath(qwenStorageKey(c, c.id)),
     ).catch(() => null);
