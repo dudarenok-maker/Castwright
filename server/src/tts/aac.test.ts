@@ -188,7 +188,11 @@ describeIfFfmpeg('encodePcmToAudio (format: aac-m4a) priming frame (#5666)', () 
   const cases = [
     { name: 'plain', opts: {} },
     {
-      name: 'with loudnorm (production passes it)',
+      name: 'with two-pass loudnorm (the production shape)',
+      opts: { loudnorm: { target: -16, lra: 11, tp: -1.5, twoPass: true } },
+    },
+    {
+      name: 'with single-pass loudnorm',
       opts: { loudnorm: { target: -16, lra: 11, tp: -1.5, twoPass: false } },
     },
   ];
