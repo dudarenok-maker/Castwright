@@ -401,15 +401,7 @@ function* tagAttrMatches(
 ): Generator<{ value: string; end: number }, undefined> {
   const open = new RegExp(`${opener}\\b`, 'gi');
   const cand = new RegExp(`(?<![A-Za-z0-9_])${attr}="([^"]+)"`, 'gi');
-  let nextAt = -1; // where the remembered search started; its result is `next`
-  let next: RegExpExecArray | null = null;
-  const candidateFrom = (from: number): RegExpExecArray | null => {
-    if (nextAt >= 0 && from >= nextAt && (!next || from <= next.index)) return next;
-    cand.lastIndex = from;
-    next = cand.exec(s);
-    nextAt = from;
-    return next;
-  };
+  const candidateFrom = rememberedSearch(cand, s);
   let gt = -1; // the `>` ending the stretch the cached `last` belongs to (s.length when none)
   let last: RegExpExecArray | null = null;
   for (let pos = from0; ; ) {
@@ -881,8 +873,8 @@ export function readCalibreMeta(opf: string, name: string): string | null {
    An opener's reach is the stretch up to the next `>`: the attributes sit in it, only a
    value may run past it. Every opener of one stretch sees the same candidates, the
    later ones fewer, so one that fails ends the stretch. Greedy `[^>]*` takes the LAST
-   candidate that completes the pattern. The searches are remembered, as in
-   {@link tagAttrValues}, so none is repeated. */
+   candidate that completes the pattern. The searches are remembered, by the
+   same {@link rememberedSearch} that {@link tagAttrValues} uses, so none is repeated. */
 const META_OPEN = /<(?:\w+:)?meta\b/gi;
 const NOT_WORD = '(?<![A-Za-z0-9_])';
 
