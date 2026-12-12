@@ -24,6 +24,7 @@ import { parseFilenameMetadata, parseSeriesFromTitle } from './text.js';
 import { tagExcitedDialog, tagHesitantDialog, tagShoutingDialog } from './audio-tags.js';
 import { stripHtml, extractFirstHeading, stripTitleHeading, GENERIC_NCX_RE } from './html-utils.js';
 import { UnusableMediaError } from './errors.js';
+import { ensureMobiLibraryTolerant } from './mobi-library-patch.js';
 
 /* Thrown when the MOBI / AZW3 file is DRM-protected. Both upload routes map
    this to HTTP 415: `/api/import` with a `{ error: 'drm_protected', message }`
@@ -49,6 +50,16 @@ function readMobiEncryptionType(buffer: Buffer): number {
   const record0Offset = buffer.readUInt32BE(78);
   if (record0Offset + 0x0E > buffer.length) return 0;
   return buffer.readUInt16BE(record0Offset + 0x0C);
+}
+
+/* A PDB container with no records at all — typically a zero-filled file from an
+   interrupted download or sync — carries nothing to parse (#5617, #5728), and
+   so does a file too short to hold a PDB header at all (a zero-filled one of
+   any size, down to 0 bytes). The library dies on either with a bare DataView
+   RangeError, which we turn into a clear refusal. A merely truncated file
+   (records declared, bytes missing) is left to the library's own error. */
+function hasNoPdbRecords(buffer: Buffer): boolean {
+  return buffer.length < 78 || buffer.readUInt16BE(76) === 0;
 }
 
 /* Resolve a chapter id to its TOC label. The library's spine entries
@@ -137,10 +148,21 @@ export async function parseMobi(
   const resourceDir = await mkdtemp(join(opts.scratchDir ?? tmpdir(), 'mobi-resources-'));
   let parser: MobiLikeParser | null = null;
   try {
+    if (!useKf8) await ensureMobiLibraryTolerant(resourceDir);
     const data = new Uint8Array(buffer);
-    parser = (
-      useKf8 ? await initKf8File(data, resourceDir) : await initMobiFile(data, resourceDir)
-    ) as unknown as MobiLikeParser;
+    try {
+      parser = (
+        useKf8 ? await initKf8File(data, resourceDir) : await initMobiFile(data, resourceDir)
+      ) as unknown as MobiLikeParser;
+    } catch (err) {
+      if (err instanceof RangeError && hasNoPdbRecords(buffer)) {
+        throw new UnusableMediaError(
+          'This MOBI/AZW3 file is damaged or incomplete (its header is empty, as after an ' +
+            'interrupted download). Re-download or re-export the book and try again.',
+        );
+      }
+      throw err;
+    }
 
     const meta = parser.getMetadata();
     const headerTitle = (meta.title ?? '').trim();
