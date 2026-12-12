@@ -28,5 +28,40 @@ test.describe('revision-diff player — no horizontal overflow at phone width', 
       clientWidth: el.clientWidth,
     }));
     expect(scrollWidth, 'player scrollWidth <= clientWidth').toBeLessThanOrEqual(clientWidth);
+
+    // The cards stack in one column (grid-cols-1 below sm), which is what lets two
+    // 190px bar rows fit; and the bars themselves must not have collapsed to 0px.
+    const cards = player.locator('section').first().locator(':scope > div');
+    await expect(cards).toHaveCount(2);
+    const [a, b] = await cards.evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, w: r.width, bottom: r.bottom, right: r.right };
+      }),
+    );
+    expect(b.x, 'A and B share a left edge (one column)').toBeCloseTo(a.x, 0);
+    expect(b.y, 'B sits below A').toBeGreaterThanOrEqual(a.bottom - 0.5);
+
+    for (const card of [cards.nth(0), cards.nth(1)]) {
+      const bars = await card
+        .locator('span.flex-1')
+        .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
+      expect(bars.length).toBeGreaterThan(0);
+      for (const w of bars) expect(w, 'A/B waveform bar width').toBeGreaterThan(0);
+      // the card's last child (the duration) stays inside the card
+      const inside = await card.evaluate((el) => {
+        const last = el.querySelector('.tabular-nums.ml-auto') as HTMLElement | null;
+        return last ? last.getBoundingClientRect().right <= el.getBoundingClientRect().right : false;
+      });
+      expect(inside, 'duration stays inside its card').toBe(true);
+
+      // the play button keeps its 48px circle (>= the 44px touch-target floor)
+      const play = await card
+        .getByRole('button', { name: /^(Play|Pause) /i })
+        .first()
+        .boundingBox();
+      expect(play!.width, 'play button width').toBeGreaterThanOrEqual(44);
+      expect(play!.height, 'play button height').toBeGreaterThanOrEqual(44);
+    }
   });
 });
