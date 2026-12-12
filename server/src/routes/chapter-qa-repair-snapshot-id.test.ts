@@ -214,8 +214,9 @@ function writeCentroidFixture() {
 
 async function writeSegmentsFixture() {
   const { encodePcmToAudio } = await import('../tts/mp3.js');
-  const heroTone = tone(2.0, 12000);
-  const mp3Bytes = await encodePcmToAudio(heroTone, SR, { format: 'mp3', quality: 2 });
+  /* Both segments' 4 s of audio: the second is real silence, so the scan flags it (#5593). */
+  const chapterPcm = Buffer.concat([tone(2.0, 12000), Buffer.alloc(SR * 2 * 2)]);
+  const mp3Bytes = await encodePcmToAudio(chapterPcm, SR, { format: 'mp3', quality: 2 });
   writeFileSync(join(audioRoot, `${SLUG}.mp3`), mp3Bytes);
   writeFileSync(
     join(audioRoot, `${SLUG}.segments.json`),

@@ -35,7 +35,7 @@ holds for E3 and E8's `castwright.local` bullets. It does **not** apply to E2's
 phone-pairing bullet (device cert-trust UX), which stays a genuine device gap — see
 below.
 
-## E2 · LAN HTTPS on by default (plan 250)
+## E2 · LAN HTTPS on by default (plan 250) (discharged 2026-12-11 and removed from the register)
 
 1. **Cert-provisioned boot line** — first `start:lan` invocation (before the port
    was fixed to 9443) printed:

@@ -1,0 +1,20 @@
+
+> castwright@1.16.0 dev:server
+> npm --prefix server run dev
+
+
+> castwright-server@1.16.0 dev
+> node ../scripts/dev-server.mjs
+
+[analyzer] up to K=2 same-model analyzer calls run concurrently (Ensure OLLAMA_NUM_PARALLEL >= 2).
+2026-12-11 08:23:16.373 [server] diagnostic report on a fatal error -> C:\Claude\Projects\wt-onbox-dupbook-2026-12-11\logs\node-reports
+2026-12-11 08:23:16.551 [duplicate-bookid] "derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination" was carried by both C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\The Lost Art of World Domination and C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\The Lost Art of World Domination copy; C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\The Lost Art of World Domination keeps it (ranked first), C:\Claude\Projects\castwright-workspace-dupbook\books\Derek Landy\Skulduggery Pleasant\The Lost Art of World Domination copy is now "derek-landy__skulduggery-pleasant__the-lost-art-of-world-domination-copy"
+2026-12-11 08:23:16.580 [duplicate-bookid] gave 1 book(s) a fresh id on startup (see the lines above).
+2026-12-11 08:23:16.591 [server] listening on http://localhost:8140
+2026-12-11 08:23:16.591 [server] workspace root: C:\Claude\Projects\castwright-workspace-dupbook
+2026-12-11 08:23:16.597 [server] LAN URL: http://192.168.86.55:8140
+2026-12-11 08:23:16.597 [tts:catalog] gemini: 14 described voice(s) are never chosen by the picker (orphan entries): Achird, Alnilam, Autonoe, Enceladus, Erinome, Fenrir, Gacrux, Laomedeia, Pulcherrima, Rasalgethi, Sadaltager, Schedar, Umbriel, Zubenelgenubi
+2026-12-11 08:23:16.597 [tts:catalog] coqui: 16 voices, tables in sync.
+2026-12-11 08:23:16.619 [sidecar] auto-start disabled (user pref or DISABLE_AUTOSTART_SIDECAR=1)
+2026-12-11 08:25:11.836 [tts:catalog-audit] Could not reach http://127.0.0.1:9060/speakers within 120s — skipping audit. Start the sidecar, then request GET /api/sidecar/catalog-audit (or restart the server) to retry.
+2026-12-11 08:27:31.503 [cast-series-patch] source=derek-landy__skulduggery-pleasant__playing-with-fire/skulduggery-pleasant updated=3 failed=0

@@ -1,0 +1,7 @@
+import fs from 'node:fs';
+const s = JSON.parse(fs.readFileSync('C:/Claude/Projects/castwright-workspace-a117/user-settings.json', 'utf8'));
+s.analyzerEndpoints = []; s.configOverrides = {}; s.analyzerCapabilitiesByModel = {};
+s.analyzerReasoningByEngine = {}; s.autoStartSidecar = false; s.geminiApiKey = null;
+s.allowCloudFallback = false; s.workspaceDirOverride = null;
+fs.writeFileSync('C:/Claude/Projects/castwright-workspace-a118/user-settings.json', JSON.stringify(s, null, 2));
+console.log(Object.keys(s).join(','));

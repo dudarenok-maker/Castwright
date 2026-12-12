@@ -40,6 +40,9 @@ class SyncController {
   /// Last fetched detail per book — drives the player playlist in-session.
   final Map<String, SyncManifestBookDetail> _details = {};
 
+  /// Books whose [_details] entry is the offline stand-in built from local rows.
+  final Set<String> _standIns = {};
+
   /// Fetch the index, record each book's display metadata locally, and return
   /// the book rows for the library UI. No audio is downloaded.
   Future<List<SyncManifestIndexBook>> loadIndex() async {
@@ -99,6 +102,7 @@ class SyncController {
   }) async {
     final detail = await _api.bookDetail(bookId);
     _details[bookId] = detail;
+    _standIns.remove(bookId);
     final localFp = await _library.chapterFingerprints(bookId);
     final plan = planBookSync(detail, localFp);
     final total = plan.chaptersToDownload.length;
@@ -134,6 +138,7 @@ class SyncController {
     if (_details.containsKey(bookId)) return;
     try {
       _details[bookId] = await _api.bookDetail(bookId);
+      _standIns.remove(bookId);
     } catch (_) {
       final local = await _library.chaptersForBook(bookId);
       if (local.isEmpty) rethrow; // nothing local AND offline → real failure
@@ -157,7 +162,26 @@ class SyncController {
         ],
         activeChapterUuids: [for (final c in local) c.uuid],
       );
+      _standIns.add(bookId);
     }
+  }
+
+  /// Like [ensureDetail], but a cached offline stand-in (local rows only, no
+  /// streamed chapters) is replaced by the server's detail when it is reachable
+  /// now. Keeps the stand-in when it is not. For callers that need a streamed
+  /// chapter (the resume push, #5536); playback keeps using [ensureDetail] so an
+  /// offline start never waits on the network again.
+  Future<void> ensureServerDetail(String bookId) async {
+    if (_standIns.contains(bookId)) {
+      try {
+        _details[bookId] = await _api.bookDetail(bookId);
+        _standIns.remove(bookId);
+        return;
+      } catch (_) {
+        return; // still unreachable: keep the stand-in
+      }
+    }
+    await ensureDetail(bookId);
   }
 
   /// Build the library from the LOCAL drift store only (offline) — only books

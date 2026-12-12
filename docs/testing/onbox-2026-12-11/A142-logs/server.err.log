@@ -1,0 +1,124 @@
+2026-12-11 16:12:16.300 [generation] This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on "Keep both voice engines loaded" in Admin → Model Manager → Voice engine avoids engine-swap latency.
+2026-12-11 16:12:54.086 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:12:54.087 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:13:50.845 [restructure] split locator did not match uniquely; falling back to paragraph-count bisection.
+2026-12-11 16:13:50.858 [restructure] split locator did not match uniquely; falling back to paragraph-count bisection.
+2026-12-11 16:13:50.940 [restructure] split locator did not match uniquely; falling back to paragraph-count bisection.
+2026-12-11 16:13:55.912 [restructure] split locator did not match uniquely; falling back to paragraph-count bisection.
+2026-12-11 16:13:55.920 [restructure] split locator did not match uniquely; falling back to paragraph-count bisection.
+2026-12-11 16:13:55.962 [restructure] split locator did not match uniquely; falling back to paragraph-count bisection.
+2026-12-11 16:14:03.214 [generation] This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on "Keep both voice engines loaded" in Admin → Model Manager → Voice engine avoids engine-swap latency.
+2026-12-11 16:14:37.246 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:16:01.665 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:16:01.665 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:19:10.901 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:19:10.902 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:23:41.532 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:23:41.532 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:28:43.616 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:28:43.616 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:33:59.420 [generation] This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on "Keep both voice engines loaded" in Admin → Model Manager → Voice engine avoids engine-swap latency.
+2026-12-11 16:34:10.176 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:40:01.128 [generation] This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on "Keep both voice engines loaded" in Admin → Model Manager → Voice engine avoids engine-swap latency.
+2026-12-11 16:40:29.627 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:41:55.461 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:41:55.462 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:48:50.744 [generation] This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on "Keep both voice engines loaded" in Admin → Model Manager → Voice engine avoids engine-swap latency.
+2026-12-11 16:49:05.764 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:49:05.764 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:53:46.403 [generation] This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on "Keep both voice engines loaded" in Admin → Model Manager → Voice engine avoids engine-swap latency.
+2026-12-11 16:54:03.117 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 16:54:03.117 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 17:08:46.308 [generation] This book mixes TTS engines (coqui + qwen) but dual-model mode is off. Generation will still run, but turning on "Keep both voice engines loaded" in Admin → Model Manager → Voice engine avoids engine-swap latency.
+2026-12-11 17:09:18.955 [synthesise-chapter] sentence group references characterId "coalfall" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 17:09:18.955 [synthesise-chapter] sentence group references characterId "oduvan" which is not in this book's cast — falling back to the narrator voice for this line.
+2026-12-11 17:19:49.798 [take] 04-chapter-one-b: the chapter's take could not be settled: Error: EBUSY: resource busy or locked, open 'C:\Claude\Projects\castwright-workspace-a142\books\Castwright\Standalones\The Coalfall Commission\audio\04-chapter-one-b.mp3'
+    at async open (node:internal/fs/promises:1345:25)
+    at async sniffAudioFormat (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:125:10)
+    at async migrateSlugFiles (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:579:21)
+    at async migrateAndRestamp (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:1482:3)
+    at async reconcileSlug (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:1423:20)
+    at async reconcileSlugForBookWideEntry (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\take-entry-refusal.ts:78:12)
+    at async settleRestructureSlugs (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\chapters-restructure.ts:616:5)
+    at async applyRestructure (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\chapters-restructure.ts:725:15)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\book-op-lock.ts:487:18)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async curated (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\book-op-lock.ts:448:12)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\chapters-restructure.ts:1315:22) {
+  errno: -4082,
+  code: 'EBUSY',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-a142\\books\\Castwright\\Standalones\\The Coalfall Commission\\audio\\04-chapter-one-b.mp3'
+}
+2026-12-11 17:19:49.814 [file-lock] fs error curated out of a response body Error: EBUSY: resource busy or locked, open 'C:\Claude\Projects\castwright-workspace-a142\books\Castwright\Standalones\The Coalfall Commission\audio\04-chapter-one-b.mp3'
+    at async open (node:internal/fs/promises:1345:25)
+    at async sniffAudioFormat (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:125:10)
+    at async migrateSlugFiles (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:579:21)
+    at async migrateAndRestamp (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:1482:3)
+    at async reconcileSlug (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:1423:20)
+    at async reconcileSlugForBookWideEntry (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\take-entry-refusal.ts:78:12)
+    at async settleRestructureSlugs (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\chapters-restructure.ts:616:5)
+    at async applyRestructure (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\chapters-restructure.ts:725:15)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\book-op-lock.ts:487:18)
+    at async withKeyLock (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+    at async curated (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\book-op-lock.ts:448:12)
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\chapters-restructure.ts:1315:22) {
+  errno: -4082,
+  code: 'EBUSY',
+  syscall: 'open',
+  path: 'C:\\Claude\\Projects\\castwright-workspace-a142\\books\\Castwright\\Standalones\\The Coalfall Commission\\audio\\04-chapter-one-b.mp3'
+}
+2026-12-11 17:20:19.618 [chapters-restructure] the audio relabel did not finish; its journal is left for reconcile TakeMoveStepError: [take] 04-chapter-one-b: a take part could not be moved: EBUSY: resource busy or locked, rename 'C:\Claude\Projects\castwright-workspace-a142\books\Castwright\Standalones\The Coalfall Commission\audio\04-chapter-one-b.mp3' -> 'C:\Claude\Projects\castwright-workspace-a142\books\Castwright\Standalones\The Coalfall Commission\audio\04-chapter-one-b.relabel-u6luqhnseo3odumq-0.mp3'
+    at renamePart (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:3191:15)
+    at async runPartMoves (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:3243:32)
+    ... 8 lines matching cause stack trace ...
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\chapters-restructure.ts:1315:22) {
+  slug: '04-chapter-one-b',
+  [cause]: Error: EBUSY: resource busy or locked, rename 'C:\Claude\Projects\castwright-workspace-a142\books\Castwright\Standalones\The Coalfall Commission\audio\04-chapter-one-b.mp3' -> 'C:\Claude\Projects\castwright-workspace-a142\books\Castwright\Standalones\The Coalfall Commission\audio\04-chapter-one-b.relabel-u6luqhnseo3odumq-0.mp3'
+      at async rename (node:internal/fs/promises:1491:10)
+      at async renameWithRetry (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\atomic-rename.ts:53:7)
+      at async renamePart (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:3187:7)
+      at async runPartMoves (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:3243:32)
+      at async runRelabelGroup (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:4649:20)
+      at async runRelabelForward (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:4674:15)
+      at async applyRestructureClaimed (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\chapters-restructure.ts:1212:22)
+      at async withBookLock (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\book-lock.ts:75:12)
+      at async applyRestructure (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\chapters-restructure.ts:730:12)
+      at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\book-op-lock.ts:487:18)
+      at async withKeyLock (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+      at async curated (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\book-op-lock.ts:448:12)
+      at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\chapters-restructure.ts:1315:22) {
+    errno: -4082,
+    code: 'EBUSY',
+    syscall: 'rename',
+    path: 'C:\\Claude\\Projects\\castwright-workspace-a142\\books\\Castwright\\Standalones\\The Coalfall Commission\\audio\\04-chapter-one-b.mp3',
+    dest: 'C:\\Claude\\Projects\\castwright-workspace-a142\\books\\Castwright\\Standalones\\The Coalfall Commission\\audio\\04-chapter-one-b.relabel-u6luqhnseo3odumq-0.mp3'
+  }
+}
+2026-12-11 17:20:23.738 [chapters-restructure] a background relabel retry failed TakeMoveStepError: [take] 04-chapter-one-b: a take part could not be moved: EBUSY: resource busy or locked, rename 'C:\Claude\Projects\castwright-workspace-a142\books\Castwright\Standalones\The Coalfall Commission\audio\04-chapter-one-b.mp3' -> 'C:\Claude\Projects\castwright-workspace-a142\books\Castwright\Standalones\The Coalfall Commission\audio\04-chapter-one-b.relabel-u6luqhnseo3odumq-0.mp3'
+    at renamePart (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:3191:15)
+    at async runPartMoves (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:3243:32)
+    ... 8 lines matching cause stack trace ...
+    at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\chapters-restructure.ts:167:22) {
+  slug: '04-chapter-one-b',
+  [cause]: Error: EBUSY: resource busy or locked, rename 'C:\Claude\Projects\castwright-workspace-a142\books\Castwright\Standalones\The Coalfall Commission\audio\04-chapter-one-b.mp3' -> 'C:\Claude\Projects\castwright-workspace-a142\books\Castwright\Standalones\The Coalfall Commission\audio\04-chapter-one-b.relabel-u6luqhnseo3odumq-0.mp3'
+      at async rename (node:internal/fs/promises:1491:10)
+      at async renameWithRetry (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\atomic-rename.ts:53:7)
+      at async renamePart (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:3187:7)
+      at async runPartMoves (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:3243:32)
+      at async runRelabelGroup (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:4649:20)
+      at async runRelabelForward (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:4674:15)
+      at async replayRelabel (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:4798:26)
+      at async reconcileBook (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\chapter-take.ts:4756:40)
+      at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\chapters-restructure.ts:169:11)
+      at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\book-op-lock.ts:487:18)
+      at async withKeyLock (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\file-lock.ts:366:12)
+      at async curated (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\workspace\book-op-lock.ts:448:12)
+      at async <anonymous> (C:\Claude\Projects\wt-onbox-gpu-server-2026-12-11\server\src\routes\chapters-restructure.ts:167:22) {
+    errno: -4082,
+    code: 'EBUSY',
+    syscall: 'rename',
+    path: 'C:\\Claude\\Projects\\castwright-workspace-a142\\books\\Castwright\\Standalones\\The Coalfall Commission\\audio\\04-chapter-one-b.mp3',
+    dest: 'C:\\Claude\\Projects\\castwright-workspace-a142\\books\\Castwright\\Standalones\\The Coalfall Commission\\audio\\04-chapter-one-b.relabel-u6luqhnseo3odumq-0.mp3'
+  }
+}

@@ -260,12 +260,7 @@ class CompanionRuntime {
     final resumeSync = ResumeSyncService(
       progressApi: api.listenProgressApi,
       playbackStore: library,
-      chapterIdResolver: (bookId, uuid) async {
-        for (final c in await library.chaptersForBook(bookId)) {
-          if (c.uuid == uuid) return c.chapterId;
-        }
-        return null;
-      },
+      chapterIdResolver: chapterIdResolverFor(library, sync),
       onPulled: player.applyPulledResume,
     );
 
@@ -415,3 +410,21 @@ Future<void> Function() autoSyncPass({
       saveIfChanged: player.saveIfChanged,
       syncLeavingBook: (b) => resumeSync.syncBook(b, applyPull: false),
     );
+
+/// The resume sync's chapter-id lookup (#5536): the local download rows first, then the
+/// book detail, so a streamed chapter (no local row) still resolves.
+ChapterIdResolver chapterIdResolverFor(DriftLocalLibrary library, SyncController sync) =>
+    (bookId, uuid) async {
+      for (final c in await library.chaptersForBook(bookId)) {
+        if (c.uuid == uuid) return c.chapterId;
+      }
+      try {
+        await sync.ensureServerDetail(bookId); // not a cached offline stand-in
+      } catch (_) {
+        return null; // no detail reachable: nothing to key the PUT by (unchanged behaviour)
+      }
+      for (final c in sync.chaptersOf(bookId)) {
+        if (c.uuid == uuid) return c.id;
+      }
+      return null;
+    };

@@ -24,6 +24,35 @@ describe('validateStatsBody', () => {
   it('rejects a far-future date', () => {
     expect(validateStatsBody({ sessionId: 's', days: [{ date: '2099-01-01', seconds: 1 }] }, NOW)).toMatch(/future/);
   });
+  // Days are keyed by the phone's LOCAL date, so a phone east of UTC sends a
+  // date whose UTC midnight is still ahead of the server — up to 14 h (#5514).
+  describe('future boundary (UTC+14)', () => {
+    const now = Date.parse('2026-12-11T10:00:00Z');
+    const check = (date: string, at = now) =>
+      validateStatsBody({ sessionId: 's', days: [{ date, seconds: 1 }] }, at);
+
+    it("accepts a UTC+11 phone's local date", () => {
+      // 00:00 on the 12th at UTC+11 is 13:00Z on the 11th.
+      expect(check('2026-12-12', Date.parse('2026-12-11T13:00:00Z'))).toBeNull();
+    });
+    it('accepts a date whose midnight is exactly 14 h ahead', () => {
+      expect(check('2026-12-12')).toBeNull();
+    });
+    it('rejects a date whose midnight is 14 h + 1 ms ahead', () => {
+      expect(check('2026-12-12', now - 1)).toBe('day.date is too far in the future');
+    });
+    it('rejects a date a full extra day ahead', () => {
+      expect(check('2026-12-13')).toBe('day.date is too far in the future');
+    });
+    it("accepts today's and yesterday's dates", () => {
+      expect(check('2026-12-11')).toBeNull();
+      expect(check('2026-12-10')).toBeNull();
+    });
+  });
+  it('keeps the past floor at 2020-01-01', () => {
+    expect(validateStatsBody({ sessionId: 's', days: [{ date: '2020-01-01', seconds: 1 }] }, NOW)).toBeNull();
+    expect(validateStatsBody({ sessionId: 's', days: [{ date: '2019-12-31', seconds: 1 }] }, NOW)).toMatch(/past/);
+  });
   it('rejects an absurd-past date (before 2020)', () => {
     expect(validateStatsBody({ sessionId: 's', days: [{ date: '1999-01-01', seconds: 1 }] }, NOW)).toMatch(/past/);
   });
