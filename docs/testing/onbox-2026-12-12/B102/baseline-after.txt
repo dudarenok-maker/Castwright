@@ -1,0 +1,5 @@
+title	language	languageSource	spokenTotal	tagTotal	narratorIdSpoken	share	modelNarrator	demotedNarrator	unknownOriginNarrator	unattributedSpeech	splitSpeech	orphanSpoken	tagNarratorSpan	dashOnlySpoken	castCount	state
+Сергей Лукьяненко / The Night Watch Tetralogy / Ночной дозор	ru	declared	1085	245	315	32.2%	315	0	0	58	46	8	128	997	40	ok
+  Сергей Лукьяненко / The Night Watch Tetralogy / Ночной дозор — worst chapter 7: 49/163 narrator
+
+JSON report written to C:\Users\<you>\AppData\Local\Temp\claude\s\475792502168\scratchpad\r1212\b102raw\baseline-after.json

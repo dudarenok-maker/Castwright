@@ -14,7 +14,7 @@
 
    Pairs with docs/features/archive/68-streaming-link-tile.md. */
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import {
   mkdtempSync,
   mkdirSync,
@@ -246,5 +246,33 @@ describe('GET /share/:slug', () => {
     const res = await request(app).get(`/share/${mint.body.slug}`);
     expect(res.status).toBe(409);
     expect(res.body.error).toBe('no_m4b_ready');
+  });
+});
+
+describe('GET /share/:slug sendFile callback (#5669)', () => {
+  it('logs a real send failure at error level but not a client abort', async () => {
+    seedM4bExport();
+    const mint = await request(app).post(`/api/books/${bookId}/share`).send({});
+    const url = `/share/${mint.body.slug}`;
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sf = vi.spyOn(express.response, 'sendFile');
+    try {
+      sf.mockImplementation(function (this: express.Response, _p: unknown, _o: unknown, cb?: (e?: Error) => void) {
+        cb?.(Object.assign(new Error('Request aborted'), { code: 'ECONNABORTED' }));
+        if (!this.writableEnded) this.end();
+      } as never);
+      await request(app).get(url);
+      expect(errSpy).not.toHaveBeenCalled();
+
+      sf.mockImplementation(function (this: express.Response, _p: unknown, _o: unknown, cb?: (e?: Error) => void) {
+        cb?.(new Error('disk exploded'));
+      } as never);
+      const res = await request(app).get(url);
+      expect(res.status).toBe(500);
+      expect(errSpy).toHaveBeenCalledTimes(1);
+      expect(String(errSpy.mock.calls[0][0])).toContain('[share] sendFile failed for');
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
