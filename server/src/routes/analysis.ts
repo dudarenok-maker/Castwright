@@ -42,7 +42,7 @@ import {
   staleRunWriteDropped,
   type RunEpochFence,
 } from '../store/analysis-run-epoch.js';
-import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, servedByOf } from '../analyzer/errors.js';
+import { AnalyzerReasoningOverflowError, GeminiContentBlockedError, AnalyzerTargetInputTooLargeError, StaleRunEpochError, AnalyzerInvalidOutputError, markServedBy, servedByOf } from '../analyzer/errors.js';
 import { detectOllamaDevice, unloadResidentOllama } from './ollama-health.js';
 import { setLastKnownAnalyzerDevice } from '../gpu/analyzer-device-state.js';
 import { foldMinorCast } from '../analyzer/fold-minor-cast.js';
@@ -4187,7 +4187,18 @@ export async function attributeChapterStage2(opts: {
           analyzer: escalationAnalyzer,
           manuscriptId: opts.manuscriptId,
           chapterId: opts.chapter.id,
-          stageCall: opts.stageCall,
+          /* #5703 — tag HERE, where this window's analyzer is chosen (the knob is read
+             per chapter and is live), so the headline reflects the analyzer that ran. */
+          stageCall:
+            escalationMode === 'cloud'
+              ? {
+                  ...opts.stageCall,
+                  onReasoningOverflow: (err) => {
+                    markServedBy(err, 'escalation');
+                    opts.stageCall.onReasoningOverflow?.(err);
+                  },
+                }
+              : opts.stageCall,
           rosterIds,
           budget,
           maxWindowsPerChapter: configValue<number>('analyzer.structure.maxWindowsPerChapter'),
@@ -4255,7 +4266,10 @@ export async function attributeChapterStage2(opts: {
     failure's copy (F7 — "naming the chapter"); only the FIRST overflow's
     chapter is kept, mirroring `reasoningOverflowError`'s own ??=. `phase` is
     the phase whose model made the overflowing call (#3435), kept the same
-    way, so the terminal failure names that phase's model. Returns
+    way, so the terminal failure names that phase's model. An overflow from the
+    cloud-escalation analyzer (a bare GeminiAnalyzer, outside any
+    FallbackAnalyzer) arrives already tagged 'escalation' by
+    attributeChapterStage2, which chose that analyzer (#5703). Returns
     whether `err` was a reasoning overflow. */
 export function noteReasoningOverflow(
   job: AnalysisJob,
@@ -4692,7 +4706,7 @@ function setPhaseEngine(job: AnalysisJob, phase: 0 | 1, engine: AnalysisEngine):
 /* #5626 — the label for a phase's progress and failure text: whoever serves its calls now. `engine`/`modelId`
    follow the phase's own onFallback; the run switch covers the gap before that fires, when another phase has
    already switched away from the same primary and this phase's next call will go straight to the target.
-   A failure names whoever served THAT request (`err`'s tag, set by FallbackAnalyzer): a call still in flight
+   A failure names whoever served THAT request (`err`'s tag, set by FallbackAnalyzer or, for a cloud escalation, by attributeChapterStage2): a call still in flight
    on the primary can fail after a sibling call tripped the switch, and it was the primary's failure. */
 function servingLabel(job: AnalysisJob, selection: AnalyzerSelection, engine: AnalysisEngine, modelId: string, who?: unknown): string {
   const { fallbackEngine, fallbackModel } = selection;
