@@ -81,7 +81,9 @@ vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
     ...real,
     reconcileSlug: async (...args: Parameters<typeof real.reconcileSlug>) => {
       const slug = args[1];
-      if (takeHooks.faultSlugRead === slug) {
+      /* A `migrate: false` call only lists and replays journals and never opens the audio, so it cannot
+         meet a read lock: the fault fires on the calls that migrate, where the sniff's open really fails. */
+      if (takeHooks.faultSlugRead === slug && args[2]?.migrate !== false) {
         /* #5621: the error a chapter file held against reads produced on Windows (an open that hit EBUSY). */
         const path = join(audioRoot, `${slug}.mp3`);
         throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${path}'`), { code: 'EBUSY', syscall: 'open', path });
@@ -3513,15 +3515,17 @@ describe('the restructure settles its slugs first, with the presence test as an 
   });
 
   it('(c4) a chapter file locked against reads fails the merge whole, up front, with nothing half-done (#5621)', async () => {
+    /* As on the box: chapter 3 is held, and the merge of [1, 2] renumbers it, so it is in the plan. */
+    seedAudio('03-chapter-three');
     stripStamps();
     const audioFiles = () => readdirSync(audioRoot).sort();
-    const bytesOf = () => audioFiles().map((f) => [f, readFileSync(join(audioRoot, f)).toString('base64')]);
+    const mp3Bytes = () => audioFiles().filter((f) => f.endsWith('.mp3')).map((f) => [f, readFileSync(join(audioRoot, f)).toString('base64')]);
     const idsAndSlugs = () => readState().chapters.map((c) => [c.id, c.slug]);
     const audioBefore = audioFiles();
-    const bytesBefore = bytesOf();
+    const bytesBefore = mp3Bytes();
     const chaptersBefore = idsAndSlugs();
 
-    takeHooks.faultSlugRead = '02-chapter-two';
+    takeHooks.faultSlugRead = '03-chapter-three';
     const merge = () => request(app).post(`/api/books/${bookId}/chapters/merge`).send({ chapterIds: [1, 2] });
     const refused = await merge();
     expect(refused.status, JSON.stringify(refused.body)).toBe(500);
@@ -3536,8 +3540,11 @@ describe('the restructure settles its slugs first, with the presence test as an 
     expect(again.status).toBe(500);
     expect(readFileSync(statePath(), 'utf8')).toBe(stateBefore);
     expect(existsSync(hintsPath())).toBe(false);
+    /* No rename, no relabel/discard/journal file; the audio and the ids and slugs are as they were. The
+       earlier slugs' reconcile may re-serialise a sidecar before the held one throws, so those bytes are not pinned. */
     expect(audioFiles()).toEqual(audioBefore);
-    expect(bytesOf()).toEqual(bytesBefore);
+    expect(audioFiles().filter((f) => /\.(relabel|discard)-|\.take-journal\./.test(f))).toEqual([]);
+    expect(mp3Bytes()).toEqual(bytesBefore);
     expect(idsAndSlugs()).toEqual(chaptersBefore);
 
     // Control: with the fault cleared the same merge succeeds, so the fault caused the refusal.
