@@ -264,9 +264,17 @@ export function extractRelease(zipPath: string, releaseDir: string, topDir: stri
   });
 }
 
+/** Only `.cmd`/`.bat` launchers (npm.cmd) need a shell on Windows; Node refuses
+ *  to spawn them without one. A real exe (venv python.exe) must NOT get one:
+ *  cmd.exe would read the `>`/`<` in `onnxruntime-gpu>=1.26,<1.27` as
+ *  redirection (#5771). */
+export function needsShell(cmd: string, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
+}
+
 function run(cmd: string, args: string[], cwd: string): Promise<void> {
   return new Promise((res, rej) => {
-    const child = spawn(cmd, args, { cwd, stdio: 'inherit', shell: isWin(), windowsHide: true });
+    const child = spawn(cmd, args, { cwd, stdio: 'inherit', shell: needsShell(cmd), windowsHide: true });
     child.on('error', rej);
     child.on('exit', (code) => (code === 0 ? res() : rej(new Error(`${cmd} ${args.join(' ')} exited ${code}`))));
   });
