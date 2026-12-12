@@ -520,8 +520,28 @@ describe('html-utils stays linear on malformed runs (#5708)', () => {
   it.each([
     ['`<A<div` x13334', `<p>He said ${'<A<div'.repeat(13334)}`],
     ['`x</p<div ` x10000', '<p>He said ' + 'x</p<div '.repeat(10000)],
-    ['`<A<div` x13334 then a `>`', `<p>He said ${'<A<div'.repeat(13334)}>`],
+    /* 60,000 spaces after the `>` give each opener a tail to scan: without the memo of
+       removeInWordSpacers every opener scans it again. */
+    ['`<A<div` x13334 then a `>` and a tail', `<p>He said ${'<A<div'.repeat(13334)}>${' '.repeat(60000)}`],
   ])('the v3 spacer on %s', (_name, html) => {
+    const [, ms] = timed(() => stripHtml(html, 3));
+    expect(ms).toBeLessThan(BUDGET_MS);
+  });
+
+  /* Every case spelling of a block tag, with U+017F for the s and U+212A for the k: the
+     `i` flag folds them all to one name, so they must share one tail regex and one scan. */
+  it('the v3 spacer on every spelling of the block tags after one `>`', () => {
+    const spellings = (name: string): string[] =>
+      [...name].reduce<string[]>(
+        (acc, ch) => {
+          const forms = [ch, ch.toUpperCase(), ...(ch === 's' ? ['\u017f'] : []), ...(ch === 'k' ? ['\u212a'] : [])];
+          return acc.flatMap((p) => [...new Set(forms)].map((c) => p + c));
+        },
+        [''],
+      );
+    const names = ['div', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'dd', 'dt', 'section', 'article'].flatMap(spellings);
+    expect(names.length).toBeGreaterThan(1800);
+    const html = `<p>He said ${names.map((n) => `<A<${n}`).join('')}>${' '.repeat(160000)}`;
     const [, ms] = timed(() => stripHtml(html, 3));
     expect(ms).toBeLessThan(BUDGET_MS);
   });
@@ -610,9 +630,10 @@ describe('html-utils equals the original regexes (#5708)', () => {
     ['the spacer after a `/>`-ended opener is kept', '<p>T<div class="x/"></div>he rain.</p>'],
     ['the closer must match the opener name', '<p>T<div></li>he rain.</p>'],
     ['the closer matches the opener in another case', '<p>T<DIV></div>he rain.</p>'],
-    ['two names after the same `>`', '<p>T<div <li></li>he rain.</p>'],
+    ['two names after the same `>`', '<A<div<A<li></li>he'],
+    ['two names with one first letter after the same `>`', '<A<div<A<dd></dd>he'],
     ['a second opener inside the first one\'s attributes, closed under another name', '<p>T<div <1a<li></li>he rain.</p>'],
-    ['an opener whose `>` is shared with a later opener', '<p>T<div <div></div>he rain.</p>'],
+    ['an opener whose `>` is shared with a later opener', '<A<div<A<div>he</div>'],
     ['U+017F opens a `section`', '<p>T<\u017fection></SECTION>he rain.</p>'],
     ['no `>` at all after the opener', '<p>T<div he rain.</p'],
   ])('spacer: %s', (_name, html) => {
