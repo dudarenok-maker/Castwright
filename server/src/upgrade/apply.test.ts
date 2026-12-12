@@ -251,6 +251,31 @@ describe('applyUpgrade', () => {
   });
 });
 
+describe('readReqHash (real, #5773)', () => {
+  it('falls back to the venv stamp reqHash when .req-hash is absent', () => {
+    const root = mkdtempSync(join(tmpdir(), 'castwright-reqhash-'));
+    try {
+      writeFileSync(join(root, '.venv-stamp.json'), JSON.stringify({ pythonTag: 'cp312', profile: 'cpu', reqHash: 'abc' }));
+      const steps = createApplySteps({ venvDir: root, log: () => {} });
+      expect(steps.readReqHash()).toBe('abc');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('prefers a present .req-hash over the stamp (a later pip apply is newer)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'castwright-reqhash-'));
+    try {
+      writeFileSync(join(root, '.venv-stamp.json'), JSON.stringify({ pythonTag: 'cp312', profile: 'cpu', reqHash: 'abc' }));
+      writeFileSync(join(root, '.req-hash'), 'newer');
+      const steps = createApplySteps({ venvDir: root, log: () => {} });
+      expect(steps.readReqHash()).toBe('newer');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('flipPointer (real, #4443 P5-1)', () => {
   it('replaces a read-only .current-version without deleting it first', async () => {
     const root = mkdtempSync(join(tmpdir(), 'castwright-flip-'));

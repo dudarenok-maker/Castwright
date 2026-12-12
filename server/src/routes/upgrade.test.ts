@@ -130,6 +130,20 @@ describe('GET /api/upgrade/state', () => {
     expect(res.body.phase).toBe('idle');
     expect(res.body.busy).toBe(false);
   });
+
+  it('clears restarting to idle once the running version is the candidate (#5773)', async () => {
+    writeFileSync(join(stagingDir, 'state.json'), JSON.stringify({ phase: 'restarting', candidateVersion: '1.6.0' }));
+    const res = await request(app).get('/api/upgrade/state');
+    expect(res.body.phase).toBe('idle');
+    expect(readState().phase).toBe('idle');
+  });
+
+  it('keeps restarting while the running version is not the candidate (#5773)', async () => {
+    writeFileSync(join(stagingDir, 'state.json'), JSON.stringify({ phase: 'restarting', candidateVersion: '1.7.0' }));
+    const res = await request(app).get('/api/upgrade/state');
+    expect(res.body.phase).toBe('restarting');
+    expect(readState().phase).toBe('restarting');
+  });
 });
 
 describe('POST /api/upgrade/stage', () => {
