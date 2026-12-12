@@ -496,8 +496,9 @@ export function planOrtSwap(profile, platform) {
       // venv's existing onnxruntime exactly as it was. A mid-write failure (disk
       // full, a locked file) is rolled back by pip only when an onnxruntime-gpu
       // dist is already installed; with none, the shared files can be left
-      // GPU-owned beside the plain dist-info - detectOrtOwner then reads
-      // 'clobbered' and the next swap re-lays it. The
+      // GPU-owned beside the plain dist-info - detectOrtOwner reads 'swap'
+      // there and ensureOrtMarker refuses to certify it ('clobbered'); the
+      // next swap re-lays it. The
       // plain `onnxruntime` and `onnxruntime-gpu` dists share the `onnxruntime/`
       // import package, so the plain uninstall below deletes the files it
       // recorded - which by now are the GPU wheel's - and the SAME

@@ -26,7 +26,7 @@
  * the very DLLs the sidecar maps). Never spawns anything itself. */
 
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { planOrtSwap, ortRepairSteps, applyOrtMarkerDelete, applyOrtMarkerWrite, ensureOrtMarker, sitePackagesDir, detectOrtOwner, findPlainOrtDistInfos } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { planOrtSwap, ortRepairSteps, applyOrtMarkerDelete, applyOrtMarkerWrite, ensureOrtMarker, sitePackagesDir, detectOrtOwner, findPlainOrtDistInfos, readInstalledOrtVersion } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 export type OrtRestoreOutcome =
   /** The profile wants plain onnxruntime — nothing to swap; any marker of ours is removed. */
@@ -58,7 +58,7 @@ export async function restoreOrtRuntime(deps: OrtRestoreDeps): Promise<OrtRestor
     return 'not-needed';
   }
   const sp = sitePackagesDir(venvDir);
-  if (sp && detectOrtOwner(sp) === 'swap' && findPlainOrtDistInfos(sp).length === 0) {
+  if (sp && detectOrtOwner(sp) === 'swap' && findPlainOrtDistInfos(sp).length === 0 && readInstalledOrtVersion(sp, plan.ortPackage) !== null) {
     ensureOrtMarker(venvDir, log);
     return 'already-in-place';
   }

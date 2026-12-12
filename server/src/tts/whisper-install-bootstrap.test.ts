@@ -295,6 +295,9 @@ describe('WhisperInstallBootstrap', () => {
       writeFileSync(join(venvDir, '.venv-stamp.json'), JSON.stringify({ pythonTag: 'cp312', profile, reqHash: 'x' }));
       // …but pip just clobbered it with the plain CPU build.
       writeFileSync(join(sp, 'onnxruntime', 'capi', 'build_and_package_info.py'), "package_name = 'onnxruntime'\n");
+      // The importable core detectOrtOwner requires, so this reads 'plain' (#5771).
+      writeFileSync(join(sp, 'onnxruntime', '__init__.py'), '');
+      writeFileSync(join(sp, 'onnxruntime', 'capi', 'onnxruntime_pybind11_state.pyd'), 'x');
       mkdirSync(join(sp, 'onnxruntime-1.29.0.dist-info'));
       writeFileSync(join(sp, 'onnxruntime-1.29.0.dist-info', 'INSTALLER'), 'pip\n');
       writeFileSync(join(sp, 'onnxruntime-1.29.0.dist-info', 'RECORD'), 'x\n');

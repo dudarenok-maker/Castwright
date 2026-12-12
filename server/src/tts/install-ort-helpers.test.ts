@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
-import { planOrtSwap, extraRuntimeSteps, ortRepairSteps, runOrtSwapSteps } from '../../tts-sidecar/scripts/install-ort.mjs';
+import { planOrtSwap, extraRuntimeSteps, ortRepairSteps, runOrtSwapSteps, writeOrtMarker, isOurMarker } from '../../tts-sidecar/scripts/install-ort.mjs';
 
 describe('planOrtSwap', () => {
   // The overlay ALWAYS installs plain `onnxruntime` (kokoro-onnx's core dep). The
@@ -167,6 +167,37 @@ describe('runOrtSwapSteps (the CLI loop)', () => {
     }
     expect(installs).toBe(3); // the repair really ran
     expect(calls[calls.length - 1]).toEqual(ortRepairSteps(plan, 2)[0]);
+  });
+
+  it('deletes our marker BEFORE the first pip call, and again when a step fails (#2192)', () => {
+    const plan = planOrtSwap('nvidia', 'win32');
+    const venv = mkdtempSync(join(tmpdir(), 'ort-cli-'));
+    const sp = join(venv, 'Lib', 'site-packages');
+    mkdirSync(sp, { recursive: true });
+    const markers = () =>
+      readdirSync(sp).filter((d) => /^onnxruntime-\d.*\.dist-info$/.test(d) && isOurMarker(join(sp, d))).length;
+    writeOrtMarker(sp, '1.26.0'); // a stale marker certifying an earlier swap
+    expect(markers()).toBe(1);
+    const seen: number[] = [];
+    let n = 0;
+    const spawn = () => {
+      seen.push(markers());
+      // A stale marker re-appears mid-run; the failure path must clear it again.
+      if (++n === 2) {
+        writeOrtMarker(sp, '1.26.0');
+        return { status: 7 };
+      }
+      return { status: 0 };
+    };
+    try {
+      expect(runOrtSwapSteps('python', venv, plan, spawn)).toBe(7);
+      // No marker at the first call; the repair call runs after the failure-path delete.
+      expect(seen[0]).toBe(0);
+      expect(seen[seen.length - 1]).toBe(0);
+      expect(markers()).toBe(0);
+    } finally {
+      rmSync(venv, { recursive: true, force: true });
+    }
   });
 
   it('a failure at the first step runs no repair', () => {

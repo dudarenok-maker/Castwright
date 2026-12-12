@@ -46,6 +46,25 @@ describe('detectOrtOwner', () => {
     expect(detectOrtOwner(root)).toBe('none');
   });
 
+  it('reads the real Linux ABI-tagged pybind name as an importable core (swap, not none)', () => {
+    const root = mkTmp('sp-');
+    const capi = join(root, 'onnxruntime', 'capi');
+    mkdirSync(capi, { recursive: true });
+    writeFileSync(join(root, 'onnxruntime', '__init__.py'), '');
+    writeFileSync(join(capi, 'onnxruntime_pybind11_state.cpython-312-x86_64-linux-gnu.so'), 'x');
+    writeFileSync(join(capi, 'build_and_package_info.py'), "package_name = 'onnxruntime-gpu'\n");
+    expect(detectOrtOwner(root)).toBe('swap');
+  });
+
+  it('reports none when the pybind module is present but onnxruntime/__init__.py is gone', () => {
+    const root = mkTmp('sp-');
+    const capi = join(root, 'onnxruntime', 'capi');
+    mkdirSync(capi, { recursive: true });
+    writeFileSync(join(capi, 'onnxruntime_pybind11_state.pyd'), 'x');
+    writeFileSync(join(capi, 'build_and_package_info.py'), "package_name = 'onnxruntime-gpu'\n");
+    expect(detectOrtOwner(root)).toBe('none');
+  });
+
   it('reads the GPU wheel as a swap distribution', () => {
     const root = venvWith("package_name = 'onnxruntime-gpu'\n__version__ = '1.27.0'\n");
     expect(detectOrtOwner(root)).toBe('swap');

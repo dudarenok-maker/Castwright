@@ -191,4 +191,22 @@ describe('restoreOrtRuntime', () => {
     expect(outcome).not.toBe('already-in-place');
     expect(pip.length).toBeGreaterThan(0);
   });
+
+  it('owner reads swap (importable core) but the GPU dist-info is gone (a kill mid-write): NOT already-in-place, the swap re-runs', async () => {
+    const { venvDir, sp } = fakeVenv('swap');
+    rmSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true, force: true });
+    const pip: string[][] = [];
+    const outcome = await restoreOrtRuntime({
+      venvDir, profile: 'nvidia', platform: 'win32',
+      runPip: async (a) => {
+        pip.push([...a]);
+        if (a.includes('--force-reinstall')) {
+          mkdirSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info'), { recursive: true });
+          writeFileSync(join(sp, 'onnxruntime_gpu-1.26.0.dist-info', 'METADATA'), 'Version: 1.26.0\n');
+        }
+      },
+    });
+    expect(outcome).toBe('swapped');
+    expect(pip.length).toBeGreaterThan(0);
+  });
 });
