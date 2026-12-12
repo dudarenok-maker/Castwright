@@ -124,8 +124,9 @@ void main() {
         root: '/t',
       ),
       settingsStore: SettingsStore(fs, path: '/t/settings.json'),
-      settings: AppSettings.defaults
-          .copyWith(autoDeleteFinished: true, keepRecentBooks: 1),
+      // Auto-delete starts off so the launch pass (#5535) leaves F's audio alone;
+      // it is switched on below, once the screen has loaded.
+      settings: AppSettings.defaults.copyWith(keepRecentBooks: 1),
       resumeSync: ResumeSyncService(
         progressApi: _NoopProgressApi(),
         playbackStore: lib,
@@ -169,6 +170,7 @@ void main() {
 
     await waitFor(
         () async => find.byKey(const Key('book-menu-F')).evaluate().isNotEmpty);
+    rt.settings = rt.settings.copyWith(autoDeleteFinished: true);
     await tester.tap(find.byKey(const Key('book-menu-F')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Update (re-sync)'));

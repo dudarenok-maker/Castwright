@@ -56,6 +56,35 @@ void main() {
       expect(refs(plan.chapterFilesToDrop), ['other/o1']);
     });
 
+    test('heldBookIds keeps the held book out of the finished drops', () {
+      final plan = planStorageEviction(
+        books: [
+          book('held', 't', [ch('h1', 100, finished: true)]),
+          book('other', 't', [ch('o1', 100, finished: true)]),
+        ],
+        capBytes: 100000,
+        autoDeleteFinished: true,
+        keepRecentBooks: 1,
+        heldBookIds: {'held'},
+      );
+      expect(refs(plan.chapterFilesToDrop), ['other/o1']);
+    });
+
+    test('never evicts the held book, even the oldest; the next-oldest goes', () {
+      final plan = planStorageEviction(
+        books: [
+          book('held', '2026-06-01T00:00:00Z', [ch('a', 400)]),
+          book('mid', '2026-06-02T00:00:00Z', [ch('b', 400)]),
+          book('new', '2026-06-06T00:00:00Z', [ch('c', 400)]),
+        ],
+        capBytes: 1000, // 1200 total; the held bytes still count
+        autoDeleteFinished: false,
+        keepRecentBooks: 1,
+        heldBookIds: {'held'},
+      );
+      expect(plan.booksToEvict, ['mid']);
+    });
+
     test('evicts the least-recently-played book when over cap', () {
       final plan = planStorageEviction(
         books: [
