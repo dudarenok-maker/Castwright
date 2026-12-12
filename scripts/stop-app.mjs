@@ -9,8 +9,8 @@
 // behind an invoked-directly check (mirrors start-app-prod.mjs), so
 // importing killTree() alone for testing is side-effect-free.
 
-import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import net from 'node:net';
@@ -21,6 +21,7 @@ import {
 } from './lib/sidecar-sweep-port.mjs';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
 import { pidIsAlive } from './lib/pid-alive.mjs';
+import { pidStartTimeMs } from './lib/pid-start-time.mjs';
 import { pruneDeadServerOwners } from './lib/server-owner.mjs';
 import { waitForExit } from './restart-after-upgrade.mjs';
 
@@ -33,6 +34,10 @@ import { waitForExit } from './restart-after-upgrade.mjs';
 // that a genuinely stuck process still reports 'failed' promptly.
 const STOP_GRACE_MS = 5000;
 const STOP_POLL_INTERVAL_MS = 100;
+// #4054 — a process that wrote a pid file started BEFORE the write; one that
+// started more than this long after it is a different process wearing a reused
+// pid (stop-app.ps1's Test-PidFileOwnsProcess uses the same 5 s slack).
+const PID_REUSE_SLACK_MS = 5000;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '..');
@@ -40,7 +45,23 @@ const repoRoot = resolve(__dirname, '..');
 // versioned-install layout, fs-1) so this sweep looks in the SAME .run/ the
 // server actually wrote its owner note to, rather than always <repoRoot>/.run
 // (#2632 N29).
-const runDir = process.env.APP_RUN_DIR ? resolve(process.env.APP_RUN_DIR) : resolve(repoRoot, '.run');
+//
+// #5772 — when APP_RUN_DIR is unset and this script lives in a versioned
+// install's releases/vX.Y.Z folder, the app's pid files are in EITHER the
+// install's .run (started by launch.mjs, which sets APP_RUN_DIR) OR the
+// release's own .run (started by `npm run start:prod` from the release
+// folder, start-app-prod.mjs). Return both, so stop finds whichever wrote them.
+export function resolveRunDirs({ appRunDir, repoRoot: root, exists = existsSync }) {
+  if (appRunDir) return [resolve(appRunDir)];
+  const own = join(root, '.run');
+  const releasesDir = dirname(root);
+  if (basename(releasesDir) === 'releases') {
+    const installRoot = dirname(releasesDir);
+    if (exists(join(installRoot, 'launch.mjs'))) return [join(installRoot, '.run'), own];
+  }
+  return [own];
+}
+const runDirs = resolveRunDirs({ appRunDir: process.env.APP_RUN_DIR, repoRoot });
 const serverEnvPath = resolve(repoRoot, 'server', '.env');
 
 const isWindows = process.platform === 'win32';
@@ -176,26 +197,44 @@ function probeAndSweep(port) {
  *  nothing in production passes them. */
 export async function main({
   kill = killTree,
-  runDirPath = runDir,
+  runDirPath = runDirs,
   probe = probeAndSweep,
   log = info,
   exit = process.exit,
   pruneOwners = pruneDeadServerOwners,
+  isAlive = pidIsAlive,
+  startTimeOf = pidStartTimeMs,
 } = {}) {
   let killedAny = false;
   let failedAny = false;
-  for (const name of ['server', 'tts']) {
-    const pidPath = resolve(runDirPath, `${name}.pid`);
+  const dirs = [].concat(runDirPath);
+  for (const dir of dirs) for (const name of ['server', 'tts']) {
+    const pidPath = resolve(dir, `${name}.pid`);
     if (!existsSync(pidPath)) continue;
     const raw = readFileSync(pidPath, 'utf8').trim();
+    let writtenMs = null;
+    try {
+      writtenMs = statSync(pidPath).mtimeMs;
+    } catch {}
     rmSync(pidPath, { force: true });
     const pid = Number.parseInt(raw, 10);
     if (!Number.isInteger(pid) || pid <= 0) continue;
+    // #4054 — judge identity BEFORE the kill: a pid file outlives its process
+    // after a crash or reboot and the OS reuses pids. A live process that
+    // started after the file was written is not the one that wrote it. An
+    // unknown start time (probe failed, process gone) keeps the old behaviour.
+    if (writtenMs !== null && isAlive(pid)) {
+      const startedMs = startTimeOf(pid);
+      if (startedMs !== null && startedMs > writtenMs + PID_REUSE_SLACK_MS) {
+        log(`[SKIP] ${name} pid=${pid} was started after its pid file was written (pid reused by another process); not killing it`);
+        continue;
+      }
+    }
     const outcome = await kill(pid);
     // #3264 — taskkill /F never runs the server's own marker release, so drop
     // its owner marker here, while the pid is freshly dead and cannot have been
     // reused yet.
-    if (name === 'server' && (outcome === 'killed' || outcome === 'gone')) pruneOwners(runDirPath);
+    if (name === 'server' && (outcome === 'killed' || outcome === 'gone')) pruneOwners(dir);
     if (outcome === 'killed') {
       log(`[STOP] ${name} pid=${pid}`);
       killedAny = true;
@@ -225,7 +264,13 @@ export async function main({
   const serverPort = resolveConfiguredServerPort(serverEnvPath);
   const basePorts = serverPort ? [serverPort] : [];
   const stillListening = [];
-  const portsToSweep = buildPortsToSweep(basePorts, runDirPath, serverEnvPath);
+  const portsToSweep = buildPortsToSweep(basePorts, dirs[0], serverEnvPath);
+  // A versioned install has a second run dir; its sidecar owner note names a port too.
+  for (const dir of dirs.slice(1)) {
+    for (const port of buildPortsToSweep([], dir, serverEnvPath)) {
+      if (!portsToSweep.includes(port)) portsToSweep.push(port);
+    }
+  }
   for (const port of portsToSweep) {
     if (await probe(port)) stillListening.push(port);
   }

@@ -504,7 +504,7 @@ export async function decideLaunchAction({
           kind: 'fail',
           message:
             `Port :${port} is occupied by a process that does not answer /api/health — ` +
-            `likely a stale or foreign server. Run "npm run stop" and retry.`,
+            `likely a stale or foreign server. Run "npm run stop:prod" and retry.`,
         };
       }
       if (isOwnServerInstance(served, runDir)) return ownServerOnTargetSkip(port, url, served);
