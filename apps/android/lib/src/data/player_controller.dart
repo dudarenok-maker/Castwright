@@ -100,7 +100,12 @@ class PlayerController {
     this._sessionId,
     this._localDate,
     this._streaming,
-  })  : _engine = audioEngine,
+    // #5597: monotonic ms source for listen-stats elapsed time; null falls back
+    // to [clock] (tests). Production passes a stopwatch so a wall-clock
+    // correction mid-play is not credited as listening time.
+    int Function()? monotonicMs,
+  })  : _monotonicMs = monotonicMs, // ignore: prefer_initializing_formals
+        _engine = audioEngine,
         _store = playbackStore,
         _loadPlaylist = playlistLoader,
         _now = clock,
@@ -147,6 +152,7 @@ class PlayerController {
   final PlaybackStore _store;
   final PlaylistLoader _loadPlaylist;
   final DateTime Function() _now;
+  final int Function()? _monotonicMs;
   final Duration _autosaveInterval;
 
   // fs-16: listen-stats accumulator — null when no db/sessionId injected.
@@ -425,6 +431,7 @@ class PlayerController {
           bookId,
           () => _now().millisecondsSinceEpoch,
           ld,
+          _monotonicMs,
         );
       } else if (acc.bookId != bookId) {
         // Book changed via a direct openBook call (e.g. car browse): flush + retarget.
