@@ -4,6 +4,52 @@ This is the register's change log up to 2026-11-28, moved out of [the register](
 
 From 2026-12-11 each on-box run's discharges are recorded in a section below, newest first; nothing else is logged here. A discharge's full observations stay in the run sheet, the results folder or the issue, and the pull request carries the rest.
 
+## Rows discharged and moved by the 2026-12-12 on-box run
+
+Run on 2026-12-12 on `main` @ d6e0dd2f by Claude (Opus 5.5 in the main session, Sonnet 5.5 in the parallel lanes) for the repo owner. Rows were removed only where every owed observation was run on the box; the others were edited down to what is still owed. Evidence is under [`onbox-2026-12-12/`](onbox-2026-12-12/) unless a path says otherwise.
+
+### A127, An existing book keeps its old text and a new import keeps its paragraphs (extractor pin) (#4217)
+
+2026-12-12, Claude on-box run against the operator's real EPUB corpus and a copy of the live library, no GPU. Version 1 still reproduces `main`'s old text on the real books, and version 2's extra breaks over version 1 matched the 2026-12-11 counts: 95 on both the EPUB and the MOBI of one book, 68 on another MOBI. Version 3 adds none on the first two and 2 on the third, the known gap. Each remaining break was opened and has a cause: OCR debris in one book, glossary blocks in another, and real `<div class="paragraph">` splits in the source XHTML of a third. One book's chapter 13 that version 1 glued into a single word now keeps its second block in capitals, as the source has it; this is recorded as cosmetic, not a defect. A new import was stamped `manuscriptExtractorVersion: 3`, and its chapter 10 has 39 paragraphs and 9,878 characters (versions 1, 2 and 3 give 39, 40 and 39). No live book was re-parsed. Evidence: [`onbox-2026-12-12/A127.md`](onbox-2026-12-12/A127.md) and `A127-counts.jsonl`.
+
+### A128, EPUB and MOBI books read the same through the parse worker as in-process (#4242)
+
+2026-12-12, Claude on-box run, `main` @ d6e0dd2f (contains PR #5572's version-3 harness and PR #5541's error-class fix), over the same corpus as 2026-12-11: `C:\Claude\castwright-corpus\epubs\en` and the Calibre library, 970 distinct books. The summary line reads `parity: 979 books (970 distinct) — identical 2742, differ 0, error-same 168, error-differ 0, in-process-crash 0`. Every book was parsed at extractor versions 1, 2 and 3. The 48 class-name `error-differ` lines of 2026-12-11 are gone. Evidence: [`onbox-2026-12-12/A128.md`](onbox-2026-12-12/A128.md).
+### E9, `measure-attribution.mjs` against the real workspace (#1984)
+
+2026-12-12, Claude on-box run, on a copy of the workspace (the script writes `state.json`, #5586). Because the Gemini quota was spent again, the re-analysis used a local Ollama `qwen3.5:4b` and took 34 minutes, on one Russian book. Before and after: `modelNarrator` went from 0 to 200, `unknownOrigin` from 193 to 0, `demotedNarrator` stayed 0, `orphanSpoken` went from 0 to 11, and the cast from 7 to 10. The script measured the change the spec asks for: unknown-origin narration became model-attributed narration. One reading needs a diagnosis but does not block the row: the server log said "Demoted 9 of 2245 sentences" while the measurement read `demotedNarrator` 0 and `orphanSpoken` 11. Evidence: [`onbox-2026-12-12/E9.md`](onbox-2026-12-12/E9.md) and `E9/`.
+
+### B102 narrowed
+
+2026-12-12, Claude Sonnet at main d6e0dd2f with Ollama 0.40.21 on the 16 GB card, on a copy of Night Watch (evidence `onbox-2026-12-12/B102.md`; the three Result lines in `3084-openai-analyzer-onbox-acceptance.md` §3 are filled). The baseline step and the short-context step were measured; the large-context step covered chapter 7 only, so chapters 1 and 2 at `numCtx` 131072 stay owed. Both short-context tags were served their native window and silently truncated, which is owner decision [#5801](https://github.com/dudarenok-maker/Castwright/issues/5801). Observations not filed as bugs:
+
+- Ollama's scheduler stalls every other model's load while a busy model must be evicted or reloaded at a different `num_ctx`.
+- A pause discards the stage-2 sections done so far in each unfinished chapter, so a resume restarts those chapters from section 0 (59 minutes of work in this run). Finished chapters come back from the cache.
+- One unexplained `SIGHUP` killed a test server before any analysis ran.
+
+### A140 narrowed
+
+2026-12-12, Claude Sonnet on a copy of a real book rendered fresh as M4A at build d6e0dd2f (evidence `onbox-2026-12-12/A140.md`). The boot re-decode positive control passed. The `do not describe the live audio` line appeared when `audioRenderedAt` and the segments' `durationSec` both disagreed with the audio, and it was absent on the base boot and the restored boot. Changing `audioRenderedAt` alone is silently re-stamped and logs nothing. A whole-character splice of all 89 of Skulduggery's lines on a 19-minute chapter moved it -3.90 s against the 1 s bound, with only that character's segments changed and all 344 start times distinct. Reject restored the original byte for byte. A re-record cannot be sent without a `modelKey`, so the character's own model (`qwen3-tts-0.6b` in the copy) was sent. Whether the bound holds is owner decision [#5791](https://github.com/dudarenok-maker/Castwright/issues/5791). During the first render attempt, GPU 0 dropped out (`Unknown Error` from `nvidia-smi`) and recovered on its own; the second render passed the same point. No code issue was filed for it. The sidecar's 17 to 23 GB RSS warnings are the known variable-shape leak, whose guard is the restart ceiling.
+
+### A30 and A111 narrowed
+
+2026-12-12, on a real v1.15.0 install upgraded in the app to v1.16.0. A30: the marker is deleted before the overlay install, and a real failed swap left no marker. The swap itself can never complete on Windows with NVIDIA, because `cmd.exe` reads the `>` and `<` in the pip constraint as redirection; this left the venv with no `onnxruntime` ([#5771](https://github.com/dudarenok-maker/Castwright/issues/5771)). Pip with the sidecar up hit a locked DLL ([#5770](https://github.com/dudarenok-maker/Castwright/issues/5770)), and the in-app `npm ci` fails under `NODE_ENV=production` ([#5769](https://github.com/dudarenok-maker/Castwright/issues/5769)); the write-last bullet waits for those fixes. A111: the restarter relaunched the app on v1.16.0 with no `ERR_MODULE_NOT_FOUND` (proven). `stop:prod` from the release folder found nothing to stop until `APP_RUN_DIR` was set ([#5772](https://github.com/dudarenok-maker/Castwright/issues/5772)). The `powercfg /requests` check needs an elevated shell. `/api/upgrade/state` stays at `restarting` and a bootstrap venv has no `.req-hash` ([#5773](https://github.com/dudarenok-maker/Castwright/issues/5773)). All five issues are decomposed to the auto-cloud lane. Evidence: [`onbox-2026-12-12/A30-A111.md`](onbox-2026-12-12/A30-A111.md).
+
+### E117 narrowed
+
+2026-12-12: the refusal bullet passed on Node v24.15.0. `start:prod` and the server's own guard both exited 1 with the libuv#5106 message and no 0xC0000409, and v24.22.3 started normally. The launcher path writes `<install>\logs\node-refused.log`, with `logs\` present and with it absent. A by-hand `start:prod` inside a release folder logs beside the release instead, which the row did not expect; the owner decision is [#5784](https://github.com/dudarenok-maker/Castwright/issues/5784). Found in passing: `npm start` waits on hard-coded ports in a port-slot worktree ([#5785](https://github.com/dudarenok-maker/Castwright/issues/5785), decomposed). Evidence: [`onbox-2026-12-12/E117.md`](onbox-2026-12-12/E117.md).
+
+### E116 narrowed
+
+2026-12-12: the loser's export bullet passed once the PR #5591 fix was in. The loser's book exported (9,406,873 bytes) with the same sha256 as before the merge, and its manifest carries the new bookId. The winner's `cast.json` was byte-identical, and its `state.json` differed only by a lazily minted `audioTakeId`. The clock-forward bullet is still owed. Evidence: [`onbox-2026-12-12/E116.md`](onbox-2026-12-12/E116.md).
+
+### A124 narrowed
+
+2026-12-12: the boot line passed under all three launchers, `npm run dev`, `npm start` and `start:lan`, once each, with no OFF line. The silent-death bullet waits for a death that has not been reproduced (#4054). Evidence: [`onbox-2026-12-12/A124.md`](onbox-2026-12-12/A124.md).
+
+### E121 narrowed
+
+2026-12-12: My voices showed the linked copy as "Cloned" ("Copy of QA2937 Clone Speaker") with no Needs-attention pill. A pre-1.15.0 copy of an already-revoked clone was linked on first start with "(revoked — erasing its voice files)" and its files were erased, and the designed voices were untouched. Revoke stamped both the clone and the copy. The render bullet FAILED: a Russian book whose character used the revoked clone's copy did not stop with "(revoked)". Instead the language pass cleared the slot as a mismatch and the chapter rendered in a fallback voice; this is filed as [#5766](https://github.com/dudarenok-maker/Castwright/issues/5766) and handed to the auto-cloud lane. Still owed: the render stop after #5766, the 1.15.0-saved copy variant, and a real library's candidate. Evidence: [`onbox-2026-12-12/E121.md`](onbox-2026-12-12/E121.md).
 ## Rows discharged and moved by the 2026-12-11 on-box run
 
 Run on 2026-12-11 on `main` @ 2f696284 by Claude (Opus 5.5 in the main session, Sonnet 5.5 in the parallel lanes) for the repo owner. Twenty-three rows were removed because their owed observations were run on the box (A135 and E118 with the substitutions recorded in their own entries, and confirmed by the repo owner on 2026-12-12), and one row moved to Blocked; the owed count went from 78 to 54. Twenty-two more rows were edited down to what is still owed (A13, A117, A20, A24, A128, A125, A127, A130, A132, A133, A139, A140, A142, E9, C1, E111, E114, E116, E119, E120, E121, E122). E124 was not run: both foldable emulators ship only the Android Auto stub (the Desktop Head Unit was installed later in the day), so it stays owed. Evidence is under [`onbox-2026-12-11/`](onbox-2026-12-11/) unless a path says otherwise.
@@ -246,7 +292,7 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 >
 > **Previous change: 2026-11-17 (#4242), 83 → 84.** Row **A128** (since removed from the register) (EPUB and MOBI books read the same through the parse worker as in-process, at extractor version 1 and 2: parity over the operator's real library) added. Group A 48 → 49. `next-id` bumped A128 → A129 in the same change. Row is owed; not run here.
 >
-> **Previous change: 2026-11-17 (#4217), 82 → 83.** Row **A127** (an existing book keeps its old extraction, byte for byte; a new import gets the paragraph-closer fix) added. Group A 47 → 48. `next-id` bumped A127 → A128 in the same change. Row is owed; not run here.
+> **Previous change: 2026-11-17 (#4217), 82 → 83.** Row **A127** (since removed from the register) (an existing book keeps its old extraction, byte for byte; a new import gets the paragraph-closer fix) added. Group A 47 → 48. `next-id` bumped A127 → A128 in the same change. Row is owed; not run here.
 >
 > **Previous change: 2026-11-15 (#4102), 81 → 82.** Row **A125** (a mint, a design, a GPU ASR op and a GPU speaker op keep their own resident model through their own admission) added. Group A 46 → 47. `next-id` stays A127 (A125 was reserved for this row). Row is owed; not run here.
 >
